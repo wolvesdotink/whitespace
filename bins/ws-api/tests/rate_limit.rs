@@ -1,0 +1,464 @@
+//! The rate limit layer in the complete application: the production
+//! registry, real signatures and a clock the tests move.
+
+mod common;
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{Request, StatusCode};
+use common::Reply;
+use common::devices::{Device, Setup, hex, request};
+use serde_json::json;
+use sqlx::PgPool;
+use ws_api::config::{ClassLimits, Limits, Quota, RateLimits};
+use ws_api::rate_limit::ManualClock;
+use ws_core::LimitClass;
+
+fn quota(requests: u32, per_secs: u32) -> Option<Quota> {
+    Some(Quota::new(requests, per_secs).unwrap_or_else(|err| panic!("{err}")))
+}
+
+/// Limits with every budget off but those of `classes`.
+fn limits(classes: &[(LimitClass, ClassLimits)]) -> Limits {
+    let rate = classes
+        .iter()
+        .fold(RateLimits::off(), |rate, &(class, limits)| {
+            rate.with_class(class, limits)
+        });
+    Limits {
+        rate,
+        ..Limits::default()
+    }
+}
+
+fn client(requests: u32, per_secs: u32) -> ClassLimits {
+    ClassLimits {
+        client: quota(requests, per_secs),
+        account: None,
+    }
+}
+
+fn account(requests: u32, per_secs: u32) -> ClassLimits {
+    ClassLimits {
+        client: None,
+        account: quota(requests, per_secs),
+    }
+}
+
+async fn start(pool: PgPool, limits: Limits) -> (Setup, ManualClock) {
+    let clock = ManualClock::new();
+    let setup = Setup::start_limited(pool, limits, Arc::new(clock.clone())).await;
+    (setup, clock)
+}
+
+/// `request` as if it came over a connection from `peer`.
+fn from(peer: &str, mut request: Request<Body>) -> Request<Body> {
+    let ip: IpAddr = peer.parse().unwrap_or_else(|err| panic!("{peer}: {err}"));
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::new(ip, 40_000)));
+    request
+}
+
+fn get(path: &str) -> Request<Body> {
+    request("GET", path, String::new(), None)
+}
+
+#[track_caller]
+fn assert_limited(reply: &Reply, retry_after: u64) {
+    let problem = reply.assert_problem(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(problem["code"], "rate_limited", "{problem}");
+    assert_eq!(reply.header("retry-after"), retry_after.to_string());
+    assert_eq!(reply.header("cache-control"), "no-store");
+}
+
+fn profile(handle: &str) -> String {
+    json!({"handle": handle, "display_name": "Fern"}).to_string()
+}
+
+#[sqlx::test(migrations = false)]
+async fn public_lookups_are_limited_per_client(pool: PgPool) {
+    let (setup, clock) = start(pool, limits(&[(LimitClass::HandleLookup, client(3, 60))])).await;
+    for _ in 0..3 {
+        let reply = setup
+            .send(from("198.51.100.1", get("/profiles/nobody.here")))
+            .await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    }
+    // One request every 20 seconds after the burst.
+    let reply = setup
+        .send(from("198.51.100.1", get("/profiles/nobody.here")))
+        .await;
+    assert_limited(&reply, 20);
+    // The class covers lookups by account too.
+    let by_account = format!("/profiles/by-account/{}", "00".repeat(16));
+    let reply = setup.send(from("198.51.100.1", get(&by_account))).await;
+    assert_limited(&reply, 20);
+    // Another client has its own budget, and another class is not touched.
+    let reply = setup
+        .send(from("198.51.100.2", get("/profiles/nobody.here")))
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let reply = setup.send(from("198.51.100.1", get("/healthz"))).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    // A refused request costs nothing: after the wait it passes.
+    clock.advance(Duration::from_secs(19));
+    let reply = setup
+        .send(from("198.51.100.1", get("/profiles/nobody.here")))
+        .await;
+    assert_limited(&reply, 1);
+    clock.advance(Duration::from_secs(1));
+    let reply = setup
+        .send(from("198.51.100.1", get("/profiles/nobody.here")))
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = false)]
+async fn ipv6_clients_are_grouped_by_their_64(pool: PgPool) {
+    let (setup, _clock) = start(pool, limits(&[(LimitClass::PostRead, client(1, 60))])).await;
+    let path = format!("/posts/{}", "00".repeat(33));
+    let reply = setup.send(from("2001:db8:5:6::1", get(&path))).await;
+    assert_ne!(reply.status, StatusCode::TOO_MANY_REQUESTS);
+    let reply = setup.send(from("2001:db8:5:6:ffff::9", get(&path))).await;
+    assert_limited(&reply, 60);
+    let reply = setup.send(from("2001:db8:5:7::1", get(&path))).await;
+    assert_ne!(reply.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[sqlx::test(migrations = false)]
+async fn profile_writes_are_limited_per_account(pool: PgPool) {
+    let (setup, clock) = start(pool, limits(&[(LimitClass::ProfileWrite, account(2, 600))])).await;
+    let fern = setup.device().await;
+    let moss = setup.device().await;
+    // The second write repeats the handle: a new handle within 14 days is
+    // refused by the module itself.
+    for handle in ["fern.one", "fern.one"] {
+        let reply = setup
+            .send(from(
+                "198.51.100.1",
+                setup.signed(&fern, "PUT", "/profiles/me", &profile(handle)),
+            ))
+            .await;
+        assert!(reply.status.is_success(), "{:?}", reply.body);
+    }
+    // Probing a third handle has to wait 300 seconds, from any address.
+    let reply = setup
+        .send(from(
+            "203.0.113.9",
+            setup.signed(&fern, "PUT", "/profiles/me", &profile("fern.three")),
+        ))
+        .await;
+    assert_limited(&reply, 300);
+    // The refusal came after the signature verified and before the
+    // handler: the handle is still free for another account.
+    let reply = setup
+        .send(from(
+            "198.51.100.1",
+            setup.signed(&moss, "PUT", "/profiles/me", &profile("fern.three")),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    // Deleting counts against the same budget.
+    let reply = setup
+        .send(from(
+            "198.51.100.1",
+            setup.signed(&fern, "DELETE", "/profiles/me", ""),
+        ))
+        .await;
+    assert_limited(&reply, 300);
+    clock.advance(Duration::from_secs(300));
+    let reply = setup
+        .send(from(
+            "198.51.100.1",
+            setup.signed(&fern, "PUT", "/profiles/me", &profile("fern.one")),
+        ))
+        .await;
+    assert!(reply.status.is_success(), "{:?}", reply.body);
+}
+
+#[sqlx::test(migrations = false)]
+async fn one_accounts_limit_does_not_touch_another(pool: PgPool) {
+    let (setup, _clock) = start(pool, limits(&[(LimitClass::AccountRead, account(1, 60))])).await;
+    let fern = setup.device().await;
+    let moss = setup.device().await;
+    let reply = setup
+        .send(from(
+            "198.51.100.1",
+            setup.signed(&fern, "GET", "/social/me", ""),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let reply = setup
+        .send(from(
+            "198.51.100.1",
+            setup.signed(&fern, "GET", "/social/me", ""),
+        ))
+        .await;
+    assert_limited(&reply, 60);
+    // Same address, same class, another account.
+    let reply = setup
+        .send(from(
+            "198.51.100.1",
+            setup.signed(&moss, "GET", "/social/me", ""),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+}
+
+/// A request whose signature does not verify for the account it names.
+fn forged(
+    setup: &Setup,
+    victim: &Device,
+    signer: &Device,
+    method: &str,
+    path: &str,
+) -> Request<Body> {
+    let body = profile("forged.handle");
+    let signature = setup.sign(signer, victim.account, method, path, &body);
+    request(method, path, body, Some(&signature))
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_request_that_does_not_verify_spends_no_account_budget(pool: PgPool) {
+    let (setup, _clock) = start(pool, limits(&[(LimitClass::ProfileWrite, account(1, 600))])).await;
+    let victim = setup.device().await;
+    let attacker = setup.device().await;
+    for _ in 0..5 {
+        // Signed by another account's key, naming the victim.
+        let reply = setup
+            .send(from(
+                "203.0.113.9",
+                forged(&setup, &victim, &attacker, "PUT", "/profiles/me"),
+            ))
+            .await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{:?}", reply.body);
+        // Signed by the victim's key over another body.
+        let signature = setup.sign(&victim, victim.account, "PUT", "/profiles/me", "{}");
+        let reply = setup
+            .send(from(
+                "203.0.113.9",
+                request(
+                    "PUT",
+                    "/profiles/me",
+                    profile("forged.handle"),
+                    Some(&signature),
+                ),
+            ))
+            .await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{:?}", reply.body);
+    }
+    // The victim still has their whole budget.
+    let reply = setup
+        .send(from(
+            "198.51.100.1",
+            setup.signed(&victim, "PUT", "/profiles/me", &profile("victim.handle")),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_client_budget_refuses_before_the_signature_is_checked(pool: PgPool) {
+    let (setup, _clock) = start(pool, limits(&[(LimitClass::ProfileWrite, client(2, 60))])).await;
+    let victim = setup.device().await;
+    let attacker = setup.device().await;
+    for _ in 0..2 {
+        let reply = setup
+            .send(from(
+                "203.0.113.9",
+                forged(&setup, &victim, &attacker, "PUT", "/profiles/me"),
+            ))
+            .await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    }
+    // The third gets 429, not 401: nothing verified it. A request without
+    // any signature is refused the same way.
+    let reply = setup
+        .send(from(
+            "203.0.113.9",
+            forged(&setup, &victim, &attacker, "PUT", "/profiles/me"),
+        ))
+        .await;
+    assert_limited(&reply, 30);
+    let reply = setup
+        .send(from(
+            "203.0.113.9",
+            request("PUT", "/profiles/me", profile("x.y"), None),
+        ))
+        .await;
+    assert_limited(&reply, 30);
+    // The victim, from another address, is not affected.
+    let reply = setup
+        .send(from(
+            "198.51.100.1",
+            setup.signed(&victim, "PUT", "/profiles/me", &profile("victim.handle")),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+}
+
+#[sqlx::test(migrations = false)]
+async fn device_enrolment_spends_the_account_budget_after_its_own_check(pool: PgPool) {
+    let (setup, _clock) = start(pool, limits(&[(LimitClass::DeviceKeys, account(1, 3600))])).await;
+    let fern = setup.device().await;
+    // An enrolment signed by a key the certificate does not certify fails
+    // the module's own check and spends nothing.
+    let (_, mut forged) = setup.enrolment(&fern);
+    let (other, _) = setup.enrolment(&fern);
+    let path = format!(
+        "/identity/accounts/{}/certificates",
+        hex(fern.account.as_bytes())
+    );
+    let body = axum::body::to_bytes(std::mem::take(forged.body_mut()), usize::MAX)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let body = String::from_utf8_lossy(&body).into_owned();
+    let signature = setup.sign(&other, fern.account, "POST", &path, &body);
+    let reply = setup
+        .send(request("POST", &path, body, Some(&signature)))
+        .await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{:?}", reply.body);
+    // The first real enrolment passes, the next waits an hour.
+    setup.second_device(&fern).await;
+    let (_, enrol) = setup.enrolment(&fern);
+    let reply = setup.send(enrol).await;
+    assert_limited(&reply, 3600);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_forwarded_header_counts_only_with_trusted_hops(pool: PgPool) {
+    let classes = [(LimitClass::Health, client(1, 60))];
+    let forwarded = |entry: &str| {
+        let mut request = from("10.0.0.1", get("/healthz"));
+        request.headers_mut().insert(
+            "x-forwarded-for",
+            entry.parse().unwrap_or_else(|err| panic!("{err}")),
+        );
+        request
+    };
+
+    // No trusted hop: the header is the client's to write and changes
+    // nothing. Every request is the peer's.
+    let (setup, _clock) = start(pool.clone(), limits(&classes)).await;
+    let reply = setup.send(forwarded("198.51.100.1")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let reply = setup.send(forwarded("198.51.100.2")).await;
+    assert_limited(&reply, 60);
+
+    // One trusted proxy: the entry it appended is the client.
+    let mut one_hop = limits(&classes);
+    one_hop.rate.trusted_proxy_hops = 1;
+    let (setup, _clock) = start(pool, one_hop).await;
+    let reply = setup.send(forwarded("198.51.100.1")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let reply = setup.send(forwarded("198.51.100.2")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    // An entry the client wrote before the proxy's does not help.
+    let reply = setup.send(forwarded("192.0.2.50, 198.51.100.1")).await;
+    assert_limited(&reply, 60);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_full_table_evicts_the_client_closest_to_a_full_budget(pool: PgPool) {
+    let mut limits = limits(&[(LimitClass::Health, client(2, 600))]);
+    limits.rate.max_keys = 2;
+    let (setup, clock) = start(pool, limits).await;
+    let health = |peer: &str| from(peer, get("/healthz"));
+    // The heavy client spends its whole burst, the light one half.
+    for _ in 0..2 {
+        assert_eq!(
+            setup.send(health("203.0.113.1")).await.status,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        setup.send(health("198.51.100.1")).await.status,
+        StatusCode::OK
+    );
+    clock.advance(Duration::from_secs(1));
+    // A third client evicts the light one, which owed the least.
+    assert_eq!(
+        setup.send(health("198.51.100.2")).await.status,
+        StatusCode::OK
+    );
+    // New clients do not reset the heavy one: it keeps owing.
+    for peer in ["198.51.100.3", "198.51.100.4", "198.51.100.5"] {
+        assert_eq!(setup.send(health(peer)).await.status, StatusCode::OK);
+        let reply = setup.send(health("203.0.113.1")).await;
+        assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS, "after {peer}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn unmatched_paths_and_the_api_document_are_limited_too(pool: PgPool) {
+    let (setup, _clock) = start(pool, limits(&[(LimitClass::Other, client(2, 60))])).await;
+    let reply = setup.send(from("198.51.100.1", get("/nowhere"))).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let reply = setup.send(from("198.51.100.1", get("/openapi.json"))).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let reply = setup.send(from("198.51.100.1", get("/nowhere"))).await;
+    assert_limited(&reply, 30);
+}
+
+#[test]
+fn every_documented_route_has_a_class_and_documents_429() {
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let doc = ws_api::openapi(&registry).unwrap_or_else(|err| panic!("{err}"));
+    let classes = ws_api::rate_limit::route_classes(&doc).unwrap_or_else(|err| panic!("{err}"));
+    let mut operations = 0;
+    for (path, item) in &doc.paths.paths {
+        for (method, operation) in ws_core::operations(item) {
+            operations += 1;
+            assert!(
+                operation.responses.responses.contains_key("429"),
+                "{method} {path} does not document 429"
+            );
+        }
+    }
+    assert_eq!(classes.len(), operations);
+    // Every class but the one the server assigns itself is in use.
+    for class in LimitClass::ALL {
+        let used = classes.values().any(|used| used == class);
+        assert_eq!(used, *class != LimitClass::Other, "{class}");
+    }
+}
+
+/// A module that forgot to classify its route.
+struct Unlimited;
+
+/// Answers.
+#[utoipa::path(get, path = "/open", responses((status = 200)))]
+async fn open() {}
+
+impl ws_core::Module for Unlimited {
+    fn name(&self) -> &'static str {
+        "unlimited"
+    }
+
+    fn routes(&self) -> utoipa_axum::router::OpenApiRouter<ws_core::AppState> {
+        utoipa_axum::router::OpenApiRouter::default().routes(utoipa_axum::routes!(open))
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_route_without_a_class_stops_the_start(pool: PgPool) {
+    let mut registry = ws_core::ModuleRegistry::new();
+    registry
+        .register(Unlimited)
+        .unwrap_or_else(|err| panic!("{err}"));
+    match ws_api::app(&registry, ws_core::AppState::new(pool), Limits::default()) {
+        Err(ws_api::RouteError::Unclassified(route)) => {
+            assert_eq!(
+                (route.method, route.path.as_str()),
+                ("GET", "/unlimited/open")
+            );
+        }
+        Err(err) => panic!("refused for another reason: {err}"),
+        Ok(_) => panic!("an unclassified route was accepted"),
+    }
+}

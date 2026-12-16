@@ -22,6 +22,15 @@
 //! interfaces in ws-core with their implementations, so no module depends
 //! on another.
 //!
+//! # Rate limits
+//!
+//! Every route belongs to a rate limit class that its module declares with
+//! [`ws_core::limited`]. [`app`] reads the classes from the OpenAPI
+//! document and refuses to build a router with an unclassified route.
+//! [`rate_limit`] checks the client's budget before any other work and the
+//! account's once a signature verified. The state is in memory, per
+//! process, and no address or account used for limiting is logged.
+//!
 //! # Hub keys
 //!
 //! Before it serves, [`run`] starts the directory with [`start_hub`],
@@ -106,6 +115,7 @@ pub mod config;
 mod health;
 pub mod hosted;
 pub mod middleware;
+pub mod rate_limit;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -130,7 +140,8 @@ use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, CancellationToken, KeyDirectory, ModuleRegistry, Problem, SIGNATURE_SECURITY_SCHEME,
+    AppState, CancellationToken, KeyDirectory, LimitClass, ModuleRegistry, Problem,
+    SIGNATURE_SECURITY_SCHEME, limited,
 };
 use ws_crypto::VerifyingKey;
 use ws_directory::{
@@ -145,6 +156,7 @@ use ws_protocol::identity::Audience;
 use ws_social::SocialGraph;
 
 use crate::config::{Config, HostedConfig, Limits, STORAGE_PATH};
+use crate::rate_limit::{Clock, RateLimiter, SystemClock, UnclassifiedRoute};
 
 /// How long the pool may take to close after the server stopped.
 const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -240,6 +252,17 @@ const RESERVED_NAMES: [&str; 3] = ["healthz", "readyz", "openapi.json"];
 #[error("module name {0:?} is reserved for a built-in route")]
 pub struct ReservedModuleName(pub &'static str);
 
+/// Why the router could not be built.
+#[derive(Debug, thiserror::Error)]
+pub enum RouteError {
+    /// A module name collides with a built-in route.
+    #[error("{0}")]
+    Reserved(#[from] ReservedModuleName),
+    /// A documented route has no rate limit class.
+    #[error("{0}")]
+    Unclassified(#[from] UnclassifiedRoute),
+}
+
 /// All documented routes: the health endpoints and every module's routes.
 ///
 /// Fails if a module name collides with a built-in route. axum would panic
@@ -254,8 +277,8 @@ fn documented_routes(
         return Err(ReservedModuleName(name));
     }
     Ok(OpenApiRouter::with_openapi(ApiDoc::openapi())
-        .routes(routes!(health::healthz))
-        .routes(routes!(health::readyz))
+        .routes(limited(LimitClass::Health, routes!(health::healthz)))
+        .routes(limited(LimitClass::Health, routes!(health::readyz)))
         .merge(registry.router()))
 }
 
@@ -510,10 +533,10 @@ pub async fn serve(
 ) {
     let connections = TaskTracker::new();
     loop {
-        let stream = tokio::select! {
+        let (stream, peer) = tokio::select! {
             () = shutdown.cancelled() => break,
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => stream,
+                Ok(accepted) => accepted,
                 Err(error) => {
                     // Running out of file descriptors is the usual cause.
                     // Wait a moment instead of spinning.
@@ -529,7 +552,8 @@ pub async fn serve(
         let app = app.clone();
         let stop = shutdown.clone().cancelled_owned();
         connections.spawn(async move {
-            ws_storage_http::serve_connection_until(stream, app, header_read_timeout, stop).await;
+            ws_storage_http::serve_connection_from(stream, peer, app, header_read_timeout, stop)
+                .await;
             drop(permit);
         });
     }
@@ -549,21 +573,41 @@ pub async fn serve(
 /// produce a response gets 503. That timeout is not a deadline for the
 /// connection.
 ///
+/// Every route is rate limited by the class its module declared with
+/// [`ws_core::limited`], see [`rate_limit`]. The client budget is checked
+/// before the body limit, the timeout and the handler, the account budget
+/// once a signature verified. A refusal is 429 with `Retry-After` and the
+/// problem code `rate_limited`. The OpenAPI document, unmatched paths and
+/// routes without a description count as [`LimitClass::Other`].
+///
 /// Fails if a module name collides with a built-in route, such as a module
-/// named `healthz`.
+/// named `healthz`, or if a documented route has no rate limit class.
 pub fn app(
     registry: &ModuleRegistry,
     state: AppState,
     limits: Limits,
-) -> Result<Router, ReservedModuleName> {
+) -> Result<Router, RouteError> {
+    app_with_clock(registry, state, limits, Arc::new(SystemClock::new()))
+}
+
+/// [`app`] with the rate limiter on `clock`, so that tests can move time.
+pub fn app_with_clock(
+    registry: &ModuleRegistry,
+    state: AppState,
+    limits: Limits,
+    clock: Arc<dyn Clock>,
+) -> Result<Router, RouteError> {
     let (router, openapi) = documented_routes(registry)?.split_for_parts();
+    let classes = rate_limit::route_classes(&openapi)?;
+    let limiter = Arc::new(RateLimiter::new(limits.rate, classes, clock));
     let openapi = Arc::new(openapi);
 
     // Outermost first. The cache default comes first, so it sees every
     // response, the ones the other layers build included. The request id
     // comes before tracing so the span can record it. The problem layer
     // sits outside the limits so their error responses get the problem
-    // shape too.
+    // shape too. These layers apply to each route after routing, so the
+    // rate limit sees the route that matched.
     let middleware = ServiceBuilder::new()
         .layer(axum::middleware::from_fn(middleware::default_cache_control))
         .layer(axum::middleware::from_fn(middleware::request_id))
@@ -573,6 +617,12 @@ pub fn app(
                 .on_response(DefaultOnResponse::new().level(Level::INFO)),
         )
         .layer(axum::middleware::from_fn(middleware::problem_details))
+        // Before the timeout, the body limit and the handler, so that a
+        // refused request costs a table lookup and nothing more.
+        .layer(axum::middleware::from_fn_with_state(
+            limiter,
+            rate_limit::limit,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             limits.request_timeout,
             middleware::timeout,
@@ -616,9 +666,10 @@ pub enum RunError {
     /// Building the registry or migrating failed.
     #[error("{0}")]
     Core(#[from] ws_core::Error),
-    /// A module name collides with a built-in route.
+    /// A module name collides with a built-in route, or a route has no
+    /// rate limit class.
     #[error("{0}")]
-    Routes(#[from] ReservedModuleName),
+    Routes(#[from] RouteError),
     /// The hub's keys do not hold up.
     #[error("hub keys: {0}")]
     Keys(#[from] KeyError),

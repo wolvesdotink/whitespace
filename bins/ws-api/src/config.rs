@@ -15,6 +15,9 @@
 //! | `WS_API_BODY_LIMIT_BYTES` | 1048576 (1 MiB) | Largest request body, 1 to 1073741824. See [`Limits::body_limit`] |
 //! | `WS_API_REQUEST_TIMEOUT_SECS` | 30 | Time limit per request, 1 to 3600 |
 //! | `WS_API_SHUTDOWN_TIMEOUT_SECS` | 20 | Time in-flight requests get to finish on shutdown, 1 to 3600 |
+//! | `WS_API_TRUSTED_PROXY_HOPS` | 0 | How many proxies in front of the hub append to `X-Forwarded-For`, 0 to 16. See [`RateLimits::trusted_proxy_hops`] |
+//! | `WS_API_RATE_LIMIT_MAX_KEYS` | 100000 | Most keys each rate limit table tracks, 1000 to 10000000. See [`RateLimits::max_keys`] |
+//! | `WS_API_RATE_LIMIT_<CLASS>` | per class | The budgets of one rate limit class, such as `client=120/120,account=10/600`. See [`RateLimits`] |
 
 //!
 //! Hosted storage, see [`HostedConfig`]. With none of the nine settings
@@ -42,6 +45,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ws_app::config::{CommonConfig, ConfigError, Vars};
+use ws_core::LimitClass;
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_media::GrantKey;
@@ -66,16 +70,271 @@ pub struct Limits {
     pub body_limit: usize,
     /// How long a request may take before it gets 503.
     pub request_timeout: Duration,
+    /// The rate limits.
+    pub rate: RateLimits,
 }
 
 impl Default for Limits {
-    /// 1 MiB bodies and a 30-second timeout.
+    /// 1 MiB bodies, a 30-second timeout and the default rate limits.
     fn default() -> Self {
         Self {
             body_limit: 1024 * 1024,
             request_timeout: Duration::from_secs(30),
+            rate: RateLimits::default(),
         }
     }
+}
+
+/// A budget: a burst of `requests` requests, refilled at `requests` per
+/// `per_secs` seconds, so one more request every `per_secs / requests`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quota {
+    requests: u32,
+    per_secs: u32,
+}
+
+impl Quota {
+    /// The most requests of one budget, and of a burst.
+    pub const MAX_REQUESTS: u32 = 1_000_000;
+    /// The longest refill period, one day.
+    pub const MAX_PER_SECS: u32 = 86_400;
+
+    /// `requests` per `per_secs` seconds.
+    ///
+    /// # Errors
+    ///
+    /// A reason when `requests` is not from 1 to [`Quota::MAX_REQUESTS`]
+    /// or `per_secs` not from 1 to [`Quota::MAX_PER_SECS`].
+    pub fn new(requests: u32, per_secs: u32) -> Result<Self, String> {
+        if !(1..=Self::MAX_REQUESTS).contains(&requests) {
+            return Err(format!(
+                "has a request count that is not from 1 to {}",
+                Self::MAX_REQUESTS
+            ));
+        }
+        if !(1..=Self::MAX_PER_SECS).contains(&per_secs) {
+            return Err(format!(
+                "has a period that is not from 1 to {} seconds",
+                Self::MAX_PER_SECS
+            ));
+        }
+        Ok(Self { requests, per_secs })
+    }
+
+    /// The burst, and the requests per period.
+    pub fn requests(&self) -> u32 {
+        self.requests
+    }
+
+    /// The period in seconds.
+    pub fn per_secs(&self) -> u32 {
+        self.per_secs
+    }
+
+    /// The time one request adds to the bucket, in nanoseconds, rounded
+    /// up, so the limiter never admits more than the quota says.
+    pub fn interval_nanos(&self) -> u64 {
+        (u64::from(self.per_secs) * 1_000_000_000).div_ceil(u64::from(self.requests))
+    }
+
+    /// How much time the bucket may hold: the whole burst.
+    pub fn tolerance_nanos(&self) -> u64 {
+        self.interval_nanos() * u64::from(self.requests)
+    }
+
+    const fn of(requests: u32, per_secs: u32) -> Self {
+        Self { requests, per_secs }
+    }
+}
+
+impl std::fmt::Display for Quota {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.requests, self.per_secs)
+    }
+}
+
+/// The budgets of one class: per client and per account, each `None` when
+/// off. The account budget applies only to routes that verify a signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClassLimits {
+    /// The budget of each client address, checked before any other work.
+    pub client: Option<Quota>,
+    /// The budget of each account, checked after the signature verified.
+    pub account: Option<Quota>,
+}
+
+/// The rate limits of the hub. See the README of `ws-api` for why each
+/// class has its numbers.
+///
+/// `WS_API_RATE_LIMIT_<CLASS>` sets the budgets of one class, with the
+/// class name in upper case, such as `WS_API_RATE_LIMIT_PROFILE_WRITE`.
+/// The value lists `client=` and `account=` budgets separated by a comma,
+/// each `<requests>/<seconds>` or `off`: `client=60/600,account=10/600`.
+/// A budget the value leaves out keeps its default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimits {
+    /// `WS_API_TRUSTED_PROXY_HOPS`: how many proxies in front of the hub
+    /// each append the address they got the connection from to
+    /// `X-Forwarded-For`. 0, the default, ignores the header and limits
+    /// by the peer address. See [`crate::rate_limit::client_key`].
+    pub trusted_proxy_hops: u8,
+    /// `WS_API_RATE_LIMIT_MAX_KEYS`: the most keys each of the two tables,
+    /// clients and accounts, tracks. A key is one class for one client or
+    /// account. See [`crate::rate_limit::Table`] for what happens when a
+    /// table is full.
+    pub max_keys: usize,
+    classes: [ClassLimits; LimitClass::COUNT],
+}
+
+impl RateLimits {
+    /// Default for `WS_API_RATE_LIMIT_MAX_KEYS`.
+    pub const DEFAULT_MAX_KEYS: usize = 100_000;
+
+    /// The budgets of `class`.
+    pub fn class(&self, class: LimitClass) -> ClassLimits {
+        self.classes[class.index()]
+    }
+
+    /// These limits with `limits` for `class`.
+    #[must_use]
+    pub fn with_class(mut self, class: LimitClass, limits: ClassLimits) -> Self {
+        self.classes[class.index()] = limits;
+        self
+    }
+
+    /// Limits that turn every budget off, for tests that send many
+    /// requests from one place.
+    pub fn off() -> Self {
+        Self {
+            classes: [ClassLimits {
+                client: None,
+                account: None,
+            }; LimitClass::COUNT],
+            ..Self::default()
+        }
+    }
+
+    fn from_vars(vars: &Vars<'_>) -> Result<Self, ConfigError> {
+        let mut limits = Self {
+            trusted_proxy_hops: vars.integer(TRUSTED_PROXY_HOPS, 0, 0..=16)?,
+            max_keys: vars.integer(
+                RATE_LIMIT_MAX_KEYS,
+                Self::DEFAULT_MAX_KEYS,
+                1000..=10_000_000,
+            )?,
+            ..Self::default()
+        };
+        for &class in LimitClass::ALL {
+            let default = limits.class(class);
+            let read = vars.parse(class_var(class), default, |value| {
+                parse_class_limits(value, default)
+            })?;
+            limits = limits.with_class(class, read);
+        }
+        Ok(limits)
+    }
+}
+
+const TRUSTED_PROXY_HOPS: &str = "WS_API_TRUSTED_PROXY_HOPS";
+const RATE_LIMIT_MAX_KEYS: &str = "WS_API_RATE_LIMIT_MAX_KEYS";
+
+/// The setting of `class`.
+pub fn class_var(class: LimitClass) -> &'static str {
+    match class {
+        LimitClass::Health => "WS_API_RATE_LIMIT_HEALTH",
+        LimitClass::Other => "WS_API_RATE_LIMIT_OTHER",
+        LimitClass::AccountCreation => "WS_API_RATE_LIMIT_ACCOUNT_CREATION",
+        LimitClass::DeviceKeys => "WS_API_RATE_LIMIT_DEVICE_KEYS",
+        LimitClass::AccountDeletion => "WS_API_RATE_LIMIT_ACCOUNT_DELETION",
+        LimitClass::AccountExport => "WS_API_RATE_LIMIT_ACCOUNT_EXPORT",
+        LimitClass::HandleLookup => "WS_API_RATE_LIMIT_HANDLE_LOOKUP",
+        LimitClass::ProfileWrite => "WS_API_RATE_LIMIT_PROFILE_WRITE",
+        LimitClass::AccountRead => "WS_API_RATE_LIMIT_ACCOUNT_READ",
+        LimitClass::Follow => "WS_API_RATE_LIMIT_FOLLOW",
+        LimitClass::PostWrite => "WS_API_RATE_LIMIT_POST_WRITE",
+        LimitClass::PostRead => "WS_API_RATE_LIMIT_POST_READ",
+        LimitClass::Feed => "WS_API_RATE_LIMIT_FEED",
+        LimitClass::KeyDirectory => "WS_API_RATE_LIMIT_KEY_DIRECTORY",
+        LimitClass::MediaGrant => "WS_API_RATE_LIMIT_MEDIA_GRANT",
+        LimitClass::MediaManifest => "WS_API_RATE_LIMIT_MEDIA_MANIFEST",
+    }
+}
+
+/// The default budgets of `class`, as `(client, account)`. The README of
+/// `ws-api` gives the reason for each.
+pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
+    let (client, account) = match class {
+        LimitClass::Health => (Some(Quota::of(120, 60)), None),
+        LimitClass::Other => (Some(Quota::of(60, 60)), None),
+        LimitClass::AccountCreation => (Some(Quota::of(10, 600)), None),
+        LimitClass::DeviceKeys => (Some(Quota::of(30, 600)), Some(Quota::of(10, 3600))),
+        LimitClass::AccountDeletion => (Some(Quota::of(60, 600)), None),
+        LimitClass::AccountExport => (Some(Quota::of(20, 600)), Some(Quota::of(3, 3600))),
+        LimitClass::HandleLookup => (Some(Quota::of(120, 120)), None),
+        LimitClass::ProfileWrite => (Some(Quota::of(60, 600)), Some(Quota::of(10, 600))),
+        LimitClass::AccountRead => (Some(Quota::of(600, 60)), Some(Quota::of(120, 60))),
+        LimitClass::Follow => (Some(Quota::of(300, 600)), Some(Quota::of(60, 600))),
+        LimitClass::PostWrite => (Some(Quota::of(120, 600)), Some(Quota::of(30, 600))),
+        LimitClass::PostRead => (Some(Quota::of(600, 60)), None),
+        LimitClass::Feed => (Some(Quota::of(300, 60)), Some(Quota::of(60, 60))),
+        LimitClass::KeyDirectory => (Some(Quota::of(600, 60)), None),
+        LimitClass::MediaGrant => (Some(Quota::of(300, 600)), None),
+        LimitClass::MediaManifest => (Some(Quota::of(120, 600)), Some(Quota::of(30, 600))),
+    };
+    ClassLimits { client, account }
+}
+
+impl Default for RateLimits {
+    fn default() -> Self {
+        let mut classes = [ClassLimits {
+            client: None,
+            account: None,
+        }; LimitClass::COUNT];
+        for &class in LimitClass::ALL {
+            classes[class.index()] = default_class_limits(class);
+        }
+        Self {
+            trusted_proxy_hops: 0,
+            max_keys: Self::DEFAULT_MAX_KEYS,
+            classes,
+        }
+    }
+}
+
+/// Parses the value of a `WS_API_RATE_LIMIT_<CLASS>` setting over
+/// `default`.
+fn parse_class_limits(value: &str, default: ClassLimits) -> Result<ClassLimits, String> {
+    const SHAPE: &str = "is not a list such as client=60/600,account=10/600, where each \
+                         budget is <requests>/<seconds> or off";
+    let mut limits = default;
+    let (mut client, mut account) = (false, false);
+    for part in value.split(',') {
+        let (scope, budget) = part.trim().split_once('=').ok_or(SHAPE)?;
+        let budget = match budget.trim() {
+            "off" => None,
+            budget => {
+                let (requests, per) = budget.split_once('/').ok_or(SHAPE)?;
+                let requests = requests.trim().parse().map_err(|_| SHAPE.to_owned())?;
+                let per = per.trim().parse().map_err(|_| SHAPE.to_owned())?;
+                Some(Quota::new(requests, per)?)
+            }
+        };
+        let seen = match scope.trim() {
+            "client" => {
+                limits.client = budget;
+                &mut client
+            }
+            "account" => {
+                limits.account = budget;
+                &mut account
+            }
+            _ => return Err(SHAPE.to_owned()),
+        };
+        if std::mem::replace(seen, true) {
+            return Err("names a budget twice".to_owned());
+        }
+    }
+    Ok(limits)
 }
 
 /// Everything the API server reads from the environment, and the files
@@ -134,7 +393,8 @@ pub struct Config {
     pub providers: Vec<ProviderSetting>,
     /// `WS_API_ADDR`: the address to listen on. Port 0 picks a free port.
     pub addr: SocketAddr,
-    /// `WS_API_BODY_LIMIT_BYTES` and `WS_API_REQUEST_TIMEOUT_SECS`.
+    /// `WS_API_BODY_LIMIT_BYTES`, `WS_API_REQUEST_TIMEOUT_SECS` and the
+    /// rate limits, see [`RateLimits`].
     pub limits: Limits,
     /// `WS_API_SHUTDOWN_TIMEOUT_SECS`: after a shutdown signal, how long
     /// in-flight requests get before the server drops them.
@@ -243,6 +503,7 @@ impl Config {
                     1..=1024 * 1024 * 1024,
                 )?,
                 request_timeout: seconds("WS_API_REQUEST_TIMEOUT_SECS", defaults.request_timeout)?,
+                rate: RateLimits::from_vars(vars)?,
             },
             shutdown_timeout: seconds(
                 "WS_API_SHUTDOWN_TIMEOUT_SECS",

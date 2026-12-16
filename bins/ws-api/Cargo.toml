@@ -38,10 +38,13 @@ zeroize.workspace = true
 [dev-dependencies]
 base64.workspace = true
 futures-util.workspace = true
+proptest.workspace = true
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["io-util"] }
 tower = { workspace = true, features = ["util"] }
+# Captures log lines in tests/rate_limit.rs.
+tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
 # The client core, tested against the real routes in tests/client_core.rs.
 ws-ffi.workspace = true
 ws-profiles.workspace = true

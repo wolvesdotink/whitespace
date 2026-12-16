@@ -87,7 +87,16 @@ impl Setup {
     }
 
     pub async fn start_with(pool: PgPool, limits: Limits) -> Self {
-        Self::build(pool, limits, None).await.0
+        Self::build(pool, limits, None, None).await.0
+    }
+
+    /// An app whose rate limiter runs on `clock`.
+    pub async fn start_limited(
+        pool: PgPool,
+        limits: Limits,
+        clock: Arc<dyn ws_api::rate_limit::Clock>,
+    ) -> Self {
+        Self::build(pool, limits, None, Some(clock)).await.0
     }
 
     /// An app with hosted storage on, started as `run` starts it: the hub
@@ -101,7 +110,7 @@ impl Setup {
         config: &HostedConfig,
         provider_pool: PgPool,
     ) -> (Self, Hosted) {
-        let (setup, hosted) = Self::build(pool, limits, Some((config, provider_pool))).await;
+        let (setup, hosted) = Self::build(pool, limits, Some((config, provider_pool)), None).await;
         (
             setup,
             hosted.unwrap_or_else(|| panic!("hosted storage did not start")),
@@ -112,6 +121,7 @@ impl Setup {
         pool: PgPool,
         limits: Limits,
         hosted: Option<(&HostedConfig, PgPool)>,
+        limit_clock: Option<Arc<dyn ws_api::rate_limit::Clock>>,
     ) -> (Self, Option<Hosted>) {
         let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
         registry
@@ -150,8 +160,11 @@ impl Setup {
         if let Some(hosted) = &hosted {
             state = ws_api::with_hosted_media(state, hosted.media.clone());
         }
-        let mut app =
-            ws_api::app(&registry, state.clone(), limits).unwrap_or_else(|err| panic!("{err}"));
+        let mut app = match limit_clock {
+            Some(clock) => ws_api::app_with_clock(&registry, state.clone(), limits, clock),
+            None => ws_api::app(&registry, state.clone(), limits),
+        }
+        .unwrap_or_else(|err| panic!("{err}"));
         if let Some(hosted) = &hosted {
             app = ws_api::mount_storage(app, hosted.router.clone());
         }
@@ -208,7 +221,14 @@ impl Setup {
             .with_export_signer(export_signer)
             .with_manifest_records(ws_media::MediaRecords)
             .with_extension(media_key.clone());
-        let app = ws_api::app(&registry, state.clone(), Limits::default())?;
+        // These tests move the hub clock and repeat requests of one account,
+        // such as exports, more often than the rate limits allow.
+        // tests/rate_limit.rs covers the limits.
+        let limits = Limits {
+            rate: ws_api::config::RateLimits::off(),
+            ..Limits::default()
+        };
+        let app = ws_api::app(&registry, state.clone(), limits)?;
         Ok(Self {
             app,
             audience,
@@ -278,6 +298,15 @@ impl Setup {
     /// identity routes. The new device signs the request, as the identity
     /// protocol asks.
     pub async fn second_device(&self, device: &Device) -> Device {
+        let (second, request) = self.enrolment(device);
+        let reply = self.send(request).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        second
+    }
+
+    /// A new device key for `device`'s account, and the request that
+    /// enrols it, signed by the new key.
+    pub fn enrolment(&self, device: &Device) -> (Device, Request<Body>) {
         let key =
             SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
         let certificate = DeviceCertificate::new(device.account, key.verifying_key(), self.now())
@@ -294,9 +323,8 @@ impl Setup {
             key,
             root: Arc::clone(&device.root),
         };
-        let reply = self.send(self.signed(&second, "POST", &path, &body)).await;
-        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
-        second
+        let request = self.signed(&second, "POST", &path, &body);
+        (second, request)
     }
 
     /// Revokes `device`'s key through the identity routes, and returns R.

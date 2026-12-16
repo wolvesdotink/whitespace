@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, Problem, SignableRequest, SignedRequest, signature_rejection};
+use ws_core::{
+    AppState, LimitClass, Problem, SignableRequest, SignedRequest, limited, signature_rejection,
+};
 use ws_crypto::VerifyingKey;
 use ws_protocol::identity::{
     ROOT_KEY_ALGORITHM, SignedAccountDeletion, SignedDeviceCertificate, SignedDeviceRevocation,
@@ -37,14 +39,24 @@ pub(crate) struct Shared {
 /// The routes, with the clock the handlers read.
 pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
-        .routes(routes!(reserve))
-        .routes(routes!(create_account))
-        .routes(routes!(account_keys))
-        .routes(routes!(add_certificate))
-        .routes(routes!(revoke))
-        .routes(routes!(sign_out))
-        .routes(routes!(delete_account, deletion_status))
-        .routes(routes!(crate::export_route::export))
+        // Rate limit classes, see the README.
+        .routes(limited(LimitClass::AccountCreation, routes!(reserve)))
+        .routes(limited(
+            LimitClass::AccountCreation,
+            routes!(create_account),
+        ))
+        .routes(limited(LimitClass::AccountRead, routes!(account_keys)))
+        .routes(limited(LimitClass::DeviceKeys, routes!(add_certificate)))
+        .routes(limited(LimitClass::DeviceKeys, routes!(revoke)))
+        .routes(limited(LimitClass::DeviceKeys, routes!(sign_out)))
+        .routes(limited(
+            LimitClass::AccountDeletion,
+            routes!(delete_account, deletion_status),
+        ))
+        .routes(limited(
+            LimitClass::AccountExport,
+            routes!(crate::export_route::export),
+        ))
         .layer(Extension(Shared { env }))
 }
 
@@ -364,7 +376,11 @@ async fn root_key_of(state: &AppState, account: &AccountId) -> Result<VerifyingK
 /// The response to a refused request: the problem, with a
 /// `WWW-Authenticate` header if the request signature was refused.
 fn refused(failure: Failure) -> Response {
-    signature_rejection(failure.into())
+    match failure {
+        // The problem alone would lose `Retry-After`.
+        Failure::RateLimited(limited) => limited.into_response(),
+        failure => signature_rejection(failure.into()),
+    }
 }
 
 /// Parses a device certificate and verifies it for `account` with
@@ -814,6 +830,11 @@ async fn enrol(
     let certificate = envelope(&request.certificate, "certificate")?;
     let verified = verify_certificate(&certificate, &root_key, &account, &shared.env)?;
     let enrolment = verify_enrolment(verifier, signable, &signature, &verified, &account)?;
+    // The request proved it acts for the account, so it may spend the
+    // account's rate limit budget.
+    signable
+        .admit_account(account)
+        .map_err(Failure::RateLimited)?;
     let device = NewDevice {
         key_id: verified.contents().device_key_id(),
         device_key: verified.contents().device_key().as_bytes(),

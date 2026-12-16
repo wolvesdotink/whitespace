@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, Problem};
+use ws_core::{AppState, LimitClass, Problem, limited};
 
 use crate::error::{Code, Failure};
 use crate::service::{Class, SignedDirectory};
@@ -36,11 +36,15 @@ pub const NO_STORE: &str = "no-store";
 /// The routes.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
-        .routes(routes!(hub_keys))
-        .routes(routes!(key_standing))
-        .routes(routes!(account_key_standings))
-        .routes(routes!(root_key))
-        .routes(routes!(provider))
+        // Every route is one rate limit class, see the README.
+        .routes(limited(LimitClass::KeyDirectory, routes!(hub_keys)))
+        .routes(limited(LimitClass::KeyDirectory, routes!(key_standing)))
+        .routes(limited(
+            LimitClass::KeyDirectory,
+            routes!(account_key_standings),
+        ))
+        .routes(limited(LimitClass::KeyDirectory, routes!(root_key)))
+        .routes(limited(LimitClass::KeyDirectory, routes!(provider)))
         .layer(map_response(no_store_by_default))
 }
 
