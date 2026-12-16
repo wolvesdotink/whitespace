@@ -830,13 +830,23 @@ async fn enrol(
     let certificate = envelope(&request.certificate, "certificate")?;
     let verified = verify_certificate(&certificate, &root_key, &account, &shared.env)?;
     let enrolment = verify_enrolment(verifier, signable, &signature, &verified, &account)?;
+    let key_id = verified.contents().device_key_id();
     // The request proved it acts for the account, so it may spend the
-    // account's rate limit budget.
-    signable
-        .admit_account(account)
-        .map_err(Failure::RateLimited)?;
+    // account's rate limit budget, but only for a device the account does
+    // not have yet. Enrolment has no replay check before `add_device`, so
+    // a captured enrolment replayed within its signature's time window
+    // would otherwise spend the budget again each time. A replay of a
+    // recorded device costs nothing and gets `replayed` from `add_device`.
+    if store::device_key(state.pool(), &account, &key_id)
+        .await?
+        .is_none()
+    {
+        signable
+            .admit_account(account)
+            .map_err(Failure::RateLimited)?;
+    }
     let device = NewDevice {
-        key_id: verified.contents().device_key_id(),
+        key_id,
         device_key: verified.contents().device_key().as_bytes(),
         certificate: &certificate,
         issued_at: verified.contents().issued_at(),

@@ -330,6 +330,49 @@ async fn device_enrolment_spends_the_account_budget_after_its_own_check(pool: Pg
     assert_limited(&reply, 3600);
 }
 
+/// The path, body and signature of `request`, to send it again.
+async fn replayable(mut request: Request<Body>) -> (String, String, String) {
+    let path = request.uri().path().to_owned();
+    let signature = request
+        .headers()
+        .get("whitespace-signature")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_else(|| panic!("not signed"))
+        .to_owned();
+    let body = axum::body::to_bytes(std::mem::take(request.body_mut()), usize::MAX)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    (path, String::from_utf8_lossy(&body).into_owned(), signature)
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_replayed_enrolment_spends_no_account_budget(pool: PgPool) {
+    let (setup, _clock) = start(pool, limits(&[(LimitClass::DeviceKeys, account(2, 3600))])).await;
+    let fern = setup.device().await;
+    let (_, enrol) = setup.enrolment(&fern);
+    let (path, body, signature) = replayable(enrol).await;
+    let reply = setup
+        .send(request("POST", &path, body.clone(), Some(&signature)))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    // An observer replays the captured enrolment within its time window.
+    // The device is recorded, so the replays spend nothing and are refused
+    // as replays.
+    for _ in 0..10 {
+        let reply = setup
+            .send(request("POST", &path, body.clone(), Some(&signature)))
+            .await;
+        let problem = reply.assert_problem(StatusCode::UNAUTHORIZED);
+        assert_eq!(problem["code"], "replayed", "{problem}");
+    }
+    // The budget is where the one enrolment left it: a new device enrols,
+    // and only the one after it waits.
+    setup.second_device(&fern).await;
+    let (_, enrol) = setup.enrolment(&fern);
+    let reply = setup.send(enrol).await;
+    assert_limited(&reply, 1800);
+}
+
 /// The class of the export slots in `crates/modules/identity/src/store.rs`,
 /// ASCII "idex", and how many there are.
 const EXPORT_SLOT_CLASS: i32 = 0x6964_6578;
