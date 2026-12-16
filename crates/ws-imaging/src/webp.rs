@@ -5,7 +5,10 @@
 //! image is coded and checks the metadata chunks. A still image holds
 //! exactly one image chunk, after at most one `ALPH`; an animation holds
 //! image chunks only inside its frames, one in each. So every image chunk
-//! in the file is one the decoder decodes. Only then does the decoder run.
+//! in the file is one the decoder decodes. It also reads the header of each
+//! bitstream, and refuses one whose size differs from the image it belongs
+//! to, because image-webp decodes a whole lossy frame before it compares
+//! the sizes. Only then does the decoder run.
 
 use std::io::Cursor;
 
@@ -18,6 +21,10 @@ use crate::{
 };
 
 struct Walk<'a> {
+    /// The image size: the canvas of an extended WebP, or the size in the
+    /// bitstream header of a simple one.
+    width: u32,
+    height: u32,
     /// Frames of the animation, 1 for a still image.
     frames: u32,
     animated: bool,
@@ -30,10 +37,11 @@ struct Walk<'a> {
 /// How one image or frame is coded, as the walk sees it.
 #[derive(Clone, Copy, Default)]
 struct Coding {
-    /// The frame's offset, width and height, from its `ANMF` header. A
-    /// still image takes the canvas size, so these stay 0.
+    /// The frame's offset, from its `ANMF` header; 0 for a still image.
     x: u32,
     y: u32,
+    /// The size the image chunk must have: the frame's, from its `ANMF`
+    /// header, or the canvas for a still image.
     width: u32,
     height: u32,
     /// Whether the image chunk was seen.
@@ -49,35 +57,101 @@ struct Coding {
     lossless_bytes: u64,
 }
 
+/// The width and height in the header of a `VP8 ` or `VP8L` bitstream,
+/// read as image-webp 0.2.5 reads them (`decoder.rs`, `WebPDecoder::new`;
+/// `lossy/mod.rs`, `read_frame_header`; `lossless/decoder/mod.rs`,
+/// `decode_frame`).
+fn bitstream_size(kind: &[u8], data: &[u8]) -> Result<(u32, u32), Refusal> {
+    const BAD: Refusal = Refusal::Malformed("a bad WebP bitstream header");
+    if kind == b"VP8L" {
+        // The signature 0x2f, then 14 bits of width - 1, 14 bits of
+        // height - 1, 1 bit of alpha and 3 bits of version, which must be 0.
+        let header = data.get(..5).ok_or(BAD)?;
+        if header[0] != 0x2f {
+            return Err(BAD);
+        }
+        let bits = u32::from_le_bytes([header[1], header[2], header[3], header[4]]);
+        if bits >> 29 != 0 {
+            return Err(BAD);
+        }
+        return Ok(((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1));
+    }
+    // A 3-byte frame tag, the start code 9D 01 2A, then the width and
+    // height in 14 bits each, under 2 bits of scaling that the decoder
+    // ignores.
+    let header = data.get(..10).ok_or(BAD)?;
+    let tag = u32::from_le_bytes([header[0], header[1], header[2], 0]);
+    // Only a key frame stands alone.
+    if tag & 1 != 0 || header[3..6] != [0x9d, 0x01, 0x2a] {
+        return Err(BAD);
+    }
+    // image-webp allocates the first partition at its declared size, up to
+    // 512 KiB, before it reads it.
+    let first_partition = (tag >> 5) as usize;
+    if first_partition > data.len() - 10 {
+        return Err(Refusal::Malformed(
+            "a WebP lossy partition runs past its chunk",
+        ));
+    }
+    let width = u32::from(u16::from_le_bytes([header[6], header[7]]) & 0x3FFF);
+    let height = u32::from(u16::from_le_bytes([header[8], header[9]]) & 0x3FFF);
+    if width == 0 || height == 0 {
+        return Err(Refusal::Malformed("a WebP with width or height 0"));
+    }
+    Ok((width, height))
+}
+
 impl Coding {
     /// Notes one chunk of image data: at most one `ALPH`, and only before a
-    /// `VP8 `, then exactly one `VP8 ` or `VP8L`.
+    /// `VP8 `, then exactly one `VP8 ` or `VP8L` of the image's size.
     fn add(&mut self, kind: &[u8], data: &[u8]) -> Result<(), Refusal> {
         if self.image {
             return Err(Refusal::Malformed("more than one WebP image chunk"));
         }
         match kind {
-            b"VP8L" => {
-                if self.alpha {
-                    return Err(Refusal::Malformed("a WebP alpha chunk before VP8L"));
+            b"VP8L" | b"VP8 " => {
+                if bitstream_size(kind, data)? != (self.width, self.height) {
+                    return Err(Refusal::Malformed(
+                        "a WebP bitstream whose size differs from its image",
+                    ));
                 }
                 self.image = true;
-                self.lossless = true;
-                self.lossless_bytes = self.lossless_bytes.max(data.len() as u64);
-            }
-            b"VP8 " => {
-                self.image = true;
-                self.lossy_bytes = data.len() as u64;
+                if kind == b"VP8L" {
+                    if self.alpha {
+                        return Err(Refusal::Malformed("a WebP alpha chunk before VP8L"));
+                    }
+                    self.lossless = true;
+                    self.lossless_bytes = self.lossless_bytes.max(data.len() as u64);
+                } else {
+                    self.lossy_bytes = data.len() as u64;
+                }
             }
             b"ALPH" => {
                 if self.alpha {
                     return Err(Refusal::Malformed("more than one WebP alpha chunk"));
                 }
                 self.alpha = true;
-                // The low two bits of the first byte: 1 for the lossless
-                // format, 0 for raw bytes.
-                if data.first().is_some_and(|b| b & 0x03 == 1) {
+                // The first byte: 2 reserved bits, which must be 0, 2 bits
+                // of preprocessing, 2 of filtering and 2 of compression: 1
+                // for the lossless format, which takes the image's size
+                // from here, 0 for one raw byte per pixel. The decoder
+                // refuses the other values.
+                let info = *data
+                    .first()
+                    .ok_or(Refusal::Malformed("an empty WebP alpha chunk"))?;
+                if info & 0xC0 != 0 {
+                    return Err(Refusal::Malformed("a bad WebP alpha header"));
+                }
+                if info & 0x03 == 1 {
                     self.lossless_bytes = self.lossless_bytes.max(data.len() as u64);
+                } else if info & 0x03 == 0
+                    && (data.len() - 1) as u64 != u64::from(self.width) * u64::from(self.height)
+                {
+                    // The decoder reads one byte per pixel and ignores the
+                    // rest.
+                    return Err(Refusal::Malformed(
+                        "a raw WebP alpha plane whose size differs from its image",
+                    ));
                 }
             }
             _ => unreachable!("only image chunks are added"),
@@ -142,7 +216,13 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
         // The simple format: one image chunk and nothing else, since a
         // decoder reads nothing after it.
         b"VP8 " | b"VP8L" => {
-            let mut still = Coding::default();
+            let (width, height) = bitstream_size(&first, data)?;
+            check_size(width, height, limits)?;
+            let mut still = Coding {
+                width,
+                height,
+                ..Coding::default()
+            };
             still.add(&first, data)?;
             if chunks.next().is_some() {
                 return Err(Refusal::Malformed(
@@ -150,6 +230,8 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 ));
             }
             return Ok(Walk {
+                width,
+                height,
                 frames: 1,
                 animated: false,
                 images: vec![still],
@@ -157,18 +239,31 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 icc_profile: false,
             });
         }
-        b"VP8X" if data.len() == 10 => {}
-        b"VP8X" => return Err(Refusal::Malformed("a bad WebP extended header")),
+        b"VP8X" => {}
         _ => {
             return Err(Refusal::Malformed(
                 "a WebP that does not start with an image chunk",
             ));
         }
     }
+    // The extended header: a byte of flags whose top 2 and lowest bits
+    // are reserved, 3 reserved bytes, then the canvas width and height
+    // minus 1 in 3 bytes each. Reserved bits must be 0.
+    let (flags, header) = match data {
+        [flags, 0, 0, 0, size @ ..] if flags & 0xC1 == 0 && size.len() == 6 => (*flags, size),
+        _ => return Err(Refusal::Malformed("a bad WebP extended header")),
+    };
+    let width = u32::from_le_bytes([header[0], header[1], header[2], 0]) + 1;
+    let height = u32::from_le_bytes([header[3], header[4], header[5], 0]) + 1;
+    check_size(width, height, limits)?;
 
     let mut frames = 0u32;
     let mut animated = false;
-    let mut still = Coding::default();
+    let mut still = Coding {
+        width,
+        height,
+        ..Coding::default()
+    };
     let mut images = Vec::new();
     let mut exif = None;
     let mut icc_profile = false;
@@ -190,7 +285,13 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 if frames > limits.max_frames {
                     return Err(Refusal::OverLimit(Limit::Frames));
                 }
-                images.push(frame_coding(data)?);
+                let frame = frame_coding(data)?;
+                if u64::from(frame.x) + u64::from(frame.width) > u64::from(width)
+                    || u64::from(frame.y) + u64::from(frame.height) > u64::from(height)
+                {
+                    return Err(Refusal::Malformed("a WebP frame larger than the canvas"));
+                }
+                images.push(frame);
             }
             b"ICCP" => {
                 if icc_profile {
@@ -228,9 +329,18 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
             return Err(Refusal::Malformed("a WebP animation without frames"));
         }
     } else {
+        // image-webp reads the alpha chunk of a still image only when the
+        // extended header says the image has alpha.
+        if still.alpha && flags & 0x10 == 0 {
+            return Err(Refusal::Malformed(
+                "a WebP alpha chunk that the header does not announce",
+            ));
+        }
         images = vec![still.finish()?];
     }
     Ok(Walk {
+        width,
+        height,
         frames: frames.max(1),
         animated,
         images,
@@ -239,12 +349,29 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     })
 }
 
+/// Refuses a width or height above the limits.
+fn check_size(width: u32, height: u32, limits: &Limits) -> Result<(), Refusal> {
+    if width > limits.max_width {
+        return Err(Refusal::OverLimit(Limit::Width));
+    }
+    if height > limits.max_height {
+        return Err(Refusal::OverLimit(Limit::Height));
+    }
+    Ok(())
+}
+
 /// Reads an animation frame: its offset and size from the 16-byte header,
-/// then its chunks: at most one `ALPH` and exactly one image chunk.
+/// then its chunks: at most one `ALPH` and exactly one image chunk of the
+/// frame's size.
 fn frame_coding(frame: &[u8]) -> Result<Coding, Refusal> {
     let header = frame
         .get(..16)
         .ok_or(Refusal::Malformed("a short WebP frame"))?;
+    // The last byte holds the blending and disposal bits; the other 6 are
+    // reserved and must be 0.
+    if header[15] & 0xFC != 0 {
+        return Err(Refusal::Malformed("a bad WebP frame header"));
+    }
     let u24 = |at: usize| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], 0]);
     let mut coding = Coding {
         x: u24(0) * 2,
@@ -356,19 +483,11 @@ pub(crate) fn decode(
     let mut decoder = WebPDecoder::new(Cursor::new(bytes)).map_err(bad)?;
     decoder.set_memory_limit(limits.decoded_bytes_usize());
     let (width, height) = decoder.dimensions();
-    if width == 0 || height == 0 {
-        return Err(Refusal::Malformed("a WebP with width or height 0"));
-    }
-    if decoder.is_animated() != walk.animated
+    if (width, height) != (walk.width, walk.height)
+        || decoder.is_animated() != walk.animated
         || (walk.animated && decoder.num_frames() != walk.frames)
     {
         return Err(Refusal::Malformed("the WebP headers disagree"));
-    }
-    if width > limits.max_width {
-        return Err(Refusal::OverLimit(Limit::Width));
-    }
-    if height > limits.max_height {
-        return Err(Refusal::OverLimit(Limit::Height));
     }
     let (w, h) = (u64::from(width), u64::from(height));
     let size = decoder
@@ -379,11 +498,6 @@ pub(crate) fn decode(
             matches!(l, Layout::Rgb | Layout::Rgba) && size as u64 == w * h * l.channels() as u64
         })
         .ok_or(Refusal::Malformed("the WebP headers disagree"))?;
-    if walk.images.iter().any(|c| {
-        u64::from(c.x) + u64::from(c.width) > w || u64::from(c.y) + u64::from(c.height) > h
-    }) {
-        return Err(Refusal::Malformed("a WebP frame larger than the canvas"));
-    }
     let estimate = decoded_bytes(&walk, width, height, layout.channels() as u64);
     limits
         .check_frame(width, height, estimate)
@@ -447,4 +561,32 @@ pub(crate) fn decode(
             text: false,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A WebP with a 16 by 16 canvas and a `VP8 ` frame header that says
+    /// 16383 by 16383, 72 bytes in all: the walk alone refuses it, so the
+    /// decoder never allocates for the frame.
+    #[test]
+    fn the_walk_refuses_a_lossy_frame_larger_than_its_canvas() {
+        let mut bytes = b"RIFF\x40\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x0f\0\0\x0f\0\0".to_vec();
+        bytes.extend_from_slice(b"VP8 \x22\0\0\0");
+        // A key frame shown, with a first partition of 24 bytes.
+        bytes.extend_from_slice(&[0x10, 0x03, 0x00, 0x9d, 0x01, 0x2a, 0xff, 0x3f, 0xff, 0x3f]);
+        bytes.extend_from_slice(&[0; 24]);
+        assert_eq!(bytes.len(), 72);
+        assert_eq!(
+            walk(&bytes, &Limits::DEFAULT).err(),
+            Some(Refusal::Malformed(
+                "a WebP bitstream whose size differs from its image"
+            ))
+        );
+        // With the header set to the canvas size, the walk passes it.
+        bytes[44..48].copy_from_slice(&[0x10, 0, 0x10, 0]);
+        let walk = walk(&bytes, &Limits::DEFAULT).unwrap();
+        assert_eq!((walk.width, walk.height), (16, 16));
+    }
 }

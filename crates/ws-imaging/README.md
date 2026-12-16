@@ -32,7 +32,7 @@ Before any decoder runs, a walk of our own reads the structure of the file in on
 
 - JPEG: it reads every Huffman code of every sequential scan, without decoding pixels, and refuses data after the last block of a scan or of a restart interval, and a scan that ends before its last block. For a progressive JPEG it only checks that the scans hold enough data for the frame (see "Limits").
 - PNG: after the limits are checked, it inflates each zlib stream of image data once more with `miniz_oxide`, into a ring buffer of 32 KiB, and refuses a stream that does not give exactly the rows of its frame or does not end with its last chunk. The png crate stops reading once it has the rows and ignores the rest, so without this a second image could follow the first in the image data.
-- WebP: a still image holds exactly one `VP8 ` or `VP8L` chunk, after at most one `ALPH` chunk and only before a `VP8 `; a simple WebP holds nothing else; an animation holds image chunks only inside its frames, one in each.
+- WebP: a still image holds exactly one `VP8 ` or `VP8L` chunk, after at most one `ALPH` chunk and only before a `VP8 `, and an `ALPH` chunk only when the extended header announces alpha; a simple WebP holds nothing else; an animation holds image chunks only inside its frames, one in each, and each frame lies inside the canvas. The walk reads the header of every bitstream: a `VP8 ` key frame with its start code and a first partition that fits in the chunk, or a `VP8L` signature with version 0. The size in that header must equal the canvas of an extended still image or the frame of an animation, since image-webp decodes a whole lossy frame before it compares the sizes; a simple WebP takes its size from it. A raw alpha plane must hold exactly one byte per pixel, and reserved bits in the extended, alpha and frame headers must be 0.
 
 Only then does the decoder run. The two extra passes cost time: on a 12-megapixel photo, the JPEG pass added about 40 ms to about 70 ms, and the second inflate about 90 ms to about 65 ms for PNG (measured on a busy machine, so roughly).
 
@@ -47,7 +47,7 @@ Only then does the decoder run. The two extra passes cost time: on a 12-megapixe
 | `over_limit` | Above one of the limits below, including the bytes of accepted metadata. The variant names which |
 | `truncated` | The bytes end before the image does, including a cut inside the signature; a sequential JPEG scan ends before its last block; a progressive JPEG holds less entropy-coded data than one bit per block (see "Limits"); or a PNG stream gives fewer rows than its frame |
 | `trailing_data` | Bytes follow the end of the image |
-| `malformed` | Anything else that does not parse or decode, including a broken EXIF block or ICC profile, bytes in either that nothing refers to, an EXIF pointer that occurs twice or is not one offset, an accepted EXIF tag of the wrong type or count, data after the last block of a JPEG scan, a second image chunk or stream, a segment or chunk longer than its fields, and a reserved JPEG marker |
+| `malformed` | Anything else that does not parse or decode, including a WebP bitstream whose size differs from its canvas or frame, a broken EXIF block or ICC profile, bytes in either that nothing refers to, an EXIF pointer that occurs twice or is not one offset, an accepted EXIF tag of the wrong type or count, data after the last block of a JPEG scan, a second image chunk or stream, a segment or chunk longer than its fields, and a reserved JPEG marker |
 | `unsupported_orientation` | A PNG or WebP with an EXIF orientation other than 1 |
 | `location_metadata` | EXIF GPS data beyond the GPS version |
 | `personal_metadata` | An EXIF or ICC tag outside the accepted lists, a refused EXIF field, an EXIF or JFIF thumbnail, XMP, IPTC, a PNG `Author` text, or any metadata block outside the lists under "Metadata". The variant names which |
@@ -122,7 +122,7 @@ Data that can describe a person:
 
 ## Limits
 
-The walk checks width, height, the frames of an animation, the scans and the metadata as it reads them; for WebP, whose width and height sit inside the image data, they are checked once image-webp has read its headers. Pixels, total pixels, decoded bytes and the single frame of a still image are checked after that, before any pixel is decoded.
+The walk checks width, height, the frames of an animation, the scans and the metadata as it reads them; a WebP's width and height come from its extended header or, in a simple WebP, from its bitstream header. Pixels, total pixels, decoded bytes and the single frame of a still image are checked after that, before any pixel is decoded.
 
 | Limit | Default | Why |
 |---|---|---|
@@ -141,7 +141,7 @@ The decoded-bytes estimate counts the buffers of the pinned decoder versions tha
 - PNG: the output, 1 to 4 bytes per pixel: grey or RGB at 8 bits, with alpha when the image has an alpha channel or a `tRNS` chunk; 32 raw rows; and 256 KiB.
 - WebP: for a still lossless image, the output plus 1 byte per pixel, and 4 more when it has no alpha, since the decoder then decodes RGBA and converts; for a still lossy image, 448 bytes per macroblock of 16 by 16 pixels for its planes and state, the output, and 6 bytes per pixel when it has an alpha plane. For an animation, the output and a 4-byte canvas per pixel, and for its largest frame 5 bytes per pixel if lossless, or 448 bytes per macroblock plus 3 bytes per pixel if lossy, 5 with alpha. In every case, 288 bytes per byte of the largest chunk in the lossless format (a `VP8L` chunk or an `ALPH` chunk that uses it), for the Huffman tables, see decision 13; and 3 bytes per byte of the largest `VP8 ` chunk, which the decoder copies into its partitions and reads with `read_to_end` into a vector that can grow to twice the data.
 
-It leaves out the input, buffers of fixed size, such as the ring buffer of the PNG stream check, and the 128-pixel image that derive scales to.
+It leaves out the input, buffers of fixed size, such as the ring buffer of the PNG stream check, the 128-pixel image that derive scales to, and image-webp's buffer for one lossy partition after the first, up to 16 MiB at the size the data declares, which it frees when the data is shorter. The walk checks that the first partition fits in its chunk, but the number of partitions is coded inside the first partition, which it does not decode.
 
 ### Measured peaks
 

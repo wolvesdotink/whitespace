@@ -1666,3 +1666,232 @@ fn refusal_codes_are_stable() {
         assert_eq!(refusal.code(), code);
     }
 }
+
+/// The size in the header of each `VP8 ` or `VP8L` bitstream must be the
+/// size of the image it belongs to: the canvas of a still extended WebP,
+/// or the frame of an animation. image-webp decodes a whole lossy frame
+/// before it compares the sizes, so the walk compares them first.
+#[test]
+fn webp_bitstream_size_matches_its_image() {
+    let limits = Limits {
+        max_frames: 4,
+        ..Limits::DEFAULT
+    };
+    let run = |bytes: &[u8]| with_limits(limits, bytes, ImageType::Webp);
+    let mismatch = Err(Refusal::Malformed(
+        "a WebP bitstream whose size differs from its image",
+    ));
+    for lossy in [true, false] {
+        let still = |canvas: u32, image: u32| {
+            let (kind, data) = webp_bitstream(image, image, lossy);
+            riff(&[(b"VP8X", vp8x(canvas, canvas, 0)), (&kind, data)])
+        };
+        let info = run(&still(8, 8)).unwrap();
+        assert_eq!((info.width, info.height), (8, 8));
+        assert_eq!(run(&still(8, 16)), mismatch, "lossy {lossy}");
+        assert_eq!(run(&still(16, 8)), mismatch, "lossy {lossy}");
+
+        // A frame of 8 by 8 on a canvas of 16 by 16.
+        let animated = |image: u32| {
+            let (kind, data) = webp_bitstream(image, image, lossy);
+            riff(&[
+                (b"VP8X", vp8x(16, 16, 0x02)),
+                (b"ANIM", vec![0; 6]),
+                (b"ANMF", anmf(0, 0, 8, 8, &[(&kind, data)])),
+            ])
+        };
+        let info = run(&animated(8)).unwrap();
+        assert_eq!((info.width, info.height, info.frames), (16, 16, 1));
+        assert_eq!(run(&animated(16)), mismatch, "lossy {lossy}");
+        assert_eq!(run(&animated(4)), mismatch, "lossy {lossy}");
+    }
+}
+
+/// A 72-byte WebP with a 16 by 16 canvas and a `VP8 ` header that says
+/// 16383 by 16383 made image-webp allocate 403 MB before it compared the
+/// sizes. The walk refuses it with its own reason, so the decoder never
+/// runs.
+#[test]
+fn a_lossy_bitstream_larger_than_its_canvas_is_refused_by_the_walk() {
+    let mut vp8 = vec![0u8; 34];
+    // A key frame shown, with a first partition of 24 bytes.
+    let tag: u32 = (24 << 5) | 0x10;
+    vp8[..3].copy_from_slice(&tag.to_le_bytes()[..3]);
+    vp8[3..6].copy_from_slice(&[0x9d, 0x01, 0x2a]);
+    vp8[6..10].copy_from_slice(&[0xFF, 0x3F, 0xFF, 0x3F]);
+    let bytes = riff(&[(b"VP8X", vp8x(16, 16, 0)), (b"VP8 ", vp8)]);
+    assert_eq!(bytes.len(), 72);
+    assert_eq!(
+        inspect(&bytes, ImageType::Webp),
+        Err(Refusal::Malformed(
+            "a WebP bitstream whose size differs from its image"
+        ))
+    );
+}
+
+/// A simple WebP has no canvas: the walk takes the size from the
+/// bitstream header, and checks the limits against it.
+#[test]
+fn a_simple_webp_takes_its_size_from_the_bitstream() {
+    // Lossy: 32 by 32 pixels coded as 2 by 2 macroblocks, with the header
+    // set to a smaller size in the same macroblocks, and to a larger one.
+    let (_, mut data) = webp_bitstream(32, 32, true);
+    vp8_set_size(&mut data, 20, 24);
+    let info = inspect(&riff(&[(b"VP8 ", data.clone())]), ImageType::Webp).unwrap();
+    assert_eq!((info.width, info.height), (20, 24));
+    let narrow = Limits {
+        max_width: 24,
+        ..Limits::DEFAULT
+    };
+    vp8_set_size(&mut data, 40, 24);
+    assert_eq!(
+        with_limits(narrow, &riff(&[(b"VP8 ", data.clone())]), ImageType::Webp),
+        Err(Refusal::OverLimit(Limit::Width))
+    );
+    vp8_set_size(&mut data, 16383, 16383);
+    assert_eq!(
+        inspect(&riff(&[(b"VP8 ", data)]), ImageType::Webp),
+        Err(Refusal::OverLimit(Limit::Pixels))
+    );
+
+    // Lossless: the data of 4 by 4 pixels does not decode at the size of
+    // 3 by 2, and the limits apply to the size in the header.
+    let lossless = webp_encode(4, 4, &solid(4, 4, &[9, 9, 9]), false, false);
+    assert_eq!(
+        inspect(&webp_lossless_set_size(&lossless, 3, 2), ImageType::Webp),
+        Err(Refusal::Malformed("the WebP data does not decode"))
+    );
+    let narrow = Limits {
+        max_height: 3,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        with_limits(
+            narrow,
+            &webp_lossless_set_size(&lossless, 4, 5),
+            ImageType::Webp
+        ),
+        Err(Refusal::OverLimit(Limit::Height))
+    );
+}
+
+/// The header fields of a bitstream that the decoder checks, the walk
+/// checks first; and image-webp's buffer for the first lossy partition is
+/// bounded by the chunk.
+#[test]
+fn webp_bitstream_headers_are_checked() {
+    let bad = Err(Refusal::Malformed("a bad WebP bitstream header"));
+    let (_, vp8) = webp_bitstream(8, 8, true);
+    let (_, vp8l) = webp_bitstream(8, 8, false);
+    let simple =
+        |kind: &[u8; 4], data: &[u8]| inspect(&riff(&[(kind, data.to_vec())]), ImageType::Webp);
+    assert!(simple(b"VP8 ", &vp8).is_ok());
+    assert!(simple(b"VP8L", &vp8l).is_ok());
+
+    // An inter frame, a wrong start code, a short header.
+    let mut inter = vp8.clone();
+    inter[0] |= 1;
+    assert_eq!(simple(b"VP8 ", &inter), bad);
+    let mut code = vp8.clone();
+    code[5] = 0x2b;
+    assert_eq!(simple(b"VP8 ", &code), bad);
+    assert_eq!(simple(b"VP8 ", &vp8[..9]), bad);
+    // A first partition that reaches past the chunk: image-webp would
+    // allocate it at its declared size.
+    let mut long = vp8.clone();
+    let tag = u32::from_le_bytes([long[0], long[1], long[2], 0]);
+    let room = (vp8.len() - 10) as u32;
+    let patched = (tag & 0x1F) | ((room + 1) << 5);
+    long[..3].copy_from_slice(&patched.to_le_bytes()[..3]);
+    assert_eq!(
+        simple(b"VP8 ", &long),
+        Err(Refusal::Malformed(
+            "a WebP lossy partition runs past its chunk"
+        ))
+    );
+
+    // A wrong signature, a version other than 0, a short header.
+    let mut signature = vp8l.clone();
+    signature[0] = 0x2e;
+    assert_eq!(simple(b"VP8L", &signature), bad);
+    let mut version = vp8l.clone();
+    version[4] |= 0x20;
+    assert_eq!(simple(b"VP8L", &version), bad);
+    assert_eq!(simple(b"VP8L", &vp8l[..4]), bad);
+}
+
+/// Reserved bits are 0, an alpha chunk is one the decoder reads, and a raw
+/// alpha plane holds one byte per pixel.
+#[test]
+fn webp_alpha_and_reserved_bits() {
+    let (_, vp8) = webp_bitstream(4, 2, true);
+    let raw_alpha = |extra: usize| {
+        let mut alph = vec![0u8];
+        alph.extend(std::iter::repeat_n(200, 8 + extra));
+        alph
+    };
+    let still = |flags: u8, alph: Vec<u8>| {
+        riff(&[
+            (b"VP8X", vp8x(4, 2, flags)),
+            (b"ALPH", alph),
+            (b"VP8 ", vp8.clone()),
+        ])
+    };
+    let info = inspect(&still(0x10, raw_alpha(0)), ImageType::Webp).unwrap();
+    assert!(info.has_alpha);
+    // Without the alpha flag, image-webp never reads the alpha chunk.
+    assert_eq!(
+        inspect(&still(0, raw_alpha(0)), ImageType::Webp),
+        Err(Refusal::Malformed(
+            "a WebP alpha chunk that the header does not announce"
+        ))
+    );
+    // A raw plane with a byte too many, or too few.
+    let size = Err(Refusal::Malformed(
+        "a raw WebP alpha plane whose size differs from its image",
+    ));
+    assert_eq!(inspect(&still(0x10, raw_alpha(1)), ImageType::Webp), size);
+    let mut short = raw_alpha(0);
+    short.pop();
+    assert_eq!(inspect(&still(0x10, short), ImageType::Webp), size);
+    // Reserved bits in the alpha header, the extended header and a frame.
+    let mut reserved = raw_alpha(0);
+    reserved[0] = 0x40;
+    assert_eq!(
+        inspect(&still(0x10, reserved), ImageType::Webp),
+        Err(Refusal::Malformed("a bad WebP alpha header"))
+    );
+    let extended = Err(Refusal::Malformed("a bad WebP extended header"));
+    for flags in [0x11, 0x50, 0x90] {
+        assert_eq!(
+            inspect(&still(flags, raw_alpha(0)), ImageType::Webp),
+            extended
+        );
+    }
+    let mut header = vp8x(4, 2, 0x10);
+    header[2] = 1;
+    let bytes = riff(&[
+        (b"VP8X", header),
+        (b"ALPH", raw_alpha(0)),
+        (b"VP8 ", vp8.clone()),
+    ]);
+    assert_eq!(inspect(&bytes, ImageType::Webp), extended);
+    let animated = |last: u8| {
+        let mut frame = anmf(0, 0, 4, 2, &[(b"VP8 ", vp8.clone())]);
+        frame[15] = last;
+        riff(&[
+            (b"VP8X", vp8x(4, 2, 0x02)),
+            (b"ANIM", vec![0; 6]),
+            (b"ANMF", frame),
+        ])
+    };
+    let two = Limits {
+        max_frames: 2,
+        ..Limits::DEFAULT
+    };
+    assert!(with_limits(two, &animated(0x03), ImageType::Webp).is_ok());
+    assert_eq!(
+        with_limits(two, &animated(0x04), ImageType::Webp),
+        Err(Refusal::Malformed("a bad WebP frame header"))
+    );
+}

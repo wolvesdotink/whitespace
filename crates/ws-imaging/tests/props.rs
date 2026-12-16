@@ -62,6 +62,29 @@ fn seeds() -> &'static [(ImageType, Vec<u8>)] {
                 webp_encode(5, 3, &solid(5, 3, &[1, 2, 3, 128]), false, true),
             ),
             (ImageType::Webp, animated_webp(8, 8, &frames)),
+            // An extended still image with a raw alpha plane, and an
+            // animation of a lossy and a lossless frame inside the canvas,
+            // so mutations reach the bitstream headers, the alpha header
+            // and the frame headers.
+            (ImageType::Webp, {
+                let mut alph = vec![0u8];
+                alph.extend(std::iter::repeat_n(180, 8 * 6));
+                riff(&[
+                    (b"VP8X", vp8x(8, 6, 0x10)),
+                    (b"ALPH", alph),
+                    (b"VP8 ", webp_bitstream(8, 6, true).1),
+                ])
+            }),
+            (ImageType::Webp, {
+                let (lossy_kind, lossy) = webp_bitstream(6, 4, true);
+                let (lossless_kind, lossless) = webp_bitstream(4, 6, false);
+                riff(&[
+                    (b"VP8X", vp8x(10, 8, 0x02)),
+                    (b"ANIM", vec![0; 6]),
+                    (b"ANMF", anmf(2, 4, 6, 4, &[(&lossy_kind, lossy)])),
+                    (b"ANMF", anmf(6, 2, 4, 6, &[(&lossless_kind, lossless)])),
+                ])
+            }),
         ]
     })
 }
@@ -184,7 +207,7 @@ proptest! {
 
     #[test]
     fn mutated_images(
-        seed in 0..12usize,
+        seed in 0..seeds().len(),
         mutations in proptest::collection::vec(mutation(), 1..6),
         declared_other in prop::bool::weighted(0.1),
         other in image_type(),

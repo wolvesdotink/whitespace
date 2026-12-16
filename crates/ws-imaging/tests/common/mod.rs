@@ -210,6 +210,54 @@ fn u24(v: u32) -> [u8; 3] {
     [b[0], b[1], b[2]]
 }
 
+/// The image chunk of a simple WebP of a gradient, as (kind, data).
+pub fn webp_bitstream(width: u32, height: u32, lossy: bool) -> ([u8; 4], Vec<u8>) {
+    let simple = webp_encode(width, height, &gradient_rgb(width, height), lossy, false);
+    let chunk = webp_chunks(&simple).remove(0);
+    assert_eq!(&chunk.0, if lossy { b"VP8 " } else { b"VP8L" });
+    chunk
+}
+
+/// The data of a `VP8X` chunk: flags, then the canvas size.
+pub fn vp8x(width: u32, height: u32, flags: u8) -> Vec<u8> {
+    let mut out = vec![flags, 0, 0, 0];
+    out.extend_from_slice(&u24(width - 1));
+    out.extend_from_slice(&u24(height - 1));
+    out
+}
+
+/// The data of an `ANMF` chunk: the frame's offset and size, 100 ms, no
+/// flags, then its chunks.
+pub fn anmf(x: u32, y: u32, width: u32, height: u32, chunks: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&u24(x / 2));
+    out.extend_from_slice(&u24(y / 2));
+    out.extend_from_slice(&u24(width - 1));
+    out.extend_from_slice(&u24(height - 1));
+    out.extend_from_slice(&u24(100));
+    out.push(0);
+    for (kind, data) in chunks {
+        out.extend_from_slice(*kind);
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(data);
+        if data.len() % 2 == 1 {
+            out.push(0);
+        }
+    }
+    out
+}
+
+/// Sets the width and height in the frame header of `VP8 ` data, keeping
+/// the scaling bits.
+pub fn vp8_set_size(data: &mut [u8], width: u16, height: u16) {
+    assert_eq!(&data[3..6], &[0x9d, 0x01, 0x2a]);
+    for (at, value) in [(6, width), (8, height)] {
+        let old = u16::from_le_bytes([data[at], data[at + 1]]);
+        let new = (old & 0xC000) | value;
+        data[at..at + 2].copy_from_slice(&new.to_le_bytes());
+    }
+}
+
 /// An animated WebP whose frames are lossless RGB images of the full
 /// canvas, each shown for 100 ms.
 pub fn animated_webp(width: u32, height: u32, frames: &[Vec<u8>]) -> Vec<u8> {
