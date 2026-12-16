@@ -51,7 +51,7 @@ To clean up by hand: `rm -rf apps/mobile/e2e/output`. If a run was killed with S
 
 ## How it works
 
-- `global-setup.ts` starts one stack for the whole run: a test hub (through `startHub` of `@whitespace/crypto/test-hub`), the export built with `EXPO_PUBLIC_HUB_URL=/` and that hub's root key, and a server on a free port of 127.0.0.1 that serves the export and forwards the hub's routes by the rules of `../hubProxy.js`, the same code the dev server uses. App and hub share one origin, so the hub needs no CORS headers.
+- `global-setup.ts` starts one stack for the whole run: a test hub (through `startHub` of `@whitespace/crypto/test-hub`), the export built with `EXPO_PUBLIC_HUB_URL=/` and that hub's root key, and a server on a free port of 127.0.0.1 that serves the export and forwards the hub's routes by the rules of `../hubProxy.js`, the same code the dev server uses. App and hub share one origin, so the page calls its own origin and the browser sends no preflight.
 - `playwright.config.ts` has two projects: `phone` (360 by 780, touch) runs every spec, `desktop` (1280 by 800) runs the tests tagged `@desktop`.
 - `fixtures.ts` gives every spec its `test`. After each test it fails if any request left for an origin other than the app's own, or if a script error reached the page.
 - `harness/` starts and stops the parts. `support/` holds the helpers specs use. `specs/` holds the specs.

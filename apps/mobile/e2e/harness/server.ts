@@ -1,5 +1,5 @@
 // Serves an exported web build and forwards the hub's routes to the hub, on
-// one origin, as the dev server does. The hub sends no CORS headers.
+// one origin, as the dev server does and as a deployment that serves both may.
 
 import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
