@@ -40,16 +40,16 @@ test("editing the profile shows the hub's refusal of a taken handle at the field
   const edited = { handle: own.handle, name: "Robin Edited" };
   await handle.fill(own.handle);
   await page.getByTestId("profile-name").fill(edited.name);
-  await page.getByTestId("profile-bio").fill("Photos of bridges and the rivers under them.");
+  const bio = "Photos of bridges and the rivers under them.";
+  await page.getByTestId("profile-bio").fill(bio);
   await page.getByRole("button", { name: text("editProfile.save") }).click();
   await expect(page.getByTestId("profile-header")).toBeVisible();
   await expectProfileHeader(page, edited);
-  await expect(
-    page.getByTestId("profile-header").getByText("Photos of bridges and the rivers under them."),
-  ).toBeVisible();
+  await expect(page.getByTestId("profile-header").getByText(bio)).toBeVisible();
   await shoot(page, "profile edited");
 
   await page.reload();
   await openProfile(page);
   await expectProfileHeader(page, edited);
+  await expect(page.getByTestId("profile-header").getByText(bio)).toBeVisible();
 });
