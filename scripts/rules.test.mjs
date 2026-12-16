@@ -225,14 +225,92 @@ test("a counted baseline refuses a new place and asks to lower the count when on
 test("a crate that parses hostile input must carry the lint block, one that does not exist yet is skipped", () => {
   const files = new Set(["crates/ws-protocol/Cargo.toml", "crates/ws-protocol/src/lib.rs"]);
   const lib = { "crates/ws-protocol/src/lib.rs": `//! Docs.\n\n${HOSTILE_LINTS}\n` };
-  assert.deepEqual(
-    hostileLints(files, (path) => lib[path]),
-    [],
-  );
+  assert.deepEqual(hostileLints(files, (path) => lib[path]).findings, []);
   const without = { "crates/ws-protocol/src/lib.rs": "//! Docs.\n" };
   assert.deepEqual(
-    hostileLints(files, (path) => without[path]).map(({ path }) => path),
+    hostileLints(files, (path) => without[path]).findings.map(({ path }) => path),
     ["crates/ws-protocol/src/lib.rs"],
+  );
+});
+
+test("a hostile crate may not turn its panic lints off, except one statement with a reasoned expect", () => {
+  const lib = "crates/ws-storage-http/src/lib.rs";
+  const parse = "crates/ws-storage-http/src/parse.rs";
+  const files = new Set(["crates/ws-storage-http/Cargo.toml", lib, parse]);
+  const check = (source) =>
+    hostileLints(files, (path) => (path === lib ? `//! Docs.\n\n${HOSTILE_LINTS}\n` : source));
+  const found = (source) => check(source).findings.map(({ path, line }) => `${path}:${line}`);
+  // The past mistake: the block kept word for word, and the lint turned off
+  // after it.
+  const probe = `${HOSTILE_LINTS}\n#![allow(clippy::indexing_slicing, reason = "the parsers check lengths first")]\npub fn first(b: &[u8]) -> u8 { b[0] }\n`;
+  assert.deepEqual(
+    hostileLints(files, () => probe).findings.map(({ path, line }) => `${path}:${line}`),
+    [`${lib}:19`, `${parse}:19`],
+  );
+  // Other spellings that turn a lint off.
+  const off = [
+    "#[allow(",
+    "    clippy::arithmetic_side_effects,",
+    '    reason = "lengths are small"',
+    ")]",
+    "fn add(a: u64, b: u64) -> u64 { a + b }",
+    "#![cfg_attr(not(test), allow(clippy::cast_possible_truncation))]",
+    "#[allow(warnings)]",
+    "fn quiet() {}",
+    // An expect that covers a whole function, or has no real reason, or
+    // also applies to tests, where the lint is off and the build fails.
+    '#[cfg_attr(not(test), expect(clippy::indexing_slicing, reason = "the index is masked first"))]',
+    "fn masked(i: u8) -> u8 { T[usize::from(i & 63)] }",
+    "fn f() {",
+    '    #[cfg_attr(not(test), expect(clippy::indexing_slicing, reason = "fine"))]',
+    "    let c = T[0];",
+    '    #[expect(clippy::indexing_slicing, reason = "the index is masked first")]',
+    "    let d = T[0];",
+    "}",
+  ].join("\n");
+  assert.deepEqual(found(off), [
+    `${parse}:1`,
+    `${parse}:6`,
+    `${parse}:7`,
+    `${parse}:9`,
+    `${parse}:12`,
+    `${parse}:14`,
+  ]);
+  // What passes: an exception on one statement or const item, counted; other
+  // lints; tests; comments and strings.
+  const fine = [
+    "fn symbol(i: u8) -> char {",
+    "    #[cfg_attr(",
+    "        not(test),",
+    '        expect(clippy::indexing_slicing, reason = "index masked to 6 bits; ALPHABET has 64 entries")',
+    "    )]",
+    "    let c = ALPHABET[usize::from(i & 63)];",
+    "    char::from(c)",
+    "}",
+    '#[cfg_attr(not(test), expect(clippy::arithmetic_side_effects, reason = "constants checked when compiling"))]',
+    "const LEN: usize = A + B;",
+    '#[allow(clippy::too_many_arguments, reason = "the inputs of section 11")]',
+    "fn many() {}",
+    "// #[allow(clippy::indexing_slicing)] would hide the index",
+    'const HELP: &str = "#[allow(clippy::indexing_slicing)]";',
+    "#[cfg(test)]",
+    "mod tests {",
+    "    #[allow(clippy::indexing_slicing)]",
+    "    fn t() {}",
+    "}",
+  ].join("\n");
+  const result = check(fine);
+  assert.deepEqual(result.findings, []);
+  assert.deepEqual(
+    result.exceptions.map(({ path, line, lints }) => `${path}:${line}: ${lints.join(", ")}`),
+    [`${parse}:2: clippy::indexing_slicing`, `${parse}:9: clippy::arithmetic_side_effects`],
+  );
+  // A test file of the crate is not checked.
+  assert.deepEqual(
+    hostileLints(new Set([...files, "crates/ws-storage-http/src/tests.rs"]), (path) =>
+      path === lib ? HOSTILE_LINTS : path.endsWith("tests.rs") ? "#![allow(warnings)]" : "",
+    ).findings,
+    [],
   );
 });
 

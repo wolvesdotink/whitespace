@@ -201,6 +201,127 @@ export function secretLiteral(path, text) {
 }
 
 // ---------------------------------------------------------------------------
+// Reading Rust sources
+
+// Literals whose contents must not count as code. The `u` flag makes a
+// character outside the basic plane one character.
+const RUST_LITERAL = [
+  /b?r(#*)"[\s\S]*?"\1/uy,
+  /b?"(?:[^"\\]|\\[\s\S])*"/uy,
+  /b?'(?:[^'\\\n]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|[^\n]))'/uy,
+];
+
+/**
+ * A Rust source with comments blanked and the contents of string and
+ * character literals blanked, so brackets, braces and words in them do not
+ * count as code. Every character keeps its offset and line.
+ */
+export function rustCode(text) {
+  const blank = (s) => s.replace(/[^\n]/g, " ");
+  const out = [];
+  let i = 0;
+  let plain = 0;
+  const flush = (to) => {
+    out.push(text.slice(plain, to));
+  };
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "/" && text[i + 1] === "/") {
+      const end = text.indexOf("\n", i);
+      const stop = end === -1 ? text.length : end;
+      flush(i);
+      out.push(blank(text.slice(i, stop)));
+      i = plain = stop;
+      continue;
+    }
+    if (c === "/" && text[i + 1] === "*") {
+      let depth = 0;
+      let j = i;
+      while (j < text.length) {
+        if (text[j] === "/" && text[j + 1] === "*") {
+          depth++;
+          j += 2;
+        } else if (text[j] === "*" && text[j + 1] === "/") {
+          depth--;
+          j += 2;
+          if (depth === 0) break;
+        } else j++;
+      }
+      flush(i);
+      out.push(blank(text.slice(i, j)));
+      i = plain = j;
+      continue;
+    }
+    if ((c === '"' || c === "'" || c === "b" || c === "r") && !/[\w]/.test(text[i - 1] ?? "")) {
+      const literal = RUST_LITERAL.map((pattern) => {
+        pattern.lastIndex = i;
+        return pattern.exec(text);
+      }).find((m) => m !== null);
+      if (literal !== undefined) {
+        const end = i + literal[0].length;
+        flush(i);
+        const open = literal[0].indexOf(literal[0].includes('"') ? '"' : "'") + 1;
+        out.push(
+          literal[0].slice(0, open),
+          blank(literal[0].slice(open, -1)),
+          literal[0].slice(-1),
+        );
+        i = plain = end;
+        continue;
+      }
+    }
+    i++;
+  }
+  flush(text.length);
+  return out.join("");
+}
+
+/**
+ * The attributes of a Rust source: the text of each (`#[...]` or `#![...]`),
+ * the same text with literals and comments blanked, its 1-based line,
+ * whether it is an outer attribute, and the code that follows it, after any
+ * further attributes.
+ */
+export function rustAttributes(text) {
+  const code = rustCode(text);
+  const attributes = [];
+  for (const start of code.matchAll(/#!?\[/g)) {
+    let depth = 0;
+    let end = start.index;
+    for (; end < code.length; end++) {
+      if (code[end] === "[") depth++;
+      else if (code[end] === "]" && --depth === 0) break;
+    }
+    let after = end + 1;
+    for (;;) {
+      const skip = /\s*/y;
+      skip.lastIndex = after;
+      after += skip.exec(code)[0].length;
+      if (!code.startsWith("#[", after)) break;
+      let inner = 0;
+      for (; after < code.length; after++) {
+        if (code[after] === "[") inner++;
+        else if (code[after] === "]" && --inner === 0) break;
+      }
+      after++;
+    }
+    attributes.push({
+      text: text.slice(start.index, end + 1),
+      code: code
+        .slice(start.index, end + 1)
+        .replace(/\s+/g, " ")
+        .replace(/\s*([()[\],])\s*/g, "$1"),
+      line: code.slice(0, start.index).split("\n").length,
+      outer: start[0] === "#[",
+      next: code
+        .slice(after, code.indexOf("\n", after) === -1 ? undefined : code.indexOf("\n", after))
+        .trim(),
+    });
+  }
+  return attributes;
+}
+
+// ---------------------------------------------------------------------------
 // Tests that read the wall clock or wait for a fixed time
 //
 // A test that reads the date passes or fails by the hour it runs, and a test
@@ -402,21 +523,72 @@ export const HOSTILE_LINTS = `// Bytes from strangers reach this crate. In code 
     )
 )]`;
 
-/** Every hostile crate's lib.rs carries the lint block. */
+// The lints of HOSTILE_LINTS, and the groups that would turn them off too.
+const HOSTILE_LINT_NAMES = [...HOSTILE_LINTS.matchAll(/clippy::[a-z_]+/g)].map((m) => m[0]);
+const LINT_GROUPS = ["clippy::restriction", "warnings"];
+
+/** Words in a reason; three make the shortest reason that says why. */
+const words = (reason) => reason.match(/\p{L}[\p{L}\p{N}'-]*/gu)?.length ?? 0;
+
+// What an exception may sit on: one statement or one `const` item, never an
+// item that holds more code (a function, a module, an impl block).
+const WHOLE_ITEM =
+  /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|extern\s+"[^"]*"\s+)*(?:fn|mod|impl|trait|struct|enum|union|static|type|use|extern|macro_rules!)\b/;
+
+/**
+ * Every hostile crate's lib.rs carries the lint block, and no code of the
+ * crate outside tests turns one of its lints off. The one exception is
+ * `#[cfg_attr(not(test), expect(<lint>, reason = "..."))]` on a single
+ * statement or `const` item, with a reason of at least three words: an
+ * `expect` fails the build once the code no longer needs it, and the
+ * report counts every one. `exceptions` lists them.
+ */
 export function hostileLints(files, read) {
-  return HOSTILE_CRATES.filter((crate) => files.has(`${crate}/Cargo.toml`)).flatMap((crate) => {
+  const findings = [];
+  const exceptions = [];
+  for (const crate of HOSTILE_CRATES.filter((c) => files.has(`${c}/Cargo.toml`))) {
     const lib = `${crate}/src/lib.rs`;
-    if (files.has(lib) && read(lib).includes(HOSTILE_LINTS)) return [];
-    return [
-      {
+    if (!files.has(lib) || !read(lib).includes(HOSTILE_LINTS)) {
+      findings.push({
         rule: "hostile-lints",
         path: lib,
         line: 1,
         message:
           "this crate parses bytes from strangers, so its lib.rs must carry HOSTILE_LINTS from scripts/rules.mjs verbatim, after the crate documentation",
-      },
-    ];
-  });
+      });
+    }
+    for (const path of [...files].filter((f) => f.startsWith(`${crate}/src/`)).sort()) {
+      if (!path.endsWith(".rs") || isRustTestFile(path)) continue;
+      const text = read(path);
+      const tests = cfgTestRanges(text);
+      for (const attribute of rustAttributes(text)) {
+        if (tests.some(([a, b]) => attribute.line - 1 >= a && attribute.line - 1 <= b)) continue;
+        const named = [...HOSTILE_LINT_NAMES, ...LINT_GROUPS].filter((lint) =>
+          new RegExp(`(?<![\\w:])${lint}(?![\\w])`).test(attribute.code),
+        );
+        if (named.length === 0 || !/\b(?:allow|expect)\s*\(/.test(attribute.code)) continue;
+        const reason = attribute.text.match(/\breason\s*=\s*"((?:[^"\\]|\\.)*)"/)?.[1] ?? "";
+        const exception =
+          attribute.outer &&
+          !/\ballow\s*\(/.test(attribute.code) &&
+          /^#\[cfg_attr\(\s*not\(\s*test\s*\)\s*,\s*expect\(/.test(attribute.code) &&
+          !named.some((lint) => LINT_GROUPS.includes(lint)) &&
+          words(reason) >= 3 &&
+          !WHOLE_ITEM.test(attribute.next);
+        if (exception) {
+          exceptions.push({ path, line: attribute.line, lints: named, reason });
+          continue;
+        }
+        findings.push({
+          rule: "hostile-lints",
+          path,
+          line: attribute.line,
+          message: `${named.join(", ")} turned off in a crate that reads bytes from strangers: write the code so the lint passes, or put #[cfg_attr(not(test), expect(<lint>, reason = "<why it cannot fail>"))] on the one statement, with a reason of at least three words (docs/engineering.md, "Types that refuse wrong states")`,
+        });
+      }
+    }
+  }
+  return { findings, exceptions };
 }
 
 /** The rules that look at one file at a time. */

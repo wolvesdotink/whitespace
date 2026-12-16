@@ -49,7 +49,10 @@ for (const path of files) {
   const text = read(path);
   for (const rule of FILE_RULES) findings.push(...rule(path, text));
 }
-findings.push(...hostileLints(files, read));
+// Exceptions to the panic lints are allowed one statement at a time, and
+// counted in the report so a review sees them grow.
+const hostile = hostileLints(files, read);
+findings.push(...hostile.findings);
 
 // Route tables restate the API; api/openapi.json is generated from the code
 // and a test keeps it current.
@@ -101,3 +104,9 @@ if (findings.length > 0) {
   process.exit(1);
 }
 console.log(`scripts/check.mjs: ${files.size} files, no findings`);
+console.log(
+  `hostile-lints: ${hostile.exceptions.length} exception(s) to the panic lints${hostile.exceptions.length > 0 ? ":" : ""}`,
+);
+for (const { path, line, lints, reason } of hostile.exceptions) {
+  console.log(`  ${path}:${line}: ${lints.join(", ")}: ${reason}`);
+}
