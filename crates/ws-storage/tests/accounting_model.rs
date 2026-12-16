@@ -66,6 +66,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use ws_protocol::{AccountId, ContentId, GrantId, MediaType, UnixTime};
 use ws_storage::rules::is_live;
 use ws_storage::{
@@ -1241,39 +1242,57 @@ async fn run_sequence(pool: &PgPool, seed: u64) {
     }
 }
 
-async fn run_range(pool: PgPool, first: u64) {
+/// Runs the sequences from seed `first` on the test's database.
+///
+/// A sequence runs one step after another, so it needs one connection at
+/// a time. The pool here keeps at most two. The pools of all tests in a
+/// test binary draw from one limit of 20 connections that `sqlx::test`
+/// sets for the process, and a pool keeps up to five by default: a
+/// returned connection reaches the pool a moment later, so a busy test
+/// opens more. Four of these long tests then held all 20, mostly idle,
+/// and the tests that started after them waited for a connection until
+/// the pool gave up after 30 seconds.
+async fn run_range(pool_opts: PgPoolOptions, connect_opts: PgConnectOptions, first: u64) {
+    let pool = pool_opts
+        .max_connections(2)
+        .connect_with(connect_opts)
+        .await
+        .unwrap();
     PgStateStore::new(pool.clone()).migrate().await.unwrap();
     for seed in first..first + SEQUENCES {
         run_sequence(&pool, seed).await;
     }
+    // sqlx::test drops the database after the test, which needs every
+    // connection closed.
+    pool.close().await;
 }
 
 #[sqlx::test(migrations = false)]
-async fn accounting_model_seeds_0(pool: PgPool) {
-    run_range(pool, 0).await;
+async fn accounting_model_seeds_0(pool_opts: PgPoolOptions, connect_opts: PgConnectOptions) {
+    run_range(pool_opts, connect_opts, 0).await;
 }
 
 #[sqlx::test(migrations = false)]
-async fn accounting_model_seeds_1(pool: PgPool) {
-    run_range(pool, SEQUENCES).await;
+async fn accounting_model_seeds_1(pool_opts: PgPoolOptions, connect_opts: PgConnectOptions) {
+    run_range(pool_opts, connect_opts, SEQUENCES).await;
 }
 
 #[sqlx::test(migrations = false)]
-async fn accounting_model_seeds_2(pool: PgPool) {
-    run_range(pool, 2 * SEQUENCES).await;
+async fn accounting_model_seeds_2(pool_opts: PgPoolOptions, connect_opts: PgConnectOptions) {
+    run_range(pool_opts, connect_opts, 2 * SEQUENCES).await;
 }
 
 #[sqlx::test(migrations = false)]
-async fn accounting_model_seeds_3(pool: PgPool) {
-    run_range(pool, 3 * SEQUENCES).await;
+async fn accounting_model_seeds_3(pool_opts: PgPoolOptions, connect_opts: PgConnectOptions) {
+    run_range(pool_opts, connect_opts, 3 * SEQUENCES).await;
 }
 
 #[sqlx::test(migrations = false)]
-async fn accounting_model_seeds_4(pool: PgPool) {
-    run_range(pool, 4 * SEQUENCES).await;
+async fn accounting_model_seeds_4(pool_opts: PgPoolOptions, connect_opts: PgConnectOptions) {
+    run_range(pool_opts, connect_opts, 4 * SEQUENCES).await;
 }
 
 #[sqlx::test(migrations = false)]
-async fn accounting_model_seeds_5(pool: PgPool) {
-    run_range(pool, 5 * SEQUENCES).await;
+async fn accounting_model_seeds_5(pool_opts: PgPoolOptions, connect_opts: PgConnectOptions) {
+    run_range(pool_opts, connect_opts, 5 * SEQUENCES).await;
 }

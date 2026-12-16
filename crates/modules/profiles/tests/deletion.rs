@@ -13,7 +13,9 @@ fn secs(at: u64) -> i64 {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_deleted_account_is_hidden_at_once_and_erased_by_its_handler(pool: sqlx::PgPool) {
+async fn a_deleted_account_s_profile_is_hidden_at_once_and_erased_by_its_handler(
+    pool: sqlx::PgPool,
+) {
     let site = Site::start(pool.clone()).await;
     let gone = account(1);
     let other = account(2);

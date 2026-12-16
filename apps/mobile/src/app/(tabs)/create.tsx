@@ -1,5 +1,10 @@
-import { NotBuiltScreen } from "../../components/NotBuiltScreen";
+import { AccountNeeded } from "../../components/AccountNeeded";
+import { ComposeScreen } from "../../compose/ComposeScreen";
+import { useSession } from "../../session/SessionProvider";
 
+/** Writes a text post as the signed-in account. */
 export default function CreateScreen() {
-  return <NotBuiltScreen icon="camera" titleId="create.title" bodyId="create.body" />;
+  const { state } = useSession();
+  if (state.status === "signed_in") return <ComposeScreen api={state.api} />;
+  return <AccountNeeded icon="create" />;
 }

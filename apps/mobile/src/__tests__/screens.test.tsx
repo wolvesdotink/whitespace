@@ -1,3 +1,4 @@
+import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, renderRouter, screen } from "expo-router/testing-library";
 import { Platform } from "react-native";
 import { ROUTES } from "../testing/routes";
@@ -13,6 +14,13 @@ async function renderAt(languageTags: string[], initialUrl = "/") {
   await renderRouter(ROUTES, { initialUrl });
 }
 
+// The tests run without the native core, as a phone build does today, so
+// every tab that needs an account says that this build has none.
+const NO_ACCOUNTS = {
+  en: "Accounts are not in this build yet",
+  de: "Konten gibt es in dieser Version noch nicht",
+} as const;
+
 /**
  * Each tab with its URL, tab name and the title its screen shows, in both
  * languages. `spoken` is the name VoiceOver reads on iOS, where the tabs are
@@ -23,19 +31,19 @@ const TABS = [
     url: "/",
     tab: { en: "Home", de: "Start" },
     spoken: { en: "Home, tab, 1 of 5", de: "Start, Tab, 1 von 5" },
-    title: { en: "Nothing here yet", de: "Hier ist noch nichts" },
+    title: NO_ACCOUNTS,
   },
   {
     url: "/explore",
     tab: { en: "Explore", de: "Entdecken" },
     spoken: { en: "Explore, tab, 2 of 5", de: "Entdecken, Tab, 2 von 5" },
-    title: { en: "Explore is not built yet", de: "Entdecken gibt es noch nicht" },
+    title: NO_ACCOUNTS,
   },
   {
     url: "/create",
     tab: { en: "Create", de: "Erstellen" },
     spoken: { en: "Create, tab, 3 of 5", de: "Erstellen, Tab, 3 von 5" },
-    title: { en: "Posting is not built yet", de: "Posten geht noch nicht" },
+    title: NO_ACCOUNTS,
   },
   {
     url: "/messages",
@@ -47,10 +55,7 @@ const TABS = [
     url: "/profile",
     tab: { en: "Profile", de: "Profil" },
     spoken: { en: "Profile, tab, 5 of 5", de: "Profil, Tab, 5 von 5" },
-    title: {
-      en: "Accounts are not in this build yet",
-      de: "Konten gibt es in dieser Version noch nicht",
-    },
+    title: NO_ACCOUNTS,
   },
 ] as const;
 
@@ -67,6 +72,19 @@ describe.each(LANGUAGES)("in %s", (language, tag) => {
       expect(screen.getByRole("button", { name: tab.spoken[language] })).toBeOnTheScreen();
     }
   });
+
+  it.each(["/u/alice", "/followers", "/following"])(
+    "says at %s that this build has no accounts, with a way back",
+    async (url) => {
+      await renderAt([tag], url);
+      expect(screen.getByRole("heading", { name: NO_ACCOUNTS[language] })).toBeOnTheScreen();
+      expect(screen).toHavePathname(url);
+      await fireEvent.press(
+        screen.getByRole("button", { name: MESSAGES[language]["common.back"] }),
+      );
+      expect(screen).toHavePathname("/");
+    },
+  );
 
   it("names the tabs on iOS with their position and selects the current one", async () => {
     await renderAt([tag], "/messages");
@@ -106,28 +124,9 @@ describe("tab bar", () => {
 });
 
 describe("home", () => {
-  it("leads from the empty feed to Explore", async () => {
-    await renderAt(["en-US"]);
-    expect(
-      screen.getByText("Follow people to see their posts here, newest first."),
-    ).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("button", { name: "Find people in Explore" }));
-    expect(screen.getByRole("heading", { name: "Explore is not built yet" })).toBeOnTheScreen();
-    expect(screen).toHavePathname("/explore");
-  });
-
-  it("shows your story first in the story row, and it leads to Create", async () => {
-    await renderAt(["de-DE"]);
-    // The visible name is hidden from screen readers. The button label says it.
-    expect(screen.getByText("Deine Story", { includeHiddenElements: true })).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("button", { name: "Zu deiner Story hinzufügen" }));
-    expect(screen).toHavePathname("/create");
-  });
-
-  it("starts with stories without a logo", async () => {
+  it("starts without a logo", async () => {
     await renderAt(["en-US"]);
     expect(screen.queryByRole("img", { name: "Whitespace" })).toBeNull();
-    expect(screen.getByTestId("story-own")).toBeOnTheScreen();
   });
 });
 
@@ -144,12 +143,12 @@ describe("messages", () => {
 describe("locales", () => {
   it("falls back to English for an unsupported locale", async () => {
     await renderAt(["fr-FR"]);
-    expect(screen.getByText("Nothing here yet")).toBeOnTheScreen();
+    expect(screen.getByText(NO_ACCOUNTS.en)).toBeOnTheScreen();
   });
 
   it("uses the first supported locale in the device's list", async () => {
     await renderAt(["fr-FR", "de-AT"]);
-    expect(screen.getByText("Hier ist noch nichts")).toBeOnTheScreen();
+    expect(screen.getByText(NO_ACCOUNTS.de)).toBeOnTheScreen();
   });
 
   it("lays out left to right for English", async () => {
@@ -159,7 +158,7 @@ describe("locales", () => {
 
   it("stays left to right when the device uses an RTL language we do not ship", async () => {
     await renderAt(["ar-EG"]);
-    expect(screen.getByText("Nothing here yet")).toBeOnTheScreen();
+    expect(screen.getByText(NO_ACCOUNTS.en)).toBeOnTheScreen();
     expect(screen.getByTestId("i18n-root")).toHaveStyle({ direction: "ltr" });
   });
 });

@@ -1,6 +1,7 @@
 import { PillButton, Text, useTheme } from "@whitespace/ui";
-import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Platform, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { View } from "react-native";
+import { type FocusTarget, focus } from "../components/focus";
 
 export type ConfirmProps = {
   /** What will happen, in plain words, already translated. */
@@ -12,14 +13,7 @@ export type ConfirmProps = {
   busy?: boolean;
 };
 
-type Handle = ComponentRef<typeof View>;
-
-/** Moves keyboard and screen reader focus to `view`. */
-function focus(view: Handle | null): void {
-  if (view === null) return;
-  if (Platform.OS === "web") (view as unknown as HTMLElement).focus?.();
-  else AccessibilityInfo.sendAccessibilityEvent(view, "focus");
-}
+type Handle = FocusTarget;
 
 /**
  * Asks before an action that cannot be undone. It goes in the screen's

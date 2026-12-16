@@ -77,6 +77,8 @@ cargo test --workspace --locked
 
 The integration tests need `DATABASE_URL`. Each test creates its own database on that server and drops it when it passes, so tests do not interfere with each other or with data you keep there.
 
+CI runs the tests with [cargo-nextest](https://nexte.st) and the doc tests with `cargo test --workspace --doc --locked`. `cargo test --workspace --locked` runs the same tests one binary after another. [CONTRIBUTING.md](CONTRIBUTING.md) gives the nextest commands and explains why the dev profile optimises dependencies: the first build takes longer, and the tests run much faster.
+
 JavaScript:
 
 ```sh
@@ -144,13 +146,13 @@ export EXPO_PUBLIC_HUB_ROOT_KEY=$(openssl base64 -A -in .hub/root/root.public)
 pnpm --filter @whitespace/mobile web
 ```
 
-`EXPO_PUBLIC_HUB_URL=/` means the page's own origin, and `WS_HUB_PROXY` names the hub the dev server forwards to. The dev server forwards every route of `api/openapi.json`, and only requests from this machine that name `localhost`, `127.0.0.1` or `[::1]` in their `Host` header: a request from the network gets 403, so `expo start` on the network does not open the local hub to it, and neither does a page of another site whose name resolves to this machine. A hub over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`, so a phone on the network cannot use a local hub this way. If `EXPO_PUBLIC_HUB_URL` names a path, such as `https://example.org/hub`, every request is signed with that path, and the hub must see the same path: a reverse proxy in front of it must not strip or add a prefix. Restart Metro with `--clear` after you change an `EXPO_PUBLIC_` variable, since Metro caches the bundle. Without these variables the profile tab says that the build is not connected to Whitespace, and on iOS and Android that accounts are not in this build yet. The app README, [apps/mobile/README.md](apps/mobile/README.md), says where the web build keeps the keys and what protects them.
+`EXPO_PUBLIC_HUB_URL=/` means the page's own origin, and `WS_HUB_PROXY` names the hub the dev server forwards to. The dev server forwards every route of `api/openapi.json`, and only requests from this machine that name `localhost`, `127.0.0.1` or `[::1]` in their `Host` header: a request from the network gets 403, so `expo start` on the network does not open the local hub to it, and neither does a page of another site whose name resolves to this machine. A hub over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`, so a phone on the network cannot use a local hub this way. If `EXPO_PUBLIC_HUB_URL` names a path, such as `https://example.org/hub`, every request is signed with that path, and the hub must see the same path: a reverse proxy in front of it must not strip or add a prefix. Restart Metro with `--clear` after you change an `EXPO_PUBLIC_` variable, since Metro caches the bundle. Without these variables the home, explore, create and profile tabs say that the build is not connected to Whitespace, and on iOS and Android that accounts are not in this build yet. To try following, open the app in a second browser profile or a private window: each profile holds its own account. The app README, [apps/mobile/README.md](apps/mobile/README.md), says where the web build keeps the keys and what protects them.
 
 A web build can also call a hub on another origin, such as the app at `http://localhost:8081` and a hub at `http://127.0.0.1:8080`: the hub answers every origin with `Access-Control-Allow-Origin: *` and answers preflights, as "Cross-origin requests" below describes. Set `EXPO_PUBLIC_HUB_URL` to the hub's address and leave `WS_HUB_PROXY` unset. Nothing has to be configured on the hub for it. The browser suite runs the exported app this way in `apps/mobile/e2e/specs/cross-origin.e2e.ts`.
 
 ## Design system
 
-Screens are built from `packages/ui` (`@whitespace/ui`): colour, spacing, radius and type tokens, light and dark themes, the coolicons icon set and a few primitives. The open ring logo appears only at startup. Stories lead straight into the home feed. The tab bar floats over the content on one capsule, which is Liquid Glass on iOS 26 and later and a solid panel elsewhere. [packages/ui/README.md](packages/ui/README.md) lists its rules and explains how to add an icon or change the typeface.
+Screens are built from `packages/ui` (`@whitespace/ui`): colour, spacing, radius and type tokens, light and dark themes, the coolicons icon set and a few primitives. The open ring logo appears only at startup. The home tab is the following feed. The tab bar floats over the content on one capsule, which is Liquid Glass on iOS 26 and later and a solid panel elsewhere. [packages/ui/README.md](packages/ui/README.md) lists its rules and explains how to add an icon or change the typeface.
 
 ## Translations
 

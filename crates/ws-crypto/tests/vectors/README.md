@@ -47,7 +47,7 @@ CI runs the whole `ws-crypto` test suite, vectors and property tests, in these b
 
 | Target | Runner | libcrux path | Job and step |
 |---|---|---|---|
-| `x86_64-unknown-linux-gnu` | `ubuntu-latest` | AVX2, chosen at run time | `rust`, `cargo test --workspace` |
+| `x86_64-unknown-linux-gnu` | `ubuntu-latest` | AVX2, chosen at run time | `rust`, `cargo nextest run --workspace` |
 | `x86_64-unknown-linux-gnu` | `ubuntu-latest` | portable, `LIBCRUX_DISABLE_SIMD256=1` | `rust`, portable step |
 | `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm`, native | NEON | `crypto-aarch64` |
 | `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm`, native | portable, `LIBCRUX_DISABLE_SIMD128=1` | `crypto-aarch64` |

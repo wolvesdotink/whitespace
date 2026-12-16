@@ -18,7 +18,9 @@ async fn graph(site: &Site) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_deleted_account_is_hidden_at_once_and_erased_by_its_handler(pool: sqlx::PgPool) {
+async fn a_deleted_account_s_follows_are_hidden_at_once_and_erased_by_their_handler(
+    pool: sqlx::PgPool,
+) {
     let site = Site::start(pool.clone()).await;
     graph(&site).await;
     let gone = account(1);

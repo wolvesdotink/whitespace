@@ -11,7 +11,9 @@ use ws_crypto::ContentHash;
 use ws_posts::HubMediaKey;
 
 #[sqlx::test(migrations = false)]
-async fn a_deleted_account_is_hidden_at_once_and_erased_by_its_handler(pool: sqlx::PgPool) {
+async fn a_deleted_account_s_posts_are_hidden_at_once_and_erased_by_their_handler(
+    pool: sqlx::PgPool,
+) {
     let site = Site::start(pool.clone()).await;
     let quill = site.creator(account(1), 1).await;
     let fern = site.creator(account(2), 2).await;
