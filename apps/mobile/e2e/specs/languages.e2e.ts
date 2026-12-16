@@ -1,9 +1,17 @@
 import { expect, test } from "../fixtures";
 import {
   appReady,
+  chooseProfile,
+  confirmRecovery,
+  createAccount,
   expectProfileHeader,
   newProfile,
+  openApp,
+  openComposer,
   openProfile,
+  openTab,
+  postButton,
+  signedInAccount,
   uniqueHandle,
 } from "../support/app";
 import { expectNoHorizontalOverflow } from "../support/checks";
@@ -59,4 +67,89 @@ test("a right-to-left name shows in full and fits 360 wide", async ({ page, shoo
   await expectProfileHeader(page, profile);
   await expectNoHorizontalOverflow(page, "profile");
   await shoot(page, "profile");
+});
+
+test.describe("the feed screens in German", () => {
+  test.use({ locale: "de-DE" });
+
+  test("posting, Explore, Messages and the lists read in German and fit 360 wide", async ({
+    page,
+    shoot,
+  }) => {
+    const de = "de" as const;
+    await openApp(page);
+    await createAccount(page, de);
+    await confirmRecovery(page, de);
+    await chooseProfile(page, newProfile("Jördis Übermaß-Beispielname"), de);
+    await expect(
+      page.getByRole("heading", { name: text("feed.title", undefined, de) }),
+    ).toBeVisible();
+    await expect(page).toHaveTitle(text("tabs.home", undefined, de));
+    await expectNoHorizontalOverflow(page, "home");
+    await shoot(page, "home");
+
+    await openTab(page, "tabs.create", de);
+    await expect(
+      page.getByRole("heading", { name: text("compose.title", undefined, de) }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(text("compose.language", { language: "Deutsch" }, de)),
+    ).toBeVisible();
+    await page.getByTestId("compose-text").fill("Ein Beitrag auf Deutsch, mit Umlauten: äöüß.");
+    await page
+      .getByTestId("compose")
+      .getByRole("button", { name: text("compose.post", undefined, de), exact: true })
+      .click();
+    await expect(
+      page.getByTestId("own-timeline").getByText("Ein Beitrag auf Deutsch, mit Umlauten: äöüß."),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByText(text("ownProfile.numbers", { followedBy: 0, follows: 0 }, de)),
+    ).toBeVisible();
+    await expectNoHorizontalOverflow(page, "profile with a post");
+    await shoot(page, "profile with a post");
+
+    await openTab(page, "tabs.explore", de);
+    await expect(
+      page.getByRole("heading", { name: text("find.title", undefined, de) }),
+    ).toBeVisible();
+    await expectNoHorizontalOverflow(page, "explore");
+    await shoot(page, "explore");
+    await openTab(page, "tabs.messages", de);
+    await expect(
+      page.getByRole("heading", { name: text("messages.title", undefined, de) }),
+    ).toBeVisible();
+    await expectNoHorizontalOverflow(page, "messages");
+
+    await openTab(page, "tabs.profile", de);
+    await page.getByRole("link", { name: text("ownProfile.followersLink", undefined, de) }).click();
+    await expect(
+      page.getByRole("heading", { name: text("people.followersTitle", undefined, de) }),
+    ).toBeVisible();
+    await expect(page).toHaveTitle(text("people.followersTitle", undefined, de));
+    await expectNoHorizontalOverflow(page, "followers");
+    await shoot(page, "followers");
+  });
+});
+
+test("a long right-to-left post shows in full and fits 360 wide", async ({ page, shoot }) => {
+  await signedInAccount(page, { handle: uniqueHandle(), name: "ليلى نموذج من مدينة بعيدة جداً" });
+  const sentence =
+    "هذه جملة طويلة باللغة العربية تكتب من اليمين إلى اليسار، وفيها رقم ١٢٣ وكلمة Whitespace في وسطها. ";
+  const body = sentence.repeat(8).trim();
+  await openComposer(page);
+  await page.getByTestId("compose-text").fill(body);
+  await postButton(page).click();
+  // A long post shows as an excerpt first, and in full on request.
+  const timeline = page.getByTestId("own-timeline");
+  const more = timeline.getByRole("button", { name: text("feed.readMore") });
+  await expect(more).toBeVisible({ timeout: 20_000 });
+  await expect(timeline.getByText(body, { exact: true })).toHaveCount(0);
+  await expectNoHorizontalOverflow(page, "profile with a long right-to-left post");
+  await shoot(page, "long right-to-left post");
+  await more.click();
+  await expect(timeline.getByRole("button", { name: text("feed.showLess") })).toBeVisible();
+  await expect(timeline.getByText(body, { exact: true })).toBeVisible();
+  await expectNoHorizontalOverflow(page, "profile with the post open");
+  await shoot(page, "long right-to-left post open");
 });
