@@ -21,9 +21,11 @@
 //!    [`crate::metering`]), then restart recovery, then starts the
 //!    provider's sweep and its usage metering. The step comes first, so
 //!    that nothing changes a hold before it charges the downtime. The
-//!    provider serves nothing before that step and recovery succeeded:
-//!    the API binds its socket, and the background task renews leases,
-//!    only after it returned.
+//!    provider serves nothing before that step was tried and recovery
+//!    succeeded: the API binds its socket, and the background task renews
+//!    leases, only after it returned. A step that fails every try does not
+//!    stop the start: the hub logs the error and starts, and the downtime
+//!    is charged by the next step that succeeds, after recovery.
 //!
 //! # Why the sweep runs here and not in the worker
 //!
@@ -48,7 +50,7 @@ use std::time::Duration;
 
 use axum::Router;
 use sqlx::PgPool;
-use tracing::info;
+use tracing::{error, info};
 use ws_directory::{KeyCheck, KeyError};
 use ws_media::{HostedMedia, ProviderStorage};
 use ws_protocol::directory::{HubKeyRole, HubKeyState};
@@ -61,7 +63,10 @@ use ws_storage::{
 use ws_storage_http::{Background, StorageHttp};
 
 use crate::config::{HostedConfig, RetiredGrantKey};
-use crate::metering::{FIRST_STEP_ATTEMPTS, Meter, MeterFuture, MeterStep, OutboxSink, first_step};
+use crate::metering::{
+    self, FIRST_STEP_ATTEMPTS, FIRST_STEP_PAUSE, Meter, MeterFuture, MeterStep, OutboxSink,
+    first_step,
+};
 
 /// The running hosted provider.
 pub struct Hosted {
@@ -129,11 +134,14 @@ impl Hosted {
 
     /// Waits for a metering step in flight and runs a last one, stops the
     /// sweep, releases the claim on the provider state and closes the
-    /// provider's pool, waiting at most `limit` for each. So a clean
-    /// shutdown loses no served bytes, unless requests are still running
-    /// when the shutdown deadline passes: the chunks they hand out after
-    /// the last step are not metered. Requests still running fail at
-    /// their next storage step.
+    /// provider's pool, waiting at most `limit` for each; the step in
+    /// flight and the last step share one `limit`. So a clean shutdown
+    /// loses no served bytes unless those steps take longer, or requests
+    /// are still running when the shutdown deadline passes: the chunks
+    /// they hand out after the last step are not metered. A step that
+    /// outlasts the wait goes on in its own task, and its served bytes are
+    /// lost unless it commits before the process exits. Requests still
+    /// running fail at their next storage step.
     pub async fn shut_down(self, limit: std::time::Duration) {
         let Self {
             claim,
@@ -316,6 +324,7 @@ pub struct Claimed {
     state: PgStateStore,
     backend: FsBackend,
     claim: StateClaim,
+    first_step_pause: Duration,
 }
 
 impl std::fmt::Debug for Claimed {
@@ -362,19 +371,37 @@ pub async fn claim(config: &HostedConfig, pool: PgPool) -> Result<Claimed, Hoste
         state,
         backend,
         claim,
+        first_step_pause: FIRST_STEP_PAUSE,
     })
 }
 
 impl Claimed {
+    /// The pause after the first failed try of the first metering step,
+    /// which doubles after each further failure: [`FIRST_STEP_PAUSE`]
+    /// unless this changes it. Tests shorten it.
+    #[must_use]
+    pub fn first_step_pause(mut self, pause: Duration) -> Self {
+        self.first_step_pause = pause;
+        self
+    }
+
     /// Starts the provider on the claimed state: a metering step, then
     /// restart recovery, then the sweep and the metering task. `keys` are
     /// the hub keys the directory checked at start, with
     /// [`grant_key_check`]; the provider verifies with the grant keys
     /// [`hub_keys`] takes from them.
     ///
+    /// The metering step is tried [`FIRST_STEP_ATTEMPTS`] times. If every
+    /// try fails, the start logs the error and goes on without the step,
+    /// unless this process lost its claim on the provider state
+    /// ([`metering::stops_start`]): the meter must not keep the hub down.
+    /// Recovery then runs before a step charges the downtime, and the
+    /// metering task keeps trying every interval.
+    ///
     /// # Errors
     ///
-    /// A [`HostedError`] if any step fails. The caller does not serve then.
+    /// A [`HostedError`] if any other step fails. The caller does not
+    /// serve then.
     pub async fn start(
         self,
         config: &HostedConfig,
@@ -401,6 +428,7 @@ impl Claimed {
             state,
             backend,
             claim,
+            first_step_pause,
         } = self;
         let options = ProviderOptions {
             uploads: UploadPolicy::new()
@@ -437,10 +465,17 @@ impl Claimed {
             let sink = Arc::clone(&sink);
             Box::pin(async move { provider.meter(sink).await })
         });
-        let first = first_step(&step, FIRST_STEP_ATTEMPTS, Duration::from_secs(1))
-            .await
-            .map_err(|err| HostedError::Storage(crate::metering::start_failure(&err)))?;
-        info!(?first.interval, "hosted storage usage metered at start");
+        // A step that cannot succeed, such as one that charges more
+        // accounts than its time limit allows, must not keep the hub down:
+        // after the last try the hub logs the error and starts. Recovery
+        // then changes holds before the next step charges the downtime.
+        match first_step(&step, FIRST_STEP_ATTEMPTS, first_step_pause).await {
+            Ok(first) => info!(?first.interval, "hosted storage usage metered at start"),
+            Err(err) if metering::stops_start(&err) => {
+                return Err(HostedError::Storage(metering::loggable(&err)));
+            }
+            Err(err) => error!("{}", metering::start_without_first_step(&err)),
+        }
         let report = provider.recover().await.map_err(|err| storage(&err))?;
         info!(?report, "hosted storage recovered");
         let meter = Meter::start(step, config.meter_interval);

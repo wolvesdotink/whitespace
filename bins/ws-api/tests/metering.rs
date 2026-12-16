@@ -423,6 +423,105 @@ async fn the_start_meters_the_downtime_before_recovery_changes_a_hold(pool: PgPo
     assert_eq!(served, 10_000);
 }
 
+/// Log lines, as an operator reads them, while the guard lives.
+fn capture_logs() -> (
+    std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    tracing::subscriber::DefaultGuard,
+) {
+    #[derive(Clone)]
+    struct Lines(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Lines {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let writer = Lines(std::sync::Arc::clone(&lines));
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    (lines, tracing::subscriber::set_default(subscriber))
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_start_whose_first_step_fails_every_try_still_serves(pool: PgPool) {
+    let lock_timeout = Duration::from_millis(200);
+    let Hub {
+        setup,
+        hosted,
+        clock,
+        _dir: dir,
+    } = start_in(&pool, TempDir::new(), ManualClock::new(now()), lock_timeout).await;
+    let owner = setup.device().await;
+    let bytes = vec![0x37; 5_000];
+    let id = store(&setup, &owner, &bytes).await;
+    let cursor = clock.now();
+    hosted.shut_down(WAIT_LIMIT).await;
+    drop(setup);
+    let stored_cursor = outbox_and_cursor(&pool).await.1;
+
+    // Fifteen minutes down. Another transaction holds the owner's account
+    // row as a deletion does, so every try of the restart's first step,
+    // which charges the owner for the downtime, runs out of its limit, as
+    // a step that charges too many accounts does.
+    clock.advance(900);
+    let mut deletion = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("SELECT 1 FROM identity.accounts WHERE account = $1 FOR UPDATE")
+        .bind(&owner.account.as_bytes()[..])
+        .execute(&mut *deletion)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let (lines, guard) = capture_logs();
+    let hub = start_in(&pool, dir, clock, lock_timeout).await;
+    drop(guard);
+    let logged =
+        String::from_utf8_lossy(&lines.lock().unwrap_or_else(|err| err.into_inner())).into_owned();
+    let errors: Vec<&str> = logged
+        .lines()
+        .filter(|line| line.contains("ERROR"))
+        .collect();
+    let setting = "raise WS_STORAGE_METER_LOCK_TIMEOUT_MS";
+    assert_eq!(
+        errors.iter().filter(|line| line.contains(setting)).count(),
+        5,
+        "one error per try: {logged}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|line| line.contains("The hub starts without a first metering step")),
+        "{logged}"
+    );
+    // The step committed nothing: the cursor is where the last one left it.
+    assert_eq!(outbox_and_cursor(&pool).await.1, stored_cursor);
+    deletion
+        .rollback()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    // The hub serves, and the next step charges from the old cursor.
+    assert_eq!(download(&hub.setup, &owner, id).await, bytes);
+    hub.clock.advance(600);
+    let metered = hub
+        .hosted
+        .meter_now()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(metered.interval, Some((cursor, hub.clock.now())));
+    run_outbox(&pool).await;
+    let (_, stored, served) = usage(&hub.setup, &owner).await;
+    assert_eq!(stored, 5_000 * 1_500, "the downtime and the time after it");
+    assert_eq!(served, 5_000);
+}
+
 /// The ids of the outbox's events and the metering cursor.
 async fn outbox_and_cursor(pool: &PgPool) -> (Vec<uuid::Uuid>, Option<i64>) {
     let events: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM ws_core.events ORDER BY id")

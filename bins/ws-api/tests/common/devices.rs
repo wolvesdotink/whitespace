@@ -193,14 +193,15 @@ impl Setup {
         let hosted = match manual {
             None => hosted,
             Some(((config, provider_pool), provider_clock)) => Some(
-                ws_api::hosted::start_with_clock(
-                    config,
-                    directory.keys(),
-                    provider_pool,
-                    provider_clock,
-                )
-                .await
-                .unwrap_or_else(|err| panic!("{err}")),
+                // A short pause between the tries of the first metering
+                // step, so a start whose step fails every try is quick.
+                ws_api::hosted::claim(config, provider_pool)
+                    .await
+                    .unwrap_or_else(|err| panic!("{err}"))
+                    .first_step_pause(std::time::Duration::from_millis(10))
+                    .start_with_clock(config, directory.keys(), provider_clock)
+                    .await
+                    .unwrap_or_else(|err| panic!("{err}")),
             ),
         };
         if hosted.is_some() {

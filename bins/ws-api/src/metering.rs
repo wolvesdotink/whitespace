@@ -11,6 +11,10 @@
 //! and before the hub serves, renews leases or sweeps, so the first step
 //! after a downtime charges every hold that ended meanwhile up to its end,
 //! and no hold that recovery or a renewal raises for the time before it.
+//! If it fails every try, the hub logs the error and starts anyway
+//! ([`start_without_first_step`]); the downtime is then charged by the
+//! next step that succeeds, after recovery changed holds, which costs at
+//! most one downtime of precision for the holds that changed.
 //! [`Meter`] then runs a step every `WS_STORAGE_METER_INTERVAL_SECS`, and
 //! one more at shutdown. A crash loses the served bytes counted since the
 //! last step that committed: one interval while steps succeed, more while
@@ -20,8 +24,11 @@
 //! the holds, and `WS_STORAGE_METER_LOCK_TIMEOUT_MS` the part that holds
 //! account standings, see [`OutboxSink`]. A step that runs past either
 //! fails with [`StorageError::MeteringTimedOut`] and is logged as the
-//! error "metering step exceeded its statement timeout" with the setting
-//! to raise; a first step that does stops the start with the same words.
+//! error "metering step was cancelled or exceeded its statement timeout"
+//! with the setting to raise, once for each failed step, so the error
+//! repeats every interval while steps keep failing. A first step that
+//! fails every try logs the same words and that the hub starts without
+//! it.
 //!
 //! No log line here names an account or a content id: an error is logged
 //! by its kind only.
@@ -232,9 +239,11 @@ pub fn timeout_setting(part: MeteringPart) -> &'static str {
     }
 }
 
-/// Why the hub refuses to start after the first metering step failed:
-/// for a step that ran out of time, the setting to raise.
-pub fn start_failure(error: &StorageError) -> String {
+/// What a log line says about a failed metering step. A step that the
+/// server ended names the setting to raise: the server reports a
+/// cancelled statement and one past its statement timeout with the same
+/// code, so the words fit both.
+pub fn failure_message(error: &StorageError) -> String {
     match error {
         StorageError::MeteringTimedOut(part) => {
             let setting = timeout_setting(*part);
@@ -246,24 +255,46 @@ pub fn start_failure(error: &StorageError) -> String {
                 ),
             };
             format!(
-                "metering step exceeded its statement timeout in {part}. The hub does not \
-                 start until a step succeeds; raise {setting}{bound}"
+                "metering step was cancelled or exceeded its statement timeout in {part}; if it \
+                 ran out of time, raise {setting}{bound}"
             )
         }
-        other => loggable(other),
+        other => format!("metering step failed: {}", loggable(other)),
     }
 }
 
-/// Logs a failed metering step: a step that ran out of time as an error of
-/// its own that names the setting, any other failure as a warning.
-fn log_failure(error: &StorageError, what: &'static str) {
+/// Whether a failed first metering step stops the start: only when this
+/// process does not hold the provider state, which recovery and every
+/// request need too. Any other failure, such as a step past its time
+/// limit, a failing sink or a database error in the step, is logged and
+/// the hub starts without the step (see [`start_without_first_step`]).
+pub fn stops_start(error: &StorageError) -> bool {
+    matches!(
+        error,
+        StorageError::StateLost
+            | StorageError::StateClaimed
+            | StorageError::StateOwned
+            | StorageError::StateMismatch(_)
+    )
+}
+
+/// The error the hub logs when it starts after its first metering step
+/// failed every try.
+pub fn start_without_first_step(error: &StorageError) -> String {
+    format!(
+        "{}. The hub starts without a first metering step: restart recovery runs before the \
+         downtime is charged, and the metering task keeps trying every interval",
+        failure_message(error)
+    )
+}
+
+/// Logs a failed metering step as an error that names the setting to raise
+/// when the server ended the step. A step that another step raced is only
+/// a warning: the next step charges its time.
+fn log_failure(error: &StorageError) {
     match error {
-        StorageError::MeteringTimedOut(part) => error!(
-            setting = timeout_setting(*part),
-            part = %part,
-            "metering step exceeded its statement timeout"
-        ),
-        other => warn!(error = %loggable(other), "{what}"),
+        StorageError::MeteringRaced => warn!("{}", failure_message(error)),
+        other => error!("{}", failure_message(other)),
     }
 }
 
@@ -276,14 +307,20 @@ pub type MeterStep = Arc<dyn Fn() -> MeterFuture + Send + Sync>;
 /// How often [`first_step`] tries at start: five times.
 pub const FIRST_STEP_ATTEMPTS: u32 = 5;
 
+/// The pause after the first failed try of [`first_step`] at start: one
+/// second, doubled after each further failure.
+pub const FIRST_STEP_PAUSE: Duration = Duration::from_secs(1);
+
 /// Runs the first metering step of a start, trying up to `attempts` times
-/// with a pause that starts at `pause` and doubles after each failure.
-/// The hub runs it before restart recovery, and before it serves, renews
-/// leases or sweeps.
+/// with a pause that starts at `pause` and doubles after each failure,
+/// and logs each failed try. The hub runs it before restart recovery, and
+/// before it serves, renews leases or sweeps.
 ///
 /// # Errors
 ///
-/// The error of the last attempt. The hub does not serve then.
+/// The error of the last attempt, at once for an error that
+/// [`stops_start`]. The hub starts anyway after any other error, see
+/// [`start_without_first_step`].
 pub async fn first_step(
     step: &MeterStep,
     attempts: u32,
@@ -293,8 +330,8 @@ pub async fn first_step(
     loop {
         match step().await {
             Ok(metered) => return Ok(metered),
-            Err(error) if attempt < attempts => {
-                log_failure(&error, "the first metering step failed");
+            Err(error) if attempt < attempts && !stops_start(&error) => {
+                log_failure(&error);
                 tokio::time::sleep(pause).await;
                 pause = pause.saturating_mul(2);
                 attempt += 1;
@@ -314,9 +351,10 @@ pub struct Meter {
 
 impl Meter {
     /// Starts a task that runs `step` every `interval`, the first time one
-    /// interval from now: [`first_step`] ran the step of the start. A
-    /// failed step is logged by its kind; its served bytes wait for the
-    /// next step.
+    /// interval from now: [`first_step`] ran or tried the step of the
+    /// start. Each failed step is logged as an error by its kind, so the
+    /// error repeats every interval while steps fail; its served bytes
+    /// wait for the next step.
     pub fn start(step: MeterStep, interval: Duration) -> Self {
         let looped = Arc::clone(&step);
         let stopping = CancellationToken::new();
@@ -336,7 +374,7 @@ impl Meter {
                     Ok(metered) => {
                         debug!(?metered.interval, metered.stored_accounts, "usage metered")
                     }
-                    Err(error) => log_failure(&error, "metering usage failed"),
+                    Err(error) => log_failure(&error),
                 }
             }
         });
@@ -357,10 +395,11 @@ impl Meter {
     }
 
     /// Stops the task, waits for a step it is running, and runs a last
-    /// step, so a clean shutdown loses no served bytes, unless requests
-    /// are still running when the shutdown deadline passes. A last step
-    /// that another step raced is tried once more. Waits at most `limit`
-    /// for all of it.
+    /// step. A last step that another step raced is tried once more. Waits
+    /// at most `limit` for all of it, so a clean shutdown loses no served
+    /// bytes unless those steps take longer or requests are still running
+    /// when the shutdown deadline passes. A step that outlasts `limit`
+    /// goes on in its own task: aborting the loop does not stop it.
     pub async fn stop(mut self, limit: Duration) {
         let deadline = Instant::now() + limit;
         self.stopping.cancel();
@@ -378,7 +417,7 @@ impl Meter {
                 Ok(Ok(_)) => return,
                 Ok(Err(StorageError::MeteringRaced)) if attempt == 1 => {}
                 Ok(Err(error)) => {
-                    log_failure(&error, "the last metering step failed");
+                    log_failure(&error);
                     return;
                 }
                 Err(_) => {
@@ -510,23 +549,107 @@ mod tests {
     }
 
     #[test]
-    fn a_start_that_ran_out_of_time_names_the_setting() {
-        let locked = start_failure(&StorageError::MeteringTimedOut(MeteringPart::Sink));
+    fn a_step_that_ran_out_of_time_names_the_setting() {
+        let locked = failure_message(&StorageError::MeteringTimedOut(MeteringPart::Sink));
         assert!(
-            locked.starts_with("metering step exceeded its statement timeout"),
+            locked.starts_with("metering step was cancelled or exceeded its statement timeout"),
             "{locked}"
         );
         assert!(locked.contains("raise WS_STORAGE_METER_LOCK_TIMEOUT_MS, up to 4000"));
-        let read = start_failure(&StorageError::MeteringTimedOut(MeteringPart::Read));
-        assert!(read.starts_with("metering step exceeded its statement timeout"));
+        let read = failure_message(&StorageError::MeteringTimedOut(MeteringPart::Read));
+        assert!(read.starts_with("metering step was cancelled or exceeded its statement timeout"));
         assert!(
             read.contains("raise WS_STORAGE_METER_READ_TIMEOUT_MS"),
             "{read}"
         );
         assert_eq!(
-            start_failure(&StorageError::MeteringRaced),
-            "another metering step ran at the same time"
+            failure_message(&StorageError::MeteringRaced),
+            "metering step failed: another metering step ran at the same time"
         );
+        // A start without its first step says so, with the cause.
+        let start = start_without_first_step(&StorageError::MeteringTimedOut(MeteringPart::Sink));
+        assert!(start.starts_with(&locked), "{start}");
+        assert!(
+            start.contains("The hub starts without a first metering step"),
+            "{start}"
+        );
+    }
+
+    #[test]
+    fn only_a_lost_claim_stops_the_start() {
+        for error in [
+            StorageError::StateLost,
+            StorageError::StateClaimed,
+            StorageError::StateOwned,
+        ] {
+            assert!(stops_start(&error), "{error}");
+        }
+        for error in [
+            StorageError::MeteringTimedOut(MeteringPart::Sink),
+            StorageError::MeteringTimedOut(MeteringPart::Read),
+            StorageError::Metering("the outbox is down".to_owned()),
+            StorageError::MeteringRaced,
+            StorageError::Database(sqlx::Error::PoolTimedOut),
+        ] {
+            assert!(!stops_start(&error), "{error}");
+        }
+    }
+
+    /// Log lines, as an operator reads them, while the guard lives.
+    fn capture() -> (Arc<Mutex<Vec<u8>>>, tracing::subscriber::DefaultGuard) {
+        #[derive(Clone)]
+        struct Lines(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Lines {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let writer = Lines(Arc::clone(&lines));
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        (lines, tracing::subscriber::set_default(subscriber))
+    }
+
+    fn errors(lines: &Mutex<Vec<u8>>, words: &str) -> usize {
+        String::from_utf8_lossy(&lines.lock().unwrap())
+            .lines()
+            .filter(|line| line.contains("ERROR") && line.contains(words))
+            .count()
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn failed_steps_log_an_error_each_time() {
+        let (lines, _guard) = capture();
+        let timed_out = || Err(StorageError::MeteringTimedOut(MeteringPart::Sink));
+        let (scripted, _) = Scripted::new(false, (0..8).map(|_| timed_out()).collect());
+        let step = scripted.step();
+        let first = first_step(&step, FIRST_STEP_ATTEMPTS, FIRST_STEP_PAUSE).await;
+        assert!(
+            matches!(first, Err(StorageError::MeteringTimedOut(_))),
+            "{first:?}"
+        );
+        let setting = "raise WS_STORAGE_METER_LOCK_TIMEOUT_MS";
+        // Each failed try but the last, which the start logs itself.
+        assert_eq!(errors(&lines, setting), 4);
+
+        // The task logs each failed step: three intervals, three errors.
+        let meter = Meter::start(step, Duration::from_secs(60));
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+        }
+        assert_eq!(*scripted.calls.lock().unwrap(), 8);
+        assert_eq!(errors(&lines, setting), 7);
+        drop(meter);
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
