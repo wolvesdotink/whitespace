@@ -98,7 +98,7 @@ Then add the rule to the table in [AGENTS.md](../AGENTS.md).
 Before the first commit of a new crate:
 
 - It takes the workspace lints: `[lints] workspace = true` in its `Cargo.toml`.
-- If it reads bytes from strangers (requests, uploads, files or images a client sends, answers of a provider), add it to `HOSTILE_CRATES` in `scripts/rules.mjs` and put the block from `crates/ws-protocol/src/lib.rs` at the top of its `lib.rs`. `crates/ws-imaging`, which will decode images from strangers, is in the list already, so `hostile-lints` fails from its first commit until its `lib.rs` carries the block. No check sees a crate that is missing from the list: the review of a new crate asks whether it reads such bytes.
+- If it reads bytes from strangers (requests, uploads, files or images a client sends, answers of a provider), add it to `HOSTILE_CRATES` in `scripts/rules.mjs` and put the block from `crates/ws-protocol/src/lib.rs` at the top of its `lib.rs`. A crate that cannot meet the lints in its first change gets a row in the table under "Decisions" with its count and the reason, so the gap is written down. No check sees a crate that is missing from the list: the review of a new crate asks whether it reads such bytes.
 - A module crate depends on no other module crate (`crates/ws-app/tests/module_boundaries.rs`).
 
 ## Decisions

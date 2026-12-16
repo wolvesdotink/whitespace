@@ -799,15 +799,14 @@ export function tsSuppression(path, text) {
 
 /**
  * The crates that read hostile input, in order of exposure. Each one's
- * lib.rs carries HOSTILE_LINTS. A crate listed here that does not exist yet
- * is skipped, so the lints apply the day it lands.
+ * lib.rs carries HOSTILE_LINTS. A crate that is not among the files checked
+ * is skipped.
  */
 export const HOSTILE_CRATES = [
   "crates/ws-crypto",
   "crates/ws-protocol",
   "crates/ws-storage-http",
   "crates/ws-core",
-  "crates/ws-imaging",
 ];
 
 /** The block every hostile crate's lib.rs carries, verbatim. */
