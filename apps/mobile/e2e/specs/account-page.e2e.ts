@@ -18,6 +18,7 @@ import {
   unfollow,
   writePost,
 } from "../support/app";
+import { expectNoDigits } from "../support/checks";
 import { hubAccountOf, recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
@@ -49,26 +50,31 @@ test("following an account found on the Explore tab brings its posts into the fe
   await expect(
     pagePosts.getByText("A post from before the follow.", { exact: true }),
   ).toBeVisible();
+  // Each read once: a request sent twice fails here too.
   expect(
-    new Set(
-      sent.map(({ method, path, signed }) => `${method} ${path} ${signed ? "signed" : "unsigned"}`),
-    ),
+    sent
+      .map(({ method, path, signed }) => `${method} ${path} ${signed ? "signed" : "unsigned"}`)
+      .sort(),
   ).toEqual(
-    new Set([
+    [
       `GET /profiles/${author.profile.handle} unsigned`,
       `GET /posts/by-account/${account} unsigned`,
       `GET /directory/accounts/${account}/root-key unsigned`,
       // Whether this account follows that one is the viewer's own state.
       `GET /social/following/${account} signed`,
-    ]),
+    ].sort(),
   );
 
-  // No number of followers or follows shows to anyone but its owner.
+  // No number of followers or follows shows to anyone but its owner: once
+  // the handle (its hex digits), the post and its date are out, no digit is
+  // left in the page's text or in any accessible name on it.
+  const shown = {
+    known: [author.profile.handle, author.profile.name, "A post from before the follow."],
+    skip: ["post-date"],
+  };
   await expect(page.getByTestId("profile-own-numbers")).toHaveCount(0);
   await expect(page.getByText(text("ownProfile.numbersPrivate"))).toHaveCount(0);
-  await expect(
-    page.getByTestId("account-page").getByText(/\b(follow you|You follow) \d/),
-  ).toHaveCount(0);
+  await expectNoDigits(page.getByTestId("account-page"), "the account page", shown);
   await shoot(page, "account page");
   await walkScreen(page, "account page");
 
@@ -80,9 +86,7 @@ test("following an account found on the Explore tab brings its posts into the fe
   );
   await shoot(page, "account page followed");
   // The owner's numbers still do not show here after the follow.
-  await expect(
-    page.getByTestId("account-page").getByText(/\b(follow you|You follow) \d/),
-  ).toHaveCount(0);
+  await expectNoDigits(page.getByTestId("account-page"), "the followed account page", shown);
 
   // The feed reads again when the home tab comes back after a follow.
   await page
@@ -91,6 +95,10 @@ test("following an account found on the Explore tab brings its posts into the fe
     .click();
   await openFeed(page);
   await expect(feedPost(page, "A post from before the follow.")).toBeVisible();
+  // Nor does a byline of the feed show a number.
+  await expectNoDigits(page.getByTestId("home-feed").getByTestId("byline"), "a feed byline", {
+    known: [author.profile.handle, author.profile.name],
+  });
   // A new post shows after a refresh, not by itself.
   await writePost(author.page, "A post from after the follow.");
   await expect(feedPost(page, "A post from after the follow.")).toHaveCount(0);

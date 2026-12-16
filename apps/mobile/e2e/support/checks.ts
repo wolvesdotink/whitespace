@@ -1,7 +1,7 @@
 // Checks that apply to any screen.
 
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /**
  * Rules axe skips, each with its reason. Keep this list short: a rule goes
@@ -93,4 +93,75 @@ export async function expectNoHorizontalOverflow(page: Page, screen: string): Pr
     return found;
   });
   expect(overflowing, `horizontal overflow on ${screen}`).toEqual([]);
+}
+
+/** The attributes a browser takes an element's accessible name or description from. */
+const NAME_ATTRIBUTES = [
+  "aria-label",
+  "aria-description",
+  "aria-roledescription",
+  "aria-valuetext",
+  "aria-placeholder",
+  "placeholder",
+  "title",
+  "alt",
+] as const;
+
+/**
+ * Everything the elements `roots` match show or say, one string per text
+ * node or attribute: their text and every attribute in `NAME_ATTRIBUTES`
+ * inside them, hidden or not, since a screen reader may read what the eye
+ * does not see. Elements with a test id in `skip` are left out with all
+ * they hold, and each of `known` is taken out wherever it occurs, so what
+ * is left is what the test does not expect to see.
+ */
+export async function shownText(
+  roots: Locator,
+  { known = [], skip = [] }: { known?: readonly string[]; skip?: readonly string[] } = {},
+): Promise<string[]> {
+  const found = await roots.evaluateAll(
+    (elements, { attributes, skipped }) => {
+      const texts: string[] = [];
+      const visit = (element: Element) => {
+        const id = element.getAttribute("data-testid");
+        if (id !== null && skipped.includes(id)) return;
+        if (element.tagName === "SCRIPT" || element.tagName === "STYLE") return;
+        for (const name of attributes) {
+          const value = element.getAttribute(name);
+          if (value !== null) texts.push(value);
+        }
+        for (const child of Array.from(element.childNodes)) {
+          if (child.nodeType === Node.TEXT_NODE) texts.push(child.textContent ?? "");
+          else if (child instanceof Element) visit(child);
+        }
+      };
+      for (const element of elements) visit(element);
+      return texts;
+    },
+    { attributes: [...NAME_ATTRIBUTES], skipped: [...skip] },
+  );
+  // The longest first, so a text that holds a shorter one goes whole.
+  const sorted = [...known].sort((a, b) => b.length - a.length);
+  return found
+    .map((value) => sorted.reduce((left, part) => left.split(part).join(" "), value).trim())
+    .filter((value) => value !== "");
+}
+
+/**
+ * Fails if any digit shows in `roots` or in an accessible name inside them,
+ * once `known` and the elements with a test id in `skip` are taken out. A
+ * number such as a count of followers cannot then hide in other words or
+ * only in an `aria-label`.
+ */
+export async function expectNoDigits(
+  roots: Locator,
+  what: string,
+  options: { known?: readonly string[]; skip?: readonly string[] },
+): Promise<void> {
+  const left = await shownText(roots, options);
+  expect(left.length, `${what}: nothing to check`).toBeGreaterThan(0);
+  expect(
+    left.filter((value) => /\p{Nd}/u.test(value)),
+    `${what} shows a number`,
+  ).toEqual([]);
 }

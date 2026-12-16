@@ -296,7 +296,7 @@ function TimelineEntry({
             }}
           >
             <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-              <Text variant="caption" tone="muted">
+              <Text variant="caption" tone="muted" testID="post-date">
                 {item.date}
               </Text>
             </View>
@@ -338,6 +338,7 @@ export function BylineView({ byline }: { byline: TimelineByline }) {
   );
   return (
     <View
+      testID="byline"
       style={{
         flexDirection: "row",
         alignItems: "center",
