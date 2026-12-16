@@ -134,7 +134,12 @@ pub struct DeletionView {
     /// Each handler removes its module's data about the account, except
     /// what the hub keeps on purpose: the account id, the time of the
     /// deletion, the ids of its device keys and of its upload grants
-    /// without the account, and a handle held for nobody. A handler that
+    /// without the account, and a handle held for nobody. The hub's
+    /// storage provider also keeps the account id on its list of ended
+    /// accounts, so that it refuses a lease the hub signed before the
+    /// deletion and that arrives after it. Its sweep removes the entry
+    /// 4200 seconds after the first reading it takes after the erasure,
+    /// 70 to 80 minutes with the default sweep interval. A handler that
     /// stopped after its last retry keeps this false until an operator
     /// restarts it. Until then the hub refuses the account's requests and
     /// withholds its data from new reads, but some of the data may still

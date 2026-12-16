@@ -247,7 +247,7 @@ The provider runs in the API process, with its restart recovery before the API l
 | `WS_STORAGE_MAX_ACCOUNT_BYTES` | `10737418240` (10 GiB) | Most bytes one account may store, uploads in progress included |
 | `WS_STORAGE_MAX_UPLOADS` | `8` | Most uploads one account may run at once, 1 to 1024 |
 | `WS_STORAGE_SWEEP_INTERVAL_SECS` | `300` | How often the provider deletes the bytes of objects that ended, 1 to 600 |
-| `WS_MEDIA_LEASE_DAYS` | `7` | Lease term of a manifest without an expiry time, 2 to 365. Deletion stops renewal for this manifest. A healthy, running provider stops serving the bytes when every applied lease and upload hold that keeps them has ended, plus clock skew, and must remove them within one hour of that point. See the media module's README |
+| `WS_MEDIA_LEASE_DAYS` | `7` | Lease term of a manifest without an expiry time, 2 to 365. Deletion stops renewal for this manifest. A healthy, running provider stops serving the bytes when every applied lease and upload hold that keeps them has ended, plus clock skew, and must remove them within one hour of that point. For an account the hub deleted, the hub's own provider stops at once, unless another account's lease or upload hold keeps them. See the media module's README |
 
 An invalid value stops the process at startup with a message that names the variable. Messages and logs never show the database URL.
 
