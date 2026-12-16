@@ -144,6 +144,10 @@ mod imp {
         CompleteLocked,
         /// Step 2 of section 10.3 holds the content id lock.
         ServableLocked,
+        /// Step 2 of section 10.3 holds the grant record row, has found
+        /// the account not ended and the grant not revoked, and has not
+        /// read the clock.
+        ServableChecked,
         /// The reconciliation of a generation without bytes holds the
         /// content id lock and has not yet waited for the fence.
         MissingLocked,
@@ -153,7 +157,8 @@ mod imp {
         /// The removal of passed holds holds the content id lock and has
         /// not yet read the provider clock.
         HoldsLocked,
-        /// Lease acceptance holds every content id lock of the lease.
+        /// Lease acceptance holds every content id lock of the lease and
+        /// the lock of its account.
         LeaseLocked,
         /// The atomic step of a lease committed, and the provider has not
         /// yet checked the files of the objects it decided present.
@@ -166,6 +171,9 @@ mod imp {
         /// generation outside any step and released it, and has not yet
         /// tried the removal again.
         RemovalRetries,
+        /// The removal of passed revocations deleted its rows and has not
+        /// committed.
+        RevocationsDeleted,
         /// A delisting holds the content id lock and has not yet put the
         /// content id on the delist list.
         DelistLocked,

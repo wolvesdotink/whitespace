@@ -161,9 +161,10 @@ async fn rows_from_before_the_accounting_count_for_no_account(pool: PgPool) {
     // rows came from a provider before it, and is upgraded again.
     f.close_provider().await;
     sqlx::raw_sql(
-        "DROP TABLE storage.revoked_grants; \
+        "DROP TABLE storage.ended_accounts; DROP TABLE storage.revoked_grants; \
          DROP TABLE storage.provider_owner; DROP TABLE storage.account_holds; \
-         DELETE FROM ws_core.schema_migrations WHERE module = 'storage' AND version IN (4, 5, 6); \
+         DELETE FROM ws_core.schema_migrations \
+             WHERE module = 'storage' AND version IN (4, 5, 6, 7); \
          ALTER TABLE storage.grant_records DROP COLUMN account, DROP COLUMN upload_size, \
              DROP COLUMN upload_content_id; \
          ALTER TABLE storage.objects DROP COLUMN account; \

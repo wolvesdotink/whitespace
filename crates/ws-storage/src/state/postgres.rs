@@ -57,16 +57,21 @@
 //!   such insert holds the grant id lock, so it waits for nothing.
 //!
 //! - The account lock is a transaction-scoped advisory lock keyed by the
-//!   account, see [`lock_account`]. The three steps that admit bytes for
-//!   an account take it when the provider has a limit that the step
-//!   checks: the reservation step, after the grant id lock; lease
-//!   acceptance, after its content id locks; and step 2
-//!   ([`StateStore::make_servable`]), after its content id lock, for the
-//!   uploader and every account with a hold without a size on the object,
-//!   in ascending order of their keys. Each takes it before the grant
-//!   record row and the provider clock row. While it holds it, a step
-//!   waits for no other lock but the grant record row it names and the
-//!   clock row.
+//!   account, see [`lock_account`], taken in exclusive or in shared mode.
+//!   The three steps that admit bytes for an account take it: the
+//!   reservation step, after the grant id lock; lease acceptance, after
+//!   its content id locks; and step 2 ([`StateStore::make_servable`]),
+//!   after its content id lock. With a limit that the step checks, each
+//!   takes it exclusive, step 2 for the uploader and every account with a
+//!   hold without a size on the object, in ascending order of their keys.
+//!   Without one, the reservation and the lease take their account's lock
+//!   shared, so that each is ordered against the ending of the account
+//!   (rule 6), which takes it exclusive for its insert into the list of
+//!   ended accounts and takes no other lock then. Step 2 takes no account
+//!   lock without a limit: the revocation orders it against the ending.
+//!   Each step takes it before the grant record row and the provider
+//!   clock row. While it holds it, a step waits for no other lock but the
+//!   grant record row it names and the clock row.
 //!
 //! - The owner row and the shared-mode lock, together the ownership
 //!   fence. A store that holds a claim
@@ -103,16 +108,20 @@
 //!
 //! Every path starts with the ownership fence. After it:
 //!
-//! - reservation: grant id, a plain read that no record exists, account
-//!   (with a limit), clock, then the insert of the record;
+//! - reservation: grant id, a plain read that no record exists and one
+//!   of the revocation list, account (exclusive with a limit, shared
+//!   otherwise), a plain read of the list of ended accounts, clock, then
+//!   the insert of the record;
 //! - release, staging, step 1, record removal: grant id, record row, and
 //!   for step 1 and record removal the clock;
 //! - step 2: content id, the file check of another attached generation,
-//!   accounts (with a byte limit), record row, clock;
+//!   accounts (with a byte limit), record row, plain reads of the list of
+//!   ended accounts and the revocation list, clock;
 //! - discard of a staged generation: content id, record row;
 //! - lease acceptance, ordinary or conditional: content ids ascending,
-//!   the file check of each attached generation, account (with a byte
-//!   limit), clock;
+//!   the file check of each attached generation, account (exclusive with
+//!   a byte limit, shared otherwise), clock, then a plain read of the
+//!   list of ended accounts;
 //! - removal of passed holds, deletion decision: content id, clock;
 //! - reconciliation of missing bytes: content id, then the generation's
 //!   fence and its file check;
@@ -122,14 +131,21 @@
 //! - restart recovery: grant record rows, no advisory lock;
 //! - usage reads: no other lock;
 //! - the ending of an account ([`end_account`]), which takes the
-//!   ownership fence in its own form, see there: for each grant, the grant
-//!   id lock, the revocation row it inserts, then the record row; for each
-//!   content id, the content id lock, then the clock. Each in a
-//!   transaction of its own, so it never holds two content id locks or a
-//!   grant id lock and a content id lock together;
+//!   ownership fence in its own form, see there: first the account lock
+//!   exclusive and the row of the list of ended accounts it inserts; then
+//!   for each grant, the grant id lock, the revocation row it inserts,
+//!   then the record row; then for each content id, the content id lock,
+//!   then the clock row, where it reads the stored provider clock under
+//!   its row and never stores a reading. Each in a transaction of its
+//!   own, so it never holds two content id locks, a grant id lock and a
+//!   content id lock, or an account lock and any other lock together;
 //! - removal of passed revocations: clock, then the revocation rows it
 //!   deletes. Only the ending writes a revocation row, and it never waits
-//!   for the clock row, so this adds no edge that comes back.
+//!   for the clock row, so this adds no edge that comes back;
+//! - removal of passed endings: clock, then the rows of the list of ended
+//!   accounts it notes or deletes. Only the ending inserts such a row,
+//!   holding no clock row and waiting for no lock after its insert, so
+//!   this adds no edge that comes back either.
 //!
 //! A file check reads only metadata: whether a regular file exists under
 //! the generation's final name, and its length. It never reads the bytes,
@@ -197,41 +213,87 @@
 //!    noted counts for no account. See
 //!    [`AccountUsage`](crate::AccountUsage).
 //! 6. Ending an account removes its holds and its name, and never extends
-//!    anything. [`end_account`] runs when the hub deleted the account. It
-//!    first puts the grant ids of the account's grants on the revocation
-//!    list, each in a step under its grant id lock that also clears the
-//!    account of the grant's record, so the record's pending upload counts
-//!    for no account. A reservation of a revoked grant id is refused, and
-//!    step 2 of an upload under one attaches nothing and starts no hold.
+//!    anything. [`end_account`] runs when the hub deleted the account,
+//!    in steps over the state, each under the locks of the order above.
+//!
+//!    First it puts the account on the list of ended accounts, in a step
+//!    under the account's lock in exclusive mode. Every lease and
+//!    reservation of the account holds that lock, shared or exclusive,
+//!    and reads the list under it: a lease after its clock reading, a
+//!    reservation before its. So each either commits before the insert,
+//!    and the steps below find what it wrote, or reads the entry and
+//!    changes nothing: the lease or the reservation is refused with
+//!    `account_not_served`. This holds also for a lease that the hub
+//!    signed before the deletion and that reaches the provider after the
+//!    ending, such as one whose delivery went on after the hub dropped the
+//!    request. Step 2 of an upload of the account reads the list too and
+//!    then attaches nothing and starts no hold, but it holds the account's
+//!    lock only with a limit; the revocations below order it.
+//!
+//!    Then it puts the grant ids of the account's grants on the
+//!    revocation list, each in a step under its grant id lock that also
+//!    clears the account of the grant's record, so the record's pending
+//!    upload counts for no account. A reservation of a revoked grant id is
+//!    refused, and step 2 of an upload under one attaches nothing and
+//!    starts no hold.
+//!
 //!    Then, for each content id that a hold of the account or the account
 //!    of the attached generation names, in a step under the content id
-//!    lock and the clock row, it removes the account's hold and clears
-//!    the object's account. If the removed hold had the object's retain
-//!    until, it lowers the retain until to the latest retain until of the
-//!    holds that remain, or, if none remains, to the latest time that has
-//!    passed with the skew at the step's reading. Every other hold keeps
-//!    its retain until and its size. So the account's usage is zero from
-//!    then on; an object that a live hold of another account keeps stays
-//!    live as long as that hold and is charged to that account only; and
-//!    an object that only the account's holds kept is no longer live at
-//!    once, and the sweep decides it and deletes its bytes. Rules 1 to 5
-//!    still hold: no hold gains a size or a later retain until, and a
-//!    retain until goes down only to that of a hold that remains, so no
-//!    hold outlasts its object and every live object with an attached
-//!    generation keeps a live hold with a size. A retain until recorded
-//!    before per-account holds that equals the removed hold's is lost with
-//!    it; one that is later stays.
+//!    lock and the clock row, it removes the account's hold and clears the
+//!    object's account. If the removed hold had the object's retain until,
+//!    it lowers the retain until to the latest retain until of the holds
+//!    that remain, or, if none remains, to the latest time that has passed
+//!    with the skew at the stored provider clock, never later than it was.
+//!    Every other hold keeps its retain until and its size. So the
+//!    account's usage is zero from then on; an object that a live hold of
+//!    another account keeps stays live as long as that hold and is charged
+//!    to that account only; and an object that only the account's holds
+//!    kept is no longer live at once, and the sweep decides it and deletes
+//!    its bytes. Rules 1 to 5 still hold: no hold gains a size or a later
+//!    retain until, and a retain until goes down only to that of a hold
+//!    that remains, so no hold outlasts its object and every live object
+//!    with an attached generation keeps a live hold with a size. A retain
+//!    until recorded before per-account holds stays only while it is later
+//!    than every hold of the account; once a hold of the account raised
+//!    it, the rows no longer show it and it ends with that hold.
 //!
-//!    Serving stops at once, not after the clock skew. The skew covers a
-//!    hub and a provider whose clocks differ, so that a provider never
-//!    ends an object before the time a lease promised by the hub's clock.
-//!    Here the hub's own provider ends holds that the hub itself gives up,
-//!    and nobody relies on them any more, so that reason does not apply.
+//!    The ending runs in any process, such as the worker, and reads no
+//!    system time: it reads the stored provider clock under its row and
+//!    never stores a reading. Every later reading of the provider is at
+//!    least the stored value, so an object lowered to the stored value
+//!    less the skew is not live at any of them. A state whose clock was
+//!    never read stores the earliest time, and then the earliest time is
+//!    the bound. Serving stops at once, not after the clock skew. The skew
+//!    covers a hub and a provider whose clocks differ, so that a provider
+//!    never ends an object before the time a lease promised by the hub's
+//!    clock. Here the hub's own provider ends holds that the hub itself
+//!    gives up, and nobody relies on them any more, so that reason does
+//!    not apply.
+//!
+//!    The list of ended accounts names the account, on purpose, for a
+//!    bounded time. The sweep notes the first provider clock reading R it
+//!    stores after the insert, and removes the entry at its first reading
+//!    at or after R plus [`ENDING_KEPT_SECS`](rules::ENDING_KEPT_SECS),
+//!    4200 seconds. The hub signs a lease of an account only before it
+//!    deletes the account, so before R, and the hub's clock is at most the
+//!    skew, 300 seconds, ahead of the provider's, so the lease's issued at
+//!    is at most R plus 300. Check 3 of section 10.4 refuses the lease
+//!    once the provider clock reaches its issued at plus 3900 seconds, so
+//!    at R plus 4200 at the latest. The removal and a lease's read of the
+//!    list both hold the clock row, so a lease that no longer finds the
+//!    entry reads a clock at or after the removal's and is refused as
+//!    expired. The same bound covers every grant of the account: its
+//!    expires at is at most its issued at plus 3600, so its completion
+//!    deadline is at most R plus 4200 as well. So, while the entry lasts,
+//!    the list refuses every reservation of the account, and the
+//!    revocations order step 2 against the ending.
 //!
 //! The provider clock row is the last lock. Every step that acts on a
 //! clock reading locks it after its other locks, with `SELECT ... FOR
-//! UPDATE`, and samples the system time only once it holds it. So no step
-//! acts on a system time sampled before a lock wait. The clock row is the
+//! UPDATE`, and samples the system time only once it holds it. The one
+//! exception is the ending of an account, which reads the stored value
+//! under the row and samples nothing (rule 6). So no step acts on a
+//! system time sampled before a lock wait. The clock row is the
 //! last row any transaction locks, content id locks are taken in
 //! ascending order, and no step that holds the clock row waits for a row
 //! another step may hold while it waits for the clock row, so the locks
@@ -370,6 +432,11 @@ pub const MIGRATIONS: &[Migration] = &[
         6,
         "account_ending",
         include_str!("../../migrations/0006_account_ending.sql"),
+    ),
+    Migration::new(
+        7,
+        "ended_accounts",
+        include_str!("../../migrations/0007_ended_accounts.sql"),
     ),
 ];
 
@@ -536,6 +603,23 @@ async fn lock_account(
     account: AccountId,
 ) -> Result<(), StorageError> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(ACCOUNT_LOCK_SPACE)
+        .bind(account_key(&account))
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// Takes the lock of an account shared: a step that admits nothing
+/// against a limit but must not interleave with the ending of the account
+/// (rule 6 of the module docs). It waits only for a holder of the lock in
+/// exclusive mode: a step that admits bytes against a limit, or the
+/// ending's insert into the list of ended accounts.
+async fn lock_account_shared(
+    tx: &mut Transaction<'static, Postgres>,
+    account: AccountId,
+) -> Result<(), StorageError> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
         .bind(ACCOUNT_LOCK_SPACE)
         .bind(account_key(&account))
         .execute(&mut **tx)
@@ -789,6 +873,17 @@ async fn store_clock(
     Ok(decode_time(value))
 }
 
+/// The stored provider clock, read under its row lock, without sampling
+/// the system time and without storing anything. For a step that runs
+/// outside the provider process, see [`end_account`]. The row holds the
+/// earliest time until a step first stores a reading.
+async fn stored_clock(tx: &mut Transaction<'static, Postgres>) -> Result<UnixTime, StorageError> {
+    let stored: i64 = sqlx::query_scalar("SELECT value FROM storage.provider_clock FOR UPDATE")
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(decode_time(stored))
+}
+
 /// Reads the provider clock inside a transaction that already holds its
 /// locks, and stores the reading in the same transaction.
 ///
@@ -1001,6 +1096,22 @@ async fn revoked_in(
     .await?)
 }
 
+/// Whether `account` is on the list of ended accounts. A plain read that
+/// waits for no lock. Read inside a step that holds the account's lock,
+/// shared or exclusive, which orders it against the ending's insert, see
+/// rule 6 of the module docs.
+async fn ended_in(
+    tx: &mut Transaction<'static, Postgres>,
+    account: AccountId,
+) -> Result<bool, StorageError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM storage.ended_accounts WHERE account = $1)",
+    )
+    .bind(account.as_bytes().to_vec())
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
 async fn delisted_in(
     tx: &mut Transaction<'static, Postgres>,
     content_id: ContentId,
@@ -1156,6 +1267,15 @@ impl StateStore for PgStateStore {
             // here for the one before it to commit, and then counts it.
             lock_account(&mut tx, reservation.account).await?;
             hook!(self.hooks, AccountLocked);
+        } else {
+            lock_account_shared(&mut tx, reservation.account).await?;
+        }
+        // An ended account reserves nothing (rule 6 of the module docs).
+        // The ending inserts the account under its lock in exclusive mode,
+        // so the insert committed before this read or waits for this step.
+        if ended_in(&mut tx, reservation.account).await? {
+            tx.commit().await?;
+            return Ok(ReserveOutcome::Revoked);
         }
         hook!(self.hooks, ReserveLocked);
         // One reading, under the clock row lock, for the grant's checks
@@ -1421,13 +1541,20 @@ impl StateStore for PgStateStore {
                 ServableOutcome::Discarded
             });
         }
-        // A revoked grant attaches nothing and starts no hold (rule 6 of
-        // the module docs). The revocation clears the account of the
-        // record under its row lock, which this step holds now, so a
-        // revocation either committed before this read or waits for this
-        // step to commit, and the ending of the account then removes the
-        // upload hold this step starts.
-        if revoked_in(&mut tx, staged.grant_id).await? {
+        // A revoked grant, or an upload of an ended account, attaches
+        // nothing and starts no hold (rule 6 of the module docs). The
+        // revocation clears the account of the record under its row lock,
+        // which this step holds now, so a revocation either committed
+        // before this read or waits for this step to commit, and the
+        // ending of the account then removes the upload hold this step
+        // starts. The list of ended accounts only refuses earlier: this
+        // step takes the uploader's lock only with a limit, so the
+        // revocation is what orders it against the ending.
+        let ended = match staged.account {
+            Some(account) => ended_in(&mut tx, account).await?,
+            None => false,
+        };
+        if ended || revoked_in(&mut tx, staged.grant_id).await? {
             if inserted {
                 delete_object_row(&mut tx, staged.content_id).await?;
             }
@@ -1436,6 +1563,7 @@ impl StateStore for PgStateStore {
             tx.commit().await?;
             return Ok(ServableOutcome::Revoked);
         }
+        hook!(self.hooks, ServableChecked);
         // One reading for every check of this step and for the admission.
         let clock = read_clock(&mut tx, system).await?;
 
@@ -1676,9 +1804,21 @@ impl StateStore for PgStateStore {
             // After the content id locks: every step that admits a hold of
             // this account, here and in a reservation, runs one at a time.
             lock_account(&mut tx, lease.account).await?;
+        } else {
+            // Shared: leases do not wait for each other, but the ending of
+            // the account waits for this step, and this step for it.
+            lock_account_shared(&mut tx, lease.account).await?;
         }
         hook!(self.hooks, LeaseLocked);
         let clock = read_clock(&mut tx, system).await?;
+        // Rule 6 of the module docs: the ending inserts the account into
+        // the list under its lock in exclusive mode, and reads the holds
+        // to end only after that commit. So either this step commits
+        // first and the ending finds its hold, or the insert committed
+        // before this read and the lease is refused. The sweep removes the
+        // entry under the clock row, at a reading from which on check 3
+        // refuses the lease anyway.
+        let ended = ended_in(&mut tx, lease.account).await?;
         let delivery_end = lease
             .issued_at
             .saturating_add(MAX_LEASE_DELIVERY_SECS + MAX_CLOCK_SKEW_SECS);
@@ -1686,6 +1826,8 @@ impl StateStore for PgStateStore {
             Some(LeaseOutcome::KeyRetired)
         } else if clock >= delivery_end || !rules::is_live(lease.retain_until, clock) {
             Some(LeaseOutcome::Expired)
+        } else if ended {
+            Some(LeaseOutcome::AccountEnded)
         } else {
             None
         };
@@ -2017,6 +2159,32 @@ impl StateStore for PgStateStore {
                 .execute(&mut *tx)
                 .await?
                 .rows_affected();
+        hook!(self.hooks, RevocationsDeleted);
+        tx.commit().await?;
+        Ok(removed)
+    }
+
+    async fn remove_endings(&self, system: &dyn SystemClock) -> Result<u64, StorageError> {
+        let mut tx = self.begin().await?;
+        // The clock row first, as in the removal of revocations: a lease
+        // that reads the list after this commit holds the clock row after
+        // it, so it reads a clock at or after this reading. An ended
+        // account's row is locked only by the ending's insert, which never
+        // waits for the clock row.
+        let clock = read_clock(&mut tx, system).await?;
+        // Entries inserted since the last sweep are first seen now.
+        sqlx::query("UPDATE storage.ended_accounts SET seen_at = $1 WHERE seen_at IS NULL")
+            .bind(encode_time(clock))
+            .execute(&mut *tx)
+            .await?;
+        let removed = match rules::ending_bound(clock) {
+            Some(bound) => sqlx::query("DELETE FROM storage.ended_accounts WHERE seen_at <= $1")
+                .bind(encode_time(bound))
+                .execute(&mut *tx)
+                .await?
+                .rows_affected(),
+            None => 0,
+        };
         tx.commit().await?;
         Ok(removed)
     }
@@ -2393,16 +2561,22 @@ const END_ROUNDS: usize = 4;
 ///
 /// It needs no claim, and runs in any process that can reach the
 /// database, such as the worker, while the claimed provider serves. It
-/// changes no file and no generation, and lists nothing for deletion: it
-/// lowers retain untils, and the sweep of the claimed process then
-/// decides the objects that ended and deletes their bytes. Each of its
+/// reads no system time: it acts on the stored provider clock and never
+/// stores a reading. It changes no file and no generation, and lists
+/// nothing for deletion: it lowers retain untils, and the sweep of the
+/// claimed process then decides the objects that ended and deletes their
+/// bytes. It puts the account on the list of ended accounts, which the
+/// sweep of the claimed process clears 4200 seconds after it first saw
+/// the entry. Each of its
 /// transactions takes the ownership fence in a form that waits for a
 /// claim and that a claim waits for, without checking an epoch: the
 /// shared-mode lock shared, then the owner row in share mode if one
 /// exists.
 ///
 /// It is idempotent. A second call finds nothing left to do, apart from
-/// revocations, which it adds again without effect.
+/// the list entry and the revocations, which it adds again without
+/// effect. An entry still on the list keeps the time the sweep first saw
+/// it.
 ///
 /// Returns [`AccountEnded::state`] false, and changes nothing, if the
 /// database has no provider state, which is so when hosted storage never
@@ -2414,13 +2588,12 @@ const END_ROUNDS: usize = 4;
 ///
 /// [`StorageError::Database`] if the database fails, and
 /// [`StorageError::Corrupt`] if rows of the account keep appearing while
-/// it runs, which happens only if leases of the account still arrive. What
-/// finished stays done, and a later call finishes the rest.
+/// it runs, which the list of ended accounts rules out. What finished
+/// stays done, and a later call finishes the rest.
 pub async fn end_account(
     pool: &PgPool,
     account: AccountId,
     grants: &[EndedGrant],
-    system: &dyn SystemClock,
 ) -> Result<AccountEnded, StorageError> {
     let exists: bool =
         sqlx::query_scalar("SELECT to_regclass('storage.provider_clock') IS NOT NULL")
@@ -2435,6 +2608,10 @@ pub async fn end_account(
         ..AccountEnded::default()
     };
     let key = account.as_bytes().to_vec();
+    // The account goes on the list of ended accounts first: from this
+    // commit on, no lease, reservation or step 2 adds anything for it, so
+    // the rows read below are all there will be.
+    mark_ended(pool, account).await?;
     for round in 0..END_ROUNDS {
         // First the grants, so that no upload admits a pending upload or an
         // upload hold for the account once they are revoked. Then the
@@ -2470,8 +2647,7 @@ pub async fn end_account(
         .fetch_all(pool)
         .await?;
         for content_id in &content_ids {
-            let (holds, lowered) =
-                end_holds(pool, account, decode_content_id(content_id)?, system).await?;
+            let (holds, lowered) = end_holds(pool, account, decode_content_id(content_id)?).await?;
             ended.holds_ended += holds;
             ended.objects_lowered += u64::from(lowered);
         }
@@ -2515,6 +2691,26 @@ async fn begin_ending(pool: &PgPool) -> Result<Transaction<'static, Postgres>, S
     Ok(tx)
 }
 
+/// Puts `account` on the list of ended accounts, under the account's lock
+/// in exclusive mode, in a step that takes no other lock. A lease, a
+/// reservation or step 2 of the account that holds the lock, shared or
+/// exclusive, commits before this insert, and one that takes it after
+/// reads the entry and refuses. An entry already on the list keeps the
+/// time the sweep first saw it. Stores no clock reading.
+async fn mark_ended(pool: &PgPool, account: AccountId) -> Result<(), StorageError> {
+    let mut tx = begin_ending(pool).await?;
+    lock_account(&mut tx, account).await?;
+    sqlx::query(
+        "INSERT INTO storage.ended_accounts (account) VALUES ($1) \
+         ON CONFLICT (account) DO NOTHING",
+    )
+    .bind(account.as_bytes().to_vec())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Puts `grant_id` on the revocation list and clears the account of its
 /// record, if the record names `account`, in one step under the grant id
 /// lock and then the record's row. Takes no other lock.
@@ -2550,11 +2746,15 @@ async fn revoke_grant(
 /// object, and lowers the retain until if the account's hold had it.
 /// Returns how many holds it removed and whether it lowered the retain
 /// until.
+///
+/// It reads the stored provider clock under its row and never stores a
+/// reading: it runs in any process, whose system time may differ from the
+/// provider's, and the clock row holds only what the provider process
+/// sampled.
 async fn end_holds(
     pool: &PgPool,
     account: AccountId,
     content_id: ContentId,
-    system: &dyn SystemClock,
 ) -> Result<(u64, bool), StorageError> {
     let mut tx = begin_ending(pool).await?;
     let Some((row, _)) = lock_object(&mut tx, content_id, false).await? else {
@@ -2562,9 +2762,10 @@ async fn end_holds(
         tx.commit().await?;
         return Ok((0, false));
     };
-    // The step acts on the reading when it ends the object, so it reads
-    // the clock as every acting step does: last, under the clock row.
-    let clock = read_clock(&mut tx, system).await?;
+    // The clock row last, as every acting step takes it, so that the
+    // steps that act on a reading stay ordered against this one. Every
+    // reading after this commit is at least the stored value.
+    let stored = stored_clock(&mut tx).await?;
     let key = content_id.to_bytes().to_vec();
     let own: Option<i64> = sqlx::query_scalar(
         "DELETE FROM storage.account_holds WHERE content_id = $1 AND account = $2 \
@@ -2590,8 +2791,13 @@ async fn end_holds(
             .bind(&key)
             .fetch_one(&mut *tx)
             .await?;
+            // A time that has passed with the skew at the stored value,
+            // so at every later reading: the stored value less the skew.
+            // A state whose clock was never read stores the earliest time,
+            // and then the earliest time is the bound; every real reading
+            // lies far past it.
             let ended = encode_time(
-                rules::passed_bound(clock)
+                rules::passed_bound(stored)
                     .unwrap_or(UnixTime::from_secs(0))
                     .min(current),
             );

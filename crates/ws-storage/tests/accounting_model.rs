@@ -31,15 +31,23 @@
 //! - I7: no hold outlasts its object: every hold's retain until is at most
 //!   the retain until of its object;
 //! - I8: once an account was ended (rule 6 of the state store), no hold,
-//!   grant record or object names it, its usage is zero, and no
-//!   reservation under one of its grants succeeds;
+//!   grant record or object names it, its usage is zero, and no lease or
+//!   reservation of it succeeds, neither while the list of ended accounts
+//!   holds it nor after the sweep removed it;
 //! - I9: ending an account leaves every object that a live hold with a
-//!   size of another account kept attached and live.
+//!   size of another account kept attached and live;
+//! - I10: an ended account stays on the list of ended accounts until a
+//!   sweep whose reading is at least 4200 seconds after the first reading
+//!   a sweep noted for it.
 //!
 //! An account ends in a step of its own, with the grants of its uploads
-//! and two grants it never used. After that, the sequence delivers no
-//! lease for it, as the hub delivers none for a deleted account, and every
-//! reservation for it uses one of the unused grants.
+//! and two grants it never used. After that, the hub signs nothing for it,
+//! but what it signed before can still arrive: the sequence delivers late
+//! leases for it, issued at the stored provider clock of the ending or up
+//! to the clock skew after it, as a hub clock ahead by the skew would sign
+//! them,
+//! and every reservation for it uses one of the unused grants or a grant
+//! issued at the ending that the hub did not name.
 //!
 //! The presence of files is a map in the test, which the missing check
 //! reads, as the provider's check reads the backend: a lost file is gone,
@@ -202,6 +210,18 @@ enum Op {
         account: u8,
         object: usize,
         wrong_size: bool,
+        /// For an ended account: a grant the hub did not name to the
+        /// ending, issued at the ending.
+        fresh: bool,
+    },
+    /// A lease of an ended account that the hub signed before the
+    /// ending, issued `after` seconds after the provider clock of the
+    /// ending, and delivered now.
+    LateLease {
+        account: u8,
+        objects: Vec<usize>,
+        after: u64,
+        conditional: bool,
     },
     Complete(usize),
     Attach(usize),
@@ -267,6 +287,13 @@ struct Run {
     /// The accounts that ended, each with the grants it never used, which
     /// its later reservations use.
     ended: BTreeMap<u8, Vec<(GrantId, UnixTime)>>,
+    /// The stored provider clock right after the first ending of each
+    /// ended account. The hub signed every late lease of the account at
+    /// most the clock skew after it.
+    ended_at: BTreeMap<u8, UnixTime>,
+    /// The first reading a sweep noted for each account on the list of
+    /// ended accounts, until a sweep is seen to remove it.
+    first_seen: BTreeMap<u8, UnixTime>,
     /// Grant ids made for grants that were never used, counted.
     unused_grants: u64,
     log: Vec<String>,
@@ -361,7 +388,7 @@ impl Run {
     }
 
     fn generate(&self, rng: &mut Rng) -> Op {
-        let roll = rng.below(108);
+        let roll = rng.below(112);
         let open: Vec<usize> = (0..self.uploads.len()).collect();
         match roll {
             0..=24 => {
@@ -390,6 +417,7 @@ impl Run {
                 account: u8::try_from(rng.below(usize::from(ACCOUNTS))).unwrap_or(0),
                 object: rng.below(SIZES.len()),
                 wrong_size: rng.below(10) == 0,
+                fresh: rng.below(2) == 0,
             },
             40..=49 if !open.is_empty() => Op::Complete(rng.pick(&open)),
             50..=59 if !open.is_empty() => Op::Attach(rng.pick(&open)),
@@ -461,6 +489,19 @@ impl Run {
             106..=107 => {
                 Op::EndAccount(u8::try_from(rng.below(usize::from(ACCOUNTS))).unwrap_or(0))
             }
+            108..=111 if !self.ended.is_empty() => {
+                let ended: Vec<u8> = self.ended.keys().copied().collect();
+                let mut objects = BTreeSet::new();
+                for _ in 0..1 + rng.below(3) {
+                    objects.insert(rng.below(SIZES.len()));
+                }
+                Op::LateLease {
+                    account: rng.pick(&ended),
+                    objects: objects.into_iter().collect(),
+                    after: rng.pick(&[0, 1, 299, 300]),
+                    conditional: rng.below(2) == 0,
+                }
+            }
             _ => Op::HoldSweep,
         }
     }
@@ -520,6 +561,7 @@ impl Run {
                 account: a,
                 object,
                 wrong_size,
+                fresh,
             } => {
                 let now = self.provider_clock().await.as_secs();
                 let size = SIZES[*object] + u64::from(*wrong_size);
@@ -531,9 +573,15 @@ impl Run {
                 // The hub issues no grant to an ended account: an upload
                 // for it can only use a grant issued before it ended.
                 let unused = self.ended.get(a).and_then(|unused| unused.first().copied());
-                if let Some((id, expires_at)) = unused {
-                    grant_id = id;
-                    grant_expires_at = expires_at;
+                match (unused, self.ended_at.get(a)) {
+                    (Some(_), Some(at)) if *fresh => {
+                        grant_expires_at = at.saturating_add(GRANT_LIFETIME);
+                    }
+                    (Some((id, expires_at)), _) => {
+                        grant_id = id;
+                        grant_expires_at = expires_at;
+                    }
+                    _ => {}
                 }
                 let staged = StagedObject {
                     grant_id,
@@ -560,7 +608,7 @@ impl Run {
                     .reserve(&reservation, &|_| true, &self.clock)
                     .await
                     .unwrap();
-                // I8: a revoked grant reserves nothing.
+                // I8: a grant of an ended account reserves nothing.
                 if unused.is_some() && outcome == ReserveOutcome::Reserved {
                     self.fail("I8: a grant of an ended account reserved an upload");
                 }
@@ -718,9 +766,11 @@ impl Run {
                     }
                 }
                 let revocations = self.store.remove_revocations(&self.clock).await.unwrap();
+                let endings = self.store.remove_endings(&self.clock).await.unwrap();
+                self.check_endings().await;
                 format!(
-                    "at {}, decided {decided}, removed {removed} records and {revocations} \
-                     revocations",
+                    "at {}, decided {decided}, removed {removed} records, {revocations} \
+                     revocations and {endings} endings",
                     clock.as_secs() - T0
                 )
             }
@@ -740,6 +790,73 @@ impl Run {
                 format!("next {reads} reads at {}", self.clock.base() + secs - T0)
             }
             Op::EndAccount(a) => self.end(*a).await,
+            Op::LateLease {
+                account: a,
+                objects,
+                after,
+                conditional,
+            } => {
+                let issued_at = self.ended_at[a].saturating_add(*after);
+                let ids: Vec<ContentId> = objects.iter().map(|&o| content_id(o)).collect();
+                let request = LeaseRequest {
+                    account: account(*a),
+                    objects: &ids,
+                    issued_at,
+                    retain_until: UnixTime::NEVER,
+                    limits: &limits,
+                    require_present: *conditional,
+                };
+                let missing = self.missing();
+                let outcome = self
+                    .store
+                    .accept_lease(&request, &|_| true, &*missing, &self.clock)
+                    .await
+                    .unwrap();
+                // I8: a late lease of an ended account changes nothing.
+                if !matches!(outcome, LeaseOutcome::AccountEnded | LeaseOutcome::Expired) {
+                    self.fail(&format!(
+                        "I8: a late lease of the ended account {a} got {}",
+                        outcome_name(&outcome)
+                    ));
+                }
+                outcome_name(&outcome)
+            }
+        }
+    }
+
+    /// I10, after a removal of endings, whose reading is the stored clock:
+    /// an ended account leaves the list only at a reading 4200 seconds or
+    /// more after the first one noted for it. Notes the first readings.
+    async fn check_endings(&mut self) {
+        let now = self.stored_clock().await;
+        let rows: Vec<(Vec<u8>, Option<i64>)> =
+            sqlx::query_as("SELECT account, seen_at FROM storage.ended_accounts")
+                .fetch_all(self.store.pool())
+                .await
+                .unwrap();
+        let ended: Vec<u8> = self.ended.keys().copied().collect();
+        for a in ended {
+            let key = account(a).as_bytes().to_vec();
+            match rows.iter().find(|(row, _)| *row == key) {
+                Some((_, Some(seen))) => {
+                    let seen = decode_time(*seen);
+                    if *self.first_seen.entry(a).or_insert(seen) != seen {
+                        self.fail("I10: the first reading of an ending moved");
+                    }
+                }
+                Some((_, None)) => self.fail("I10: a sweep noted no reading for an ending"),
+                // Gone: removed by this sweep, if a reading was noted, or
+                // by an earlier one.
+                None => {
+                    if let Some(seen) = self.first_seen.remove(&a)
+                        && now.as_secs() < seen.as_secs() + 4200
+                    {
+                        self.fail(&format!(
+                            "I10: the ending of account {a} left the list too early"
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -799,10 +916,23 @@ impl Run {
             }
         };
         grants.extend(unused.iter().copied());
-        let ended = end_account(self.store.pool(), account(a), &grants, &self.clock)
+        let ended = end_account(self.store.pool(), account(a), &grants)
             .await
             .unwrap();
         self.ended.insert(a, unused);
+        let stored = self.stored_clock().await;
+        self.ended_at.entry(a).or_insert(stored);
+        // I10: the ending put the account on the list.
+        let listed: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM storage.ended_accounts WHERE account = $1)",
+        )
+        .bind(&key)
+        .fetch_one(self.store.pool())
+        .await
+        .unwrap();
+        if !listed {
+            self.fail("I10: an ended account is not on the list of ended accounts");
+        }
         // I9: what another account's live hold kept stays attached and
         // live at the reading the ending stored, or later.
         let now = self.provider_clock().await;
@@ -1062,7 +1192,8 @@ fn outcome_name(outcome: &LeaseOutcome) -> String {
 async fn reset(pool: &PgPool) {
     sqlx::raw_sql(
         "TRUNCATE storage.account_holds, storage.objects, storage.grant_records, \
-         storage.generations_to_delete, storage.delisted, storage.revoked_grants",
+         storage.generations_to_delete, storage.delisted, storage.revoked_grants, \
+         storage.ended_accounts",
     )
     .execute(pool)
     .await
@@ -1087,6 +1218,8 @@ async fn run_sequence(pool: &PgPool, seed: u64) {
         uploads: Vec::new(),
         swept_at: None,
         ended: BTreeMap::new(),
+        ended_at: BTreeMap::new(),
+        first_seen: BTreeMap::new(),
         unused_grants: 0,
         log: Vec::new(),
         seed,

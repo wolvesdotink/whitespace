@@ -10,12 +10,17 @@
 mod common;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::http::StatusCode;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use ws_media::{GrantKey, HostedMedia, Limits, ProviderStorage};
+use tokio::sync::Notify;
+use ws_media::{
+    Apply, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits, ObjectCheck, ProviderStorage,
+    StorageFailure, StorageFuture,
+};
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, UPLOAD_HOLD_SECS};
 use ws_protocol::{ContentId, UnixTime};
 use ws_storage::{
@@ -26,6 +31,99 @@ use ws_storage::{
 use common::*;
 
 type TestProvider = Provider<FsBackend, PgStateStore, HubKeys, ManualClock>;
+
+/// A gate on the next lease delivery to the hosted provider. Once armed,
+/// the next delivery waits in a task of its own until the test releases
+/// it, and then goes to the provider. The task goes on when the caller
+/// drops the delivery, as the provider's own task does once it started:
+/// so a test can drop a registration or a renewal after it signed its
+/// lease and let the lease reach the provider later.
+#[derive(Default)]
+struct DeliveryGate {
+    armed: AtomicBool,
+    reached: Notify,
+    release: Notify,
+    finished: Notify,
+    answer: Mutex<Option<Result<LeaseAnswer, StorageFailure>>>,
+}
+
+impl DeliveryGate {
+    fn arm(&self) {
+        self.armed.store(true, Ordering::SeqCst);
+    }
+
+    /// Waits until a delivery waits at the gate.
+    async fn reached(&self) {
+        tokio::time::timeout(WAIT_LIMIT, self.reached.notified())
+            .await
+            .unwrap_or_else(|_| panic!("no delivery reached the gate"));
+    }
+
+    /// Lets the waiting delivery go on, and returns the provider's answer
+    /// to it.
+    async fn release(&self) -> Result<LeaseAnswer, StorageFailure> {
+        let finished = self.finished.notified();
+        self.release.notify_one();
+        tokio::time::timeout(WAIT_LIMIT, finished)
+            .await
+            .unwrap_or_else(|_| panic!("the held delivery did not finish"));
+        self.answer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .unwrap_or_else(|| panic!("no answer"))
+    }
+}
+
+/// The world's provider as hosted storage, with a [`DeliveryGate`].
+struct GatedStorage {
+    inner: Arc<ProviderStorage<FsBackend, PgStateStore, HubKeys, ManualClock>>,
+    gate: Arc<DeliveryGate>,
+}
+
+impl HostedStorage for GatedStorage {
+    fn provider_id(&self) -> ws_protocol::ProviderId {
+        self.inner.provider_id()
+    }
+
+    fn account_usage(
+        &self,
+        account: ws_protocol::AccountId,
+    ) -> StorageFuture<'_, ws_storage::AccountUsage> {
+        self.inner.account_usage(account)
+    }
+
+    fn upload_usage(
+        &self,
+        account: ws_protocol::AccountId,
+        id: ContentId,
+        size: u64,
+    ) -> StorageFuture<'_, ws_storage::AccountUsage> {
+        self.inner.upload_usage(account, id, size)
+    }
+
+    fn check_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, ObjectCheck> {
+        self.inner.check_object(id, size)
+    }
+
+    fn deliver_lease(&self, envelope: Vec<u8>, apply: Apply) -> StorageFuture<'_, LeaseAnswer> {
+        if !self.gate.armed.swap(false, Ordering::SeqCst) {
+            return self.inner.deliver_lease(envelope, apply);
+        }
+        let inner = Arc::clone(&self.inner);
+        let gate = Arc::clone(&self.gate);
+        let task = tokio::spawn(async move {
+            let release = gate.release.notified();
+            gate.reached.notify_one();
+            release.await;
+            let answer = inner.deliver_lease(envelope, apply).await;
+            *gate.answer.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer.clone());
+            gate.finished.notify_one();
+            answer
+        });
+        Box::pin(async move { task.await.unwrap_or(Err(StorageFailure::Unavailable)) })
+    }
+}
 
 /// A directory under the system temp directory, removed on drop.
 struct TempDir(PathBuf);
@@ -54,6 +152,7 @@ struct World {
     backend: FsBackend,
     limits: Limits,
     dir: TempDir,
+    gate: Arc<DeliveryGate>,
 }
 
 const WORLD_LIMITS: Limits = Limits {
@@ -84,8 +183,9 @@ impl World {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let clock = ManualClock::new(UnixTime::from_secs(START));
+        let gate = Arc::new(DeliveryGate::default());
         let (site, provider) =
-            Self::assemble(&pool, &provider_pool, &backend, &clock, limits).await;
+            Self::assemble(&pool, &provider_pool, &backend, &clock, limits, &gate).await;
         Self {
             site,
             provider,
@@ -95,6 +195,7 @@ impl World {
             backend,
             limits,
             dir,
+            gate,
         }
     }
 
@@ -106,6 +207,7 @@ impl World {
         backend: &FsBackend,
         clock: &ManualClock,
         limits: Limits,
+        gate: &Arc<DeliveryGate>,
     ) -> (Site, TestProvider) {
         let grant_key = GrantKey::from_seed(&GRANT_SEED);
         let options = ProviderOptions {
@@ -127,13 +229,12 @@ impl World {
             .recover()
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let hosted = HostedMedia::new(
-            Arc::new(ProviderStorage::new(provider.clone())),
-            grant_key,
-            BASE_URL,
-            limits,
-        )
-        .unwrap_or_else(|err| panic!("{err}"));
+        let storage = GatedStorage {
+            inner: Arc::new(ProviderStorage::new(provider.clone())),
+            gate: Arc::clone(gate),
+        };
+        let hosted = HostedMedia::new(Arc::new(storage), grant_key, BASE_URL, limits)
+            .unwrap_or_else(|err| panic!("{err}"));
         let site = Site::build_with(
             pool.clone(),
             |media| media,
@@ -157,13 +258,14 @@ impl World {
             backend,
             limits,
             dir,
+            gate,
         } = self;
         drop(site);
         tokio::time::timeout(WAIT_LIMIT, provider.close())
             .await
             .unwrap_or_else(|_| panic!("a clone of the provider still lives"));
         let (site, provider) =
-            Self::assemble(&pool, &provider_pool, &backend, &clock, limits).await;
+            Self::assemble(&pool, &provider_pool, &backend, &clock, limits, &gate).await;
         Self {
             site,
             provider,
@@ -173,6 +275,7 @@ impl World {
             backend,
             limits,
             dir,
+            gate,
         }
     }
 
@@ -1072,4 +1175,161 @@ async fn an_erasure_with_hosted_storage_off_still_completes(pool: PgPool) {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(left, 0);
+}
+
+/// Registers `envelope` as `creator` with the next lease delivery held at
+/// the world's gate, and drops the registration once the delivery waits
+/// there, as the hub drops a request whose stream was reset: the hub's
+/// transaction rolls back and lets go of the account's standing, while
+/// the delivery goes on.
+async fn drop_registration_at_delivery(world: &World, creator: &Creator, envelope: &[u8]) {
+    world.gate.arm();
+    let register = {
+        let site = world.site.clone();
+        let account = creator.account;
+        let envelope = envelope.to_vec();
+        tokio::spawn(async move { site.register_as(account, &envelope).await })
+    };
+    world.gate.reached().await;
+    register.abort();
+    assert!(
+        register
+            .await
+            .err()
+            .is_some_and(|err: tokio::task::JoinError| err.is_cancelled())
+    );
+}
+
+/// A registration signs its lease and is dropped before the delivery
+/// reaches the provider. The account is deleted and erased; then the
+/// lease arrives. The provider refuses it with `account_not_served`, and
+/// no hold names the account, also on an object another account keeps
+/// present, which a conditional lease would otherwise hold.
+#[sqlx::test(migrations = false)]
+async fn a_dropped_registrations_lease_after_the_erasure_leaves_nothing(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let shared = object(1, 2000);
+    let shared_id = world.upload(&wren, &shared).await;
+    world
+        .site
+        .register(&wren, &wren.manifest(&[&shared]))
+        .await
+        .assert_status(StatusCode::CREATED);
+    let theirs = world.usage(wren.account).await;
+
+    drop_registration_at_delivery(&world, &quill, &quill.manifest(&[&shared])).await;
+    world.site.delete_account(quill.account).await;
+    world.site.run_outbox().await;
+    assert!(!world.site.erasure_pending(quill.account).await);
+
+    assert_eq!(
+        world.gate.release().await,
+        Ok(LeaseAnswer::Refused("account_not_served"))
+    );
+    assert_eq!(provider_rows(&world, quill.account).await, 0);
+    assert_eq!(media_rows(&world, quill.account).await, 0);
+    let usage = world.usage(quill.account).await;
+    assert_eq!((usage.stored_bytes, usage.uploads), (0, 0));
+    assert_eq!(world.usage(wren.account).await, theirs);
+    assert!(world.served(shared_id).await);
+}
+
+/// A renewal signs its lease and is dropped before the delivery reaches
+/// the provider, as at a shutdown. The account is deleted and erased;
+/// then the lease arrives, is refused, and leaves no hold, so the object
+/// that only the account kept stays unserved.
+#[sqlx::test(migrations = false)]
+async fn a_dropped_renewals_lease_after_the_erasure_leaves_nothing(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let only = object(1, 2000);
+    let only_id = world.upload(&quill, &only).await;
+    world
+        .site
+        .register(&quill, &quill.manifest(&[&only]))
+        .await
+        .assert_status(StatusCode::CREATED);
+    world.set_clock(START + TERM / 2).await;
+
+    world.gate.arm();
+    let renew = {
+        let site = world.site.clone();
+        tokio::spawn(async move { site.renew().await })
+    };
+    world.gate.reached().await;
+    renew.abort();
+    assert!(renew.await.err().is_some_and(|err| err.is_cancelled()));
+    world.site.delete_account(quill.account).await;
+    world.site.run_outbox().await;
+    assert!(!world.site.erasure_pending(quill.account).await);
+    assert!(!world.served(only_id).await);
+
+    assert_eq!(
+        world.gate.release().await,
+        Ok(LeaseAnswer::Refused("account_not_served"))
+    );
+    assert_eq!(provider_rows(&world, quill.account).await, 0);
+    assert_eq!(media_rows(&world, quill.account).await, 0);
+    assert!(!world.served(only_id).await);
+    world.sweep().await;
+    assert!(!world.served(only_id).await);
+}
+
+/// How the module treats `account_not_served` for a lease: the account
+/// was ended at the hosted provider. Here the provider ends it while the
+/// hub still keeps its rows, which no real erasure does, to reach both
+/// paths. A renewal stops the lease, without a failure to retry and
+/// without marking an object lost; a registration is refused with
+/// `account_deleted`, not `objects_missing`.
+#[sqlx::test(migrations = false)]
+async fn a_lease_refused_for_an_ended_account_stops_without_a_loss(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let only = object(1, 2000);
+    world.upload(&quill, &only).await;
+    let manifest = quill.manifest(&[&only]);
+    world
+        .site
+        .register(&quill, &manifest)
+        .await
+        .assert_status(StatusCode::CREATED);
+    // An object another account keeps served, for the registration below.
+    let shared = object(2, 1000);
+    world.upload(&wren, &shared).await;
+    world
+        .site
+        .register(&wren, &wren.manifest(&[&shared]))
+        .await
+        .assert_status(StatusCode::CREATED);
+    ws_storage::end_account(&world.provider_pool, quill.account, &[])
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    world.set_clock(START + TERM / 2).await;
+    let report = world.site.renew().await;
+    assert_eq!((report.stopped, report.failed), (1, 0), "{report:?}");
+    let (renew, lost): (bool, i64) = sqlx::query_as(
+        "SELECT l.renew, (SELECT count(*) FROM media.manifest_objects o
+                          WHERE o.manifest_id = l.manifest_id AND o.lost_at IS NOT NULL)
+         FROM media.leases l JOIN media.manifests m USING (manifest_id)
+         WHERE m.account = $1",
+    )
+    .bind(quill.account.as_bytes().as_slice())
+    .fetch_one(&world.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!((renew, lost), (false, 0));
+    // A later pass does not try the stopped lease again.
+    world.set_clock(START + TERM).await;
+    let later = world.site.renew().await;
+    assert_eq!((later.stopped, later.failed), (0, 0), "{later:?}");
+
+    world
+        .site
+        .register(&quill, &quill.manifest(&[&shared]))
+        .await
+        .assert_refused(StatusCode::GONE, "account_deleted");
 }

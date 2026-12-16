@@ -1061,6 +1061,13 @@ async fn deliver(
                  Delete media to free space, then register again.",
             ));
         }
+        // The provider ended the lease's account: the hub deleted it, and
+        // the provider refuses its leases for a time (rule 6 of the
+        // provider's state store). Nothing was applied, and no object is
+        // lost. A registration holds the account's standing, so it sees
+        // this only for an account deleted in the same moment; a renewal
+        // stops the lease.
+        LeaseAnswer::Refused("account_not_served") => return Err(account_deleted()),
         LeaseAnswer::Refused(code) => {
             return Err(Failure::Storage(format!(
                 "the hosted provider refused a lease: {code}"
@@ -1733,6 +1740,24 @@ async fn renew_one(
     let _ = directory.hub_clock_at_least(&mut tx, now).await?;
     let absent = match delivered {
         Ok(absent) => absent,
+        Err(Failure::Refused {
+            code: Code::AccountDeleted,
+            ..
+        }) => {
+            // The hosted provider ended the account: the hub deleted it,
+            // and the erasure removes this lease. Stop renewing it, as for
+            // an account whose keys are gone, without a failure to retry
+            // and without marking an object lost.
+            sqlx::query(
+                "UPDATE media.leases SET renew = false, attempt = attempt + 1 \
+                 WHERE manifest_id = $1",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(Renewal::Stopped);
+        }
         Err(failure) => {
             // The attempt records its own failure before it releases the
             // manifest's lock, so the next attempt sees it.
@@ -1816,11 +1841,7 @@ async fn renew_one(
 /// Every step removes what is left, so a retry after a failure, or a
 /// second delivery, finishes the rest and changes nothing more. The grant
 /// rows go last, so a retry still finds the grants to revoke.
-pub(crate) async fn erase(
-    pool: &PgPool,
-    account: &AccountId,
-    clock: &dyn ws_storage::SystemClock,
-) -> Result<(), Failure> {
+pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     let id = &account.as_bytes()[..];
     loop {
         let page: Vec<Vec<u8>> = sqlx::query_scalar(
@@ -1870,7 +1891,7 @@ pub(crate) async fn erase(
             Ok((GrantId::from_bytes(grant_id), time(*expires_at)?))
         })
         .collect::<Result<Vec<_>, Failure>>()?;
-    ws_storage::end_account(pool, *account, &grants, clock)
+    ws_storage::end_account(pool, *account, &grants)
         .await
         .map_err(|error| match error {
             ws_storage::StorageError::Database(error) => Failure::Database(error),

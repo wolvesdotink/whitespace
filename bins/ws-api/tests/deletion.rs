@@ -531,7 +531,9 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     // The provider keeps the ids of the account's grants, without the
     // account, until each grant's expiry plus the clock skew: the
     // revocations, so no upload under them completes, and the record of
-    // the used grant, as for any grant.
+    // the used grant, as for any grant. It also keeps the account id on
+    // its list of ended accounts until its sweep removes the entry, 4200
+    // seconds after its first reading after the ending.
     let grants: &[&str] = &["unused grant id", "used grant id"];
     let kept = places(&[
         ("identity.account_ids.account", &["account id"]),
@@ -541,6 +543,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
             &["first device key id", "second device key id"],
         ),
         ("profiles.handles.handle", &["handle"]),
+        ("storage.ended_accounts.account", &["account id"]),
         ("storage.grant_records.grant_id", &["used grant id"]),
         ("storage.revoked_grants.grant_id", grants),
     ]);
@@ -586,6 +589,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
             "identity.retired_keys.key_id",
             &["first device key id", "second device key id"],
         ),
+        ("storage.ended_accounts.account", &["account id"]),
         ("storage.grant_records.grant_id", &["used grant id"]),
         ("storage.revoked_grants.grant_id", grants),
     ]);

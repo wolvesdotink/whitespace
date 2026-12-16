@@ -1,7 +1,6 @@
 //! The handler of an account deletion.
 
 use ws_core::{AccountDeleted, AppState, Delivery, HandlerError, Subscription};
-use ws_storage::OsClock;
 
 use crate::error::Failure;
 use crate::store;
@@ -21,9 +20,9 @@ fn handler_error(failure: Failure) -> HandlerError {
     }
 }
 
-/// The handler of `identity.account_deleted`: [`store::erase`], with the
-/// provider clock read from the operating system, as the hosted provider
-/// reads it.
+/// The handler of `identity.account_deleted`: [`store::erase`]. It reads
+/// no system time: the ending at the hosted provider acts on the
+/// provider clock as the provider process stored it.
 pub(crate) fn erase_on_deletion() -> Subscription {
     Subscription::new(
         "erase_account",
@@ -32,7 +31,7 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                 .event
                 .account_id()
                 .ok_or("the deletion event names no account")?;
-            store::erase(state.pool(), &account, &OsClock)
+            store::erase(state.pool(), &account)
                 .await
                 .map_err(handler_error)
         },

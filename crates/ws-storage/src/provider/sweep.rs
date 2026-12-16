@@ -23,6 +23,10 @@ pub struct SweepReport {
     /// Revocations removed because their grants' completion deadlines
     /// passed.
     pub revocations_removed: u64,
+    /// Accounts removed from the list of ended accounts, because every
+    /// lease the hub signed for them before it ended them has passed its
+    /// delivery window.
+    pub endings_removed: u64,
 }
 
 impl<B, S, K, C> Provider<B, S, K, C>
@@ -35,7 +39,10 @@ where
     /// Runs the deletion decision for every object that is no longer live,
     /// deletes the bytes of every generation on the list, removes the
     /// grant records whose grants have expired, removes the account holds
-    /// that passed, and removes the revocations whose grants have expired.
+    /// that passed, removes the revocations whose grants have expired, and
+    /// notes the first reading after each account ending and removes the
+    /// endings whose leases can no longer arrive (rule 6 of the state
+    /// store).
     ///
     /// Section 10.4 asks a provider to delete bytes within one hour of the
     /// object's end. Call this at least every few minutes.
@@ -80,6 +87,7 @@ where
             .state
             .remove_revocations(&self.inner.clock)
             .await?;
+        report.endings_removed = self.inner.state.remove_endings(&self.inner.clock).await?;
         cleaned?;
         Ok(report)
     }

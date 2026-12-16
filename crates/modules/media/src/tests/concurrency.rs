@@ -666,7 +666,7 @@ async fn an_erasure_waits_for_a_renewal_and_ends_the_renewals(pool: PgPool) {
         let pool = site.pool.clone();
         let account = quill.account;
         tokio::spawn(async move {
-            store::erase(&pool, &account, &ws_storage::OsClock)
+            store::erase(&pool, &account)
                 .await
                 .unwrap_or_else(|err| panic!("{err:?}"));
         })
