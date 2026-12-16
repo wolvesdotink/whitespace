@@ -296,7 +296,7 @@ function TimelineEntry({
             }}
           >
             <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-              <Text variant="caption" tone="muted">
+              <Text variant="caption" tone="muted" testID="post-date">
                 {item.date}
               </Text>
             </View>
@@ -317,45 +317,75 @@ function TimelineEntry({
 
 /**
  * The author of a post: initials, the name and the handle, each its own
- * line so a right-to-left name keeps its direction. A link to the author's
- * page when there is one, with a target of at least 44 pt.
+ * line so a right-to-left name keeps its direction. The name and the handle
+ * are a link to the author's page when there is one, with a target of at
+ * least 44 pt. The initials sit beside the link, not in it: they are drawn
+ * text that screen readers skip, and inside the link they would be part of
+ * its visible label but not of its name (WCAG 2.5.3, label in name).
+ *
+ * A tap on the initials opens the page too, since a person aims there first.
+ * That press is for the finger only: hidden from assistive technology, out
+ * of the Tab order on the web, and no accessibility element on iOS, so the
+ * link stays the one control a screen reader or the keyboard finds.
  */
 export function BylineView({ byline }: { byline: TimelineByline }) {
   const theme = useTheme();
   const surface = useSurface();
-  const content = (
-    <>
-      <Avatar name={byline.name} />
-      <View style={{ flexShrink: 1, minWidth: 0 }}>
-        <Text variant="label">{byline.name}</Text>
-        {byline.handle !== undefined && (
-          <Text variant="caption" tone="muted">
-            {byline.handle}
-          </Text>
-        )}
-      </View>
-    </>
+  const names = (
+    <View style={{ flexShrink: 1, minWidth: 0 }}>
+      <Text variant="label">{byline.name}</Text>
+      {byline.handle !== undefined && (
+        <Text variant="caption" tone="muted">
+          {byline.handle}
+        </Text>
+      )}
+    </View>
   );
-  const row = {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.space.sm,
-    minHeight: theme.touch.min,
-  } as const;
-  if (byline.open === undefined) return <View style={row}>{content}</View>;
   return (
-    <Pressable
-      role="link"
-      aria-label={byline.open.label}
-      onPress={byline.open.onPress}
-      style={({ pressed }) => ({
-        ...row,
-        borderRadius: theme.radius.pill,
-        backgroundColor: pressed ? surface.pressed : undefined,
-      })}
+    <View
+      testID="byline"
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: theme.space.sm,
+        minHeight: theme.touch.min,
+      }}
     >
-      {content}
-    </Pressable>
+      {byline.open === undefined ? (
+        <Avatar name={byline.name} />
+      ) : (
+        <Pressable
+          testID="byline-avatar"
+          onPress={byline.open.onPress}
+          accessible={false}
+          aria-hidden
+          focusable={false}
+          tabIndex={-1}
+        >
+          <Avatar name={byline.name} />
+        </Pressable>
+      )}
+      {byline.open === undefined ? (
+        names
+      ) : (
+        <Pressable
+          role="link"
+          aria-label={byline.open.label}
+          onPress={byline.open.onPress}
+          style={({ pressed }) => ({
+            flexShrink: 1,
+            minWidth: 0,
+            minHeight: theme.touch.min,
+            justifyContent: "center",
+            paddingHorizontal: theme.space.xs,
+            borderRadius: theme.radius.pill,
+            backgroundColor: pressed ? surface.pressed : undefined,
+          })}
+        >
+          {names}
+        </Pressable>
+      )}
+    </View>
   );
 }
 

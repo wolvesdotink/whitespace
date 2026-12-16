@@ -1,7 +1,7 @@
 import { PillButton, Text, useTheme } from "@whitespace/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { type FocusTarget, focus } from "../components/focus";
+import { type FocusTarget, focus, refocus } from "../components/focus";
 
 export type ConfirmProps = {
   /** What will happen, in plain words, already translated. */
@@ -53,8 +53,10 @@ export function Confirm({
  *
  * `subject` is what the question is about, such as whether a request may
  * have left. The confirmation is open only while it is the same as when the
- * person asked: if it changes, the question closes at once, without moving
- * focus, so a tap that began on the old question cannot confirm the new one.
+ * person asked: if it changes, the question closes at once, and never opens
+ * again with the new subject, so a tap that began on the old question
+ * cannot confirm the new one. Focus that was in the question goes back to
+ * the button that asked, which is in its place again, as on cancel.
  */
 export function useConfirmation(subject?: unknown) {
   const [asked, setAsked] = useState<{ readonly subject: unknown } | null>(null);
@@ -70,9 +72,12 @@ export function useConfirmation(subject?: unknown) {
     }
   }, [confirming]);
   // A question whose subject changed stays closed, also if the subject
-  // changes back.
+  // changes back. Its focus fell to the page when it left.
   useEffect(() => {
-    if (asked !== null && !confirming) setAsked(null);
+    if (asked !== null && !confirming) {
+      setAsked(null);
+      refocus(trigger.current);
+    }
   }, [asked, confirming]);
   const ask = useCallback(() => setAsked({ subject: current.current }), []);
   const cancel = useCallback(() => {
