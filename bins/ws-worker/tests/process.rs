@@ -159,7 +159,7 @@ async fn runs_until_sigterm_then_exits_cleanly(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn sigterm_while_waiting_for_the_migration_lock_exits_cleanly(pool: PgPool) {
+async fn sigterm_while_the_worker_waits_for_the_migration_lock_exits_cleanly(pool: PgPool) {
     // Another process holds the migration lock, so ws-worker waits at
     // startup.
     let mut holder = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));

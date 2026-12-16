@@ -1,0 +1,29 @@
+# Settings for cargo nextest, which CI uses to run the workspace tests.
+# Nextest runs every test in a process of its own and runs tests of
+# different test binaries at the same time, where cargo test runs one
+# binary after another. CONTRIBUTING.md explains the choice and gives the
+# plain cargo test command that runs the same tests.
+#
+# Nextest does not run doc tests. CI runs them with
+# `cargo test --workspace --doc --locked`.
+
+# The version CI installs. An older nextest warns and runs as normal.
+nextest-version = { recommended = "0.9.152" }
+
+[profile.ci]
+# Run every test and report all failures, as cargo test does across the
+# tests of one binary.
+fail-fast = false
+# Show each failure as it happens and again at the end of the log.
+failure-output = "immediate-final"
+# A test that runs longer than this is reported as slow. A test still
+# running after five periods is ended and fails, so a hung test cannot
+# hold the job until its limit, where a cancelled run saves no cache.
+# The slowest tests take under two minutes on a busy machine.
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+# The longest tests, at 30 to 40 seconds each where most take well under
+# one. Starting them first keeps them from holding up the end of a run.
+[[profile.default.overrides]]
+filter = 'binary_id(ws-storage::accounting_model) | (binary_id(ws-worker::process) & test(=sigterm_while_the_database_stalls_a_round_still_exits))'
+priority = 100
