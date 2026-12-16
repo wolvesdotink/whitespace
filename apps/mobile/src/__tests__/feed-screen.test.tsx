@@ -1,0 +1,233 @@
+// The home tab of a signed-in account: the following feed, as a person sees
+// it, and what the hub receives.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { graphemes, palettes } from "@whitespace/ui";
+import { act, fireEvent, screen } from "expo-router/testing-library";
+import { FeedScreen } from "../feed/FeedScreen";
+import type { AccountApi } from "../session/controller";
+import {
+  inSentence,
+  LONG_HANDLE,
+  LONG_NAME,
+  LONGEST_POST,
+  RTL_NAME,
+  RTL_TEXT,
+} from "../testing/fixtures";
+import {
+  deferred,
+  memoryApi,
+  profileOf,
+  refused,
+  textPost,
+  type World,
+} from "../testing/memoryApi";
+import { type Look, renderScreens } from "../testing/screens";
+
+const en = MESSAGES.en;
+const de = MESSAGES.de;
+const B = "b".repeat(32);
+const C = "c".repeat(32);
+const D = "d".repeat(32);
+
+function world(): Partial<World> {
+  return {
+    profiles: new Map([
+      [B, profileOf(B, LONG_HANDLE, LONG_NAME)],
+      [C, profileOf(C, "noa", RTL_NAME)],
+      [D, profileOf(D, "empty", "")],
+    ]),
+    posts: new Map([
+      [B, [textPost("b1", B, "Morning light on the harbour.", 1_800_000_300)]],
+      [C, [textPost("c1", C, RTL_TEXT, 1_800_000_200)]],
+      [D, [textPost("d1", D, "A post by an account without a name.", 1_800_000_100)]],
+    ]),
+    following: [B, C, D],
+  };
+}
+
+async function renderFeed(api: AccountApi, look: Look = {}) {
+  await renderScreens(api, { index: () => <FeedScreen api={api} /> }, "/", look);
+}
+
+it("shows the loading text at once, before the hub answers", async () => {
+  const memory = memoryApi(world());
+  memory.queue("readFeed", new Promise(() => {}));
+  await renderFeed(memory.api);
+  expect(screen.getByRole("heading", { name: en["feed.title"] })).toBeOnTheScreen();
+  expect(screen.getByText(en["timeline.loading"])).toBeOnTheScreen();
+});
+
+it("shows the posts newest first with their authors, and reads each author once", async () => {
+  const memory = memoryApi(world());
+  await renderFeed(memory.api);
+  expect(await screen.findByText("Morning light on the harbour.")).toBeOnTheScreen();
+  const texts = screen
+    .getAllByText(/harbour|שלום|without a name/)
+    .map((node) => (node.props as { children?: unknown }).children);
+  expect(texts).toEqual([
+    "Morning light on the harbour.",
+    RTL_TEXT,
+    "A post by an account without a name.",
+  ]);
+  expect(screen.getByText(LONG_NAME)).toBeOnTheScreen();
+  expect(screen.getByText(`@${LONG_HANDLE}`)).toBeOnTheScreen();
+  expect(screen.getByText(RTL_NAME)).toBeOnTheScreen();
+  // A blank name shows a stand-in, never an empty line.
+  expect(screen.getByText(en["feed.unnamed"])).toBeOnTheScreen();
+  expect(memory.count("GET /posts/feed")).toBe(1);
+  expect(memory.count("GET /profiles/by-account/")).toBe(3);
+});
+
+it.each(["light", "dark"] as const)(
+  "draws the author in the panel's text color in %s",
+  async (scheme) => {
+    await renderFeed(memoryApi(world()).api, { scheme });
+    expect(await screen.findByText(LONG_NAME)).toHaveStyle({ color: palettes[scheme].onPanel });
+  },
+);
+
+it("leads from the author line to the author's page, with the account in the address", async () => {
+  await renderFeed(memoryApi(world()).api);
+  await fireEvent.press(
+    await screen.findByRole("link", {
+      name: `${inSentence(LONG_NAME)}, @${inSentence(LONG_HANDLE)}, open their page`,
+    }),
+  );
+  expect(screen).toHavePathname(`/u/${LONG_HANDLE}`);
+  expect(screen).toHaveSearchParams({ handle: LONG_HANDLE, account: B });
+});
+
+it("keeps an unverified post in its place with the timeline's sentence", async () => {
+  const memory = memoryApi(world());
+  memory.queue("readFeed", {
+    ok: true,
+    value: {
+      posts: [
+        textPost("b1", B, "Before", 1_800_000_300),
+        { id: "x", kind: "unverified" },
+        textPost("c1", C, "After", 1_800_000_100),
+      ],
+      nextCursor: null,
+    },
+  });
+  await renderFeed(memory.api);
+  await screen.findByText("Before");
+  const texts = screen
+    .getAllByText(/Before|After|could not be checked/)
+    .map((node) => (node.props as { children?: unknown }).children);
+  expect(texts).toEqual(["Before", en["timeline.unverified"], "After"]);
+});
+
+it("opens the longest post the hub takes in full", async () => {
+  expect(graphemes(LONGEST_POST)).toHaveLength(5000);
+  const memory = memoryApi({
+    ...world(),
+    posts: new Map([[B, [textPost("b1", B, LONGEST_POST, 1_800_000_300)]]]),
+  });
+  await renderFeed(memory.api);
+  await fireEvent.press(await screen.findByRole("button", { name: en["feed.readMore"] }));
+  expect(screen.getByText(LONGEST_POST)).toBeOnTheScreen();
+});
+
+it("says how to find someone when the feed is empty, and leads to Explore", async () => {
+  await renderFeed(memoryApi().api);
+  expect(await screen.findByText(en["feed.emptyTitle"])).toBeOnTheScreen();
+  expect(screen.getByText(en["feed.emptyBody"])).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["feed.emptyAction"] }));
+  expect(screen).toHavePathname("/explore");
+});
+
+it.each([
+  ["Show older posts", false],
+  ["Try again after a failed next page", true],
+])("offers %s only once a refresh has ended", async (_, failed) => {
+  const memory = memoryApi(world(), { pageSize: 2 });
+  await renderFeed(memory.api);
+  await screen.findByText("Morning light on the harbour.");
+  const name = failed ? en["common.tryAgain"] : en["timeline.loadMore"];
+  if (failed) {
+    memory.queue("readFeed", refused({ kind: "server" }));
+    await fireEvent.press(screen.getByRole("button", { name: en["timeline.loadMore"] }));
+    await screen.findByText(en["problem.server"]);
+  }
+  const older = () => memory.requests.filter((r) => r === "GET /posts/feed?cursor=2").length;
+  const before = older();
+  const refreshed = deferred<Awaited<ReturnType<AccountApi["readFeed"]>>>();
+  memory.queue("readFeed", refreshed.promise);
+  await fireEvent.press(screen.getByRole("button", { name: en["feed.refresh"] }));
+  expect(screen.getByRole("button", { name })).toBeDisabled();
+  await fireEvent.press(screen.getByRole("button", { name }));
+  expect(older()).toBe(before);
+  await act(async () => refreshed.resolve(await memory.api.readFeed(null)));
+  expect(screen.getByRole("button", { name: en["timeline.loadMore"] })).toBeEnabled();
+  await fireEvent.press(screen.getByRole("button", { name: en["timeline.loadMore"] }));
+  expect(await screen.findByText("A post by an account without a name.")).toBeOnTheScreen();
+  expect(older()).toBe(before + 1);
+});
+
+it("speaks German", async () => {
+  await renderFeed(memoryApi().api, { locale: "de" });
+  expect(await screen.findByText(de["feed.emptyTitle"])).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: de["feed.refresh"] })).toBeOnTheScreen();
+  expect(screen.getByRole("heading", { name: "Folge ich" })).toBeOnTheScreen();
+});
+
+it("says why the feed did not load and tries again", async () => {
+  const memory = memoryApi(world());
+  memory.queue("readFeed", refused({ kind: "unreachable" }));
+  await renderFeed(memory.api);
+  expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+  expect(await screen.findByText("Morning light on the harbour.")).toBeOnTheScreen();
+});
+
+it("sends a device the hub no longer accepts to sign out", async () => {
+  const memory = memoryApi(world());
+  memory.queue("readFeed", refused({ kind: "device_not_accepted" }));
+  await renderFeed(memory.api);
+  expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
+});
+
+it("reads the first page again on the button and on pull to refresh, and nothing else", async () => {
+  const memory = memoryApi(world());
+  await renderFeed(memory.api);
+  await screen.findByText("Morning light on the harbour.");
+  memory.world.posts.set(B, [
+    textPost("b2", B, "A new one", 1_800_000_400),
+    ...(memory.world.posts.get(B) ?? []),
+  ]);
+  await fireEvent.press(screen.getByRole("button", { name: en["feed.refresh"] }));
+  expect(await screen.findByText("A new one")).toBeOnTheScreen();
+  const list = screen.getByTestId("home-feed");
+  const control = (list.props as { refreshControl: { props: { onRefresh: () => void } } })
+    .refreshControl;
+  await act(async () => control.props.onRefresh());
+  expect(memory.count("GET /posts/feed")).toBe(3);
+  // Authors the feed already showed are read again on a first page: a name may have changed.
+  expect(
+    memory.requests.filter(
+      (r) => !r.startsWith("GET /posts/feed") && !r.startsWith("GET /profiles/by-account/"),
+    ),
+  ).toEqual([]);
+});
+
+it("keeps the posts when a refresh fails and says why above them", async () => {
+  const memory = memoryApi(world());
+  await renderFeed(memory.api);
+  await screen.findByText("Morning light on the harbour.");
+  memory.queue("readFeed", refused({ kind: "server" }));
+  await fireEvent.press(screen.getByRole("button", { name: en["feed.refresh"] }));
+  expect(await screen.findByText(en["problem.server"])).toBeOnTheScreen();
+  expect(screen.getByText("Morning light on the harbour.")).toBeOnTheScreen();
+});
+
+it("loads older posts on request", async () => {
+  const memory = memoryApi(world(), { pageSize: 2 });
+  await renderFeed(memory.api);
+  await screen.findByText("Morning light on the harbour.");
+  expect(screen.queryByText("A post by an account without a name.")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: en["timeline.loadMore"] }));
+  expect(await screen.findByText("A post by an account without a name.")).toBeOnTheScreen();
+  expect(memory.requests).toContain("GET /posts/feed?cursor=2");
+});

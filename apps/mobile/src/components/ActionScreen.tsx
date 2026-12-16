@@ -1,6 +1,12 @@
 import { SurfaceProvider, useTheme } from "@whitespace/ui";
 import type { ReactNode } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  type ScrollViewProps,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export type ActionScreenProps = {
@@ -10,6 +16,22 @@ export type ActionScreenProps = {
    * The primary action goes last, nearest the thumb.
    */
   actions?: ReactNode;
+  /**
+   * Room the screen keeps free at its bottom edge for chrome that floats
+   * over it, such as the tab bar, safe area included. The actions sit above it.
+   */
+  endSpace?: number;
+  /** Scroll handling for the content, such as the props that let the tab bar shrink. */
+  scroll?: Pick<
+    ScrollViewProps,
+    | "onScroll"
+    | "onScrollBeginDrag"
+    | "onScrollEndDrag"
+    | "onMomentumScrollEnd"
+    | "onLayout"
+    | "onContentSizeChange"
+    | "scrollEventThrottle"
+  >;
   testID?: string;
 };
 
@@ -18,7 +40,13 @@ export type ActionScreenProps = {
  * for onboarding and forms. It sits on the frame, keeps inside the safe
  * area, and moves the actions above the keyboard on iOS.
  */
-export function ActionScreen({ children, actions, testID }: ActionScreenProps) {
+export function ActionScreen({
+  children,
+  actions,
+  endSpace = 0,
+  scroll,
+  testID,
+}: ActionScreenProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
@@ -35,6 +63,7 @@ export function ActionScreen({ children, actions, testID }: ActionScreenProps) {
         style={{ flex: 1, backgroundColor: theme.colors.frame }}
       >
         <ScrollView
+          {...scroll}
           contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
@@ -51,7 +80,7 @@ export function ActionScreen({ children, actions, testID }: ActionScreenProps) {
             style={{
               paddingHorizontal: side,
               paddingTop: theme.space.sm,
-              paddingBottom: insets.bottom + theme.space.lg,
+              paddingBottom: Math.max(insets.bottom, endSpace) + theme.space.lg,
             }}
           >
             <View style={{ ...column, gap: theme.space.sm }}>{actions}</View>

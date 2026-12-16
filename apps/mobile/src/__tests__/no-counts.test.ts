@@ -28,7 +28,10 @@
 // `<Card {...own.value} />`. So the names that hand them out (the type
 // `OwnNumbers`, the call `readOwnNumbers` and the hook `useOwnProfile`) are
 // owner-only slots too: any mention of them, as a type, an import, a call
-// or a declaration, needs an OWNER_ONLY entry for its file.
+// or a declaration, needs an OWNER_ONLY entry for its file. The owner's
+// lists of followers and followed accounts are the owner's only as well, so
+// `readPeople` and `removeFollower`, which read and change them, are slots
+// of the same kind.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -149,11 +152,19 @@ const PLATFORM_NAMES = new Set([
 
 // Names that hold content only the owner may see, whatever they are called.
 // They are flagged like a count, so each use needs an OWNER_ONLY entry.
-const OWNER_SLOTS = new Set(["ownerOnly", "OwnNumbers", "readOwnNumbers", "useOwnProfile"]);
+const OWNER_SLOTS = new Set([
+  "ownerOnly",
+  "OwnNumbers",
+  "readOwnNumbers",
+  "useOwnProfile",
+  "readPeople",
+  "removeFollower",
+]);
 
 /**
- * Names that carry the owner's own numbers, by file. Each entry needs a
- * reason: the numbers may only reach the account they belong to.
+ * Names that carry what only the owner may see, by file: their numbers and
+ * their lists. Each entry needs a reason: these may only reach the account
+ * they belong to.
  */
 const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
   {
@@ -217,6 +228,33 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     name: "follows",
     reason: "How many accounts the owner follows, in the same ownerOnly slot.",
   },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "readPeople",
+    reason: "Signs GET /social/followers and /social/following, which answer only the owner.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "removeFollower",
+    reason: "Signs DELETE /social/followers/{account}, which only the owner may send.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "following",
+    reason:
+      "The hub's FollowView: whether the signer follows one account, a yes or no " +
+      "answered only to the signer. It is not a count.",
+  },
+  {
+    file: "apps/mobile/src/people/PeopleList.tsx",
+    name: "readPeople",
+    reason: "The owner's own lists, which only the own profile opens.",
+  },
+  {
+    file: "apps/mobile/src/people/PeopleList.tsx",
+    name: "removeFollower",
+    reason: "Removes a follower from the owner's own list of followers.",
+  },
 ];
 
 /** Whether `found` is an owner-only name in the file the list allows it in. */
@@ -258,6 +296,9 @@ const DIRECTORIES = [
   join(src, "profile"),
   join(src, "onboarding"),
   join(src, "session"),
+  join(src, "state"),
+  join(src, "people"),
+  join(src, "compose"),
   join(src, "../../../packages/ui/src/components"),
 ];
 const FILES = DIRECTORIES.flatMap(sourcesUnder);
@@ -269,9 +310,13 @@ describe("no counts in feed types or component props", () => {
   it("reads the feed, navigation, screens and every design system component", () => {
     const read = FILES.map((path) => relative(root, path));
     for (const file of [
-      "apps/mobile/src/feed/types.ts",
-      "apps/mobile/src/feed/FeedItemView.tsx",
-      "apps/mobile/src/feed/Feed.tsx",
+      "apps/mobile/src/feed/FeedScreen.tsx",
+      "apps/mobile/src/people/AccountPage.tsx",
+      "apps/mobile/src/people/FollowControl.tsx",
+      "apps/mobile/src/people/PeopleList.tsx",
+      "apps/mobile/src/state/accountStores.ts",
+      "apps/mobile/src/state/follows.ts",
+      "apps/mobile/src/compose/ComposeScreen.tsx",
       "apps/mobile/src/navigation/AppTabBar.tsx",
       "apps/mobile/src/components/NotBuiltScreen.tsx",
       "apps/mobile/src/app/(tabs)/index.tsx",
@@ -284,9 +329,9 @@ describe("no counts in feed types or component props", () => {
     ]) {
       expect(read).toContain(file);
     }
-    const types = FILES.find((path) => path.endsWith("feed/types.ts")) as string;
-    expect(namesIn(types, readFileSync(types, "utf8")).map((p) => p.name)).toContain(
-      "dominantColor",
+    const timeline = FILES.find((path) => path.endsWith("page/Timeline.tsx")) as string;
+    expect(namesIn(timeline, readFileSync(timeline, "utf8")).map((p) => p.name)).toContain(
+      "byline",
     );
   });
 

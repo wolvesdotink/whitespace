@@ -1,6 +1,8 @@
 import {
+  Avatar,
   EmptyState,
   excerptOf,
+  type IconName,
   Notice,
   Panel,
   PillButton,
@@ -8,13 +10,25 @@ import {
   Text,
   TextCard,
   textPostLayout,
+  useSurface,
   useTheme,
 } from "@whitespace/ui";
-import { type ReactElement, useCallback, useState } from "react";
-import { FlatList, RefreshControl, View } from "react-native";
+import { type ReactElement, type Ref, useCallback, useState } from "react";
+import { FlatList, Pressable, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { FocusTarget } from "../components/focus";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
+
+/** Who wrote a post, for a timeline that mixes authors, such as the feed. */
+export type TimelineByline = {
+  /** The display name, or a translated stand-in when there is none. */
+  readonly name: string;
+  /** `@handle`, already formatted, if the author has one. */
+  readonly handle?: string;
+  /** Opens the author's page. Without it the line is plain text. */
+  readonly open?: { readonly label: string; readonly onPress: () => void };
+};
 
 /** One entry of a timeline, with its text already translated or verified. */
 export type TimelineItem =
@@ -24,9 +38,14 @@ export type TimelineItem =
       readonly text: string;
       /** When the post was published, already formatted. */
       readonly date: string;
+      readonly byline?: TimelineByline;
+      /** The post's own controls, such as its menu, at the end of its header. */
+      readonly menu?: ReactElement;
     }
   /** A post the app cannot show, with a sentence that says why. */
-  | { readonly id: string; readonly kind: "notice"; readonly text: string };
+  | { readonly id: string; readonly kind: "notice"; readonly text: string }
+  /** An entry that is not a post, such as an account in a list, drawn by the caller. */
+  | { readonly id: string; readonly kind: "row"; readonly row: ReactElement };
 
 /** Where loading the list stands. */
 export type TimelineStatus =
@@ -41,7 +60,20 @@ export type TimelineMore =
   | { readonly kind: "loading"; readonly label: string }
   | { readonly kind: "error"; readonly message: string; readonly retry: Action };
 
-type Action = { readonly label: string; readonly onPress: () => void };
+type Action = {
+  readonly label: string;
+  readonly onPress: () => void;
+  /** Shown but not taking taps, such as the next page while a refresh runs. */
+  readonly disabled?: boolean;
+};
+
+/** What a timeline without posts says, and what to do next. */
+export type TimelineEmpty = {
+  readonly icon?: IconName;
+  readonly title: string;
+  readonly body: string;
+  readonly action?: Action;
+};
 
 export type TimelineProps = {
   /** The page header, above the list. */
@@ -53,13 +85,18 @@ export type TimelineProps = {
   status: TimelineStatus;
   more: TimelineMore;
   /** What the list shows when the page has no posts. */
-  empty: { title: string; body: string };
+  empty: TimelineEmpty;
   /** Pull to refresh. The header offers a button for the same, for those who cannot pull. */
   refresh: { refreshing: boolean; onRefresh: () => void };
   /** For screen readers. */
   label: string;
   readMore: string;
   showLess: string;
+  /**
+   * The start of the list, before its first row: where a screen moves
+   * focus when the focused row leaves, as after a deletion.
+   */
+  startRef?: Ref<FocusTarget>;
   testID?: string;
 };
 
@@ -69,6 +106,10 @@ export type TimelineProps = {
  * and a project's can share it. It states its rule above the posts, never
  * sorts them, and loads the next page near the end of the list, with a
  * button for the same.
+ *
+ * It remembers which long posts are open by item id, above the rows, so a
+ * row the list recycles shows the right state. A post that leaves `items`
+ * is forgotten and comes back closed.
  */
 export function Timeline({
   header,
@@ -81,18 +122,26 @@ export function Timeline({
   label,
   readMore,
   showLess,
+  startRef,
   testID,
 }: TimelineProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const tabBar = useTabBarSpace();
   const scroll = useTabBarScroll();
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const [expansion, setExpansion] = useState<Expansion>(() => ({ items, ids: new Set() }));
+  let open = expansion.ids;
+  if (expansion.items !== items) {
+    // Setting state while rendering makes React render again at once,
+    // before anything below renders, and with no effect.
+    open = withinItems(open, items);
+    setExpansion({ items, ids: open });
+  }
   const toggle = useCallback((id: string) => {
-    setOpen((current) => {
-      const next = new Set(current);
-      if (!next.delete(id)) next.add(id);
-      return next;
+    setExpansion((current) => {
+      const ids = new Set(current.ids);
+      if (!ids.delete(id)) ids.add(id);
+      return { items: current.items, ids };
     });
   }, []);
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
@@ -112,9 +161,15 @@ export function Timeline({
   const listHeader = inset(
     <View style={{ gap: theme.space.lg, paddingBottom: theme.space.sm }}>
       {header}
-      <Text variant="caption" tone="muted">
-        {rule}
-      </Text>
+      <View ref={startRef} tabIndex={-1} testID="timeline-start">
+        <Text variant="caption" tone="muted">
+          {rule}
+        </Text>
+      </View>
+      {/* A refresh that failed keeps the posts on screen and says why above them. */}
+      {status.kind === "error" && items.length > 0 && (
+        <Notice text={status.message} action={status.retry} />
+      )}
     </View>,
   );
 
@@ -131,7 +186,12 @@ export function Timeline({
       </Panel>
     ) : (
       <Panel>
-        <EmptyState icon="create" title={empty.title} body={empty.body} />
+        <EmptyState
+          icon={empty.icon ?? "create"}
+          title={empty.title}
+          body={empty.body}
+          {...(empty.action !== undefined && { action: empty.action })}
+        />
       </Panel>
     );
 
@@ -208,6 +268,8 @@ function TimelineEntry({
   readMore: string;
   showLess: string;
 }) {
+  const theme = useTheme();
+  if (item.kind === "row") return item.row;
   if (item.kind === "notice") {
     return (
       <Panel>
@@ -223,9 +285,24 @@ function TimelineEntry({
     <TextCard
       text={item.text}
       header={
-        <Text variant="caption" tone="muted">
-          {item.date}
-        </Text>
+        <View style={{ gap: theme.space.sm }}>
+          {item.byline !== undefined && <BylineView byline={item.byline} />}
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: theme.space.sm,
+            }}
+          >
+            <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+              <Text variant="caption" tone="muted">
+                {item.date}
+              </Text>
+            </View>
+            {item.menu}
+          </View>
+        </View>
       }
       {...(truncated && {
         readMore: {
@@ -236,4 +313,61 @@ function TimelineEntry({
       })}
     />
   );
+}
+
+/**
+ * The author of a post: initials, the name and the handle, each its own
+ * line so a right-to-left name keeps its direction. A link to the author's
+ * page when there is one, with a target of at least 44 pt.
+ */
+export function BylineView({ byline }: { byline: TimelineByline }) {
+  const theme = useTheme();
+  const surface = useSurface();
+  const content = (
+    <>
+      <Avatar name={byline.name} />
+      <View style={{ flexShrink: 1, minWidth: 0 }}>
+        <Text variant="label">{byline.name}</Text>
+        {byline.handle !== undefined && (
+          <Text variant="caption" tone="muted">
+            {byline.handle}
+          </Text>
+        )}
+      </View>
+    </>
+  );
+  const row = {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.space.sm,
+    minHeight: theme.touch.min,
+  } as const;
+  if (byline.open === undefined) return <View style={row}>{content}</View>;
+  return (
+    <Pressable
+      role="link"
+      aria-label={byline.open.label}
+      onPress={byline.open.onPress}
+      style={({ pressed }) => ({
+        ...row,
+        borderRadius: theme.radius.pill,
+        backgroundColor: pressed ? surface.pressed : undefined,
+      })}
+    >
+      {content}
+    </Pressable>
+  );
+}
+
+type Expansion = { items: readonly TimelineItem[]; ids: ReadonlySet<string> };
+
+/** The ids that are still in `items`. Returns `ids` itself when all are. */
+function withinItems(
+  ids: ReadonlySet<string>,
+  items: readonly TimelineItem[],
+): ReadonlySet<string> {
+  if (ids.size === 0) return ids;
+  const present = new Set(items.map((item) => item.id));
+  const kept = [...ids].filter((id) => present.has(id));
+  return kept.length === ids.size ? ids : new Set(kept);
 }

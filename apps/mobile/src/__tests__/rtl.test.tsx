@@ -63,15 +63,15 @@ it("follows the device locale into and out of right to left", async () => {
     { ...ROUTES, "(tabs)/index": HomeWithNavigationDirection },
     { initialUrl: "/" },
   );
-  expect(screen.getByText("Nothing here yet")).toBeOnTheScreen();
+  expect(screen.getByText("Accounts are not in this build yet")).toBeOnTheScreen();
   expectDirection("ltr");
 
   await changeDeviceLocale("ar-XB");
-  expect(screen.getByText("‏Nothing here yet‏")).toBeOnTheScreen();
+  expect(screen.getByText("‏Accounts are not in this build yet‏")).toBeOnTheScreen();
   expectDirection("rtl");
 
   await changeDeviceLocale("en-US");
-  expect(screen.getByText("Nothing here yet")).toBeOnTheScreen();
+  expect(screen.getByText("Accounts are not in this build yet")).toBeOnTheScreen();
   expectDirection("ltr");
 });
 

@@ -4,12 +4,14 @@
 
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
-import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
+import { router } from "expo-router";
+import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
 import type { ReactNode } from "react";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
+import { deferred } from "../testing/memoryApi";
 import { ROUTES } from "../testing/routes";
 import { environmentFor, newDevice, type TestDevice } from "../testing/session";
 
@@ -189,6 +191,60 @@ it("keeps the device signed in when the hub does not take the sign-out", async (
   expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
 });
 
+it("says before signing out that a post whose answer was lost cannot be sent again after it", async () => {
+  const device = newDevice();
+  const hub = fakeHub(crypto);
+  await renderApp(device, hub);
+  await createAccount();
+  await fillProfile("quill", "Quill");
+  await heading(en["feed.emptyTitle"]);
+  await act(() => router.navigate("/create"));
+  hub.queue("PUT /posts/{post_id}", "lost");
+  await fireEvent.changeText(await screen.findByLabelText(en["compose.label"]), "Maybe sent");
+  await fireEvent.press(await button(en["compose.post"]));
+  await screen.findByText(en["compose.unknown"]);
+  await act(() => router.navigate("/account"));
+  await heading(en["account.title"]);
+  await fireEvent.press(await button(en["account.signOut"]));
+  expect(await screen.findByText(en["account.confirmUnsent"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["account.confirm"])).toBeNull();
+});
+
+it("closes the sign-out question when the post at stake is published while it is open", async () => {
+  const device = newDevice();
+  const hub = fakeHub(crypto);
+  const stored = deferred<void>();
+  const environment = environmentFor(device, {
+    hubRootKey,
+    fetch: async (input, init) => {
+      if ((init.method ?? "GET").toUpperCase() === "PUT" && input.includes("/posts/")) {
+        await stored.promise;
+        return new Response("{}", { status: 201, headers: { "Content-Type": "application/json" } });
+      }
+      return hub.fetch(input, init);
+    },
+  });
+  await renderApp(device, hub, { environment });
+  await createAccount();
+  await fillProfile("quill", "Quill");
+  await heading(en["feed.emptyTitle"]);
+  await act(() => router.navigate("/create"));
+  await fireEvent.changeText(await screen.findByLabelText(en["compose.label"]), "In flight");
+  await fireEvent.press(await button(en["compose.post"]));
+  await act(() => router.navigate("/account"));
+  await heading(en["account.title"]);
+  await fireEvent.press(await button(en["account.signOut"]));
+  expect(await screen.findByText(en["account.confirmUnsent"])).toBeOnTheScreen();
+  await act(async () => stored.resolve());
+  await waitFor(() => expect(screen.queryByText(en["account.confirmUnsent"])).toBeNull());
+  // The question does not turn into the other one under the person's finger.
+  expect(screen.queryByText(en["account.confirm"])).toBeNull();
+  expect(screen.getAllByRole("button", { name: en["account.signOut"] })).toHaveLength(1);
+  await fireEvent.press(await button(en["account.signOut"]));
+  expect(await screen.findByText(en["account.confirm"])).toBeOnTheScreen();
+  expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(0);
+});
+
 it("signs out from the profile step when the hub no longer accepts the device", async () => {
   const device = newDevice();
   const hub = fakeHub(crypto);
@@ -283,6 +339,45 @@ it("covers the tabs while the session loads, so they do not flash before onboard
   release();
   expect(await heading(en["welcome.title"])).toBeOnTheScreen();
   expect(screen.queryByTestId("session-loading")).toBeNull();
+});
+
+it("keeps a link to a page while the session loads, and names no tab in the meantime", async () => {
+  const device = newDevice();
+  const hub = fakeHub(crypto);
+  const environment = environmentFor(device, { fetch: hub.fetch, hubRootKey });
+  if (environment.kind !== "available") throw new Error("unreachable");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const loading = {
+    ...environment,
+    loadCore: async () => {
+      await held;
+      return environment.loadCore();
+    },
+  };
+  await renderApp(device, hub, { url: "/u/alice", environment: loading });
+  expect(await screen.findByText(en["profile.body"])).toBeOnTheScreen();
+  expect(screen).toHavePathname("/u/alice");
+  // Under the cover, the page says what it waits for, and with a way back.
+  const hidden = { includeHiddenElements: true };
+  expect(screen.getByRole("heading", { name: en["loading.title"], ...hidden })).toBeTruthy();
+  expect(screen.getByRole("button", { name: en["common.back"], ...hidden })).toBeTruthy();
+  release();
+  expect(await heading(en["welcome.title"])).toBeOnTheScreen();
+});
+
+it("names no tab while the session loads", async () => {
+  const device = newDevice();
+  const hub = fakeHub(crypto);
+  const environment = environmentFor(device, { fetch: hub.fetch, hubRootKey });
+  if (environment.kind !== "available") throw new Error("unreachable");
+  const never = { ...environment, loadCore: () => new Promise<never>(() => {}) };
+  await renderApp(device, hub, { environment: never });
+  const hidden = { includeHiddenElements: true };
+  expect(screen.getByRole("heading", { name: en["loading.title"], ...hidden })).toBeTruthy();
+  expect(screen.queryByText("Your profile", hidden)).toBeNull();
 });
 
 it("shows the store's failure, with no way to create an account, and reads again on request", async () => {
