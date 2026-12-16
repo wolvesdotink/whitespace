@@ -11,17 +11,30 @@ const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 pub(crate) fn encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3).saturating_mul(4));
     for chunk in bytes.chunks(3) {
+        // The bytes a short last chunk lacks are zero bits.
         let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
         let n = (byte(0) << 16) | (byte(1) << 8) | byte(2);
-        // A chunk of k bytes gives k + 1 characters.
+        // A chunk of k bytes gives k + 1 characters. Every shift in SHIFTS
+        // is below 32, so wrapping_shr shifts by exactly that much.
         for shift in SHIFTS.into_iter().take(chunk.len().saturating_add(1)) {
-            let index = n.checked_shr(shift).unwrap_or(0) & 0x3f;
-            if let Some(&c) = usize::try_from(index).ok().and_then(|i| ALPHABET.get(i)) {
-                out.push(char::from(c));
-            }
+            out.push(symbol(n.wrapping_shr(shift)));
         }
     }
     out
+}
+
+/// The character for the low 6 bits of `bits`.
+fn symbol(bits: u32) -> char {
+    let [low, ..] = bits.to_le_bytes();
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::indexing_slicing,
+            reason = "index masked to 6 bits; ALPHABET has 64 entries"
+        )
+    )]
+    let c = ALPHABET[usize::from(low & 0x3f)];
+    char::from(c)
 }
 
 /// Where each character of a group of four sits in the 24 bits it encodes.
@@ -86,6 +99,14 @@ mod tests {
             assert_eq!(encode(bytes), text);
             assert_eq!(decode(text).as_deref(), Some(bytes));
         }
+    }
+
+    #[test]
+    fn each_6_bit_value_has_its_character() {
+        let symbols: String = (0..64).map(symbol).collect();
+        assert_eq!(symbols.as_bytes(), ALPHABET);
+        // Only the low 6 bits count.
+        assert_eq!(symbol(64 + 5), 'F');
     }
 
     #[test]

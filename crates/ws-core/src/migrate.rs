@@ -313,12 +313,14 @@ pub(crate) async fn migrate_core(pool: &PgPool) -> Result<Vec<i64>, Error> {
 #[doc(hidden)]
 pub async fn migrate_core_through(pool: &PgPool, version: i64) -> Result<Vec<i64>, Error> {
     let end = CORE_MIGRATIONS.partition_point(|m| m.version <= version);
-    run(
-        pool,
-        CORE_SCHEMA,
-        CORE_MIGRATIONS.get(..end).unwrap_or_default(),
-    )
-    .await
+    // partition_point returns at most the length, so this never fails.
+    let through = CORE_MIGRATIONS
+        .get(..end)
+        .ok_or_else(|| Error::InvalidMigrations {
+            module: CORE_SCHEMA.to_owned(),
+            reason: format!("no migrations through {version}"),
+        })?;
+    run(pool, CORE_SCHEMA, through).await
 }
 
 #[cfg(test)]

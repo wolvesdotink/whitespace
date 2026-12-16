@@ -154,8 +154,11 @@ fn members(value: &[u8]) -> impl Iterator<Item = Member<'_>> {
             }
         }
         // Skip to the next comma.
-        let end = rest.iter().position(|b| *b == b',').unwrap_or(rest.len());
-        rest = rest.get(end..).unwrap_or_default();
+        while let [first, tail @ ..] = rest
+            && *first != b','
+        {
+            rest = tail;
+        }
         Some(Member::Other)
     })
 }

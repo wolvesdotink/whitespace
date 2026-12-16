@@ -1,6 +1,6 @@
 //! Identifiers and times.
 
-use core::{fmt, str::FromStr};
+use core::{fmt, fmt::Write as _, str::FromStr};
 
 use ws_crypto::{ContentHash, VerifyingKey};
 
@@ -287,14 +287,10 @@ pub(crate) fn check_not_ended(end: UnixTime, now: UnixTime) -> Result<(), Error>
 }
 
 pub(crate) fn encode_hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
-        for nibble in [byte >> 4, byte & 0x0f] {
-            if let Some(&digit) = DIGITS.get(usize::from(nibble)) {
-                out.push(char::from(digit));
-            }
-        }
+        // Writing to a String cannot fail.
+        let _ = write!(out, "{byte:02x}");
     }
     out
 }
@@ -323,6 +319,14 @@ pub(crate) fn decode_hex(text: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use ws_crypto::{SignatureAlgorithm, SigningKey};
+
+    #[test]
+    fn hex_is_two_lowercase_digits_per_byte() {
+        assert_eq!(encode_hex(&[]), "");
+        assert_eq!(encode_hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
+        let all: Vec<u8> = (0..=255).collect();
+        assert_eq!(decode_hex(&encode_hex(&all)), Some(all));
+    }
 
     #[test]
     fn content_id_text_and_binary_round_trip() {

@@ -185,39 +185,26 @@ fn parse_ipv6(text: &[u8]) -> Option<[u16; 8]> {
 }
 
 fn canonical_ipv6(groups: &[u16; 8]) -> String {
-    // The longest run of zero groups, the first of equal runs.
+    // The longest run of zero groups, the first of equal runs. A start
+    // inside a run gives a shorter run than the run's own start, so it
+    // never wins.
     let (mut best_start, mut best_len) = (0, 0);
-    let mut run = None;
-    // A group that is not zero after the last one ends a run at the end.
-    for (i, &group) in groups.iter().chain([1].iter()).enumerate() {
-        match (group, run) {
-            (0, None) => run = Some(i),
-            (0, Some(_)) => {}
-            (_, Some(start)) => {
-                let len = i.saturating_sub(start);
-                if len > best_len {
-                    (best_start, best_len) = (start, len);
-                }
-                run = None;
-            }
-            (_, None) => {}
+    for start in 0..groups.len() {
+        let len = groups.iter().skip(start).take_while(|&&g| g == 0).count();
+        if len > best_len {
+            (best_start, best_len) = (start, len);
         }
     }
-    let hex = |gs: &[u16]| {
-        gs.iter()
-            .map(|g| format!("{g:x}"))
-            .collect::<Vec<_>>()
-            .join(":")
+    let hex = |gs: &mut dyn Iterator<Item = &u16>| {
+        gs.map(|g| format!("{g:x}")).collect::<Vec<_>>().join(":")
     };
     if best_len < 2 {
-        hex(groups)
+        hex(&mut groups.iter())
     } else {
         format!(
             "{}::{}",
-            hex(groups.get(..best_start).unwrap_or_default()),
-            hex(groups
-                .get(best_start.saturating_add(best_len)..)
-                .unwrap_or_default())
+            hex(&mut groups.iter().take(best_start)),
+            hex(&mut groups.iter().skip(best_start).skip(best_len))
         )
     }
 }
@@ -304,6 +291,9 @@ mod tests {
             "2001:db8::1:0:0:1",
             "fe80::",
             "1:2:3:4:5:6:7:8",
+            // The longest run wins over an earlier, shorter one.
+            "1:0:0:2::3",
+            "1::2:0:3:0:4",
         ] {
             assert!(check_ipv6(good.as_bytes()), "{good}");
         }
@@ -321,6 +311,7 @@ mod tests {
             "fe80::1%eth0",
             "1:2:3:4:5:6:7::",
             ":1::2",
+            "1::2:0:0:0:3",
         ] {
             assert!(!check_ipv6(bad.as_bytes()), "{bad}");
         }
