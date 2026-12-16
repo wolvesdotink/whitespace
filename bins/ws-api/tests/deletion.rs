@@ -117,7 +117,7 @@ async fn grant(setup: &Setup, device: &Device, bytes: &[u8]) -> (String, String)
     let body = json!({
         "content_id": ContentId::of(bytes).to_text(),
         "size": bytes.len(),
-        "media_type": MediaType::Jpeg.code(),
+        "media_type": MediaType::Png.code(),
         "role": ObjectRole::Original.code(),
     })
     .to_string();
@@ -151,7 +151,7 @@ async fn upload_and_register(setup: &Setup, device: &Device, grant: &str, bytes:
     let entry = ObjectEntry::new(
         ContentId::of(bytes),
         u64::try_from(bytes.len()).unwrap_or(0),
-        MediaType::Jpeg,
+        MediaType::Png,
         ObjectRole::Original,
         vec![ProviderId::from_bytes(PROVIDER)],
     )
@@ -169,7 +169,9 @@ async fn upload_and_register(setup: &Setup, device: &Device, grant: &str, bytes:
 }
 
 /// The object the deleted account stores at the hub's provider.
-const PHOTO: &[u8] = b"a photo of the deleted account";
+fn photo_bytes() -> Vec<u8> {
+    common::images::png(1000, 5)
+}
 
 /// The rows of served bytes in the costs module: for any account, and for
 /// the platform.
@@ -268,7 +270,7 @@ async fn fill(setup: &Setup) -> Filled {
     if setup.state.extension::<ws_media::HostedMedia>().is_some() {
         // A registered manifest with its object stored at the provider,
         // and a grant the account has not used yet.
-        let bytes = PHOTO.to_vec();
+        let bytes = photo_bytes();
         let (used, used_id) = grant(setup, &gone, &bytes).await;
         let manifest = upload_and_register(setup, &gone, &used, &bytes).await;
         let (_, unused_id) = grant(setup, &gone, b"a photo never uploaded").await;
@@ -378,7 +380,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     } = &filled;
     // The other account reads the deleted account's photo, and a metering
     // step charges the bytes to the deleted account, its only holder.
-    let photo = ContentId::of(PHOTO).to_text();
+    let photo = ContentId::of(&photo_bytes()).to_text();
     let read = setup
         .send(get(&format!("{STORAGE_PATH}/v1/objects/{photo}")))
         .await;
@@ -387,7 +389,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         .meter_now()
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(metered.served_bytes, PHOTO.len() as u128);
+    assert_eq!(metered.served_bytes, photo_bytes().len() as u128);
     run_outbox(&pool).await;
     assert_eq!(costs_rows(&pool).await, (1, 1));
     // The scan finds the data before the deletion: it is not blind.
@@ -478,7 +480,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         .meter_now()
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(metered.served_bytes, PHOTO.len() as u128);
+    assert_eq!(metered.served_bytes, photo_bytes().len() as u128);
     assert_eq!(
         usage_events_naming(&pool, gone).await,
         before_step,

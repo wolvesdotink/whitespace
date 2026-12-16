@@ -5,9 +5,8 @@
 //! `docs/protocol/storage.md`), uploads the bytes to the hosted provider
 //! with it, signs a media manifest (section 8) that lists the objects, and
 //! registers the manifest with the hub. The hub runs the publish gate of
-//! section 8. For a new registration, the hub fetches and verifies objects
-//! that lack a recorded verification for their content ID and size. It
-//! then sends the provider the lease that keeps them on the condition that
+//! section 8. For a new registration, the hub fetches, verifies and scans
+//! the objects it holds no verdict for, see [`Scanner`]. It then sends the provider the lease that keeps them on the condition that
 //! every object is present, and accepts the manifest only once the
 //! provider's acknowledgement reports every object present. It records the
 //! receipt time from the hub clock and keeps the exact envelope.
@@ -78,9 +77,11 @@
 //!
 //! # Not done yet
 //!
-//! - Scanning (step 3 of the publish gate). The hub fetches and verifies
-//!   every object, and scans none. Section 8 requires a scan before the hub
-//!   publishes a manifest, so this must exist before posts name manifests.
+//! - Scanning of video and of AVIF and HEIC images, which the hub refuses
+//!   with `media_type_not_supported`, and of what an image shows
+//!   (moderation). The scan checks the structure, the limits and the
+//!   metadata of JPEG, PNG and WebP images.
+//! - Display hints and previews from the scan, for posts section 10.4.
 //! - Providers other than the hosted one. An entry that lists another
 //!   provider is refused with `unsupported_location`.
 //! - Delisting, derivations and usage metering.
@@ -124,6 +125,7 @@ mod hosted;
 mod keys;
 mod records;
 mod routes;
+mod scan;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -141,9 +143,9 @@ use crate::env::Env;
 
 pub use error::{Code, RETRY_AFTER_SECS};
 pub use hosted::{
-    Apply, DEFAULT_LEASE_TERM_SECS, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, HostedMedia,
-    HostedStorage, LeaseAnswer, Limits, MAX_LEASE_TERM_SECS, MAX_MAX_UPLOADS, MIN_LEASE_TERM_SECS,
-    ObjectCheck, ProviderStorage, SettingsError, StorageFailure, StorageFuture,
+    Apply, DEFAULT_LEASE_TERM_SECS, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, Fetched,
+    HostedMedia, HostedStorage, LeaseAnswer, Limits, MAX_LEASE_TERM_SECS, MAX_MAX_UPLOADS,
+    MIN_LEASE_TERM_SECS, ProviderStorage, ScanSize, SettingsError, StorageFailure, StorageFuture,
 };
 pub use keys::{GrantKey, parse_grant_verifying_key};
 pub use records::MediaRecords;
@@ -151,6 +153,7 @@ pub use routes::{
     BODY_LIMIT_BYTES, GrantBody, GrantView, LocationView, ManifestView, NO_STORE, NewManifest,
     ObjectView, ReceiptView,
 };
+pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner};
 pub use store::{
     GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
     RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime,
@@ -200,6 +203,11 @@ impl Module for Media {
                 2,
                 "the accounts of earlier events",
                 include_str!("../migrations/0002_event_accounts.sql"),
+            ),
+            Migration::new(
+                3,
+                "scan verdicts",
+                include_str!("../migrations/0003_scanned_objects.sql"),
             ),
         ]
     }

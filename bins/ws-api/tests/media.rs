@@ -194,7 +194,7 @@ impl World {
         let body = json!({
             "content_id": ContentId::of(bytes).to_text(),
             "size": bytes.len(),
-            "media_type": MediaType::Jpeg.code(),
+            "media_type": MediaType::Png.code(),
             "role": ObjectRole::Original.code(),
         })
         .to_string();
@@ -295,7 +295,7 @@ fn manifest_of(device: &Device, objects: &[&[u8]]) -> Vec<u8> {
             ObjectEntry::new(
                 ContentId::of(bytes),
                 u64::try_from(bytes.len()).unwrap_or(0),
-                MediaType::Jpeg,
+                MediaType::Png,
                 ObjectRole::Original,
                 vec![ProviderId::from_bytes(PROVIDER)],
             )
@@ -319,7 +319,7 @@ fn assert_refused(reply: &Reply, status: StatusCode, code: &str) {
 async fn an_image_is_granted_uploaded_registered_read_and_deleted(pool: PgPool) {
     let world = World::start(pool, Limits::default()).await;
     let quill = world.setup.device().await;
-    let bytes = b"an image of the lake at dawn".to_vec();
+    let bytes = common::images::png(1000, 1);
     let object = ContentId::of(&bytes);
 
     let reply = world.grant(&quill, &bytes).await;
@@ -417,7 +417,7 @@ async fn a_hub_without_hosted_storage_refuses_grants_and_serves_no_storage(pool:
     let body = json!({
         "content_id": ContentId::of(b"x").to_text(),
         "size": 1,
-        "media_type": MediaType::Jpeg.code(),
+        "media_type": MediaType::Png.code(),
         "role": ObjectRole::Original.code(),
     })
     .to_string();
@@ -453,8 +453,8 @@ async fn a_deleted_accounts_media_leaves_the_hub_and_its_provider(pool: PgPool) 
     let world = World::start_sweeping(pool, Limits::default(), Duration::from_secs(1)).await;
     let quill = world.setup.device().await;
     let wren = world.setup.device().await;
-    let only = b"a photo only the deleted account keeps".to_vec();
-    let shared = b"a photo both accounts keep".to_vec();
+    let only = common::images::png(1000, 3);
+    let shared = common::images::png(1000, 4);
     upload_as(&world, &quill, &only).await;
     upload_as(&world, &quill, &shared).await;
     let reply = world
@@ -516,7 +516,7 @@ async fn a_deleted_accounts_media_leaves_the_hub_and_its_provider(pool: PgPool) 
 async fn a_deletion_while_hosted_storage_is_down_completes_and_the_next_start_sweeps(pool: PgPool) {
     let world = World::start_sweeping(pool, Limits::default(), Duration::from_secs(1)).await;
     let quill = world.setup.device().await;
-    let bytes = b"a photo of a deleted account".to_vec();
+    let bytes = common::images::png(1000, 2);
     upload_as(&world, &quill, &bytes).await;
     let reply = world.register(&quill, &manifest(&quill, &bytes)).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
