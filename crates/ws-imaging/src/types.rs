@@ -96,7 +96,7 @@ pub(crate) fn sniff(bytes: &[u8], declared: ImageType) -> Sniff {
     if bytes.starts_with(PNG_MAGIC) {
         return Sniff::Is(ImageType::Png);
     }
-    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+    if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP".as_slice()) {
         return Sniff::Is(ImageType::Webp);
     }
     if let Some(kind) = sniff_ftyp(bytes) {
@@ -118,28 +118,27 @@ pub(crate) fn sniff(bytes: &[u8], declared: ImageType) -> Sniff {
 }
 
 fn webp_prefix(bytes: &[u8]) -> bool {
-    let riff = &b"RIFF"[..bytes.len().min(4)];
-    if !bytes.starts_with(riff) {
-        return false;
-    }
-    bytes.len() <= 8 || b"WEBP".starts_with(&bytes[8..])
+    // The RIFF tag, the size, then the WEBP tag: each part of `bytes` that
+    // falls on a tag must be the start of that tag.
+    let riff = bytes.get(..4).unwrap_or(bytes);
+    let form = bytes.get(8..).unwrap_or(&[]);
+    b"RIFF".starts_with(riff) && b"WEBP".starts_with(form)
 }
 
 /// Reads the `ftyp` box of an ISO base media file and returns AVIF or HEIC
 /// by its brands.
 fn sniff_ftyp(bytes: &[u8]) -> Option<ImageType> {
-    if bytes.len() < 16 || &bytes[4..8] != b"ftyp" {
+    let [size, kind, major, _minor] = bytes.first_chunk::<16>()?.as_chunks::<4>().0 else {
         return None;
-    }
-    let size = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
-    if size < 16 || size > bytes.len() || !size.is_multiple_of(4) {
+    };
+    let size = usize::try_from(u32::from_be_bytes(*size)).ok()?;
+    if kind != b"ftyp" || size < 16 || !size.is_multiple_of(4) {
         return None;
     }
     // The major brand, then the compatible brands after the minor version.
-    let (compatible, _) = bytes[16..size].as_chunks::<4>();
-    let major = [bytes[8], bytes[9], bytes[10], bytes[11]];
+    let (compatible, _) = bytes.get(16..size)?.as_chunks::<4>();
     let mut found = None;
-    for brand in std::iter::once(&major).chain(compatible) {
+    for brand in std::iter::once(major).chain(compatible) {
         match brand {
             b"avif" | b"avis" => return Some(ImageType::Avif),
             b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx" | b"hevm" | b"hevs" => {

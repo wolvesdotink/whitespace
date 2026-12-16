@@ -103,6 +103,12 @@ impl Limit {
     }
 }
 
+/// The pixels of a `width` by `height` image. Two `u32` factors fit in a
+/// `u64`, so the product never saturates.
+pub(crate) const fn pixels(width: u32, height: u32) -> u64 {
+    (width as u64).saturating_mul(height as u64)
+}
+
 impl Limits {
     /// Checks the size of one frame and the memory its decoding needs.
     pub(crate) fn check_frame(
@@ -117,7 +123,7 @@ impl Limits {
         if height > self.max_height {
             return Err(Limit::Height);
         }
-        if u64::from(width) * u64::from(height) > self.max_pixels {
+        if pixels(width, height) > self.max_pixels {
             return Err(Limit::Pixels);
         }
         if decoded_bytes > self.max_decoded_bytes {

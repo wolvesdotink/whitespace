@@ -50,15 +50,20 @@ pub(crate) fn inflate<'a>(
                 | TINFL_FLAG_COMPUTE_ADLER32
                 | if more { TINFL_FLAG_HAS_MORE_INPUT } else { 0 };
             let (status, read, written) = decompress(&mut state, input, &mut ring, at, flags);
-            input = &input[read..];
-            produced += written as u64;
+            // miniz_oxide reads at most the input and writes at most to the
+            // end of the ring, which it treats as circular.
+            input = input.get(read..).ok_or(Error::Corrupt)?;
+            let output = ring
+                .get(at..at.saturating_add(written))
+                .ok_or(Error::Corrupt)?;
+            produced = produced.saturating_add(written as u64);
             if produced > max_out {
                 return Err(Error::TooLong);
             }
             if let Some(keep) = keep.as_deref_mut() {
-                keep.extend_from_slice(&ring[at..at + written]);
+                keep.extend_from_slice(output);
             }
-            at = (at + written) % WINDOW;
+            at = at.saturating_add(written) % WINDOW;
             match status {
                 TINFLStatus::Done => {
                     if !input.is_empty() || more {

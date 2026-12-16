@@ -111,7 +111,12 @@ impl Orientation {
         width: u32,
         height: u32,
     ) -> (u32, u32) {
-        let (rx, ry) = (width - 1 - x, height - 1 - y);
+        // The caller gives a stored position, so `x` is below `width` and
+        // `y` below `height`, and neither subtraction saturates.
+        let (rx, ry) = (
+            width.saturating_sub(1).saturating_sub(x),
+            height.saturating_sub(1).saturating_sub(y),
+        );
         match self {
             Self::Normal => (x, y),
             Self::FlipHorizontal => (rx, y),
