@@ -434,7 +434,7 @@ export function parseProblem(
   // Object.fromEntries defines own properties, so a member named __proto__
   // stays a plain member and does not change the object's prototype.
   const extensions = Object.fromEntries(
-    Object.entries(body).filter(([key]) => !(problemMembers as readonly string[]).includes(key)),
+    Object.entries(body).filter(([key]) => !problemMembers.some((member) => member === key)),
   );
   return new ApiProblem(status, members, extensions, headers);
 }

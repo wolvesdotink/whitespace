@@ -2,7 +2,7 @@
   "apps/mobile/src/i18n/I18nProvider.tsx": 1,
   "packages/api-client/scripts/render.ts": 2,
   "packages/api-client/src/client.ts": 2,
-  "packages/api-client/src/errors.ts": 6,
+  "packages/api-client/src/errors.ts": 5,
   "packages/crypto/src/account.ts": 5,
   "packages/crypto/src/core.ts": 3,
   "packages/ui/scripts/icons.ts": 3,
