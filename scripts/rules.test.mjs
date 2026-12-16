@@ -438,8 +438,10 @@ test("JS clocks and waits are caught in every spelling", () => {
     `const text = \`${now} is only text here\`;`,
     `const nested = \`a \${ { at: \`b \${${now}} c\` }.at } d\`;`,
     `const after = \`\${1} \\\` ${now}\`;`,
+    // An object literal's braces do not end the substitution they are in.
+    `const braces = \`\${ { a: 1 }.a + ${now} }\`;`,
   ].join("\n");
-  assert.deepEqual(found(templates), ["test-clock:1", "test-clock:3"]);
+  assert.deepEqual(found(templates), ["test-clock:1", "test-clock:3", "test-clock:5"]);
 });
 
 test("in a Rust source only the #[cfg(test)] items count as tests", () => {
