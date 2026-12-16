@@ -172,6 +172,14 @@ fn check(bytes: &[u8], kind: ImageType) {
             refusal,
             &Refusal::Malformed("a decoded frame that does not hold exactly its pixels")
         );
+        // The JPEG decoder refused a file its walk accepted, or met a state
+        // the walk rules out: a defect of the crate too.
+        assert_ne!(
+            refusal,
+            &Refusal::Malformed(
+                "a JPEG that the decoder and its walk disagree on, a bug in the crate"
+            )
+        );
         // Every refusal has one of the documented codes.
         assert!(matches!(
             refusal.code(),

@@ -9,7 +9,10 @@
 //! marker are refused, and so is a scan cut short. It holds a few tables
 //! and no buffer that grows with the image.
 
+use std::num::NonZeroU8;
+
 use crate::Refusal;
+use crate::baseline::UNREACHED;
 
 /// A Huffman table as a JPEG DHT segment defines it. On the heap it holds
 /// [`TABLE_BYTES`] at most: `fast`, and the symbols.
@@ -45,34 +48,43 @@ impl Table {
         let mut min_code = [0i32; 17];
         let mut first_index = [0usize; 17];
         let mut fast = vec![(0u8, 0u8); 1 << FAST_BITS];
-        let mut code = 0i32;
+        // The first code of the length, below 2^16 since the all-ones code
+        // of each length stays unused, and the index of its symbol.
+        let mut code = 0u32;
         let mut index = 0usize;
-        for length in 1..=16usize {
-            let n = i32::from(counts[length - 1]);
+        let lengths = max_code
+            .iter_mut()
+            .zip(&mut min_code)
+            .zip(&mut first_index)
+            .skip(1);
+        for ((&count, length), ((max, min), first)) in counts.iter().zip(1u8..).zip(lengths) {
             // The all-ones code of a length is reserved. Check before the
             // codes are written: a count past the length's codes would
             // index outside `fast`.
-            if code + n >= 1 << length || index + n as usize > symbols.len() {
+            let end = code.checked_add(u32::from(count)).ok_or(bad.clone())?;
+            let next = index.checked_add(usize::from(count)).ok_or(bad.clone())?;
+            let codes = symbols.get(index..next);
+            let (true, Some(codes)) = (end < 1 << length, codes) else {
                 return Err(bad);
-            }
-            first_index[length] = index;
-            min_code[length] = code;
-            for k in 0..n {
-                let c = code + k;
-                if length <= FAST_BITS as usize {
-                    let shift = FAST_BITS as usize - length;
-                    let start = (c as usize) << shift;
-                    for entry in &mut fast[start..start + (1 << shift)] {
-                        *entry = (length as u8, symbols[index + k as usize]);
-                    }
+            };
+            *first = index;
+            *min = i32::try_from(code).map_err(|_| bad.clone())?;
+            if let Some(shift) = FAST_BITS.checked_sub(u32::from(length)) {
+                for (c, &symbol) in (code..end).zip(codes) {
+                    // Below 2^9 after the shift, so within `fast`.
+                    let start = usize::try_from(c << shift).map_err(|_| bad.clone())?;
+                    let stop = start.checked_add(1 << shift).ok_or(bad.clone())?;
+                    fast.get_mut(start..stop)
+                        .ok_or(bad.clone())?
+                        .fill((length, symbol));
                 }
             }
-            code += n;
-            index += n as usize;
-            if n > 0 {
-                max_code[length] = code - 1;
+            if count > 0 {
+                let last = end.checked_sub(1).ok_or(bad.clone())?;
+                *max = i32::try_from(last).map_err(|_| bad.clone())?;
             }
-            code <<= 1;
+            code = end << 1;
+            index = next;
         }
         #[cfg(test)]
         live::built();
@@ -144,10 +156,10 @@ pub(crate) mod live {
 /// stops at the first marker.
 struct Bits<'a> {
     bytes: &'a [u8],
-    /// The next byte to read.
+    /// The next byte to read, at most the length of `bytes`.
     at: usize,
     acc: u64,
-    /// Bits of real data in `acc`.
+    /// Bits of real data in `acc`, at most 56.
     n: u32,
     /// Whether `at` is at a marker.
     marker: bool,
@@ -155,65 +167,94 @@ struct Bits<'a> {
 
 const SHORT: Refusal = Refusal::Truncated;
 
-impl Bits<'_> {
+impl<'a> Bits<'a> {
+    /// A reader of the data that starts at `at`.
+    fn new(bytes: &'a [u8], at: usize) -> Self {
+        Bits {
+            bytes,
+            at,
+            acc: 0,
+            n: 0,
+            marker: false,
+        }
+    }
+
     fn fill(&mut self) {
+        // Each step adds 8 bits to at most 48 and 1 or 2 to a position
+        // inside `bytes`, so nothing saturates.
         while self.n <= 48 && !self.marker {
-            match self.bytes.get(self.at) {
-                Some(0xFF) => {
-                    if self.bytes.get(self.at + 1) == Some(&0x00) {
-                        self.acc = (self.acc << 8) | 0xFF;
-                        self.n += 8;
-                        self.at += 2;
-                    } else {
-                        self.marker = true;
-                    }
+            match self.bytes.get(self.at..) {
+                Some([0xFF, 0x00, ..]) => {
+                    self.acc = (self.acc << 8) | 0xFF;
+                    self.n = self.n.saturating_add(8);
+                    self.at = self.at.saturating_add(2);
                 }
-                Some(&b) => {
-                    self.acc = (self.acc << 8) | u64::from(b);
-                    self.n += 8;
-                    self.at += 1;
+                Some([0xFF, ..]) => self.marker = true,
+                Some([b, ..]) => {
+                    self.acc = (self.acc << 8) | u64::from(*b);
+                    self.n = self.n.saturating_add(8);
+                    self.at = self.at.saturating_add(1);
                 }
                 // The walk found the marker that ends the scan, so this
                 // does not happen; treat the end like a marker.
-                None => self.marker = true,
+                Some([]) | None => self.marker = true,
             }
         }
     }
 
     /// The next `k` bits, at most 16, padded with ones past the data.
-    fn peek(&mut self, k: u32) -> u32 {
+    fn peek(&mut self, k: u32) -> u16 {
         self.fill();
-        let mask = (1u64 << k) - 1;
-        let bits = if self.n >= k {
-            self.acc >> (self.n - k)
-        } else {
-            (self.acc << (k - self.n)) | ((1 << (k - self.n)) - 1)
+        let bits = match self.n.checked_sub(k) {
+            Some(above) => self.acc >> above,
+            None => {
+                let missing = k.saturating_sub(self.n);
+                (self.acc << missing) | !(u64::MAX << missing)
+            }
         };
-        (bits & mask) as u32
+        // At most 16 bits, so the low two bytes hold all of them.
+        let [low, high, ..] = (bits & !(u64::MAX << k.min(16))).to_le_bytes();
+        u16::from_le_bytes([low, high])
     }
 
     fn consume(&mut self, k: u32) -> Result<(), Refusal> {
-        if k > self.n {
-            return Err(SHORT);
-        }
-        self.n -= k;
-        self.acc &= (1u64 << self.n) - 1;
+        self.n = self.n.checked_sub(k).ok_or(SHORT)?;
+        self.acc &= !(u64::MAX << self.n);
         Ok(())
     }
 
     fn symbol(&mut self, table: &Table) -> Result<u8, Refusal> {
-        let (length, symbol) = table.fast[self.peek(FAST_BITS) as usize];
-        if length > 0 {
+        // `fast` has 2^FAST_BITS entries, so a peek of FAST_BITS bits is
+        // inside it.
+        if let Some(&(length, symbol)) = table.fast.get(usize::from(self.peek(FAST_BITS)))
+            && length > 0
+        {
             self.consume(u32::from(length))?;
             return Ok(symbol);
         }
-        let bits = self.peek(16) as i32;
-        for length in FAST_BITS as usize + 1..=16 {
-            let code = bits >> (16 - length);
-            if code <= table.max_code[length] {
-                self.consume(length as u32)?;
-                let index = table.first_index[length] + (code - table.min_code[length]) as usize;
-                return Ok(table.symbols[index]);
+        let bits = i32::from(self.peek(16));
+        let longer = table
+            .max_code
+            .iter()
+            .zip(&table.min_code)
+            .zip(&table.first_index)
+            .zip(0u32..)
+            .skip(FIRST_SLOW);
+        for (((&max, &min), &first), length) in longer {
+            // The length is at most 16.
+            let code = bits >> 16u32.saturating_sub(length);
+            if code <= max {
+                self.consume(length)?;
+                // A code of this length that no shorter code prefixes is
+                // at least the first one.
+                let index = code
+                    .checked_sub(min)
+                    .and_then(|d| usize::try_from(d).ok())
+                    .and_then(|d| first.checked_add(d));
+                return index
+                    .and_then(|i| table.symbols.get(i))
+                    .copied()
+                    .ok_or(UNREACHED);
             }
         }
         if self.marker && self.n < 16 {
@@ -239,16 +280,20 @@ impl Bits<'_> {
     }
 }
 
+/// The shortest code length that `fast` does not hold.
+const FIRST_SLOW: usize = FAST_BITS as usize + 1;
+
 /// The position of the marker code after the 0xFF at `at`, past any
 /// further 0xFF fill bytes, which the JPEG standard allows before every
 /// marker (B.1.1.2) and libjpeg skips, also before a restart marker
 /// inside a scan (`jdhuff.c`, `jpeg_fill_bit_buffer`).
 fn marker_code(bytes: &[u8], at: usize) -> usize {
-    let mut code = at.saturating_add(1);
-    while bytes.get(code) == Some(&0xFF) {
-        code += 1;
-    }
-    code
+    let code = at.saturating_add(1);
+    let fill = bytes
+        .get(code..)
+        .map_or(0, |rest| rest.iter().take_while(|&&b| b == 0xFF).count());
+    // Both are positions inside `bytes`.
+    code.saturating_add(fill)
 }
 
 /// A component of a scan: its sampling factors, and its DC and AC tables.
@@ -263,8 +308,8 @@ pub(crate) struct ScanComponent<'t> {
 pub(crate) struct Scan<'t> {
     pub(crate) width: u32,
     pub(crate) height: u32,
-    pub(crate) h_max: u8,
-    pub(crate) v_max: u8,
+    pub(crate) h_max: NonZeroU8,
+    pub(crate) v_max: NonZeroU8,
     pub(crate) components: Vec<ScanComponent<'t>>,
     /// MCUs per restart interval, 0 for none.
     pub(crate) restart_interval: u16,
@@ -296,16 +341,11 @@ pub(crate) trait Blocks {
 
 /// The natural-order position of the k-th coefficient of the zigzag
 /// sequence (T.81 figure A.6; libjpeg's `jpeg_natural_order`).
-const NATURAL_ORDER: [u8; 64] = [
+pub(crate) const NATURAL_ORDER: [u8; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
     13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
     52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
-
-/// The natural-order position of the k-th coefficient in zigzag order.
-pub(crate) fn natural(k: usize) -> usize {
-    NATURAL_ORDER.get(k).map_or(63, |&n| usize::from(n))
-}
 
 /// The range of a DC coefficient, after its prediction, in an 8-bit
 /// sequential JPEG: the 11-bit signed range. The forward DCT of T.81
@@ -319,6 +359,15 @@ pub(crate) fn natural(k: usize) -> usize {
 /// not in a decoder that keeps it wider.
 pub(crate) const DC_RANGE: std::ops::RangeInclusive<i32> = -1024..=1023;
 
+/// `samples` times `factor` over `max`, rounded up: the samples of a
+/// component across or down, from the image's.
+fn scaled(samples: u32, factor: u8, max: NonZeroU8) -> u64 {
+    // A u32 times a u8 fits a u64.
+    u64::from(samples)
+        .saturating_mul(u64::from(factor))
+        .div_ceil(u64::from(max.get()))
+}
+
 /// Reads the sequential scan whose data starts at `start`, gives each block
 /// to `blocks`, and returns the position of the marker that ends the scan.
 pub(crate) fn sequential(
@@ -327,24 +376,23 @@ pub(crate) fn sequential(
     scan: &Scan<'_>,
     blocks: &mut dyn Blocks,
 ) -> Result<usize, Refusal> {
-    let mut bits = Bits {
-        bytes,
-        at: start,
-        acc: 0,
-        n: 0,
-        marker: false,
-    };
+    let mut bits = Bits::new(bytes, start);
     // MCUs across and down, and the blocks of each component in one MCU.
     let (mcus_x, mcus_y, units): (u64, u64, Vec<(u32, u32)>) = if let [only] = &scan.components[..]
     {
         // A scan of one component codes the blocks that cover it, one per
         // MCU.
-        let w = (u64::from(scan.width) * u64::from(only.h)).div_ceil(u64::from(scan.h_max));
-        let h = (u64::from(scan.height) * u64::from(only.v)).div_ceil(u64::from(scan.v_max));
+        let w = scaled(scan.width, only.h, scan.h_max);
+        let h = scaled(scan.height, only.v, scan.v_max);
         (w.div_ceil(8), h.div_ceil(8), vec![(1, 1)])
     } else {
-        let x = u64::from(scan.width).div_ceil(8 * u64::from(scan.h_max));
-        let y = u64::from(scan.height).div_ceil(8 * u64::from(scan.v_max));
+        // ceil(ceil(a / 8) / b) is ceil(a / 8b).
+        let x = u64::from(scan.width)
+            .div_ceil(8)
+            .div_ceil(u64::from(scan.h_max.get()));
+        let y = u64::from(scan.height)
+            .div_ceil(8)
+            .div_ceil(u64::from(scan.v_max.get()));
         let units = scan
             .components
             .iter()
@@ -352,31 +400,30 @@ pub(crate) fn sequential(
             .collect();
         (x, y, units)
     };
+    // The MCU counts come from 16-bit sizes, so block coordinates fit a
+    // u32.
+    let (Ok(mcus_x), Ok(mcus_y)) = (u32::try_from(mcus_x), u32::try_from(mcus_y)) else {
+        return Err(UNREACHED);
+    };
     let interval = u64::from(scan.restart_interval);
-    let mut next_restart = 0u8;
+    let mut restarts = (0xD0..=0xD7u8).cycle();
     let mut predictions = vec![0i32; scan.components.len()];
     let mut coefficients: Coefficients = [0; 64];
+    // The MCUs read so far, at most 2^26.
     let mut mcu = 0u64;
     for my in 0..mcus_y {
         for mx in 0..mcus_x {
             if interval > 0 && mcu > 0 && mcu.is_multiple_of(interval) {
                 let code = marker_code(bytes, bits.end()?);
-                if bytes.get(code) != Some(&(0xD0 + next_restart)) {
+                if bytes.get(code) != restarts.next().as_ref() {
                     return Err(Refusal::Malformed("a JPEG restart marker out of place"));
                 }
-                next_restart = (next_restart + 1) % 8;
-                bits = Bits {
-                    bytes,
-                    at: code + 1,
-                    acc: 0,
-                    n: 0,
-                    marker: false,
-                };
+                bits = Bits::new(bytes, code.saturating_add(1));
                 // Each restart interval predicts its DC values from 0
                 // (T.81 F.2.1.3.1).
                 predictions.fill(0);
             }
-            mcu += 1;
+            mcu = mcu.saturating_add(1);
             for (index, ((component, &(h, v)), prediction)) in scan
                 .components
                 .iter()
@@ -384,19 +431,18 @@ pub(crate) fn sequential(
                 .zip(&mut predictions)
                 .enumerate()
             {
-                for by in 0..v {
-                    for bx in 0..h {
+                let (Some(x0), Some(y0)) = (mx.checked_mul(h), my.checked_mul(v)) else {
+                    return Err(UNREACHED);
+                };
+                for y in (y0..).take(v as usize) {
+                    for x in (x0..).take(h as usize) {
                         block(&mut bits, component, prediction, &mut coefficients)?;
-                        // Block coordinates fit in u32: the MCU counts come
-                        // from 16-bit sizes.
-                        let x = mx as u32 * h + bx;
-                        let y = my as u32 * v + by;
                         blocks.block(index, x, y, &coefficients)?;
                     }
                 }
             }
         }
-        blocks.row_done(my as u32)?;
+        blocks.row_done(my)?;
     }
     let at = bits.end()?;
     if matches!(bytes.get(marker_code(bytes, at)), Some(0xD0..=0xD7)) {
@@ -404,6 +450,9 @@ pub(crate) fn sequential(
     }
     Ok(at)
 }
+
+/// A block whose codes no baseline encoder writes.
+const BAD_BLOCK: Refusal = Refusal::Malformed("a JPEG block does not decode");
 
 /// Reads the codes and extra bits of one 8 by 8 block into `coefficients`,
 /// in natural order, and updates the DC prediction (T.81 F.2.2).
@@ -413,51 +462,56 @@ fn block(
     prediction: &mut i32,
     coefficients: &mut Coefficients,
 ) -> Result<(), Refusal> {
-    let bad = Refusal::Malformed("a JPEG block does not decode");
     *coefficients = [0; 64];
     // The DC difference: its size in bits, then the bits.
-    let size = bits.symbol(component.dc)?;
+    let size = u32::from(bits.symbol(component.dc)?);
     if size > 11 {
-        return Err(bad);
+        return Err(BAD_BLOCK);
     }
-    let dc = *prediction + extend(take(bits, u32::from(size))?, u32::from(size));
-    if !DC_RANGE.contains(&dc) {
-        return Err(Refusal::Malformed(
+    // The prediction is in DC_RANGE and the difference below 2^11.
+    let dc = prediction
+        .checked_add(extend(take(bits, size)?, size).ok_or(BAD_BLOCK)?)
+        .filter(|dc| DC_RANGE.contains(dc))
+        .and_then(|dc| i16::try_from(dc).ok())
+        .ok_or(Refusal::Malformed(
             "a JPEG DC coefficient outside the range of 8-bit samples",
-        ));
-    }
-    *prediction = dc;
-    // In the range, so it fits.
-    coefficients[0] = dc as i16;
-    let mut k = 1u32;
+        ))?;
+    *prediction = i32::from(dc);
+    coefficients[0] = dc;
+    // The zigzag position, below 64 wherever a coefficient is written.
+    let mut k = 1usize;
     while k < 64 {
         let rs = bits.symbol(component.ac)?;
-        let (run, size) = (u32::from(rs >> 4), u32::from(rs & 0x0F));
+        let (run, size) = (usize::from(rs >> 4), u32::from(rs & 0x0F));
         if size == 0 {
             if run == 15 {
                 // Sixteen zeros.
-                k += 16;
+                k = k.saturating_add(16);
                 continue;
             }
             // End of block.
             break;
         }
-        k += run;
+        k = k.saturating_add(run);
         if k > 63 || size > 10 {
-            return Err(bad);
+            return Err(BAD_BLOCK);
         }
         // At most 10 bits: within -1023 to 1023.
-        let value = extend(take(bits, size)?, size);
-        if let Some(slot) = coefficients.get_mut(natural(k as usize)) {
-            *slot = value as i16;
-        }
-        k += 1;
+        let value = extend(take(bits, size)?, size)
+            .and_then(|v| i16::try_from(v).ok())
+            .ok_or(BAD_BLOCK)?;
+        let slot = NATURAL_ORDER
+            .get(k)
+            .and_then(|&n| coefficients.get_mut(usize::from(n)))
+            .ok_or(BAD_BLOCK)?;
+        *slot = value;
+        k = k.saturating_add(1);
     }
     Ok(())
 }
 
 /// The next `n` bits, at most 16, as a number.
-fn take(bits: &mut Bits<'_>, n: u32) -> Result<u32, Refusal> {
+fn take(bits: &mut Bits<'_>, n: u32) -> Result<u16, Refusal> {
     if n == 0 {
         return Ok(0);
     }
@@ -466,18 +520,19 @@ fn take(bits: &mut Bits<'_>, n: u32) -> Result<u32, Refusal> {
     Ok(value)
 }
 
-/// The signed value of `size` extra bits `raw` (T.81 F.2.2.1, `EXTEND`): a
-/// leading 0 bit means a negative value.
-fn extend(raw: u32, size: u32) -> i32 {
+/// The signed value of `size` extra bits `raw`, `size` at most 16 (T.81
+/// F.2.2.1, `EXTEND`): a leading 0 bit means `raw - (2^size - 1)`. Both
+/// terms are below 2^16, so the difference does not leave an i32.
+fn extend(raw: u16, size: u32) -> Option<i32> {
     if size == 0 {
-        return 0;
+        return Some(0);
     }
-    // `raw` has `size` bits, at most 16, so these fit.
-    let raw = raw as i32;
-    if raw < 1 << (size - 1) {
-        raw - (1 << size) + 1
+    let raw = i32::from(raw);
+    let all_ones = !(-1i32 << size.min(16));
+    if raw <= all_ones >> 1 {
+        raw.checked_sub(all_ones)
     } else {
-        raw
+        Some(raw)
     }
 }
 
@@ -531,13 +586,7 @@ mod tests {
         let table = Table::new(&counts, &symbols).unwrap();
         // The 12-bit code 111111111110, then the 1-bit code 0, then padding.
         let data = [0xFF, 0x00, 0xE0, 0x7F, 0xFF, 0xD9];
-        let mut bits = Bits {
-            bytes: &data,
-            at: 0,
-            acc: 0,
-            n: 0,
-            marker: false,
-        };
+        let mut bits = Bits::new(&data, 0);
         assert_eq!(bits.symbol(&table), Ok(11));
         assert_eq!(bits.symbol(&table), Ok(0));
         assert_eq!(bits.symbol(&table), Ok(0));
@@ -546,13 +595,7 @@ mod tests {
     }
 
     fn bits(data: &[u8]) -> Bits<'_> {
-        Bits {
-            bytes: data,
-            at: 0,
-            acc: 0,
-            n: 0,
-            marker: false,
-        }
+        Bits::new(data, 0)
     }
 
     /// A table of one 1-bit code, `0`, for the symbol.

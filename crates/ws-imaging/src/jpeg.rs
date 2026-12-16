@@ -13,8 +13,10 @@
 //! and colour transforms viewers read differently. Only then does the
 //! decoder run, reading the scan a second time.
 
-use crate::baseline::{self, Coding, Component, Decoder, Plan, Quantisation, Ratio};
-use crate::entropy::{self, Blocks, MAX_SYMBOLS, ScanComponent, Table};
+use std::num::{NonZeroU8, NonZeroU32};
+
+use crate::baseline::{self, Coding, Component, Decoder, Plan, Quantisation, Ratio, UNREACHED};
+use crate::entropy::{self, Blocks, MAX_SYMBOLS, NATURAL_ORDER, ScanComponent, Table};
 use crate::raster::{Frame, Layout};
 use crate::{
     Colour, ColourModel, ImageInfo, ImageType, Limit, Limits, Metadata, Orientation,
@@ -65,12 +67,12 @@ impl ScanData {
                     .ok_or(missing.clone())?,
             });
         }
-        let (h_max, v_max) = frame.max_sampling();
+        let (h_max, v_max) = frame.max_sampling()?;
         Ok(entropy::Scan {
             width: frame.width,
             height: frame.height,
-            h_max: h_max as u8,
-            v_max: v_max as u8,
+            h_max,
+            v_max,
             components,
             restart_interval: self.restart_interval,
         })
@@ -91,10 +93,9 @@ impl Blocks for Bounds<'_> {
         _y: u32,
         coefficients: &entropy::Coefficients,
     ) -> Result<(), Refusal> {
-        match self.quantisation.get(component) {
-            Some(table) => baseline::check(coefficients, table),
-            None => Ok(()),
-        }
+        // The scan has a table for each of its components.
+        let table = self.quantisation.get(component).ok_or(UNREACHED)?;
+        baseline::check(coefficients, table)
     }
 }
 
@@ -113,14 +114,14 @@ struct FrameHeader {
 }
 
 impl FrameHeader {
-    fn components(&self) -> u8 {
-        self.sampling.len() as u8
-    }
-
-    fn max_sampling(&self) -> (u64, u64) {
-        let h = self.sampling.iter().map(|s| s.0).max().unwrap_or(1);
-        let v = self.sampling.iter().map(|s| s.1).max().unwrap_or(1);
-        (u64::from(h), u64::from(v))
+    /// The largest sampling factors across and down. The walk refuses a
+    /// factor of 0 and a frame without components.
+    fn max_sampling(&self) -> Result<(NonZeroU8, NonZeroU8), Refusal> {
+        let h = self.sampling.iter().map(|s| s.0).max();
+        let v = self.sampling.iter().map(|s| s.1).max();
+        h.and_then(NonZeroU8::new)
+            .zip(v.and_then(NonZeroU8::new))
+            .ok_or(UNREACHED)
     }
 }
 
@@ -170,7 +171,7 @@ fn application(marker: u8, body: &[u8]) -> Result<Application<'_>, Refusal> {
                 refuse(Unchecked)
             }
         }
-        0xE2 if body.starts_with(ICC_ID) => Ok(Application::IccProfile(&body[ICC_ID.len()..])),
+        0xE2 if let Some(piece) = body.strip_prefix(ICC_ID) => Ok(Application::IccProfile(piece)),
         0xED if PHOTOSHOP_IDS.iter().any(|id| body.starts_with(id)) => refuse(Iptc),
         // The identifier, then the version, two flag words and the colour
         // transform.
@@ -198,7 +199,7 @@ const MAX_SIDE: u32 = 65_500;
 /// shorter than its tables.
 fn huffman_tables(
     mut body: &[u8],
-    store: &mut dyn FnMut(usize, usize, Table),
+    store: &mut dyn FnMut(usize, usize, Table) -> Result<(), Refusal>,
 ) -> Result<(), Refusal> {
     let bad = Refusal::Malformed("a bad JPEG Huffman table segment");
     while let [class_and_id, rest @ ..] = body {
@@ -206,17 +207,21 @@ fn huffman_tables(
             usize::from(class_and_id >> 4),
             usize::from(class_and_id & 0x0F),
         );
-        if class > 1 || id > 3 || rest.len() < 16 {
+        let (false, Some((counts, rest))) = (class > 1 || id > 3, rest.split_first_chunk::<16>())
+        else {
             return Err(bad);
-        }
-        let counts: [u8; 16] = rest[..16].try_into().map_err(|_| bad.clone())?;
-        let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
+        };
+        // 16 counts of at most 255 do not saturate.
+        let total = counts
+            .iter()
+            .map(|&c| usize::from(c))
+            .fold(0, usize::saturating_add);
         if total as u64 > MAX_SYMBOLS {
             return Err(bad);
         }
-        let symbols = rest.get(16..16 + total).ok_or(bad.clone())?;
-        store(class, id, Table::new(&counts, symbols)?);
-        body = &rest[16 + total..];
+        let (symbols, after) = rest.split_at_checked(total).ok_or(bad.clone())?;
+        store(class, id, Table::new(counts, symbols)?)?;
+        body = after;
     }
     Ok(())
 }
@@ -235,26 +240,34 @@ fn quantisation_tables(
     while let [precision_and_id, rest @ ..] = body {
         let wide = precision_and_id >> 4;
         let id = usize::from(precision_and_id & 0x0F);
-        let len = 64 * (1 + usize::from(wide));
-        if wide > 1 || id > 3 || rest.len() < len {
+        let len = if wide == 1 { 128 } else { 64 };
+        let (false, Some((entries, after)), Some(slot)) =
+            (wide > 1, rest.split_at_checked(len), tables.get_mut(id))
+        else {
             return Err(bad);
+        };
+        // The entries in zigzag order.
+        let mut zigzag = [0u16; 64];
+        if wide == 1 {
+            for (z, pair) in zigzag.iter_mut().zip(entries.as_chunks::<2>().0) {
+                *z = u16::from_be_bytes(*pair);
+            }
+        } else {
+            for (z, &byte) in zigzag.iter_mut().zip(entries) {
+                *z = u16::from(byte);
+            }
         }
         let mut table = [0u16; 64];
-        for k in 0..64 {
-            let value = if wide == 1 {
-                u16::from_be_bytes([rest[2 * k], rest[2 * k + 1]])
-            } else {
-                u16::from(rest[k])
-            };
+        for (&value, &position) in zigzag.iter().zip(&NATURAL_ORDER) {
             if value == 0 || value > 32767 {
                 return Err(Refusal::Malformed(
                     "a JPEG quantisation table entry outside 1 to 32767",
                 ));
             }
-            table[entropy::natural(k)] = value;
+            *table.get_mut(usize::from(position)).ok_or(UNREACHED)? = value;
         }
-        tables[id] = Some(table);
-        body = &rest[len..];
+        *slot = Some(table);
+        body = after;
     }
     Ok(())
 }
@@ -276,24 +289,23 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let mut icc_pieces = icc::Pieces::default();
     let mut text = false;
     let mut metadata = 0u64;
-    // The sniffer checked the start-of-image marker.
+    // The sniffer checked the start-of-image marker. `i` is a position in
+    // `bytes`, at most its length, so steps from it do not saturate.
     let mut i = 2;
     loop {
-        if i >= len {
+        let Some(rest) = bytes.get(i..).filter(|rest| !rest.is_empty()) else {
             return Err(Refusal::Truncated);
-        }
-        if bytes[i] != 0xFF {
+        };
+        // Any number of 0xFF fill bytes may precede a marker.
+        let fill = rest.iter().take_while(|&&b| b == 0xFF).count();
+        if fill == 0 {
             return Err(Refusal::Malformed("expected a JPEG marker"));
         }
-        // Any number of 0xFF fill bytes may precede a marker.
-        while i < len && bytes[i] == 0xFF {
-            i += 1;
-        }
-        if i >= len {
+        i = i.saturating_add(fill);
+        let Some(&marker) = bytes.get(i) else {
             return Err(Refusal::Truncated);
-        }
-        let marker = bytes[i];
-        i += 1;
+        };
+        i = i.saturating_add(1);
         match marker {
             0xD9 => {
                 if i != len {
@@ -308,18 +320,17 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
             0x01 => return Err(Refusal::Malformed("a JPEG marker the hub does not read")),
             _ => {}
         }
-        if i + 2 > len {
+        let Some(&[high, low]) = bytes.get(i..).and_then(<[u8]>::first_chunk::<2>) else {
             return Err(Refusal::Truncated);
-        }
-        let seg_len = usize::from(u16::from_be_bytes([bytes[i], bytes[i + 1]]));
+        };
+        let seg_len = usize::from(u16::from_be_bytes([high, low]));
         if seg_len < 2 {
             return Err(Refusal::Malformed("a JPEG segment length below 2"));
         }
-        let end = i + seg_len;
-        if end > len {
+        let end = i.saturating_add(seg_len);
+        let Some(body) = bytes.get(i.saturating_add(2)..end) else {
             return Err(Refusal::Truncated);
-        }
-        let body = &bytes[i + 2..end];
+        };
         i = end;
         match marker {
             // Frame headers. 0xC4, 0xC8 and 0xCC are other segments.
@@ -340,19 +351,23 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         "a progressive JPEG, which the hub does not accept",
                     ));
                 }
-                if body.len() < 6 {
+                let Some((&[precision, h0, h1, w0, w1, components], specs)) =
+                    body.split_first_chunk::<6>()
+                else {
                     return Err(Refusal::Malformed("a short JPEG frame header"));
-                }
-                let precision = body[0];
-                let height = u32::from(u16::from_be_bytes([body[1], body[2]]));
-                let width = u32::from(u16::from_be_bytes([body[3], body[4]]));
-                let components = body[5];
-                if body.len() != 6 + 3 * usize::from(components) {
+                };
+                let height = u32::from(u16::from_be_bytes([h0, h1]));
+                let width = u32::from(u16::from_be_bytes([w0, w1]));
+                let (specs, []) = specs.as_chunks::<3>() else {
+                    return Err(Refusal::Malformed(
+                        "a JPEG frame header of the wrong length",
+                    ));
+                };
+                if specs.len() != usize::from(components) {
                     return Err(Refusal::Malformed(
                         "a JPEG frame header of the wrong length",
                     ));
                 }
-                let specs = body[6..].as_chunks::<3>().0;
                 let sampling: Vec<(u8, u8)> =
                     specs.iter().map(|c| (c[1] >> 4, c[1] & 0x0F)).collect();
                 let ids: Vec<u8> = specs.iter().map(|c| c[0]).collect();
@@ -385,7 +400,11 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     ));
                 }
                 check_sampling(&sampling)?;
-                if (1..ids.len()).any(|k| ids[..k].contains(&ids[k])) {
+                if ids
+                    .iter()
+                    .enumerate()
+                    .any(|(k, id)| ids.iter().take(k).any(|other| other == id))
+                {
                     return Err(Refusal::Malformed(
                         "two JPEG components with one identifier",
                     ));
@@ -417,7 +436,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     .check_frame(width, height, plan.decoded_bytes())
                     .map_err(Refusal::OverLimit)?;
                 limits
-                    .check_frames(1, u64::from(width) * u64::from(height))
+                    .check_frames(1, crate::limits::pixels(width, height))
                     .map_err(Refusal::OverLimit)?;
                 frame = Some(header);
                 layout = Some(plan);
@@ -428,19 +447,28 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 };
                 // The component count, a selector and tables for each, the
                 // spectral range and the successive approximation.
-                let components = usize::from(body.first().copied().unwrap_or(0));
-                if !(1..=4).contains(&components) || body.len() != 1 + 2 * components + 3 {
-                    return Err(Refusal::Malformed("a bad JPEG scan header"));
+                let bad = Refusal::Malformed("a bad JPEG scan header");
+                let Some((&components, rest)) = body.split_first() else {
+                    return Err(bad);
+                };
+                let components = usize::from(components);
+                let Some((specs, &[ss, se, approximation])) = rest.split_last_chunk::<3>() else {
+                    return Err(bad);
+                };
+                let (specs, odd) = specs.as_chunks::<2>();
+                if !(1..=4).contains(&components) || !odd.is_empty() || specs.len() != components {
+                    return Err(bad);
                 }
-                scans += 1;
+                // At most one scan passes the check below.
+                scans = scans.saturating_add(1);
                 // The frame index of each component of the scan, which must
                 // follow the frame's order, each once (B.2.3).
                 let mut indices = Vec::with_capacity(components);
-                for spec in body[1..1 + 2 * components].as_chunks::<2>().0 {
+                for &[selector, _] in specs {
                     let index = frame
                         .ids
                         .iter()
-                        .position(|&id| id == spec[0])
+                        .position(|&id| id == selector)
                         .ok_or(Refusal::Malformed("a JPEG scan of an unknown component"))?;
                     if indices.last().is_some_and(|&last| index <= last) {
                         return Err(Refusal::Malformed(
@@ -449,9 +477,6 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     }
                     indices.push(index);
                 }
-                let [ss, se, approximation] = body[1 + 2 * components..] else {
-                    return Err(Refusal::Malformed("a bad JPEG scan header"));
-                };
                 // The decoder reads one scan with every component, MCU row
                 // by MCU row. Encoders write that.
                 if scans > 1 || indices.len() != frame.ids.len() {
@@ -465,17 +490,17 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     ));
                 }
                 let mut selectors = Vec::with_capacity(components);
-                for spec in body[1..1 + 2 * components].as_chunks::<2>().0 {
-                    selectors.push((usize::from(spec[1] >> 4), usize::from(spec[1] & 0x0F)));
+                for &[_, tables] in specs {
+                    selectors.push((usize::from(tables >> 4), usize::from(tables & 0x0F)));
                 }
                 // libjpeg takes each component's quantisation table when
                 // its first scan starts (`latch_quant_tables` in
                 // `jdinput.c`).
                 let mut tables = Vec::with_capacity(components);
                 for &t in &frame.tables {
-                    tables.push(quantisation[usize::from(t)].ok_or(Refusal::Malformed(
-                        "a JPEG scan without its quantisation table",
-                    ))?);
+                    tables.push(quantisation.get(usize::from(t)).copied().flatten().ok_or(
+                        Refusal::Malformed("a JPEG scan without its quantisation table"),
+                    )?);
                 }
                 // The scan keeps the tables its components select, moved
                 // out, and the rest are dropped: no later scan is accepted.
@@ -485,9 +510,10 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 let mut defined = std::mem::take(&mut huffman);
                 let mut selected: [[Option<Table>; 4]; 2] = Default::default();
                 for &(dc, ac) in &selectors {
-                    for (class, id) in [(0, dc), (1, ac)] {
-                        if let (Some(to), Some(from)) =
-                            (selected[class].get_mut(id), defined[class].get_mut(id))
+                    for ((selected, defined), id) in
+                        selected.iter_mut().zip(&mut defined).zip([dc, ac])
+                    {
+                        if let (Some(to), Some(from)) = (selected.get_mut(id), defined.get_mut(id))
                             && to.is_none()
                         {
                             *to = from.take();
@@ -525,7 +551,8 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 scan_data = Some(data);
             }
             0xC4 | 0xDB => {
-                table_bytes += body.len() as u64;
+                // The table bytes are bytes of the file.
+                table_bytes = table_bytes.saturating_add(body.len() as u64);
                 if table_bytes > MAX_TABLE_BYTES {
                     return Err(Refusal::Malformed(
                         "more JPEG table data than encoders write",
@@ -535,10 +562,12 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     // After the scan no scan reads a table, so each is
                     // built to check it and dropped.
                     if scans > 0 {
-                        huffman_tables(body, &mut |_, _, _| {})?;
+                        huffman_tables(body, &mut |_, _, _| Ok(()))?;
                     } else {
                         huffman_tables(body, &mut |class, id, table| {
-                            huffman[class][id] = Some(table);
+                            let slot = huffman.get_mut(class).and_then(|tables| tables.get_mut(id));
+                            *slot.ok_or(UNREACHED)? = Some(table);
+                            Ok(())
                         })?;
                     }
                 } else {
@@ -579,11 +608,11 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     if exif.is_some() {
                         return Err(Refusal::Malformed("more than one EXIF block"));
                     }
-                    metadata += block.len() as u64;
+                    metadata = metadata.saturating_add(block.len() as u64);
                     exif = Some(block);
                 }
                 Application::IccProfile(piece) => {
-                    metadata += piece.len() as u64;
+                    metadata = metadata.saturating_add(piece.len() as u64);
                     icc_pieces.add(piece)?;
                 }
                 Application::Jfif => jfif = true,
@@ -595,7 +624,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 }
             },
             0xFE => {
-                metadata += body.len() as u64;
+                metadata = metadata.saturating_add(body.len() as u64);
                 text = true;
             }
             // DNL, DAC, the hierarchical markers and the reserved ones.
@@ -641,22 +670,27 @@ fn check_sampling(sampling: &[(u8, u8)]) -> Result<Option<Ratio>, Refusal> {
     if rest.is_empty() {
         return Ok(None);
     }
-    let blocks: u32 = sampling
+    // At most 3 components of 16 blocks: nothing saturates.
+    let blocks = sampling
         .iter()
-        .map(|&(h, v)| u32::from(h) * u32::from(v))
-        .sum();
+        .map(|&(h, v)| u32::from(h).saturating_mul(u32::from(v)))
+        .fold(0, u32::saturating_add);
     if blocks > 10 {
         return Err(Refusal::Malformed("a JPEG MCU of more than 10 blocks"));
     }
-    let ratio = |&(h, v): &(u8, u8)| {
-        (h_max % h == 0 && v_max % v == 0).then(|| Ratio {
-            h: h_max / h,
-            v: v_max / v,
-        })
+    // The walk refused factors of 0 before.
+    let ratio = |&(h, v): &(u8, u8)| match (
+        h_max.checked_rem(h),
+        v_max.checked_rem(v),
+        h_max.checked_div(h),
+        v_max.checked_div(v),
+    ) {
+        (Some(0), Some(0), Some(h), Some(v)) => Some(Ratio { h, v }),
+        _ => None,
     };
     let ratios: Vec<Option<Ratio>> = rest.iter().map(ratio).collect();
-    match ratios[..] {
-        [Some(first), ..]
+    match ratios.as_slice() {
+        &[Some(first), ..]
             if matches!((first.h, first.v), (1 | 2, 1 | 2))
                 && ratios.iter().all(|r| *r == Some(first)) =>
         {
@@ -699,10 +733,20 @@ fn colour_transform(
 
 /// The decoder's layout of a frame whose header the walk accepted.
 fn plan(frame: &FrameHeader) -> Result<Plan, Refusal> {
-    let (h_max, v_max) = frame.max_sampling();
+    let (h_max, v_max) = frame.max_sampling()?;
     let single = frame.sampling.len() == 1;
     let ratio = check_sampling(&frame.sampling)?.unwrap_or(Ratio { h: 1, v: 1 });
-    let mcus_x = u64::from(frame.width).div_ceil(8 * h_max);
+    // ceil(ceil(a / 8) / b) is ceil(a / 8b).
+    let mcus_x = u64::from(frame.width)
+        .div_ceil(8)
+        .div_ceil(u64::from(h_max.get()));
+    // Sample rows in a row of MCUs: 8 for each unit of a sampling factor.
+    let rows = |factor: u8| {
+        u32::from(factor)
+            .checked_mul(8)
+            .and_then(NonZeroU32::new)
+            .ok_or(UNREACHED)
+    };
     let mut components = Vec::with_capacity(frame.sampling.len());
     for (index, &(h, v)) in frame.sampling.iter().enumerate() {
         let ratio = if index == 0 {
@@ -713,10 +757,14 @@ fn plan(frame: &FrameHeader) -> Result<Plan, Refusal> {
         let width = frame.width.div_ceil(u32::from(ratio.h));
         let height = frame.height.div_ceil(u32::from(ratio.v));
         // A scan of one component codes one block per MCU.
+        // The stride of a 16-bit width does not saturate.
         let (rows, stride) = if single {
-            (8, u64::from(width).div_ceil(8) * 8)
+            (rows(1)?, u64::from(width).div_ceil(8).saturating_mul(8))
         } else {
-            (8 * u32::from(v), mcus_x * 8 * u64::from(h))
+            (
+                rows(v)?,
+                mcus_x.saturating_mul(8).saturating_mul(u64::from(h)),
+            )
         };
         components.push(Component {
             ratio,
@@ -729,7 +777,7 @@ fn plan(frame: &FrameHeader) -> Result<Plan, Refusal> {
     Ok(Plan {
         width: frame.width,
         height: frame.height,
-        rows: if single { 8 } else { 8 * v_max as u32 },
+        rows: if single { rows(1)? } else { rows(v_max.get())? },
         components,
     })
 }
@@ -748,22 +796,18 @@ pub(crate) fn decode(
     // The walk checked the limits at the frame header.
     let frame = &walk.frame;
     let mut decoder = Decoder::new(&walk.plan, walk.coding, &walk.scan.quantisation)?;
-    let decoded = entropy::sequential(
+    // The walk read the same scan and checked every block against the
+    // same bounds, so the decoder refuses nothing after it has allocated.
+    // If it did, that is a bug in the crate, with its own reason, which
+    // the tests check no file of theirs gets.
+    entropy::sequential(
         bytes,
         walk.scan.start,
         &walk.scan.scan(frame)?,
         &mut decoder,
-    );
-    // The walk read the same scan and checked every block against the
-    // same bounds, so the decoder refuses nothing after it has allocated.
-    // The tests and the fuzz target run with this check on.
-    debug_assert_eq!(
-        decoded.as_ref().err(),
-        None,
-        "the decoder refused after the walk"
-    );
-    decoded?;
-    let pixels = decoder.finish();
+    )
+    .map_err(|_| UNREACHED)?;
+    let pixels = decoder.finish()?;
     let layout = match walk.coding {
         Coding::Grey => Layout::Grey,
         Coding::YCbCr | Coding::Rgb => Layout::Rgb,
@@ -781,7 +825,7 @@ pub(crate) fn decode(
         has_alpha: false,
         frames: 1,
         colour: Colour {
-            model: match frame.components() {
+            model: match frame.sampling.len() {
                 1 => ColourModel::Grey,
                 _ => ColourModel::Rgb,
             },
@@ -802,17 +846,17 @@ pub(crate) fn decode(
 pub(crate) fn peaks(bytes: &[u8]) -> Option<[i64; 3]> {
     struct Peaks([i64; 3]);
     impl baseline::Watch for Peaks {
-        fn dequantised(&mut self, value: i64) -> Result<(), Refusal> {
+        fn dequantised(&mut self, value: i64) -> Result<i16, Refusal> {
             self.0[0] = self.0[0].max(value.abs());
-            Ok(())
+            baseline::Refuse.dequantised(value)
         }
-        fn lane(&mut self, value: i64) -> Result<(), Refusal> {
+        fn lane(&mut self, value: i64) -> Result<i16, Refusal> {
             self.0[1] = self.0[1].max(value.abs());
-            Ok(())
+            baseline::Refuse.lane(value)
         }
-        fn output(&mut self, value: i64) -> Result<(), Refusal> {
+        fn output(&mut self, value: i64) -> Result<u8, Refusal> {
             self.0[2] = self.0[2].max(value.abs());
-            Ok(())
+            Ok(0)
         }
     }
     struct Measure<'q>(&'q [Quantisation], Peaks);
@@ -908,13 +952,17 @@ mod tests {
     fn a_table_holds_at_most_max_symbols() {
         let most = MAX_SYMBOLS as usize;
         let mut built = Vec::new();
-        huffman_tables(&table(0x10, &vec![0; most]), &mut |_, _, t| built.push(t)).unwrap();
+        huffman_tables(&table(0x10, &vec![0; most]), &mut |_, _, t| {
+            built.push(t);
+            Ok(())
+        })
+        .unwrap();
         let [full] = &built[..] else {
             panic!("one table")
         };
         assert_eq!(full.heap_bytes() as u64, entropy::TABLE_BYTES);
         assert_eq!(
-            huffman_tables(&table(0x10, &vec![0; most + 1]), &mut |_, _, _| {}).err(),
+            huffman_tables(&table(0x10, &vec![0; most + 1]), &mut |_, _, _| Ok(())).err(),
             Some(Refusal::Malformed("a bad JPEG Huffman table segment"))
         );
     }
