@@ -1,6 +1,6 @@
 # The browser suite
 
-These tests run the exported web build of the app in a real browser, against a real test hub. They prove what the Jest tests cannot: that the exported bundle loads, that the client core's chunk arrives and its WebAssembly compiles, that real IndexedDB keeps the account across a reload, that two real tabs follow each other over the `BroadcastChannel`, that the keyboard reaches every control with visible focus, and how the screens look at a phone's width.
+These tests run the exported web build of the app in a real browser, against a real test hub. They prove what the Jest tests cannot: that the exported bundle loads, that the client core's chunk arrives and its WebAssembly compiles, that real IndexedDB keeps the account across a reload, that two real tabs follow each other over the `BroadcastChannel`, that the app works with the hub on another origin, that Tab reaches every enabled control of each screen the suite opens and focus shows on each, and how the screens look at a phone's width.
 
 Use it to prove a change in the running app, not only in a test of its parts.
 
@@ -38,22 +38,29 @@ pnpm test:e2e --repeat-each 5                # look for a test that passes only 
 
 A run leaves no process behind, also when a test fails or you press Ctrl-C: the hub and the server stop in the global teardown, and if the runner dies without one, the hub sees its stdin close, stops and drops its database.
 
+One run at a time per checkout: a run takes a lock in `e2e/output/run.lock` and deletes the last run's builds and screenshots. A second run in the same checkout stops at once and names the process that holds the lock. A lock whose process is gone is taken over. To run two suites at once, use two checkouts.
+
 ## What it writes
 
 Everything goes to `apps/mobile/e2e/output/`, which git ignores. A new run deletes the screenshots and builds of the last one.
 
-- `screens/<project>/<spec>/<test>/NN-<screen>-light.png` and `-dark.png`: every screen a spec reached, in both schemes. CI uploads this folder as the artifact `web-e2e`.
+- `screens/<project>/<spec>/<test>/NN-<screen>-light.png` and `-dark.png`: every screen a spec reached, in both schemes, as the viewport shows it. Where the screen holds more than the viewport, `-light-full.png` and `-dark-full.png` show all of it, taken with the viewport made tall enough that nothing scrolls. CI uploads this folder as the artifact `web-e2e`.
 - `results/`: for a failed test, its trace (`trace.zip`, open it with `pnpm exec playwright show-trace <path>`), a screenshot and the page's state. CI uploads it too.
 - `report/`: the HTML report. Open it with `pnpm exec playwright show-report e2e/output/report`.
-- `builds/`: the exported web builds, one per hub root key.
+- `builds/`: the exported web builds, one per hub root key and hub address.
 
-To clean up by hand: `rm -rf apps/mobile/e2e/output`. If a run was killed with SIGKILL and a test hub database stayed, `cargo run -p ws-api --example test_hub -- --drop <name> <owner>` drops it, as `test_hub.rs` describes.
+To clean up by hand: `rm -rf apps/mobile/e2e/output`. If a run was killed with SIGKILL and a test hub database stayed, drop it with `cargo run -p ws-api --example test_hub -- --drop <name> <owner>`, as `test_hub.rs` describes. The owner token is the database's comment:
+
+```sh
+psql "$DATABASE_URL" -c "SELECT datname, shobj_description(oid, 'pg_database') FROM pg_database WHERE datname LIKE 'ws_test_hub_%'"
+```
 
 ## How it works
 
-- `global-setup.ts` starts one stack for the whole run: a test hub (through `startHub` of `@whitespace/crypto/test-hub`), the export built with `EXPO_PUBLIC_HUB_URL=/` and that hub's root key, and a server on a free port of 127.0.0.1 that serves the export and forwards the hub's routes by the rules of `../hubProxy.js`, the same code the dev server uses. App and hub share one origin, so the page calls its own origin and the browser sends no preflight.
+- `global-setup.ts` takes the run lock and starts one stack for the whole run: a test hub (through `startHub` of `@whitespace/crypto/test-hub`), the export built with `EXPO_PUBLIC_HUB_URL=/` and that hub's root key, and a server on a free port of 127.0.0.1 that serves the export and forwards the hub's routes by the rules of `../hubProxy.js`, the same code the dev server uses. App and hub share one origin, so the page calls its own origin and the browser sends no preflight.
+- A stack has two shapes. The one above, with the hub on the app's origin, is the default. With `test.use({ hubOrigin: "other" })` a file gets a stack of its own in the other shape: the export built with `EXPO_PUBLIC_HUB_URL` naming the hub's own address, `http://127.0.0.1:<hub port>`, served by a server that forwards nothing, so every hub request crosses origins with the hub's CORS answers. `cross-origin.e2e.ts` uses it.
 - `playwright.config.ts` has two projects: `phone` (360 by 780, touch) runs every spec, `desktop` (1280 by 800) runs the tests tagged `@desktop`.
-- `fixtures.ts` gives every spec its `test`. After each test it fails if any request left for an origin other than the app's own, or if a script error reached the page.
+- `fixtures.ts` gives every spec its `test` and its guard. Every browser profile of a test, its own and those from `newContext()`, refuses a request or a WebSocket to any origin but the app's and the hub's, for every page and worker, and records it. After the test the guard closes every page, so nothing can send later, and the test fails on a refused request, on a script error that reached a page, and on a `console.error` that is not in `CONSOLE_ALLOWED` (one entry: Chromium's own log line for a failed request or a 4xx or 5xx answer, such as the hub's 404 for `GET /profiles/me` before a profile exists). In a file with the hub on another origin, the guard records requests without refusing them: while any route is active, Playwright answers every CORS preflight itself, which would hide the hub's own answers.
 - `harness/` starts and stops the parts. `support/` holds the helpers specs use. `specs/` holds the specs.
 
 ## Write a spec
@@ -79,10 +86,12 @@ The helpers, each small and waiting for what a person would see next:
 - `support/app.ts`: `openApp`, `appReady` (launch screen, opening and cover gone, nothing `inert`), `expectWelcome`, `createAccount`, `confirmRecovery`, `chooseProfile`, `signedInAccount` (all of onboarding), `secondAccount` (an account in a browser profile of its own), `openProfile`, `expectProfileHeader`, `openEditProfile`, `openDevice`, `signOut`, `newProfile`, `uniqueHandle`.
 - `support/messages.ts`: `text(id, values, locale)`, the app's own sentence for a message id. Find elements by these, never by a sentence typed into the spec.
 - `support/storage.ts`: `stored(page)`, the keys in IndexedDB and the onboarding entry in local storage.
-- `support/hub.ts`: `hubDown(page)` makes the hub unreachable for one page and returns a function that brings it back; `holdCore(page, stack.coreChunk)` holds back the client core until you release it.
+- `support/hub.ts`: `hubDown(page)` makes the hub unreachable for one page and returns a function that brings it back; `holdCore(page, stack.coreChunk)` holds back the client core and says whether the page asked for it, until you release it.
+- `support/app.ts` also has `hubSignOut(page)`: start it before the action that signs out and await it after; it returns the request and the hub's answer and fails unless the answer is 2xx. `signOut` uses it.
 - `support/checks.ts`: `expectAccessible(page, screen)` runs axe; `expectNoHorizontalOverflow(page, screen)` compares `scrollWidth` with `clientWidth` of the page and every vertical scroller.
-- `support/keyboard.ts`: `tabTo(page, /label/)` presses Tab until focus reaches a control and checks that focus is visible on every stop; `focused(page)`.
-- Fixtures: `shoot(page, name)`, `newContext()` for another browser profile, `requests` (every URL the test's pages asked for), `stack` (the app's URL and the core chunk's path).
+- `support/scheme.ts`: `showScheme(page, scheme)` switches `prefers-color-scheme` and waits until no panel keeps the other scheme's colour. `shoot` and the axe spec use it, since the app redraws after the switch, not with it.
+- `support/keyboard.ts`: `walkScreen(page, screen)` presses Tab until focus comes back to the first stop, fails if Chromium's accessibility tree reports an enabled control that Tab never reached (the tabs of a tab list count as one, since the arrow keys move within it), and checks at every stop that the element's focused style differs from its own unfocused style in a drawn outline, its box shadow, its border or its background. `tabTo(page, /label/)` presses Tab until focus reaches a control, with the same check at every stop.
+- Fixtures: `shoot(page, name)`, `newContext()` for another browser profile, `requests` (every URL the test's pages asked for), `stack` (the app's URL, the hub's URL and the core chunk's path), `guard` (`settle()` closes the pages and returns what the guard found; `guard.e2e.ts` uses it to probe the guard).
 
 A hub with other settings, such as a rate limit, is one line at the top of a file. The file then gets a hub, an export and a server of its own:
 
@@ -94,8 +103,8 @@ Rules:
 
 - No fixed sleeps. Wait for what you expect with `expect(...).toBeVisible()` and the like. Where time matters, control it with `page.clock`, as `slow-core.e2e.ts` does.
 - Make data unique: `newProfile()` and `uniqueHandle()` pick a fresh handle, since every spec of a run shares one hub.
-- Call `shoot` on every screen the spec reaches.
-- Where a spec shows a defect in the app, do not bend it. Write it to what the README promises and mark it with `test.fail(true, "<the reason in one sentence>")`. When the app is fixed, Playwright reports the test as passing unexpectedly; remove the mark then.
+- Call `shoot` and `walkScreen` on every screen the spec reaches.
+- Where a spec shows a defect in the app, do not bend the spec that tests the promise, and do not use `test.fail`: it counts any failure as expected, so a request to another origin or a script error in that test would pass. Write a test that asserts today's behaviour directly, such as `expect(await page.title()).toBe("Whitespace")`, with a comment that names the entry in the app README's Known gaps. When the app is fixed, that test fails; then turn it into the test of the promise.
 
 For the screens that come next (the following feed, writing a post, other accounts' pages, following), add helpers to `support/app.ts` beside the ones above, such as `openAccountPage(page, handle)` or `follow(page, handle)`, and use `secondAccount` for the other person.
 
@@ -104,34 +113,36 @@ For the screens that come next (the following feed, writing a post, other accoun
 | Feature | Spec | Proof |
 |---|---|---|
 | The shell paints, the cover lifts, the welcome screen shows | `first-visit` | The welcome heading and an enabled "Create an account", once the launch screen, the opening and the cover are gone; the client core chunk was requested on its own |
-| No request leaves the app's origin | every spec (`fixtures.ts`) | The network log of every page holds only the app's own origin and `data:` or `blob:` URLs |
-| No script error | every spec (`fixtures.ts`) | No `weberror` during the test |
+| No request leaves the app's origin | every spec (`fixtures.ts`), probed by `guard` | Each browser profile of the test refuses and records every request and WebSocket to another origin than the app's and the hub's, from every page and worker; the guard closes the pages before it reports. `guard.e2e.ts` proves that `fetch`, `sendBeacon`, `<link rel=prefetch>`, an image, a worker's `fetch`, a WebSocket, a second page and a second profile are refused, reach nothing, and are reported, and that a request timed for after the test cannot be sent. Not covered: what a request that bypasses Chromium's network stack would send, such as one from a service worker, which the config blocks |
+| No script error, no console error | every spec (`fixtures.ts`), probed by `guard` | No `weberror` and no `console.error` but Chromium's log of a failed request during the test |
 | Account creation, the recovery screen and its tick, a handle and a name | `account` | "Continue" is off until the box is ticked; the tabs open; the profile tab shows the name and `@handle` |
 | The account survives a reload in real IndexedDB | `account` | IndexedDB holds `whitespace/secrets/account`, the onboarding step is `done`, and after a reload the tabs and the profile show again |
 | Editing the profile, with the hub's refusal at the field | `edit-profile` | A handle a second account holds gets "Someone else has this handle" under the field, the field is `aria-invalid` and points at the error; then name and bio save and show, also after a reload |
-| Signing out | `sign-out` | The question takes the button's place; the signed-out screen shows, also after a reload, and the root key stays in IndexedDB |
+| Signing out | `sign-out` | The question takes the button's place; the hub answers the sign-out with 201 and a `sign_out` receipt; the signed-out screen shows, also after a reload, and the root key stays in IndexedDB; the same statement sent again gets 200 and the same receipt, the hub's answer for a key it already revoked. `two-tabs`, `keyboard` and `accessibility` check the hub's 2xx too |
+| A hub on another origin | `cross-origin` | With the export built for the hub's own address and nothing forwarded: creation through to the tabs, the taken handle's sentence (so the problem body is readable across origins), an edit, a reload and signing out. Chromium's network events show a preflight answered 204 by the hub (with `Access-Control-Max-Age: 7200` and no `Access-Control-Allow-Credentials`) for the address and method of every request that needed one, and `Access-Control-Allow-Origin: *` on every answer. The guard allows exactly the app's and the hub's origins |
 | Two tabs follow each other | `two-tabs` | A creation in one tab moves the other from the welcome screen to the recovery screen without a reload; a sign-out in one moves the other to the signed-out screen |
-| A slow client core | `slow-core` | With the core held back and the browser's clock moved on, the cover stays at 14 seconds, is gone after 15, the profile tab says "Still loading" with "Try again", and the welcome screen shows once the core arrives |
+| A slow client core | `slow-core` | With the core held back and the browser's clock paused, moved only by `runFor`: the cover still shows 13.9 seconds after the page asked for the core and is gone at 15; the profile tab says "Still loading" with "Try again", and the welcome screen shows once the core arrives |
 | A hub that does not answer | `hub-down` | Creating says "Whitespace did not answer…" and works once the hub is back; the profile tab says it in the header and the timeline, keeps the gear, and "Try again" brings the header and the timeline back |
 | The hub's rate limit | `rate-limit` | With one profile write per account every 10 minutes, the second save says "Try again in 10 minutes." |
-| Keyboard only | `keyboard` | Tab reaches every control of onboarding, the tab bar (with End), the gear and signing out, with visible focus at every stop; Space ticks the box; the confirm question takes focus, and "Cancel" gives it back to the button |
+| Keyboard only | `keyboard`, and `walkScreen` in `hub-down`, `slow-core`, `rate-limit` | On welcome, recovery (before and after the tick), the profile step, home, profile, edit, device, its question and signed out, and on the hub-down, still-loading and rate-limited screens: Tab reaches every enabled control the accessibility tree reports until focus wraps, and every stop's focused style differs from its unfocused style. Space ticks the box; End moves in the tab bar; the confirm question takes focus, and "Cancel" gives it back to the button |
 | Accessibility | `accessibility` | axe finds no serious or critical WCAG 2.2 A or AA violation on welcome, recovery, the profile step, home, profile, edit, device, its question and signed out, in light and dark, apart from the two defects below |
 | German and a right-to-left name | `languages` | Onboarding in German and a profile with an Arabic name, with no horizontal overflow at 360 wide |
-| Each screen names the browser tab | `titles` | Expected failure, see below |
+| Each screen names the browser tab | `titles` | Not yet: the test asserts today's title, see below |
+| The suite's server | `harness` | A path that is not valid percent-encoding gets 400, a missing `index.html` 500, a missing file with an extension 404, and the server keeps serving |
 
-### Expected failures
+### Today's defects, asserted
 
-Each is a defect in the app, marked with `test.fail` and a reason:
+Each is a defect in the app, listed in the app README's Known gaps. A test asserts today's behaviour directly, so any other failure in it stays a failure and a fix of the defect makes it fail:
 
 - `titles.e2e.ts`: the browser tab says "Whitespace" on every screen, although `app/_layout.tsx` says each screen's title names it.
-- `accessibility.e2e.ts`, the handle field's autocomplete token: the field sets `autoComplete="username-new"`, an Android autofill hint, which the web writes into `autocomplete`, where it is no valid token.
-- `accessibility.e2e.ts`, the stories row: the row is a `role="list"` whose stories are buttons with no `listitem` between.
+- `accessibility.e2e.ts`, the handle field: it has `autocomplete="username-new"`, an Android autofill hint, which is no valid token on the web, and axe reports exactly `autocomplete-valid` for it.
+- `accessibility.e2e.ts`, the stories row: the row is a `role="list"` whose stories are buttons with no `listitem` between, and axe reports exactly `aria-required-children` for it.
 
-The axe check of every screen skips exactly these two elements for these two rules (`KNOWN_DEFECTS` in `support/checks.ts`), so the other screens stay checked meanwhile. Delete an entry when its expected failure starts to pass.
+The axe check of every screen skips exactly these two elements for these two rules (`KNOWN_DEFECTS` in `support/checks.ts`), so the other screens stay checked meanwhile. Delete an entry when the test that asserts its defect starts to fail.
 
-### What axe excludes
+### What axe checks
 
-`AXE_EXCLUSIONS` in `support/checks.ts` is empty: no rule is turned off.
+`AXE_EXCLUSIONS` in `support/checks.ts` is empty: no rule is turned off. Only violations that axe rates serious or critical fail a test; moderate and minor ones are not checked.
 
 ## Decisions
 
@@ -143,12 +154,23 @@ The axe check of every screen skips exactly these two elements for these two rul
 | A hub that is down | `hubDown(page)` aborts the page's hub requests as refused connections | Stopping the shared hub: tests run in parallel on it. A hub of its own per test: a slower start for the same answer from `fetch` |
 | A hub with a rate limit | `test.use({ hubEnv })` starts a hub, an export and a server for that file | One hub with the limit for every spec: the limit would hit the other specs' writes |
 | Where the forwarding lives | `forwardToHub` and `hubTarget` moved from `metro.config.js` into `hubProxy.js`, and both servers use them | A copy in the harness: two places to keep in step |
-| Where CI runs it | In the `client-e2e` job, after the Jest hub tests, so it reuses the Rust cache, the Postgres service and the built test hub. The job's limit went from 20 to 30 minutes, the suite has 10 of its own | A job of its own: it would build the test hub again |
+| Where CI runs it | In the `client-e2e` job, after the Jest hub tests, so it reuses the Rust cache, the Postgres service and the built test hub. The job's limit went from 20 to 30 minutes. The step has 10, and the suite's `globalTimeout` stops it at 8, so Playwright still writes its report | A job of its own: it would build the test hub again |
 | The browser cache in CI | `actions/cache` keyed by the Playwright version from the lock file, so a new version downloads its own browser | No cache: a download on every run |
 | Retries | None, locally and in CI | Retries hide a test that passes only sometimes |
-| Known axe defects | Skipped by element, each tracked by an expected failure | Turning the rule off: it would hide the same defect on any other element |
+| Known axe defects | Skipped by element, each asserted by a test of today's defect | Turning the rule off: it would hide the same defect on any other element |
 | The output folder | `e2e/output/`, ignored by git | `e2e/.output/`: `actions/upload-artifact` leaves out hidden folders |
-| The recovery checkbox and Space | Fixed in `packages/ui` (`Checkbox.tsx`), as the tab bar already does for its tabs: react-native-web presses a pressable on Space only for buttons | Leaving it as an expected failure: the fix is a few lines, and the tab bar has the same one |
+| The recovery checkbox and its keys | Fixed in `packages/ui` (`Checkbox.tsx`), web only: Space toggles once per press, also when held, and Enter does nothing, as for a native checkbox and as the ARIA practices ask. The handler runs in the capture phase, so react-native-web's press handling, which presses on Enter for every pressable and on Space only for buttons, never sees Enter. `checkbox.web.test.tsx` covers it | Toggling on keyup: a keyup after focus moved would toggle a box the person never pressed. Leaving Enter as it was: a person who presses Enter on a form expects no box to change |
+| Two runs in one checkout | A run lock with a clear message | A build folder per run: the screenshots and the report would still collide, and so would CI's upload of them |
+| Probing the guard | `guard.e2e.ts` calls `guard.settle()` and asserts what it reports | `test.fail` on a probe: it would pass for any failure, also the wrong one |
+| A hub on another origin, and the guard | Requests are recorded, not refused, in that file | Refusing them with a route: Playwright then answers every preflight itself with headers that allow everything, so the spec would not test the hub's answers |
+
+## How the harness differs from a deployment
+
+- One process serves the app with Node's `http`: HTTP/1.1, no TLS, no compression, `Cache-Control: no-store` on everything.
+- The app and the hub share one origin unless a file asks for the hub on its own (`hubOrigin: "other"`). There both are on 127.0.0.1 with different ports, so they are different origins but the same site.
+- A path with no file extension that names no file gets `index.html`, as the export's single-page output expects. A real host may answer it differently.
+- Every rate limit of the test hub is off unless a file sets one with `hubEnv`.
+- Service workers are blocked in every browser profile.
 
 ## Pixel comparison later
 
