@@ -1146,6 +1146,55 @@ impl Site {
             .unwrap_or_else(|err| panic!("{err}"))
     }
 
+    /// The records of the module's section of `account`'s export, as
+    /// `{"kind", "data"}`, in bundle order.
+    pub async fn export(&self, account: AccountId) -> Vec<Value> {
+        use ws_core::Module;
+        let exports: Vec<_> = Media::new().account_export().into_iter().collect();
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let header = ws_core::BundleHeader {
+            account: hex(account.as_bytes()),
+            hub: String::new(),
+            exported_at: 0,
+        };
+        // Large enough for every test bundle, so the writer never waits
+        // for this reader.
+        let (mut sink, mut chunks) = ws_core::ExportSink::channel(16_384, 65_536);
+        ws_core::write_bundle(
+            &mut tx,
+            &TestStanding,
+            &exports,
+            &account,
+            &header,
+            &mut sink,
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{err:?}"));
+        drop(sink);
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        let mut bundle = Vec::new();
+        while let Some(chunk) = chunks.recv().await {
+            bundle.extend_from_slice(&chunk.bytes);
+        }
+        let mut records = Vec::new();
+        for line in bundle.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+            let value: Value = serde_json::from_slice(line).unwrap_or_else(|err| panic!("{err}"));
+            if value["type"] == "record" {
+                assert_eq!(value["section"], "media");
+                records.push(json!({"kind": value["kind"], "data": value["data"]}));
+            }
+        }
+        records
+    }
+
     /// The number of rows in `media.manifests`.
     pub async fn rows(&self) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM media.manifests")

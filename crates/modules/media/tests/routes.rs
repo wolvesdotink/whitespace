@@ -695,3 +695,71 @@ async fn every_route_is_described(pool: PgPool) {
         "{paths:?}"
     );
 }
+
+/// The account export holds every manifest of the account, the deleted
+/// ones as their ids and times, by manifest id, across the page edge, and
+/// nothing of another account.
+#[sqlx::test(migrations = false)]
+async fn the_export_holds_every_manifest_of_the_account(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let wren = site.creator(account(2), 2).await;
+    let bytes = object(1, 10);
+    site.storage.put(&bytes);
+    let items = [Item::of(&bytes)];
+    // One more than a page of the export.
+    let mut kept = Vec::new();
+    for at in 0..101 {
+        let envelope = quill.manifest_with(&items, START + at, None);
+        site.register(&quill, &envelope)
+            .await
+            .assert_status(StatusCode::CREATED);
+        kept.push(envelope);
+    }
+    let story = quill.manifest_with(&items, START, Some(START + 86_400));
+    site.register(&quill, &story)
+        .await
+        .assert_status(StatusCode::CREATED);
+    kept.push(story);
+    let gone = kept.remove(0);
+    site.set_clock(START + 50).await;
+    site.delete(quill.account, &manifest_id(&gone))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.register(&wren, &wren.manifest(&[&bytes]))
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    let records = site.export(quill.account).await;
+    let ids: Vec<&str> = records
+        .iter()
+        .map(|record| record["data"]["manifest_id"].as_str().unwrap_or_default())
+        .collect();
+    let mut sorted = ids.clone();
+    sorted.sort_unstable();
+    assert_eq!(ids, sorted, "not by manifest id");
+    assert_eq!(records.len(), 102);
+    let signer = hex(quill.key_id().as_bytes());
+    for record in &records {
+        let data = &record["data"];
+        assert_eq!(data["signer_key_id"], json!(signer), "{record}");
+        assert_eq!(data["received_at"], json!(START), "{record}");
+        if data["manifest_id"] == json!(manifest_id(&gone)) {
+            assert_eq!(record["kind"], "deleted_manifest");
+            assert_eq!(data["deleted_at"], json!(START + 50));
+            assert!(data.get("envelope").is_none(), "{record}");
+            assert_eq!(data["expires_at"], json!(null));
+            continue;
+        }
+        assert_eq!(record["kind"], "manifest", "{record}");
+        let envelope = unb64(data["envelope"].as_str().unwrap_or_default());
+        assert!(kept.contains(&envelope), "{record}");
+        let expires_at = if envelope == kept[kept.len() - 1] {
+            json!(START + 86_400)
+        } else {
+            json!(null)
+        };
+        assert_eq!(data["expires_at"], expires_at, "{record}");
+    }
+    assert!(site.export(account(3)).await.is_empty());
+}

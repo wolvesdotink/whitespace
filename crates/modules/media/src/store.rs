@@ -1470,8 +1470,8 @@ async fn lacks_hints(conn: &mut PgConnection, manifest_id: &ContentId) -> Result
     .await?)
 }
 
-/// The display hints of the objects of the manifests `manifest_ids` that a
-/// scan accepted, for [`ws_core::ManifestRecords::image_hints`]. When
+/// The display hints of the originals of the manifests `manifest_ids` that
+/// a scan accepted, for [`ws_core::ManifestRecords::image_hints`]. When
 /// scanners of several versions accepted an object, the hints of the one
 /// kept last. Locks nothing.
 pub(crate) async fn image_hints(
@@ -1489,10 +1489,11 @@ pub(crate) async fn image_hints(
          FROM media.manifest_objects o
          JOIN media.scanned_objects s
            ON s.content_id = o.content_id AND s.size = o.size AND s.media_type = o.media_type
-         WHERE o.manifest_id = ANY($1) AND s.verdict = 'accepted'
+         WHERE o.manifest_id = ANY($1) AND o.role = $2 AND s.verdict = 'accepted'
          ORDER BY o.manifest_id, o.position, s.kept DESC",
     )
     .bind(&ids)
+    .bind(i16::from(ObjectRole::Original.code()))
     .fetch_all(&mut *conn)
     .await?;
     rows.into_iter()
@@ -2247,4 +2248,67 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// How many manifests one page of the account export reads.
+pub(crate) const EXPORT_PAGE: i64 = 100;
+
+/// One manifest of the account export.
+pub(crate) struct ExportRow {
+    /// The manifest id.
+    pub(crate) manifest_id: ContentId,
+    /// The key that signed the manifest.
+    pub(crate) signer_key_id: KeyId,
+    /// When the hub received the manifest.
+    pub(crate) received_at: u64,
+    /// The story's expiry, if the manifest has one.
+    pub(crate) expires_at: Option<u64>,
+    /// The envelope as received, or `None` once the account deleted it.
+    pub(crate) envelope: Option<Vec<u8>>,
+    /// When the account deleted it.
+    pub(crate) deleted_at: Option<u64>,
+}
+
+type ExportDbRow = (
+    Vec<u8>,
+    Vec<u8>,
+    i64,
+    Option<i64>,
+    Option<Vec<u8>>,
+    Option<i64>,
+);
+
+/// Up to [`EXPORT_PAGE`] manifests of `account` with an id above `after`
+/// (all of them for `None`), by manifest id. A plain read: it takes no
+/// lock.
+pub(crate) async fn export_page(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: Option<&ContentId>,
+) -> Result<Vec<ExportRow>, Failure> {
+    let rows: Vec<ExportDbRow> = sqlx::query_as(
+        "SELECT manifest_id, signer_key_id, received_at, expires_at, envelope, deleted_at
+         FROM media.manifests
+         WHERE account = $1 AND ($2::bytea IS NULL OR manifest_id > $2)
+         ORDER BY manifest_id LIMIT $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(after.map(|id| id.to_bytes().to_vec()))
+    .bind(EXPORT_PAGE)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(
+            |(manifest_id, signer, received_at, expires_at, envelope, deleted_at)| {
+                Ok(ExportRow {
+                    manifest_id: text::content_id_from_db(&manifest_id)?,
+                    signer_key_id: text::key_id_from_db(&signer)?,
+                    received_at: text::u64_from_db(received_at)?,
+                    expires_at: expires_at.map(text::u64_from_db).transpose()?,
+                    envelope,
+                    deleted_at: deleted_at.map(text::u64_from_db).transpose()?,
+                })
+            },
+        )
+        .collect()
 }

@@ -97,7 +97,7 @@ The first line is the header:
 ```json
 {"type": "header", "format": "whitespace-account-export", "version": 1,
  "account": "<32 hex digits>", "hub": "<64 hex digits: the hub's audience>",
- "exported_at": 1800000000, "sections": ["identity", "profiles", "social", "posts", "costs"]}
+ "exported_at": 1800000000, "sections": ["identity", "profiles", "social", "posts", "media", "costs"]}
 ```
 
 Then one line per record, sections in the order of `sections`:
@@ -122,4 +122,4 @@ The last line is the end line. A bundle without it is incomplete:
 | `device` (one per device key, by key id) | `key_id`, `certificate` (the envelope as received), `recorded_at`, `revocation`: `null` or `kind` (`device_revocation` or `sign_out`), `envelope`, `recorded_at` (R) |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |
 
-The other sections are described in the README of their module: `crates/modules/profiles`, `crates/modules/social`, `crates/modules/posts` and `crates/modules/costs`.
+The other sections are described in the README of their module: `crates/modules/profiles`, `crates/modules/social`, `crates/modules/posts`, `crates/modules/media` and `crates/modules/costs`.

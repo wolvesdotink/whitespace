@@ -615,7 +615,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     assert_eq!(header["hub"], json!(hex(setup.audience.as_bytes())));
     assert_eq!(
         header["sections"],
-        json!(["identity", "profiles", "social", "posts", "costs"])
+        json!(["identity", "profiles", "social", "posts", "media", "costs"])
     );
     let end = &lines[lines.len() - 1];
     assert_eq!(end["type"], "end");
@@ -654,7 +654,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         .collect();
     let mut sorted = order.clone();
     let rank = |section: &str| {
-        ["identity", "profiles", "social", "posts", "costs"]
+        ["identity", "profiles", "social", "posts", "media", "costs"]
             .iter()
             .position(|s| *s == section)
     };

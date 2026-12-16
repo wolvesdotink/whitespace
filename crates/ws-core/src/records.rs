@@ -330,16 +330,16 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<(ContentId, ManifestReceipt)>>;
 
-    /// The display hints of every object of the manifests of
-    /// `manifest_ids` that the hub scanned and accepted as an image, in no
-    /// particular order, without locking anything. An object has at most
-    /// one answer per manifest. An object without hints is left out: the
-    /// hub accepted the manifest before it kept hints, and holds none for
-    /// that object.
+    /// The display hints of every original (role original) of the
+    /// manifests of `manifest_ids`, in no particular order, without
+    /// locking anything: the objects image blocks name. An object has at
+    /// most one answer per manifest. An object without hints is left out:
+    /// the hub accepted the manifest before it kept hints, and holds none
+    /// for that object.
     ///
-    /// The hints of an object never change while the hub keeps them, so a
-    /// caller that holds the manifest's lock reads the hints its
-    /// publication decides by.
+    /// The hints of an object are a function of its bytes. They change
+    /// only when a scanner of another version scans the object again and
+    /// derives them otherwise.
     fn image_hints<'a>(
         &'a self,
         conn: &'a mut PgConnection,
