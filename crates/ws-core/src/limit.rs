@@ -354,20 +354,30 @@ type Admit = dyn Fn(AccountId) -> Result<(), RateLimited> + Send + Sync;
 /// limits accounts. [`SignedRequest`](crate::SignedRequest) spends from it
 /// once the signature verified, so only a request that proves it acts for
 /// an account can spend that account's budget. A route that takes
-/// [`UnspentSignedRequest`](crate::UnspentSignedRequest) spends it when it
-/// knows it serves the request. A route that verifies a signature in its
-/// own way calls
+/// [`UnspentSignedRequest`](crate::UnspentSignedRequest) checks it with
+/// [`UnspentSignedRequest::check_account`](crate::UnspentSignedRequest::check_account)
+/// before costly work and spends it with
+/// [`UnspentSignedRequest::admit_account`](crate::UnspentSignedRequest::admit_account)
+/// when it knows it serves the request. A route that verifies a signature
+/// in its own way calls
 /// [`SignableRequest::admit_account`](crate::SignableRequest::admit_account)
 /// after its check.
 #[derive(Clone)]
-pub struct AccountLimit(Arc<Admit>);
+pub struct AccountLimit {
+    admit: Arc<Admit>,
+    check: Arc<Admit>,
+}
 
 impl AccountLimit {
-    /// The budget that `admit` keeps.
+    /// The budget that `admit` spends and `check` reads without spending.
     pub fn new(
         admit: impl Fn(AccountId) -> Result<(), RateLimited> + Send + Sync + 'static,
+        check: impl Fn(AccountId) -> Result<(), RateLimited> + Send + Sync + 'static,
     ) -> Self {
-        Self(Arc::new(admit))
+        Self {
+            admit: Arc::new(admit),
+            check: Arc::new(check),
+        }
     }
 
     /// Spends one request of `account`'s budget, or refuses.
@@ -376,7 +386,19 @@ impl AccountLimit {
     ///
     /// [`RateLimited`] when the account has no budget left.
     pub fn admit(&self, account: AccountId) -> Result<(), RateLimited> {
-        (self.0)(account)
+        (self.admit)(account)
+    }
+
+    /// Whether `account` has a request left, without spending it. Another
+    /// request of the account can spend it in between, so a route that
+    /// checks still spends with [`AccountLimit::admit`] before it serves.
+    ///
+    /// # Errors
+    ///
+    /// [`RateLimited`] when the account has no budget left, with the same
+    /// wait [`AccountLimit::admit`] would give.
+    pub fn check(&self, account: AccountId) -> Result<(), RateLimited> {
+        (self.check)(account)
     }
 }
 

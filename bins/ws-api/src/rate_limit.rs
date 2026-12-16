@@ -15,7 +15,10 @@
 //! - The account budget is checked by [`ws_core::SignedRequest`] once the
 //!   signature verified, through the [`AccountLimit`] the middleware puts
 //!   into the request. A request that does not verify spends nothing of
-//!   the account it names.
+//!   the account it names. A route that takes
+//!   [`ws_core::UnspentSignedRequest`] checks the budget without spending
+//!   before its costly work, and spends it once it knows it serves the
+//!   request.
 //!
 //! Each budget is a GCRA bucket (the generic cell rate algorithm, a token
 //! bucket that stores one time per key), see [`Quota`]. The state lives in
@@ -172,6 +175,12 @@ impl<K: Copy + Ord + Hash> Table<K> {
     /// nanoseconds, or returns how long to wait.
     pub fn admit(&mut self, key: K, now: u64, quota: &Quota) -> Result<(), u64> {
         self.admit_all(&[(key, *quota)], now)
+    }
+
+    /// Whether [`Table::admit`] would admit a request of `key` at `now`,
+    /// without spending it: `Ok` or the same wait. Changes nothing.
+    pub fn check(&self, key: K, now: u64, quota: &Quota) -> Result<(), u64> {
+        gcra(self.times.get(&key).copied(), now, quota).map(|_| ())
     }
 
     /// Spends one request of every key of `keys`, each under its own
@@ -567,6 +576,24 @@ impl RateLimiter {
             .map_err(|wait| refuse(class, "account", wait))
     }
 
+    /// Whether `account` has a request of its budget in `class` left, the
+    /// same answer [`RateLimiter::admit_account`] would give, without
+    /// spending it.
+    ///
+    /// # Errors
+    ///
+    /// [`RateLimited`] when none is left.
+    pub fn check_account(&self, class: LimitClass, account: AccountId) -> Result<(), RateLimited> {
+        let Some(quota) = self.limits.class(class).account else {
+            return Ok(());
+        };
+        let now = self.now();
+        self.accounts
+            .lock(&(class, account))
+            .check((class, account), now, &quota)
+            .map_err(|wait| refuse(class, "account", wait))
+    }
+
     /// How many keys each table holds: clients, then accounts.
     pub fn tracked(&self) -> (usize, usize) {
         (self.clients.len(), self.accounts.len())
@@ -604,12 +631,12 @@ pub async fn limit(
         return refused.into_response();
     }
     if limiter.limits.class(class).account.is_some() {
-        let limiter = Arc::clone(&limiter);
-        request
-            .extensions_mut()
-            .insert(AccountLimit::new(move |account| {
-                limiter.admit_account(class, account)
-            }));
+        let admit = Arc::clone(&limiter);
+        let check = Arc::clone(&limiter);
+        request.extensions_mut().insert(AccountLimit::new(
+            move |account| admit.admit_account(class, account),
+            move |account| check.check_account(class, account),
+        ));
     }
     next.run(request).await
 }
@@ -759,6 +786,44 @@ mod tests {
             ClientKey::of(v4),
             ClientKey::of(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 8)))
         );
+    }
+
+    #[test]
+    fn a_check_answers_as_admit_would_and_spends_nothing() {
+        let quota = quota(2, 60);
+        let mut table = Table::new(10);
+        for _ in 0..5 {
+            assert_eq!(table.check("a", 0, &quota), Ok(()));
+        }
+        assert!(table.is_empty());
+        assert_eq!(table.admit("a", 0, &quota), Ok(()));
+        assert_eq!(table.admit("a", 0, &quota), Ok(()));
+        assert_eq!(table.check("a", 0, &quota), Err(30 * SEC));
+        assert_eq!(table.admit("a", 0, &quota), Err(30 * SEC));
+        assert_eq!(table.check("a", 30 * SEC, &quota), Ok(()));
+    }
+
+    #[test]
+    fn the_account_check_spends_nothing() {
+        let class = LimitClass::Feed;
+        let limits = RateLimits::off().with_class(
+            class,
+            crate::config::ClassLimits {
+                client: None,
+                account: Some(quota(1, 60)),
+            },
+        );
+        let (limiter, _clock) = limiter(limits);
+        let account = AccountId::from_bytes([7; 16]);
+        for _ in 0..3 {
+            assert!(limiter.check_account(class, account).is_ok());
+        }
+        assert_eq!(limiter.tracked(), (0, 0));
+        assert!(limiter.admit_account(class, account).is_ok());
+        let refused = limiter.check_account(class, account);
+        assert_eq!(refused.map_err(|r| r.retry_after_secs()), Err(60));
+        // A class without an account budget always passes.
+        assert!(limiter.check_account(LimitClass::Follow, account).is_ok());
     }
 
     #[test]

@@ -387,6 +387,36 @@ async fn a_refused_export_does_not_spend_the_export_budget(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn an_export_over_its_budget_is_refused_before_it_waits_for_a_slot(pool: PgPool) {
+    let (setup, _clock) = start(
+        pool.clone(),
+        limits(&[(LimitClass::AccountExport, account(1, 3600))]),
+    )
+    .await;
+    let fern = setup.device().await;
+    let (reply, _) = setup.export(&fern).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+
+    // Every slot is held, and the budget is spent. The export is refused
+    // for its budget, with the wait of the budget, before it looks for a
+    // slot: not `export_busy`, which would send the app back at once.
+    let mut slots = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    for slot in 0..EXPORT_SLOTS {
+        sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+            .bind(EXPORT_SLOT_CLASS)
+            .bind(slot)
+            .execute(&mut *slots)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    for _ in 0..3 {
+        let (reply, _) = setup.export(&fern).await;
+        assert_limited(&reply, 3600);
+    }
+    slots.rollback().await.unwrap_or_else(|err| panic!("{err}"));
+}
+
+#[sqlx::test(migrations = false)]
 async fn the_forwarded_header_counts_only_with_trusted_hops(pool: PgPool) {
     let classes = [(LimitClass::Health, client(1, 60))];
     let forwarded = |entry: &str| {

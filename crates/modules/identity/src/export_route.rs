@@ -196,6 +196,14 @@ pub(crate) async fn export(
         )
         .into());
     }
+    // An account without budget is refused before the export takes a pool
+    // connection, a slot or a lock, so the account budget bounds the
+    // database work of its exports. Checking spends nothing; the spend
+    // comes once the export holds its slot. Two requests of one account
+    // can both pass here, but the account lock lets only one of them run.
+    if let Err(limited) = unspent.check_account() {
+        return Ok(limited.into_response());
+    }
     let verifier = IdentityVerifier::of(&state)?;
     let request: NewExport = signed.json()?;
     let recipient = text::parse_base64(&request.recipient_key)
