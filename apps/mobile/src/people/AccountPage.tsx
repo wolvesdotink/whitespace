@@ -60,7 +60,7 @@ export function AccountPage({
 
   const back = <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />;
   let body: React.ReactElement;
-  let primary: React.ReactElement | null = null;
+  let other: React.ReactElement | null = null;
   switch (state.kind) {
     case "loading":
     case "own":
@@ -99,40 +99,49 @@ export function AccountPage({
         </>
       );
       break;
-    case "deleted":
+    case "linkedDeleted":
       body = (
         <>
           <Text variant="title" role="heading">
-            {intl.formatMessage({ id: "accountPage.deletedTitle" })}
-          </Text>
-          <Text>{intl.formatMessage({ id: "accountPage.deletedBody" })}</Text>
-        </>
-      );
-      break;
-    case "moved": {
-      const moved = state.profile;
-      body = (
-        <>
-          <Text variant="title" role="heading">
-            {intl.formatMessage({ id: "accountPage.movedTitle" })}
+            {intl.formatMessage({ id: "accountPage.linkedTitle" })}
           </Text>
           <Text>
             {intl.formatMessage(
-              { id: "accountPage.movedBody" },
-              { name: isolate(moved.display_name), handle: isolate(moved.handle) },
+              { id: "accountPage.linkedDeletedBody" },
+              { old: isolate(state.handle) },
             )}
           </Text>
         </>
       );
-      primary = (
+      break;
+    case "linked": {
+      const { linked } = state;
+      body = (
+        <>
+          <Text variant="title" role="heading">
+            {intl.formatMessage({ id: "accountPage.linkedTitle" })}
+          </Text>
+          <Text>
+            {intl.formatMessage(
+              { id: "accountPage.linkedBody" },
+              {
+                old: isolate(state.handle),
+                handle: isolate(linked.handle),
+                name: isolate(linked.display_name),
+              },
+            )}
+          </Text>
+        </>
+      );
+      // Not the page's main action: the link's maker chose this account.
+      other = (
         <PillButton
-          variant="primary"
           role="link"
           label={intl.formatMessage(
-            { id: "accountPage.openMoved" },
-            { handle: isolate(moved.handle) },
+            { id: "accountPage.openLinked" },
+            { handle: isolate(linked.handle) },
           )}
-          onPress={() => router.replace(pageHref(moved.handle, moved.account))}
+          onPress={() => router.replace(pageHref(linked.handle, linked.account))}
         />
       );
       break;
@@ -144,7 +153,7 @@ export function AccountPage({
       actions={
         <>
           {back}
-          {primary}
+          {other}
         </>
       }
     >

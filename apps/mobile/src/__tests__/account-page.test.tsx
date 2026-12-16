@@ -213,17 +213,38 @@ describe("a page that is not there", () => {
     expect(memory.requests).toEqual([]);
   });
 
-  it("leads from a changed handle to the new one", async () => {
+  it("says only what it knows when a free handle comes with a link to another account", async () => {
+    // A link anyone can craft: no one has the handle, and the account id is
+    // C's. The app cannot know that C ever had the handle.
     const memory = memoryApi(world());
-    await openPage(memory, `/u/oldnoa?account=${C}`);
+    await openPage(memory, `/u/officialbank?account=${C}`);
     expect(
-      await screen.findByRole("heading", { name: en["accountPage.movedTitle"] }),
+      await screen.findByRole("heading", { name: en["accountPage.linkedTitle"] }),
     ).toBeOnTheScreen();
     expect(
-      screen.getByText(`${inSentence(RTL_NAME)} now uses @${inSentence("noa")}.`),
+      screen.getByText(
+        `No one uses @${inSentence("officialbank")} now. The link also names an account, which uses @${inSentence("noa")} and the name ${inSentence(RTL_NAME)}. Whoever made the link chose that account, so it may not be the one you are looking for.`,
+      ),
     ).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("link", { name: `Open @${inSentence("noa")}` }));
+    expect(screen.queryByText(/new handle|now uses/)).toBeNull();
+    // The way to that account is there, but it is not the page's main action.
+    const open = screen.getByRole("link", { name: `Open @${inSentence("noa")}` });
+    expect(open).toHaveStyle({ backgroundColor: undefined });
+    await fireEvent.press(open);
     expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
+  });
+
+  it("says it in German", async () => {
+    const memory = memoryApi(world());
+    await openPage(memory, `/u/officialbank?account=${C}`, { locale: "de" });
+    expect(
+      await screen.findByRole("heading", { name: de["accountPage.linkedTitle"] }),
+    ).toBeOnTheScreen();
+    expect(
+      screen.getByText(
+        `Gerade nutzt niemand @${inSentence("officialbank")}. Der Link nennt außerdem ein Konto mit dem Handle @${inSentence("noa")} und dem Namen ${inSentence(RTL_NAME)}. Wer den Link erstellt hat, hat dieses Konto gewählt. Es muss nicht das sein, das du suchst.`,
+      ),
+    ).toBeOnTheScreen();
   });
 
   it("shows the handle's own account when a link names another one", async () => {
@@ -231,17 +252,22 @@ describe("a page that is not there", () => {
     const memory = memoryApi(world());
     await openPage(memory, `/u/${LONG_HANDLE}?account=${C}`);
     expect(await screen.findByRole("heading", { name: LONG_NAME })).toBeOnTheScreen();
-    expect(screen.queryByText(en["accountPage.movedTitle"])).toBeNull();
+    expect(screen.queryByText(en["accountPage.linkedTitle"])).toBeNull();
     expect(screen.queryByText(new RegExp(RTL_NAME))).toBeNull();
     expect(memory.requests).not.toContain(`GET /profiles/by-account/${C}`);
   });
 
-  it("says that a deleted account was deleted", async () => {
+  it("says that the account a link names was deleted, not that the handle's account was", async () => {
     const D = "d".repeat(32);
     const memory = memoryApi({ ...world(), deleted: new Set([D]) });
     await openPage(memory, `/u/gone?account=${D}`);
     expect(
-      await screen.findByRole("heading", { name: en["accountPage.deletedTitle"] }),
+      await screen.findByRole("heading", { name: en["accountPage.linkedTitle"] }),
+    ).toBeOnTheScreen();
+    expect(
+      screen.getByText(
+        `No one uses @${inSentence("gone")} now. The link also names an account, which was deleted.`,
+      ),
     ).toBeOnTheScreen();
     expect(memory.requests).toEqual([
       "GET /profiles/gone",

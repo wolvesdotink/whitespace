@@ -3,7 +3,9 @@
 // whatever account id the address carries, since anyone can put any id in
 // a link. The hub answers a handle nobody has, a handle held after a change
 // and the handle of a deleted account the same way (profiles README,
-// "Decisions"), so the account id only explains such an answer.
+// "Decisions"). After such an answer the page says what it knows of the
+// account the address names, never that it had the handle: whoever made
+// the link chose that id.
 
 import { checkHandle, normalizeHandle } from "../profile/rules";
 import type { AccountApi, PublicProfile } from "../session/controller";
@@ -14,10 +16,10 @@ export type PageTarget =
   | { readonly kind: "found"; readonly profile: PublicProfile }
   /** The handle is this account's own. */
   | { readonly kind: "own" }
-  /** No profile has the handle, and the account behind the link now has another one. */
-  | { readonly kind: "moved"; readonly profile: PublicProfile }
-  /** The account behind the link was deleted. */
-  | { readonly kind: "deleted" }
+  /** No profile has `handle`, and the account the link names has the profile `linked`. */
+  | { readonly kind: "linked"; readonly handle: string; readonly linked: PublicProfile }
+  /** No profile has `handle`, and the account the link names was deleted. */
+  | { readonly kind: "linkedDeleted"; readonly handle: string }
   /** No profile has this handle, and the app cannot tell more. */
   | { readonly kind: "missing"; readonly handle: string }
   | { readonly kind: "error"; readonly problem: Problem };
@@ -42,18 +44,18 @@ export async function resolvePage(
     return profile.account === api.account ? { kind: "own" } : { kind: "found", profile };
   }
   if (account === null) return { kind: "missing", handle };
-  return whereAccountWent(api, account, handle);
+  return linkedAccount(api, account, handle);
 }
 
-async function whereAccountWent(
+async function linkedAccount(
   api: AccountApi,
   account: string,
   handle: string,
 ): Promise<PageTarget> {
   const current = await api.readProfileOf(account);
   if (!current.ok) return { kind: "error", problem: current.problem };
-  if (current.value !== null) return { kind: "moved", profile: current.value };
+  if (current.value !== null) return { kind: "linked", handle, linked: current.value };
   const deleted = await api.readDeleted(account);
   if (!deleted.ok) return { kind: "error", problem: deleted.problem };
-  return deleted.value ? { kind: "deleted" } : { kind: "missing", handle };
+  return deleted.value ? { kind: "linkedDeleted", handle } : { kind: "missing", handle };
 }
