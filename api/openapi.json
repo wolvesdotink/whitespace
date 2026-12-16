@@ -4516,7 +4516,7 @@
     },
     {
       "name": "costs",
-      "description": "Usage metering: what an account used of the hub per UTC day, bytes stored in byte-seconds, bytes served of its objects and transcoding time. Only the account itself can read its usage. The plan's \"Cost transparency\" describes the module."
+      "description": "Usage metering: what an account used of the hub per finished UTC day, bytes stored in byte-seconds, bytes served of the objects it uploaded and transcoding time. Only the account itself can read its usage. The plan's \"Cost transparency\" describes the module."
     },
     {
       "name": "media",

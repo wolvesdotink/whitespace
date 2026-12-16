@@ -31,7 +31,8 @@
 //! # The platform's bytes
 //!
 //! An object keeps, at each moment, the largest size among its holds that
-//! are live then, as the quota of each holder counts it. Its holds,
+//! are live then; the holds of one object normally record the same size.
+//! Its holds,
 //! grouped by the reading at which they end and taken from the latest end
 //! to the earliest, each add what their size is above the largest size of
 //! the groups that end later. Each such increment is kept from the cursor

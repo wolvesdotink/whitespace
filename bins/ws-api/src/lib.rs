@@ -72,7 +72,8 @@
 //! hosted storage off.
 //!
 //! With hosted storage on, [`metering`] hands the bytes the provider
-//! stores and serves to the costs module through the outbox, every
+//! stores and serves to the costs module through the outbox: once at
+//! start, before the API listens, then every
 //! `WS_STORAGE_METER_INTERVAL_SECS` and once more at shutdown.
 //!
 //! The background task runs every ten minutes in both configurations: it
@@ -201,10 +202,10 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
         ),
         (
             name = "costs",
-            description = "Usage metering: what an account used of the hub per UTC day, bytes \
-                           stored in byte-seconds, bytes served of its objects and transcoding \
-                           time. Only the account itself can read its usage. The plan's \
-                           \"Cost transparency\" describes the module.",
+            description = "Usage metering: what an account used of the hub per finished UTC \
+                           day, bytes stored in byte-seconds, bytes served of the objects it \
+                           uploaded and transcoding time. Only the account itself can read its \
+                           usage. The plan's \"Cost transparency\" describes the module.",
         ),
         (
             name = "media",

@@ -8,11 +8,11 @@ The crate docs (`cargo doc -p ws-costs --open`) hold the full rules. This file i
 
 | Route | Does | Answers |
 |---|---|---|
-| `GET /costs/usage` | The caller's own usage per UTC day, newest day first | 200, 400, 401, 410, 413 |
+| `GET /costs/usage` | The caller's own usage per finished UTC day, newest day first | 200, 400, 401, 410, 413 |
 
 The route is signed and takes no account id, so the only usage an account can read is its own. Every answer carries `Cache-Control: no-store`. No route takes a body: a body of one byte or more gets 413.
 
-Query: `before=YYYY-MM-DD` gives the days before that day, and `limit` the number of days per page, 1 to 366, 31 by default. A day without usage is left out.
+Query: `before=YYYY-MM-DD` gives the days before that day, and `limit` the number of days per page, 1 to 366, 31 by default. A day without usage is left out. The current UTC day, by the hub's system time, and any later day are never served: a `before` after today counts as today.
 
 Body: `{"days": [{"day": "YYYY-MM-DD", "stored_byte_seconds": "…", "served_bytes": "…", "transcode_milliseconds": "…"}, ...], "next_before": "YYYY-MM-DD"|null}`. Pass `next_before` as `before` for the next page. Amounts are whole numbers in decimal digits, as strings.
 
@@ -41,15 +41,21 @@ Kinds and their units:
 | `served_bytes` | Bytes | The hub's storage provider |
 | `transcode_milliseconds` | Milliseconds of transcoding | None yet: the video pipeline will report it |
 
-Usage is keyed by the account that keeps a resource and the day, never by the account or device that asked for it. Nothing in this module, in the event or in the provider links a reader to what it read (principle 3).
+Usage is keyed by an account that keeps a resource and the day, never by the account or device that asked for it. Nothing in this module, in the event or in the provider links a reader to what it read (principle 3).
+
+A total stops at the largest `u128`, 2^128 - 1, and a `CHECK` keeps every stored amount at or below it. A sum past it is cut there rather than refused: a delivery that failed for good would block the erasure of every account its event names.
 
 ## How the storage provider measures
 
 The rules live in `crates/ws-storage/src/meter.rs`. In short:
 
-- **Stored bytes** come from the provider's own hold accounting, the one its quota uses; there is no second accounting. A metering step reads each account's level at its provider clock reading and charges it times the seconds since the step before, split at UTC midnight. The reading of the step before is stored in `storage.metering` and moves forward in the same transaction that publishes the usage event. So after a crash or a restart the stored byte-seconds are exact: the first step after a restart charges the whole gap, and no step charges any second twice.
-- **Served bytes** are counted in memory as the download route hands out each chunk, keyed by day and content id. A step charges them to the accounts with a live hold of the object. A step that fails puts the counts back. A crash loses the served bytes of at most one metering interval (`WS_STORAGE_METER_INTERVAL_SECS`, 300 seconds by default); a clean shutdown runs one last step and loses none. The hub's own check of an upload reads the object too; it serves nobody and is not counted.
-- `bins/ws-api/src/metering.rs` is the sink: it locks the standing of the charged accounts, drops every account that is not active, and publishes the rest as `usage.recorded` events of at most 500 entries each.
+- **Stored bytes** come from the provider's own hold accounting: an account keeps the bytes of each of its holds that has a size, while the hold is live. Pending uploads, which the quota counts, are not charged until they become holds. A metering step takes a provider clock reading T and charges each hold that was live at the step before (the cursor) over the time from the cursor to T or to the hold's end, whichever comes first, split at UTC midnight. The cursor is stored in `storage.metering` and moves to T in the same transaction that publishes the usage event, so no second is charged twice and none is lost to a crash.
+  - Exact: a hold whose row did not change during the interval, also when it ended inside it.
+  - Not exact: a hold that started during an interval is charged from the cursor, and a hold renewed or resized during an interval is charged at its new row for the whole interval. A hold that ended and that the sweep removed before the step, or that the ending of an account removed, is not charged for its time in the interval. Each of these is off by at most one interval of that hold's bytes.
+  - After a downtime: the hub runs one step at start, before it serves, renews leases or sweeps, and does not start until a step succeeds (five tries). So every hold that ended during the downtime is charged exactly up to its end, and a lease renewed after the restart is charged from that step on. The ending of an account that the worker runs during the downtime removes that account's holds before the step, so the platform total misses their bytes since the cursor; the account is deleted and charged nothing either way.
+- **Served bytes** are counted in memory as the download route hands each chunk to the reader's connection, keyed by day and content id, from the first metering step of the process on. A step charges them to one account: the account of the attached generation, the uploader whose bytes the provider serves, while it has a live hold with a size on the object. An account that only leases the object is never charged for serving it. Bytes of an object whose uploader is deleted, or whose uploader's hold ended, count for the platform only. When a second account uploads the same bytes, the provider keeps the first upload, and the first uploader is charged for every read of them while it keeps them.
+- Counts that a failed or raced step took go back into memory. A crash loses the served bytes counted since the last step that committed: one interval while steps succeed, more while they fail. A clean shutdown waits for a step in flight and runs one last step, so it loses none, unless requests are still running when the shutdown deadline passes. The counts keep at most 262,144 pairs of day and content id; bytes of further objects count for the platform only until the next step. The hub's own check of an upload reads the object too; it serves nobody and is not counted.
+- `bins/ws-api/src/metering.rs` is the sink: it locks the standing of the charged accounts, drops every account that is not active, and publishes the rest as `usage.recorded` events of at most 500 entries each, all in one statement. From the lock to the end of the step every statement runs under a one second timeout, so the step holds the standings for about three seconds at most, below the five seconds an account deletion waits for a lock. A step that runs out of time commits nothing and its served bytes wait for the next step.
 
 ## Decisions
 
@@ -57,16 +63,22 @@ These are the rules and defaults of the first version. The project owner may cha
 
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
-| An object several accounts hold | Each holder is charged in full, for stored and for served bytes. The platform total counts each object and each served byte once | Splitting the cost between holders: one account's usage would change when another account starts or stops holding the same bytes, which tells it that someone else holds them. The quota already charges each holder in full |
-| Who is charged for served bytes | The accounts that hold the object when the step runs. Bytes of an object nobody holds by then count for the platform only | The reader: it would link the reader to what it read. The holders at the time of the download: the counts would have to keep each download's holders, more state for an error of at most one interval |
+| An object several accounts hold | Each holder is charged its full stored bytes. The platform total counts each object and each served byte once | Splitting the cost between holders: one account's usage would change when another account starts or stops holding the same bytes, which tells it that someone else holds them. The quota already charges each holder in full |
+| Who is charged for served bytes | The account of the attached generation, the uploader, while it has a live hold with a size on the object when the step runs. Everything else counts for the platform only | Every holder: any account could name someone else's object in a manifest and read that object's view counts from its own usage, which the plan's "Counts" rule forbids. The reader: it would link the reader to what it read. The uploader at the time of the download: the counts would have to keep each download's uploader, more state for an error of at most one interval |
+| Bytes a second account uploaded again | The provider keeps the first upload, so the first uploader is charged for every read of those bytes, also through the second account's posts, while it keeps them. It learns that bytes it uploaded itself are read, never by whom | Charging the account whose post was read: the provider does not know which post a download is for |
 | Unit of stored bytes | Byte-seconds per day | Average bytes per day: it needs a division that loses digits, and a day that is not over yet has no average. Gigabyte-months: a price unit, for the billing later, not for the record |
-| How stored bytes are sampled | The level at a step's reading stands for the whole interval since the step before. The error per change is at most one interval of that change's bytes | Recording every hold change with its time: exact, but a second accounting beside the provider's, which the brief rules out |
-| Which clock cuts the days | UTC days of the provider clock, which never goes back and is the clock that decides whether a hold is live | The database clock or the API's system time: a second clock that can disagree with the one that ends holds |
-| Amounts | Whole numbers held as `u128`, stored as `numeric(39, 0)` and sent as decimal strings | `bigint` and JSON numbers: a year of byte-seconds of a large hub passes 2^63, and JSON numbers lose digits above 2^53 in JavaScript |
+| How stored bytes are measured | Each hold live at the cursor is charged up to the step's reading or its end, read from the hold rows at the step. A start, renewal or resize inside an interval is off by at most one interval of that hold's bytes | Recording every hold change with its time: exact also for those, but a second accounting beside the provider's, which could disagree with the quota's accounting |
+| Which clock cuts the days | Stored bytes: UTC days of the provider clock, which never goes back and decides whether a hold is live. Served bytes: the UTC day of the hub's system time when the chunk was handed out. A forward jump of the system time moves the provider clock forward for good: the next step charges stored time up to the jumped reading, on days that may not have come yet, and holds end early by that clock | The database clock: a second clock that can disagree with the one that ends holds |
+| The metering interval | 300 seconds by default, 1 to 3600 (`WS_STORAGE_METER_INTERVAL_SECS`) | Longer: more served bytes lost to a crash and a larger error for holds that change. Shorter: more steps, events and lock time for little gain |
+| Hub downtime | Stored time while the hub is down is charged as stored: each hold that was live at the last step before the downtime is charged up to its end or to the first step of the restart, which runs before the hub can change a hold. Only the ending of a deleted account, which the worker can run meanwhile, removes holds before that step | Charging nothing for the downtime: the bytes were kept on disk all the time. Charging the level at the restart for the whole gap: wrong for every hold that ended or was renewed meanwhile |
+| When a served byte counts | When the provider hands the chunk to the reader's connection, not when the reader received it | Counting delivered bytes: the provider cannot tell, and a reader that hangs up early still cost the reads and the sending of what was handed out |
+| What the route shows of the current day | Nothing: only finished UTC days, by the hub's system time | Showing the current day as it grows: a caller that polled it every interval would see when its objects were read, to the interval. The account export still holds every stored row, the current day's included, since it is the account's data; an export is a heavier request, and an account only sees reads of objects it uploaded itself |
+| Amounts | Whole numbers held as `u128`, stored as `numeric(39, 0)` within the `u128` range and sent as decimal strings. A sum stops at the largest `u128` | `bigint` and JSON numbers: a year of byte-seconds of a large hub passes 2^63, and JSON numbers lose digits above 2^53 in JavaScript. Refusing a sum past the range: the delivery would fail for good and block erasures |
 | Transcoding | Milliseconds of processing time, a kind with no source yet | Seconds: too coarse for short clips. Compute-dollars: a price, not usage |
-| Redelivered events | The id of every added event stays in `applied_events` for good, so a redelivery adds nothing | Removing ids after a while: a delivery late enough would count twice. The table grows by one row per metering step |
+| Redelivered events | The id of every added event stays in `applied_events` for good, so a redelivery adds nothing | Removing ids after a while: a delivery late enough would count twice. The table grows by one row per usage event; a step publishes one event per 500 entries: one entry per account that keeps bytes and day, and one more for each account whose uploads were read that day |
 | Platform totals after a deletion | They stay as they were. A deletion changes no past day | Taking the account's share out: the platform did use those bytes, and the totals name nobody |
 | Usage of an account that is not active | Dropped by the sink, and again by the handler, under a lock of the account's standing. It counts for the platform only | Keeping it until the erasure: a late event could bring a deleted account's rows back. An unknown account: the hub never made it, so there is nobody to charge |
+| How long a step holds account standings | At most about three seconds: one second per statement from the lock to the end of the step, and all events in one statement | One transaction per batch: the cursor move and the events would no longer commit together, so a crash between them could charge time twice or lose it |
 | Paging | By day, with `before` and a limit, newest first | An opaque cursor: a day is already a stable, public position in the caller's own list |
 | The worker's handler state | `ws_app::handler_state` adds the identity module's account standing, so the handler can lock it | Building the state in each binary: the worker had a bare pool, where the lock is unavailable |
 
@@ -103,16 +115,20 @@ The module adds the section `costs` to the account export of the identity module
 |---|---|
 | `usage` (one per day and kind, oldest first) | `day`: `YYYY-MM-DD`, `kind`, `amount`: decimal digits as a string |
 
+The section holds every stored row, the current UTC day's included, as far as the hub metered it.
+
 ## Tests
 
 - `src/totals.rs`: proptest of the aggregation against a model ledger, with any order and any redelivery.
 - `src/tests.rs`: the store against the same model, and an erasure.
-- `tests/usage.rs`: usage from the outbox to the route once, amounts past the `u64` range, the stranger test, paging, every refusal, deletion with late usage, and the export.
-- `crates/ws-storage/tests/metering.rs`: byte-seconds per holder, the midnight split, served bytes for holders and the platform, an unmetered read, a restart, a failed sink and two steps at once.
-- `bins/ws-api/tests/metering.rs`: a download at the hub's provider through the outbox to the owner's route, then a search of every table for the reader's account id, device key id and address; and the last step of a clean shutdown.
-- `bins/ws-api/tests/deletion.rs`: the costs rows before and after a deletion, and the `costs` section of the export.
+- `tests/usage.rs`: usage from the outbox to the route once, amounts past the `u64` range, a sum past the `u128` range, the stranger test, paging, the current day left out until it is over, every refusal, deletion with late usage, and the export.
+- `crates/ws-storage/src/meter.rs`: the midnight split, the served counts, nothing counted before the first step, and the bound of the counts.
+- `crates/ws-storage/tests/metering.rs`: byte-seconds per holder, the midnight split, a hold that ends inside an interval, a restart after ten days in which one hold ended and one was renewed, served bytes for the uploader only, an uploader whose hold ended, a deleted uploader, a copy uploaded by a second account, an unmetered read, a restart, a failed sink and two steps at once.
+- `bins/ws-api/src/metering.rs`: a shutdown with a step in flight, a raced last step, and the retries of the first step.
+- `bins/ws-api/tests/metering.rs`: a download at the hub's provider through the outbox to the owner's route, then a search of every table for the reader's account id, device key id and address; an account that names another account's object in a manifest and sees none of its reads; the sink with more than 500 entries and accounts that are deleted or unknown; and the last step of a clean shutdown.
+- `bins/ws-api/tests/deletion.rs`: the costs rows before and after a deletion, a metering step between the deletion and its handlers that must not name the account, and the `costs` section of the export.
 
-Every test runs on a manual or a fixed clock. None waits a fixed time.
+Every test runs on a manual or a fixed clock, or on Tokio's paused clock. None waits a fixed time.
 
 ## Not here yet
 
@@ -120,3 +136,4 @@ Every test runs on a manual or a fixed clock. None waits a fixed time.
 - Transcoding usage, which comes with the video pipeline.
 - Storage providers the hub does not run: they report nothing to the hub.
 - A platform read route. `ws_costs::platform_totals` reads the totals for the cost page later.
+- Exact stored bytes for holds that start, change or are removed inside an interval. It needs the time of every hold change, a second accounting beside the provider's.

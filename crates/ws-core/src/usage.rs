@@ -11,9 +11,10 @@
 //!
 //! Principle 3 of `docs/PLAN.md`: nothing links a viewer to what they
 //! viewed. An entry names the account that is charged for a resource,
-//! which is the account that keeps it, never the account or device that
-//! asked for it, and a UTC day, never a time of day. An entry carries a
-//! total over many requests, never one request.
+//! which is an account that keeps it, never the account or device that
+//! asked for it, and a UTC day, never a time of day. An entry carries the
+//! total of one metering interval, which can be the bytes of a single
+//! request.
 //!
 //! # Amounts
 //!
@@ -39,7 +40,9 @@ pub enum UsageKind {
     /// one byte-second. A day of 1 GB kept is 86,400 GB-seconds. A price
     /// per GB-month converts by the seconds of the month.
     StoredByteSeconds,
-    /// Bytes sent to readers.
+    /// Bytes the provider handed to readers' connections, counted per
+    /// chunk; a download that ends early counts the chunks handed out
+    /// before it ended.
     ServedBytes,
     /// Milliseconds of worker time spent transcoding media. No source
     /// reports it yet; the video pipeline will.

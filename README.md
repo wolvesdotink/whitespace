@@ -236,7 +236,7 @@ The hub grant key of `WS_HUB_GRANT_KEY_SEED` signs every grant and lease, and it
 
 The key directory answers for the hosted provider only if `WS_DIRECTORY_PROVIDERS_FILE` lists it; the hub does not add it by itself. Apps get the provider's base URL with each grant and each manifest from the media routes either way. To list it, give the provider an identity key, set `WS_STORAGE_PROVIDER_ID` to that key's key id, and list the key with `WS_STORAGE_BASE_URL` as its address.
 
-The provider runs in the API process, with its restart recovery before the API listens, its sweep every `WS_STORAGE_SWEEP_INTERVAL_SECS` and its usage metering every `WS_STORAGE_METER_INTERVAL_SECS`. The provider keeps its state in the Postgres schema `storage` on a pool of its own. Run one hosted provider process per storage database and its bound filesystem directory. Startup rejects another process or a mismatched directory for that state. It takes that claim before it activates the hub key configuration. So a start with hosted storage on while another `ws-api` with hosted storage runs on the same database fails at the claim, or at the directory's lock on the same machine, and changes nothing of the key directory: the running process keeps serving. A start without hosted storage takes no claim and activates its configuration at once, so stop the running `ws-api` before you start such a replacement. The claim binds an empty storage database to an empty directory also for a start that the key check then refuses, and a later start uses that binding. So a later start with another directory fails with a mismatch, as after any first start; check `WS_STORAGE_DIR` before the first start.
+The provider runs in the API process, with its restart recovery and a first usage metering step before the API listens, its sweep every `WS_STORAGE_SWEEP_INTERVAL_SECS` and its usage metering every `WS_STORAGE_METER_INTERVAL_SECS`. The provider keeps its state in the Postgres schema `storage` on a pool of its own. Run one hosted provider process per storage database and its bound filesystem directory. Startup rejects another process or a mismatched directory for that state. It takes that claim before it activates the hub key configuration. So a start with hosted storage on while another `ws-api` with hosted storage runs on the same database fails at the claim, or at the directory's lock on the same machine, and changes nothing of the key directory: the running process keeps serving. A start without hosted storage takes no claim and activates its configuration at once, so stop the running `ws-api` before you start such a replacement. The claim binds an empty storage database to an empty directory also for a start that the key check then refuses, and a later start uses that binding. So a later start with another directory fails with a mismatch, as after any first start; check `WS_STORAGE_DIR` before the first start.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -248,7 +248,7 @@ The provider runs in the API process, with its restart recovery before the API l
 | `WS_STORAGE_MAX_ACCOUNT_BYTES` | `10737418240` (10 GiB) | Most bytes one account may store, uploads in progress included |
 | `WS_STORAGE_MAX_UPLOADS` | `8` | Most uploads one account may run at once, 1 to 1024 |
 | `WS_STORAGE_SWEEP_INTERVAL_SECS` | `300` | How often the provider deletes the bytes of objects that ended, 1 to 600 |
-| `WS_STORAGE_METER_INTERVAL_SECS` | `300` | How often the provider hands its usage to the costs module, 1 to 3600. A crash loses the served bytes of at most one interval; stored bytes stay exact |
+| `WS_STORAGE_METER_INTERVAL_SECS` | `300` | How often the provider hands its usage to the costs module, 1 to 3600. A crash loses the served bytes counted since the last step that committed: one interval while steps succeed, more while they fail. Stored bytes lose no time to a crash; `crates/modules/costs/README.md` says what is exact |
 | `WS_MEDIA_LEASE_DAYS` | `7` | Lease term of a manifest without an expiry time, 2 to 365. Deletion stops renewal for this manifest. A healthy, running provider stops serving the bytes when every applied lease and upload hold that keeps them has ended, plus clock skew, and must remove them within one hour of that point. For an account the hub deleted, the hub's own provider stops at once, unless another account's lease or upload hold keeps them. See the media module's README |
 
 An invalid value stops the process at startup with a message that names the variable. Messages and logs never show the database URL.
@@ -350,11 +350,11 @@ The hub checks a post in the order of section 12.1, with its own receipt time an
 
 ## Costs
 
-The costs module in `crates/modules/costs` meters what each account uses of the hub, per UTC day, in the Postgres schema `costs`. Today the hub's storage provider reports bytes stored, in byte-seconds, and bytes served. It charges both to the accounts that keep an object and never to the reader, and no table, event or log line links a reader to what it read. Usage comes through the outbox, so the module depends on no other module.
+The costs module in `crates/modules/costs` meters what each account uses of the hub, per UTC day, in the Postgres schema `costs`. Today the hub's storage provider reports bytes stored, in byte-seconds, charged to each account that keeps an object, and bytes served, charged to the account that uploaded the object while it keeps it. Neither is ever charged to the reader, and no table, event or log line links a reader to what it read. Usage comes through the outbox, so the module depends on no other module.
 
 | Route | Signed | Does |
 |---|---|---|
-| `GET /costs/usage` | yes | The caller's own usage per day, newest first, in pages |
+| `GET /costs/usage` | yes | The caller's own usage per finished UTC day, newest first, in pages |
 
 An account deletion removes the account's rows. The platform's daily totals name no account and stay. `crates/modules/costs/README.md` lists each decision and why.
 
