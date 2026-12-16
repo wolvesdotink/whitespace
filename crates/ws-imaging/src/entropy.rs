@@ -74,6 +74,8 @@ impl Table {
             }
             code <<= 1;
         }
+        #[cfg(test)]
+        live::built();
         Ok(Table {
             fast,
             max_code,
@@ -92,6 +94,49 @@ impl Table {
     #[cfg(test)]
     pub(crate) fn heap_bytes(&self) -> usize {
         self.fast.capacity() * size_of::<(u8, u8)>() + self.symbols.capacity()
+    }
+}
+
+#[cfg(test)]
+impl Drop for Table {
+    fn drop(&mut self) {
+        live::dropped();
+    }
+}
+
+/// A count of the tables alive on this thread and the most alive at once,
+/// for the test that the walk holds no more than `baseline::FIXED_BYTES`
+/// covers. Per thread, so that tests running in parallel do not mix.
+#[cfg(test)]
+pub(crate) mod live {
+    use std::cell::Cell;
+
+    thread_local! {
+        static COUNT: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    }
+
+    pub(super) fn built() {
+        COUNT.with(|c| {
+            let (now, most) = c.get();
+            c.set((now + 1, most.max(now + 1)));
+        });
+    }
+
+    pub(super) fn dropped() {
+        COUNT.with(|c| {
+            let (now, most) = c.get();
+            c.set((now.saturating_sub(1), most));
+        });
+    }
+
+    /// Starts counting the most alive at once from the number alive now.
+    pub(crate) fn reset() {
+        COUNT.with(|c| c.set((c.get().0, c.get().0)));
+    }
+
+    /// The tables alive now and the most alive at once since [`reset`].
+    pub(crate) fn get() -> (usize, usize) {
+        COUNT.with(Cell::get)
     }
 }
 

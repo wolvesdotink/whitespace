@@ -948,4 +948,23 @@ mod tests {
             assert_eq!(check(&grey(&[plain, ac.clone()], &[wide(0x00)])), Ok(()));
         }
     }
+
+    /// [`baseline::FIXED_BYTES`] counts nine tables: the eight a file can
+    /// define, and one more while a definition replaces one. The walk of a
+    /// file with eight definitions, two replacements and tables after the
+    /// scan holds no more, and the decode after it neither.
+    #[test]
+    fn at_most_nine_tables_are_alive() {
+        let mut before: Vec<Vec<u8>> = [0x00, 0x01, 0x02, 0x03, 0x10, 0x11, 0x12, 0x13]
+            .iter()
+            .map(|&id| table(id, &[0]))
+            .collect();
+        before.push(table(0x00, &[0, 1]));
+        before.push(table(0x12, &[0, 1]));
+        let after = vec![table(0x00, &[0]), table(0x11, &[0]), table(0x13, &[0])];
+        let bytes = grey(&before, &after);
+        entropy::live::reset();
+        assert_eq!(check(&bytes), Ok(()));
+        assert_eq!(entropy::live::get(), (0, 9));
+    }
 }
