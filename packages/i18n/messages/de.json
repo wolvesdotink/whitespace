@@ -214,5 +214,5 @@
   "find.label": "Handle",
   "find.hint": "Etwa quill.fern, mit oder ohne @",
   "find.open": "Seite öffnen",
-  "find.noSearch": "Was du hier eingibst, wird erst beim Öffnen der Seite gesendet. Die App behält nichts davon."
+  "find.noSearch": "Was du hier eingibst, wird erst beim Öffnen der Seite gesendet. Die App speichert nichts davon."
 }

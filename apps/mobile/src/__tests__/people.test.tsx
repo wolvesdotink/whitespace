@@ -265,7 +265,7 @@ describe("finding a page by handle", () => {
     expect(screen.getByRole("heading", { name: de["find.title"] })).toBeOnTheScreen();
     expect(
       screen.getByText(
-        "Was du hier eingibst, wird erst beim Öffnen der Seite gesendet. Die App behält nichts davon.",
+        "Was du hier eingibst, wird erst beim Öffnen der Seite gesendet. Die App speichert nichts davon.",
       ),
     ).toBeOnTheScreen();
   });

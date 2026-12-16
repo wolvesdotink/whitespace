@@ -148,7 +148,7 @@ The viewer state, which the client core keeps to verify the account's own posts,
 ## Known gaps
 
 - The home feed has no marker for "you have seen everything new", and runs of one account's posts are not collapsed. The hub's `since` and mark would be a read position kept on the hub (principle 3), so they wait for a decision.
-- The browser keeps its own history and HTTP cache of the pages opened (`/u/<handle>`). The app stores nothing of it, but the browser does. Typing a handle on the Explore tab sends nothing and the app keeps none of it; opening the page puts the handle into the address, and so into the browser's history (principle 3).
+- The browser keeps its own history and HTTP cache of the pages opened (`/u/<handle>`). The app stores nothing of it, but the browser does. Typing a handle on the Explore tab sends nothing and the app stores none of it; opening the page puts the handle into the address, and so into the browser's history (principle 3).
 - A post deleted on another device stays in this tab's lists until their next read.
 - The design system's `StoryRow` and `MediaCard` have no screen now that the fixture feed is gone. They stay for stories and photos.
 - After the browser refuses one write of the onboarding step, for example with full storage, that tab reads the step from its memory until a later write succeeds. If another tab finished onboarding for a new account in between, this tab can write the earlier step over it, and both tabs show the recovery screen again. Nothing is lost: steps only go back, and the profile step ends by itself when the account has a profile.

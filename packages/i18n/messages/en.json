@@ -214,5 +214,5 @@
   "find.label": "Handle",
   "find.hint": "Such as quill.fern, with or without the @",
   "find.open": "Open page",
-  "find.noSearch": "Nothing you type here is sent until you open the page. The app keeps none of it."
+  "find.noSearch": "Nothing you type here is sent until you open the page. The app stores none of it."
 }
