@@ -163,8 +163,8 @@ pub struct ClassLimits {
     pub account: Option<Quota>,
 }
 
-/// The rate limits of the hub. See the README of `ws-api` for why each
-/// class has its numbers.
+/// The rate limits of the hub. The section "Rate limits" of the root
+/// README says why each class has its numbers.
 ///
 /// `WS_API_RATE_LIMIT_<CLASS>` sets the budgets of one class, with the
 /// class name in upper case, such as `WS_API_RATE_LIMIT_PROFILE_WRITE`.
@@ -260,8 +260,8 @@ pub fn class_var(class: LimitClass) -> &'static str {
     }
 }
 
-/// The default budgets of `class`, as `(client, account)`. The README of
-/// `ws-api` gives the reason for each.
+/// The default budgets of `class`. The section "Rate limits" of the root
+/// README gives the reason for each.
 pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
     let (client, account) = match class {
         LimitClass::Health => (Some(Quota::of(120, 60)), None),
@@ -1318,6 +1318,133 @@ mod tests {
             match parse(&[("DATABASE_URL", URL), (var, value)]) {
                 Ok(config) => panic!("{var}={value} was accepted: {config:?}"),
                 Err(err) => assert_eq!(err.to_string(), message),
+            }
+        }
+    }
+
+    #[test]
+    fn rate_limits_have_defaults() -> Result<(), ConfigError> {
+        let config = parse(&[("DATABASE_URL", URL)])?;
+        let rate = config.limits.rate;
+        assert_eq!(rate, RateLimits::default());
+        assert_eq!(rate.trusted_proxy_hops, 0);
+        assert_eq!(rate.max_keys, 100_000);
+        for &class in LimitClass::ALL {
+            assert_eq!(rate.class(class), default_class_limits(class), "{class}");
+            assert!(
+                rate.class(class).client.is_some(),
+                "{class} has no client budget"
+            );
+        }
+        let write = rate.class(LimitClass::ProfileWrite);
+        assert_eq!(
+            write.client.map(|q| q.to_string()).as_deref(),
+            Some("60/600")
+        );
+        assert_eq!(
+            write.account.map(|q| q.to_string()).as_deref(),
+            Some("10/600")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reads_every_rate_limit_setting() -> Result<(), ConfigError> {
+        let config = parse(&[
+            ("DATABASE_URL", URL),
+            ("WS_API_TRUSTED_PROXY_HOPS", "16"),
+            ("WS_API_RATE_LIMIT_MAX_KEYS", "1000"),
+            (
+                "WS_API_RATE_LIMIT_PROFILE_WRITE",
+                " client = off , account=1/86400",
+            ),
+            ("WS_API_RATE_LIMIT_HANDLE_LOOKUP", "client=1000000/1"),
+            ("WS_API_RATE_LIMIT_FEED", "account=off"),
+        ])?;
+        let rate = config.limits.rate;
+        assert_eq!(rate.trusted_proxy_hops, 16);
+        assert_eq!(rate.max_keys, 1000);
+        let write = rate.class(LimitClass::ProfileWrite);
+        assert_eq!(write.client, None);
+        assert_eq!(write.account, Quota::new(1, 86_400).ok());
+        let lookup = rate.class(LimitClass::HandleLookup);
+        assert_eq!(lookup.client, Quota::new(1_000_000, 1).ok());
+        assert_eq!(lookup.account, None);
+        // A budget the value leaves out keeps its default.
+        let feed = rate.class(LimitClass::Feed);
+        assert_eq!(feed.client, default_class_limits(LimitClass::Feed).client);
+        assert_eq!(feed.account, None);
+        // Every class has a setting of its own.
+        let mut names: Vec<&str> = LimitClass::ALL.iter().map(|c| class_var(*c)).collect();
+        for (class, name) in LimitClass::ALL.iter().zip(&names) {
+            assert_eq!(
+                *name,
+                format!("WS_API_RATE_LIMIT_{}", class.as_str().to_uppercase())
+            );
+        }
+        names.dedup();
+        assert_eq!(names.len(), LimitClass::COUNT);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_rate_limits_with_a_useful_message() {
+        let shape = "is not a list such as client=60/600,account=10/600, where each budget is \
+                     <requests>/<seconds> or off";
+        let cases = [
+            (
+                "WS_API_TRUSTED_PROXY_HOPS",
+                "17",
+                "WS_API_TRUSTED_PROXY_HOPS: \"17\" is not a whole number from 0 to 16".to_owned(),
+            ),
+            (
+                "WS_API_RATE_LIMIT_MAX_KEYS",
+                "999",
+                "WS_API_RATE_LIMIT_MAX_KEYS: \"999\" is not a whole number from 1000 to 10000000"
+                    .to_owned(),
+            ),
+            (
+                "WS_API_RATE_LIMIT_FEED",
+                "client=0/60",
+                "WS_API_RATE_LIMIT_FEED: \"client=0/60\" has a request count that is not from 1 \
+                 to 1000000"
+                    .to_owned(),
+            ),
+            (
+                "WS_API_RATE_LIMIT_FEED",
+                "client=10/86401",
+                "WS_API_RATE_LIMIT_FEED: \"client=10/86401\" has a period that is not from 1 to \
+                 86400 seconds"
+                    .to_owned(),
+            ),
+            (
+                "WS_API_RATE_LIMIT_FEED",
+                "client=10/60,client=off",
+                "WS_API_RATE_LIMIT_FEED: \"client=10/60,client=off\" names a budget twice"
+                    .to_owned(),
+            ),
+        ];
+        for (var, value, message) in cases {
+            match parse(&[("DATABASE_URL", URL), (var, value)]) {
+                Ok(config) => panic!("{var}={value} was accepted: {config:?}"),
+                Err(err) => assert_eq!(err.to_string(), message),
+            }
+        }
+        for value in [
+            "10/60",
+            "client=10",
+            "client=a/60",
+            "device=10/60",
+            "client=-1/60",
+            "",
+        ] {
+            let var = "WS_API_RATE_LIMIT_HEALTH";
+            match parse(&[("DATABASE_URL", URL), (var, value)]) {
+                Ok(config) if value.is_empty() => {
+                    assert_eq!(config.limits.rate, RateLimits::default());
+                }
+                Ok(config) => panic!("{var}={value} was accepted: {config:?}"),
+                Err(err) => assert_eq!(err.to_string(), format!("{var}: {value:?} {shape}")),
             }
         }
     }

@@ -57,8 +57,8 @@ macro_rules! classes {
     ($($(#[$doc:meta])* $variant:ident = $name:literal,)*) => {
         /// The rate limit class of a route. Routes of one class share one
         /// budget per client and one per account. The API server holds the
-        /// numbers of each class; the README of `ws-api` gives them and the
-        /// reason for each.
+        /// numbers of each class; the section "Rate limits" of the root
+        /// README gives them and the reason for each.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub enum LimitClass {
             $($(#[$doc])* $variant,)*
