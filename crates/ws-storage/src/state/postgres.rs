@@ -271,11 +271,11 @@
 //!    not apply.
 //!
 //!    The list of ended accounts names the account, on purpose, for a
-//!    bounded time. The sweep notes as R the reading of the first sweep
-//!    that read the entry: it reads the unseen entries before it reads the
+//!    bounded time. The first sweep that reads the entry notes its own
+//!    reading as R: a sweep reads the unseen entries before it reads the
 //!    clock, so R is taken after the insert committed. An entry that
-//!    commits after a sweep's read waits for the next sweep. It removes
-//!    the entry at its first reading at or after R plus
+//!    commits after a sweep's read waits for the next sweep. The sweep
+//!    removes the entry at its first reading at or after R plus
 //!    [`ENDING_KEPT_SECS`](rules::ENDING_KEPT_SECS), 4200 seconds. The hub
 //!    signs a lease of an account only before it deletes the account, so
 //!    before R is taken, and the hub's clock is at most the skew, 300
