@@ -43,7 +43,7 @@ The app never polls and never reads again on a timer.
 |---|---|
 | `GET /posts/feed` | The home tab opens for the first time in a session; the refresh button or pull to refresh; scrolling near the end or "Show older posts" (with the cursor); coming back to the tab after a follow on this tab. An unfollow takes the account's posts out without a request |
 | `GET /profiles/by-account/{account}` | Once per author of a feed page (a continuation page reuses the authors it knows), once per row of a list page, and for a page link that carries an account id whose handle no longer matches. At most 4 at a time |
-| `GET /directory/accounts/{account}/root-key` | The first time a post of an account is verified in this session; then the pin answers |
+| `GET /directory/accounts/{account}/root-key` | The first time a post of another account is verified in this session; then the pin answers. Never for the own account, whose key this device holds |
 | `GET /profiles/{handle}` | An account page opens, or "Try again" on it. Typing in the Explore field sends nothing |
 | `GET /identity/accounts/{account}/deletion` | An account page whose link carries an account id that has no profile any more |
 | `GET /posts/by-account/{account}` | An account page opens, its refresh, its next page. For the own account: the profile tab opens, its refresh, its next page, and after this device publishes a post. A deleted post leaves the list without a request |
