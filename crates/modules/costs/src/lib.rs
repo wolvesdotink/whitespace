@@ -20,7 +20,10 @@
 //! carries `Cache-Control: no-store`. It serves only finished UTC days,
 //! by the hub's system time ([`Clock`]): the totals of a day that is not
 //! over yet grow with each metering step, and a caller that polled them
-//! would see when its objects were read, to the interval.
+//! would see when its objects were read, to the interval. The account
+//! export leaves out the current day for the same reason. A finished day
+//! can still grow: usage metered for it arrives with the next metering
+//! step and its delivery, later after a failed step or a downtime.
 //!
 //! # Units
 //!
@@ -120,7 +123,9 @@ impl Module for Costs {
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
-        Some(Arc::new(handlers::CostsExport))
+        Some(Arc::new(handlers::CostsExport {
+            clock: Arc::clone(&self.clock),
+        }))
     }
 }
 

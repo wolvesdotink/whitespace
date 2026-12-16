@@ -568,12 +568,13 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     let setup = Setup::start(pool.clone()).await;
     let filled = fill(&setup).await;
     let gone = &filled.gone;
-    // A day of usage, as hosted storage would report it.
+    // A day of usage, as hosted storage would report it. Yesterday's: the
+    // export leaves out the current day until it is over.
     let usage = ws_core::UsageRecorded {
         source: "test".to_owned(),
         entries: vec![ws_core::UsageEntry::new(
             &gone.account,
-            ws_core::day_of(now()),
+            ws_core::day_of(ws_protocol::UnixTime::from_secs(now().as_secs() - 86_400)),
             ws_core::UsageKind::ServedBytes,
             1_000,
         )],

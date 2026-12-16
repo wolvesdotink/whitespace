@@ -1,13 +1,17 @@
 //! The module's event handlers and its section of the account export.
 
+use std::sync::Arc;
+
 use serde_json::json;
 use sqlx::PgConnection;
+use time::Date;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
     ExportSink, HandlerError, Subscription, UsageRecorded,
 };
 use ws_protocol::AccountId;
 
+use crate::clock::Clock;
 use crate::error::Failure;
 use crate::store::{self, EXPORT_PAGE};
 use crate::totals::Batch;
@@ -66,18 +70,25 @@ fn export_error(failure: Failure) -> ExportError {
     }
 }
 
-/// The section `costs`: one record of kind `usage` per day and kind with
-/// usage, in day order. The format is in the crate README.
-pub(crate) struct CostsExport;
+/// The section `costs`: one record of kind `usage` per finished UTC day
+/// and kind with usage, in day order. The format is in the crate README.
+///
+/// It leaves out the current day by `clock`, as the route does: an
+/// account that exported again and again would otherwise see when its
+/// objects were read, to the interval.
+pub(crate) struct CostsExport {
+    pub(crate) clock: Arc<dyn Clock>,
+}
 
 async fn write(
     conn: &mut PgConnection,
     account: &AccountId,
+    today: Date,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
     let mut after = None;
     loop {
-        let rows = store::export_page(conn, account, after)
+        let rows = store::export_page(conn, account, today, after)
             .await
             .map_err(export_error)?;
         for (day, kind, amount) in &rows {
@@ -107,6 +118,7 @@ impl AccountExport for CostsExport {
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {
-        Box::pin(write(conn, account, sink))
+        let today = ws_core::day_of(self.clock.now());
+        Box::pin(write(conn, account, today, sink))
     }
 }

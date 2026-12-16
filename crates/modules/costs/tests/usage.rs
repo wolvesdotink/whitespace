@@ -333,3 +333,31 @@ async fn the_export_lists_every_day_and_kind(pool: PgPool) {
     assert_eq!(records[519]["data"]["day"], last);
     assert!(site.export(account(9)).await.is_empty());
 }
+
+#[sqlx::test(migrations = false)]
+async fn the_export_holds_the_current_day_only_once_it_is_over(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let owner = account(1);
+    TestStanding::add(&site.pool, owner).await;
+    for on in ["2026-12-15", "2026-12-16", "2026-12-17"] {
+        site.publish(&usage(owner, on, UsageKind::ServedBytes, 1))
+            .await;
+    }
+    site.run_outbox().await;
+    let days = |records: &[serde_json::Value]| -> Vec<String> {
+        records
+            .iter()
+            .map(|record| record["data"]["day"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    // 2026-12-16T12:00:00Z: the 16th is not over, the 17th not begun.
+    let noon = ws_core::day_start(day("2026-12-16")).as_secs() + 43_200;
+    site.clock.set(noon);
+    assert_eq!(days(&site.export(owner).await), ["2026-12-15"]);
+    // At midnight the 16th is over.
+    site.clock.set(noon + 43_200);
+    assert_eq!(
+        days(&site.export(owner).await),
+        ["2026-12-15", "2026-12-16"]
+    );
+}

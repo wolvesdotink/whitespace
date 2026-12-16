@@ -72,7 +72,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | The metering interval | 300 seconds by default, 1 to 3600 (`WS_STORAGE_METER_INTERVAL_SECS`) | Longer: more served bytes lost to a crash and a larger error for holds that change. Shorter: more steps, events and lock time for little gain |
 | Hub downtime | Stored time while the hub is down is charged as stored: each hold that was live at the last step before the downtime is charged up to its end or to the first step of the restart, which runs before restart recovery and before the hub can change a hold. Only the ending of a deleted account, which the worker can run meanwhile, removes holds before that step | Charging nothing for the downtime: the bytes were kept on disk all the time. Charging the level at the restart for the whole gap: wrong for every hold that ended or was renewed meanwhile |
 | When a served byte counts | When the provider hands the chunk to the reader's connection, not when the reader received it | Counting delivered bytes: the provider cannot tell, and a reader that hangs up early still cost the reads and the sending of what was handed out |
-| What the route shows of the current day | Nothing: only finished UTC days, by the hub's system time | Showing the current day as it grows: a caller that polled it every interval would see when its objects were read, to the interval. The account export still holds every stored row, the current day's included, since it is the account's data; an export is a heavier request, and an account only sees reads of objects it uploaded itself |
+| What the route and the export show of the current day | Nothing: only finished UTC days, by the hub's system time | Showing the current day as it grows: a caller that polled it every interval would see when its objects were read, to the interval. Serving the current day in the export only, as the account's data: at three exports an hour, an account would see its served count about every 20 minutes |
 | Amounts | Whole numbers held as `u128`, stored as `numeric(39, 0)` within the `u128` range and sent as decimal strings. A sum stops at the largest `u128` | `bigint` and JSON numbers: a year of byte-seconds of a large hub passes 2^63, and JSON numbers lose digits above 2^53 in JavaScript. Refusing a sum past the range: the delivery would fail for good and block erasures |
 | Transcoding | Milliseconds of processing time, a kind with no source yet | Seconds: too coarse for short clips. Compute-dollars: a price, not usage |
 | Redelivered events | The id of every added event stays in `applied_events` for good, so a redelivery adds nothing | Removing ids after a while: a delivery late enough would count twice. The table grows by one row per usage event; a step publishes one event per 500 entries: one entry per account that keeps bytes and day, and one more for each account whose uploads were read that day |
@@ -115,13 +115,13 @@ The module adds the section `costs` to the account export of the identity module
 |---|---|
 | `usage` (one per day and kind, oldest first) | `day`: `YYYY-MM-DD`, `kind`, `amount`: decimal digits as a string |
 
-The section holds every stored row, the current UTC day's included, as far as the hub metered it.
+The section holds every finished UTC day; the current day appears in exports from the next day on.
 
 ## Tests
 
 - `src/totals.rs`: proptest of the aggregation against a model ledger, with any order and any redelivery.
 - `src/tests.rs`: the store against the same model, and an erasure.
-- `tests/usage.rs`: usage from the outbox to the route once, amounts past the `u64` range, a sum past the `u128` range, the stranger test, paging, the current day left out until it is over, every refusal, deletion with late usage, and the export.
+- `tests/usage.rs`: usage from the outbox to the route once, amounts past the `u64` range, a sum past the `u128` range, the stranger test, paging, the current day left out until it is over, every refusal, deletion with late usage, the export, and the current day left out of the export until it is over.
 - `crates/ws-storage/src/meter.rs`: the midnight split, the served counts, nothing counted before the first step, and the bound of the counts.
 - `crates/ws-storage/tests/metering.rs`: byte-seconds per holder, the midnight split, a hold that ends inside an interval, a restart after ten days in which one hold ended and one was renewed, served bytes for the uploader only, an uploader whose hold ended, a deleted uploader, a copy uploaded by a second account, an unmetered read, a restart, a failed sink and two steps at once.
 - `bins/ws-api/src/metering.rs`: a shutdown with a step in flight, a raced last step, and the retries of the first step.

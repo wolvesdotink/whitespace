@@ -276,11 +276,12 @@ pub(crate) async fn days(
 /// How many rows one page of the export reads.
 pub(crate) const EXPORT_PAGE: i64 = 500;
 
-/// One page of the rows of `account`, in day and kind order, after
-/// `after`, on the caller's connection.
+/// One page of the rows of `account` of the days before `before`, in day
+/// and kind order, after `after`, on the caller's connection.
 pub(crate) async fn export_page(
     conn: &mut PgConnection,
     account: &AccountId,
+    before: Date,
     after: Option<(Date, UsageKind)>,
 ) -> Result<Vec<(Date, UsageKind, u128)>, Failure> {
     let (after_day, after_kind) = match after {
@@ -289,13 +290,15 @@ pub(crate) async fn export_page(
     };
     let rows: Vec<(Date, String, String)> = sqlx::query_as(
         "SELECT day, kind, amount::text FROM costs.account_days \
-         WHERE account = $1 AND ($2::date IS NULL OR (day, kind) > ($2, $3)) \
+         WHERE account = $1 AND day < $5 \
+             AND ($2::date IS NULL OR (day, kind) > ($2, $3)) \
          ORDER BY day, kind LIMIT $4",
     )
     .bind(&account.as_bytes()[..])
     .bind(after_day)
     .bind(after_kind)
     .bind(EXPORT_PAGE)
+    .bind(before)
     .fetch_all(conn)
     .await?;
     rows.into_iter()
