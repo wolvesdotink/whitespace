@@ -55,6 +55,8 @@ For JPEG this means: the hub's pixels equal libjpeg-turbo's default decode exact
 
 The walk reads every Huffman code of the scan and checks the coefficients of every block the scan codes against the bounds below. The decoder then reads the scan a second time, one row of MCUs after another, and holds three rows of MCUs per component, never the coefficients of the whole image. libjpeg-turbo's source was read to write it; none of it is in the crate or its build.
 
+The crate is under the repository's panic lints (`docs/engineering.md`): outside tests, no index, slice, arithmetic or cast may panic or wrap. The decoder keeps libjpeg-turbo's arithmetic without wrapping any of it, because `jidctint.c` computes in 64-bit `JLONG` and never relies on a wrap: each value a 16-bit bound applies to is narrowed into an `i16`, which is the bound check itself, so the sums and products after it start from 16-bit inputs, stay below 2^40, and are checked where the compiler cannot drop the check. The colour tables are built at compile time, where an overflow fails the build. Sizes compared against the limits saturate, which every limit refuses. A state the walk rules out (a missing component, buffer or row, or a refusal from the decoder after the walk accepted the file) returns the refusal "a JPEG that the decoder and its walk disagree on, a bug in the crate" instead of a default; the property tests and the fuzz target check that no input gets it. One lint has one exception, in `src/table.rs`: a byte indexes a table of 256 entries, which no type shows the compiler.
+
 ### Samplings
 
 The walk accepts a sampling when luma has the largest factors, both chroma components have the same ratio to luma, that ratio is 1 or 2 each way, and an MCU holds at most 10 blocks, as libjpeg requires:
@@ -95,6 +97,23 @@ The sweep, on 2026-12-16: 20,539 files. The crate accepted 17,473, each equal to
 A differential fuzz (`sweep.py fuzz`) ran for 25 minutes on 2026-12-16, with seed 20261216, on 81,000 random files: Pillow's output at random sizes, qualities and subsamplings, and files from the small encoder with random samplings, tables, padding, restart intervals and coefficients pushed towards the bounds. The crate accepted 43,213, each equal to Pillow, and refused 37,787. No file decoded otherwise.
 
 `src/reference.rs` keeps 235 cases, with a hash of Pillow's pixels for each, as a test that needs no Pillow; `tests/fixtures/make_reference.py` made them and writes `reference.txt` again byte for byte. They include every accepted sampling at small and odd sizes, 20 restart intervals whose markers wrap from RST7 to RST0, and the same file numbered on past RST7, which is refused, narrow images at the boundary of libjpeg's plain upsampling, and the files just inside and just outside each bound.
+
+### Equality with the earlier code
+
+Bringing the crate under the panic lints rewrote every module, and was to change no output byte. On 2026-12-16 a harness outside the repository built the code before the rewrite and after it side by side, with overflow checks and debug assertions on, ran both on the same files and compared the verdict, the reason of each refusal, the size, every decoded byte, the hints and the preview:
+
+| Files | Count | Accepted | Equal in every byte | Refused for the same reason | Differences |
+|---|---|---|---|---|---|
+| JPEGs from a generator | 1,200,000 | 830,345 | 830,345 | 369,655 | 0 |
+| Those cut at every offset (one in 200) | 4,228,738 | 0 | 0 | 4,228,738 | 0 |
+| Those with random bytes changed | 1,200,000 | 85,446 | 85,446 | 1,114,554 | 0 |
+| JPEG, PNG and WebP files of the sweep and the reference test | 37,803 | 27,289 | 27,289 | 10,514 | 0 |
+| The same with `max_frames` 4 | 37,803 | 27,471 | 27,471 | 10,332 | 0 |
+| Those cut, at every offset for one small file in 25 and at 32 random ones otherwise | 2,389,210 | 0 | 0 | 2,389,210 | 0 |
+| Those with random bytes changed, 20 each | 756,060 | 75,386 | 75,386 | 680,674 | 0 |
+| All | 9,849,614 | 1,045,937 | 1,045,937 | 8,803,677 | 0 |
+
+The generator writes every sampling, accepted and refused, at sizes from 1 by 1 up and around multiples of the MCU; restart intervals with fill bytes; tables of every shape it allows, optimal and near the standard ones, 8 and 16 bits; coefficients at and just inside the DC range, the dequantised bound, the 16-bit sums and the output span, and one in seven files hostile; JFIF and Adobe segments, SOF1 frames and EXIF orientations. The other files are those `tests/fixtures/sweep.py` and `make_reference.py` write, and PNGs and WebPs of each kind "Other kinds of file" lists. No file panicked, and none got either refusal that marks a defect of the crate. Pillow 12.1.1 decoded one accepted JPEG in four of the run, 259,841 files, to the same pixels as the crate, with no failure.
 
 ### Other kinds of file
 
@@ -299,6 +318,8 @@ CPU time per `inspect`, release build, on a machine busy with other work (a load
 | Noise, 8192 by 8192, 4:4:4 | 4.5 s | 0.93 s |
 | Noise, 8192 by 8192, grey | 2.0 s | 0.53 s |
 
+After the rewrite under the panic lints, the same files decode 4 to 7% slower than before it, measured old and new in turns, nine times each for the photos and five for the noise, on the same machine at a load of about 33: the 4:2:0 photo in 424 ms against 405 ms (medians), the noise at 4:4:4 in 4.1 s against 3.8 s. The peak heap is the same to the byte. The table above predates that measurement.
+
 The decoder is scalar code without SIMD. The entropy-coded data is read twice, once by the walk and once by the decoder. On the 4:2:0 photo the inverse DCT took about 55 ms and the upsampling and colour conversion about 55 ms. The largest allowed JPEG, 2^26 pixels of noise at 4:4:4, took 4.5 seconds.
 
 ## Display hints
@@ -354,6 +375,9 @@ These are choices the owner may want different. Each names the alternative we re
 21. **Retired.** It accepted that the outermost row and column of a subsampled JPEG could differ from libjpeg-turbo by up to about 190 levels, because zune-jpeg blended the padding of the edge block into them. The crate's own decoder reads only real samples at the edge, as libjpeg-turbo does (decision 22), so those pixels are equal now and callers need not ignore them.
 22. **JPEG is decoded by the crate's own baseline decoder.** It computes what libjpeg-turbo 2.1.5 computes in its default path, and the walk refuses every block outside the bounds where libjpeg-turbo's C and SIMD routines agree, so every accepted file decodes to libjpeg-turbo's pixels exactly ("Pixels as viewers show them"). It costs speed, about four times zune-jpeg's time (see "Time"), and about 700 lines of arithmetic that we own and must keep exact, which the reference test and the unit tests pin. It also brings IJG-licensed code into the crate: source distributions must carry `README.ijg` unaltered with the statement of changes, and the documentation accompanying a binary of the hub must say it is based in part on the work of the Independent JPEG Group. The IJG licence is permissive and GPL-compatible, but `cargo deny` does not see it. Rejected: zune-jpeg with one more refusal rule per finding, which four findings in a row showed would not end (decision record 0003 lists them); binding libjpeg-turbo itself, which is C code over hostile input inside the hub (decision 1); refusing JPEG, which every platform encoder writes, while lossy WebP encoders are missing on some platforms; and another Rust decoder, none of which claims libjpeg-turbo's exact output.
 23. **4:4:0 is accepted though old libjpeg-turbo shows it otherwise.** Versions before 1.5.1 (2016) repeat each chroma row of a 4:4:0 image where later ones smooth them, and 2.0.3 changed that smoothing's rounding by up to 1 level. A release that repeats the rows differs from one that smooths them by a quarter of the step between neighbouring chroma rows: up to about 64 levels of Cb or Cr where the rows alternate between 0 and 255, about 113 levels in one RGB channel (blue takes 1.772 times Cb). A picture cannot be hidden that way: a flat smoothed result forces flat chroma rows, which repeat to the same flat result. Affected are viewers on libjpeg-turbo before 1.5.1 and on IJG libjpeg 6b. Current browsers bundle libjpeg-turbo 3.x, which this crate did not check release by release. The hub shows what 2.0.3 and later show. 4:4:0 comes from rotating a 4:2:2 JPEG losslessly. Rejected: refusing 4:4:0 and the samplings that upsample as it does.
+
+24. **A state no input reaches is an error of the crate, not a panic and not a default.** A JPEG the decoder cannot finish after its walk accepted it, or a missing component, buffer or row in the decoder, gives the refusal "a JPEG that the decoder and its walk disagree on, a bug in the crate"; a decoded frame of another length than its size gives "a decoded frame that does not hold exactly its pixels"; scaling or hints that meet such a state give `DeriveError::Preview`. Before, debug builds panicked through `debug_assert!`, release builds passed the decoder's own reason on or skipped the missing row, and scaling and the hints indexed and called `expect`, which panic. The tests and the fuzz target check that no input gets either refusal. Rejected: keeping the assertions behind an exception to the lints, which panics in the builds the tests run and checks nothing in release; and silent defaults, which can show a wrong picture.
+25. **The inverse DCT checks its arithmetic, at about 5% of the decoding time.** Rejected: `wrapping_*` or `Wrapping`, which libjpeg-turbo's C routine does not do and which would hide a broken bound; an exception per line, or the type in `arithmetic-side-effects-allowed` of `clippy.toml`, which turns the lint off for the code that most needs it.
 
 ## Testing
 
