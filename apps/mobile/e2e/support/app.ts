@@ -125,14 +125,51 @@ export async function openDevice(page: Page): Promise<void> {
   await expect(page.getByTestId("account")).toBeVisible();
 }
 
-/** On the device screen: signs out, confirming the question. Ends on the signed-out screen. */
-export async function signOut(page: Page): Promise<void> {
+/** This device's sign-out as the hub received and answered it. */
+export interface HubSignOut {
+  readonly url: string;
+  /** The request body, the signed sign-out statement. */
+  readonly body: string;
+  readonly status: number;
+  /** The hub's receipt. */
+  readonly receipt: unknown;
+}
+
+const SIGN_OUT_PATH = /^\/identity\/accounts\/[0-9a-f]{32}\/sign-outs$/;
+
+/**
+ * Watches `page` for its next `POST /identity/accounts/{account}/sign-outs`.
+ * Start it before the action that signs out and await it after; it fails
+ * unless the hub answered 2xx.
+ */
+export async function hubSignOut(page: Page): Promise<HubSignOut> {
+  const response = await page.waitForResponse(
+    (candidate) =>
+      candidate.request().method() === "POST" &&
+      SIGN_OUT_PATH.test(new URL(candidate.url()).pathname),
+    { timeout: 20_000 },
+  );
+  const status = response.status();
+  expect(status, "the hub's answer to the sign-out").toBeGreaterThanOrEqual(200);
+  expect(status, "the hub's answer to the sign-out").toBeLessThan(300);
+  const receipt: unknown = await response.json();
+  return { url: response.url(), body: response.request().postData() ?? "", status, receipt };
+}
+
+/**
+ * On the device screen: signs out, confirming the question, and checks that
+ * the hub took the sign-out. Ends on the signed-out screen.
+ */
+export async function signOut(page: Page): Promise<HubSignOut> {
   await page.getByRole("button", { name: text("account.signOut") }).click();
+  const atHub = hubSignOut(page);
   await page
     .getByTestId("confirm")
     .getByRole("button", { name: text("account.signOut") })
     .click();
+  const answered = await atHub;
   await expect(page.getByTestId("signed-out")).toBeVisible({ timeout: 20_000 });
+  return answered;
 }
 
 /**
