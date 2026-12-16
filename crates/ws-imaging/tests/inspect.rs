@@ -1974,3 +1974,97 @@ fn fill_bytes_before_a_restart_marker_pass() {
         );
     }
 }
+
+/// Slack in EXIF structures that each fit the metadata limit: a tag
+/// repeated in one directory, a next-directory pointer where no reader
+/// follows it, bytes after the end of a text, unused bytes of an inline
+/// value, and counts other than the standard's.
+#[test]
+fn exif_structures_hold_no_slack() {
+    let base = fixture("baseline.jpg");
+    let check = |big_endian: bool, dirs: &[Ifd]| {
+        inspect(
+            &jpeg_with_exif(&base, &tiff(big_endian, dirs)),
+            ImageType::Jpeg,
+        )
+    };
+    let malformed = |reason| Err(Refusal::Malformed(reason));
+    let make = |text: &[u8]| (0x010F, Value::Raw(2, text.len() as u32, text.to_vec()));
+
+    // 50 Make entries of 200 bytes each, each within the bound of 256.
+    let long = [b'A'; 199]
+        .iter()
+        .chain(b"\0")
+        .copied()
+        .collect::<Vec<u8>>();
+    assert!(check(false, &[Ifd::new(&[make(&long)])]).is_ok());
+    let many: Vec<_> = (0..50).map(|_| make(&long)).collect();
+    assert_eq!(
+        check(false, &[Ifd::new(&many)]),
+        malformed("an EXIF tag occurs twice in a directory")
+    );
+
+    // A make that hides a zip header after its NUL. NULs alone may fill
+    // the count.
+    assert_eq!(
+        check(false, &[Ifd::new(&[make(b"Apple\0PK\x03\x04\0")])]),
+        malformed("bytes after the end of an EXIF text")
+    );
+    assert!(check(false, &[Ifd::new(&[make(b"Apple\0\0\0\0")])]).is_ok());
+    assert!(check(false, &[Ifd::new(&[make(b"Apple")])]).is_ok());
+
+    // A next-directory pointer in the EXIF directory, which readers do not
+    // follow, or in the GPS or interoperability directory.
+    for pointer in [0x8769, 0x8825] {
+        let entries = if pointer == 0x8825 {
+            vec![(0x0000, gps_version())]
+        } else {
+            vec![(0x829A, Value::Raw(5, 1, vec![1, 0, 0, 0, 100, 0, 0, 0]))]
+        };
+        let target = Ifd::new(&entries);
+        assert!(check(false, &[Ifd::new(&[(pointer, Value::Dir(1))]), target]).is_ok());
+        let mut block = tiff(
+            false,
+            &[Ifd::new(&[(pointer, Value::Dir(1))]), Ifd::new(&entries)],
+        );
+        // The second directory's next field, right after its one entry.
+        let next = 8 + 2 + 12 + 4 + 2 + 12;
+        assert_eq!(&block[next..next + 4], &[0; 4]);
+        block[next..next + 4].copy_from_slice(b"AAAA");
+        assert_eq!(
+            inspect(&jpeg_with_exif(&base, &block), ImageType::Jpeg),
+            malformed("an EXIF, GPS or interoperability directory with a next directory"),
+            "{pointer:#x}"
+        );
+    }
+
+    // Unused bytes of an inline SHORT, in either byte order.
+    for big_endian in [false, true] {
+        let mut block = tiff(big_endian, &[Ifd::new(&[(0x0128, Value::Short(2))])]);
+        assert!(inspect(&jpeg_with_exif(&base, &block), ImageType::Jpeg).is_ok());
+        // The field is the last 4 bytes of the entry.
+        let field = 8 + 2 + 8;
+        block[field + 2] = 0x41;
+        assert_eq!(
+            inspect(&jpeg_with_exif(&base, &block), ImageType::Jpeg),
+            malformed("unused bytes of an EXIF field are not 0"),
+            "big endian {big_endian}"
+        );
+    }
+
+    // Counts: an orientation of no value, which other readers may ignore
+    // while the hub applied it; a version of 3 bytes; a make of none.
+    let count = malformed("an EXIF field of the wrong type or count");
+    assert_eq!(
+        check(
+            false,
+            &[Ifd::new(&[(0x0112, Value::Raw(3, 0, vec![6, 0]))])]
+        ),
+        count
+    );
+    assert_eq!(
+        check(false, &[Ifd::new(&[(0x9000, Value::undefined(b"023"))])]),
+        count
+    );
+    assert_eq!(check(false, &[Ifd::new(&[make(b"")])]), count);
+}

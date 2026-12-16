@@ -6,12 +6,14 @@
 //! directory and every directory on its next-directory chain, and the EXIF,
 //! GPS and interoperability directories that any of them points to. Every
 //! tag in those directories must be on the list in [`ACCEPTED`], with a type
-//! and count the list allows; any other tag is refused, as `unchecked`
-//! unless it is a refused tag the reader names. A GPS directory may hold
-//! only the GPS version. Every byte of the block must belong to the header,
-//! a directory or the value of an accepted entry, apart from up to 3 bytes
-//! of padding after each, so the block carries nothing the reader did not
-//! check. Every offset is checked against the block, no directory is read
+//! and count the list allows, and at most once in its directory; any other
+//! tag is refused, as `unchecked` unless it is a refused tag the reader
+//! names. A GPS directory may hold only the GPS version. Every byte of the
+//! block must belong to the header, a directory or the value of an accepted
+//! entry, apart from up to 3 bytes of padding after each; text holds only
+//! NULs after its first NUL, the bytes an inline value leaves in its entry
+//! are 0, and only the first directory and its chain may name a next
+//! directory. So the block carries nothing the reader did not check. Every offset is checked against the block, no directory is read
 //! twice, at most [`MAX_DIRECTORIES`] are read, and the entry count is
 //! bounded by the block size, so the work is linear in the block.
 
@@ -69,24 +71,38 @@ fn type_size(kind: u16) -> Option<u64> {
 const ANY: u32 = u32::MAX;
 
 /// A tag the hub accepts, in every directory but the GPS one, with the
-/// types its value may have and the most values it may hold.
+/// types its value may have and the fewest and most values it may hold.
 struct Accepted {
     tag: u16,
     types: &'static [u16],
+    min_count: u32,
     max_count: u32,
 }
 
-const fn accept(tag: u16, types: &'static [u16], max_count: u32) -> Accepted {
+/// A tag whose value has exactly `count` values.
+const fn accept(tag: u16, types: &'static [u16], count: u32) -> Accepted {
     Accepted {
         tag,
         types,
-        max_count,
+        min_count: count,
+        max_count: count,
+    }
+}
+
+/// A tag whose value has from `min` to `max` values.
+const fn accept_up_to(tag: u16, types: &'static [u16], min: u32, max: u32) -> Accepted {
+    Accepted {
+        tag,
+        types,
+        min_count: min,
+        max_count: max,
     }
 }
 
 /// The tags the hub accepts. The crate README gives the reason for each.
-/// Free text is bounded only by the metadata limit; device names by 256
-/// bytes.
+/// A tag with a count fixed by the EXIF standard must have exactly that
+/// count; any other at least one value. Free text is bounded only by the
+/// metadata limit; device names by 256 bytes.
 const ACCEPTED: &[Accepted] = &[
     // The layout of the image.
     accept(0x0100, &[SHORT, LONG], 1), // ImageWidth
@@ -103,56 +119,57 @@ const ACCEPTED: &[Accepted] = &[
     accept(0xA002, &[SHORT, LONG], 1), // PixelXDimension
     accept(0xA003, &[SHORT, LONG], 1), // PixelYDimension
     // The device and the software.
-    accept(0x010F, &[ASCII], 256), // Make
-    accept(0x0110, &[ASCII], 256), // Model
-    accept(0x0131, &[ASCII], 256), // Software
-    accept(0xA433, &[ASCII], 256), // LensMake
-    accept(0xA434, &[ASCII], 256), // LensModel
+    accept_up_to(0x010F, &[ASCII], 1, 256), // Make
+    accept_up_to(0x0110, &[ASCII], 1, 256), // Model
+    accept_up_to(0x0131, &[ASCII], 1, 256), // Software
+    accept_up_to(0xA433, &[ASCII], 1, 256), // LensMake
+    accept_up_to(0xA434, &[ASCII], 1, 256), // LensModel
     // When the photo was taken.
-    accept(0x0132, &[ASCII], 20), // DateTime
-    accept(0x9003, &[ASCII], 20), // DateTimeOriginal
-    accept(0x9004, &[ASCII], 20), // DateTimeDigitized
-    accept(0x9010, &[ASCII], 7),  // OffsetTime
-    accept(0x9011, &[ASCII], 7),  // OffsetTimeOriginal
-    accept(0x9012, &[ASCII], 7),  // OffsetTimeDigitized
-    accept(0x9290, &[ASCII], 16), // SubSecTime
-    accept(0x9291, &[ASCII], 16), // SubSecTimeOriginal
-    accept(0x9292, &[ASCII], 16), // SubSecTimeDigitized
+    accept_up_to(0x0132, &[ASCII], 1, 20), // DateTime
+    accept_up_to(0x9003, &[ASCII], 1, 20), // DateTimeOriginal
+    accept_up_to(0x9004, &[ASCII], 1, 20), // DateTimeDigitized
+    accept_up_to(0x9010, &[ASCII], 1, 7),  // OffsetTime
+    accept_up_to(0x9011, &[ASCII], 1, 7),  // OffsetTimeOriginal
+    accept_up_to(0x9012, &[ASCII], 1, 7),  // OffsetTimeDigitized
+    accept_up_to(0x9290, &[ASCII], 1, 16), // SubSecTime
+    accept_up_to(0x9291, &[ASCII], 1, 16), // SubSecTimeOriginal
+    accept_up_to(0x9292, &[ASCII], 1, 16), // SubSecTimeDigitized
     // The exposure.
-    accept(0x829A, &[RATIONAL], 1),  // ExposureTime
-    accept(0x829D, &[RATIONAL], 1),  // FNumber
-    accept(0x8822, &[SHORT], 1),     // ExposureProgram
-    accept(0x8827, &[SHORT], 2),     // PhotographicSensitivity
-    accept(0x8830, &[SHORT], 1),     // SensitivityType
-    accept(0x9201, &[SRATIONAL], 1), // ShutterSpeedValue
-    accept(0x9202, &[RATIONAL], 1),  // ApertureValue
-    accept(0x9203, &[SRATIONAL], 1), // BrightnessValue
-    accept(0x9204, &[SRATIONAL], 1), // ExposureBiasValue
-    accept(0x9205, &[RATIONAL], 1),  // MaxApertureValue
-    accept(0x9207, &[SHORT], 1),     // MeteringMode
-    accept(0x9208, &[SHORT], 1),     // LightSource
-    accept(0x9209, &[SHORT], 1),     // Flash
-    accept(0x920A, &[RATIONAL], 1),  // FocalLength
-    accept(0x9214, &[SHORT], 4),     // SubjectArea
-    accept(0xA217, &[SHORT], 1),     // SensingMethod
-    accept(0xA301, &[UNDEFINED], 1), // SceneType
-    accept(0xA401, &[SHORT], 1),     // CustomRendered
-    accept(0xA402, &[SHORT], 1),     // ExposureMode
-    accept(0xA403, &[SHORT], 1),     // WhiteBalance
-    accept(0xA404, &[RATIONAL], 1),  // DigitalZoomRatio
-    accept(0xA405, &[SHORT], 1),     // FocalLengthIn35mmFilm
-    accept(0xA406, &[SHORT], 1),     // SceneCaptureType
-    accept(0xA432, &[RATIONAL], 4),  // LensSpecification
+    accept(0x829A, &[RATIONAL], 1),       // ExposureTime
+    accept(0x829D, &[RATIONAL], 1),       // FNumber
+    accept(0x8822, &[SHORT], 1),          // ExposureProgram
+    accept_up_to(0x8827, &[SHORT], 1, 2), // PhotographicSensitivity
+    accept(0x8830, &[SHORT], 1),          // SensitivityType
+    accept(0x9201, &[SRATIONAL], 1),      // ShutterSpeedValue
+    accept(0x9202, &[RATIONAL], 1),       // ApertureValue
+    accept(0x9203, &[SRATIONAL], 1),      // BrightnessValue
+    accept(0x9204, &[SRATIONAL], 1),      // ExposureBiasValue
+    accept(0x9205, &[RATIONAL], 1),       // MaxApertureValue
+    accept(0x9207, &[SHORT], 1),          // MeteringMode
+    accept(0x9208, &[SHORT], 1),          // LightSource
+    accept(0x9209, &[SHORT], 1),          // Flash
+    accept(0x920A, &[RATIONAL], 1),       // FocalLength
+    // A point, a circle or a rectangle.
+    accept_up_to(0x9214, &[SHORT], 2, 4), // SubjectArea
+    accept(0xA217, &[SHORT], 1),          // SensingMethod
+    accept(0xA301, &[UNDEFINED], 1),      // SceneType
+    accept(0xA401, &[SHORT], 1),          // CustomRendered
+    accept(0xA402, &[SHORT], 1),          // ExposureMode
+    accept(0xA403, &[SHORT], 1),          // WhiteBalance
+    accept(0xA404, &[RATIONAL], 1),       // DigitalZoomRatio
+    accept(0xA405, &[SHORT], 1),          // FocalLengthIn35mmFilm
+    accept(0xA406, &[SHORT], 1),          // SceneCaptureType
+    accept(0xA432, &[RATIONAL], 4),       // LensSpecification
     // Free text, which the hub cannot judge.
-    accept(0x010E, &[ASCII], ANY),     // ImageDescription
-    accept(0x8298, &[ASCII], ANY),     // Copyright
-    accept(0x9286, &[UNDEFINED], ANY), // UserComment
+    accept_up_to(0x010E, &[ASCII], 1, ANY), // ImageDescription
+    accept_up_to(0x8298, &[ASCII], 1, ANY), // Copyright
+    accept_up_to(0x9286, &[UNDEFINED], 1, ANY), // UserComment
 ];
 
 /// The tags of the interoperability directory: its index and version.
 const INTEROP_ACCEPTED: &[Accepted] = &[
-    accept(0x0001, &[ASCII], 4),     // InteroperabilityIndex
-    accept(0x0002, &[UNDEFINED], 4), // InteroperabilityVersion
+    accept_up_to(0x0001, &[ASCII], 1, 4), // InteroperabilityIndex
+    accept(0x0002, &[UNDEFINED], 4),      // InteroperabilityVersion
 ];
 
 /// What the hub reads from an EXIF block.
@@ -318,8 +335,23 @@ pub(crate) fn read(block: &[u8]) -> Result<Exif, Refusal> {
         read.push(offset);
         let (entries, next, end) = reader.directory(offset)?;
         used.push((offset as usize, end));
-        if matches!(kind, Directory::First | Directory::Next) && next != 0 {
+        if next != 0 {
+            // Only the first directory starts a chain. Readers do not
+            // follow the field in the others, so it must be 0.
+            if !matches!(kind, Directory::First | Directory::Next) {
+                return Err(Refusal::Malformed(
+                    "an EXIF, GPS or interoperability directory with a next directory",
+                ));
+            }
             pending.push((next, Directory::Next));
+        }
+        // Readers differ on which of two entries with one tag they take.
+        // The entry count is bounded by the block, so this is quadratic in
+        // at most a few thousand entries; real directories hold a few dozen.
+        if (1..entries.len()).any(|k| entries[..k].iter().any(|e| e.tag == entries[k].tag)) {
+            return Err(Refusal::Malformed(
+                "an EXIF tag occurs twice in a directory",
+            ));
         }
         for entry in entries {
             if kind == Directory::Gps {
@@ -365,14 +397,34 @@ pub(crate) fn read(block: &[u8]) -> Result<Exif, Refusal> {
                 }
                 continue;
             };
-            if !accepted.types.contains(&entry.kind) || entry.count > accepted.max_count {
+            if !accepted.types.contains(&entry.kind)
+                || !(accepted.min_count..=accepted.max_count).contains(&entry.count)
+            {
                 return Err(Refusal::Malformed(
                     "an EXIF field of the wrong type or count",
                 ));
             }
             let (start, end) = reader.value(&entry)?;
-            if start != entry.field {
+            if end - start > 4 {
                 used.push((start, end));
+            } else if data
+                .get(end..entry.field.saturating_add(4))
+                .is_none_or(|unused| unused.iter().any(|&b| b != 0))
+            {
+                // The bytes of the field that an inline value leaves.
+                return Err(Refusal::Malformed(
+                    "unused bytes of an EXIF field are not 0",
+                ));
+            }
+            if entry.kind == ASCII {
+                // Text ends at its first NUL. Only NULs may follow, up to
+                // the count, so nothing hides behind the text.
+                let text = &data[start..end];
+                if let Some(nul) = text.iter().position(|&b| b == 0)
+                    && text[nul..].iter().any(|&b| b != 0)
+                {
+                    return Err(Refusal::Malformed("bytes after the end of an EXIF text"));
+                }
             }
             // The orientation of the main image. One in another directory
             // describes something else, and viewers ignore it.
@@ -463,7 +515,19 @@ mod tests {
         );
         assert_eq!(
             read(&block(&[(TAG_ORIENTATION, 1), (TAG_ORIENTATION, 6)], &[])),
-            Err(BAD)
+            Err(Refusal::Malformed(
+                "an EXIF tag occurs twice in a directory"
+            ))
+        );
+        // An orientation entry with no value is no orientation; it is
+        // refused, not read from its field.
+        let mut empty = block(&[(TAG_ORIENTATION, 6)], &[]);
+        empty[14..18].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            read(&empty),
+            Err(Refusal::Malformed(
+                "an EXIF field of the wrong type or count"
+            ))
         );
         // An orientation in a later directory is not the main image's.
         let exif = read(&block(&[], &[TAG_ORIENTATION])).unwrap();
@@ -515,7 +579,8 @@ mod tests {
 
     #[test]
     fn pointers_are_single_offsets_seen_once() {
-        // Two EXIF pointers, the second to the same empty directory.
+        // Two EXIF pointers to one empty directory, in one directory and in
+        // the first and the second.
         let mut twice = block(&[(TAG_EXIF_IFD, 0), (TAG_EXIF_IFD, 0)], &[]);
         for (kind, value) in [(12, 18), (24, 30)] {
             twice[kind..kind + 2].copy_from_slice(&LONG.to_le_bytes());
@@ -524,6 +589,18 @@ mod tests {
         twice.extend_from_slice(&[0; 6]);
         assert_eq!(
             read(&twice),
+            Err(Refusal::Malformed(
+                "an EXIF tag occurs twice in a directory"
+            ))
+        );
+        let mut chained = block(&[(TAG_EXIF_IFD, 0)], &[TAG_EXIF_IFD]);
+        for (kind, value) in [(12, 18), (30, 36)] {
+            chained[kind..kind + 2].copy_from_slice(&LONG.to_le_bytes());
+            chained[value..value + 4].copy_from_slice(&44u32.to_le_bytes());
+        }
+        chained.extend_from_slice(&[0; 6]);
+        assert_eq!(
+            read(&chained),
             Err(Refusal::Malformed("a repeated EXIF directory pointer"))
         );
         // A GPS pointer with a count of 2.
