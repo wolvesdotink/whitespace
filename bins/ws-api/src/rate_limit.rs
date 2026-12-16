@@ -3,7 +3,7 @@
 //! Every route belongs to a [`LimitClass`] that its module declares with
 //! [`ws_core::limited`]. Each class has a budget per client and, for
 //! signed routes, one per account, with the numbers of
-//! [`RateLimits`](crate::config::RateLimits).
+//! [`RateLimits`].
 //!
 //! - The client budget is checked by [`limit`], the middleware, before the
 //!   body is read and before any signature is verified, so that a flood of
@@ -19,7 +19,7 @@
 //! Each budget is a GCRA bucket (the generic cell rate algorithm, a token
 //! bucket that stores one time per key), see [`Quota`]. The state lives in
 //! memory only, in two tables of at most
-//! [`RateLimits::max_keys`](crate::config::RateLimits::max_keys) keys
+//! [`RateLimits::max_keys`] keys
 //! each, see [`Table`]. No key is ever logged, stored or counted
 //! elsewhere: an address or an account id used for limiting never leaves
 //! the table. The limits are per process.
