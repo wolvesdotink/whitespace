@@ -24,6 +24,10 @@ pub(crate) enum Error {
     TooLong,
     /// Bytes follow the end of the stream.
     Trailing,
+    /// miniz_oxide reported reading or writing past the buffers it was
+    /// given, which its contract rules out: a defect, not a fault of the
+    /// stream.
+    Defect,
 }
 
 /// Inflates the zlib stream made of `parts` in order, and returns the number
@@ -52,10 +56,10 @@ pub(crate) fn inflate<'a>(
             let (status, read, written) = decompress(&mut state, input, &mut ring, at, flags);
             // miniz_oxide reads at most the input and writes at most to the
             // end of the ring, which it treats as circular.
-            input = input.get(read..).ok_or(Error::Corrupt)?;
+            input = input.get(read..).ok_or(Error::Defect)?;
             let output = ring
                 .get(at..at.saturating_add(written))
-                .ok_or(Error::Corrupt)?;
+                .ok_or(Error::Defect)?;
             produced = produced.saturating_add(written as u64);
             if produced > max_out {
                 return Err(Error::TooLong);

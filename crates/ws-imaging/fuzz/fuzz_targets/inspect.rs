@@ -6,14 +6,6 @@
 use libfuzzer_sys::fuzz_target;
 use ws_imaging::{ImageType, Limits, MediaProcessor, Refusal, RustProcessor};
 
-/// The refusals that stand for a defect of the crate, which no input may
-/// reach: a decoded frame of another size than its header, and a JPEG the
-/// decoder refused after its walk accepted it.
-const DEFECTS: [Refusal; 2] = [
-    Refusal::Malformed("a decoded frame that does not hold exactly its pixels"),
-    Refusal::Malformed("a JPEG that the decoder and its walk disagree on, a bug in the crate"),
-];
-
 /// Smaller than the hub's defaults, so each input stays fast and the
 /// fuzzer explores more of them.
 const LIMITS: Limits = Limits {
@@ -41,7 +33,8 @@ fuzz_target!(|data: &[u8]| {
         assert!(info.frames <= LIMITS.max_frames);
     }
     assert_eq!(inspected.is_ok(), derived.is_ok());
+    // A defect of the crate, which no input may reach.
     if let Err(refusal) = &inspected {
-        assert!(!DEFECTS.contains(refusal), "{refusal:?}");
+        assert!(!matches!(refusal, Refusal::Defect(_)), "{refusal:?}");
     }
 });

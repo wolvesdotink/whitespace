@@ -52,7 +52,7 @@ pub(crate) type Quantisation = [u16; 64];
 /// plan cannot hold. No file reaches it; the crate's tests check that none
 /// of theirs does.
 pub(crate) const UNREACHED: Refusal =
-    Refusal::Malformed("a JPEG that the decoder and its walk disagree on, a bug in the crate");
+    Refusal::Defect("a JPEG that the decoder and its walk disagree on");
 
 // The fixed-point constants of `jidctint.c` for 8-bit samples:
 // `CONST_BITS` 13 and `PASS1_BITS` 2, and each multiplier rounded to 13

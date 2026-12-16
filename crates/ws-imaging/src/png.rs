@@ -51,23 +51,42 @@ struct Stream {
     first: Option<usize>,
 }
 
+/// What the stream check returns when a chunk the walk accepted does not
+/// fit the file, or miniz_oxide reports reading or writing past its
+/// buffers: states no input reaches.
+const UNFIT: Refusal = Refusal::Defect("a PNG chunk the walk accepted does not fit the file");
+const INFLATER: Refusal = Refusal::Defect("miniz_oxide read or wrote past its buffers");
+
 /// The data of the chunks of `kind` from `at` up to the first chunk of
 /// another kind, without the sequence number of `fdAT`. The walk checked
-/// every chunk length, so this only reads.
-fn stream_parts(bytes: &[u8], at: usize) -> impl Iterator<Item = &[u8]> {
-    let mut rest = bytes.get(at..).unwrap_or_default();
-    let kind = rest.get(4..8);
+/// every chunk length and that a chunk of another kind follows, so a chunk
+/// that does not fit is a defect of the crate: the iterator gives [`UNFIT`]
+/// and ends.
+fn stream_parts(bytes: &[u8], at: usize) -> impl Iterator<Item = Result<&[u8], Refusal>> {
+    let mut rest = Some(bytes.get(at..).ok_or(UNFIT));
+    let kind = bytes.get(at..).and_then(|chunk| chunk.get(4..8));
     let skip = if kind == Some(b"fdAT") { 4 } else { 0 };
     std::iter::from_fn(move || {
-        let (&[l0, l1, l2, l3, k0, k1, k2, k3], body) = rest.split_first_chunk::<8>()?;
+        let chunk = match rest.take()? {
+            Ok(chunk) => chunk,
+            Err(defect) => return Some(Err(defect)),
+        };
+        let Some((&[l0, l1, l2, l3, k0, k1, k2, k3], body)) = chunk.split_first_chunk::<8>() else {
+            return Some(Err(UNFIT));
+        };
         if Some(&[k0, k1, k2, k3][..]) != kind {
             return None;
         }
         let length = u32::from_be_bytes([l0, l1, l2, l3]) as usize;
-        let (data, after) = body.split_at_checked(length)?;
-        // The 4-byte checksum, then the next chunk.
-        rest = after.get(4..).unwrap_or_default();
-        data.get(skip..)
+        // The data, then the 4-byte checksum, then the next chunk.
+        let parts = body
+            .split_at_checked(length)
+            .and_then(|(data, after)| Some((data.get(skip..)?, after.get(4..)?)));
+        let Some((data, after)) = parts else {
+            return Some(Err(UNFIT));
+        };
+        rest = Some(Ok(after));
+        Some(Ok(data))
     })
 }
 
@@ -190,7 +209,8 @@ fn icc_chunk(data: &[u8], max: u64) -> Result<Vec<u8>, Refusal> {
     match zlib::inflate([stream], max, Some(&mut profile)) {
         Ok(_) => Ok(profile),
         Err(zlib::Error::TooLong) => Err(Refusal::OverLimit(Limit::MetadataBytes)),
-        Err(_) => Err(bad),
+        Err(zlib::Error::Defect) => Err(INFLATER),
+        Err(zlib::Error::Corrupt | zlib::Error::Trailing) => Err(bad),
     }
 }
 
@@ -497,11 +517,19 @@ fn check_streams(walk: &Walk<'_>) -> Result<(), Refusal> {
     let bits_per_pixel = channels.saturating_mul(u64::from(walk.bit_depth));
     for stream in &walk.streams {
         let expected = raw_size(stream.width, stream.height, bits_per_pixel, walk.interlaced);
+        // A part that does not fit ends the parts, and the check returns
+        // its defect, whatever the inflater made of the parts before it.
+        let mut unfit = None;
         let parts = stream
             .first
             .into_iter()
-            .flat_map(|at| stream_parts(walk.bytes, at));
-        match zlib::inflate(parts, expected, None) {
+            .flat_map(|at| stream_parts(walk.bytes, at))
+            .map_while(|part| part.map_err(|defect| unfit = Some(defect)).ok());
+        let inflated = zlib::inflate(parts, expected, None);
+        if let Some(defect) = unfit {
+            return Err(defect);
+        }
+        match inflated {
             Ok(n) if n == expected => {}
             Ok(_) => return Err(Refusal::Truncated),
             Err(zlib::Error::Trailing) => {
@@ -515,6 +543,7 @@ fn check_streams(walk: &Walk<'_>) -> Result<(), Refusal> {
             Err(zlib::Error::Corrupt) => {
                 return Err(Refusal::Malformed("the PNG image data does not inflate"));
             }
+            Err(zlib::Error::Defect) => return Err(INFLATER),
         }
     }
     Ok(())

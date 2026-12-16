@@ -95,7 +95,7 @@ impl<'a> Frame<'a> {
 /// The refusal for a decoded frame whose pixels do not match its size,
 /// which no input may reach (see [`Frame::new`]).
 pub(crate) const WRONG_SIZE: crate::Refusal =
-    crate::Refusal::Malformed("a decoded frame that does not hold exactly its pixels");
+    crate::Refusal::Defect("a decoded frame that does not hold exactly its pixels");
 
 /// A small image in straight (not premultiplied) RGBA, as shown.
 #[derive(Clone, Debug, PartialEq, Eq)]

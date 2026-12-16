@@ -166,20 +166,10 @@ fn check(bytes: &[u8], kind: ImageType) {
         );
     }
     if let Err(refusal) = &inspected {
-        // A decoder gave a frame of another size than its header: a defect
-        // of the crate, which no input may reach.
-        assert_ne!(
-            refusal,
-            &Refusal::Malformed("a decoded frame that does not hold exactly its pixels")
-        );
-        // The JPEG decoder refused a file its walk accepted, or met a state
-        // the walk rules out: a defect of the crate too.
-        assert_ne!(
-            refusal,
-            &Refusal::Malformed(
-                "a JPEG that the decoder and its walk disagree on, a bug in the crate"
-            )
-        );
+        // A state no input may reach: a decoder gave a frame of another
+        // size than its header, or the JPEG decoder refused a file its walk
+        // accepted or met a state the walk rules out.
+        assert!(!matches!(refusal, Refusal::Defect(_)), "{refusal:?}");
         // Every refusal has one of the documented codes.
         assert!(matches!(
             refusal.code(),

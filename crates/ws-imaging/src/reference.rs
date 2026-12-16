@@ -100,12 +100,13 @@ fn pixels_match_the_reference_decoder() {
                 let refusal = decode(&input, kind, 4).err();
                 assert_eq!(refusal.map(|r| r.code()), Some(expected), "{name}");
                 // The walk refuses it before the decoder allocates. For
-                // JPEG the decoder refuses nothing the walk accepted, which
-                // `jpeg::decode` asserts in test builds, and the walk checks
-                // the decoded bytes at the frame header: under a limit no
-                // decode fits, a JPEG is refused for that limit there, or
-                // for the same reason before it. PNG and WebP keep their
-                // reason.
+                // JPEG the decoder refuses nothing the walk accepted
+                // (`jpeg::decode` would return a refusal of its own,
+                // `Refusal::Defect`, which the property tests check no case
+                // gets), and the walk checks the decoded bytes at the frame
+                // header: under a limit no decode fits, a JPEG is refused
+                // for that limit there, or for the same reason before it.
+                // PNG and WebP keep their reason.
                 let none = RustProcessor::new(Limits {
                     max_frames: 2,
                     max_decoded_bytes: 1,
