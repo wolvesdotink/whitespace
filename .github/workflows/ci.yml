@@ -53,6 +53,30 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The server lives only as long as this job, so it need not survive a
+      # crash. Every sqlx::test creates and drops a database, and dropping
+      # one forces a checkpoint: with these settings a create and drop
+      # took 35 ms instead of 270 ms, and the whole test run on 4 cores
+      # 259 s instead of 571 s. Code that asks for synchronous commit per
+      # transaction still gets it, and no test depends on data reaching
+      # the disk. A service container takes no command line, so the
+      # settings go to the running server.
+      - name: Turn off durability on the throwaway test database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          # On its first start the image runs a temporary server on the
+          # Unix socket only, which can pass the health check. Wait for
+          # the real server, which also listens on TCP.
+          for _ in $(seq 1 30); do
+            docker exec "$POSTGRES_CONTAINER" pg_isready -q -h 127.0.0.1 -U whitespace -d whitespace && break
+            sleep 1
+          done
+          docker exec "$POSTGRES_CONTAINER" psql -h 127.0.0.1 -U whitespace -d whitespace -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "SELECT pg_reload_conf()"
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
