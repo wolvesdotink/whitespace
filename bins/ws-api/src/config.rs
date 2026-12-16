@@ -17,7 +17,7 @@
 //! | `WS_API_SHUTDOWN_TIMEOUT_SECS` | 20 | Time in-flight requests get to finish on shutdown, 1 to 3600 |
 //! | `WS_API_TRUSTED_PROXY_HOPS` | 0 | How many proxies in front of the hub append to `X-Forwarded-For`, 0 to 16. See [`RateLimits::trusted_proxy_hops`] |
 //! | `WS_API_RATE_LIMIT_MAX_KEYS` | 100000 | Most keys each rate limit table tracks, 1000 to 10000000. See [`RateLimits::max_keys`] |
-//! | `WS_API_RATE_LIMIT_<CLASS>` | per class | The budgets of one rate limit class, such as `client=120/120,account=10/600`. See [`RateLimits`] |
+//! | `WS_API_RATE_LIMIT_<CLASS>` | per class | The budgets of one rate limit class, such as `client=6000/60,account=10/600`, or `off`. See [`RateLimits`] |
 
 //!
 //! Hosted storage, see [`HostedConfig`]. With none of the nine settings
@@ -180,7 +180,10 @@ pub struct ClassLimits {
 /// class name in upper case, such as `WS_API_RATE_LIMIT_PROFILE_WRITE`.
 /// The value lists `client=` and `account=` budgets separated by a comma,
 /// each `<requests>/<seconds>` or `off`: `client=60/600,account=10/600`.
-/// A budget the value leaves out keeps its default.
+/// A budget the value leaves out keeps its default. A plain `off` turns
+/// both budgets of the class off. An `account=` budget other than `off`
+/// for a class whose routes never spend one, see
+/// [`LimitClass::has_account_budget`], stops the start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimits {
     /// `WS_API_TRUSTED_PROXY_HOPS`: how many proxies in front of the hub
@@ -237,7 +240,7 @@ impl RateLimits {
         for &class in LimitClass::ALL {
             let default = limits.class(class);
             let read = vars.parse(class_var(class), default, |value| {
-                parse_class_limits(value, default)
+                parse_class_limits(value, default, class)
             })?;
             limits = limits.with_class(class, read);
         }
@@ -273,23 +276,26 @@ pub fn class_var(class: LimitClass) -> &'static str {
 /// The default budgets of `class`. The section "Rate limits" of the root
 /// README gives the reason for each.
 pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
+    // On signed routes the client budget only keeps signature checks
+    // cheap, and the account budget limits each user.
+    const SIGNED: Option<Quota> = Some(Quota::of(6000, 60));
     let (client, account) = match class {
-        LimitClass::Health => (Some(Quota::of(120, 60)), None),
-        LimitClass::Other => (Some(Quota::of(60, 60)), None),
-        LimitClass::AccountCreation => (Some(Quota::of(10, 600)), None),
-        LimitClass::DeviceKeys => (Some(Quota::of(30, 600)), Some(Quota::of(10, 3600))),
-        LimitClass::AccountDeletion => (Some(Quota::of(60, 600)), None),
-        LimitClass::AccountExport => (Some(Quota::of(20, 600)), Some(Quota::of(3, 3600))),
-        LimitClass::HandleLookup => (Some(Quota::of(120, 120)), None),
-        LimitClass::ProfileWrite => (Some(Quota::of(60, 600)), Some(Quota::of(10, 600))),
-        LimitClass::AccountRead => (Some(Quota::of(600, 60)), Some(Quota::of(120, 60))),
-        LimitClass::Follow => (Some(Quota::of(300, 600)), Some(Quota::of(60, 600))),
-        LimitClass::PostWrite => (Some(Quota::of(120, 600)), Some(Quota::of(30, 600))),
-        LimitClass::PostRead => (Some(Quota::of(600, 60)), None),
-        LimitClass::Feed => (Some(Quota::of(300, 60)), Some(Quota::of(60, 60))),
-        LimitClass::KeyDirectory => (Some(Quota::of(600, 60)), None),
-        LimitClass::MediaGrant => (Some(Quota::of(300, 600)), None),
-        LimitClass::MediaManifest => (Some(Quota::of(120, 600)), Some(Quota::of(30, 600))),
+        LimitClass::Health => (None, None),
+        LimitClass::Other => (Some(Quota::of(600, 60)), None),
+        LimitClass::AccountCreation => (Some(Quota::of(100, 600)), None),
+        LimitClass::DeviceKeys => (SIGNED, Some(Quota::of(10, 3600))),
+        LimitClass::AccountDeletion => (SIGNED, None),
+        LimitClass::AccountExport => (SIGNED, Some(Quota::of(3, 3600))),
+        LimitClass::HandleLookup => (Some(Quota::of(3000, 60)), None),
+        LimitClass::ProfileWrite => (SIGNED, Some(Quota::of(10, 600))),
+        LimitClass::AccountRead => (SIGNED, Some(Quota::of(120, 60))),
+        LimitClass::Follow => (SIGNED, Some(Quota::of(60, 600))),
+        LimitClass::PostWrite => (SIGNED, Some(Quota::of(30, 600))),
+        LimitClass::PostRead => (Some(Quota::of(6000, 60)), None),
+        LimitClass::Feed => (SIGNED, Some(Quota::of(60, 60))),
+        LimitClass::KeyDirectory => (Some(Quota::of(6000, 60)), None),
+        LimitClass::MediaGrant => (SIGNED, Some(Quota::of(120, 600))),
+        LimitClass::MediaManifest => (SIGNED, Some(Quota::of(30, 600))),
     };
     ClassLimits { client, account }
 }
@@ -311,11 +317,21 @@ impl Default for RateLimits {
     }
 }
 
-/// Parses the value of a `WS_API_RATE_LIMIT_<CLASS>` setting over
-/// `default`.
-fn parse_class_limits(value: &str, default: ClassLimits) -> Result<ClassLimits, String> {
-    const SHAPE: &str = "is not a list such as client=60/600,account=10/600, where each \
-                         budget is <requests>/<seconds> or off";
+/// Parses the value of a `WS_API_RATE_LIMIT_<CLASS>` setting of `class`
+/// over `default`. A plain `off` turns both budgets off.
+fn parse_class_limits(
+    value: &str,
+    default: ClassLimits,
+    class: LimitClass,
+) -> Result<ClassLimits, String> {
+    const SHAPE: &str = "is not off or a list such as client=60/600,account=10/600, where \
+                         each budget is <requests>/<seconds> or off";
+    if value.trim() == "off" {
+        return Ok(ClassLimits {
+            client: None,
+            account: None,
+        });
+    }
     let mut limits = default;
     let (mut client, mut account) = (false, false);
     for part in value.split(',') {
@@ -343,6 +359,12 @@ fn parse_class_limits(value: &str, default: ClassLimits) -> Result<ClassLimits, 
         if std::mem::replace(seen, true) {
             return Err("names a budget twice".to_owned());
         }
+    }
+    if limits.account.is_some() && !class.has_account_budget() {
+        return Err(format!(
+            "sets an account budget, but no route of the class {class} spends one; use \
+             client= only"
+        ));
     }
     Ok(limits)
 }
@@ -1340,16 +1362,26 @@ mod tests {
         assert_eq!(rate.trusted_proxy_hops, 0);
         assert_eq!(rate.max_keys, 100_000);
         for &class in LimitClass::ALL {
-            assert_eq!(rate.class(class), default_class_limits(class), "{class}");
-            assert!(
-                rate.class(class).client.is_some(),
-                "{class} has no client budget"
+            let limits = rate.class(class);
+            assert_eq!(limits, default_class_limits(class), "{class}");
+            // Only the probes go without a client budget.
+            assert_eq!(
+                limits.client.is_some(),
+                class != LimitClass::Health,
+                "{class}"
+            );
+            // Every class whose routes can spend an account budget has
+            // one, and no other class.
+            assert_eq!(
+                limits.account.is_some(),
+                class.has_account_budget(),
+                "{class}"
             );
         }
         let write = rate.class(LimitClass::ProfileWrite);
         assert_eq!(
             write.client.map(|q| q.to_string()).as_deref(),
-            Some("60/600")
+            Some("6000/60")
         );
         assert_eq!(
             write.account.map(|q| q.to_string()).as_deref(),
@@ -1370,6 +1402,8 @@ mod tests {
             ),
             ("WS_API_RATE_LIMIT_HANDLE_LOOKUP", "client=1000000/1"),
             ("WS_API_RATE_LIMIT_FEED", "account=off"),
+            ("WS_API_RATE_LIMIT_MEDIA_GRANT", " off "),
+            ("WS_API_RATE_LIMIT_HEALTH", "client=5/1"),
         ])?;
         let rate = config.limits.rate;
         assert_eq!(rate.trusted_proxy_hops, 16);
@@ -1384,6 +1418,11 @@ mod tests {
         let feed = rate.class(LimitClass::Feed);
         assert_eq!(feed.client, default_class_limits(LimitClass::Feed).client);
         assert_eq!(feed.account, None);
+        // A plain off turns both budgets off.
+        let grant = rate.class(LimitClass::MediaGrant);
+        assert_eq!((grant.client, grant.account), (None, None));
+        let health = rate.class(LimitClass::Health);
+        assert_eq!(health.client, Quota::new(5, 1).ok());
         // Every class has a setting of its own.
         let mut names: Vec<&str> = LimitClass::ALL.iter().map(|c| class_var(*c)).collect();
         for (class, name) in LimitClass::ALL.iter().zip(&names) {
@@ -1392,6 +1431,7 @@ mod tests {
                 format!("WS_API_RATE_LIMIT_{}", class.as_str().to_uppercase())
             );
         }
+        names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), LimitClass::COUNT);
         Ok(())
@@ -1399,8 +1439,8 @@ mod tests {
 
     #[test]
     fn rejects_invalid_rate_limits_with_a_useful_message() {
-        let shape = "is not a list such as client=60/600,account=10/600, where each budget is \
-                     <requests>/<seconds> or off";
+        let shape = "is not off or a list such as client=60/600,account=10/600, where each \
+                     budget is <requests>/<seconds> or off";
         let cases = [
             (
                 "WS_API_TRUSTED_PROXY_HOPS",
@@ -1433,6 +1473,21 @@ mod tests {
                 "WS_API_RATE_LIMIT_FEED: \"client=10/60,client=off\" names a budget twice"
                     .to_owned(),
             ),
+            (
+                "WS_API_RATE_LIMIT_POST_READ",
+                "account=10/60",
+                "WS_API_RATE_LIMIT_POST_READ: \"account=10/60\" sets an account budget, but no \
+                 route of the class post_read spends one; use client= only"
+                    .to_owned(),
+            ),
+            (
+                "WS_API_RATE_LIMIT_ACCOUNT_DELETION",
+                "client=off,account=1/60",
+                "WS_API_RATE_LIMIT_ACCOUNT_DELETION: \"client=off,account=1/60\" sets an \
+                 account budget, but no route of the class account_deletion spends one; use \
+                 client= only"
+                    .to_owned(),
+            ),
         ];
         for (var, value, message) in cases {
             match parse(&[("DATABASE_URL", URL), (var, value)]) {
@@ -1446,6 +1501,8 @@ mod tests {
             "client=a/60",
             "device=10/60",
             "client=-1/60",
+            "offf",
+            "off,client=1/60",
             "",
         ] {
             let var = "WS_API_RATE_LIMIT_HEALTH";
