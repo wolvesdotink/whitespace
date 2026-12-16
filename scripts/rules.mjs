@@ -54,8 +54,6 @@ const GENERATED =
   /(^|\/)(generated\/|pnpm-lock\.yaml$|Cargo\.lock$)|\.gen\.ts$|^api\/openapi\.json$/;
 // Binary files have nothing to read.
 const BINARY = /\.(png|jpe?g|gif|webp|avif|ico|wasm|ttf|otf|woff2?)$/;
-// Machine-written test data: protocol vectors and their regressions.
-const VECTORS = /\/tests\/vectors\/|\.proptest-regressions$/;
 
 export function isText(path) {
   return !BINARY.test(path);
@@ -174,6 +172,10 @@ export function headingCase(path, text) {
 // database of compose.yaml, which CI's scan accepts.
 const DEV_CREDENTIAL = /^whitespace:whitespace@(?:localhost|127\.0\.0\.1)[:/]/;
 
+// A password that only names where the real one comes from: `${PASSWORD}`,
+// `$PASSWORD`, or a format placeholder such as `{password}`.
+const PLACEHOLDER = /^(?:\$\{[^}]*\}|\$[A-Za-z_]\w*|\{[\w.:]*\})$/;
+
 /** No URL with a user and password in it, the pattern the CI secret scan flags. */
 export function credentialUrl(path, text) {
   if (GENERATED.test(path)) return [];
@@ -181,15 +183,22 @@ export function credentialUrl(path, text) {
     "credential-url",
     path,
     text,
-    /\b[a-z][a-z0-9+.-]*:\/\/([^\s/:@'"`<>(){}$]+:[^\s/@'"`<>(){}$]*@[^\s/'"`]*)/gi,
+    // The user may be empty, as in a Redis URL with only a password, and
+    // either part may hold `$`, `{` and `}`.
+    /\b[a-z][a-z0-9+.-]*:\/\/(([^\s/:@'"`<>()]*):([^\s/@'"`<>()]*)@[^\s/'"`]*)/gi,
     (m) =>
       `URL with a user and password (${m[0]}): the CI secret scan rejects it. Build it from parts at run time, such as format!("{scheme}://{user}:{password}@{host}"), or leave the credentials out`,
-    (m) => !DEV_CREDENTIAL.test(`${m[1]}/`),
+    (m) => !DEV_CREDENTIAL.test(`${m[1]}/`) && !PLACEHOLDER.test(m[3]) && m[2] + m[3] !== "",
   );
 }
 
-const SECRET_PATTERNS = [
+/** The token shapes `secret-literal` refuses, each with what it is. */
+export const SECRET_PATTERNS = [
   [/-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/g, "a PEM private key"],
+  [/\bsk-ant-[A-Za-z0-9_-]{20,}/g, "an Anthropic API key"],
+  [/\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}/g, "an OpenAI API key"],
+  [/\bglpat-[A-Za-z0-9_-]{20,}/g, "a GitLab token"],
+  [/\bnpm_[A-Za-z0-9]{36}\b/g, "an npm token"],
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "an AWS access key id"],
   [/\bgh[pousr]_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b/g, "a GitHub token"],
   [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, "a Slack token"],
@@ -198,9 +207,9 @@ const SECRET_PATTERNS = [
   [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "a JSON web token"],
 ];
 
-/** No literal that looks like a token of a known service. */
+/** No literal that looks like a token of a known service, test vectors included. */
 export function secretLiteral(path, text) {
-  if (GENERATED.test(path) || VECTORS.test(path)) return [];
+  if (GENERATED.test(path)) return [];
   return SECRET_PATTERNS.flatMap(([pattern, what]) =>
     scanLines(
       "secret-literal",

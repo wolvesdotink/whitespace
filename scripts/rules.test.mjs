@@ -18,6 +18,7 @@ import {
   ratchet,
   routeTables,
   rustTestClock,
+  SECRET_PATTERNS,
   secretLiteral,
   titleCaseWord,
   tsSuppression,
@@ -116,20 +117,63 @@ test("URLs with credentials are caught: the fixture that once failed the secret 
   );
 });
 
-test("token shapes of known services are caught", () => {
-  const text = [
-    `-----BEGIN ${"PRIVATE"} KEY-----`,
-    `AKIA${"ABCDEFGHIJKLMNOP"}`,
-    `ghp_${"a".repeat(36)}`,
-    `sk_live_${"a".repeat(24)}`,
-    "AKIA is a prefix",
-  ].join("\n");
-  assert.deepEqual(lines(secretLiteral("a.ts", text)), [
-    "secret-literal:1",
-    "secret-literal:2",
-    "secret-literal:3",
-    "secret-literal:4",
-  ]);
+// One example of each token shape, built from parts so that no file holds
+// a literal the secret scan or the rule itself rejects.
+const TOKENS = {
+  "a PEM private key": `-----BEGIN ${"PRIVATE"} KEY-----`,
+  "an Anthropic API key": `sk-${"ant"}-api03-${"a".repeat(40)}`,
+  "an OpenAI API key": `sk-${"proj"}-${"b".repeat(40)}`,
+  "a GitLab token": `${"glpat"}-${"c".repeat(20)}`,
+  "an npm token": `${"npm"}_${"d".repeat(36)}`,
+  "an AWS access key id": `${"AKIA"}${"ABCDEFGHIJKLMNOP"}`,
+  "a GitHub token": `${"ghp"}_${"e".repeat(36)}`,
+  "a Slack token": `${"xoxb"}-${"1".repeat(12)}`,
+  "a Stripe key": `${"sk_live"}_${"f".repeat(24)}`,
+  "a Google API key": `${"AIza"}${"g".repeat(35)}`,
+  "a JSON web token": `${"eyJ"}${"h".repeat(12)}.${"eyJ"}${"i".repeat(12)}.${"j".repeat(12)}`,
+};
+
+test("every token shape the rule refuses has an example below", () => {
+  assert.deepEqual(SECRET_PATTERNS.map(([, what]) => what).sort(), Object.keys(TOKENS).sort());
+});
+
+for (const [what, token] of Object.entries(TOKENS)) {
+  test(`secret-literal catches ${what}, also in a test vector`, () => {
+    for (const path of ["a.ts", "crates/ws-protocol/tests/vectors/keys.json"]) {
+      const found = secretLiteral(path, `x = "${token}";`);
+      assert.deepEqual(
+        found.map(({ line, message }) => `${line}: ${message.split(":")[0]}`),
+        [`1: ${what}`],
+        path,
+      );
+    }
+  });
+}
+
+test("words that start like a token pass", () => {
+  assert.deepEqual(secretLiteral("a.md", "AKIA is a prefix, sk-ant- too, and npm_ is a word"), []);
+});
+
+test("URLs with a password that holds $ or braces, or with an empty user, are caught", () => {
+  const at = "@";
+  const caught = [
+    `postgres://admin:pa$$w0rd${at}db/x`,
+    `redis://:${"pw"}${at}cache:6379`,
+    `amqp://guest:{${"x"}}y${at}mq`,
+  ];
+  for (const url of caught) {
+    assert.deepEqual(lines(credentialUrl("a.rs", `"${url}"`)), ["credential-url:1"], url);
+  }
+  // Placeholders that name where the password comes from.
+  const placeholders = [
+    `postgres://app:\${PASSWORD}${at}db/x`,
+    `postgres://app:$PASSWORD${at}db/x`,
+    `format!("{scheme}://{user}:{password}${at}{host}")`,
+    `redis://:{password}${at}cache`,
+  ];
+  for (const url of placeholders) {
+    assert.deepEqual(credentialUrl("a.rs", url), [], url);
+  }
 });
 
 test("Rust tests that read the date or sleep a fixed time are caught", () => {

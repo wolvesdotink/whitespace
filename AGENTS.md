@@ -26,7 +26,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | No `unsafe` | `unsafe_code = "forbid"` in `Cargo.toml` |
 | Licences, advisories, sources of dependencies | `deny.toml`, CI job `deny` |
 | No secrets in the history | CI job `secrets` (trufflehog) |
-| No URL with a user and password, no key or token literal | `scripts/rules.mjs`: `credential-url`, `secret-literal` |
+| No URL with a user and password, no token literal of the services listed in `SECRET_PATTERNS`; trufflehog in CI is the gate | `scripts/rules.mjs`: `credential-url`, `secret-literal` |
 | The committed WebAssembly module is what the sources build | CI job `crypto-wasm-build` |
 | The crypto crates build for iOS, Android and the web, and pass there | CI jobs `crypto-targets`, `crypto-wasm` |
 | Formatting | `cargo fmt --all --check`, Biome (`pnpm check`) |
