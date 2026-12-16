@@ -705,20 +705,28 @@ async fn a_step_that_charges_the_tested_number_of_accounts_fits_its_limit(pool: 
     .execute(&pool)
     .await
     .unwrap_or_else(|err| panic!("{err}"));
-    // One object that every one of them holds without end.
-    let object = ContentId::of(b"held by many").to_bytes().to_vec();
-    let never = i64::MAX;
-    sqlx::query("INSERT INTO storage.objects (content_id, retain_until) VALUES ($1, $2)")
-        .bind(&object)
-        .bind(never)
-        .execute(&pool)
+    // The worst a step writes per account: two kinds over two days. Each
+    // account uploaded an object of its own and is its only holder, so it
+    // is charged for stored bytes and for serving them, on both sides of
+    // the midnight inside the interval.
+    let accounts: Vec<Vec<u8>> = sqlx::query_scalar("SELECT account FROM identity.accounts")
+        .fetch_all(&pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+    let objects: Vec<ContentId> = accounts.iter().map(|a| ContentId::of(a)).collect();
+    let keys: Vec<Vec<u8>> = objects.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let never = i64::MAX;
     sqlx::query(
-        "INSERT INTO storage.account_holds (content_id, account, retain_until, size) \
-         SELECT $1, account, $2, 1000 FROM identity.accounts",
+        "WITH o AS (SELECT * FROM unnest($1::bytea[], $2::bytea[]) AS o (content_id, account)), \
+              i AS (INSERT INTO storage.objects \
+                        (content_id, retain_until, generation, size, media_type, account) \
+                    SELECT content_id, $3, substring(sha256(content_id) FROM 1 FOR 16), \
+                           1000, 1, account FROM o) \
+         INSERT INTO storage.account_holds (content_id, account, retain_until, size) \
+         SELECT content_id, account, $3, 1000 FROM o",
     )
-    .bind(&object)
+    .bind(&keys)
+    .bind(&accounts)
     .bind(never)
     .execute(&pool)
     .await
@@ -728,16 +736,26 @@ async fn a_step_that_charges_the_tested_number_of_accounts_fits_its_limit(pool: 
         ws_identity::IdentityDirectory::new(),
         ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
     );
-    let at = now();
-    let served = ws_storage::ServedTotals::default();
+    // Fixed readings 150 seconds on each side of a UTC midnight, never the
+    // wall time: the database is fresh, so the provider clock takes them.
+    let midnight = ws_protocol::UnixTime::from_secs(20_800 * 86_400);
+    let before = ws_protocol::UnixTime::from_secs(midnight.as_secs() - 150);
+    let after = midnight.saturating_add(150);
+    let (first_day, second_day) = (ws_core::day_of(before), ws_core::day_of(midnight));
+    assert_ne!(first_day, second_day);
     let read = ws_storage::DEFAULT_METER_READ_TIMEOUT;
     store
-        .meter(at, &served, &sink, read)
+        .meter(before, &ws_storage::ServedTotals::default(), &sink, read)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+    let mut served = ws_storage::ServedTotals::default();
+    for id in &objects {
+        served.objects.insert((first_day, *id), 10);
+        served.objects.insert((second_day, *id), 10);
+    }
     let started = std::time::Instant::now();
     let metered = store
-        .meter(at.saturating_add(300), &served, &sink, read)
+        .meter(after, &served, &sink, read)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     eprintln!(
@@ -745,6 +763,7 @@ async fn a_step_that_charges_the_tested_number_of_accounts_fits_its_limit(pool: 
         started.elapsed()
     );
     assert_eq!(metered.stored_accounts, TESTED_HOLDERS);
+    assert_eq!(metered.served_bytes, 20 * TESTED_HOLDERS as u128);
     let entries: i64 = sqlx::query_scalar(
         "SELECT COALESCE(sum(jsonb_array_length(payload->'entries')), 0)::bigint \
          FROM ws_core.events WHERE topic = 'usage.recorded'",
@@ -752,7 +771,7 @@ async fn a_step_that_charges_the_tested_number_of_accounts_fits_its_limit(pool: 
     .fetch_one(&pool)
     .await
     .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(usize::try_from(entries).ok(), Some(TESTED_HOLDERS));
+    assert_eq!(usize::try_from(entries).ok(), Some(4 * TESTED_HOLDERS));
 }
 
 #[sqlx::test(migrations = false)]
