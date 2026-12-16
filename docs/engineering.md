@@ -14,7 +14,7 @@ Example: `crates/ws-core/src/erasure.rs` and `crates/ws-core/src/usage.rs` each 
 
 Decide what the data looks like before you write the code that uses it. If the shape is right, the code is short. If the code keeps checking the same thing, the shape is wrong.
 
-Example: `Signed<T>` in `crates/ws-protocol/src/envelope.rs` used to keep the raw bytes and index into them for the signer and the structure type each time it was asked. It now parses them once into typed fields (`structure_type`, `signer`, `signed_len`), so no later read can index out of range.
+Example: `Signed<T>` in `crates/ws-protocol/src/envelope.rs` used to keep the raw bytes and index into them for the signer and the structure type each time it was asked. It now parses them once into typed fields (`structure_type`, `signer`, `signed_len`), so no later read can index out of range. The next section names the same type for the rule it follows.
 
 ## Types that refuse wrong states
 
@@ -22,7 +22,7 @@ A value that can be wrong will be wrong one day. Make the type refuse it, so the
 
 In Rust:
 
-- Parse, do not validate: `BaseUrl` in `crates/ws-protocol/src/base_url.rs` exists only for strings that pass section 9.3 of the directory protocol, so code that holds one does not check again.
+- Parse, do not validate: `Signed<T>` in `crates/ws-protocol/src/envelope.rs` reads the header once into typed fields, so code that holds one does not read the bytes again.
 - Name each variant in a `match` on our own enums. A catch-all arm takes a new variant silently (clippy `match_wildcard_for_single_variants`).
 - In the crates that read bytes from strangers (`ws-crypto`, `ws-protocol`, `ws-storage-http`, `ws-core`), no index, slice, arithmetic or cast may panic or wrap. Use `get`, slice patterns, `first_chunk`, `split_at_checked`, `as_chunks`, `checked_*`, `saturating_*` for positions bounded by a length, `try_from` and `char::to_digit`. The block at the top of each crate's `lib.rs` turns these lints on outside tests, and `hostile-lints` in `scripts/rules.mjs` fails on any `allow` or `expect` that turns one of them off again. The same block refuses the calls listed in `clippy.toml` (`disallowed-methods`, `disallowed-macros`): `split_at`, `copy_from_slice`, `chunks` and `windows`, `repeat`, the `pow` of every integer type, `Duration::from_secs_f64` and its kin, `Iterator::sum` and `product`, the index methods of `Vec` and `String`, and the `assert!` family.
 - Not every panic is caught. No check refuses `vec![x; n]` or `Vec::with_capacity(n)` with an `n` the input chooses (an allocation the input sizes), the index of a `HashMap` or `BTreeMap` (`map[&key]`), `RefCell::borrow_mut`, deep recursion, a loop that does not end, a call missing from the lists, or a panic inside a dependency. Bound every length and count before you allocate. Each parser needs a fuzz target; the repository has none yet, so the property tests in `crates/ws-protocol/tests/properties.rs` are the nearest thing, and a review of a new parser asks for one.
@@ -92,6 +92,14 @@ When the same mistake comes back, make a machine catch it. Prefer, in order: a t
 ```
 
 Then add the rule to the table in [AGENTS.md](../AGENTS.md).
+
+## New crates
+
+Before the first commit of a new crate:
+
+- It takes the workspace lints: `[lints] workspace = true` in its `Cargo.toml`.
+- If it reads bytes from strangers (requests, uploads, files or images a client sends, answers of a provider), add it to `HOSTILE_CRATES` in `scripts/rules.mjs` and put the block from `crates/ws-protocol/src/lib.rs` at the top of its `lib.rs`. `crates/ws-imaging`, which will decode images from strangers, is in the list already, so `hostile-lints` fails from its first commit until its `lib.rs` carries the block. No check sees a crate that is missing from the list: the review of a new crate asks whether it reads such bytes.
+- A module crate depends on no other module crate (`crates/ws-app/tests/module_boundaries.rs`).
 
 ## Decisions
 

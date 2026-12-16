@@ -41,7 +41,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Type assertions only go down | `scripts/check.mjs`: `type-assertion`, baseline `scripts/baseline/type-assertions.json` |
 | Tests read no wall clock and do not sleep and then assert | `scripts/rules.mjs`: `test-clock` |
 | README route tables match the routes | `scripts/rules.mjs`: `route-table` |
-| The README settings table matches what `ws-api` reads, with its defaults | tests `the_readme_*` in `bins/ws-api/src/config.rs` |
+| The README settings table matches what `ws-api` reads, with its defaults | tests `the_readme_lists_every_setting_the_api_reads_and_no_other`, `the_defaults_in_the_readme_are_the_defaults`, `the_readme_rate_limit_table_holds_the_default_budgets` in `bins/ws-api/src/config.rs` |
 | No em dashes, sentence-case headings | `scripts/rules.mjs`: `em-dash`, `heading-case` |
 | No home paths or personal email addresses in files | `scripts/rules.mjs`: `home-path`, `email` |
 | Every tool CI downloads is pinned by version and checksum or commit | review |
@@ -49,5 +49,10 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Plain words, active voice, no filler | review |
 | Expo packages added with `npx expo install`; no analytics or tracking SDKs | review |
 | Tests claim behaviour; state changes converge | review, see `docs/engineering.md` |
+| A `Problem` code changes only together with the client that reads it (`packages/api-client/src/errors.ts`) | review |
+| Each piece of state has one owner; no copy kept in a second place that can drift | review |
+| Tests assert what a caller sees, not which internal functions were called | review |
+| An owner decision states the alternative it rejected (`docs/engineering.md`, "Decisions") | review |
+| A new crate that reads bytes from strangers is in `HOSTILE_CRATES` | review, see "New crates" in `docs/engineering.md` |
 
 A finding of a per-line rule of `scripts/rules.mjs` that is right to keep takes `check-allow(<rule>): <reason>`, with a reason of at least three words, after the code on its line or alone on the line above. `type-assertion` and `hostile-lints` take no marker: see docs/engineering.md. Add a row here when you add a check.
