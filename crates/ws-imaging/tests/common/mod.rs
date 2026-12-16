@@ -438,3 +438,90 @@ pub fn non_interleaved_jpeg(width: u16, height: u16, components: u8) -> Vec<u8> 
         &scans,
     )
 }
+
+/// Bits written the way the lossless WebP format reads them: values from
+/// their lowest bit, Huffman codes from their first bit.
+struct Bits {
+    out: Vec<u8>,
+    acc: u64,
+    n: u32,
+}
+
+impl Bits {
+    fn put(&mut self, value: u32, bits: u32) {
+        self.acc |= u64::from(value) << self.n;
+        self.n += bits;
+        while self.n >= 8 {
+            self.out.push(self.acc as u8);
+            self.acc >>= 8;
+            self.n -= 8;
+        }
+    }
+
+    fn code(&mut self, code: u32, len: u32) {
+        for i in (0..len).rev() {
+            self.put((code >> i) & 1, 1);
+        }
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        if self.n > 0 {
+            self.out.push(self.acc as u8);
+        }
+        self.out
+    }
+}
+
+/// A lossless WebP of 1 by 1 pixels whose entropy image names group
+/// `groups - 1`, so the decoder reads `groups` groups of five Huffman
+/// codes before the pixel, each code with a table of 1024 entries. A valid
+/// file: the pixel decodes as transparent black.
+pub fn webp_huffman_groups(groups: u32) -> Vec<u8> {
+    let mut b = Bits {
+        out: Vec::new(),
+        acc: 0,
+        n: 0,
+    };
+    // Signature, width and height minus 1, no alpha, version 0.
+    b.put(0x2f, 8);
+    b.put(0, 14);
+    b.put(0, 14);
+    b.put(0, 1);
+    b.put(0, 3);
+    // No transform, no colour cache, an entropy image of 4 by 4 blocks.
+    b.put(0, 1);
+    b.put(0, 1);
+    b.put(1, 1);
+    b.put(0, 3);
+    // The entropy image: no colour cache and five codes of one symbol each,
+    // so its pixels take no bits. Red and green name the group.
+    b.put(0, 1);
+    let top = groups - 1;
+    for symbol in [top & 0xFF, top >> 8, 0, 0, 0] {
+        b.put(1, 1);
+        b.put(0, 1);
+        b.put(1, 1);
+        b.put(symbol, 8);
+    }
+    // Each code: a code-length code that gives symbols 0 to 15 four bits
+    // each, then 11 code lengths, 1 to 10 and 10 again.
+    let order = [
+        17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    ];
+    for _ in 0..groups * 5 {
+        b.put(0, 1);
+        b.put(15, 4);
+        for s in order {
+            b.put(if s < 16 { 4 } else { 0 }, 3);
+        }
+        b.put(1, 1);
+        b.put(1, 3);
+        b.put(9, 4);
+        for len in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10] {
+            b.code(len, 4);
+        }
+    }
+    // The pixel: the one-bit code 0 of each code, symbol 0.
+    b.put(0, 8);
+    riff(&[(b"VP8L", b.finish())])
+}

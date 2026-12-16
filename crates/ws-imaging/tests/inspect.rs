@@ -234,18 +234,23 @@ fn jpeg_bombs() {
         with_limits(small, &jpeg, ImageType::Jpeg),
         Err(Refusal::OverLimit(Limit::Pixels))
     );
+    // The fixtures are 16 by 12 with 4:2:0 sampling: the RGB output, and
+    // 128 bytes per column of the padded width per component for the row
+    // buffers.
+    let baseline_bytes = 16 * 12 * 3 + 16 * 128 * 3;
     let small = Limits {
-        max_decoded_bytes: 16 * 12 * 3 - 1,
+        max_decoded_bytes: baseline_bytes - 1,
         ..Limits::DEFAULT
     };
     assert_eq!(
         with_limits(small, &jpeg, ImageType::Jpeg),
         Err(Refusal::OverLimit(Limit::DecodedBytes))
     );
-    // A progressive JPEG also needs room for its coefficients.
+    // A progressive JPEG also needs room for its coefficients: one MCU of
+    // four luma blocks and two chroma blocks, 128 bytes each.
     let progressive = fixture("progressive.jpg");
     let small = Limits {
-        max_decoded_bytes: 16 * 12 * 3,
+        max_decoded_bytes: baseline_bytes,
         ..Limits::DEFAULT
     };
     assert!(with_limits(small, &jpeg, ImageType::Jpeg).is_ok());
@@ -253,6 +258,11 @@ fn jpeg_bombs() {
         with_limits(small, &progressive, ImageType::Jpeg),
         Err(Refusal::OverLimit(Limit::DecodedBytes))
     );
+    let enough = Limits {
+        max_decoded_bytes: baseline_bytes + 6 * 128,
+        ..Limits::DEFAULT
+    };
+    assert!(with_limits(enough, &progressive, ImageType::Jpeg).is_ok());
     // Each scan of a progressive JPEG touches the whole image again.
     let few_scans = Limits {
         max_scans: 2,
@@ -272,7 +282,7 @@ fn jpeg_bombs() {
 fn non_interleaved_baseline_needs_room_for_coefficients() {
     for components in [3u8, 4] {
         let jpeg = non_interleaved_jpeg(64, 48, components);
-        let output = 64 * 48 * 3;
+        let output = 64 * 48 * 3 + 64 * 128 * u64::from(components);
         let coefficients = 64 * 48 * u64::from(components) * 2;
         let tight = Limits {
             max_decoded_bytes: output + coefficients - 1,
@@ -303,7 +313,7 @@ fn non_interleaved_baseline_needs_room_for_coefficients() {
         }],
     );
     let output_only = Limits {
-        max_decoded_bytes: 64 * 48 * 3,
+        max_decoded_bytes: 64 * 48 * 3 + 64 * 128 * 3,
         ..Limits::DEFAULT
     };
     assert!(with_limits(output_only, &interleaved, ImageType::Jpeg).is_ok());
@@ -384,14 +394,21 @@ fn png_bombs() {
         inspect(&png_set_size(&png, 16384, 16384), ImageType::Png),
         Err(Refusal::OverLimit(Limit::Pixels))
     );
+    // The output, 32 raw rows of 4 by 3 bytes and a filter byte, and 256 KiB
+    // for the decoder's buffers.
     let small = Limits {
-        max_decoded_bytes: 4 * 4 * 4 - 1,
+        max_decoded_bytes: 4 * 4 * 4 + 32 * 13 + (256 << 10) - 1,
         ..Limits::DEFAULT
     };
     assert_eq!(
         with_limits(small, &png, ImageType::Png),
         Err(Refusal::OverLimit(Limit::DecodedBytes))
     );
+    let enough = Limits {
+        max_decoded_bytes: small.max_decoded_bytes + 1,
+        ..Limits::DEFAULT
+    };
+    assert!(with_limits(enough, &png, ImageType::Png).is_ok());
 }
 
 #[test]
@@ -442,6 +459,60 @@ fn webp_bombs() {
     assert_eq!(
         with_limits(small, &big, ImageType::Webp),
         Err(Refusal::OverLimit(Limit::Pixels))
+    );
+}
+
+/// Limits just below what image-webp holds, as measured, refuse: the
+/// estimate is never below the real use.
+#[test]
+fn webp_estimate_covers_the_decoder() {
+    let below = |bytes: u64| Limits {
+        max_decoded_bytes: bytes - 1,
+        max_frames: 2,
+        ..Limits::DEFAULT
+    };
+    let refused = Err(Refusal::OverLimit(Limit::DecodedBytes));
+    let px = 64 * 64;
+
+    // An opaque lossless image decodes as RGBA, then converts to RGB.
+    let lossless = webp_encode(64, 64, &solid(64, 64, &[9, 9, 9]), false, false);
+    assert_eq!(
+        with_limits(below(px * 7), &lossless, ImageType::Webp),
+        refused
+    );
+    // A lossy image with an alpha plane in the lossless format: the planes,
+    // the RGBA output, and an RGBA buffer and a plane for the alpha.
+    let alpha = webp_encode(64, 64, &solid(64, 64, &[9, 9, 9, 99]), true, true);
+    assert_eq!(
+        with_limits(below(px * 21 / 2), &alpha, ImageType::Webp),
+        refused
+    );
+    // An animation keeps a canvas and a frame next to the output.
+    let frames = vec![solid(64, 64, &[1, 2, 3]); 2];
+    let animated = animated_webp(64, 64, &frames);
+    assert_eq!(
+        with_limits(below(px * 11), &animated, ImageType::Webp),
+        refused
+    );
+    for bytes in [&lossless, &alpha, &animated] {
+        assert!(with_limits(below(u64::MAX), bytes, ImageType::Webp).is_ok());
+    }
+
+    // A 1 by 1 image that names 64 groups of Huffman codes makes the
+    // decoder build 320 tables of 2048 bytes.
+    let groups = webp_huffman_groups(64);
+    assert!(groups.len() < 6000, "{}", groups.len());
+    assert_eq!(
+        with_limits(below(320 * 2048), &groups, ImageType::Webp),
+        refused
+    );
+    let info = with_limits(below(u64::MAX), &groups, ImageType::Webp).unwrap();
+    assert_eq!((info.width, info.height), (1, 1));
+    // At the largest count, 65536 groups, the tables take about 690 MB
+    // from 4.7 MB of input, which the default limit refuses.
+    assert_eq!(
+        inspect(&webp_huffman_groups(65536), ImageType::Webp),
+        refused
     );
 }
 

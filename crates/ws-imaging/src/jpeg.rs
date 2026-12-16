@@ -320,16 +320,22 @@ fn skip_entropy_coded(bytes: &[u8], mut i: usize) -> Result<(usize, u64), Refusa
     }
 }
 
-/// The bytes zune-jpeg 0.5.15 holds for the image: the RGB output, and when
-/// it must buffer the whole image before colour conversion, 64 coefficients
-/// of 16 bits for every stored block of every component. It buffers a
+/// The bytes zune-jpeg 0.5.15 holds for the image, read from its source and
+/// measured: the RGB output; its buffers for a row of MCUs and the
+/// upsampling, counted as 128 bytes per column of the padded width and per
+/// component (measured: under 1.5 MB at 8192 pixels wide); and when it
+/// must buffer the whole image before colour conversion, 64 coefficients of
+/// 16 bits for every stored block of every component. It buffers a
 /// progressive JPEG, and a baseline JPEG whose first scan does not hold
 /// every component (`mcu.rs`, `all_components_in_first_scan`). The estimate
 /// also counts a baseline JPEG with more than one scan, which the decoder
-/// only buffers in the second case. Its other buffers hold a row of MCUs.
+/// only buffers in the second case.
 fn decoded_bytes(walk: &Walk<'_>) -> u64 {
     let frame = &walk.frame;
-    let mut bytes = u64::from(frame.width) * u64::from(frame.height) * 3;
+    let (h_max, _) = frame.max_sampling();
+    let padded_width = u64::from(frame.width).div_ceil(8 * h_max) * 8 * h_max;
+    let mut bytes = u64::from(frame.width) * u64::from(frame.height) * 3
+        + padded_width * 128 * u64::from(frame.components());
     if frame.progressive || walk.scans > 1 || walk.first_scan_components != frame.components() {
         bytes += frame.stored_blocks() * 64 * 2;
     }

@@ -194,6 +194,24 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     })
 }
 
+/// The bytes the png crate 0.18.1 holds for the image, read from its source
+/// and measured. The output has at most 4 bytes per pixel: the decoder
+/// expands every pixel to 8-bit grey or RGB, with alpha when the image has
+/// it, and decodes every frame of an animation into the same buffer. Its
+/// buffer of filtered rows keeps a few rows and grows in steps of 128 KiB
+/// (`decoder/unfiltering_buffer.rs`); measured, it and the inflate state
+/// took 13 raw rows at most, so the estimate counts 32 raw rows and 256 KiB.
+fn decoded_bytes(walk: &Walk<'_>) -> u64 {
+    let channels = match walk.colour_type {
+        2 => 3,
+        4 => 2,
+        6 => 4,
+        _ => 1,
+    };
+    let raw_row = (u64::from(walk.width) * channels * u64::from(walk.bit_depth)).div_ceil(8) + 1;
+    u64::from(walk.width) * u64::from(walk.height) * 4 + raw_row * 32 + (256 << 10)
+}
+
 pub(crate) fn decode(
     bytes: &[u8],
     limits: &Limits,
@@ -210,11 +228,9 @@ pub(crate) fn decode(
         return Err(Refusal::UnsupportedOrientation);
     }
 
-    // The decoder expands every pixel to 8-bit grey or RGB, with alpha when
-    // the image has it: at most 4 bytes per pixel.
     let (w, h) = (u64::from(walk.width), u64::from(walk.height));
     limits
-        .check_frame(walk.width, walk.height, w * h * 4)
+        .check_frame(walk.width, walk.height, decoded_bytes(&walk))
         .map_err(Refusal::OverLimit)?;
 
     let mut decoder = png::Decoder::new_with_limits(

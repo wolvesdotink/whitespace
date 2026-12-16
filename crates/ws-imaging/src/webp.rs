@@ -1,8 +1,9 @@
 //! WebP: a RIFF chunk walk of our own, then image-webp for the pixels.
 //!
 //! The walk checks that the RIFF size matches the file exactly, reads every
-//! chunk header in one pass, counts the animation frames and collects the
-//! metadata chunks. Only then does the decoder run.
+//! chunk header in one pass, counts the animation frames, notes how each
+//! image is coded and collects the metadata chunks. Only then does the
+//! decoder run.
 
 use std::io::Cursor;
 
@@ -18,8 +19,47 @@ struct Walk<'a> {
     /// Frames of the animation, 1 for a still image.
     frames: u32,
     animated: bool,
+    /// The still image, or each frame of the animation.
+    images: Vec<Coding>,
     exif: Option<&'a [u8]>,
     icc_profile: bool,
+}
+
+/// How one image or frame is coded, as the walk sees it.
+#[derive(Clone, Copy, Default)]
+struct Coding {
+    /// The frame's width and height, from its `ANMF` header. A still image
+    /// takes the canvas size, so these stay 0.
+    width: u32,
+    height: u32,
+    /// A `VP8L` chunk; otherwise `VP8 `.
+    lossless: bool,
+    /// An `ALPH` chunk next to a `VP8 ` one.
+    alpha: bool,
+    /// Bytes of the largest chunk coded with the lossless format: the
+    /// `VP8L` chunk, or an `ALPH` chunk that uses it.
+    lossless_bytes: u64,
+}
+
+impl Coding {
+    /// Notes one image chunk.
+    fn add(&mut self, kind: &[u8], data: &[u8]) {
+        match kind {
+            b"VP8L" => {
+                self.lossless = true;
+                self.lossless_bytes = self.lossless_bytes.max(data.len() as u64);
+            }
+            b"ALPH" => {
+                self.alpha = true;
+                // The low two bits of the first byte: 1 for the lossless
+                // format, 0 for raw bytes.
+                if data.first().is_some_and(|b| b & 0x03 == 1) {
+                    self.lossless_bytes = self.lossless_bytes.max(data.len() as u64);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
@@ -35,6 +75,8 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let mut i = 12;
     let mut frames = 0u32;
     let mut animated = false;
+    let mut still = Coding::default();
+    let mut images = Vec::new();
     let mut exif = None;
     let mut icc_profile = false;
     let mut first = true;
@@ -67,7 +109,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 if frames > limits.max_frames {
                     return Err(Refusal::OverLimit(Limit::Frames));
                 }
-                check_frame_chunks(data)?;
+                images.push(frame_coding(data)?);
             }
             b"ICCP" => icc_profile = true,
             b"EXIF" => {
@@ -77,7 +119,8 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 exif = Some(data);
             }
             b"XMP " => return Err(Refusal::PersonalMetadata(PersonalMetadata::Xmp)),
-            b"VP8 " | b"VP8L" | b"VP8X" | b"ALPH" => {}
+            b"VP8 " | b"VP8L" | b"ALPH" => still.add(&kind, data),
+            b"VP8X" => {}
             // The hub cannot tell what another chunk holds.
             _ => return Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked)),
         }
@@ -88,35 +131,114 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     if animated && frames == 0 {
         return Err(Refusal::Malformed("a WebP animation without frames"));
     }
+    if !animated {
+        images = vec![still];
+    }
     Ok(Walk {
         frames: frames.max(1),
         animated,
+        images,
         exif,
         icc_profile,
     })
 }
 
-/// Checks the chunks inside an animation frame, after its 16-byte header:
-/// only image data is accepted there.
-fn check_frame_chunks(frame: &[u8]) -> Result<(), Refusal> {
+/// Reads an animation frame: its size from the 16-byte header, then its
+/// chunks, of which only image data is accepted.
+fn frame_coding(frame: &[u8]) -> Result<Coding, Refusal> {
     let bad = Refusal::Malformed("a WebP frame chunk runs past the end");
+    let header = frame
+        .get(..16)
+        .ok_or(Refusal::Malformed("a short WebP frame"))?;
+    let u24 = |at: usize| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], 0]);
+    let mut coding = Coding {
+        width: u24(6) + 1,
+        height: u24(9) + 1,
+        ..Coding::default()
+    };
     let mut i = 16;
-    if frame.len() < i {
-        return Err(Refusal::Malformed("a short WebP frame"));
-    }
     while i < frame.len() {
         let header = frame.get(i..i + 8).ok_or(bad.clone())?;
         let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
         if !matches!(&header[..4], b"VP8 " | b"VP8L" | b"ALPH") {
             return Err(Refusal::PersonalMetadata(PersonalMetadata::Unchecked));
         }
-        let end = (i + 8).saturating_add(size).saturating_add(size & 1);
+        let data_end = (i + 8).saturating_add(size);
+        let end = data_end.saturating_add(size & 1);
         if end > frame.len() {
             return Err(bad);
         }
+        coding.add(&header[..4], &frame[i + 8..data_end]);
         i = end;
     }
-    Ok(())
+    Ok(coding)
+}
+
+/// Bytes image-webp 0.2.5 may hold for its Huffman tables per byte of data
+/// in the lossless format. The decoder builds the tables of every group the
+/// image names before it decodes a pixel (`lossless/decoder/mod.rs`,
+/// `read_huffman_codes`), up to 65536 groups of five codes. The cheapest
+/// code with a table of 1024 entries, 2048 bytes, takes 61 bits; with four
+/// one-symbol codes and the group's own 280 bytes, a group takes 77 bits
+/// for about 2600 bytes, 34 bytes per bit. 36 per bit leaves room for the
+/// allocator.
+const HUFFMAN_BYTES_PER_BYTE: u64 = 36 * 8;
+
+/// The bytes a lossy image of this size takes inside the decoder: the
+/// Y, U and V planes padded to whole macroblocks of 16 by 16 pixels, 384
+/// bytes each, and 64 bytes of state per macroblock.
+fn lossy_planes(width: u32, height: u32) -> u64 {
+    let blocks = u64::from(width).div_ceil(16) * u64::from(height).div_ceil(16);
+    blocks * (384 + 64)
+}
+
+/// The bytes image-webp 0.2.5 holds for the image, read from its source
+/// (`decoder.rs`, `read_image` and `read_frame`) and measured. Per pixel,
+/// with `out` the channels of the output: a lossless still image decodes
+/// as RGBA, into the output when it has alpha and into a buffer of its own
+/// otherwise; a lossy one keeps its planes next to the output. Decoding an
+/// alpha plane in the lossless format takes an RGBA buffer and a plane, 5
+/// bytes, and one more for the lossless format's own small images. An
+/// animation keeps an RGBA canvas next to the output, and decodes each
+/// frame into a buffer of its own: RGBA for a lossless frame or one with
+/// alpha, RGB for a lossy one. On top come the Huffman tables, bounded by
+/// the largest chunk in the lossless format.
+fn decoded_bytes(walk: &Walk<'_>, width: u32, height: u32, out: u64) -> u64 {
+    let pixels = u64::from(width) * u64::from(height);
+    let huffman = walk
+        .images
+        .iter()
+        .map(|c| c.lossless_bytes)
+        .max()
+        .unwrap_or(0)
+        * HUFFMAN_BYTES_PER_BYTE;
+    let image = if walk.animated {
+        let frame = walk
+            .images
+            .iter()
+            .map(|c| {
+                let frame_pixels = u64::from(c.width) * u64::from(c.height);
+                if c.lossless {
+                    frame_pixels * 5
+                } else if c.alpha {
+                    lossy_planes(c.width, c.height) + frame_pixels * 5
+                } else {
+                    lossy_planes(c.width, c.height) + frame_pixels * 3
+                }
+            })
+            .max()
+            .unwrap_or(0);
+        pixels * (out + 4) + frame
+    } else {
+        let still = walk.images.first().copied().unwrap_or_default();
+        if still.lossless {
+            pixels * (out + 1) + if out == 4 { 0 } else { pixels * 4 }
+        } else {
+            let alpha = if still.alpha { pixels * 6 } else { 0 };
+            lossy_planes(width, height) + pixels * out + alpha
+        }
+    };
+    image + huffman
 }
 
 pub(crate) fn decode(
@@ -154,11 +276,6 @@ pub(crate) fn decode(
         return Err(Refusal::OverLimit(Limit::Height));
     }
     let (w, h) = (u64::from(width), u64::from(height));
-    // An animation also keeps a canvas of the same size inside the decoder.
-    let copies = if walk.animated { 2 } else { 1 };
-    limits
-        .check_frame(width, height, w * h * 4 * copies)
-        .map_err(Refusal::OverLimit)?;
     let size = decoder
         .output_buffer_size()
         .ok_or(Refusal::OverLimit(Limit::DecodedBytes))?;
@@ -167,6 +284,17 @@ pub(crate) fn decode(
             matches!(l, Layout::Rgb | Layout::Rgba) && size as u64 == w * h * l.channels() as u64
         })
         .ok_or(Refusal::Malformed("the WebP headers disagree"))?;
+    if walk
+        .images
+        .iter()
+        .any(|c| c.width > width || c.height > height)
+    {
+        return Err(Refusal::Malformed("a WebP frame larger than the canvas"));
+    }
+    let estimate = decoded_bytes(&walk, width, height, layout.channels() as u64);
+    limits
+        .check_frame(width, height, estimate)
+        .map_err(Refusal::OverLimit)?;
     let has_alpha = decoder.has_alpha();
     let mut pixels = crate::allocate(size)?;
 
