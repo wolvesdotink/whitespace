@@ -96,9 +96,15 @@ impl ImageScanner {
         let limits = ImageLimits::DEFAULT;
         Self {
             processor: RustProcessor::new(limits),
-            version: format!("ws-imaging r{SCANNER_REVISION} {limits:?}"),
+            version: version_of(&limits),
         }
     }
+}
+
+/// The version of a scanner with `limits`: the revision and every field
+/// of the limits, by their `Debug` text.
+fn version_of(limits: &ImageLimits) -> String {
+    format!("ws-imaging r{SCANNER_REVISION} {limits:?}")
 }
 
 impl Default for ImageScanner {
@@ -450,8 +456,66 @@ mod tests {
     fn the_version_names_the_limits() {
         let scanner = ImageScanner::new();
         assert!(scanner.version().starts_with("ws-imaging r1 "));
-        assert!(scanner.version().contains("max_frames: 1"));
+        assert_eq!(scanner.version(), version_of(&ImageLimits::DEFAULT));
         assert_eq!(scanner.max_input_bytes(), 64 << 20);
+    }
+
+    /// Every field of the limits changes the version. The pattern names
+    /// every field, so a field added to `ws-imaging`'s limits stops the
+    /// build here until it is added below.
+    #[test]
+    fn a_change_of_any_limit_changes_the_version() {
+        let d = ImageLimits::DEFAULT;
+        let ImageLimits {
+            max_input_bytes,
+            max_width,
+            max_height,
+            max_pixels,
+            max_total_pixels,
+            max_decoded_bytes,
+            max_frames,
+            max_metadata_bytes,
+        } = d;
+        let changed = [
+            ImageLimits {
+                max_input_bytes: max_input_bytes + 1,
+                ..d
+            },
+            ImageLimits {
+                max_width: max_width + 1,
+                ..d
+            },
+            ImageLimits {
+                max_height: max_height + 1,
+                ..d
+            },
+            ImageLimits {
+                max_pixels: max_pixels + 1,
+                ..d
+            },
+            ImageLimits {
+                max_total_pixels: max_total_pixels + 1,
+                ..d
+            },
+            ImageLimits {
+                max_decoded_bytes: max_decoded_bytes + 1,
+                ..d
+            },
+            ImageLimits {
+                max_frames: max_frames + 1,
+                ..d
+            },
+            ImageLimits {
+                max_metadata_bytes: max_metadata_bytes + 1,
+                ..d
+            },
+        ];
+        let mut versions: Vec<String> = changed.iter().map(version_of).collect();
+        versions.push(version_of(&d));
+        let count = versions.len();
+        versions.sort();
+        versions.dedup();
+        assert_eq!(versions.len(), count, "two limits give one version");
     }
 
     /// Waits until `count()` is 1, for at most ten seconds.

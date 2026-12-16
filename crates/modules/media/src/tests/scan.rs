@@ -13,8 +13,11 @@ use sqlx::PgPool;
 use ws_imaging::{ImageType, Refusal};
 use ws_protocol::{AccountId, ContentId};
 
-use super::common::{BASE_URL, FakeStorage, GRANT_SEED, Site, TERM, WAIT_LIMIT, account, object};
-use crate::{GrantKey, HostedMedia, Limits, Scanner};
+use super::common::{
+    BASE_URL, FakeStorage, GRANT_SEED, Site, TERM, WAIT_LIMIT, account, images, object,
+};
+use crate::scan::Verdict;
+use crate::{GrantKey, HostedMedia, ImageScanner, Limits, Scanner};
 
 /// What [`HeldScanner`] saw.
 #[derive(Default)]
@@ -886,5 +889,142 @@ async fn a_registration_behind_many_accounts_completes_after_a_bounded_number_of
     scanner.open();
     for task in others {
         task.abort();
+    }
+}
+
+/// A scanner that accepts everything under the version it is given, and
+/// counts its scans.
+struct Versioned {
+    version: &'static str,
+    calls: Mutex<usize>,
+}
+
+impl Versioned {
+    fn new(version: &'static str) -> Arc<Self> {
+        Arc::new(Self {
+            version,
+            calls: Mutex::new(0),
+        })
+    }
+
+    fn calls(&self) -> usize {
+        *self.calls.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Scanner for Versioned {
+    fn version(&self) -> &str {
+        self.version
+    }
+
+    fn max_input_bytes(&self) -> u64 {
+        u64::MAX
+    }
+
+    fn scan(&self, _: &[u8], _: ImageType) -> Result<(), Refusal> {
+        *self.calls.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        Ok(())
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_scanner_of_another_version_scans_again_and_keeps_its_own_verdict(pool: PgPool) {
+    let old = Versioned::new("test: version 1");
+    let (site, _) = site_with(pool.clone(), Arc::clone(&old) as Arc<dyn Scanner>, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 100);
+    site.storage.put(&bytes);
+    site.register(&quill, &quill.manifest(&[&bytes]))
+        .await
+        .assert_status(StatusCode::CREATED);
+    // The hub restarts with another scanner, on the same database.
+    let new = Versioned::new("test: version 2");
+    let (site, _) = site_with(pool, Arc::clone(&new) as Arc<dyn Scanner>, 1).await;
+    let wren = site.creator(account(2), 2).await;
+    site.storage.put(&bytes);
+    site.register(&wren, &wren.manifest(&[&bytes]))
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!((old.calls(), new.calls()), (1, 1));
+    let versions: Vec<String> =
+        sqlx::query_scalar("SELECT scanner FROM media.scanned_objects ORDER BY scanner")
+            .fetch_all(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(versions, ["test: version 1", "test: version 2"]);
+}
+
+/// The verdicts of [`ImageScanner`] on small images made here, one for
+/// each verdict the hub can meet. A change of `ws-imaging` that changes
+/// one of them must raise `SCANNER_REVISION`.
+#[test]
+fn the_image_scanner_gives_the_pinned_verdicts() {
+    let mut cut = images::png(3);
+    cut.truncate(cut.len() / 2);
+    let mut trailing = images::png(4);
+    trailing.extend_from_slice(b"more");
+    let table: Vec<(&str, Vec<u8>, ImageType, &str)> = vec![
+        ("a baseline JPEG", images::jpeg(1), ImageType::Jpeg, "accepted"),
+        ("a small PNG", images::png(1), ImageType::Png, "accepted"),
+        (
+            "a PNG declared as JPEG",
+            images::png(5),
+            ImageType::Jpeg,
+            "image_type_mismatch",
+        ),
+        (
+            "bytes that are no image",
+            b"not an image at all".to_vec(),
+            ImageType::Png,
+            "image_type_mismatch",
+        ),
+        (
+            "a PNG one pixel too wide",
+            images::png_too_wide(),
+            ImageType::Png,
+            "image_over_limit",
+        ),
+        ("an animated PNG", images::apng(), ImageType::Png, "image_over_limit"),
+        ("a PNG cut in half", cut, ImageType::Png, "image_truncated"),
+        (
+            "a PNG with bytes after it",
+            trailing,
+            ImageType::Png,
+            "image_trailing_data",
+        ),
+        (
+            "a progressive JPEG",
+            images::PROGRESSIVE_JPEG.to_vec(),
+            ImageType::Jpeg,
+            "image_malformed",
+        ),
+        (
+            "a PNG with orientation 6",
+            images::png_with_orientation(6),
+            ImageType::Png,
+            "image_unsupported_orientation",
+        ),
+        (
+            "a JPEG with a GPS latitude",
+            images::jpeg_with_location(),
+            ImageType::Jpeg,
+            "image_location_metadata",
+        ),
+        (
+            "a PNG that names its author",
+            images::png_with_author(),
+            ImageType::Png,
+            "image_personal_metadata",
+        ),
+    ];
+    let scanner = ImageScanner::new();
+    for (name, bytes, declared, pinned) in &table {
+        let verdict = Verdict::of(&scanner.scan(bytes, *declared));
+        assert_eq!(
+            verdict.as_str(),
+            *pinned,
+            "the verdict on {name} changed. Raise SCANNER_REVISION in src/scan.rs, so that \
+             the hub does not reuse verdicts the old scanner kept, and then pin the new verdict here"
+        );
     }
 }

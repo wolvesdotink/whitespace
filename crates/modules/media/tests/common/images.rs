@@ -44,6 +44,30 @@ fn png_with(width: u32, height: u32, seed: u8, texts: &[(&str, &str)], frames: u
     out
 }
 
+/// A PNG with an EXIF block that holds the orientation `orientation`.
+pub fn png_with_orientation(orientation: u8) -> Vec<u8> {
+    // Little-endian TIFF: one directory at 8 with one entry, the
+    // orientation (0x0112) as one SHORT.
+    let mut tiff = b"II\x2a\x00\x08\x00\x00\x00".to_vec();
+    tiff.extend_from_slice(&[1, 0]);
+    tiff.extend_from_slice(&[0x12, 0x01, 3, 0, 1, 0, 0, 0, orientation, 0, 0, 0]);
+    tiff.extend_from_slice(&[0, 0, 0, 0]);
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, 8, 6);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap_or_else(|err| panic!("{err}"));
+        writer
+            .write_chunk(png::chunk::eXIf, &tiff)
+            .unwrap_or_else(|err| panic!("{err}"));
+        writer
+            .write_image_data(&pixels(8, 6, 0))
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    out
+}
+
 /// A small RGB PNG that the scan accepts. Each `seed` gives other bytes.
 pub fn png(seed: u8) -> Vec<u8> {
     png_with(8, 6, seed, &[], 1)
