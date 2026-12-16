@@ -233,10 +233,8 @@ fn jpeg_bombs() {
         with_limits(small, &jpeg, ImageType::Jpeg),
         Err(Refusal::OverLimit(Limit::Pixels))
     );
-    // The fixtures are 16 by 12 with 4:2:0 sampling: the RGB output, and
-    // 128 bytes per column of the padded width per component for the row
-    // buffers, times the largest vertical sampling factor, 2.
-    let baseline_bytes = 16 * 12 * 3 + 16 * 128 * 2 * 3;
+    // The fixtures are 16 by 12 with 4:2:0 sampling.
+    let baseline_bytes = jpeg_decoded_bytes(16, 12, &[(2, 2), (1, 1), (1, 1)]);
     let small = Limits {
         max_decoded_bytes: baseline_bytes - 1,
         ..Limits::DEFAULT
@@ -252,8 +250,29 @@ fn jpeg_bombs() {
     assert!(with_limits(enough, &jpeg, ImageType::Jpeg).is_ok());
 }
 
+/// The decoder's memory beyond its output, for an image of `width` by
+/// `height` with this sampling, as the crate README states it: for each
+/// component three rows of MCUs of its samples, across the blocks the scan
+/// codes, and one row of the image for each component after the first.
+fn jpeg_decoded_bytes(width: u64, height: u64, sampling: &[(u64, u64)]) -> u64 {
+    let h_max = sampling.iter().map(|s| s.0).max().unwrap();
+    let mcus_x = width.div_ceil(8 * h_max);
+    let components = sampling.len() as u64;
+    let rows: u64 = if components == 1 {
+        3 * 8 * width.div_ceil(8) * 8
+    } else {
+        sampling
+            .iter()
+            .map(|&(h, v)| 3 * 8 * v * mcus_x * 8 * h)
+            .sum()
+    };
+    let channels = if components == 1 { 1 } else { 3 };
+    width * height * channels + rows + (components - 1) * width
+}
+
 /// A sequential JPEG has one scan with every component, so the decoder
-/// needs no room for the coefficients of the whole image.
+/// needs no room for the coefficients of the whole image, only for three
+/// rows of MCUs.
 #[test]
 fn a_sequential_jpeg_needs_no_room_for_coefficients() {
     let interleaved = crafted_jpeg(
@@ -267,13 +286,17 @@ fn a_sequential_jpeg_needs_no_room_for_coefficients() {
             data: 64 * 48 / 64 * 3 * 2 / 8,
         }],
     );
+    // The output, three rows of 8 samples of 64 for each component, and
+    // two upsampled rows.
+    let bytes = 64 * 48 * 3 + 3 * 3 * 8 * 64 + 2 * 64;
+    assert_eq!(bytes, jpeg_decoded_bytes(64, 48, &[(1, 1); 3]));
     let output_only = Limits {
-        max_decoded_bytes: 64 * 48 * 3 + 64 * 128 * 3,
+        max_decoded_bytes: bytes,
         ..Limits::DEFAULT
     };
     assert!(with_limits(output_only, &interleaved, ImageType::Jpeg).is_ok());
     let less = Limits {
-        max_decoded_bytes: 64 * 48 * 3 + 64 * 128 * 3 - 1,
+        max_decoded_bytes: bytes - 1,
         ..Limits::DEFAULT
     };
     assert_eq!(
@@ -329,15 +352,15 @@ fn missing_entropy_data_is_truncated() {
     assert_eq!(inspect(&cut, ImageType::Jpeg), Err(Refusal::Truncated));
 }
 
-/// The row buffers grow with the largest vertical sampling factor, also
-/// when chroma is sampled higher than luma.
+/// The buffers of each component grow with its sampling factors.
 #[test]
 fn jpeg_row_buffers_follow_the_sampling() {
     for sampling in [
-        [(1, 4), (1, 1), (1, 1)],
-        [(2, 4), (1, 1), (1, 1)],
-        [(4, 2), (1, 1), (1, 1)],
-        [(4, 1), (2, 1), (1, 1)],
+        [(1, 4), (1, 2), (1, 2)],
+        [(2, 2), (1, 1), (1, 1)],
+        [(4, 1), (2, 1), (2, 1)],
+        [(3, 1), (3, 1), (3, 1)],
+        [(2, 2), (1, 2), (1, 2)],
     ] {
         let h_max = sampling.iter().map(|s| s.0).max().unwrap();
         let v_max = sampling.iter().map(|s| s.1).max().unwrap();
@@ -356,8 +379,7 @@ fn jpeg_row_buffers_follow_the_sampling() {
                 data: (blocks * 2).div_ceil(8) as usize,
             }],
         );
-        let padded = u64::from(width).div_ceil(8 * h_max) * 8 * h_max;
-        let bytes = u64::from(width) * u64::from(height) * 3 + padded * 128 * v_max * 3;
+        let bytes = jpeg_decoded_bytes(width.into(), height.into(), &sampling);
         let limits = |max| Limits {
             max_decoded_bytes: max,
             ..Limits::DEFAULT
@@ -1570,7 +1592,7 @@ type FrameChange = fn(&mut Vec<u8>);
 #[test]
 fn each_jpeg_header_check_gives_its_reason() {
     let soi = vec![0xFF, 0xD8];
-    let dqt = segment(0xDB, &[0; 65]);
+    let dqt = segment(0xDB, &[[0].as_slice(), &[1; 64]].concat());
     let mut dht = Vec::new();
     for class in [0x00, 0x10] {
         let mut body = vec![class, 1];
@@ -1825,14 +1847,70 @@ fn each_jpeg_header_check_gives_its_reason() {
         check(&[&soi, &dqt, &dht, &sof, &eoi]),
         malformed("a JPEG without a scan")
     );
+
+    // Quantisation tables: an entry of 0 or above 32767, a component that
+    // names a table other than 0 to 3, and a scan whose component's table
+    // is not defined.
+    for (precision, entry) in [(0u8, 0u16), (1, 0), (1, 32768), (1, 65535)] {
+        let mut body = vec![precision << 4];
+        for k in 0..64 {
+            let value = if k == 63 { entry } else { 1 };
+            if precision == 1 {
+                body.extend_from_slice(&value.to_be_bytes());
+            } else {
+                body.push(value as u8);
+            }
+        }
+        assert_eq!(
+            check(&[&soi, &segment(0xDB, &body), &dht, &sof, &sos, &data, &eoi]),
+            malformed("a JPEG quantisation table entry outside 1 to 32767"),
+            "{precision} {entry}"
+        );
+    }
+    let mut body = vec![0x10];
+    for _ in 0..64 {
+        body.extend_from_slice(&32767u16.to_be_bytes());
+    }
+    assert_eq!(
+        check(&[&soi, &segment(0xDB, &body), &dht, &sof, &sos, &data, &eoi]),
+        Ok(())
+    );
+    let mut table_4 = frame_body;
+    table_4[8] = 4;
+    assert_eq!(
+        check(&[
+            &soi,
+            &dqt,
+            &dht,
+            &segment(0xC0, &table_4),
+            &sos,
+            &data,
+            &eoi
+        ]),
+        malformed("a JPEG component with a quantisation table other than 0 to 3")
+    );
+    let mut table_1 = frame_body;
+    table_1[8] = 1;
+    assert_eq!(
+        check(&[
+            &soi,
+            &dqt,
+            &dht,
+            &segment(0xC0, &table_1),
+            &sos,
+            &data,
+            &eoi
+        ]),
+        malformed("a JPEG scan without its quantisation table")
+    );
 }
 
-/// Two samplings the walk passes and zune-jpeg 0.5.15 refuses: a luma
-/// factor of 3 across, which it cannot upsample to, and Y 1x4 with chroma
-/// 1x2, whose data it does not decode. Both are refused, with the
-/// decoder's reason.
+/// Two samplings that libjpeg decodes with routines of its own: a luma
+/// factor of 3 across over chroma of 1, which its generic upsampler
+/// repeats, is refused; Y 1x4 with chroma 1x2 is 4:4:0 with taller MCUs,
+/// which it upsamples as 4:4:0, and passes.
 #[test]
-fn samplings_the_decoder_refuses_are_refused() {
+fn samplings_by_libjpeg_routine() {
     let one_scan = |blocks: usize| {
         vec![Scan {
             components: vec![0, 1, 2],
@@ -1847,7 +1925,9 @@ fn samplings_the_decoder_refuses_are_refused() {
             ImageType::Jpeg
         )
         .map(|_| ()),
-        Err(Refusal::Malformed("the JPEG headers do not decode"))
+        Err(Refusal::Malformed(
+            "a JPEG chroma sampling other than 4:4:4, 4:2:2, 4:2:0 and 4:4:0"
+        ))
     );
     // 8 by 32 is one MCU of 4 + 2 + 2 blocks.
     assert_eq!(
@@ -1856,7 +1936,7 @@ fn samplings_the_decoder_refuses_are_refused() {
             ImageType::Jpeg
         )
         .map(|_| ()),
-        Err(Refusal::Malformed("the JPEG data does not decode"))
+        Ok(())
     );
 }
 
@@ -1890,7 +1970,8 @@ fn jpeg_segments_carry_only_their_fields() {
         let mut left = bytes;
         while left > 0 {
             let n = left.min(65 * 1000);
-            out = jpeg_insert(&out, 0xDB, &vec![0; n]);
+            let table = [[3].as_slice(), &[1; 64]].concat();
+            out = jpeg_insert(&out, 0xDB, &table.repeat(n / 65));
             left -= n;
         }
         out
@@ -2566,50 +2647,71 @@ fn a_sequential_jpeg_has_one_scan_of_every_component() {
     }
 }
 
-/// With more than one component, luma must have the largest sampling
-/// factors, every other factor must divide them, and an MCU may hold at
-/// most 10 blocks. zune-jpeg misplaces chroma sampled more finely than
-/// luma across, and libjpeg refuses the other two.
-#[test]
-fn jpeg_sampling_that_decoders_disagree_on_is_refused() {
-    let jpeg = |sampling: &[(u8, u8)]| {
-        let mcus = 64usize.div_ceil(8 * usize::from(sampling.iter().map(|s| s.0).max().unwrap()))
-            * 64usize.div_ceil(8 * usize::from(sampling.iter().map(|s| s.1).max().unwrap()));
-        let blocks: usize = sampling
+/// A JPEG of 64 by 64 pixels with this sampling, every block flat grey.
+fn sampled_jpeg(sampling: &[(u8, u8)], width: u16, height: u16) -> Vec<u8> {
+    let h_max = usize::from(sampling.iter().map(|s| s.0).max().unwrap());
+    let v_max = usize::from(sampling.iter().map(|s| s.1).max().unwrap());
+    let mcus = usize::from(width).div_ceil(8 * h_max) * usize::from(height).div_ceil(8 * v_max);
+    let blocks: usize = if sampling.len() == 1 {
+        usize::from(width).div_ceil(8) * usize::from(height).div_ceil(8)
+    } else {
+        sampling
             .iter()
             .map(|&(h, v)| mcus * usize::from(h) * usize::from(v))
-            .sum();
-        crafted_jpeg(
-            0xC0,
-            64,
-            64,
-            sampling,
-            &[Scan {
-                components: (0..sampling.len() as u8).collect(),
-                spectral: (0, 63),
-                data: (blocks * 2).div_ceil(8),
-            }],
-        )
+            .sum()
     };
+    crafted_jpeg(
+        0xC0,
+        width,
+        height,
+        sampling,
+        &[Scan {
+            components: (0..sampling.len() as u8).collect(),
+            spectral: (0, 63),
+            data: (blocks * 2).div_ceil(8),
+        }],
+    )
+}
+
+/// The decoder computes grey at any sampling factors, and three components
+/// whose chroma is upsampled by 1 or 2 each way, the same for both, with
+/// luma sampled most finely: 4:4:4, 4:2:2, 4:2:0 and 4:4:0, also with
+/// larger MCUs. Everything else is refused, and an MCU may hold at most 10
+/// blocks.
+#[test]
+fn jpeg_samplings_the_decoder_computes_pass() {
+    let jpeg = |sampling: &[(u8, u8)]| sampled_jpeg(sampling, 64, 64);
     for sampling in [
         [(1, 1), (1, 1), (1, 1)],
         [(2, 1), (1, 1), (1, 1)],
         [(2, 2), (1, 1), (1, 1)],
         [(1, 2), (1, 1), (1, 1)],
-        [(4, 1), (1, 1), (1, 1)],
-        [(4, 2), (1, 1), (1, 1)],
-        [(2, 2), (1, 2), (2, 1)],
-        [(1, 3), (1, 1), (1, 3)],
+        [(4, 1), (2, 1), (2, 1)],
+        [(1, 4), (1, 2), (1, 2)],
+        [(2, 2), (1, 2), (1, 2)],
+        [(2, 1), (2, 1), (2, 1)],
+        [(3, 1), (3, 1), (3, 1)],
+        [(1, 3), (1, 3), (1, 3)],
     ] {
         assert!(
             inspect(&jpeg(&sampling), ImageType::Jpeg).is_ok(),
             "{sampling:?}"
         );
     }
-    let fraction = Err(Refusal::Malformed(
-        "a JPEG whose chroma is not luma's sampling divided by a whole number",
+    let other = Err(Refusal::Malformed(
+        "a JPEG chroma sampling other than 4:4:4, 4:2:2, 4:2:0 and 4:4:0",
     ));
     for sampling in [
+        // Ratios of 3 or 4.
+        [(4, 1), (1, 1), (1, 1)],
+        [(4, 2), (1, 1), (1, 1)],
+        [(3, 1), (1, 1), (1, 1)],
+        [(1, 3), (1, 1), (1, 3)],
+        // Two different ratios.
+        [(2, 2), (1, 2), (2, 1)],
+        [(2, 2), (2, 2), (1, 1)],
+        [(2, 1), (1, 1), (2, 1)],
+        // Chroma sampled more finely than luma, or not dividing it.
         [(1, 1), (2, 1), (2, 1)],
         [(1, 1), (2, 2), (2, 2)],
         [(1, 2), (2, 1), (1, 1)],
@@ -2619,17 +2721,15 @@ fn jpeg_sampling_that_decoders_disagree_on_is_refused() {
     ] {
         assert_eq!(
             inspect(&jpeg(&sampling), ImageType::Jpeg),
-            fraction,
+            other,
             "{sampling:?}"
         );
     }
-    // At 10 blocks an MCU passes, at 11 it does not.
-    for sampling in [[(4, 2), (1, 1), (1, 1)], [(2, 2), (2, 2), (1, 2)]] {
-        assert!(
-            inspect(&jpeg(&sampling), ImageType::Jpeg).is_ok(),
-            "{sampling:?}"
-        );
-    }
+    // At 10 blocks an MCU reaches the sampling check, at 11 it does not.
+    assert_eq!(
+        inspect(&jpeg(&[(4, 2), (1, 1), (1, 1)]), ImageType::Jpeg),
+        other
+    );
     for sampling in [
         [(4, 2), (2, 1), (1, 1)],
         [(4, 4), (1, 1), (1, 1)],
@@ -2642,79 +2742,33 @@ fn jpeg_sampling_that_decoders_disagree_on_is_refused() {
         );
     }
     // A grey JPEG decodes as one block per MCU whatever its factors.
-    assert!(inspect(&jpeg(&[(2, 2)]), ImageType::Jpeg).is_ok());
+    for sampling in [(2, 2), (1, 3), (4, 4)] {
+        assert!(inspect(&jpeg(&[sampling]), ImageType::Jpeg).is_ok());
+    }
 }
 
-/// libjpeg-turbo upsamples chroma at half luma's horizontal rate (and the
-/// same or half its vertical rate) smoothly only when it is more than 2
-/// samples wide, and repeats each sample otherwise; zune-jpeg always
-/// smooths. So an image with such chroma must be at least 5 pixels wide.
-/// Other samplings are upsampled alike by both at any width.
+/// libjpeg-turbo upsamples chroma at half luma's horizontal rate smoothly
+/// only when it is more than 2 samples wide, and repeats each sample
+/// otherwise. The decoder does the same, so narrow images pass at every
+/// width; `src/reference.rs` checks their pixels.
 #[test]
-fn chroma_too_narrow_for_smooth_upsampling_is_refused() {
-    let jpeg = |sampling: &[(u8, u8)], width: u16, height: u16| {
-        let h_max = usize::from(sampling.iter().map(|s| s.0).max().unwrap());
-        let v_max = usize::from(sampling.iter().map(|s| s.1).max().unwrap());
-        let mcus = usize::from(width).div_ceil(8 * h_max) * usize::from(height).div_ceil(8 * v_max);
-        let blocks: usize = sampling
-            .iter()
-            .map(|&(h, v)| mcus * usize::from(h) * usize::from(v))
-            .sum();
-        crafted_jpeg(
-            0xC0,
-            width,
-            height,
-            sampling,
-            &[Scan {
-                components: (0..sampling.len() as u8).collect(),
-                spectral: (0, 63),
-                data: (blocks * 2).div_ceil(8),
-            }],
-        )
-    };
-    let narrow = Err(Refusal::Malformed(
-        "a JPEG too narrow for libjpeg's smooth chroma upsampling",
-    ));
+fn narrow_images_pass() {
     for sampling in [
         [(2, 1), (1, 1), (1, 1)],
         [(2, 2), (1, 1), (1, 1)],
         [(2, 2), (1, 2), (1, 2)],
         [(4, 1), (2, 1), (2, 1)],
-        [(4, 1), (2, 1), (1, 1)],
-        [(2, 2), (1, 2), (2, 1)],
-        [(2, 2), (2, 2), (1, 1)],
+        [(1, 2), (1, 1), (1, 1)],
     ] {
         for height in [1, 8, 9, 17] {
-            for width in [1, 2, 4] {
-                assert_eq!(
-                    inspect(&jpeg(&sampling, width, height), ImageType::Jpeg),
-                    narrow,
+            for width in [1, 2, 3, 4, 5] {
+                assert!(
+                    inspect(&sampled_jpeg(&sampling, width, height), ImageType::Jpeg).is_ok(),
                     "{sampling:?} {width}x{height}"
                 );
             }
-            assert!(
-                inspect(&jpeg(&sampling, 5, height), ImageType::Jpeg).is_ok(),
-                "{sampling:?} 5x{height}"
-            );
         }
     }
-    for sampling in [
-        [(1, 1), (1, 1), (1, 1)],
-        [(1, 2), (1, 1), (1, 1)],
-        [(2, 1), (2, 1), (2, 1)],
-        [(4, 1), (1, 1), (1, 1)],
-        [(4, 2), (1, 1), (1, 1)],
-        [(2, 3), (1, 1), (1, 1)],
-        [(2, 4), (1, 1), (1, 1)],
-    ] {
-        for (width, height) in [(1, 1), (2, 7), (4, 8)] {
-            assert!(
-                inspect(&jpeg(&sampling, width, height), ImageType::Jpeg).is_ok(),
-                "{sampling:?} {width}x{height}"
-            );
-        }
-    }
-    assert!(inspect(&jpeg(&[(2, 2)], 1, 1), ImageType::Jpeg).is_ok());
 }
 
 /// Rewrites the identifiers of the three components in the frame header

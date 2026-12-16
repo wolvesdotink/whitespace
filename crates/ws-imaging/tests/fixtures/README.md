@@ -13,7 +13,7 @@ Every test image is made here, in `tests/common/mod.rs` or in `tests/inspect.rs`
 
 The PNG, APNG and WebP images of the tests are drawn and encoded in code, with the png and image-webp crates, in `tests/common/mod.rs`. EXIF, XMP, IPTC, ICC and text blocks are added in code as well. Inputs no encoder writes are built byte by byte there and in `tests/inspect.rs`: JPEGs with several sequential scans, odd sampling, progressive scans, damaged restart intervals or missing data, marker by marker, and a lossless WebP that names many Huffman groups, bit by bit.
 
-`hints_reference.py` is an independent implementation of the display hints in plain Python. It lists the grey levels of `grey.jpg` as Pillow 12.1.1 decodes them, which are the levels zune-jpeg decodes too. It printed the known answers in `tests/hints.rs`:
+`hints_reference.py` is an independent implementation of the display hints in plain Python. It lists the grey levels of `grey.jpg` as Pillow 12.1.1 decodes them, which the crate's decoder gives exactly. It printed the known answers in `tests/hints.rs`:
 
 ```sh
 python3 -I hints_reference.py

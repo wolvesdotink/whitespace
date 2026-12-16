@@ -1,34 +1,28 @@
-//! Compares the pixels the crate decodes with those of a second decoder.
+//! Compares the pixels the crate decodes with those of a second decoder,
+//! exactly.
 //!
 //! The hub scans and derives hints and previews from the pixels its
 //! decoders give, so these must be the pixels viewers show. The cases in
 //! `tests/fixtures/reference.txt` cover each kind of image the walk
-//! accepts, and some it refuses because the decoders disagree on them.
-//! `tests/fixtures/make_reference.py` made them with Pillow 12.1.1, which
-//! decodes with libjpeg-turbo, libpng's rules and libwebp, as browsers do;
-//! its header says what each check means. Pillow is not needed here.
+//! accepts, and some it refuses. `tests/fixtures/make_reference.py` made
+//! them with Pillow 12.1.1, which decodes with libjpeg-turbo 2.1.5 in its
+//! default path, libpng's rules and libwebp, as browsers do; its header
+//! says what each check means. Pillow is not needed here.
 //!
-//! JPEG decoders may differ a little: zune-jpeg and libjpeg-turbo round
-//! the inverse DCT, the chroma upsampling and the colour conversion
-//! differently. The cases allow 4 levels per channel. In the last row and
-//! the last column they allow more where a component is upsampled at half
-//! luma's rate and the image ends at an even edge inside a block: there
-//! zune-jpeg blends the block's padding into the edge pixel, and libjpeg
-//! repeats the edge sample. They allow 48 levels for padding as encoders
-//! write it and any difference for hostile padding.
+//! The comparison is exact for every format: each case stores a hash of
+//! Pillow's pixels, and the crate's must hash the same, every pixel of
+//! every row and column. For JPEG this holds because the crate's decoder
+//! computes what libjpeg-turbo computes (`src/baseline.rs`) and the walk
+//! refuses every block outside the bounds where libjpeg-turbo's own C and
+//! SIMD routines agree: a DC coefficient outside 11 bits, a dequantised
+//! coefficient or a 16-bit lane of the inverse DCT outside 16 bits, and an
+//! output of the inverse DCT outside -512 to 511 before the range limit.
+//! Cases just inside each bound pass here, and cases just outside are
+//! refused.
 //!
-//! The cases are a sample of a larger comparison run outside the
-//! repository on 2026-12-16: 37,810 JPEG files, every sampling the walk
-//! accepts and some it refuses, at every size from 1 by 1 to 20 by 20 and
-//! at 15 other sizes up to 200 by 150, with padding as encoders write it
-//! and two hostile paddings; restart intervals, 16-bit tables, extended
-//! frames, component identifiers and EXIF orientations; and Pillow's own
-//! output at qualities 1, 50, 95 and 100 with each subsampling. Of the
-//! 31,090 the walk accepts, none
-//! differs by more than 4 levels inside the image. The last row and column
-//! differ by up to 42 levels with encoders' padding and 188 with hostile
-//! padding, only at an even width or height, and never further in. PNG
-//! and WebP decoding is exact.
+//! The cases are a sample of a larger comparison, run with
+//! `tests/fixtures/sweep.py` on 2026-12-16; the crate README gives its
+//! numbers. [`sweep`] is the crate's side of it.
 
 use crate::raster::{Frame, Layout};
 use crate::{ImageType, Limits, Orientation, Refusal, RustProcessor};
@@ -96,35 +90,6 @@ fn pixels_match_the_reference_decoder() {
         let input = hex(input);
         let (rule, expected) = check.split_once(':').unwrap();
         match rule {
-            "near" => {
-                // Within the tolerance inside, and within the edge
-                // tolerance in the last row and the last column.
-                let mut parts = expected.splitn(3, ':');
-                let (tolerance, edge, pixels) = (
-                    parts.next().unwrap().parse::<u8>().unwrap(),
-                    parts.next().unwrap().parse::<u8>().unwrap(),
-                    parts.next().unwrap(),
-                );
-                let (w, h, ours) =
-                    decode(&input, kind, 3).unwrap_or_else(|e| panic!("{name}: {e}"));
-                assert_eq!((w, h), size, "{name}");
-                let theirs = hex(pixels);
-                assert_eq!(ours.len(), theirs.len(), "{name}");
-                let (w, h) = (w as usize, h as usize);
-                for (i, (a, b)) in ours.chunks(3).zip(theirs.chunks(3)).enumerate() {
-                    let (x, y) = (i % w, i / w);
-                    let bound = if x + 1 == w || y + 1 == h {
-                        edge
-                    } else {
-                        tolerance
-                    };
-                    let largest = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
-                    assert!(
-                        largest <= Some(bound),
-                        "{name}: differs by {largest:?} at {x}, {y}"
-                    );
-                }
-            }
             "same" | "spec" => {
                 let (w, h, ours) =
                     decode(&input, kind, 4).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -139,7 +104,7 @@ fn pixels_match_the_reference_decoder() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 210);
+    assert_eq!(cases, 233);
 }
 
 /// The orientation maps against Pillow's `ImageOps.exif_transpose`, which
@@ -170,5 +135,40 @@ fn orientations_match_the_reference() {
         assert_eq!((shown.width, shown.height), size, "{value}");
         let grey: Vec<u8> = shown.pixels.iter().map(|p| p[0]).collect();
         assert_eq!(grey, levels, "{value}");
+    }
+}
+
+/// Decodes every `.jpg`, `.png` and `.webp` file of the directory named by
+/// `WS_IMAGING_SWEEP` and writes, beside each, a `.out` file with the RGB
+/// pixels of its first frame, or `refused <code>: <reason>`, and for a JPEG
+/// whose walk passes the scan a `.peaks` file with the largest dequantised
+/// coefficient, 16-bit lane and output its inverse DCT reaches.
+/// `tests/fixtures/sweep.py` builds the files and compares the output with
+/// Pillow's. Run it with
+/// `cargo test --release -p ws-imaging --lib reference::sweep -- --ignored`.
+#[test]
+#[ignore = "a tool for the comparison with Pillow, run by tests/fixtures/sweep.py"]
+fn sweep() {
+    let Ok(dir) = std::env::var("WS_IMAGING_SWEEP") else {
+        return;
+    };
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let kind = match path.extension().and_then(|e| e.to_str()) {
+            Some("jpg") => ImageType::Jpeg,
+            Some("png") => ImageType::Png,
+            Some("webp") => ImageType::Webp,
+            _ => continue,
+        };
+        let input = std::fs::read(&path).unwrap();
+        let out = match decode(&input, kind, 3) {
+            Ok((_, _, pixels)) => pixels,
+            Err(refusal) => format!("refused {}: {refusal}", refusal.code()).into_bytes(),
+        };
+        std::fs::write(path.with_extension("out"), out).unwrap();
+        if let Some([dequantised, lane, output]) = crate::jpeg::peaks(&input) {
+            let peaks = format!("{dequantised} {lane} {output}");
+            std::fs::write(path.with_extension("peaks"), peaks).unwrap();
+        }
     }
 }

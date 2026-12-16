@@ -139,7 +139,7 @@ fn known_answers() {
     }
 }
 
-/// A grey JPEG, from pixels that libjpeg and zune-jpeg decode alike.
+/// A grey JPEG.
 #[test]
 fn known_answer_for_a_grey_jpeg() {
     let derived = derive(&fixture("grey.jpg"), ImageType::Jpeg);
@@ -294,7 +294,7 @@ fn output_is_deterministic() {
         ));
     }
     let expected = [
-        "baseline.jpg: LzHxyV2?wwoyqRWEjte=kUfjfQfj #050479 312 25f8e3b8acc4f8fa",
+        "baseline.jpg: LzHoH*2?wxoyqRWEjte=kUbGfQfj #050479 312 e0bc4df26bb1c751",
         "png 256x192: L%Heq12Y$5SghpazfQf7gcfQfQfQ #080780 304 99e721d5717653ae",
         "webp 200x150: L%HVCg2Y$5Sghpazjtf7c8jtfQfQ #18e882 305 a85812e7c33c4ae8",
     ];

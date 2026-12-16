@@ -46,6 +46,7 @@
 
 #![forbid(unsafe_code)]
 
+mod baseline;
 mod entropy;
 mod error;
 mod exif;

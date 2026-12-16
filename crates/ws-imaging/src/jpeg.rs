@@ -12,12 +12,8 @@
 //! components and colour transforms the two read differently. Only then
 //! does the decoder run.
 
-use zune_core::bytestream::ZCursor;
-use zune_core::colorspace::ColorSpace;
-use zune_core::options::DecoderOptions;
-use zune_jpeg::JpegDecoder;
-
-use crate::entropy::{self, ScanComponent, Table};
+use crate::baseline::{self, Coding, Component, Decoder, Plan, Quantisation, Ratio};
+use crate::entropy::{self, Blocks, ScanComponent, Table};
 use crate::raster::{Frame, Layout};
 use crate::{
     Colour, ColourModel, ImageInfo, ImageType, Limit, Limits, Metadata, Orientation,
@@ -30,6 +26,72 @@ struct Walk<'a> {
     exif: Option<&'a [u8]>,
     icc_profile: bool,
     text: bool,
+    /// The one scan, for the decoder to read again.
+    scan: ScanData,
+    coding: Coding,
+}
+
+/// What the decoder needs to read the scan again: where its data starts,
+/// the Huffman tables as they were when it started, the tables each
+/// component uses and the quantisation table of each component.
+struct ScanData {
+    start: usize,
+    tables: [[Option<Table>; 4]; 2],
+    selectors: Vec<(usize, usize)>,
+    quantisation: Vec<Quantisation>,
+    restart_interval: u16,
+}
+
+impl ScanData {
+    /// The scan as the entropy reader takes it.
+    fn scan(&self, frame: &FrameHeader) -> Result<entropy::Scan<'_>, Refusal> {
+        let missing = Refusal::Malformed("a JPEG scan without its Huffman table");
+        let mut components = Vec::with_capacity(self.selectors.len());
+        for (&(h, v), &(dc, ac)) in frame.sampling.iter().zip(&self.selectors) {
+            components.push(ScanComponent {
+                h,
+                v,
+                dc: self.tables[0]
+                    .get(dc)
+                    .and_then(Option::as_ref)
+                    .ok_or(missing.clone())?,
+                ac: self.tables[1]
+                    .get(ac)
+                    .and_then(Option::as_ref)
+                    .ok_or(missing.clone())?,
+            });
+        }
+        let (h_max, v_max) = frame.max_sampling();
+        Ok(entropy::Scan {
+            width: frame.width,
+            height: frame.height,
+            h_max: h_max as u8,
+            v_max: v_max as u8,
+            components,
+            restart_interval: self.restart_interval,
+        })
+    }
+}
+
+/// Checks each block of the scan against the bounds of
+/// [`baseline::transform`], without keeping its samples.
+struct Bounds<'q> {
+    quantisation: &'q [Quantisation],
+}
+
+impl Blocks for Bounds<'_> {
+    fn block(
+        &mut self,
+        component: usize,
+        _x: u32,
+        _y: u32,
+        coefficients: &entropy::Coefficients,
+    ) -> Result<(), Refusal> {
+        match self.quantisation.get(component) {
+            Some(table) => baseline::check(coefficients, table),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The frame header.
@@ -42,6 +104,8 @@ struct FrameHeader {
     sampling: Vec<(u8, u8)>,
     /// The identifier of each component, which scans refer to.
     ids: Vec<u8>,
+    /// The quantisation table each component names, 0 to 3.
+    tables: Vec<u8>,
 }
 
 impl FrameHeader {
@@ -139,13 +203,39 @@ fn huffman_tables(mut body: &[u8], tables: &mut [[Option<Table>; 4]; 2]) -> Resu
     Ok(())
 }
 
-/// Checks that a DQT segment holds whole tables and nothing else.
-fn quantisation_tables(mut body: &[u8]) -> Result<(), Refusal> {
+/// Reads a DQT segment into the tables it defines, in natural order.
+/// Refuses an entry of 0, which T.81 does not allow (B.2.4.1), and one
+/// above 32767: libjpeg-turbo's SIMD build holds the entries as signed
+/// 16-bit numbers (`ISLOW_MULT_TYPE` is `short` there, `jddctmgr.c`), so it
+/// reads 32768 and above as negative where other decoders do not. Its own
+/// encoder writes no entry above 32767 (`jpeg_add_quant_table`).
+fn quantisation_tables(
+    mut body: &[u8],
+    tables: &mut [Option<Quantisation>; 4],
+) -> Result<(), Refusal> {
+    let bad = Refusal::Malformed("a bad JPEG quantisation table segment");
     while let [precision_and_id, rest @ ..] = body {
-        let len = 64 * (1 + usize::from(precision_and_id >> 4));
-        if precision_and_id >> 4 > 1 || precision_and_id & 0x0F > 3 || rest.len() < len {
-            return Err(Refusal::Malformed("a bad JPEG quantisation table segment"));
+        let wide = precision_and_id >> 4;
+        let id = usize::from(precision_and_id & 0x0F);
+        let len = 64 * (1 + usize::from(wide));
+        if wide > 1 || id > 3 || rest.len() < len {
+            return Err(bad);
         }
+        let mut table = [0u16; 64];
+        for k in 0..64 {
+            let value = if wide == 1 {
+                u16::from_be_bytes([rest[2 * k], rest[2 * k + 1]])
+            } else {
+                u16::from(rest[k])
+            };
+            if value == 0 || value > 32767 {
+                return Err(Refusal::Malformed(
+                    "a JPEG quantisation table entry outside 1 to 32767",
+                ));
+            }
+            table[entropy::natural(k)] = value;
+        }
+        tables[id] = Some(table);
         body = &rest[len..];
     }
     Ok(())
@@ -158,7 +248,9 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let mut jfif = false;
     let mut adobe_transform: Option<u8> = None;
     // DC and AC Huffman tables, as defined so far.
-    let mut tables: [[Option<Table>; 4]; 2] = Default::default();
+    let mut huffman: [[Option<Table>; 4]; 2] = Default::default();
+    let mut quantisation: [Option<Quantisation>; 4] = [None; 4];
+    let mut scan_data: Option<ScanData> = None;
     let mut restart_interval: Option<u16> = None;
     let mut table_bytes = 0u64;
     let mut exif = None;
@@ -245,6 +337,12 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 let sampling: Vec<(u8, u8)> =
                     specs.iter().map(|c| (c[1] >> 4, c[1] & 0x0F)).collect();
                 let ids: Vec<u8> = specs.iter().map(|c| c[0]).collect();
+                let tables: Vec<u8> = specs.iter().map(|c| c[2]).collect();
+                if tables.iter().any(|&t| t > 3) {
+                    return Err(Refusal::Malformed(
+                        "a JPEG component with a quantisation table other than 0 to 3",
+                    ));
+                }
                 if sampling
                     .iter()
                     .any(|&(h, v)| !(1..=4).contains(&h) || !(1..=4).contains(&v))
@@ -268,7 +366,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         "a JPEG with other than 1 or 3 components",
                     ));
                 }
-                check_sampling(&sampling, width)?;
+                check_sampling(&sampling)?;
                 if (1..ids.len()).any(|k| ids[..k].contains(&ids[k])) {
                     return Err(Refusal::Malformed(
                         "two JPEG components with one identifier",
@@ -286,6 +384,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     precision,
                     sampling,
                     ids,
+                    tables,
                 });
             }
             0xDA => {
@@ -332,39 +431,35 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         "a sequential JPEG scan of part of the blocks",
                     ));
                 }
-                let mut scan_components = Vec::with_capacity(components);
-                for (spec, &index) in body[1..1 + 2 * components]
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .zip(&indices)
-                {
-                    let missing = Refusal::Malformed("a JPEG scan without its Huffman table");
-                    let (dc, ac) = (usize::from(spec[1] >> 4), usize::from(spec[1] & 0x0F));
-                    let (h, v) = frame.sampling[index];
-                    scan_components.push(ScanComponent {
-                        h,
-                        v,
-                        dc: tables[0]
-                            .get(dc)
-                            .and_then(Option::as_ref)
-                            .ok_or(missing.clone())?,
-                        ac: tables[1].get(ac).and_then(Option::as_ref).ok_or(missing)?,
-                    });
+                let mut selectors = Vec::with_capacity(components);
+                for spec in body[1..1 + 2 * components].as_chunks::<2>().0 {
+                    selectors.push((usize::from(spec[1] >> 4), usize::from(spec[1] & 0x0F)));
                 }
-                let (h_max, v_max) = frame.max_sampling();
+                // libjpeg takes each component's quantisation table when
+                // its first scan starts (`latch_quant_tables` in
+                // `jdinput.c`).
+                let mut tables = Vec::with_capacity(components);
+                for &t in &frame.tables {
+                    tables.push(quantisation[usize::from(t)].ok_or(Refusal::Malformed(
+                        "a JPEG scan without its quantisation table",
+                    ))?);
+                }
+                let data = ScanData {
+                    start: i,
+                    tables: huffman.clone(),
+                    selectors,
+                    quantisation: tables,
+                    restart_interval: restart_interval.unwrap_or(0),
+                };
                 i = entropy::sequential(
                     bytes,
                     i,
-                    &entropy::Scan {
-                        width: frame.width,
-                        height: frame.height,
-                        h_max: h_max as u8,
-                        v_max: v_max as u8,
-                        components: scan_components,
-                        restart_interval: restart_interval.unwrap_or(0),
+                    &data.scan(frame)?,
+                    &mut Bounds {
+                        quantisation: &data.quantisation,
                     },
                 )?;
+                scan_data = Some(data);
             }
             0xC4 | 0xDB => {
                 table_bytes += body.len() as u64;
@@ -374,7 +469,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     ));
                 }
                 if marker == 0xC4 {
-                    huffman_tables(body, &mut tables)?;
+                    huffman_tables(body, &mut huffman)?;
                 } else {
                     // The decoders take the tables at different times; an
                     // encoder writes them all before the first scan.
@@ -383,7 +478,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                             "a JPEG quantisation table after the first scan",
                         ));
                     }
-                    quantisation_tables(body)?;
+                    quantisation_tables(body, &mut quantisation)?;
                 }
             }
             0xDD => {
@@ -440,10 +535,10 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let Some(frame) = frame else {
         return Err(Refusal::Malformed("a JPEG without a frame header"));
     };
-    if scans == 0 {
+    let Some(scan) = scan_data else {
         return Err(Refusal::Malformed("a JPEG without a scan"));
-    }
-    colour_transform(&frame, jfif, adobe_transform)?;
+    };
+    let coding = colour_transform(&frame, jfif, adobe_transform)?;
     let icc_profile = !icc_pieces.is_empty();
     if icc_profile {
         icc::check(&icc_pieces.assemble()?)?;
@@ -453,32 +548,26 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
         exif,
         icc_profile,
         text,
+        scan,
+        coding,
     })
 }
 
-/// Refuses sampling factors that zune-jpeg 0.5.15 decodes otherwise than
-/// libjpeg, or that libjpeg refuses. With more than one component, the
-/// first (luma) must have the largest factors both ways, and every other
-/// factor must divide it: zune-jpeg misplaces chroma sampled more finely
-/// than luma, and libjpeg does not upsample by fractions. An MCU holds at
-/// most 10 blocks (B.2.3), which libjpeg enforces.
-///
-/// libjpeg-turbo upsamples chroma at half luma's horizontal rate, and the
-/// same or half its vertical rate, with a smooth filter only when the
-/// chroma is more than 2 samples wide (`jdsample.c`, `jinit_upsampler`),
-/// and repeats each sample otherwise; zune-jpeg always smooths. So such
-/// chroma must be at least 3 samples wide: the image at least 5 pixels.
-fn check_sampling(sampling: &[(u8, u8)], width: u32) -> Result<(), Refusal> {
+/// Refuses sampling factors the decoder does not compute exactly as
+/// libjpeg-turbo does. One component passes with any factors: libjpeg
+/// decodes it at full size whatever they are, one block per MCU. With three
+/// components, the first (luma) must have the largest factors, and each
+/// other component's [`Ratio`], luma's factors divided by its own, must be
+/// 1 or 2 each way and the same for both. Those ratios use the routines
+/// the decoder follows; others use libjpeg's generic upsampler, and two
+/// different ratios would mix routines, which the decoder does not do. An
+/// MCU holds at most 10 blocks (B.2.3), which libjpeg enforces.
+fn check_sampling(sampling: &[(u8, u8)]) -> Result<Option<Ratio>, Refusal> {
     let [(h_max, v_max), rest @ ..] = sampling else {
-        return Ok(());
+        return Ok(None);
     };
     if rest.is_empty() {
-        return Ok(());
-    }
-    if rest.iter().any(|&(h, v)| h_max % h != 0 || v_max % v != 0) {
-        return Err(Refusal::Malformed(
-            "a JPEG whose chroma is not luma's sampling divided by a whole number",
-        ));
+        return Ok(None);
     }
     let blocks: u32 = sampling
         .iter()
@@ -487,69 +576,98 @@ fn check_sampling(sampling: &[(u8, u8)], width: u32) -> Result<(), Refusal> {
     if blocks > 10 {
         return Err(Refusal::Malformed("a JPEG MCU of more than 10 blocks"));
     }
-    // The factors divide luma's, so `h_max / h == 2` is exact.
-    let smoothed = rest
-        .iter()
-        .any(|&(h, v)| h_max / h == 2 && matches!(v_max / v, 1 | 2));
-    if smoothed && width.div_ceil(2) <= 2 {
-        return Err(Refusal::Malformed(
-            "a JPEG too narrow for libjpeg's smooth chroma upsampling",
-        ));
+    let ratio = |&(h, v): &(u8, u8)| {
+        (h_max % h == 0 && v_max % v == 0).then(|| Ratio {
+            h: h_max / h,
+            v: v_max / v,
+        })
+    };
+    let ratios: Vec<Option<Ratio>> = rest.iter().map(ratio).collect();
+    match ratios[..] {
+        [Some(first), ..]
+            if matches!((first.h, first.v), (1 | 2, 1 | 2))
+                && ratios.iter().all(|r| *r == Some(first)) =>
+        {
+            Ok(Some(first))
+        }
+        _ => Err(Refusal::Malformed(
+            "a JPEG chroma sampling other than 4:4:4, 4:2:2, 4:2:0 and 4:4:0",
+        )),
     }
-    Ok(())
 }
 
-/// Refuses a three-component JPEG whose colour coding zune-jpeg and libjpeg
-/// read differently. libjpeg takes YCbCr when a JFIF header is present,
-/// otherwise the Adobe transform (0 for RGB, 1 for YCbCr), otherwise RGB
-/// for the component identifiers `R`, `G`, `B` and YCbCr for any others.
-/// zune-jpeg takes RGB for those identifiers whatever the headers say, and
-/// reads transform 0 as CMYK. So RGB passes with those identifiers, no JFIF
-/// header and no transform other than 0, and YCbCr with other identifiers
-/// and no transform other than 1.
+/// Finds the colour coding libjpeg reads a JPEG in (`default_decompress_parms`
+/// in `jdapimin.c`), and refuses the three-component codings other decoders
+/// read otherwise. libjpeg takes YCbCr when a JFIF header is present,
+/// otherwise the Adobe transform (0 for RGB, 1 for YCbCr, YCbCr for any
+/// other value), otherwise RGB for the component identifiers `R`, `G`, `B`
+/// and YCbCr for any others. Decoders differ on the precedence of these
+/// signals, so RGB passes with those identifiers, no JFIF header and no
+/// transform other than 0, and YCbCr with other identifiers and no
+/// transform other than 1.
 fn colour_transform(
     frame: &FrameHeader,
     jfif: bool,
     adobe_transform: Option<u8>,
-) -> Result<(), Refusal> {
+) -> Result<Coding, Refusal> {
     if frame.ids.len() != 3 {
-        return Ok(());
+        return Ok(Coding::Grey);
     }
-    let agreed = if frame.ids == b"RGB" {
-        !jfif && matches!(adobe_transform, None | Some(0))
-    } else {
-        matches!(adobe_transform, None | Some(1))
-    };
-    if !agreed {
-        return Err(Refusal::Malformed(
-            "a JPEG whose colour transform readers disagree on",
-        ));
+    if frame.ids == b"RGB" {
+        if !jfif && matches!(adobe_transform, None | Some(0)) {
+            return Ok(Coding::Rgb);
+        }
+    } else if matches!(adobe_transform, None | Some(1)) {
+        return Ok(Coding::YCbCr);
     }
-    Ok(())
+    Err(Refusal::Malformed(
+        "a JPEG whose colour transform readers disagree on",
+    ))
 }
 
-/// The bytes zune-jpeg 0.5.15 holds for the image, read from its source and
-/// measured: the RGB output, and its buffers for a row of MCUs and the
-/// upsampling. It would also keep the coefficients of the whole image for
-/// a progressive JPEG, or a sequential one whose first scan lacks a
-/// component (`mcu.rs`, `all_components_in_first_scan`), but the walk
-/// refuses both.
-///
-/// The row buffers of a component (`components.rs`,
-/// `setup_upsample_scanline`, and `raw_coeff` in `mcu.rs`) are 16-bit
-/// samples: a row of MCUs of coefficients, two rows for the upsampler, and
-/// the upsampled rows, which grow with how far the component is upsampled.
-/// Per column of the width padded to whole MCUs, they come to at most 54
-/// bytes times the largest vertical sampling factor, and the upsampler's
-/// scratch row to 16 bytes. The estimate counts 128 bytes times the largest
-/// vertical sampling factor per column and component, which also covers
-/// the scratch row.
-fn decoded_bytes(walk: &Walk<'_>) -> u64 {
+/// The decoder's layout of a frame the walk accepted.
+fn plan(walk: &Walk<'_>) -> Result<Plan, Refusal> {
     let frame = &walk.frame;
     let (h_max, v_max) = frame.max_sampling();
-    let padded_width = u64::from(frame.width).div_ceil(8 * h_max) * 8 * h_max;
-    u64::from(frame.width) * u64::from(frame.height) * 3
-        + padded_width * 128 * v_max * u64::from(frame.components())
+    let single = frame.sampling.len() == 1;
+    let ratio = check_sampling(&frame.sampling)?.unwrap_or(Ratio { h: 1, v: 1 });
+    let mcus_x = u64::from(frame.width).div_ceil(8 * h_max);
+    let mut components = Vec::with_capacity(frame.sampling.len());
+    for (index, (&(h, v), &quantisation)) in frame
+        .sampling
+        .iter()
+        .zip(&walk.scan.quantisation)
+        .enumerate()
+    {
+        let ratio = if index == 0 {
+            Ratio { h: 1, v: 1 }
+        } else {
+            ratio
+        };
+        let width = frame.width.div_ceil(u32::from(ratio.h));
+        let height = frame.height.div_ceil(u32::from(ratio.v));
+        // A scan of one component codes one block per MCU.
+        let (rows, stride) = if single {
+            (8, u64::from(width).div_ceil(8) * 8)
+        } else {
+            (8 * u32::from(v), mcus_x * 8 * u64::from(h))
+        };
+        components.push(Component {
+            ratio,
+            width,
+            height,
+            rows,
+            stride: u32::try_from(stride).map_err(|_| Refusal::OverLimit(Limit::Width))?,
+            quantisation,
+        });
+    }
+    Ok(Plan {
+        width: frame.width,
+        height: frame.height,
+        coding: walk.coding,
+        rows: if single { 8 } else { 8 * v_max as u32 },
+        components,
+    })
 }
 
 pub(crate) fn decode(
@@ -565,37 +683,28 @@ pub(crate) fn decode(
 
     let frame = &walk.frame;
     let (w, h) = (u64::from(frame.width), u64::from(frame.height));
+
+    let plan = plan(&walk)?;
     limits
-        .check_frame(frame.width, frame.height, decoded_bytes(&walk))
+        .check_frame(frame.width, frame.height, plan.decoded_bytes())
         .map_err(Refusal::OverLimit)?;
     limits.check_frames(1, w * h).map_err(Refusal::OverLimit)?;
-
-    let options = DecoderOptions::new_safe()
-        .set_strict_mode(true)
-        .set_max_width(limits.max_width as usize)
-        .set_max_height(limits.max_height as usize)
-        .jpeg_set_out_colorspace(ColorSpace::RGB);
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
-    decoder
-        .decode_headers()
-        .map_err(|_| Refusal::Malformed("the JPEG headers do not decode"))?;
-    let size = decoder
-        .output_buffer_size()
-        .ok_or(Refusal::Malformed("the JPEG headers do not decode"))?;
-    if decoder.dimensions() != Some((frame.width as usize, frame.height as usize))
-        || size as u64 != w * h * 3
-    {
-        return Err(Refusal::Malformed("the JPEG headers disagree"));
-    }
-    let mut pixels = crate::allocate(size)?;
-    decoder
-        .decode_into(&mut pixels)
-        .map_err(|_| Refusal::Malformed("the JPEG data does not decode"))?;
+    let mut decoder = Decoder::new(&plan)?;
+    entropy::sequential(
+        bytes,
+        walk.scan.start,
+        &walk.scan.scan(frame)?,
+        &mut decoder,
+    )?;
+    let pixels = decoder.finish();
     sink(
         &Frame {
             width: frame.width,
             height: frame.height,
-            layout: Layout::Rgb,
+            layout: match plan.coding {
+                Coding::Grey => Layout::Grey,
+                Coding::YCbCr | Coding::Rgb => Layout::Rgb,
+            },
             pixels: &pixels,
         },
         orientation,
@@ -621,4 +730,49 @@ pub(crate) fn decode(
             text: walk.text,
         },
     })
+}
+
+/// The largest magnitudes a file's blocks reach, for the comparison in
+/// `src/reference.rs`: of a dequantised coefficient, of a 16-bit lane of
+/// the inverse DCT and of an output of its second pass.
+#[cfg(test)]
+pub(crate) fn peaks(bytes: &[u8]) -> Option<[i64; 3]> {
+    struct Peaks([i64; 3]);
+    impl baseline::Watch for Peaks {
+        fn dequantised(&mut self, value: i64) -> Result<(), Refusal> {
+            self.0[0] = self.0[0].max(value.abs());
+            Ok(())
+        }
+        fn lane(&mut self, value: i64) -> Result<(), Refusal> {
+            self.0[1] = self.0[1].max(value.abs());
+            Ok(())
+        }
+        fn output(&mut self, value: i64) -> Result<(), Refusal> {
+            self.0[2] = self.0[2].max(value.abs());
+            Ok(())
+        }
+    }
+    struct Measure<'q>(&'q [Quantisation], Peaks);
+    impl Blocks for Measure<'_> {
+        fn block(
+            &mut self,
+            component: usize,
+            _x: u32,
+            _y: u32,
+            coefficients: &entropy::Coefficients,
+        ) -> Result<(), Refusal> {
+            let table = self.0.get(component).ok_or(Refusal::Truncated)?;
+            baseline::islow(coefficients, table, &mut [0; 64], &mut self.1)
+        }
+    }
+    let walk = walk(bytes, &Limits::DEFAULT).ok()?;
+    let mut measure = Measure(&walk.scan.quantisation, Peaks([0; 3]));
+    entropy::sequential(
+        bytes,
+        walk.scan.start,
+        &walk.scan.scan(&walk.frame).ok()?,
+        &mut measure,
+    )
+    .ok()?;
+    Some(measure.1.0)
 }

@@ -10,29 +10,24 @@ libjpeg-turbo 2.1.5, PNG with zlib 1.3.1 and its own filters, and WebP
 with libwebp 1.5.0. Browsers use libjpeg-turbo and libwebp too.
 
 Pillow writes some of the images. Kinds Pillow cannot write, such as JPEGs
-with unusual sampling, scan scripts or colour transforms, and PNGs of every
-bit depth and interlacing, come from the small encoders below. Each line of
-the output is:
+with unusual sampling, chosen coefficients and tables, scan scripts or
+colour transforms, and PNGs of every bit depth and interlacing, come from
+the small encoders below. Pillow decodes JPEG with libjpeg-turbo's defaults:
+the accurate integer inverse DCT, fancy upsampling, no scaling and no draft
+mode. Each line of the output is:
 
     <type> <name> <check> <width> <height> <input hex>
 
 where <check> is one of:
 
-- `near:<tolerance>:<edge>:<hex>`: the RGB pixels Pillow decodes. Each
-  channel of the crate's pixels may differ by at most the tolerance, and
-  in the last row and the last column by at most the edge tolerance: there
-  zune-jpeg blends the padding of a subsampled block into the edge pixel
-  when the image ends at an even edge inside the block, where libjpeg
-  repeats the edge sample. The edge tolerance is the tolerance where that
-  cannot happen, 48 levels for padding as encoders write it (42 was the
-  most measured), and 255 for hostile padding (188 measured).
 - `same:<fnv1a>`: the FNV-1a hash of the RGBA pixels Pillow decodes; the
-  crate's pixels, as RGBA, must hash the same.
+  crate's pixels, as RGBA, must hash the same, so every pixel must be
+  equal.
 - `spec:<fnv1a>`: the same, for pixels computed here from the PNG
   specification, where Pillow's own result is wrong (see the comment on
   each).
-- `refused:<code>`: the walk must refuse the image, because the crate's
-  decoder shows it otherwise than the reference does.
+- `refused:<code>`: the walk must refuse the image: a kind the crate does
+  not decode, or a block outside the bounds where every decoder agrees.
 
 Animations are compared by their first frame, which is what the hub uses.
 """
@@ -178,11 +173,15 @@ def segment(marker, body):
 
 
 def encode_jpeg(width, height, planes, scans, progressive=False, restart=0, adobe=None, jfif=True, sof=None,
-                pad=None, q16=False, app=b"", fill=0):
+                pad=None, q16=False, app=b"", fill=0, quant=None, coefficients=None):
     """planes: (id, h, v, table, f(x, y) -> sample). scans: (components,
     Ss, Se, Ah, Al). pad: a value per plane for the samples past its edge,
     or None to repeat the edge. fill: 0xFF bytes before each restart marker
-    and the end marker."""
+    and the end marker. quant: the quantisation tables by number, in
+    natural order, as QUANT holds them.
+    coefficients: f(plane, bx, by, block) -> the block's 64 quantised
+    coefficients in zigzag order, given those the encoder computed."""
+    quant = quant or QUANT
     h_max = max(p[1] for p in planes)
     v_max = max(p[2] for p in planes)
     mcus_x = -(-width // (8 * h_max))
@@ -200,12 +199,14 @@ def encode_jpeg(width, height, planes, scans, progressive=False, restart=0, adob
             values = [f(i, j) for j in range(y0, min(y1, height)) for i in range(x0, min(x1, width))]
             return sum(values) / len(values)
 
-        q = QUANT[table]
+        q = quant[table]
         blocks = {}
         for by in range(mcus_y * v):
             for bx in range(mcus_x * h):
                 d = dct([[sample(bx * 8 + i, by * 8 + j) - 128 for i in range(8)] for j in range(8)])
-                blocks[(bx, by)] = [int(round(d[ZIGZAG[k] // 8][ZIGZAG[k] % 8] / q[ZIGZAG[k]])) for k in range(64)]
+                blocks[(bx, by)] = [int(round(d[ZIGZAG[k] // 8][ZIGZAG[k] % 8] / max(1, q[ZIGZAG[k]]))) for k in range(64)]
+                if coefficients is not None:
+                    blocks[(bx, by)] = coefficients(k, bx, by, blocks[(bx, by)])
         comps.append(dict(id=ident, h=h, v=v, table=table, blocks=blocks, bw=-(-cw // 8), bh=-(-ch // 8)))
     out = bytearray(b"\xFF\xD8")
     if jfif:
@@ -214,11 +215,11 @@ def encode_jpeg(width, height, planes, scans, progressive=False, restart=0, adob
         out += segment(0xEE, b"Adobe" + bytes([0, 100, 0, 0, 0, 0, adobe]))
     out += app
     for table in sorted({c["table"] for c in comps}):
-        if q16:
-            values = b"".join(struct.pack(">H", QUANT[table][ZIGZAG[k]]) for k in range(64))
+        if q16 or max(quant[table]) > 255:
+            values = b"".join(struct.pack(">H", quant[table][ZIGZAG[k]]) for k in range(64))
             out += segment(0xDB, bytes([0x10 | table]) + values)
         else:
-            out += segment(0xDB, bytes([table]) + bytes(QUANT[table][ZIGZAG[k]] for k in range(64)))
+            out += segment(0xDB, bytes([table]) + bytes(quant[table][ZIGZAG[k]] for k in range(64)))
     marker = sof or (0xC2 if progressive else 0xC0)
     frame = bytes([8]) + struct.pack(">HH", height, width) + bytes([len(comps)])
     for c in comps:
@@ -407,6 +408,23 @@ def grey_jpeg(width, height, scans=None, **options):
     return encode_jpeg(width, height, [(1, 1, 1, 0, y)], scans or [([0], 0, 63, 0, 0)], **options)
 
 
+def natural_to_zigzag(block):
+    return [block[ZIGZAG[k]] for k in range(64)]
+
+
+def grey_blocks(blocks, table, width=8, height=8, restart=0):
+    """A grey JPEG whose blocks, row by row and repeated as needed, hold
+    these coefficients, and whose quantisation table is this one, both in
+    natural order."""
+    across = -(-width // 8)
+
+    def coefficients(_plane, bx, by, _computed):
+        return natural_to_zigzag(blocks[(by * across + bx) % len(blocks)])
+
+    return encode_jpeg(width, height, [(1, 1, 1, 0, lambda x, y: 128)], [([0], 0, 63, 0, 0)],
+                       quant={0: table}, coefficients=coefficients, restart=restart)
+
+
 # libjpeg's jpeg_simple_progression, and a script in the style of mozjpeg:
 # DC per component, then bands, one refined. The walk refuses both.
 SIMPLE3 = [([0, 1, 2], 0, 0, 0, 1), ([0], 1, 5, 0, 2), ([2], 1, 63, 0, 1), ([1], 1, 63, 0, 1),
@@ -483,9 +501,8 @@ def line(kind, name, data, check, size):
     print(f"{kind} {name} {check} {size[0]} {size[1]} {data.hex()}")
 
 
-def jpeg(name, data, edge=4):
-    size, pixels = decoded(data, "RGB")
-    line("jpeg", name, data, f"near:4:{edge}:{pixels.hex()}", size)
+def jpeg(name, data):
+    same("jpeg", name, data)
 
 
 def same(kind, name, data):
@@ -504,24 +521,15 @@ def pillow(image, **options):
 
 
 SAMPLINGS = [("444", [(1, 1)] * 3), ("422", [(2, 1), (1, 1), (1, 1)]), ("420", [(2, 2), (1, 1), (1, 1)]),
-             ("440", [(1, 2), (1, 1), (1, 1)]), ("411", [(4, 1), (1, 1), (1, 1)]), ("410", [(4, 2), (1, 1), (1, 1)]),
-             ("y22-cb12-cr21", [(2, 2), (1, 2), (2, 1)]), ("y13-cb11-cr13", [(1, 3), (1, 1), (1, 3)]),
-             ("y41-cb21-cr11", [(4, 1), (2, 1), (1, 1)]), ("y22-cb22-cr11", [(2, 2), (2, 2), (1, 1)])]
-# Padding far from the picture's chroma, the most the edge can show.
+             ("440", [(1, 2), (1, 1), (1, 1)]), ("y41-c21", [(4, 1), (2, 1), (2, 1)]),
+             ("y14-c12", [(1, 4), (1, 2), (1, 2)]), ("y22-c12", [(2, 2), (1, 2), (1, 2)]),
+             ("y21-c21", [(2, 1)] * 3)]
+# Samplings libjpeg decodes with routines the crate does not follow.
+OTHER_SAMPLINGS = [("411", [(4, 1), (1, 1), (1, 1)]), ("410", [(4, 2), (1, 1), (1, 1)]),
+                   ("y22-cb12-cr21", [(2, 2), (1, 2), (2, 1)]), ("y13-cb11-cr13", [(1, 3), (1, 1), (1, 3)]),
+                   ("y22-cb22-cr11", [(2, 2), (2, 2), (1, 1)])]
+# Padding far from the picture's chroma.
 HOSTILE = [255, 255, 0]
-
-
-def subsampled(sampling):
-    """Whether a component is upsampled smoothly: at half luma's rate across
-    or down, where zune-jpeg can blend a block's padding into the edge."""
-    h_max, v_max = sampling[0]
-    return any(h_max // h == 2 or v_max // v == 2 for h, v in sampling[1:])
-
-
-def edge_of(sampling, width, height, hostile=False):
-    if not subsampled(sampling) or (width % 2 and height % 2):
-        return 4
-    return 255 if hostile else 48
 
 
 def pillow_picture(width, height):
@@ -535,9 +543,14 @@ def exif_orientation(value):
     return segment(0xE1, b"Exif\0\0" + tiff)
 
 
+def flat(q):
+    return [q] * 64
+
+
 def main():
     w, h = 17, 9
     jpeg("grey", grey_jpeg(w, h))
+    jpeg("grey-22", encode_jpeg(w, h, [(1, 2, 2, 0, ycc(w, h)[0])], [([0], 0, 63, 0, 0)]))
     for name, sampling in SAMPLINGS:
         jpeg(name, colour_jpeg(w, h, sampling))
     s420 = [(2, 2), (1, 1), (1, 1)]
@@ -548,6 +561,8 @@ def main():
     jpeg("420-ids-0-1-2", colour_jpeg(w, h, s420, ids=(0, 1, 2)))
     jpeg("420-ids-9-200-7", colour_jpeg(w, h, s420, ids=(9, 200, 7)))
     jpeg("420-adobe-transform-1", colour_jpeg(w, h, s420, adobe=1))
+    jpeg("444-rgb-ids", colour_jpeg(w, h, [(1, 1)] * 3, ids=(82, 71, 66), jfif=False))
+    jpeg("420-rgb-ids-adobe-transform-0", colour_jpeg(w, h, s420, ids=(82, 71, 66), jfif=False, adobe=0))
     jpeg("420-restart-1", colour_jpeg(w, h, s420, restart=1))
     jpeg("422-restart-2", colour_jpeg(w, h, s422, restart=2))
     # 37 pixels across are 3 MCUs of 16: an interval of one MCU row, and
@@ -559,24 +574,23 @@ def main():
     # the crate turns them as the orientation test pins.
     for orientation in range(1, 9):
         jpeg(f"420-orientation-{orientation}-17x11", colour_jpeg(17, 11, s420, app=exif_orientation(orientation)))
-        jpeg(f"420-orientation-{orientation}-18x12", colour_jpeg(18, 12, s420, app=exif_orientation(orientation)),
-             edge_of(s420, 18, 12))
-    # Even sizes, whole MCUs and not, where the last row and column of
-    # subsampled chroma can differ, with padding as encoders write it and
-    # with hostile padding.
+        jpeg(f"420-orientation-{orientation}-18x12", colour_jpeg(18, 12, s420, app=exif_orientation(orientation)))
+    # Even sizes, whole MCUs and not, with padding as encoders write it and
+    # with hostile padding, which no upsampler may read.
     for name, sampling in SAMPLINGS:
         for width, height in [(8, 8), (26, 14)]:
-            jpeg(f"{name}-{width}x{height}", colour_jpeg(width, height, sampling), edge_of(sampling, width, height))
-            jpeg(f"{name}-{width}x{height}-hostile-padding", colour_jpeg(width, height, sampling, pad=HOSTILE),
-                 edge_of(sampling, width, height, True))
-        jpeg(f"{name}-24x24", colour_jpeg(24, 24, sampling), edge_of(sampling, 24, 24))
-    jpeg("440-100x100", colour_jpeg(100, 100, [(1, 2), (1, 1), (1, 1)]), 48)
-    # The narrowest images libjpeg smooths: chroma at half luma's rate
-    # across, 3 samples wide.
-    for name, sampling in SAMPLINGS[1:3]:
-        jpeg(f"{name}-5x7", colour_jpeg(5, 7, sampling))
-        jpeg(f"{name}-5x8-hostile-padding", colour_jpeg(5, 8, sampling, pad=HOSTILE), edge_of(sampling, 5, 8, True))
-    jpeg("440-1x8", colour_jpeg(1, 8, [(1, 2), (1, 1), (1, 1)]), 48)
+            jpeg(f"{name}-{width}x{height}", colour_jpeg(width, height, sampling))
+            jpeg(f"{name}-{width}x{height}-hostile-padding", colour_jpeg(width, height, sampling, pad=HOSTILE))
+        jpeg(f"{name}-24x24", colour_jpeg(24, 24, sampling))
+    jpeg("440-100x100", colour_jpeg(100, 100, [(1, 2), (1, 1), (1, 1)]))
+    # Narrow images, where libjpeg repeats chroma 2 samples wide or less
+    # and smooths it from 3 samples on.
+    for name, sampling in [("422", s422), ("420", s420)]:
+        for width, height in [(1, 1), (2, 7), (3, 3), (4, 7), (5, 7)]:
+            jpeg(f"{name}-{width}x{height}", colour_jpeg(width, height, sampling))
+        jpeg(f"{name}-4x8-hostile-padding", colour_jpeg(4, 8, sampling, pad=HOSTILE))
+        jpeg(f"{name}-5x8-hostile-padding", colour_jpeg(5, 8, sampling, pad=HOSTILE))
+    jpeg("440-1x8", colour_jpeg(1, 8, [(1, 2), (1, 1), (1, 1)]))
     jpeg("pillow-rgb", pillow(pillow_picture(w, h), format="JPEG", quality=90, keep_rgb=True))
     jpeg("pillow-grey", pillow(pillow_picture(w, h).convert("L"), format="JPEG", quality=90))
     # Pillow at each quality and subsampling, odd and even.
@@ -584,30 +598,66 @@ def main():
         image = pillow_picture(width, height)
         for quality in [1, 50, 95, 100]:
             for sub in [0, 1, 2]:
-                sampling = {0: [(1, 1)] * 3, 1: s422, 2: s420}[sub]
                 jpeg(f"pillow-q{quality}-subsampling-{sub}-{width}x{height}",
-                     pillow(image, format="JPEG", quality=quality, subsampling=sub),
-                     edge_of(sampling, width, height))
-        jpeg(f"pillow-q95-optimize-{width}x{height}", pillow(image, format="JPEG", quality=95, optimize=True),
-             edge_of(s420, width, height))
-    # Pillow's default output at sizes from the review.
-    jpeg("pillow-200x150", pillow(pillow_picture(200, 150), format="JPEG"), 48)
-    jpeg("pillow-100x100", pillow(pillow_picture(100, 100), format="JPEG"), 48)
-    jpeg("pillow-subsampling-1-100x100", pillow(pillow_picture(100, 100), format="JPEG", subsampling=1), 48)
-    # What zune-jpeg 0.5.15 shows otherwise than libjpeg.
+                     pillow(image, format="JPEG", quality=quality, subsampling=sub))
+        jpeg(f"pillow-q95-optimize-{width}x{height}", pillow(image, format="JPEG", quality=95, optimize=True))
+    # Pillow's default output at sizes from the reviews.
+    jpeg("pillow-200x150", pillow(pillow_picture(200, 150), format="JPEG"))
+    jpeg("pillow-100x100", pillow(pillow_picture(100, 100), format="JPEG"))
+    jpeg("pillow-subsampling-1-100x100", pillow(pillow_picture(100, 100), format="JPEG", subsampling=1))
+    for width, height in [(3, 3), (4, 7)]:
+        jpeg(f"pillow-{width}x{height}", pillow(pillow_picture(width, height), format="JPEG"))
+    jpeg("pillow-subsampling-1-4x64", pillow(pillow_picture(4, 64), format="JPEG", subsampling=1))
+    # The bounds of the inverse DCT. A DC-only block with a step of 8 gives
+    # 511 and -512 before the range limit, inside the span libjpeg clamps,
+    # and 512 and -513 outside it.
+    for dc in [511, -512]:
+        jpeg(f"output-bound-dc-{dc}-step-8", grey_blocks([[dc] + [0] * 63], flat(8)))
+    for dc in [512, -513]:
+        refused("jpeg", f"output-bound-dc-{dc}-step-8", grey_blocks([[dc] + [0] * 63], flat(8)), "malformed", (8, 8))
+    # The DC range, 1023 and -1024 inside, also as a prediction from one to
+    # the other; 1024 and -1025 outside.
+    jpeg("dc-1023-then--1024", grey_blocks([[1023] + [0] * 63, [-1024] + [0] * 63], flat(1), 16, 8))
+    for dc in [1024, -1025]:
+        refused("jpeg", f"dc-{dc}", grey_blocks([[dc] + [0] * 63], flat(1)), "malformed", (8, 8))
+    # An AC coefficient at the edge of the output bound: the first across,
+    # with a step of 3, stays inside at 983 and leaves at 984.
+    for c, accepted in [(983, True), (984, False)]:
+        block = [0] * 64
+        block[1] = c
+        data = grey_blocks([block], flat(3))
+        if accepted:
+            jpeg(f"ac-01-{c}", data)
+        else:
+            refused("jpeg", f"ac-01-{c}", data, "malformed", (8, 8))
+    # Quantisation table entries of 32767 pass, of 32768 and 0 do not.
+    table = flat(4)
+    table[63] = 32767
+    jpeg("table-entry-32767", grey_blocks([[100] + [0] * 63], table))
+    for entry in [32768, 65535, 0]:
+        table = flat(4)
+        table[63] = entry
+        refused("jpeg", f"table-entry-{entry}", grey_blocks([[100] + [0] * 63], table), "malformed", (8, 8))
+    # The kinds review round 6 found, which zune-jpeg decoded otherwise
+    # than libjpeg: a disc whose every DC value has 1024 added with a step
+    # of 8, grey blocks of DC 2000 with a step of 8, DC 1023 with 255, DC
+    # 2047 with 16, AC 1023 with 255, and 16-bit tables of 32767, 32768 and
+    # 65535 under a DC of 1.
+    disc = lambda x, y: 40 if (x - 32) ** 2 + (y - 32) ** 2 < 400 else 220
+    refused("jpeg", "disc-dc-plus-1024", encode_jpeg(64, 64, [(1, 1, 1, 0, disc)], [([0], 0, 63, 0, 0)],
+            quant={0: flat(8)}, coefficients=lambda _p, _x, _y, b: [b[0] + 1024] + b[1:]), "malformed", (64, 64))
+    for dc, q in [(2000, 8), (1023, 255), (2047, 16)]:
+        refused("jpeg", f"dc-{dc}-step-{q}", grey_blocks([[dc] + [0] * 63], flat(q)), "malformed", (8, 8))
+    ac = [0] * 64
+    ac[1] = 1023
+    refused("jpeg", "ac-1023-step-255", grey_blocks([ac], flat(255)), "malformed", (8, 8))
+    for entry in [32767, 32768, 65535]:
+        refused("jpeg", f"dc-1-table-{entry}", grey_blocks([[1] + [0] * 63], flat(entry)), "malformed", (8, 8))
+    # Kinds the crate does not decode.
+    for name, sampling in OTHER_SAMPLINGS:
+        refused("jpeg", name, colour_jpeg(w, h, sampling), "malformed", (w, h))
     refused("jpeg", "one-scan-per-component", colour_jpeg(32, 32, s420, [([0], 0, 63, 0, 0), ([1], 0, 63, 0, 0), ([2], 0, 63, 0, 0)]), "malformed", (32, 32))
     refused("jpeg", "chroma-wider-than-luma", colour_jpeg(w, h, [(1, 1), (2, 1), (2, 1)]), "malformed", (w, h))
-    # Chroma at half luma's rate across, 2 samples wide or less: libjpeg
-    # repeats each sample, zune-jpeg smooths.
-    for name, sampling in SAMPLINGS[1:3]:
-        refused("jpeg", f"{name}-4x7", colour_jpeg(4, 7, sampling), "malformed", (4, 7))
-        refused("jpeg", f"{name}-1x1", colour_jpeg(1, 1, sampling), "malformed", (1, 1))
-    for width, height in [(3, 3), (4, 7)]:
-        refused("jpeg", f"pillow-{width}x{height}", pillow(pillow_picture(width, height), format="JPEG"), "malformed", (width, height))
-    refused("jpeg", "pillow-subsampling-1-4x64", pillow(pillow_picture(4, 64), format="JPEG", subsampling=1), "malformed", (4, 64))
-    # Progressive JPEGs: zune-jpeg and libjpeg show damaged scans
-    # differently, so the walk refuses every progressive file, complete or
-    # not.
     image = pillow_picture(w, h)
     refused("jpeg", "grey-progressive", grey_jpeg(w, h, SIMPLE1, progressive=True), "malformed", (w, h))
     refused("jpeg", "420-progressive", colour_jpeg(w, h, s420, SIMPLE3, progressive=True), "malformed", (w, h))

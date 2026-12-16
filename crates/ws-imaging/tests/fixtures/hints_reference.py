@@ -118,7 +118,7 @@ def grey_gradient(width, height):
 
 
 # The 16 by 12 grey levels of grey.jpg as Pillow 12.1.1 (libjpeg) decodes
-# them. zune-jpeg 0.5.15 decodes the same levels.
+# them, which the crate's decoder gives exactly.
 GREY_JPEG = [
     15, 19, 25, 30, 35, 40, 46, 50, 55, 59, 65, 70, 75, 80, 86, 90,
     28, 32, 38, 43, 48, 53, 59, 63, 69, 74, 79, 84, 89, 94, 100, 104,
