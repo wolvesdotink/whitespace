@@ -54,7 +54,7 @@ impl ProviderDescription {
             return Err(Error::OverLimit);
         }
         versions.sort_unstable();
-        if versions[0] == 0 || versions.windows(2).any(|pair| pair[0] == pair[1]) {
+        if versions.first() == Some(&0) || versions.array_windows().any(|[a, b]| a == b) {
             return Err(Error::Malformed);
         }
         check_max_object_size(max_object_size)?;

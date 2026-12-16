@@ -631,6 +631,7 @@ async fn a_left_export_returns_its_permit_when_the_database_stops_answering(pool
     // one either.
     proxy.freeze();
     writing.release();
+    // check-allow(test-clock): gives the writer time to block on the frozen database; the assertion below holds however long it takes.
     tokio::time::sleep(Duration::from_millis(100)).await;
     drop(response);
     permit_returned(&single).await;

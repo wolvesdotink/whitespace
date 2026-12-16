@@ -1,8 +1,8 @@
 import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Platform, StyleSheet, type View } from "react-native";
 import { useTheme } from "../theme/ThemeProvider";
+import { webElement } from "../web";
 import {
-  type Animatable,
   animateOnWeb,
   OPENING_MIN_BUDGET,
   openingTiming,
@@ -62,12 +62,7 @@ export function Opening({
     const timer = setTimeout(() => latest.current.onReveal(), reveal * plan.factor);
     if (web) {
       // Animated's web driver runs in JS. Let the browser composite instead.
-      const stop = animateOnWeb(
-        frame.current as unknown as Animatable | null,
-        mark.current as unknown as Animatable | null,
-        plan,
-        done,
-      );
+      const stop = animateOnWeb(webElement(frame.current), webElement(mark.current), plan, done);
       return () => {
         clearTimeout(timer);
         stop();

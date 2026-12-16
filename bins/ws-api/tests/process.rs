@@ -39,6 +39,7 @@ fn database_url(pool: &PgPool) -> String {
 }
 
 fn system_now() -> u64 {
+    // check-allow(test-clock): the ws-api process under test reads the system clock.
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
@@ -499,9 +500,7 @@ async fn with_hosted_storage_off_expired_grants_are_removed(pool: PgPool) {
         .migrate(&pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
+    let now = system_now();
     let now = i64::try_from(now).unwrap_or(i64::MAX);
     for (seed, expires_at) in [(1u8, 1_000_i64), (2, now + 3600)] {
         sqlx::query(
@@ -615,9 +614,7 @@ async fn unbound_storage(pool: &PgPool, dir: &TempDir) -> (Vec<u8>, std::path::P
         AccountId, ContentId, GrantId, KeyId, MediaType, ProviderId, UnixTime, UploadGrant,
         UploadGrantFields,
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
+    let now = system_now();
     let key = ws_crypto::SigningKey::from_random_seed(
         ws_crypto::SignatureAlgorithm::MlDsa65,
         &GRANT_SEED,

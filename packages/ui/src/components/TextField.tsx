@@ -71,8 +71,7 @@ export function TextField({
     Platform.OS === "web"
       ? describedBy === ""
         ? {}
-        : // React Native's types do not list the attribute; react-native-web passes it on.
-          ({ "aria-describedby": describedBy } as object)
+        : { "aria-describedby": describedBy }
       : described === ""
         ? {}
         : { accessibilityHint: described };

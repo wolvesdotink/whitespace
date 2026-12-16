@@ -2019,4 +2019,173 @@ mod tests {
         assert!(debug.contains("<redacted>"), "{debug}");
         Ok(())
     }
+
+    // The root README restates the settings and the rate limit budgets in
+    // tables. These tests read the tables and compare them with the code,
+    // so a change to one fails until the other follows.
+
+    const README: &str = include_str!("../../../README.md");
+
+    /// The cells of the rows of every Markdown table in `text` whose header
+    /// starts with the cell `first`.
+    fn table_rows<'a>(text: &'a str, first: &str) -> Vec<Vec<&'a str>> {
+        let cells = |line: &'a str| -> Option<Vec<&'a str>> {
+            let inner = line.trim().strip_prefix('|')?.strip_suffix('|')?;
+            Some(inner.split('|').map(str::trim).collect())
+        };
+        let mut rows = Vec::new();
+        let mut lines = text.lines();
+        while let Some(line) = lines.next() {
+            if cells(line).is_some_and(|header| header.first() == Some(&first)) {
+                lines.next(); // the separator
+                rows.extend(lines.by_ref().map_while(cells));
+            }
+        }
+        rows
+    }
+
+    /// The text between the first two backticks of `cell`.
+    fn code(cell: &str) -> Option<&str> {
+        cell.split('`').nth(1).filter(|_| cell.starts_with('`'))
+    }
+
+    /// The variables of the settings tables, each with its default when
+    /// the table gives it as a value in backticks.
+    fn documented_settings() -> Vec<(String, Option<String>)> {
+        table_rows(README, "Variable")
+            .into_iter()
+            .filter_map(|row| {
+                let name = code(row.first()?)?.to_owned();
+                Some((
+                    name,
+                    row.get(1).and_then(|cell| code(cell)).map(str::to_owned),
+                ))
+            })
+            .collect()
+    }
+
+    /// Parses with the files of `files`, the settings of [`parse`] and
+    /// `pairs`, and records every variable the parse asked for.
+    fn parse_recording(
+        files: &Files,
+        pairs: &[(&str, &str)],
+    ) -> (
+        Result<Config, ConfigError>,
+        std::collections::BTreeSet<String>,
+    ) {
+        let root = files.path("root.public");
+        let certificates = files.path("hub.cert");
+        let mut map: HashMap<&str, &str> = HashMap::from([
+            (ROOT_KEY_FILE, root.as_str()),
+            (CERTIFICATES, certificates.as_str()),
+            (MEDIA_KEY_SEED, SEED),
+            (DIRECTORY_KEY_SEED, DIRECTORY_SEED),
+        ]);
+        map.extend(pairs.iter().copied());
+        let asked = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        let config = Config::from_vars(&Vars::new(|name| {
+            asked.borrow_mut().insert(name.to_owned());
+            map.get(name).map(|v| (*v).to_owned())
+        }));
+        (config, asked.into_inner())
+    }
+
+    fn with_storage_pairs() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("DATABASE_URL", URL),
+            (STORAGE_DIR, DIR),
+            (PROVIDER_ID, PROVIDER),
+            (BASE_URL, HUB_URL),
+            (GRANT_KEY_SEED, GRANT_SEED),
+        ]
+    }
+
+    #[test]
+    fn the_readme_lists_every_setting_the_api_reads_and_no_other() {
+        let files = Files::new();
+        let (config, asked) = parse_recording(&files, &with_storage_pairs());
+        config.unwrap_or_else(|err| panic!("{err}"));
+        let mut documented: std::collections::BTreeSet<String> = documented_settings()
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| name != "WS_API_RATE_LIMIT_<CLASS>")
+            .collect();
+        documented.extend(
+            LimitClass::ALL
+                .iter()
+                .map(|&class| class_var(class).to_owned()),
+        );
+        // Read only to refuse a start that still sets it; the README says
+        // so in the row of the setting that replaced it.
+        documented.insert(RETIRED_GRANT_KEY_SEED.to_owned());
+        let unlisted: Vec<_> = asked.difference(&documented).collect();
+        let unread: Vec<_> = documented.difference(&asked).collect();
+        assert!(
+            unlisted.is_empty() && unread.is_empty(),
+            "the API reads {unlisted:?}, which the settings tables of README.md do not list, \
+             and README.md lists {unread:?}, which the API does not read"
+        );
+    }
+
+    #[test]
+    fn the_defaults_in_the_readme_are_the_defaults() {
+        let files = Files::new();
+        let mut checked = 0;
+        for (var, default) in documented_settings() {
+            let Some(default) = default else { continue };
+            let mut pairs = if HOSTED.contains(&var.as_str()) {
+                with_storage_pairs()
+            } else {
+                vec![("DATABASE_URL", URL)]
+            };
+            let without = format!("{:?}", parse_recording(&files, &pairs).0);
+            pairs.push((var.as_str(), default.as_str()));
+            let with = format!("{:?}", parse_recording(&files, &pairs).0);
+            assert_eq!(
+                with, without,
+                "{var}: the README gives the default {default}"
+            );
+            checked += 1;
+        }
+        // Every variable whose README default is a value: 9 shared and
+        // server settings and 7 of hosted storage.
+        assert_eq!(checked, 16);
+    }
+
+    #[test]
+    fn the_readme_rate_limit_table_holds_the_default_budgets() {
+        let budget = |quota: Option<Quota>, none: &str| {
+            quota.map_or(none.to_owned(), |q| {
+                format!("{}/{}", q.requests(), q.per_secs())
+            })
+        };
+        let rows: Vec<(String, String, String)> = table_rows(README, "Class")
+            .into_iter()
+            .filter_map(|row| {
+                Some((
+                    code(row.first()?)?.to_owned(),
+                    (*row.get(2)?).to_owned(),
+                    (*row.get(3)?).to_owned(),
+                ))
+            })
+            .collect();
+        let expected: Vec<(String, String, String)> = LimitClass::ALL
+            .iter()
+            .map(|&class| {
+                let limits = default_class_limits(class);
+                (
+                    class.as_str().to_owned(),
+                    budget(limits.client, "off"),
+                    budget(limits.account, ""),
+                )
+            })
+            .collect();
+        let stale: Vec<_> = rows.iter().filter(|row| !expected.contains(row)).collect();
+        let missing: Vec<_> = expected.iter().filter(|row| !rows.contains(row)).collect();
+        assert!(
+            stale.is_empty() && missing.is_empty() && rows.len() == expected.len(),
+            "the rate limit table of README.md has {stale:?}, but default_class_limits gives \
+             {missing:?} (class, per client, per account)"
+        );
+    }
 }

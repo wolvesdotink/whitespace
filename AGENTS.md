@@ -1,0 +1,58 @@
+# Working in this repository
+
+Read first: [docs/PLAN.md](docs/PLAN.md) (what we build), [CONTRIBUTING.md](CONTRIBUTING.md) (how to build and check), [docs/engineering.md](docs/engineering.md) (how we change code).
+
+## Commands that must pass
+
+```sh
+pnpm check                        # script rules, Biome, rustfmt, clippy; no database (16 threads: 4 s warm, 41 s cold)
+cargo test --workspace --locked   # needs DATABASE_URL, see CONTRIBUTING.md
+pnpm typecheck
+pnpm test
+```
+
+After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.json` and `pnpm --filter @whitespace/api-client generate`.
+
+## Rules and what enforces them
+
+| Rule | Enforced by |
+| --- | --- |
+| No module crate depends on another | test `crates/ws-app/tests/module_boundaries.rs` |
+| Counts only for their owner | tests `apps/mobile/src/__tests__/no-counts.test.ts`, `crates/modules/profiles/tests/no_counts.rs` |
+| Every user-facing string goes through the translation layer, in English and German | tests `apps/mobile/src/__tests__/no-hardcoded-strings.test.ts`, `apps/mobile/src/__tests__/messages.test.ts` |
+| `api/openapi.json` matches the code | test `bins/ws-api/tests/openapi.rs` |
+| The generated client matches `api/openapi.json` | test `packages/api-client/test/generated.test.ts` |
+| Every route has a rate limit class, or the hub does not start | `route_classes` in `bins/ws-api/src/rate_limit.rs`, test `a_route_without_a_class_stops_the_start` in `bins/ws-api/tests/rate_limit.rs` |
+| No `unsafe` | `unsafe_code = "forbid"` in `Cargo.toml` |
+| Licences, advisories, sources of dependencies | `deny.toml`, CI job `deny` |
+| No secrets in the history | CI job `secrets` (trufflehog) |
+| No URL with a user and password, no token literal of the services listed in `SECRET_PATTERNS`; trufflehog in CI is the gate | `scripts/rules.mjs`: `credential-url`, `secret-literal` |
+| The committed WebAssembly module is what the sources build | CI job `crypto-wasm-build` |
+| The crypto crates build for iOS, Android and the web, and pass there | CI jobs `crypto-targets`, `crypto-wasm` |
+| Formatting | `cargo fmt --all --check`, Biome (`pnpm check`) |
+| No clippy warnings | `cargo clippy ... -D warnings` (`pnpm check`, CI job `rust`) |
+| No panic or wrap-around on bytes from strangers | clippy lints for indexing, arithmetic, casts and unwraps, and the calls listed in `clippy.toml`, at the top of `lib.rs` in `ws-crypto`, `ws-protocol`, `ws-storage-http`, `ws-core` (not every panic, and not yet `ws-imaging`, see docs/engineering.md); `scripts/rules.mjs`: `hostile-lints` |
+| An exception to a lint is an `#[expect]` with a reason, so it fails once nothing needs it | clippy `allow_attributes`, `allow_attributes_without_reason` |
+| No `dbg!`, `todo!`, `unimplemented!`, prints in libraries | clippy `dbg_macro`, `todo`, `unimplemented`, `print_stdout`, `print_stderr` |
+| Every public Rust item is documented | `missing_docs` in `Cargo.toml` |
+| A catch-all match arm never stands for a single variant | clippy `match_wildcard_for_single_variants` |
+| No `any`, no non-null `!`, no `@ts-ignore`, exhaustive `switch` | `biome.json`: `noExplicitAny`, `noNonNullAssertion`, `noTsIgnore`, `useExhaustiveSwitchCases` |
+| `@ts-expect-error` states its reason | `scripts/rules.mjs`: `ts-suppression` |
+| Type assertions only go down | `scripts/check.mjs`: `type-assertion`, baseline `scripts/baseline/type-assertions.json` |
+| Tests read no wall clock and do not sleep and then assert | `scripts/rules.mjs`: `test-clock` |
+| README route tables match the routes | `scripts/rules.mjs`: `route-table` |
+| The README settings table matches what `ws-api` reads, with its defaults | tests `the_readme_lists_every_setting_the_api_reads_and_no_other`, `the_defaults_in_the_readme_are_the_defaults`, `the_readme_rate_limit_table_holds_the_default_budgets` in `bins/ws-api/src/config.rs` |
+| No em dashes, sentence-case headings | `scripts/rules.mjs`: `em-dash`, `heading-case` |
+| No home paths or personal email addresses in files | `scripts/rules.mjs`: `home-path`, `email` |
+| Every tool CI downloads is pinned by version and checksum or commit | review |
+| Errors are `ws_core::Problem`; routes use `#[utoipa::path]` | review |
+| Plain words, active voice, no filler | review |
+| Expo packages added with `npx expo install`; no analytics or tracking SDKs | review |
+| Tests claim behaviour; state changes converge | review, see `docs/engineering.md` |
+| A `Problem` code changes only together with the client that reads it (`packages/api-client/src/errors.ts`) | review |
+| Each piece of state has one owner; no copy kept in a second place that can drift | review |
+| Tests assert what a caller sees, not which internal functions were called | review |
+| An owner decision states the alternative it rejected (`docs/engineering.md`, "Decisions") | review |
+| A new crate that reads bytes from strangers is in `HOSTILE_CRATES` | review, see "New crates" in `docs/engineering.md` |
+
+A finding of a per-line rule of `scripts/rules.mjs` that is right to keep takes `check-allow(<rule>): <reason>`, with a reason of at least three words, after the code on its line or alone on the line above. `type-assertion` and `hostile-lints` take no marker: see docs/engineering.md. Add a row here when you add a check.

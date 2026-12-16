@@ -2,7 +2,7 @@
 //! `ws-storage`, a router over its provider, requests through tower and
 //! through a real socket, and a fake hub.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 #[path = "../../../ws-storage/tests/common/mod.rs"]
 mod storage;

@@ -1,6 +1,6 @@
 //! Identifiers and times.
 
-use core::{fmt, str::FromStr};
+use core::{fmt, fmt::Write as _, str::FromStr};
 
 use ws_crypto::{ContentHash, VerifyingKey};
 
@@ -59,9 +59,11 @@ impl ContentId {
 
     /// The 33-byte binary form.
     pub fn to_bytes(&self) -> [u8; CONTENT_ID_LEN] {
-        let mut out = [0u8; CONTENT_ID_LEN];
-        out[0] = HASH_BLAKE3_256;
-        out[1..].copy_from_slice(self.0.as_bytes());
+        // The algorithm byte, then the 32-byte digest.
+        let mut out = [HASH_BLAKE3_256; CONTENT_ID_LEN];
+        for (slot, byte) in out.iter_mut().skip(1).zip(self.0.as_bytes()) {
+            *slot = *byte;
+        }
         out
     }
 
@@ -287,11 +289,10 @@ pub(crate) fn check_not_ended(end: UnixTime, now: UnixTime) -> Result<(), Error>
 }
 
 pub(crate) fn encode_hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(2 * bytes.len());
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
-        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+        // Writing to a String cannot fail.
+        let _ = write!(out, "{byte:02x}");
     }
     out
 }
@@ -300,8 +301,9 @@ pub(crate) fn encode_hex(bytes: &[u8]) -> String {
 pub(crate) fn decode_hex(text: &str) -> Option<Vec<u8>> {
     fn digit(c: u8) -> Option<u8> {
         match c {
-            b'0'..=b'9' => Some(c - b'0'),
-            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'0'..=b'9' | b'a'..=b'f' => char::from(c)
+                .to_digit(16)
+                .and_then(|d| u8::try_from(d).ok()),
             _ => None,
         }
     }
@@ -319,6 +321,14 @@ pub(crate) fn decode_hex(text: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use ws_crypto::{SignatureAlgorithm, SigningKey};
+
+    #[test]
+    fn hex_is_two_lowercase_digits_per_byte() {
+        assert_eq!(encode_hex(&[]), "");
+        assert_eq!(encode_hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
+        let all: Vec<u8> = (0..=255).collect();
+        assert_eq!(decode_hex(&encode_hex(&all)), Some(all));
+    }
 
     #[test]
     fn content_id_text_and_binary_round_trip() {

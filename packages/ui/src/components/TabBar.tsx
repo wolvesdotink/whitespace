@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ComponentRef, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   Animated,
   type FocusEvent,
@@ -16,6 +16,7 @@ import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import { tabBarMotion } from "../tokens/motion";
 import { borderWidth, type SpaceName, space, tabBarCompact, touch } from "../tokens/scale";
+import { webElement } from "../web";
 import { Glass } from "./Glass";
 
 /** The space between the capsule's edge and the tabs. */
@@ -188,7 +189,7 @@ export function TabBar({
   const isCompact = compact && status === "allowed" && !stale && !keyboardInside;
   const motion = useCompactMotion(isCompact, status === "allowed", web);
   const [pressed, setPressed] = useState<string | null>(null);
-  const list = useRef<unknown>(null);
+  const list = useRef<ComponentRef<typeof View>>(null);
 
   // A tap, Enter and Space all open a tab this way, so the compact bar
   // grows first.
@@ -209,7 +210,8 @@ export function TabBar({
     if (focusVisible(event.target)) keyboardUsed();
   };
   const onBlur = (event: FocusEvent) => {
-    const next = (event.nativeEvent as { relatedTarget?: unknown }).relatedTarget;
+    const { nativeEvent } = event;
+    const next = "relatedTarget" in nativeEvent ? nativeEvent.relatedTarget : null;
     if (!contains(list.current, next)) setKeyboardInside(false);
   };
 
@@ -318,7 +320,7 @@ export function TabBar({
         </Animated.View>
         <View
           {...(testID !== undefined && { testID: `${testID}-list` })}
-          ref={list as never}
+          ref={list}
           role="tablist"
           {...(web && { onFocus, onBlur })}
           style={{
@@ -467,17 +469,18 @@ function useCompactMotion(compact: boolean, animate: boolean, web: boolean): Vie
  * towards full.
  */
 function focusVisible(target: unknown): boolean {
-  const element = target as { matches?: (selector: string) => boolean } | null;
+  const element = webElement(target);
+  if (element === null) return true;
   try {
-    return element?.matches?.(":focus-visible") ?? true;
+    return element.matches(":focus-visible");
   } catch {
     return true;
   }
 }
 
 function contains(parent: unknown, child: unknown): boolean {
-  const node = parent as { contains?: (other: unknown) => boolean } | null;
-  return child != null && (node?.contains?.(child) ?? false);
+  const node = webElement(parent);
+  return node !== null && child instanceof Node && node.contains(child);
 }
 
 // React Native and react-native-web both put the key on the native event.

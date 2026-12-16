@@ -1,7 +1,7 @@
 //! Helpers shared by the integration tests: fixed keys, sample structures,
 //! and an envelope builder that is independent of the crate's own encoder.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use ws_crypto::{SignatureAlgorithm, SigningContext, SigningKey};
 use ws_protocol::{

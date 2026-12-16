@@ -3,7 +3,7 @@
 //! There is no delivery service. The tests pass serialized messages from one
 //! client to the others by hand, which also lets them measure sizes.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use openmls::prelude::{
     tls_codec::{Deserialize as _, Serialize as _},

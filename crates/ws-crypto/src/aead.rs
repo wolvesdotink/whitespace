@@ -82,9 +82,16 @@ impl SymmetricKey {
         plaintext: &[u8],
         associated_data: &[u8],
     ) -> Result<Vec<u8>, Error> {
-        let mut out = Vec::with_capacity(plaintext.len() + SEAL_OVERHEAD);
+        let mut out = Vec::with_capacity(plaintext.len().saturating_add(SEAL_OVERHEAD));
         out.extend_from_slice(nonce);
         out.extend_from_slice(plaintext);
+        #[cfg_attr(
+            not(test),
+            expect(
+                clippy::indexing_slicing,
+                reason = "out starts with the nonce, so it holds NONCE_LEN bytes"
+            )
+        )]
         let tag = self
             .cipher()
             .encrypt_inout_detached(
@@ -108,19 +115,19 @@ impl SymmetricKey {
     /// [`SEAL_OVERHEAD`], the key is wrong, the associated data differs, or
     /// any byte of the input was changed.
     pub fn open(&self, sealed: &[u8], associated_data: &[u8]) -> Result<Vec<u8>, Error> {
-        if sealed.len() < SEAL_OVERHEAD {
-            return Err(Error::Decryption);
-        }
-        let (nonce, rest) = sealed.split_at(NONCE_LEN);
-        let (ciphertext, tag) = rest.split_at(rest.len() - TAG_LEN);
-        let nonce: [u8; NONCE_LEN] = nonce.try_into().map_err(|_| Error::Decryption)?;
-        let tag: [u8; TAG_LEN] = tag.try_into().map_err(|_| Error::Decryption)?;
+        // Shorter than SEAL_OVERHEAD fails one of the two splits.
+        let (nonce, rest) = sealed
+            .split_first_chunk::<NONCE_LEN>()
+            .ok_or(Error::Decryption)?;
+        let (ciphertext, tag) = rest
+            .split_last_chunk::<TAG_LEN>()
+            .ok_or(Error::Decryption)?;
         let mut out = ciphertext.to_vec();
         match self.cipher().decrypt_inout_detached(
-            &XNonce::from(nonce),
+            &XNonce::from(*nonce),
             associated_data,
             out.as_mut_slice().into(),
-            &Tag::from(tag),
+            &Tag::from(*tag),
         ) {
             Ok(()) => Ok(out),
             Err(_) => {

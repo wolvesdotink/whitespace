@@ -129,7 +129,8 @@ impl Post {
                     return Err(PublishError::new(PublishCode::UnsupportedBlock, Some(i)));
                 }
                 Block::Text(text) => {
-                    text_clusters += check_publishable(text.text()).map_err(at(i))?;
+                    text_clusters = text_clusters
+                        .saturating_add(check_publishable(text.text()).map_err(at(i))?);
                 }
                 Block::Image(image) => {
                     let known_image = manifest

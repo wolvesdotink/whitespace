@@ -1,6 +1,6 @@
 # Contributing
 
-Read [docs/PLAN.md](docs/PLAN.md) first. It describes what we build and why.
+Read [docs/PLAN.md](docs/PLAN.md) first. It describes what we build and why. [docs/engineering.md](docs/engineering.md) describes how we change the code, and [AGENTS.md](AGENTS.md) lists each rule with the check that enforces it.
 
 ## Build and check
 
@@ -26,6 +26,7 @@ JavaScript:
 
 ```sh
 pnpm install --frozen-lockfile
+pnpm check
 pnpm lint
 pnpm typecheck
 pnpm test

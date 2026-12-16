@@ -1,7 +1,7 @@
 //! Builders for test images. Every image is drawn here from arithmetic or
 //! read from `tests/fixtures`, whose README says how each file was made.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test target uses part of these helpers")]
 
 use std::path::Path;
 

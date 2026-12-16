@@ -1,3 +1,4 @@
+import { webElement } from "@whitespace/ui";
 import type { ComponentRef } from "react";
 import { AccessibilityInfo, Platform, type View } from "react-native";
 
@@ -9,6 +10,6 @@ export type FocusTarget = ComponentRef<typeof View>;
  */
 export function focus(view: FocusTarget | null): void {
   if (view === null) return;
-  if (Platform.OS === "web") (view as unknown as HTMLElement).focus?.();
+  if (Platform.OS === "web") webElement(view)?.focus();
   else AccessibilityInfo.sendAccessibilityEvent(view, "focus");
 }

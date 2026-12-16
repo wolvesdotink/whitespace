@@ -9,28 +9,51 @@
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 pub(crate) fn encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b = [
-            chunk[0],
-            chunk.get(1).copied().unwrap_or(0),
-            chunk.get(2).copied().unwrap_or(0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        // A chunk of k bytes gives k + 1 characters.
-        for i in 0..=chunk.len() {
-            let index = (n >> (18 - 6 * i)) & 0x3f;
-            out.push(char::from(ALPHABET[index as usize]));
+    let mut out = String::with_capacity(bytes.len().div_ceil(3).saturating_mul(4));
+    for chunk in groups::<3>(bytes) {
+        // The bytes a short last chunk lacks are zero bits.
+        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let n = (byte(0) << 16) | (byte(1) << 8) | byte(2);
+        // A chunk of k bytes gives k + 1 characters. Every shift in SHIFTS
+        // is below 32, so wrapping_shr shifts by exactly that much.
+        for shift in SHIFTS.into_iter().take(chunk.len().saturating_add(1)) {
+            out.push(symbol(n.wrapping_shr(shift)));
         }
     }
     out
 }
 
+/// The character for the low 6 bits of `bits`.
+fn symbol(bits: u32) -> char {
+    let [low, ..] = bits.to_le_bytes();
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::indexing_slicing,
+            reason = "index masked to 6 bits; ALPHABET has 64 entries"
+        )
+    )]
+    let c = ALPHABET[usize::from(low & 0x3f)];
+    char::from(c)
+}
+
+/// The groups of `N` items of `items`, then the shorter rest if there is
+/// one: `chunks(N)` without a size that could be 0.
+fn groups<const N: usize>(items: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let (full, rest) = items.as_chunks::<N>();
+    full.iter()
+        .map(<[u8; N]>::as_slice)
+        .chain((!rest.is_empty()).then_some(rest))
+}
+
+/// Where each character of a group of four sits in the 24 bits it encodes.
+const SHIFTS: [u32; 4] = [18, 12, 6, 0];
+
 fn value(c: u8) -> Option<u32> {
     let v = match c {
-        b'A'..=b'Z' => c - b'A',
-        b'a'..=b'z' => c - b'a' + 26,
-        b'0'..=b'9' => c - b'0' + 52,
+        b'A'..=b'Z' => c.checked_sub(b'A')?,
+        b'a'..=b'z' => c.checked_sub(b'a')?.checked_add(26)?,
+        b'0'..=b'9' => c.checked_sub(b'0')?.checked_add(52)?,
         b'-' => 62,
         b'_' => 63,
         _ => return None,
@@ -44,21 +67,22 @@ pub(crate) fn decode(text: &str) -> Option<Vec<u8>> {
     if text.len() % 4 == 1 {
         return None;
     }
-    let mut out = Vec::with_capacity(text.len() / 4 * 3 + 2);
-    for chunk in text.chunks(4) {
+    let mut out = Vec::with_capacity((text.len() / 4).saturating_mul(3).saturating_add(2));
+    for chunk in groups::<4>(text) {
         let mut n = 0u32;
-        for (i, &c) in chunk.iter().enumerate() {
-            n |= value(c)? << (18 - 6 * i);
+        for (shift, &c) in SHIFTS.into_iter().zip(chunk) {
+            n |= value(c)?.checked_shl(shift)?;
         }
         let bytes = n.to_be_bytes();
         // A chunk of k characters carries k - 1 bytes.
-        let len = chunk.len() - 1;
+        let len = chunk.len().checked_sub(1)?;
         // The low bits of the last character that carry no data must be 0.
-        let unused = u32::MAX.checked_shr(8 + 8 * len as u32).unwrap_or(0);
+        let carried = u32::try_from(len).ok()?.checked_mul(8)?.checked_add(8)?;
+        let unused = u32::MAX.checked_shr(carried).unwrap_or(0);
         if n & unused != 0 {
             return None;
         }
-        out.extend_from_slice(&bytes[1..=len]);
+        out.extend_from_slice(bytes.get(1..=len)?);
     }
     Some(out)
 }
@@ -87,6 +111,14 @@ mod tests {
     }
 
     #[test]
+    fn each_6_bit_value_has_its_character() {
+        let symbols: String = (0..64).map(symbol).collect();
+        assert_eq!(symbols.as_bytes(), ALPHABET);
+        // Only the low 6 bits count.
+        assert_eq!(symbol(64 + 5), 'F');
+    }
+
+    #[test]
     fn url_safe_alphabet() {
         assert_eq!(encode(&[0xfb, 0xff]), "-_8");
         assert_eq!(decode("-_8"), Some(vec![0xfb, 0xff]));
@@ -99,6 +131,9 @@ mod tests {
         assert_eq!(decode("Zg=="), None);
         assert_eq!(decode("Zm9v "), None);
         assert_eq!(decode("Zm9vY"), None);
+        // A lone "A" has no bits set, so only the length refuses it.
+        assert_eq!(decode("Zm9vA"), None);
+        assert_eq!(decode("A"), None);
         // "Zh" decodes to the same byte as "Zg" if the unused bits are
         // ignored.
         assert_eq!(decode("Zh"), None);

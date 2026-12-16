@@ -79,28 +79,29 @@ describe("start", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  /** A load of the client core that arrives after `ms`, on fake timers. */
-  function slowCore(ms: number) {
+  /** A load of the client core that arrives when the test calls `arrive`. */
+  function slowCore() {
     const { device, hub } = setup();
     const environment = environmentFor(device, { fetch: hub.fetch, hubRootKey });
     if (environment.kind !== "available") throw new Error("unreachable");
+    let arrive = () => {};
     const loadCore = jest.fn(
       () =>
         new Promise<Awaited<ReturnType<typeof environment.loadCore>>>((resolve, reject) => {
-          setTimeout(() => {
+          arrive = () => {
             environment.loadCore().then(resolve, reject);
-          }, ms);
+          };
         }),
     );
     const reload = jest.fn();
     const controller = new SessionController({ ...environment, loadCore, reload });
-    return { controller, loadCore, reload };
+    return { controller, loadCore, reload, arrive: () => arrive() };
   }
 
   it("says the core is still loading when it takes longer than the limit, and goes on when it arrives", async () => {
     jest.useFakeTimers();
     try {
-      const { controller, loadCore, reload } = slowCore(20_000);
+      const { controller, loadCore, reload, arrive } = slowCore();
       const started = controller.start();
       await jest.advanceTimersByTimeAsync(CORE_LOAD_LIMIT_MS - 1);
       expect(controller.getState()).toEqual({ status: "loading" });
@@ -108,7 +109,8 @@ describe("start", () => {
       await started;
       // Not "did not load": the load goes on.
       expect(controller.getState()).toEqual({ status: "unavailable", reason: "core_slow" });
-      await jest.advanceTimersByTimeAsync(20_000 - CORE_LOAD_LIMIT_MS);
+      await jest.advanceTimersByTimeAsync(5_000);
+      arrive();
       await stateMatching(controller, (state) => state.status === "none");
       expect(loadCore).toHaveBeenCalledTimes(1);
       expect(reload).not.toHaveBeenCalled();
@@ -120,13 +122,15 @@ describe("start", () => {
   it("waits again for the same load when the person tries again", async () => {
     jest.useFakeTimers();
     try {
-      const { controller, loadCore, reload } = slowCore(25_000);
+      const { controller, loadCore, reload, arrive } = slowCore();
       void controller.start();
       await jest.advanceTimersByTimeAsync(16_000);
       expect(controller.getState()).toEqual({ status: "unavailable", reason: "core_slow" });
       const retried = controller.retry();
       expect(controller.getState()).toEqual({ status: "loading" });
+      // The load arrives before the second wait runs out.
       await jest.advanceTimersByTimeAsync(9_000);
+      arrive();
       await retried;
       expect(controller.getState()).toEqual({ status: "none", busy: false, problem: null });
       // The download did not start again from zero.
@@ -171,12 +175,13 @@ describe("start", () => {
       const { device, hub } = setup();
       const environment = environmentFor(device, { fetch: hub.fetch, hubRootKey });
       if (environment.kind !== "available") throw new Error("unreachable");
+      let fail: (error: Error) => void = () => {};
       const loadCore = jest
         .fn<ReturnType<typeof environment.loadCore>, []>()
         .mockImplementationOnce(
           () =>
             new Promise((_, reject) => {
-              setTimeout(() => reject(new TypeError("Failed to fetch")), 20_000);
+              fail = reject;
             }),
         )
         .mockImplementation(environment.loadCore);
@@ -186,6 +191,8 @@ describe("start", () => {
       await jest.advanceTimersByTimeAsync(CORE_LOAD_LIMIT_MS);
       expect(controller.getState()).toEqual({ status: "unavailable", reason: "core_slow" });
       await jest.advanceTimersByTimeAsync(5_000);
+      fail(new TypeError("Failed to fetch"));
+      await jest.advanceTimersByTimeAsync(0);
       expect(controller.getState()).toEqual({ status: "unavailable", reason: "core_failed" });
       await controller.retry();
       expect(controller.getState()).toEqual({ status: "none", busy: false, problem: null });

@@ -200,6 +200,7 @@ describe("publishing a post", () => {
           const abort = () => reject(new DOMException("The operation was aborted.", "AbortError"));
           init.signal?.addEventListener("abort", abort);
           if (delay !== null) {
+            // check-allow(test-clock): the fake hub answers late; each test advances jest's fake timers.
             setTimeout(
               () => resolve(new Response("{}", { status: 201, headers: JSON_TYPE })),
               delay,

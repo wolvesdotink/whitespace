@@ -35,6 +35,14 @@ const STEPS: readonly OnboardingStep[] = ["recovery", "profile", "done"];
 const REASONS: readonly GoneReason[] = ["account_deleted", "unknown_account"];
 const KEY = "whitespace.onboarding";
 
+function isStep(value: unknown): value is OnboardingStep {
+  return STEPS.some((step) => step === value);
+}
+
+function isReason(value: unknown): value is GoneReason {
+  return REASONS.some((reason) => reason === value);
+}
+
 function stepOf(entry: Entry | null, account: string): OnboardingStep | null {
   return entry !== null && entry.account === account && "step" in entry ? entry.step : null;
 }
@@ -126,25 +134,30 @@ function entryIn(raw: string): Entry | null {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return null;
-    const { account, step, gone } = parsed as { account?: unknown; step?: unknown; gone?: unknown };
-    if (typeof account !== "string") return null;
-    if (STEPS.includes(step as OnboardingStep)) return { account, step: step as OnboardingStep };
-    if (REASONS.includes(gone as GoneReason)) return { account, gone: gone as GoneReason };
+    const account = accountOf(parsed);
+    if (account === undefined) return null;
+    if ("step" in parsed && isStep(parsed.step)) return { account, step: parsed.step };
+    if ("gone" in parsed && isReason(parsed.gone)) return { account, gone: parsed.gone };
     return null;
   } catch {
     return null;
   }
 }
 
+/** The account a parsed value names, or `undefined` if it names none. */
+function accountOf(parsed: unknown): string | undefined {
+  return typeof parsed === "object" &&
+    parsed !== null &&
+    "account" in parsed &&
+    typeof parsed.account === "string"
+    ? parsed.account
+    : undefined;
+}
+
 /** The account a stored value names, or `undefined` if it does not read. */
 function accountIn(raw: string): string | undefined {
   try {
-    const parsed: unknown = JSON.parse(raw);
-    const account =
-      typeof parsed === "object" && parsed !== null
-        ? (parsed as { account?: unknown }).account
-        : undefined;
-    return typeof account === "string" ? account : undefined;
+    return accountOf(JSON.parse(raw));
   } catch {
     return undefined;
   }

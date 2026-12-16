@@ -452,7 +452,10 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 ///
 /// The caller compared the post id in the request with the envelope's
 /// content id and parsed the envelope before.
-#[allow(clippy::too_many_arguments)] // One per collaborator: pool, records, keys, request, post.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one per collaborator: pool, records, keys, request, post"
+)]
 pub(crate) async fn publish(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -1067,7 +1070,10 @@ pub(crate) async fn account_page(
 ///
 /// Refuses a reader the hub deleted, and leaves out the posts of followed
 /// accounts the hub deleted, both in the page's snapshot.
-#[allow(clippy::too_many_arguments)] // One per collaborator: pool, records, page.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one per collaborator: pool, records, page"
+)]
 pub(crate) async fn feed_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,

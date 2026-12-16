@@ -225,19 +225,17 @@ impl<'a> EvidenceRecord<'a> {
         let (dropped, answer) = if flags & HAS_BOUND == 0 {
             (None, rest)
         } else {
-            let (Some(min_r), Some(until)) = (rest.get(..8), rest.get(8..16)) else {
+            let Some((min_r, rest)) = rest.split_first_chunk::<8>() else {
                 return Err(Error::Malformed);
             };
-            let secs = |b: &[u8]| {
-                let mut a = [0; 8];
-                a.copy_from_slice(b);
-                UnixTime::from_secs(u64::from_be_bytes(a))
+            let Some((until, rest)) = rest.split_first_chunk::<8>() else {
+                return Err(Error::Malformed);
             };
             let dropped = Dropped {
-                min_r: secs(min_r),
-                until: secs(until),
+                min_r: UnixTime::from_secs(u64::from_be_bytes(*min_r)),
+                until: UnixTime::from_secs(u64::from_be_bytes(*until)),
             };
-            (Some(dropped), &rest[16..])
+            (Some(dropped), rest)
         };
         Ok(Self {
             candidate: flags & ROLE_CANDIDATE != 0,
@@ -452,6 +450,13 @@ impl Revoked {
                 .max_by_key(|(_, c)| (r_of(c), Reverse(c.answered_at()), c.signer()))
                 .map(|(i, _)| i);
             if let Some(i) = latest {
+                #[cfg_attr(
+                    not(test),
+                    expect(
+                        clippy::disallowed_methods,
+                        reason = "i comes from enumerating this vector"
+                    )
+                )]
                 let gone = self.candidates.remove(i);
                 self.record_dropped(
                     Dropped {
@@ -842,7 +847,10 @@ impl DirectoryState {
     /// then as for [`PublishedPost::verify_bytes`]. A signer without
     /// standing that counts at `now` fails with [`Error::WrongSigner`] at
     /// the step that looks it up.
-    #[allow(clippy::too_many_arguments)] // The inputs of posts section 11, one by one.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of posts section 11, one by one"
+    )]
     pub fn verify_published_post<'b>(
         &mut self,
         record: &[u8],
