@@ -113,6 +113,13 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
       const { items, nextCursor } = page(state.posts.get(OWN) ?? [], cursor);
       return { ok: true, value: { posts: items, nextCursor } };
     },
+    readOwnPost: async (postId) => {
+      requests.push(`GET /posts/${postId}`);
+      const answer = queued<Post | null>("readOwnPost");
+      if (answer !== undefined) return answer;
+      const found = (state.posts.get(OWN) ?? []).find((post) => post.id === postId);
+      return { ok: true, value: found ?? null };
+    },
     readPostsOf: async (account, cursor) => {
       requests.push(`GET /posts/by-account/${account}`);
       const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readPostsOf");

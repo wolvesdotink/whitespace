@@ -87,6 +87,13 @@ export interface AccountApi {
   readOwnNumbers(): Promise<Outcome<OwnNumbers>>;
   /** One page of the account's posts, newest first. `null` for the first page. */
   readPosts(cursor: string | null): Promise<Outcome<PostsPage>>;
+  /**
+   * One of the account's own posts by its id, verified against the own root
+   * key, or `null` if the hub answers that it serves no post with this id:
+   * one it never published, or one deleted since. A post that does not
+   * verify is a problem, not an answer.
+   */
+  readOwnPost(postId: string): Promise<Outcome<Post | null>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
@@ -998,6 +1005,34 @@ export class SessionController {
         return false;
       }
     };
+    /**
+     * Verifies the account's own posts against the root key the store holds,
+     * so the viewer state is built only while the store holds this
+     * account's record. `postId` binds the check to the post asked for.
+     */
+    const verifyOwn = async (page: PostsToVerify, postId?: string): Promise<Outcome<Post[]>> => {
+      if (!live() || !(await stored())) {
+        // Another tab changed the record: read it, as for its message.
+        this.#heard();
+        return { ok: false, problem: { kind: "unexpected" } };
+      }
+      try {
+        const viewer = await this.#viewerFor(env, crypto, account);
+        addCertificates(env.core, viewer, page);
+        const posts = verifyPage(env.core, viewer, account, page, postId);
+        // Not after the record left this tab or the store: the slot then
+        // belongs to another account, or to none. Another tab can still
+        // replace the record between this read and the save; the new
+        // account's viewer state then holds one extra pin, of this
+        // account's root key, which verifies none of its posts.
+        if (live() && (await stored())) {
+          await env.core.saveViewerState(env.store, viewer).catch(() => {});
+        }
+        return { ok: true, value: posts };
+      } catch (error: unknown) {
+        return { ok: false, problem: problemOfThrown(error) };
+      }
+    };
     const api: AccountApi = {
       account,
       readProfile: async () => {
@@ -1027,29 +1062,28 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
-        // The viewer state pins the root key the store holds, so it is built
-        // only while the store holds this account's record.
-        if (!live() || !(await stored())) {
-          // Another tab changed the record: read it, as for its message.
-          this.#heard();
-          return { ok: false, problem: { kind: "unexpected" } };
-        }
-        try {
-          const viewer = await this.#viewerFor(env, crypto, account);
-          addCertificates(env.core, viewer, answer.data);
-          const posts = verifyPage(env.core, viewer, account, answer.data);
-          // Not after the record left this tab or the store: the slot then
-          // belongs to another account, or to none. Another tab can still
-          // replace the record between this read and the save; the new
-          // account's viewer state then holds one extra pin, of this
-          // account's root key, which verifies none of its posts.
-          if (live() && (await stored())) {
-            await env.core.saveViewerState(env.store, viewer).catch(() => {});
+        const posts = await verifyOwn(answer.data);
+        return posts.ok
+          ? { ok: true, value: { posts: posts.value, nextCursor: answer.data.next_cursor ?? null } }
+          : posts;
+      },
+      readOwnPost: async (postId) => {
+        const answer = await hub.get("/posts/{post_id}", { path: { post_id: postId } });
+        if (!answer.ok) {
+          const error = answer.error;
+          if (error.kind === "problem" && error.status === 404 && error.is("post_not_found")) {
+            return { ok: true, value: null };
           }
-          return { ok: true, value: { posts, nextCursor: answer.data.next_cursor ?? null } };
-        } catch (error: unknown) {
-          return { ok: false, problem: problemOfThrown(error) };
+          return { ok: false, problem: problemOf(error) };
         }
+        const { directory, ...served } = answer.data;
+        const verified = await verifyOwn({ posts: [served], directory }, postId);
+        if (!verified.ok) return verified;
+        const [post] = verified.value;
+        // The id asked for is bound in the check, so a post that verifies is that post.
+        return post === undefined || post.kind === "unverified"
+          ? { ok: false, problem: { kind: "unexpected" } }
+          : { ok: true, value: post };
       },
       readPostsOf: async (other, cursor) => {
         if (other === account) return api.readPosts(cursor);
@@ -1477,9 +1511,11 @@ function isWrongHub(error: unknown): boolean {
 }
 
 type PostPage = components["schemas"]["PostPage"];
+/** Posts and the directory answers that verify them: a page, or one post as a page of one. */
+type PostsToVerify = Pick<PostPage, "posts" | "directory">;
 
 /** Adds the page's hub key certificates to `viewer`. */
-function addCertificates(core: CryptoCore, viewer: ViewerState, page: PostPage): void {
+function addCertificates(core: CryptoCore, viewer: ViewerState, page: PostsToVerify): void {
   for (const certificate of page.directory.hub_key_certificates) {
     try {
       viewer.addHubKeyCertificate(core.fromBase64(certificate));
@@ -1502,7 +1538,8 @@ function verifyPage(
   core: CryptoCore,
   viewer: ViewerState,
   account: string | null,
-  page: PostPage,
+  page: PostsToVerify,
+  postId?: string,
 ): Post[] {
   const accountBytes = account === null ? undefined : core.fromHex(account);
   let standings: Uint8Array[] | undefined;
@@ -1516,6 +1553,7 @@ function verifyPage(
         post: core.fromBase64(view.post),
         standings,
         ...(accountBytes !== undefined && { requestedAccount: accountBytes }),
+        ...(postId !== undefined && { requestedPost: core.fromHex(postId) }),
       });
       const text = post.blocks
         .map((block) => (block.kind === "text" ? (block.text ?? "") : ""))

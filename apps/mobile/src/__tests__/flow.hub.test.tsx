@@ -253,8 +253,14 @@ it("publishes the same signed post once, however often it is sent, and never aft
   expect(statuses).toEqual([201, 200]);
   const posts = await state.api.readPosts(null);
   expect(posts.ok && posts.value.posts.map((post) => post.id)).toEqual([signed.value.postId]);
+  // The read "Edit the post" makes after a lost answer finds it, verified.
+  expect(await state.api.readOwnPost(signed.value.postId)).toMatchObject({
+    ok: true,
+    value: { kind: "text", id: signed.value.postId, text: "Sent twice, published once." },
+  });
 
   expect(await state.api.deletePost(signed.value.postId)).toEqual({ ok: true, value: null });
+  expect(await state.api.readOwnPost(signed.value.postId)).toEqual({ ok: true, value: null });
   expect(await state.api.publish(signed.value)).toEqual({
     ok: false,
     problem: { kind: "post_deleted" },

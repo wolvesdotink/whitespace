@@ -90,7 +90,7 @@ export function fakeHub(
     const body = init.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
     const signature = new Headers(init.headers).get("Whitespace-Signature");
     requests.push({ method, path: pathname, signed: signature !== null });
-    const route = `${method} ${pathname.replace(/[0-9a-f]{32}/, "{account}")}`;
+    const route = `${method} ${pathname.replace(/[0-9a-f]{66}/, "{post_id}").replace(/[0-9a-f]{32}/, "{account}")}`;
     const next = script[route]?.shift();
     if (next === "lost") throw new TypeError("connection reset");
 
@@ -137,6 +137,15 @@ export function fakeHub(
       // Reading posts, profiles and root keys needs no signature.
       case "GET /posts/by-account/{account}":
         return answer(200, pages.get(pathname.split("/")[3] ?? "") ?? EMPTY_PAGE);
+      case "GET /posts/{post_id}": {
+        const id = pathname.split("/")[2] ?? "";
+        const found = [...pages.values()]
+          .flatMap((page) => page.posts.map((post) => ({ post, directory: page.directory })))
+          .find(({ post }) => post.post_id === id);
+        return found === undefined
+          ? answer(404, problem(404, "post_not_found").body)
+          : answer(200, { ...found.post, directory: found.directory });
+      }
       case "GET /directory/accounts/{account}/root-key": {
         const statement = rootKeys.get(pathname.split("/")[3] ?? "");
         return statement === undefined

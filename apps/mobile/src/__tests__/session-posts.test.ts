@@ -7,7 +7,7 @@
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import type { SessionState } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import { type FakeHub, fakeHub } from "../testing/fakeHub";
+import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import { environmentFor, newDevice, startedController } from "../testing/session";
 import {
@@ -123,6 +123,37 @@ describe("posts that claim the own account", () => {
     expect(await api.readPostsOf(AUTHOR, null)).toEqual(unverified);
     expect(await api.readPosts(null)).toEqual(unverified);
     expect(rootKeyRequests(hub, AUTHOR)).toBe(0);
+  });
+});
+
+describe("reading one of the own posts by its id", () => {
+  const id = () => signedPage().posts[0]?.post_id ?? "";
+
+  it("answers that the hub has none when it says so", async () => {
+    const { hub, api } = await signedIn({ own: AUTHOR });
+    expect(await api.readOwnPost(id())).toEqual({ ok: true, value: null });
+    expect(hub.requests.filter((r) => r.path === `/posts/${id()}`)).toEqual([
+      { method: "GET", path: `/posts/${id()}`, signed: false },
+    ]);
+  });
+
+  it("takes a post that does not verify against the own key for a problem, not for the post", async () => {
+    // The hub serves the fixture's post under the own account id, signed
+    // by a root key that is not this device's.
+    const { hub, api } = await signedIn({ own: AUTHOR });
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    hub.pages.set(AUTHOR, signedPage());
+    expect(await api.readOwnPost(id())).toEqual({ ok: false, problem: { kind: "unexpected" } });
+    expect(rootKeyRequests(hub, AUTHOR)).toBe(0);
+  });
+
+  it("says why when the read fails", async () => {
+    const { hub, api } = await signedIn({ own: AUTHOR });
+    hub.queue(`GET /posts/{post_id}`, problem(429, "rate_limited"));
+    expect(await api.readOwnPost(id())).toMatchObject({
+      ok: false,
+      problem: { kind: "rate_limited" },
+    });
   });
 });
 
