@@ -258,6 +258,9 @@ pub(crate) enum Failure {
     /// [`ws_core::HUB_KEY_UNUSABLE`], the code of every module for it,
     /// which is not a [`Code`]. The detail says why, for the log only.
     HubKeyUnusable(String),
+    /// The account's rate limit budget for the route is spent. 429 with
+    /// `Retry-After`, see [`ws_core::RateLimited`].
+    RateLimited(ws_core::RateLimited),
 }
 
 impl Failure {
@@ -296,6 +299,7 @@ impl From<Failure> for Problem {
                 error!(what, "identity: internal error");
                 Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
             }
+            Failure::RateLimited(limited) => limited.problem(),
             Failure::HubKeyUnusable(why) => {
                 error!(why, "identity: a hub key is unusable");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)

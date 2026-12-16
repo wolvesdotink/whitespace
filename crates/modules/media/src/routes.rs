@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AccountStanding, AppState, KeyDirectory, Problem, SignedRequest};
+use ws_core::{
+    AccountStanding, AppState, KeyDirectory, LimitClass, Problem, SignedRequest, limited,
+};
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::{ContentId, SignedManifest};
 
@@ -43,8 +45,13 @@ struct Shared {
 /// The routes.
 pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
-        .routes(routes!(post_grant))
-        .routes(routes!(put_manifest, get_manifest, delete_manifest))
+        // Rate limit classes, see the README.
+        .routes(limited(LimitClass::MediaGrant, routes!(post_grant)))
+        .routes(limited(
+            LimitClass::MediaManifest,
+            routes!(put_manifest, delete_manifest),
+        ))
+        .routes(limited(LimitClass::AccountRead, routes!(get_manifest)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))

@@ -234,6 +234,7 @@ async fn responses_without_their_own_cache_policy_are_not_stored(pool: PgPool) {
     let quick = Limits {
         body_limit: 16,
         request_timeout: Duration::from_millis(50),
+        ..Limits::default()
     };
     let app = app(pool, quick);
     let too_large = Request::post("/probe/echo")

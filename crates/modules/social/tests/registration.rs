@@ -11,7 +11,9 @@
 //! - outside `router`, no source names a way to add a route or to build a
 //!   router;
 //! - `router` is `OpenApiRouter::default()` followed only by
-//!   `.routes(routes!(...))` and `.layer(...)` calls;
+//!   `.routes(routes!(...))`, `.routes(limited(LimitClass::Name,
+//!   routes!(...)))` and `.layer(...)` calls. `limited` of ws-core only
+//!   marks the description with a rate limit class;
 //! - `routes!` is the macro of `utoipa_axum`;
 //! - `Social::routes` in `src/lib.rs` is `routes::router(self.env.clone())`
 //!   and nothing else, so nothing takes a route out of the description
@@ -93,8 +95,34 @@ fn closing(text: &str, open: usize) -> usize {
     panic!("unbalanced parentheses in {text}")
 }
 
+/// Whether `argument`, without whitespace, is `routes!(...)` alone.
+fn is_routes(argument: &str) -> bool {
+    argument.starts_with("routes!(") && closing(argument, 7) + 1 == argument.len()
+}
+
+/// Whether `argument`, without whitespace, is
+/// `limited(LimitClass::Name,routes!(...))` and nothing else, with the
+/// trailing comma rustfmt writes after the last argument of a call that
+/// spans lines.
+fn is_limited_routes(argument: &str) -> bool {
+    let Some(rest) = argument.strip_prefix("limited(LimitClass::") else {
+        return false;
+    };
+    let Some((class, inner)) = rest.split_once(',') else {
+        return false;
+    };
+    !class.is_empty()
+        && class.chars().all(|c| c.is_ascii_alphanumeric())
+        && closing(argument, "limited".len()) + 1 == argument.len()
+        && inner
+            .strip_suffix(')')
+            .map(|routes| routes.strip_suffix(',').unwrap_or(routes))
+            .is_some_and(is_routes)
+}
+
 /// Checks the body of `router`: `OpenApiRouter::default()` and then only
-/// `.routes(routes!(...))` and `.layer(...)`. Returns the problems.
+/// `.routes(routes!(...))`, `.routes(limited(LimitClass::Name,
+/// routes!(...)))` and `.layer(...)`. Returns the problems.
 fn check_router(body: &str) -> Vec<String> {
     let body: String = body.split_whitespace().collect();
     let Some(mut rest) = body.strip_prefix("OpenApiRouter::default()") else {
@@ -112,10 +140,7 @@ fn check_router(body: &str) -> Vec<String> {
         let close = closing(rest, open);
         let (method, argument) = (&rest[..open], &rest[open + 1..close]);
         match method {
-            ".routes"
-                if argument.starts_with("routes!(")
-                    && closing(argument, 7) + 1 == argument.len() =>
-            {
+            ".routes" if is_routes(argument) || is_limited_routes(argument) => {
                 routes += 1;
             }
             ".layer" => {
@@ -247,6 +272,11 @@ fn the_check_refuses_a_route_that_bypasses_the_api_description() {
     let good = "OpenApiRouter::default()
         .routes(routes!(a, b))
         .routes(routes!(c))
+        .routes(limited(LimitClass::Follow, routes!(d, e)))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(f),
+        ))
         .layer(DefaultBodyLimit::max(0))
         .layer(Extension(Shared { env }))";
     assert_eq!(check_router(good), Vec::<String>::new());
@@ -259,6 +289,12 @@ fn the_check_refuses_a_route_that_bypasses_the_api_description() {
         ".routes(routes!(a).with(get(hidden)))",
         ".layer(axum::routing::get(hidden))",
         ".route_layer(layer)",
+        ".routes(limited(LimitClass::Follow, (vec![], paths, get(hidden))))",
+        ".routes(limited(LimitClass::Follow, routes!(a)).with(get(hidden)))",
+        ".routes(limited(LimitClass::Follow, routes!(a).with(get(hidden))))",
+        ".routes(limited(class(), routes!(a)))",
+        ".routes(limited(LimitClass::Follow, routes!(a), get(hidden)))",
+        ".routes(limited(LimitClass::Follow, routes!(a),, ))",
     ] {
         assert!(
             !check_router(&format!("{good}{bad}")).is_empty(),

@@ -14,6 +14,8 @@ The crate docs (`cargo doc -p ws-profiles --open`) hold the full rules. This fil
 | `GET /profiles/{handle}` | no | 200, 404 |
 | `GET /profiles/by-account/{account}` | no | 200, 400, 404 |
 
+Rate limit classes of `ws-api`: `PUT` and `DELETE /profiles/me` are `profile_write`, limited per client before the signature is checked and per account after it verified, which slows each account that probes which handles are taken or held. `GET /profiles/me` is `account_read`. The two public lookups are `handle_lookup`, limited per client, which slows one address that walks the handle space but cannot stop probing spread across many addresses. Like the view limit in the plan, the limiter keeps its state in memory and never writes a client address to disk. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+
 The account of a signed route is the one that signed it. No body or path names it, and a body with members other than `handle`, `display_name` and `bio` is refused.
 
 A write for an account that was deleted answers 410 `account_deleted`. Every read treats a deleted account's profile as missing from the moment the hub accepts the deletion, before the handler below has run.
@@ -111,5 +113,4 @@ The module adds the section `profiles` to the account export of the identity mod
 
 ## Not here yet
 
-- Rate limiting. It belongs in a shared layer of `ws-api`: per account in front of `PUT /profiles/me`, so that nobody can probe which handles are taken or held, and per client in front of the public lookups, so that nobody can walk the handle space quickly. Like the view limit in the plan, it keeps its state in memory and never writes a client address to disk.
 - Avatars, following, search, verification and blocking.

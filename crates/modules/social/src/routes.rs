@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AccountStanding, AppState, Problem, SignedRequest};
+use ws_core::{AccountStanding, AppState, LimitClass, Problem, SignedRequest, limited};
 use ws_protocol::AccountId;
 
 use crate::env::Env;
@@ -46,11 +46,16 @@ struct Shared {
 /// The routes.
 pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
-        .routes(routes!(put_following, delete_following, get_following))
-        .routes(routes!(list_following))
-        .routes(routes!(list_followers))
-        .routes(routes!(delete_follower))
-        .routes(routes!(get_me))
+        // Rate limit classes, see the README.
+        .routes(limited(
+            LimitClass::Follow,
+            routes!(put_following, delete_following),
+        ))
+        .routes(limited(LimitClass::AccountRead, routes!(get_following)))
+        .routes(limited(LimitClass::AccountRead, routes!(list_following)))
+        .routes(limited(LimitClass::AccountRead, routes!(list_followers)))
+        .routes(limited(LimitClass::Follow, routes!(delete_follower)))
+        .routes(limited(LimitClass::AccountRead, routes!(get_me)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))
