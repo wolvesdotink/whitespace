@@ -79,7 +79,7 @@ The tolerance of 4 levels: zune-jpeg and libjpeg-turbo round the inverse DCT, th
 
 | Width | Files | Differing by more than 4 levels anywhere | Of those, inside the image | Largest difference inside |
 |---|---|---|---|---|
-| 1 | 800 | 264 | none: a single column is all edge | – |
+| 1 | 800 | 264 | none: a single column is all edge | none |
 | 2 | 800 | 628 | 248 | 75 |
 | 3 | 800 | 752 | 716 | 76 |
 | 4 | 720 | 720 | 684 | 76 |
@@ -92,7 +92,7 @@ From width 5 on, no accepted file differs by more than 4 levels inside the image
 
 | Sampling | Inside the image | Edge, the edge sample repeated as padding | Edge, hostile padding |
 |---|---|---|---|
-| grey | 1 | 1 | – |
+| grey | 1 | 1 | not tried |
 | 4:4:4 | 3 | 3 | 3 |
 | 4:4:0 | 3 | 16 | 114 |
 | 4:2:2 | 4 | 14 | 114 |
@@ -100,7 +100,7 @@ From width 5 on, no accepted file differs by more than 4 levels inside the image
 | Y 2x2 with Cb 1x2 and Cr 1x2 or 2x1, Cb and Cr 2x1, or Cb 2x2 and Cr 1x1 | up to 4 | up to 16 | up to 114 |
 | Y 4x1 with Cb 2x1 | 4 | 14 | 114 |
 | Ratios of 3 or 4 only, such as 4:1:1 and 4:1:0 | 3 | 3 | 3 |
-| Pillow's 4:2:0 and 4:2:2 at qualities 1, 50, 95 and 100, with its own padding | 4 | 42 at 4:2:0, 35 at 4:2:2 | – |
+| Pillow's 4:2:0 and 4:2:2 at qualities 1, 50, 95 and 100, with its own padding | 4 | 42 at 4:2:0, 35 at 4:2:2 | not tried |
 
 The reference cases check the inside of each image within 4 levels and hold the last row and column to their own bound: 48 levels for padding as encoders write it, any difference for hostile padding. Callers: a scan or hint must not depend on the outermost row and column of a subsampled JPEG.
 
