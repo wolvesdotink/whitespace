@@ -251,14 +251,19 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 
 /**
  * How much taller the page's content is than its box: the most that the
- * document or any vertical scroller on it can scroll.
+ * document or any vertical scroller on it can scroll. A text area scrolls
+ * its own text whatever the viewport's height, so it does not count.
  */
 async function hiddenHeight(page: Page): Promise<number> {
   return page.evaluate(() => {
     const scrollers = Array.from(document.querySelectorAll<HTMLElement>("#root *")).filter(
       (element) => {
         const style = getComputedStyle(element);
-        return ["auto", "scroll"].includes(style.overflowY) && element.clientHeight > 0;
+        return (
+          ["auto", "scroll"].includes(style.overflowY) &&
+          element.clientHeight > 0 &&
+          element.tagName !== "TEXTAREA"
+        );
       },
     );
     return Math.max(

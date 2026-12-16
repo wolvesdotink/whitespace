@@ -115,6 +115,28 @@ describe("Timeline", () => {
     },
   );
 
+  it("opens the page on a tap on the initials too, without a second link for screen readers", async () => {
+    const onPress = jest.fn();
+    await render(
+      wrap(
+        timeline([
+          {
+            ...post("a", "Hello"),
+            byline: { name: LONG_NAME, open: { label: `Open the page of ${LONG_NAME}`, onPress } },
+          },
+        ]),
+      ),
+    );
+    // Hidden from assistive technology, so the default query does not find it.
+    expect(screen.queryByTestId("byline-avatar")).toBeNull();
+    const avatar = screen.getByTestId("byline-avatar", { includeHiddenElements: true });
+    expect(avatar).toHaveProp("accessible", false);
+    expect(avatar).toHaveProp("aria-hidden", true);
+    await fireEvent.press(avatar);
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+  });
+
   it("shows a byline without a link as plain text", async () => {
     await render(wrap(timeline([post("a", "Hello")])));
     expect(screen.getByText(RTL_NAME)).toBeOnTheScreen();

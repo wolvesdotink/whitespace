@@ -13,3 +13,14 @@ export function focus(view: FocusTarget | null): void {
   if (Platform.OS === "web") webElement(view)?.focus();
   else AccessibilityInfo.sendAccessibilityEvent(view, "focus");
 }
+
+/**
+ * Moves focus to `view` on the web if it fell to the page, as when the
+ * focused element left the screen. Focus that a person moved elsewhere
+ * stays. Native platforms keep their own focus.
+ */
+export function refocus(view: FocusTarget | null): void {
+  if (Platform.OS !== "web" || view === null) return;
+  const active = document.activeElement;
+  if (active === null || active === document.body) webElement(view)?.focus();
+}

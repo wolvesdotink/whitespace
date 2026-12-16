@@ -48,21 +48,17 @@ test("every screen of the account flow passes axe in light and dark @desktop", a
   await check("signed out");
 });
 
-// The test below pins a defect of today (the app README, Known gaps), so
-// that any other failure stays a failure. When the defect is fixed, the
-// test fails: then delete it and its entry in KNOWN_DEFECTS.
-
-test("the handle field sets autocomplete username-new, which axe refuses", async ({ page }) => {
-  // The field sets autoComplete "username-new", an Android autofill hint.
-  // On the web react-native-web writes it into the autocomplete attribute,
-  // where it is no valid token. The web wants a token such as username.
+test("the handle field asks the browser for a username with a valid token, and axe takes it", async ({
+  page,
+}) => {
+  // The field asks Android for a new username (`username-new`), which is no
+  // token on the web; TextField gives the web its own token.
   await openApp(page);
   await createAccount(page);
   await page.getByRole("checkbox", { name: text("recovery.confirm") }).click();
   await page.getByRole("button", { name: text("recovery.continue") }).click();
   const handle = page.getByTestId("profile-handle");
   await expect(handle).toBeVisible();
-  await expect(handle).toHaveAttribute("autocomplete", "username-new");
-  const found = await seriousViolations(page, '[data-testid="profile-handle"]');
-  expect(found.map(({ rule }) => rule)).toEqual(["autocomplete-valid"]);
+  await expect(handle).toHaveAttribute("autocomplete", "username");
+  expect(await seriousViolations(page, '[data-testid="profile-handle"]')).toEqual([]);
 });

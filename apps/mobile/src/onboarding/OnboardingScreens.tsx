@@ -384,6 +384,11 @@ export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => v
     return (
       <ActionScreen testID="profile-setup">
         <Panel gap="lg">
+          {/* The same heading as the form's, so a screen reader that lands
+              here hears which step this is before the line under it. */}
+          <Text variant="title" role="heading">
+            {intl.formatMessage({ id: "profileSetup.title" })}
+          </Text>
           {read.kind === "reading" ? (
             <Text tone="muted" aria-live="polite">
               {intl.formatMessage({ id: "profileSetup.checking" })}

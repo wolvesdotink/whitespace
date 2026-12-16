@@ -1,36 +1,82 @@
+import type { Page } from "@playwright/test";
+import type { Locale, MessageId } from "@whitespace/i18n";
 import { expect, test } from "../fixtures";
 import {
+  appReady,
   expectWelcome,
   openApp,
   openDevice,
   openEditProfile,
   openProfile,
+  openTab,
+  secondAccount,
   signedInAccount,
+  type TabLabel,
 } from "../support/app";
 import { text } from "../support/messages";
 
-/** The app's name from app.json, which the export writes into `<title>`. */
-const APP_NAME = "Whitespace";
+// app/_layout.tsx: "A screen's `title` option still names the browser tab
+// on the web." `DocumentTitle` writes it, for every screen of the stack and
+// of the tabs.
 
-// app/_layout.tsx and app/(tabs)/_layout.tsx: "A screen's `title` option
-// still names the browser tab on the web." Today it does not: the browser
-// tab says the app's name on every screen (the app README, Known gaps,
-// "The browser tab's title"). This test pins today's behaviour so that any
-// other failure stays a failure; once the screens name the tab, it fails,
-// and the expectations become each screen's title (in the comments).
-test("the browser tab says the app's name on every screen, not the screen's title", async ({
+const TABS: readonly TabLabel[] = [
+  "tabs.home",
+  "tabs.explore",
+  "tabs.create",
+  "tabs.messages",
+  "tabs.profile",
+];
+
+async function expectTitle(page: Page, id: MessageId, locale: Locale = "en") {
+  await expect(page).toHaveTitle(text(id, undefined, locale));
+}
+
+test("the browser tab names the screen on screen, on every screen", async ({
   page,
+  newContext,
 }) => {
+  const other = await secondAccount(newContext);
   await openApp(page);
   await expectWelcome(page);
-  expect(await page.title()).toBe(APP_NAME); // text("welcome.tabTitle")
+  await expectTitle(page, "welcome.tabTitle");
   await signedInAccount(page);
+  for (const tab of TABS) {
+    await openTab(page, tab);
+    await expectTitle(page, tab);
+  }
   await openProfile(page);
-  expect(await page.title()).toBe(APP_NAME); // text("tabs.profile")
   await openEditProfile(page);
-  await expect(page.getByRole("heading", { name: text("editProfile.title") })).toBeVisible();
-  expect(await page.title()).toBe(APP_NAME); // text("editProfile.title")
+  await expectTitle(page, "editProfile.title");
   await page.goBack();
+  await expectTitle(page, "tabs.profile");
   await openDevice(page);
-  expect(await page.title()).toBe(APP_NAME); // text("account.title")
+  await expectTitle(page, "account.title");
+  await page.goBack();
+  await page.getByRole("link", { name: text("ownProfile.followersLink") }).click();
+  await expectTitle(page, "people.followersTitle");
+  await page.goBack();
+  await page.getByRole("link", { name: text("ownProfile.followingLink") }).click();
+  await expectTitle(page, "people.followingTitle");
+  await page.goBack();
+  await expectTitle(page, "tabs.profile");
+
+  await page.goto(`/u/${other.profile.handle}`);
+  await appReady(page);
+  await expectTitle(page, "accountPage.tabTitle");
+  await page.goto("/no/such/page");
+  await appReady(page);
+  await expectTitle(page, "notFound.title");
+});
+
+test.describe("in German", () => {
+  test.use({ locale: "de-DE" });
+
+  test("the browser tab names the screen in German", async ({ page }) => {
+    const de = "de" as const;
+    await openApp(page);
+    await expectTitle(page, "welcome.tabTitle", de);
+    await page.goto("/no/such/page");
+    await appReady(page);
+    await expectTitle(page, "notFound.title", de);
+  });
 });

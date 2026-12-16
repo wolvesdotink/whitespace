@@ -87,8 +87,12 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   await heading(en["recovery.title"]);
   await fireEvent.press(screen.getByRole("checkbox", { name: en["recovery.confirm"] }));
   await fireEvent.press(screen.getByRole("button", { name: en["recovery.continue"] }));
+  // The step shows its heading while it reads the profile; the form follows.
   await heading(en["profileSetup.title"]);
-  await fireEvent.changeText(screen.getByLabelText(en["profileForm.handle"]), "reader.one");
+  await fireEvent.changeText(
+    await screen.findByLabelText(en["profileForm.handle"], {}, WAIT),
+    "reader.one",
+  );
   await fireEvent.changeText(screen.getByLabelText(en["profileForm.name"]), "Reader One");
   await fireEvent.press(screen.getByRole("button", { name: en["profileSetup.save"] }));
   expect(await heading(en["feed.emptyTitle"])).toBeOnTheScreen();

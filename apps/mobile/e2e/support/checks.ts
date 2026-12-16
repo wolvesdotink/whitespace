@@ -1,7 +1,7 @@
 // Checks that apply to any screen.
 
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /**
  * Rules axe skips, each with its reason. Keep this list short: a rule goes
@@ -15,13 +15,7 @@ export const AXE_EXCLUSIONS: readonly { rule: string; reason: string }[] = [];
  * other screens stay checked meanwhile. When that test starts to fail
  * because the defect is gone, delete it and its entry here.
  */
-export const KNOWN_DEFECTS: readonly { rule: string; target: string; tracked: string }[] = [
-  {
-    rule: "autocomplete-valid",
-    target: '[data-testid="profile-handle"]',
-    tracked: "accessibility.e2e.ts: the handle field sets autocomplete username-new",
-  },
-];
+export const KNOWN_DEFECTS: readonly { rule: string; target: string; tracked: string }[] = [];
 
 export interface Violation {
   readonly rule: string;
@@ -99,4 +93,73 @@ export async function expectNoHorizontalOverflow(page: Page, screen: string): Pr
     return found;
   });
   expect(overflowing, `horizontal overflow on ${screen}`).toEqual([]);
+}
+
+/** The attributes a browser takes an element's accessible name or description from. */
+const NAME_ATTRIBUTES = [
+  "aria-label",
+  "aria-description",
+  "aria-roledescription",
+  "aria-valuetext",
+  "aria-placeholder",
+  "placeholder",
+  "title",
+  "alt",
+] as const;
+
+/**
+ * Everything the elements `roots` match show or say, one string per text
+ * node or attribute: their text and every attribute in `NAME_ATTRIBUTES`
+ * inside them, and what a field holds, hidden or not, since a screen
+ * reader may read what the eye does not see. Each of `known` is taken out
+ * wherever it occurs, so what is left is what the test does not expect to
+ * see.
+ */
+async function shownText(roots: Locator, known: readonly string[]): Promise<string[]> {
+  const found = await roots.evaluateAll(
+    (elements, attributes) => {
+      const texts: string[] = [];
+      const visit = (element: Element) => {
+        if (element.tagName === "SCRIPT" || element.tagName === "STYLE") return;
+        for (const name of attributes) {
+          const value = element.getAttribute(name);
+          if (value !== null) texts.push(value);
+        }
+        if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+          texts.push(element.value);
+          return;
+        }
+        for (const child of Array.from(element.childNodes)) {
+          if (child.nodeType === Node.TEXT_NODE) texts.push(child.textContent ?? "");
+          else if (child instanceof Element) visit(child);
+        }
+      };
+      for (const element of elements) visit(element);
+      return texts;
+    },
+    [...NAME_ATTRIBUTES],
+  );
+  // The longest first, so a text that holds a shorter one goes whole.
+  const sorted = [...known].sort((a, b) => b.length - a.length);
+  return found
+    .map((value) => sorted.reduce((left, part) => left.split(part).join(" "), value).trim())
+    .filter((value) => value !== "");
+}
+
+/**
+ * Fails if any digit shows in `roots` or in an accessible name inside them,
+ * or in a field, once `known` is taken out. A number such as a count of
+ * followers cannot then hide in other words or only in an `aria-label`.
+ */
+export async function expectNoDigits(
+  roots: Locator,
+  what: string,
+  known: readonly string[],
+): Promise<void> {
+  const left = await shownText(roots, known);
+  expect(left.length, `${what}: nothing to check`).toBeGreaterThan(0);
+  expect(
+    left.filter((value) => /\p{Nd}/u.test(value)),
+    `${what} shows a number`,
+  ).toEqual([]);
 }
