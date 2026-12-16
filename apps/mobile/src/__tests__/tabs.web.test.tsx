@@ -3,7 +3,10 @@
 
 import { ExpoRoot } from "expo-router";
 import { getMockContext } from "expo-router/build/testing-library/mock-config";
-import { act, type ReactNode } from "react";
+import { act, type ComponentType, type PropsWithChildren, type ReactNode } from "react";
+import type { SessionEnvironment } from "../session/environment-types";
+import { memoryProgress } from "../session/progress";
+import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { ROUTES } from "../testing/routes";
 
 jest.mock("expo-localization", () => ({
@@ -28,13 +31,21 @@ afterEach(async () => {
   container = null;
 });
 
-async function renderApp(url = "/") {
+async function renderApp(url = "/", wrapper?: ComponentType<PropsWithChildren>) {
   // Loads the routes at once, as renderRouter does.
   process.env.EXPO_ROUTER_IMPORT_MODE = "sync";
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  await act(async () => root?.render(<ExpoRoot context={getMockContext(ROUTES)} location={url} />));
+  await act(async () =>
+    root?.render(
+      <ExpoRoot
+        context={getMockContext(ROUTES)}
+        location={url}
+        {...(wrapper !== undefined && { wrapper })}
+      />,
+    ),
+  );
 }
 
 const tabs = () => Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]'));
@@ -219,5 +230,54 @@ describe("tab panels on the web", () => {
       false,
     ]);
     expectNoDanglingReferences();
+  });
+});
+
+describe("the cover while the session loads", () => {
+  it("takes every element behind it out of the focus order, and puts them back after", async () => {
+    // The client core takes its time to arrive.
+    let fail = (_: Error) => {};
+    const arriving = new Promise<never>((_, reject) => {
+      fail = reject;
+    });
+    const environment: SessionEnvironment = {
+      kind: "available",
+      loadCore: () => arriving,
+      store: {
+        get: async () => null,
+        set: async () => {},
+        delete: async () => {},
+        replace: async () => false,
+      },
+      progress: memoryProgress(),
+      hub: {
+        baseUrl: "https://hub.example",
+        hubRootKey: new Uint8Array(),
+        allowCleartextSigning: false,
+      },
+      fetch: () => Promise.reject(new TypeError("offline")),
+    };
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <SessionEnvironmentContext value={() => environment}>{children}</SessionEnvironmentContext>
+    );
+    await renderApp("/", wrapper);
+    const cover = document.querySelector('[data-testid="session-loading"]');
+    expect(cover).not.toBeNull();
+    const behind = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        "[tabindex], a[href], button, input, select, textarea",
+      ),
+    ).filter((element) => element.tabIndex >= 0 && !cover?.contains(element));
+    // The tab bar is there, and nothing behind the cover can take focus.
+    expect(behind.length).toBeGreaterThan(0);
+    expect(tabs()).toHaveLength(5);
+    expect(tabs().filter((element) => !unfocusable(element))).toEqual([]);
+    expect(behind.filter((element) => !unfocusable(element))).toEqual([]);
+
+    // The core does not load: the cover goes, and the tabs take focus again.
+    await act(async () => fail(new Error("offline")));
+    expect(document.querySelector('[data-testid="session-loading"]')).toBeNull();
+    expect(tabs().filter((element) => unfocusable(element) && element.tabIndex >= 0)).toEqual([]);
+    expect(unfocusable(tab("Home"))).toBe(false);
   });
 });

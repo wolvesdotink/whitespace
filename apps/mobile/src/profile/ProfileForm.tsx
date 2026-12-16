@@ -1,0 +1,164 @@
+import { Panel, PillButton, Text, TextField } from "@whitespace/ui";
+import { useState } from "react";
+import { useIntl } from "react-intl";
+import { ActionScreen } from "../components/ActionScreen";
+import { ProblemNotice } from "../components/ProblemNotice";
+import type { AccountApi, OwnProfile } from "../session/controller";
+import { messageOf, type Problem, type ProfileField } from "../session/problems";
+import { checkProfile, normalizeHandle } from "./rules";
+
+export type ProfileFormProps = {
+  api: AccountApi;
+  /** The profile as it is, to edit it, or nothing to make one. */
+  initial?: OwnProfile | null;
+  /** Shows the bio field. Onboarding asks only for the handle and the name. */
+  withBio: boolean;
+  title: string;
+  intro?: string;
+  submitLabel: string;
+  /** A second way out, such as cancelling the edit. */
+  secondary?: { label: string; onPress: () => void };
+  /** A way out for a problem the hub reported, such as signing out a device it no longer accepts. */
+  problemAction?: (problem: Problem) => { label: string; onPress: () => void } | undefined;
+  onSaved: (profile: OwnProfile) => void;
+  testID?: string;
+};
+
+type Errors = Partial<Record<ProfileField, Problem>>;
+
+/**
+ * The handle, the display name and, when editing, the bio. It checks what it
+ * can before it sends, then turns each refusal of the hub into a sentence
+ * under the field it concerns, such as a handle that is taken.
+ */
+export function ProfileForm({
+  api,
+  initial,
+  withBio,
+  title,
+  intro,
+  submitLabel,
+  secondary,
+  problemAction,
+  onSaved,
+  testID,
+}: ProfileFormProps) {
+  const intl = useIntl();
+  const [handle, setHandle] = useState(initial?.handle ?? "");
+  const [name, setName] = useState(initial?.display_name ?? "");
+  const [bio, setBio] = useState(initial?.bio ?? "");
+  const [errors, setErrors] = useState<Errors>({});
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const say = (field: ProfileField) => {
+    const error = errors[field];
+    if (error === undefined) return undefined;
+    const { id, values } = messageOf(error);
+    return intl.formatMessage({ id }, values);
+  };
+
+  const submit = async () => {
+    if (busy) return;
+    const found = checkProfile({ handle, displayName: name, ...(withBio && { bio }) });
+    setProblem(null);
+    if (found.length > 0) {
+      setErrors(
+        Object.fromEntries(
+          found.map(({ field, code }) => [field, { kind: "field", field, code } as Problem]),
+        ),
+      );
+      return;
+    }
+    setErrors({});
+    setBusy(true);
+    const bioToSend = withBio ? bio : (initial?.bio ?? "");
+    const saved = await api.saveProfile({
+      handle: normalizeHandle(handle),
+      display_name: name,
+      bio: bioToSend.trim() === "" ? null : bioToSend,
+    });
+    setBusy(false);
+    if (saved.ok) {
+      onSaved(saved.value);
+      return;
+    }
+    if (saved.problem.kind === "field") setErrors({ [saved.problem.field]: saved.problem });
+    else setProblem(saved.problem);
+  };
+
+  const nextChange = initial?.next_handle_change_at;
+  const handleHint =
+    nextChange !== undefined && nextChange !== null
+      ? intl.formatMessage(
+          { id: "profileForm.handleHintUntil" },
+          { date: new Date(nextChange * 1000) },
+        )
+      : intl.formatMessage({ id: "profileForm.handleHint" });
+  const action = problem === null ? undefined : problemAction?.(problem);
+  const handleError = say("handle");
+  const nameError = say("display_name");
+  const bioError = say("bio");
+
+  return (
+    <ActionScreen
+      {...(testID !== undefined && { testID })}
+      actions={
+        <>
+          {secondary !== undefined && <PillButton {...secondary} disabled={busy} />}
+          <PillButton
+            variant="primary"
+            label={busy ? intl.formatMessage({ id: "profileForm.saving" }) : submitLabel}
+            onPress={() => void submit()}
+            disabled={busy}
+          />
+        </>
+      }
+    >
+      <Panel gap="lg">
+        <Text variant="title" role="heading">
+          {title}
+        </Text>
+        {intro !== undefined && <Text tone="muted">{intro}</Text>}
+        <TextField
+          testID="profile-handle"
+          label={intl.formatMessage({ id: "profileForm.handle" })}
+          value={handle}
+          onChangeText={setHandle}
+          hint={handleHint}
+          {...(handleError !== undefined && { error: handleError })}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          autoComplete="username-new"
+          disabled={busy}
+        />
+        <TextField
+          testID="profile-name"
+          label={intl.formatMessage({ id: "profileForm.name" })}
+          value={name}
+          onChangeText={setName}
+          hint={intl.formatMessage({ id: "profileForm.nameHint" })}
+          {...(nameError !== undefined && { error: nameError })}
+          autoComplete="name"
+          disabled={busy}
+        />
+        {withBio && (
+          <TextField
+            testID="profile-bio"
+            label={intl.formatMessage({ id: "profileForm.bio" })}
+            value={bio}
+            onChangeText={setBio}
+            hint={intl.formatMessage({ id: "profileForm.bioHint" })}
+            {...(bioError !== undefined && { error: bioError })}
+            multiline
+            disabled={busy}
+          />
+        )}
+        {problem !== null && (
+          <ProblemNotice problem={problem} {...(action !== undefined && { action })} />
+        )}
+      </Panel>
+    </ActionScreen>
+  );
+}

@@ -1,0 +1,128 @@
+// What the web build's session starts from, in a DOM. The page decides:
+// a browser without IndexedDB or a build without a hub holds no account.
+
+import { loadCrypto } from "@whitespace/crypto";
+import { IDBFactory } from "fake-indexeddb";
+import { askToPersist, broadcastChannel, defaultEnvironment } from "../session/environment";
+
+// The build inlines EXPO_PUBLIC_ variables when it bundles, so the test
+// sets the settings the build would have read.
+let mockSettings: { url?: string; rootKey?: string } = {};
+jest.mock("../session/config", () => ({
+  ...jest.requireActual("../session/config"),
+  buildHubSettings: () => mockSettings,
+}));
+
+let hubRootKey: string;
+
+beforeAll(async () => {
+  const crypto = await loadCrypto();
+  const root = crypto.generateRootKey();
+  hubRootKey = Buffer.from(root.verifyingKey).toString("base64url");
+  root.dispose();
+});
+
+afterEach(() => {
+  mockSettings = {};
+  delete (globalThis as { indexedDB?: unknown }).indexedDB;
+});
+
+it("reports a browser without IndexedDB", () => {
+  expect(defaultEnvironment()).toEqual({ kind: "unavailable", reason: "no_storage" });
+});
+
+it("reports a build without a hub", () => {
+  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  mockSettings = { rootKey: hubRootKey };
+  expect(defaultEnvironment()).toEqual({ kind: "unavailable", reason: "no_hub" });
+});
+
+it("uses the page's own origin for a hub at /, which the dev server forwards", () => {
+  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  mockSettings = { url: "/", rootKey: hubRootKey };
+  const environment = defaultEnvironment();
+  expect(environment).toMatchObject({
+    kind: "available",
+    hub: { baseUrl: location.origin, allowCleartextSigning: true },
+  });
+});
+
+it("refuses a cleartext hub that is not on this machine", () => {
+  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  mockSettings = { url: "http://hub.example", rootKey: hubRootKey };
+  expect(defaultEnvironment()).toEqual({ kind: "unavailable", reason: "no_hub" });
+});
+
+describe("keeping the storage", () => {
+  it("says the browser keeps it when persist agrees", async () => {
+    const persist = jest.fn(async () => true);
+    expect(await askToPersist({ persist, persisted: async () => true })).toBe(true);
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks whether the storage is kept when persist says no", async () => {
+    expect(await askToPersist({ persist: async () => false, persisted: async () => false })).toBe(
+      false,
+    );
+    // Some browsers keep it without granting the request.
+    expect(await askToPersist({ persist: async () => false, persisted: async () => true })).toBe(
+      true,
+    );
+  });
+
+  it("cannot say without the API, or when it throws", async () => {
+    expect(await askToPersist(undefined)).toBeNull();
+    expect(
+      await askToPersist({
+        persist: () => Promise.reject(new Error("not allowed")),
+        persisted: async () => false,
+      }),
+    ).toBeNull();
+  });
+
+  it("gives the environment a persist that asks the browser", async () => {
+    (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+    mockSettings = { url: "/", rootKey: hubRootKey };
+    const persist = jest.fn(async () => false);
+    const persisted = jest.fn(async () => false);
+    Object.defineProperty(navigator, "storage", {
+      value: { persist, persisted },
+      configurable: true,
+    });
+    const environment = defaultEnvironment();
+    if (environment.kind !== "available") throw new Error("expected an environment");
+    expect(await environment.persist?.()).toBe(false);
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(persisted).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the channel between tabs", () => {
+  it("reaches the other tab and not the one that posted", async () => {
+    const { BroadcastChannel: NodeChannel } =
+      jest.requireActual<typeof import("node:worker_threads")>("node:worker_threads");
+    const original = (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel;
+    (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = NodeChannel;
+    const a = broadcastChannel();
+    const b = broadcastChannel();
+    try {
+      if (a === undefined || b === undefined) throw new Error("expected channels");
+      const heardByA = jest.fn();
+      const stopA = a.listen(heardByA);
+      const heard = new Promise<void>((resolve) => {
+        const stopB = b.listen(() => {
+          stopB();
+          resolve();
+        });
+      });
+      a.post();
+      await heard;
+      stopA();
+      expect(heardByA).not.toHaveBeenCalled();
+    } finally {
+      a?.close();
+      b?.close();
+      (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = original;
+    }
+  });
+});

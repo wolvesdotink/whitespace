@@ -1,0 +1,92 @@
+// The time limit on every hub request, and what the person reads when it
+// runs out. Fake timers stand in for the 20 seconds.
+
+import { createApiClient, type FetchFunction } from "@whitespace/api-client";
+import { MESSAGES } from "@whitespace/i18n";
+import { messageOf, problemOf } from "../session/problems";
+import { REQUEST_TIMEOUT_MS, timedFetch } from "../session/transport";
+
+/** A fetch that never answers, and rejects as browsers do when its signal aborts. */
+function hanging() {
+  const signals: AbortSignal[] = [];
+  const fetch: FetchFunction = (_input, init) =>
+    new Promise((_resolve, reject) => {
+      const signal = init.signal;
+      if (signal === undefined || signal === null) return;
+      signals.push(signal);
+      const abort = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+      if (signal.aborted) abort();
+      else signal.addEventListener("abort", abort);
+    });
+  return { fetch, signals };
+}
+
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+describe("timedFetch", () => {
+  it("ends a request after 20 seconds and not before", async () => {
+    const { fetch, signals } = hanging();
+    const outcome = timedFetch(REQUEST_TIMEOUT_MS, fetch)("https://hub.example/x", {}).catch(
+      (error: unknown) => error,
+    );
+    await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
+    expect(signals[0]?.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(await outcome).toMatchObject({ name: "AbortError" });
+  });
+
+  it("ends a request when the caller's own signal aborts", async () => {
+    const { fetch, signals } = hanging();
+    const caller = new AbortController();
+    const outcome = timedFetch(REQUEST_TIMEOUT_MS, fetch)("https://hub.example/x", {
+      signal: caller.signal,
+    }).catch((error: unknown) => error);
+    caller.abort();
+    expect(await outcome).toMatchObject({ name: "AbortError" });
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  it("starts aborted when the caller's signal already is", async () => {
+    const { fetch, signals } = hanging();
+    const caller = new AbortController();
+    caller.abort();
+    const outcome = timedFetch(REQUEST_TIMEOUT_MS, fetch)("https://hub.example/x", {
+      signal: caller.signal,
+    }).catch((error: unknown) => error);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(await outcome).toMatchObject({ name: "AbortError" });
+  });
+
+  it("leaves no timer behind after an answer", async () => {
+    const answer = new Response("{}", { status: 200 });
+    await timedFetch(REQUEST_TIMEOUT_MS, async () => answer)("https://hub.example/x", {});
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it("ends in the sentence that Whitespace did not answer, through the API client", async () => {
+    const { fetch } = hanging();
+    const hub = createApiClient({
+      baseUrl: "https://hub.example",
+      fetch: timedFetch(REQUEST_TIMEOUT_MS, fetch),
+    });
+    const reading = hub.get("/posts/by-account/{account}", {
+      path: { account: "a".repeat(32) },
+      query: {},
+    });
+    await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+    const answer = await reading;
+    if (answer.ok) throw new Error("expected a failure");
+    const problem = problemOf(answer.error);
+    expect(problem).toEqual({ kind: "unreachable" });
+    expect(MESSAGES.en[messageOf(problem).id]).toBe(
+      "Whitespace did not answer. Check your connection and try again.",
+    );
+  });
+});

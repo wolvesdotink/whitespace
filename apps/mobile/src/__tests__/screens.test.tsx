@@ -47,7 +47,10 @@ const TABS = [
     url: "/profile",
     tab: { en: "Profile", de: "Profil" },
     spoken: { en: "Profile, tab, 5 of 5", de: "Profil, Tab, 5 von 5" },
-    title: { en: "Your profile is not built yet", de: "Dein Profil gibt es noch nicht" },
+    title: {
+      en: "Accounts are not in this build yet",
+      de: "Konten gibt es in dieser Version noch nicht",
+    },
   },
 ] as const;
 

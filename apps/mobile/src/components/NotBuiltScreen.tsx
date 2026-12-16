@@ -8,13 +8,15 @@ export type NotBuiltScreenProps = {
   icon: IconName;
   titleId: MessageId;
   bodyId: MessageId;
+  /** A way on, such as trying again, where there is one. */
+  action?: { labelId: MessageId; onPress: () => void };
 };
 
 /**
  * A tab whose feature does not exist yet. It says so plainly and what the
  * feature will do, instead of showing a mock-up.
  */
-export function NotBuiltScreen({ icon, titleId, bodyId }: NotBuiltScreenProps) {
+export function NotBuiltScreen({ icon, titleId, bodyId, action }: NotBuiltScreenProps) {
   const intl = useIntl();
   const tabBar = useTabBarSpace();
   const scroll = useTabBarScroll();
@@ -28,6 +30,9 @@ export function NotBuiltScreen({ icon, titleId, bodyId }: NotBuiltScreenProps) {
           icon={icon}
           title={intl.formatMessage({ id: titleId })}
           body={intl.formatMessage({ id: bodyId })}
+          {...(action !== undefined && {
+            action: { label: intl.formatMessage({ id: action.labelId }), onPress: action.onPress },
+          })}
         />
       </Panel>
     </Screen>

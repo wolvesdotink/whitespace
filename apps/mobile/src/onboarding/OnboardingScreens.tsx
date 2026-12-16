@@ -1,0 +1,492 @@
+import { Checkbox, Icon, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { useRouter } from "expo-router";
+import { useEffect, useRef, useState } from "react";
+import { useIntl } from "react-intl";
+import { View } from "react-native";
+import { ActionScreen } from "../components/ActionScreen";
+import { ProblemNotice } from "../components/ProblemNotice";
+import { ProfileForm } from "../profile/ProfileForm";
+import type { AccountApi, SessionController, SessionState } from "../session/controller";
+import type { Problem } from "../session/problems";
+import type { GoneReason } from "../session/progress";
+import { Confirm, useConfirmation } from "./Confirm";
+
+type Actions = SessionController;
+
+/** The onboarding screen for the session's state. */
+export function Onboarding({ state, actions }: { state: SessionState; actions: Actions }) {
+  switch (state.status) {
+    case "store_failed":
+      return (
+        <StoreFailed
+          busy={state.busy}
+          problem={state.problem}
+          onRetry={() => void actions.retry()}
+        />
+      );
+    case "none":
+      return (
+        <Welcome busy={state.busy} problem={state.problem} onCreate={() => void actions.create()} />
+      );
+    case "pending":
+      return (
+        <Pending
+          busy={state.busy}
+          attempts={state.attempts}
+          problem={state.problem}
+          onResume={() => void actions.resume()}
+          onDiscard={() => void actions.discardPending()}
+        />
+      );
+    case "damaged":
+      return (
+        <Damaged
+          reason={state.reason}
+          busy={state.busy}
+          problem={state.problem}
+          onRemove={() => void actions.removeDamaged()}
+        />
+      );
+    case "signed_in":
+      return state.step === "recovery" ? (
+        <Recovery storageKept={state.storageKept} onConfirm={() => actions.confirmRecovery()} />
+      ) : (
+        // Keyed by the account, so the answer for one account never shows
+        // the form to the next.
+        <ProfileSetup
+          key={state.record}
+          api={state.api}
+          onDone={() => actions.finishOnboarding()}
+        />
+      );
+    case "signed_out":
+      return (
+        <SignedOut
+          gone={state.gone}
+          busy={state.busy}
+          problem={state.problem}
+          onRemove={() => void actions.removeSignedOut()}
+        />
+      );
+    default:
+      return null;
+  }
+}
+
+export function Welcome({
+  busy,
+  problem,
+  onCreate,
+}: {
+  busy: boolean;
+  problem: Problem | null;
+  onCreate: () => void;
+}) {
+  const intl = useIntl();
+  return (
+    <ActionScreen
+      testID="welcome"
+      actions={
+        <PillButton
+          variant="primary"
+          label={intl.formatMessage({ id: busy ? "welcome.creating" : "welcome.create" })}
+          onPress={onCreate}
+          disabled={busy}
+        />
+      }
+    >
+      <Panel gap="lg">
+        <Text variant="display" role="heading">
+          {intl.formatMessage({ id: "welcome.title" })}
+        </Text>
+        <Text>{intl.formatMessage({ id: "welcome.body" })}</Text>
+        <Text tone="muted">{intl.formatMessage({ id: "welcome.keys" })}</Text>
+        {problem !== null && <ProblemNotice problem={problem} />}
+      </Panel>
+    </ActionScreen>
+  );
+}
+
+export function Pending({
+  busy,
+  attempts,
+  problem,
+  onResume,
+  onDiscard,
+}: {
+  busy: boolean;
+  attempts: number;
+  problem: Problem | null;
+  onResume: () => void;
+  onDiscard: () => void;
+}) {
+  const intl = useIntl();
+  // A resume in another tab changes `attempts`, and with it what starting
+  // over means: the question closes, and the person asks again.
+  const { confirming, ask, cancel, trigger } = useConfirmation(attempts);
+  // The hub refused the creation for good: trying again would get the same
+  // answer, so only starting over is offered.
+  const refused = problem?.kind === "creation_refused" && !busy;
+  return (
+    <ActionScreen
+      testID="pending"
+      actions={
+        confirming ? (
+          <Confirm
+            question={intl.formatMessage({
+              id: attempts > 0 ? "pending.confirmSent" : "pending.confirmNotSent",
+            })}
+            confirmLabel={intl.formatMessage({ id: "pending.confirmDiscard" })}
+            cancelLabel={intl.formatMessage({ id: "common.cancel" })}
+            onConfirm={onDiscard}
+            onCancel={cancel}
+            busy={busy}
+          />
+        ) : (
+          <>
+            <PillButton
+              ref={trigger}
+              {...(refused && { variant: "primary" as const })}
+              label={intl.formatMessage({ id: "pending.startOver" })}
+              onPress={ask}
+              disabled={busy}
+            />
+            {!refused && (
+              <PillButton
+                variant="primary"
+                label={intl.formatMessage({ id: busy ? "pending.finishing" : "pending.tryAgain" })}
+                onPress={onResume}
+                disabled={busy}
+              />
+            )}
+          </>
+        )
+      }
+    >
+      <Panel gap="lg">
+        <Text variant="title" role="heading">
+          {intl.formatMessage({
+            id: busy ? "pending.busyTitle" : refused ? "pending.refusedTitle" : "pending.title",
+          })}
+        </Text>
+        {!refused && (
+          <Text>
+            {intl.formatMessage({ id: attempts > 0 ? "pending.bodySent" : "pending.bodyNotSent" })}
+          </Text>
+        )}
+        {problem !== null && !busy && <ProblemNotice problem={problem} />}
+      </Panel>
+    </ActionScreen>
+  );
+}
+
+export function Damaged({
+  reason,
+  busy,
+  problem,
+  onRemove,
+}: {
+  reason: "damaged" | "other_hub";
+  busy: boolean;
+  problem: Problem | null;
+  onRemove: () => void;
+}) {
+  const intl = useIntl();
+  const { confirming, ask, cancel, trigger } = useConfirmation();
+  const other = reason === "other_hub";
+  return (
+    <ActionScreen
+      testID="damaged"
+      actions={
+        confirming ? (
+          <Confirm
+            question={intl.formatMessage({ id: "damaged.confirm" })}
+            confirmLabel={intl.formatMessage({ id: "damaged.confirmRemove" })}
+            cancelLabel={intl.formatMessage({ id: "common.cancel" })}
+            onConfirm={onRemove}
+            onCancel={cancel}
+            busy={busy}
+          />
+        ) : (
+          <PillButton
+            ref={trigger}
+            label={intl.formatMessage({ id: "damaged.remove" })}
+            onPress={ask}
+            disabled={busy}
+          />
+        )
+      }
+    >
+      <Panel gap="lg">
+        <Icon name="warning" decorative />
+        <Text variant="title" role="heading">
+          {intl.formatMessage({ id: other ? "damaged.otherHubTitle" : "damaged.title" })}
+        </Text>
+        <Text>{intl.formatMessage({ id: other ? "damaged.otherHubBody" : "damaged.body" })}</Text>
+        {problem !== null && <ProblemNotice problem={problem} />}
+      </Panel>
+    </ActionScreen>
+  );
+}
+
+/**
+ * The store did not answer, so the app cannot tell whether this browser
+ * holds an account. It says so and offers to try again, and never offers to
+ * create an account: a person could take a stored one for gone.
+ */
+export function StoreFailed({
+  busy,
+  problem,
+  onRetry,
+}: {
+  busy: boolean;
+  problem: Problem | null;
+  onRetry: () => void;
+}) {
+  const intl = useIntl();
+  return (
+    <ActionScreen
+      testID="store-failed"
+      actions={
+        <PillButton
+          variant="primary"
+          label={intl.formatMessage({ id: "common.tryAgain" })}
+          onPress={onRetry}
+          disabled={busy}
+        />
+      }
+    >
+      <Panel gap="lg">
+        <Icon name="warning" decorative />
+        <Text variant="title" role="heading">
+          {intl.formatMessage({ id: "storeFailed.title" })}
+        </Text>
+        <Text>{intl.formatMessage({ id: "storeFailed.body" })}</Text>
+        {problem !== null && problem.kind !== "storage" && !busy && (
+          <ProblemNotice problem={problem} />
+        )}
+      </Panel>
+    </ActionScreen>
+  );
+}
+
+/**
+ * What the person must know to keep the account. The identity protocol
+ * leaves the recovery phrase open (section 18, question 3), so today the
+ * account key lives only in this browser, and this screen says that once,
+ * plainly, and asks the person to confirm it.
+ */
+export function Recovery({
+  storageKept,
+  onConfirm,
+}: {
+  /** Whether the browser agreed to keep the site's data, `null` if it did not say. */
+  storageKept: boolean | null;
+  onConfirm: () => void;
+}) {
+  const intl = useIntl();
+  const theme = useTheme();
+  const [understood, setUnderstood] = useState(false);
+  const points = [
+    "recovery.pointClear",
+    "recovery.pointLose",
+    "recovery.pointEvict",
+    "recovery.pointNobody",
+    "recovery.pointLater",
+  ] as const;
+  return (
+    <ActionScreen
+      testID="recovery"
+      actions={
+        <PillButton
+          variant="primary"
+          label={intl.formatMessage({ id: "recovery.continue" })}
+          onPress={onConfirm}
+          disabled={!understood}
+        />
+      }
+    >
+      <Panel gap="lg">
+        <Icon name="key" decorative />
+        <Text variant="title" role="heading">
+          {intl.formatMessage({ id: "recovery.title" })}
+        </Text>
+        <Text>{intl.formatMessage({ id: "recovery.body" })}</Text>
+        <View style={{ gap: theme.space.sm }} role="list">
+          {points.map((id) => (
+            <View key={id} role="listitem" style={{ flexDirection: "row", gap: theme.space.sm }}>
+              <Text tone="muted" aria-hidden>
+                {"•"}
+              </Text>
+              <View style={{ flexShrink: 1 }}>
+                <Text>{intl.formatMessage({ id })}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
+        {storageKept === false && (
+          <Text testID="recovery-not-kept">{intl.formatMessage({ id: "recovery.notKept" })}</Text>
+        )}
+        <Checkbox
+          label={intl.formatMessage({ id: "recovery.confirm" })}
+          checked={understood}
+          onChange={setUnderstood}
+        />
+      </Panel>
+    </ActionScreen>
+  );
+}
+
+/**
+ * The handle and the display name. It asks the hub for the account's profile
+ * first: if there is one, for example because the app closed after saving it
+ * or the onboarding step was lost, onboarding ends. A save replaces the whole
+ * profile, so the form shows only once the hub answered that there is none.
+ * Until then the screen shows one line, and after a failed read a way to try
+ * again, never the form.
+ *
+ * If the hub no longer accepts this device's key, nothing here can work,
+ * so the notice offers the device screen, which signs out.
+ */
+export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => void }) {
+  const intl = useIntl();
+  const router = useRouter();
+  const done = useRef(onDone);
+  done.current = onDone;
+  const [read, setRead] = useState<
+    { kind: "reading" } | { kind: "none" } | { kind: "failed"; problem: Problem }
+  >({ kind: "reading" });
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` starts a new read.
+  useEffect(() => {
+    let live = true;
+    api.readProfile().then(
+      (answer) => {
+        if (!live) return;
+        // A profile exists: onboarding ends, and the line stays until it does.
+        if (answer.ok && answer.value !== null) done.current();
+        else if (answer.ok) setRead({ kind: "none" });
+        else setRead({ kind: "failed", problem: answer.problem });
+      },
+      () => {
+        if (live) setRead({ kind: "failed", problem: { kind: "unexpected" } });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, attempt]);
+  const signOut = {
+    label: intl.formatMessage({ id: "account.signOut" }),
+    onPress: () => router.push("/account"),
+  };
+  if (read.kind !== "none") {
+    return (
+      <ActionScreen testID="profile-setup">
+        <Panel gap="lg">
+          {read.kind === "reading" ? (
+            <Text tone="muted" aria-live="polite">
+              {intl.formatMessage({ id: "profileSetup.checking" })}
+            </Text>
+          ) : (
+            <ProblemNotice
+              problem={read.problem}
+              action={
+                read.problem.kind === "device_not_accepted"
+                  ? signOut
+                  : {
+                      label: intl.formatMessage({ id: "common.tryAgain" }),
+                      onPress: () => {
+                        setRead({ kind: "reading" });
+                        setAttempt((n) => n + 1);
+                      },
+                    }
+              }
+            />
+          )}
+        </Panel>
+      </ActionScreen>
+    );
+  }
+  return (
+    <ProfileForm
+      testID="profile-setup"
+      api={api}
+      withBio={false}
+      title={intl.formatMessage({ id: "profileSetup.title" })}
+      intro={intl.formatMessage({ id: "profileSetup.body" })}
+      submitLabel={intl.formatMessage({ id: "profileSetup.save" })}
+      problemAction={(problem) => (problem.kind === "device_not_accepted" ? signOut : undefined)}
+      onSaved={onDone}
+    />
+  );
+}
+
+/**
+ * This device signed out. If the hub answered that it deleted the account,
+ * or has none with this id, the screen says only that: the answer is
+ * unsigned, so it does not promise that nobody can use the key, and its
+ * question before the removal keeps the warning for the case that the hub
+ * does have the account.
+ */
+export function SignedOut({
+  gone,
+  busy,
+  problem,
+  onRemove,
+}: {
+  gone: GoneReason | null;
+  busy: boolean;
+  problem: Problem | null;
+  onRemove: () => void;
+}) {
+  const intl = useIntl();
+  const { confirming, ask, cancel, trigger } = useConfirmation(gone);
+  return (
+    <ActionScreen
+      testID="signed-out"
+      actions={
+        confirming ? (
+          <Confirm
+            question={intl.formatMessage({
+              id: gone === null ? "signedOut.confirm" : "signedOut.goneConfirm",
+            })}
+            confirmLabel={intl.formatMessage({ id: "signedOut.confirmRemove" })}
+            cancelLabel={intl.formatMessage({ id: "common.cancel" })}
+            onConfirm={onRemove}
+            onCancel={cancel}
+            busy={busy}
+          />
+        ) : (
+          <PillButton
+            ref={trigger}
+            label={intl.formatMessage({ id: "signedOut.remove" })}
+            onPress={ask}
+            disabled={busy}
+          />
+        )
+      }
+    >
+      <Panel gap="lg">
+        <Icon name="signOut" decorative />
+        <Text variant="title" role="heading">
+          {intl.formatMessage({ id: "signedOut.title" })}
+        </Text>
+        <Text>
+          {intl.formatMessage({
+            id:
+              gone === "account_deleted"
+                ? "signedOut.deletedBody"
+                : gone === "unknown_account"
+                  ? "signedOut.goneBody"
+                  : "signedOut.body",
+          })}
+        </Text>
+        {gone === null && (
+          <Text tone="muted">{intl.formatMessage({ id: "signedOut.notYet" })}</Text>
+        )}
+        {problem !== null && <ProblemNotice problem={problem} />}
+      </Panel>
+    </ActionScreen>
+  );
+}

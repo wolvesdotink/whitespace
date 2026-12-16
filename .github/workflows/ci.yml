@@ -175,8 +175,9 @@ jobs:
       - name: Compare with the committed module
         run: git diff --exit-code -- packages/crypto/src/generated
 
-  # The hub tests of packages/crypto: the package and the typed client
-  # against a hub the tests start from bins/ws-api/examples/test_hub.rs.
+  # The hub tests of packages/crypto and the app: the package, the typed
+  # client and the app's screens against a hub the tests start from
+  # bins/ws-api/examples/test_hub.rs.
   client-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -214,6 +215,7 @@ jobs:
       - name: Build the test hub
         run: cargo build --locked -p ws-api --example test_hub
       - run: pnpm --filter @whitespace/crypto test:hub
+      - run: pnpm --filter @whitespace/mobile test:hub
 
   deny:
     runs-on: ubuntu-latest

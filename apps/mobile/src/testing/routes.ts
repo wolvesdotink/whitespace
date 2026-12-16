@@ -8,6 +8,9 @@ import ExploreScreen from "../app/(tabs)/explore";
 import HomeScreen from "../app/(tabs)/index";
 import MessagesScreen from "../app/(tabs)/messages";
 import ProfileScreen from "../app/(tabs)/profile";
+import AccountScreen from "../app/account";
+import EditProfileScreen from "../app/edit-profile";
+import WelcomeScreen from "../app/welcome";
 
 export const ROUTES = {
   _layout: RootLayout,
@@ -17,5 +20,8 @@ export const ROUTES = {
   "(tabs)/create": CreateScreen,
   "(tabs)/messages": MessagesScreen,
   "(tabs)/profile": ProfileScreen,
+  "edit-profile": EditProfileScreen,
+  account: AccountScreen,
+  welcome: WelcomeScreen,
   "+not-found": NotFoundScreen,
 };

@@ -1,0 +1,1232 @@
+// The session of this device: which account it holds, in which state, and
+// the client that signs for it. Screens read the state and call the actions
+// here; they never touch keys or the client core.
+
+import {
+  type ApiClient,
+  type components,
+  createApiClient,
+  type FetchFunction,
+} from "@whitespace/api-client";
+import type {
+  AccountRecord,
+  CreateAccountResult,
+  RootKey,
+  SecretStore,
+  Session,
+  ViewerState,
+  WhitespaceCrypto,
+} from "@whitespace/crypto";
+import type { HubConfig } from "./config";
+import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
+import { type Problem, problemOf, problemOfThrown } from "./problems";
+import type { GoneReason, OnboardingStep } from "./progress";
+
+export type OwnProfile = components["schemas"]["OwnProfileView"];
+export type ProfileInput = components["schemas"]["ProfileInput"];
+/** The account's own numbers, which only it may see. */
+export type OwnNumbers = components["schemas"]["CountsView"];
+
+/** A post of the account, after the client core verified it. */
+export type OwnPost =
+  | {
+      readonly id: string;
+      readonly kind: "text";
+      readonly text: string;
+      readonly language: string | null;
+      /** When the hub published it, in seconds since the Unix epoch. */
+      readonly publishedAt: number;
+    }
+  /** A post that did not verify. The app shows that, and none of its content. */
+  | { readonly id: string; readonly kind: "unverified" }
+  /** A post that verified but has no text, such as one with only photos, which the app cannot show yet. */
+  | { readonly id: string; readonly kind: "unsupported" };
+
+export type PostsPage = {
+  readonly posts: readonly OwnPost[];
+  /** The cursor of the next page, or `null` after the last one. */
+  readonly nextCursor: string | null;
+};
+
+export type Outcome<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly problem: Problem };
+
+/** What a signed-in screen can ask the hub, as this account. */
+export interface AccountApi {
+  /** The account id, 32 lowercase hex digits. */
+  readonly account: string;
+  /** The account's profile, or `null` if it has none yet. */
+  readProfile(): Promise<Outcome<OwnProfile | null>>;
+  saveProfile(input: ProfileInput): Promise<Outcome<OwnProfile>>;
+  readOwnNumbers(): Promise<Outcome<OwnNumbers>>;
+  /** One page of the account's posts, newest first. `null` for the first page. */
+  readPosts(cursor: string | null): Promise<Outcome<PostsPage>>;
+}
+
+type Busy = { readonly busy: boolean; readonly problem: Problem | null };
+
+export type SessionState =
+  | { readonly status: "loading" }
+  | { readonly status: "unavailable"; readonly reason: Unavailable }
+  /**
+   * The store did not answer when the app read the record, so the app does
+   * not know whether this device holds an account. It never shows
+   * onboarding then: a person could take a stored account for gone.
+   */
+  | ({ readonly status: "store_failed" } & Busy)
+  /** No account on this device. `busy` while a creation runs. */
+  | ({ readonly status: "none" } & Busy)
+  /**
+   * A creation began and its outcome is not known. The keys are kept.
+   * `attempts` says whether a request may have reached the hub. `record` is
+   * the id of the stored record, as are the ones below: an action goes on
+   * only while the record on disk still has it. `revision` is the version
+   * of the record the screen describes: a resume in another tab writes a
+   * new one before it sends, so starting over deletes only this version.
+   */
+  | ({
+      readonly status: "pending";
+      readonly record: string;
+      readonly revision: number;
+      readonly attempts: number;
+    } & Busy)
+  /**
+   * The stored record does not read, or was made for another hub. `record`
+   * is `null` when not even its id reads.
+   */
+  | ({
+      readonly status: "damaged";
+      readonly reason: "damaged" | "other_hub";
+      readonly record: string | null;
+    } & Busy)
+  | ({
+      readonly status: "signed_in";
+      readonly record: string;
+      readonly account: string;
+      readonly step: OnboardingStep;
+      readonly api: AccountApi;
+      /**
+       * Whether the browser agreed to keep the site's storage: `null` until
+       * it answers, or where it cannot say.
+       */
+      readonly storageKept: boolean | null;
+    } & Busy)
+  /**
+   * This device signed out. The root key stays; the device key is gone.
+   * `gone` says why the sign-out ended on this device alone: the hub
+   * answered that it deleted the account, or that it has no such account.
+   * `null` for an ordinary sign-out the hub recorded.
+   */
+  | ({
+      readonly status: "signed_out";
+      readonly record: string;
+      readonly account: string;
+      readonly gone: GoneReason | null;
+    } & Busy);
+
+/** The environment once the client core has loaded. */
+type Available = Omit<Extract<SessionEnvironment, { kind: "available" }>, "loadCore"> & {
+  readonly core: CryptoCore;
+};
+
+/**
+ * The state machine of the session. One instance lives for the app's
+ * lifetime, one per tab. `start` loads the client core and reads the stored
+ * record. Every action reads the record again and goes on only if it is the
+ * record the state names, in the state the action expects: the record on
+ * disk, not this object, is the truth, and another tab can change it at any
+ * time. Otherwise the action only reads the record and shows what it found.
+ *
+ * Each action that ran tells the other tabs through the environment's
+ * channel, and each tab reads the record again when it hears that.
+ *
+ * Actions that run while another runs are ignored, so a double tap cannot
+ * create two accounts or send two sign-outs. An action that comes while the
+ * tab only reads the record after another tab's message waits for the read.
+ */
+export class SessionController {
+  #state: SessionState = { status: "loading" };
+  readonly #listeners = new Set<() => void>();
+  readonly #environment: SessionEnvironment;
+  #crypto: WhitespaceCrypto | undefined;
+  #ready: Available | undefined;
+  #session: Session | undefined;
+  #viewer: ViewerState | undefined;
+  #running = false;
+  /** Another tab wrote the record while an action ran here. */
+  #stale = false;
+  /** The read of the record after another tab's message, while it runs. */
+  #refreshing: Promise<void> | undefined;
+  #started: Promise<void> | undefined;
+  #stopListening: (() => void) | undefined;
+  /**
+   * The load of the client core, kept after its time ran out: on a slow
+   * connection it still arrives. `timeouts` counts how often the time ran
+   * out while the app waited for it.
+   */
+  #coreLoad: CoreLoad | undefined;
+  /** `#start` runs. */
+  #starting = false;
+  #disposed = false;
+  /** What the browser said about keeping the storage, for the record it was asked for. */
+  #kept: { readonly record: string; readonly value: boolean | null } | undefined;
+
+  constructor(environment: SessionEnvironment) {
+    this.#environment = environment;
+  }
+
+  getState = (): SessionState => this.#state;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  #set(state: SessionState): void {
+    this.#state = state;
+    for (const listener of this.#listeners) listener();
+  }
+
+  /** Loads the client core and reads the stored record. Safe to call more than once. */
+  start(): Promise<void> {
+    this.#started ??= this.#start();
+    return this.#started;
+  }
+
+  async #start(): Promise<void> {
+    const environment = this.#environment;
+    if (environment.kind === "unavailable") {
+      this.#set({ status: "unavailable", reason: environment.reason });
+      return;
+    }
+    this.#starting = true;
+    try {
+      await this.#startAvailable(environment);
+    } finally {
+      this.#starting = false;
+    }
+  }
+
+  async #startAvailable(environment: Extract<SessionEnvironment, { kind: "available" }>) {
+    // The core is a chunk of its own, fetched over the network. A request
+    // that hangs would keep the cover over every tab, so the wait has a
+    // time limit. The load itself goes on after it: on a slow connection
+    // the core still arrives, and starting it again would begin at zero.
+    this.#coreLoad ??= {
+      promise: (async () => {
+        const module = await environment.loadCore();
+        return { module, crypto: await module.loadCrypto() };
+      })(),
+      timeouts: 0,
+    };
+    const load = this.#coreLoad;
+    let core: CryptoCore;
+    try {
+      const loaded = await withinTime(CORE_LOAD_LIMIT_MS, () => load.promise);
+      core = loaded.module;
+      this.#crypto = loaded.crypto;
+    } catch (error: unknown) {
+      if (error instanceof TimedOut) {
+        load.timeouts += 1;
+        this.#set({ status: "unavailable", reason: "core_slow" });
+        // When the load ends while the tab still says so, the start goes on
+        // by itself, or says that the load failed.
+        const settled = () => this.#afterSlowLoad(load);
+        load.promise.then(settled, settled);
+        return;
+      }
+      // The environment already checked that WebAssembly exists, so this is
+      // a load that failed, such as a chunk that did not arrive. The loader
+      // forgets a failed chunk, so the next try imports it again.
+      if (this.#coreLoad === load) this.#coreLoad = undefined;
+      this.#set({ status: "unavailable", reason: "core_failed" });
+      return;
+    }
+    try {
+      // Fails with the module's own code for a key that is not a hub root key.
+      this.#crypto.hubAudience(environment.hub.hubRootKey);
+    } catch {
+      this.#set({ status: "unavailable", reason: "no_hub" });
+      return;
+    }
+    const { loadCore: _, ...rest } = environment;
+    this.#ready = { ...rest, core };
+    this.#stopListening = rest.channel?.listen(this.#heard);
+    await this.#exclusive(
+      async () => {
+        await this.#settle({ resumePending: true });
+      },
+      { announce: true },
+    );
+  }
+
+  /** Goes on with the start once a load whose time ran out has ended. */
+  #afterSlowLoad(load: CoreLoad): void {
+    const state = this.#state;
+    if (this.#disposed || this.#starting || this.#coreLoad !== load) return;
+    if (state.status !== "unavailable" || state.reason !== "core_slow") return;
+    // The load has ended, so this start does not wait.
+    this.#started = this.#start();
+  }
+
+  /**
+   * Tries again after the client core did not load, or the store did not
+   * answer. Does nothing in any other state.
+   */
+  retry(): Promise<void> {
+    const state = this.#state;
+    const environment = this.#environment;
+    if (state.status === "unavailable" && state.reason === "core_slow") {
+      if (this.#starting) return this.#started ?? Promise.resolve();
+      // The first time it waits again for the same load: loading anew would
+      // start the download from zero. Expo's loader keeps a request that
+      // hangs, and a second import would wait for that same request, so
+      // after the time ran out twice only a new page sends a new one.
+      const load = this.#coreLoad;
+      if (load !== undefined && load.timeouts >= 2 && environment.kind === "available") {
+        if (environment.reload !== undefined) {
+          environment.reload();
+          return Promise.resolve();
+        }
+      }
+      this.#set({ status: "loading" });
+      this.#started = this.#start();
+      return this.#started;
+    }
+    if (state.status === "unavailable" && state.reason === "core_failed") {
+      // The loader forgets a chunk that failed, so a second import fetches
+      // it again.
+      this.#set({ status: "loading" });
+      this.#started = this.#start();
+      return this.#started;
+    }
+    return this.#action("store_failed", async () => {
+      this.#markBusy();
+      await this.#settle({ resumePending: true });
+    });
+  }
+
+  /** Creates an account: the root key, the device key and the registration with the hub. */
+  create(): Promise<void> {
+    return this.#action("none", async (env, crypto) => {
+      this.#set({ status: "none", busy: true, problem: null });
+      let result: CreateAccountResult;
+      try {
+        result = await env.core.createAccount(crypto, this.#options(env));
+      } catch (error: unknown) {
+        // Another tab created a record first, or the store failed. The
+        // record on disk decides what comes next.
+        await this.#settle({ problem: raceOrProblem(error), resumePending: false });
+        return;
+      }
+      // A viewer state left by an account that was removed holds nothing the
+      // new one needs. It goes only once this call holds the record slot: a
+      // tab that still showed "none" would otherwise delete the viewer state
+      // of an account another tab had just made. A failed reservation wrote
+      // no record, so it deletes nothing either.
+      if (result.ok || result.step === "account") await forgetViewerState(env.store);
+      await this.#afterCreation(env, crypto, result);
+    });
+  }
+
+  /** Sends the stored registration again, for a creation whose outcome is not known. */
+  resume(): Promise<void> {
+    return this.#action("pending", async (env, crypto) => {
+      const state = this.#state;
+      if (state.status !== "pending") return;
+      this.#markBusy();
+      const record = await this.#read(env);
+      if (record === undefined) return;
+      if (record?.id !== state.record || record.state !== "pending") {
+        await this.#settle({ resumePending: false });
+        return;
+      }
+      await this.#resume(env, crypto);
+    });
+  }
+
+  /**
+   * Deletes a creation whose outcome is not known, with its keys. If the
+   * hub did create the account, nobody can use it afterwards. The screen
+   * says so before it calls this.
+   */
+  discardPending(): Promise<void> {
+    return this.#action("pending", async (env) => {
+      const state = this.#state;
+      if (state.status !== "pending") return;
+      this.#markBusy();
+      try {
+        const record = await env.core.readAccountRecord(env.store);
+        // Only the version of the creation the person saw. The screen told
+        // them whether a request may have left; a resume in another tab
+        // writes its attempt before it sends, and that new version is not
+        // what they agreed to delete. The helper deletes only the revision
+        // it is given, so a write between this read and the delete wins too.
+        if (
+          record !== null &&
+          record.id === state.record &&
+          record.state === "pending" &&
+          record.revision === state.revision &&
+          record.attempts === state.attempts
+        ) {
+          if (await env.core.discardPendingAccount(env.store, record)) {
+            await forgetViewerState(env.store);
+            env.progress.clear(record.account);
+          }
+        }
+        await this.#settle({ resumePending: false });
+      } catch (error: unknown) {
+        await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+      }
+    });
+  }
+
+  /**
+   * Removes a record that does not read, or one made for another hub. The
+   * screen asks first: a record can hold the only copy of an account's key.
+   */
+  removeDamaged(): Promise<void> {
+    return this.#action("damaged", async (env, crypto) => {
+      const state = this.#state;
+      if (state.status !== "damaged") return;
+      this.#markBusy();
+      let snapshot: Uint8Array | null;
+      try {
+        snapshot = await env.store.get("account");
+      } catch (error: unknown) {
+        await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+        return;
+      }
+      try {
+        if (snapshot !== null) {
+          let removed: boolean;
+          if (state.reason === "damaged") {
+            // The helper deletes these bytes only if they fail its damage
+            // check, so a sound record another tab wrote since stays.
+            removed = await env.core.discardDamagedAccountRecord(
+              crypto,
+              env.store,
+              env.hub.hubRootKey,
+              snapshot,
+            );
+          } else {
+            // A record of another hub reads, so the damage helper keeps it.
+            // Delete exactly the bytes read, and only if they are the
+            // record the person saw.
+            const read = await recordIn(env.core, snapshot);
+            removed =
+              read !== null &&
+              read.id === state.record &&
+              (await env.store.replace("account", snapshot, null));
+          }
+          if (removed) {
+            await forgetViewerState(env.store);
+            // A record whose header still reads names its account. Of one
+            // that does not read, the step stays; it names an account no
+            // record holds, so nothing reads it again.
+            const account = (await recordIn(env.core, snapshot))?.account;
+            if (account !== undefined) env.progress.clear(account);
+          }
+        }
+        await this.#settle({ resumePending: false });
+      } catch (error: unknown) {
+        await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+      } finally {
+        snapshot?.fill(0);
+      }
+    });
+  }
+
+  /** The person confirmed what the recovery screen told them. */
+  confirmRecovery(): void {
+    this.#advance("recovery", "profile");
+  }
+
+  /** The profile exists, so onboarding is over. */
+  finishOnboarding(): void {
+    this.#advance("profile", "done");
+  }
+
+  /**
+   * Signs this device out, as identity protocol section 9.2 says: the device
+   * key signs a sign-out, the hub records it, and then the device deletes
+   * its key. The root key stays on the device.
+   *
+   * If the hub does not take the sign-out, the device stays signed in and
+   * the screen shows why. A hub that answers 404 `unknown_account` or 410
+   * `account_deleted` has no key left to revoke, so the device signs out
+   * locally.
+   */
+  signOut(): Promise<void> {
+    return this.#action("signed_in", async (env) => {
+      const state = this.#state;
+      const session = this.#session;
+      if (state.status !== "signed_in" || session === undefined) return;
+      this.#set({ ...state, busy: true, problem: null });
+      let record: AccountRecord | null;
+      try {
+        record = await env.core.readAccountRecord(env.store);
+      } catch (error: unknown) {
+        this.#set({ ...state, busy: false, problem: problemOfThrown(error) });
+        return;
+      }
+      // Another tab can have signed this account out and made another one
+      // since this tab loaded its session. Signing that one out would delete
+      // a device key the hub still accepts.
+      if (
+        record === null ||
+        record.state !== "finalized" ||
+        record.id !== state.record ||
+        record.account !== state.account
+      ) {
+        await this.#settle({ resumePending: false });
+        return;
+      }
+      let accepted: boolean;
+      let gone: GoneReason | null = null;
+      let problem: Problem | null = null;
+      try {
+        // Signing drops this handle's device key at once, so the handle is
+        // released whatever the hub answers.
+        const statement = session.signOut(env.core.unixSecondsFromMillis(this.#now()));
+        this.#session = undefined;
+        session.dispose();
+        const hub = createApiClient({ baseUrl: env.hub.baseUrl, fetch: env.fetch });
+        const answer = await hub.post("/identity/accounts/{account}/sign-outs", {
+          path: { account: state.account },
+          body: statement.body,
+        });
+        if (answer.ok) {
+          accepted = true;
+        } else {
+          problem = problemOf(answer.error);
+          const error = answer.error;
+          if (error.kind === "problem" && error.status === 404 && error.is("unknown_account")) {
+            gone = "unknown_account";
+          } else if (
+            error.kind === "problem" &&
+            error.status === 410 &&
+            error.is("account_deleted")
+          ) {
+            gone = "account_deleted";
+          }
+          accepted = gone !== null;
+        }
+      } catch (error: unknown) {
+        accepted = false;
+        problem = problemOfThrown(error);
+      }
+      if (!accepted) {
+        // Still signed in. A new handle signs from here on.
+        await this.#settle({ problem, resumePending: false });
+        return;
+      }
+      let marked: AccountRecord | null;
+      try {
+        marked = await env.core.markSignedOut(env.store, record);
+      } catch (error: unknown) {
+        await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+        return;
+      }
+      // The hub can take up to the request time limit to answer. By then
+      // another tab can have signed this account out, removed it and made
+      // another one, whose onboarding step must stay. `markSignedOut` then
+      // finds another record and returns `null`.
+      if (marked === null || marked.id !== state.record) {
+        await this.#settle({ resumePending: false });
+        return;
+      }
+      // Onboarding is over for this account. The reason the hub gave is
+      // kept beside it, so the signed-out screen still says it after a
+      // reload: what it may promise depends on it.
+      if (gone === null) env.progress.clear(state.account);
+      else env.progress.setGone(state.account, gone);
+      await this.#settle({ resumePending: false });
+    });
+  }
+
+  /**
+   * Deletes the signed-out account's record, with its root key, so a new
+   * account can be made on this device. The screen asks first.
+   */
+  removeSignedOut(): Promise<void> {
+    return this.#action("signed_out", async (env) => {
+      const state = this.#state;
+      if (state.status !== "signed_out") return;
+      this.#markBusy();
+      let snapshot: Uint8Array | null;
+      try {
+        snapshot = await env.store.get("account");
+      } catch (error: unknown) {
+        await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+        return;
+      }
+      try {
+        // Only the signed-out record the person saw, byte for byte. Another
+        // tab can have made a new account since; its key must stay.
+        const read = snapshot === null ? null : await recordIn(env.core, snapshot);
+        if (
+          snapshot !== null &&
+          read !== null &&
+          read.id === state.record &&
+          read.account === state.account &&
+          read.state === "signed_out" &&
+          (await env.store.replace("account", snapshot, null))
+        ) {
+          await forgetViewerState(env.store);
+          env.progress.clear(state.account);
+        }
+        await this.#settle({ resumePending: false });
+      } catch (error: unknown) {
+        await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+      } finally {
+        snapshot?.fill(0);
+      }
+    });
+  }
+
+  /** Releases the key handles and stops listening to other tabs, for tests and for a reload of the root. */
+  dispose(): void {
+    this.#disposed = true;
+    this.#stopListening?.();
+    this.#stopListening = undefined;
+    this.#releaseKeys();
+    this.#listeners.clear();
+  }
+
+  // The steps below run with the action lock held.
+
+  #now(): number {
+    const environment = this.#environment;
+    return environment.kind === "available" && environment.now !== undefined
+      ? environment.now()
+      : Date.now();
+  }
+
+  #options(env: Available) {
+    // The client core calls this transport for the creation request only
+    // after it wrote the attempt to the record. Telling the other tabs right
+    // then, and not only once the hub answered, lets a tab that shows
+    // "nothing was sent" learn within a moment that something was.
+    const send: FetchFunction = (input, init) => {
+      if (isCreationRequest(input)) env.channel?.post();
+      return env.fetch(input, init);
+    };
+    return {
+      baseUrl: env.hub.baseUrl,
+      hubRootKey: env.hub.hubRootKey,
+      store: env.store,
+      fetch: send,
+      allowCleartextSigning: env.hub.allowCleartextSigning,
+      clock: () => env.core.unixSecondsFromMillis(this.#now()),
+    };
+  }
+
+  #markBusy(): void {
+    const state = this.#state;
+    if ("busy" in state) this.#set({ ...state, busy: true, problem: null } as SessionState);
+  }
+
+  #advance(from: OnboardingStep, to: OnboardingStep): void {
+    const env = this.#ready;
+    const state = this.#state;
+    if (env === undefined || state.status !== "signed_in" || state.step !== from) return;
+    env.progress.set(state.account, to);
+    this.#set({ ...state, step: to });
+  }
+
+  /**
+   * Reads the record. If the store fails, it moves to the state the store
+   * leaves and returns `undefined`.
+   */
+  async #read(env: Available): Promise<AccountRecord | null | undefined> {
+    try {
+      return await env.core.readAccountRecord(env.store);
+    } catch {
+      await this.#settle({ resumePending: false });
+      return undefined;
+    }
+  }
+
+  async #resume(env: Available, crypto: WhitespaceCrypto): Promise<void> {
+    this.#markBusy();
+    let result: CreateAccountResult | null;
+    try {
+      result = await env.core.resumeAccount(crypto, this.#options(env));
+    } catch (error: unknown) {
+      await this.#settle({ problem: raceOrProblem(error), resumePending: false });
+      return;
+    }
+    if (result === null) {
+      await this.#settle({ resumePending: false });
+      return;
+    }
+    await this.#afterCreation(env, crypto, result);
+  }
+
+  async #afterCreation(
+    env: Available,
+    crypto: WhitespaceCrypto,
+    result: CreateAccountResult,
+  ): Promise<void> {
+    if (!result.ok) {
+      // A failed reservation kept nothing: the person is back at the start.
+      // A failed creation kept the record, which `#settle` reads as pending.
+      const problem =
+        result.error.kind === "acknowledgement"
+          ? problemOfThrown(result.error)
+          : problemOf(result.error, result.step === "account" ? "creation" : undefined);
+      await this.#settle({ problem, resumePending: false });
+      return;
+    }
+    result.rootKey.dispose();
+    result.session.dispose();
+    // The step is stored before the record is finalized, so a restart
+    // between the two still shows the recovery screen.
+    if (env.progress.get(result.record.account) === null) {
+      env.progress.set(result.record.account, "recovery");
+    }
+    try {
+      await env.core.finalizeAccount(crypto, env.store, env.hub.hubRootKey, result.record);
+    } catch (error: unknown) {
+      await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+      return;
+    }
+    await this.#settle({ resumePending: false });
+  }
+
+  /**
+   * Reads the stored record and moves to the state it describes. An
+   * acknowledged record is finalized here. A pending one is sent again if
+   * `resumePending` is set, which happens once at start, so a creation that
+   * was cut off finishes without the person doing anything.
+   *
+   * A read that fails leads to `store_failed`, never to `none`: the device
+   * may hold an account the app could not read.
+   */
+  async #settle({
+    problem = null,
+    resumePending,
+  }: {
+    problem?: Problem | null;
+    resumePending: boolean;
+  }): Promise<void> {
+    const env = this.#ready;
+    const crypto = this.#crypto;
+    if (env === undefined || crypto === undefined) return;
+    this.#releaseKeys();
+    let record: AccountRecord | null;
+    try {
+      record = await env.core.readAccountRecord(env.store);
+    } catch (error: unknown) {
+      if (isNamed(error, "AccountRecordDamagedError")) {
+        this.#set({ status: "damaged", reason: "damaged", record: null, busy: false, problem });
+      } else {
+        this.#set({ status: "store_failed", busy: false, problem: problemOfThrown(error) });
+      }
+      return;
+    }
+    if (record === null) {
+      this.#set({ status: "none", busy: false, problem });
+      return;
+    }
+    switch (record.state) {
+      case "pending":
+        if (resumePending) {
+          this.#set({
+            status: "pending",
+            record: record.id,
+            revision: record.revision,
+            attempts: record.attempts,
+            busy: true,
+            problem: null,
+          });
+          await this.#resume(env, crypto);
+          return;
+        }
+        this.#set({
+          status: "pending",
+          record: record.id,
+          revision: record.revision,
+          attempts: record.attempts,
+          busy: false,
+          problem,
+        });
+        return;
+      case "acknowledged":
+        try {
+          if (env.progress.get(record.account) === null) {
+            env.progress.set(record.account, "recovery");
+          }
+          await env.core.finalizeAccount(crypto, env.store, env.hub.hubRootKey, record);
+        } catch (error: unknown) {
+          this.#fromLoadError(error, record, problem);
+          return;
+        }
+        await this.#settle({ problem, resumePending: false });
+        return;
+      case "finalized":
+        await this.#signIn(env, crypto, record, problem);
+        return;
+      case "signed_out":
+        this.#set({
+          status: "signed_out",
+          record: record.id,
+          account: record.account,
+          gone: env.progress.gone(record.account),
+          busy: false,
+          problem,
+        });
+        // The record still holds the root key, the only copy there is.
+        if (this.#kept?.record !== record.id) void this.#askToKeep(env, record.id);
+        return;
+    }
+  }
+
+  /**
+   * Reads the record after another tab wrote it, and settles only if it is
+   * no longer the one the state names, so a screen that still shows the
+   * truth keeps its state, its problem and its session.
+   */
+  async #refresh(): Promise<void> {
+    const env = this.#ready;
+    if (env === undefined) return;
+    let record: AccountRecord | null;
+    try {
+      record = await env.core.readAccountRecord(env.store);
+    } catch (error: unknown) {
+      if (isNamed(error, "AccountRecordDamagedError") && this.#state.status === "damaged") return;
+      await this.#settle({ resumePending: false });
+      return;
+    }
+    if (!this.#shows(record)) await this.#settle({ resumePending: false });
+  }
+
+  /** Whether the state still describes `record`. */
+  #shows(record: AccountRecord | null): boolean {
+    const state = this.#state;
+    if (record === null) return state.status === "none";
+    switch (state.status) {
+      case "pending":
+        return (
+          record.state === "pending" &&
+          record.id === state.record &&
+          record.revision === state.revision
+        );
+      case "damaged":
+        return record.id === state.record;
+      case "signed_in":
+        return record.state === "finalized" && record.id === state.record;
+      case "signed_out":
+        return record.state === "signed_out" && record.id === state.record;
+      default:
+        return false;
+    }
+  }
+
+  async #signIn(
+    env: Available,
+    crypto: WhitespaceCrypto,
+    record: AccountRecord,
+    problem: Problem | null,
+  ): Promise<void> {
+    let session: Session | null;
+    try {
+      session = await env.core.loadSession(crypto, env.store, env.hub.hubRootKey);
+    } catch (error: unknown) {
+      this.#fromLoadError(error, record, problem);
+      return;
+    }
+    if (session === null) {
+      // The record changed between the two reads.
+      await this.#settle({ problem, resumePending: false });
+      return;
+    }
+    this.#session = session;
+    const client = createApiClient({
+      baseUrl: env.hub.baseUrl,
+      fetch: env.fetch,
+      signer: session.signer(() => env.core.unixSecondsFromMillis(this.#now())),
+      allowCleartextSigning: env.hub.allowCleartextSigning,
+    });
+    // The step is stored before the record is finalized, so a finalized
+    // record without one lost it: the site's local storage was cleared, or
+    // refused the write and the page reloaded. Onboarding then starts again
+    // at the recovery screen, which is still true, and the profile step ends
+    // on its own if the profile exists.
+    let step = env.progress.get(record.account);
+    if (step === null) {
+      step = "recovery";
+      env.progress.set(record.account, step);
+    }
+    const kept = this.#kept?.record === record.id ? this.#kept.value : null;
+    this.#set({
+      status: "signed_in",
+      record: record.id,
+      account: record.account,
+      step,
+      api: this.#accountApi(env, crypto, client, record),
+      storageKept: kept,
+      busy: false,
+      problem,
+    });
+    if (this.#kept?.record !== record.id) void this.#askToKeep(env, record.id);
+  }
+
+  /**
+   * Asks the platform once per record and start to keep the stored keys,
+   * and puts its answer in the state. The record holds the only copy of the
+   * account's keys, a signed-out one too: it keeps the root key.
+   */
+  async #askToKeep(env: Available, record: string): Promise<void> {
+    if (env.persist === undefined) return;
+    this.#kept = { record, value: null };
+    let value: boolean | null;
+    try {
+      value = await env.persist();
+    } catch {
+      value = null;
+    }
+    if (this.#kept?.record !== record) return;
+    this.#kept = { record, value };
+    const state = this.#state;
+    if (state.status === "signed_in" && state.record === record && state.storageKept !== value) {
+      this.#set({ ...state, storageKept: value });
+    }
+  }
+
+  #fromLoadError(error: unknown, record: AccountRecord, problem: Problem | null): void {
+    if (isNamed(error, "AccountRecordDamagedError")) {
+      this.#set({ status: "damaged", reason: "damaged", record: record.id, busy: false, problem });
+    } else if (isWrongHub(error)) {
+      this.#set({
+        status: "damaged",
+        reason: "other_hub",
+        record: record.id,
+        busy: false,
+        problem,
+      });
+    } else {
+      this.#set({ status: "store_failed", busy: false, problem: problemOfThrown(error) });
+    }
+  }
+
+  #accountApi(
+    env: Available,
+    crypto: WhitespaceCrypto,
+    hub: ApiClient,
+    record: AccountRecord,
+  ): AccountApi {
+    const account = record.account;
+    const live = () => {
+      const state = this.#state;
+      return state.status === "signed_in" && state.record === record.id;
+    };
+    /**
+     * Whether the store still holds the record this API belongs to. Another
+     * tab can replace it at any time, and this tab hears of it only later.
+     * The viewer state's slot then belongs to the new account.
+     */
+    const stored = async () => {
+      try {
+        const current = await env.core.readAccountRecord(env.store);
+        return current?.id === record.id && current.state === "finalized";
+      } catch {
+        return false;
+      }
+    };
+    return {
+      account,
+      readProfile: async () => {
+        const answer = await hub.get("/profiles/me");
+        if (answer.ok) return { ok: true, value: answer.data };
+        const error = answer.error;
+        if (error.kind === "problem" && error.status === 404 && error.is("profile_not_found")) {
+          return { ok: true, value: null };
+        }
+        return { ok: false, problem: problemOf(error, "signed") };
+      },
+      saveProfile: async (input) => {
+        const answer = await hub.put("/profiles/me", { body: input });
+        return answer.ok
+          ? { ok: true, value: answer.data }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      readOwnNumbers: async () => {
+        const answer = await hub.get("/social/me");
+        return answer.ok
+          ? { ok: true, value: answer.data }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      readPosts: async (cursor) => {
+        const answer = await hub.get("/posts/by-account/{account}", {
+          path: { account },
+          query: cursor === null ? {} : { cursor },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+        // The viewer state pins the root key the store holds, so it is built
+        // only while the store holds this account's record.
+        if (!live() || !(await stored())) {
+          // Another tab changed the record: read it, as for its message.
+          this.#heard();
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        try {
+          const viewer = await this.#viewerFor(env, crypto, account);
+          const posts = verifyPage(env.core, viewer, account, answer.data);
+          // Not after the record left this tab or the store: the slot then
+          // belongs to another account, or to none. Another tab can still
+          // replace the record between this read and the save; the new
+          // account's viewer state then holds one extra pin, of this
+          // account's root key, which verifies none of its posts.
+          if (live() && (await stored())) {
+            await env.core.saveViewerState(env.store, viewer).catch(() => {});
+          }
+          return { ok: true, value: { posts, nextCursor: answer.data.next_cursor ?? null } };
+        } catch (error: unknown) {
+          return { ok: false, problem: problemOfThrown(error) };
+        }
+      },
+    };
+  }
+
+  /**
+   * The viewer state that verifies the account's posts. It pins the
+   * account's own root key, which this device holds first hand, so no
+   * statement from the hub decides which key signs for the account.
+   */
+  async #viewerFor(
+    env: Available,
+    crypto: WhitespaceCrypto,
+    account: string,
+  ): Promise<ViewerState> {
+    if (this.#viewer !== undefined) return this.#viewer;
+    let viewer: ViewerState | null = null;
+    try {
+      viewer = await env.core.loadViewerState(crypto, env.store, env.hub.hubRootKey);
+    } catch {
+      // A stored state that does not load is replaced by a new one.
+      viewer = null;
+    }
+    viewer ??= crypto.createViewerState(env.hub.hubRootKey);
+    const accountBytes = env.core.fromHex(account);
+    if (viewer.pinnedRootKey(accountBytes) === null) {
+      let rootKey: RootKey | null = null;
+      try {
+        rootKey = await env.core.loadRootKey(crypto, env.store);
+        if (rootKey !== null) viewer.pinOwnRootKey(accountBytes, rootKey.verifyingKey);
+      } finally {
+        rootKey?.dispose();
+      }
+    }
+    this.#viewer = viewer;
+    return viewer;
+  }
+
+  #releaseKeys(): void {
+    this.#session?.dispose();
+    this.#session = undefined;
+    this.#viewer?.dispose();
+    this.#viewer = undefined;
+  }
+
+  /** Another tab wrote the record. */
+  #heard = (): void => {
+    if (this.#running) {
+      this.#stale = true;
+      return;
+    }
+    const refreshing = this.#exclusive(() => this.#refresh(), { announce: false });
+    this.#refreshing = refreshing;
+    void refreshing.finally(() => {
+      if (this.#refreshing === refreshing) this.#refreshing = undefined;
+    });
+  };
+
+  /**
+   * Runs an action if the state is `from` and no other action runs.
+   *
+   * A tap that lands while this tab reads the record after another tab's
+   * message waits for that read, instead of being dropped while its button
+   * looks enabled. It goes on only if the read left the state the person
+   * saw: if the record changed, so did what the button means, and the
+   * screen now shows that.
+   */
+  async #action(
+    from: SessionState["status"],
+    run: (env: Available, crypto: WhitespaceCrypto) => Promise<void>,
+  ): Promise<void> {
+    const seen = this.#state;
+    while (this.#refreshing !== undefined) {
+      await this.#refreshing;
+      if (this.#state !== seen) return;
+    }
+    const env = this.#ready;
+    const crypto = this.#crypto;
+    if (env === undefined || crypto === undefined || this.#state.status !== from) return;
+    await this.#exclusive(() => run(env, crypto), { announce: true });
+  }
+
+  /**
+   * Runs `run` unless something else runs. An action announces that it ran
+   * to the other tabs; reading the record after another tab's message does
+   * not, so two tabs never answer each other in a loop. A message that came
+   * while `run` ran is handled after it.
+   */
+  async #exclusive(run: () => Promise<void>, { announce }: { announce: boolean }): Promise<void> {
+    if (this.#running) return;
+    this.#running = true;
+    try {
+      await run();
+      while (this.#stale) {
+        this.#stale = false;
+        await this.#refresh();
+      }
+    } finally {
+      this.#running = false;
+      if (announce) this.#ready?.channel?.post();
+    }
+  }
+}
+
+/**
+ * How long the app waits for the client core to arrive and compile, in
+ * milliseconds. Then it says that the app is still loading and lifts the
+ * cover; the load goes on.
+ */
+export const CORE_LOAD_LIMIT_MS = 15_000;
+
+type LoadedCore = { readonly module: CryptoCore; readonly crypto: WhitespaceCrypto };
+
+/** A load of the client core, and how often the wait for it ran out of time. */
+type CoreLoad = { readonly promise: Promise<LoadedCore>; timeouts: number };
+
+class TimedOut extends Error {
+  override name = "TimedOut";
+}
+
+/** Runs `run`, and fails with `TimedOut` if it takes longer than `limit` milliseconds. */
+async function withinTime<T>(limit: number, run: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TimedOut()), limit);
+  });
+  try {
+    return await Promise.race([run(), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Deletes the stored viewer state, which belongs to the account that was removed. */
+async function forgetViewerState(store: SecretStore): Promise<void> {
+  await store.delete("viewer-state").catch(() => {});
+}
+
+/**
+ * The record in `bytes`, read with the client core's own parser, or `null`
+ * if they do not read. The caller keeps `bytes`, so it can then replace
+ * exactly what it checked.
+ */
+async function recordIn(core: CryptoCore, bytes: Uint8Array): Promise<AccountRecord | null> {
+  const copy = new Uint8Array(bytes);
+  const refuse = () => Promise.reject(new Error("read only"));
+  const once: SecretStore = {
+    get: async () => copy,
+    set: refuse,
+    delete: refuse,
+    replace: refuse,
+  };
+  try {
+    return await core.readAccountRecord(once);
+  } catch {
+    return null;
+  } finally {
+    copy.fill(0);
+  }
+}
+
+/**
+ * A lost race with another tab or call is no problem to report: the record
+ * on disk shows what happened. Anything else is.
+ */
+function raceOrProblem(error: unknown): Problem | null {
+  if (isNamed(error, "StoreOccupiedError") || isNamed(error, "AccountRecordChangedError")) {
+    return null;
+  }
+  return problemOfThrown(error);
+}
+
+/** Whether `input` is the account creation, `POST /identity/accounts`, whatever the hub's base path. */
+function isCreationRequest(input: string): boolean {
+  try {
+    return new URL(input, "http://localhost").pathname.endsWith("/identity/accounts");
+  } catch {
+    return false;
+  }
+}
+
+function isNamed(error: unknown, name: string): boolean {
+  return error instanceof Error && error.name === name;
+}
+
+function isWrongHub(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.name === "CryptoError" &&
+    (error as Error & { code?: unknown }).code === "wrong_hub"
+  );
+}
+
+type PostPage = components["schemas"]["PostPage"];
+
+/**
+ * Verifies each post of a page with the viewer state (posts protocol
+ * section 11). Only what verifies is shown. A post that does not verify
+ * stays in its place as `unverified`, so the order of the list stays the
+ * hub's and nothing is hidden without a trace.
+ */
+function verifyPage(
+  core: CryptoCore,
+  viewer: ViewerState,
+  account: string,
+  page: PostPage,
+): OwnPost[] {
+  for (const certificate of page.directory.hub_key_certificates) {
+    try {
+      viewer.addHubKeyCertificate(core.fromBase64(certificate));
+    } catch {
+      // A certificate that does not verify adds nothing. The posts it would
+      // have covered then fail on their own.
+    }
+  }
+  const standings = page.directory.key_standings.map((standing) => core.fromBase64(standing));
+  const accountBytes = core.fromHex(account);
+  return page.posts.map((view): OwnPost => {
+    try {
+      const post = viewer.verifyPost({
+        record: core.fromBase64(view.publication),
+        post: core.fromBase64(view.post),
+        standings,
+        requestedAccount: accountBytes,
+      });
+      const text = post.blocks
+        .map((block) => (block.kind === "text" ? (block.text ?? "") : ""))
+        .filter((part) => part !== "")
+        .join("\n\n");
+      if (text === "") return { id: post.postIdText, kind: "unsupported" };
+      return {
+        id: post.postIdText,
+        kind: "text",
+        text,
+        language: post.language,
+        publishedAt: post.publishedAt,
+      };
+    } catch {
+      return { id: view.post_id, kind: "unverified" };
+    }
+  });
+}
+
+export type { HubConfig };

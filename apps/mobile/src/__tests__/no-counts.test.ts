@@ -13,7 +13,22 @@
 // innocent name passes, so review still matters.
 //
 // It reads every source file of the feed, the navigation, the app's
-// components and screens, and the design system's components.
+// components and screens, the page header and timeline that any page shares,
+// the own profile, onboarding, the session layer, and the design system's
+// components. Follow words count too: `followedBy`, `follows` and
+// `following` are flagged like `followers`.
+//
+// The own profile shows the owner their numbers. Those names pass only
+// through OWNER_ONLY below, one file and one name at a time, each with its
+// reason, as the hub marks its own with `internal count:`. The same name in
+// any other file still fails, so a public page cannot take the owner's
+// numbers over without a new entry that a reviewer sees.
+//
+// A page can also pass the numbers on without naming a field, as in
+// `<Card {...own.value} />`. So the names that hand them out (the type
+// `OwnNumbers`, the call `readOwnNumbers` and the hook `useOwnProfile`) are
+// owner-only slots too: any mention of them, as a type, an import, a call
+// or a declaration, needs an OWNER_ONLY entry for its file.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -29,6 +44,9 @@ const COUNT_WORDS = new Set([
   "likers",
   "follower",
   "followers",
+  "followed",
+  "follows",
+  "following",
   "view",
   "views",
   "viewer",
@@ -56,7 +74,12 @@ function wordsOf(name: string): string[] {
     .filter((word) => word !== "");
 }
 
-type Found = { name: string; where: string };
+/**
+ * A name and where it is. `slotOnly` marks a plain identifier, which is
+ * checked against the owner-only slots but not against the count words:
+ * a type such as `ViewerState` is not a count.
+ */
+type Found = { name: string; where: string; slotOnly?: boolean };
 
 /** Every name in a source that could carry a count, with its line. */
 function namesIn(path: string, text: string): Found[] {
@@ -93,12 +116,18 @@ function namesIn(path: string, text: string): Found[] {
       ts.isSetAccessorDeclaration(node)
     )
       add(node.name);
-    // `props.likeCount = 3` or `props["likeCount"] = 3` adds a property.
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      const target = node.left;
-      if (ts.isPropertyAccessExpression(target)) add(target.name);
-      if (ts.isElementAccessExpression(target) && ts.isStringLiteralLike(target.argumentExpression))
-        add(target.argumentExpression);
+    // `stats.likeCount` reads one. A page that shows a field of the hub's
+    // counts has to name it.
+    if (ts.isPropertyAccessExpression(node)) add(node.name);
+    // `answer["follower_count"]` or `answer[`views`]` reads one, and
+    // `props["likeCount"] = 3` adds one.
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
+      add(node.argumentExpression);
+    // Every identifier, for the owner-only slots: `OwnNumbers` as a type,
+    // `useOwnProfile` as a call or an import.
+    if (ts.isIdentifier(node)) {
+      const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+      found.push({ name: node.text, where: `${path}:${line + 1}`, slotOnly: true });
     }
     ts.forEachChild(node, visit);
   };
@@ -106,14 +135,108 @@ function namesIn(path: string, text: string): Found[] {
   return found;
 }
 
-// Names that platforms define, which split into a count word by accident.
-const PLATFORM_NAMES = new Set(["viewBox"]);
+// Names that platforms and libraries define, which split into a count word
+// by accident: SVG's `viewBox`, React Native's `Animated.View`, and the
+// client core's viewer state, which is the device that verifies posts, not
+// a count of who saw them.
+const PLATFORM_NAMES = new Set([
+  "viewBox",
+  "View",
+  "createViewerState",
+  "loadViewerState",
+  "saveViewerState",
+]);
+
+// Names that hold content only the owner may see, whatever they are called.
+// They are flagged like a count, so each use needs an OWNER_ONLY entry.
+const OWNER_SLOTS = new Set(["ownerOnly", "OwnNumbers", "readOwnNumbers", "useOwnProfile"]);
+
+/**
+ * Names that carry the owner's own numbers, by file. Each entry needs a
+ * reason: the numbers may only reach the account they belong to.
+ */
+const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
+  {
+    file: "apps/mobile/src/page/PageHeader.tsx",
+    name: "ownerOnly",
+    reason: "The header's slot for what only the owner sees. The caller decides who the owner is.",
+  },
+  {
+    file: "apps/mobile/src/profile/OwnProfileScreen.tsx",
+    name: "ownerOnly",
+    reason: "The signed-in account's own profile, which only that account opens.",
+  },
+  {
+    file: "apps/mobile/src/profile/OwnProfileScreen.tsx",
+    name: "useOwnProfile",
+    reason: "The own profile loads the owner's header, numbers and posts through this hook.",
+  },
+  {
+    file: "apps/mobile/src/profile/useOwnProfile.ts",
+    name: "useOwnProfile",
+    reason: "Declares the hook that loads the signed-in account's own profile.",
+  },
+  {
+    file: "apps/mobile/src/profile/useOwnProfile.ts",
+    name: "OwnNumbers",
+    reason: "Holds the owner's numbers for the own profile only.",
+  },
+  {
+    file: "apps/mobile/src/profile/useOwnProfile.ts",
+    name: "readOwnNumbers",
+    reason: "Reads the owner's numbers from GET /social/me, which answers only the owner.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "OwnNumbers",
+    reason: "Declares the type of the owner's numbers, as the hub's CountsView.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "readOwnNumbers",
+    reason: "The signed-in account's API, which signs GET /social/me as that account.",
+  },
+  {
+    file: "apps/mobile/src/profile/OwnProfileScreen.tsx",
+    name: "follower_count",
+    reason: "Reads the owner's follower count from GET /social/me, which answers only the owner.",
+  },
+  {
+    file: "apps/mobile/src/profile/OwnProfileScreen.tsx",
+    name: "following_count",
+    reason: "Reads how many accounts the owner follows, from the same answer.",
+  },
+  {
+    file: "apps/mobile/src/profile/OwnProfileScreen.tsx",
+    name: "followedBy",
+    reason:
+      "The owner's follower count, shown in the header's ownerOnly slot of their own profile.",
+  },
+  {
+    file: "apps/mobile/src/profile/OwnProfileScreen.tsx",
+    name: "follows",
+    reason: "How many accounts the owner follows, in the same ownerOnly slot.",
+  },
+];
+
+/** Whether `found` is an owner-only name in the file the list allows it in. */
+function ownerOnly({ name, where }: Found): boolean {
+  const file = where.replace(/:\d+$/, "");
+  return OWNER_ONLY.some((entry) => entry.file === file && entry.name === name);
+}
 
 function countNamesIn(found: Found[]): string[] {
-  return found
+  const flagged = found
     .filter(({ name }) => !PLATFORM_NAMES.has(name))
-    .filter(({ name }) => wordsOf(name).some((word) => COUNT_WORDS.has(word)))
+    .filter((entry) => !ownerOnly(entry))
+    .filter(
+      ({ name, slotOnly }) =>
+        OWNER_SLOTS.has(name) ||
+        (slotOnly !== true && wordsOf(name).some((word) => COUNT_WORDS.has(word))),
+    )
     .map(({ name, where }) => `${where}: ${name}`);
+  // A name can be found twice, as a JSX attribute and as an identifier.
+  return [...new Set(flagged)];
 }
 
 /** Every .ts and .tsx file under a directory, outside tests. */
@@ -131,6 +254,10 @@ const DIRECTORIES = [
   join(src, "navigation"),
   join(src, "components"),
   join(src, "app"),
+  join(src, "page"),
+  join(src, "profile"),
+  join(src, "onboarding"),
+  join(src, "session"),
   join(src, "../../../packages/ui/src/components"),
 ];
 const FILES = DIRECTORIES.flatMap(sourcesUnder);
@@ -148,6 +275,10 @@ describe("no counts in feed types or component props", () => {
       "apps/mobile/src/navigation/AppTabBar.tsx",
       "apps/mobile/src/components/NotBuiltScreen.tsx",
       "apps/mobile/src/app/(tabs)/index.tsx",
+      "apps/mobile/src/page/PageHeader.tsx",
+      "apps/mobile/src/page/Timeline.tsx",
+      "apps/mobile/src/profile/OwnProfileScreen.tsx",
+      "apps/mobile/src/session/controller.ts",
       "packages/ui/src/components/MediaCard.tsx",
       "packages/ui/src/components/TabBar.tsx",
     ]) {
@@ -203,6 +334,8 @@ describe("no counts in feed types or component props", () => {
     ["a computed template key", "const props = { [`totalPlays`]: 3 };", "totalPlays"],
     ["a property set by assignment", "props.likes = 3;", "likes"],
     ["a property set by a string index", 'props["reposts"] = 3;', "reposts"],
+    ["a read by a string index", 'const n = answer["follower_count"];', "follower_count"],
+    ["a read by a template index", "const n = answer[`views`];", "views"],
     ["a method in an object literal", "const card = { score() { return 3; } };", "score"],
     [
       "a getter passed through a spread",
@@ -219,6 +352,45 @@ describe("no counts in feed types or component props", () => {
   ])("catches a count in %s", (_, source, name) => {
     const found = countNamesIn(namesIn("fixture.tsx", source));
     expect(found.map((entry) => entry.replace(/:\d+:/, ":"))).toEqual([`fixture.tsx: ${name}`]);
+  });
+
+  it("lets the owner's numbers through only in the file that lists them", () => {
+    for (const entry of OWNER_ONLY) expect(entry.reason).not.toBe("");
+    const source = "const values = { followedBy: 3, follows: 1 };";
+    expect(countNamesIn(namesIn("apps/mobile/src/profile/OwnProfileScreen.tsx", source))).toEqual(
+      [],
+    );
+    expect(countNamesIn(namesIn("apps/mobile/src/page/PublicProfile.tsx", source))).toEqual([
+      "apps/mobile/src/page/PublicProfile.tsx:1: followedBy",
+      "apps/mobile/src/page/PublicProfile.tsx:1: follows",
+    ]);
+  });
+
+  it.each([
+    ["the owner-only slot on a public page", "<PageHeader ownerOnly={numbers} />", "ownerOnly"],
+    ["a read of a count field", "const shown = answer.follower_count;", "follower_count"],
+    ["a follows prop", "type Props = { follows: number };", "follows"],
+    ["a following prop", "const card = <Card followingTotal={2} />;", "followingTotal"],
+    [
+      "the owner's numbers passed on without a name",
+      "const own = await api.readOwnNumbers();\nconst card = own.ok && <Card {...own.value} />;",
+      "readOwnNumbers",
+    ],
+    [
+      "the type of the owner's numbers",
+      'import type { OwnNumbers } from "../session/controller";',
+      "OwnNumbers",
+    ],
+    [
+      "the own profile's hook",
+      "const own = useOwnProfile(api);\nconst card = <Card {...own.numbers} />;",
+      "useOwnProfile",
+    ],
+  ])("catches %s", (_, source, name) => {
+    const found = countNamesIn(namesIn("apps/mobile/src/page/Public.tsx", source));
+    expect(found.map((entry) => entry.replace(/:\d+:/, ":"))).toEqual([
+      `apps/mobile/src/page/Public.tsx: ${name}`,
+    ]);
   });
 
   it("lets through the platform names it lists, and only those", () => {
@@ -250,6 +422,9 @@ describe("no counts in feed types or component props", () => {
       "views",
       "view_count",
       "totalPlays",
+      "followedBy",
+      "follows",
+      "followingCount",
     ];
     for (const name of words) {
       expect({ name, flagged: wordsOf(name).some((w) => COUNT_WORDS.has(w)) }).toEqual({

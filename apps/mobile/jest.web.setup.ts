@@ -12,3 +12,9 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 };
+
+// jsdom has no TextEncoder or TextDecoder, which the API client and the
+// client core use. Node's are the same classes the browsers ship.
+const { TextDecoder, TextEncoder } = require("node:util") as typeof import("node:util");
+globalThis.TextEncoder ??= TextEncoder as unknown as typeof globalThis.TextEncoder;
+globalThis.TextDecoder ??= TextDecoder as unknown as typeof globalThis.TextDecoder;
