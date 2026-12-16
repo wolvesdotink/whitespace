@@ -41,6 +41,32 @@ pub fn png_encode(width: u32, height: u32, colour: png::ColorType, data: &[u8]) 
     out
 }
 
+/// A 16-bit RGB PNG of 8-bit samples: each sample's high byte is the
+/// 8-bit value and its low byte 0x7F.
+pub fn png_rgb16(width: u32, height: u32, data: &[u8]) -> Vec<u8> {
+    let wide: Vec<u8> = data.iter().flat_map(|&v| [v, 0x7F]).collect();
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&wide).unwrap();
+    }
+    out
+}
+
+/// Grey levels that grow to the right and downwards.
+pub fn grey_gradient(width: u32, height: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity((width * height) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            out.push(((x * 255 / (width - 1) + y * 255 / (height - 1)) / 2) as u8);
+        }
+    }
+    out
+}
+
 pub fn png_rgb(width: u32, height: u32, data: &[u8]) -> Vec<u8> {
     png_encode(width, height, png::ColorType::Rgb, data)
 }

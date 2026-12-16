@@ -113,6 +113,22 @@ fn known_answers() {
             [8, 7, 128],
             304,
         ),
+        (
+            "grey gradient 32x24",
+            png_encode(32, 24, png::ColorType::Grayscale, &grey_gradient(32, 24)),
+            (32, 24),
+            "LTG95C00t7ay00xuj[ayofj[fQfQ",
+            [120, 120, 120],
+            263,
+        ),
+        (
+            "16-bit gradient 32x24",
+            png_rgb16(32, 24, &gradient_rgb(32, 24)),
+            (32, 24),
+            "L$HewF2swxX8l}WDjte;gJfjfQfj",
+            [4, 6, 128],
+            309,
+        ),
     ];
     for (name, png, size, blurhash, colour, luminance) in cases {
         let hints = derive(&png, ImageType::Png).hints;
@@ -121,6 +137,16 @@ fn known_answers() {
         assert_eq!(hints.dominant_colour, colour, "{name}");
         assert_eq!(hints.luminance, luminance, "{name}");
     }
+}
+
+/// A grey JPEG, from pixels that libjpeg and zune-jpeg decode alike.
+#[test]
+fn known_answer_for_a_grey_jpeg() {
+    let derived = derive(&fixture("grey.jpg"), ImageType::Jpeg);
+    assert_eq!((derived.hints.width, derived.hints.height), (16, 12));
+    assert_eq!(derived.hints.blurhash, "LWG95CD%WBt700ofj[WBWBoffQfQ");
+    assert_eq!(derived.hints.dominant_colour, [103, 103, 103]);
+    assert_eq!(derived.hints.luminance, 262);
 }
 
 #[test]

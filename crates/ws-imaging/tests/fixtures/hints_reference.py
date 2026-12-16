@@ -8,7 +8,8 @@ Run with Python 3 and no other package:
 The blurhash follows the reference encoder at
 https://github.com/woltapp/blurhash (TypeScript, encode.ts and utils.ts),
 with the platform's math.cos and pow instead of tables. The images are
-drawn with the same formulas as tests/common/mod.rs.
+drawn with the same formulas as tests/common/mod.rs, except for grey.jpg,
+whose decoded pixels are listed below.
 """
 
 import math
@@ -108,6 +109,32 @@ def gradient(width, height):
     ]
 
 
+def grey_gradient(width, height):
+    return [
+        ((x * 255 // (width - 1) + y * 255 // (height - 1)) // 2,) * 3 + (255,)
+        for y in range(height)
+        for x in range(width)
+    ]
+
+
+# The 16 by 12 grey levels of grey.jpg as Pillow 12.1.1 (libjpeg) decodes
+# them. zune-jpeg 0.5.15 decodes the same levels.
+GREY_JPEG = [
+    15, 19, 25, 30, 35, 40, 46, 50, 55, 59, 65, 70, 75, 80, 86, 90,
+    28, 32, 38, 43, 48, 53, 59, 63, 69, 74, 79, 84, 89, 94, 100, 104,
+    43, 47, 53, 58, 62, 68, 73, 77, 83, 87, 93, 98, 103, 108, 114, 118,
+    56, 60, 66, 71, 76, 81, 87, 91, 96, 100, 106, 111, 115, 121, 126, 130,
+    69, 73, 79, 84, 89, 94, 100, 104, 111, 115, 120, 126, 130, 135, 141, 145,
+    83, 87, 92, 98, 102, 107, 113, 117, 123, 127, 133, 138, 143, 148, 154, 158,
+    97, 101, 107, 112, 117, 122, 128, 132, 137, 141, 147, 152, 157, 162, 167, 172,
+    110, 114, 120, 125, 130, 135, 141, 145, 151, 155, 161, 166, 171, 176, 182, 186,
+    124, 128, 134, 139, 144, 149, 155, 159, 164, 168, 174, 179, 184, 189, 195, 199,
+    136, 140, 146, 151, 156, 162, 167, 171, 179, 183, 188, 194, 198, 203, 209, 213,
+    152, 156, 162, 167, 172, 177, 183, 187, 191, 195, 201, 206, 211, 216, 222, 226,
+    163, 167, 173, 178, 183, 188, 194, 198, 204, 208, 214, 219, 224, 229, 235, 239,
+]
+
+
 def box_average(pixels, width, height, tw, th):
     """Box average weighted by alpha, as raster.rs does."""
     sums = [[0] * 5 for _ in range(tw * th)]
@@ -148,6 +175,10 @@ def main():
     half = [(255, 255, 255, 255) if x < 2 else (0, 0, 0, 0) for y in range(4) for x in range(4)]
     hints("white and transparent 4x4", half, 4, 4)
     hints("gradient 256x192", box_average(gradient(256, 192), 256, 192, 128, 96), 128, 96, (256, 192))
+    hints("grey gradient 32x24", grey_gradient(32, 24), 32, 24)
+    # Stored with 16 bits per sample; the decoder keeps the high byte.
+    hints("16-bit gradient 32x24", gradient(32, 24), 32, 24)
+    hints("grey.jpg", [(v, v, v, 255) for v in GREY_JPEG], 16, 12)
 
 
 if __name__ == "__main__":
