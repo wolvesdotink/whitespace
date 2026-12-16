@@ -440,8 +440,29 @@ test("JS clocks and waits are caught in every spelling", () => {
     `const after = \`\${1} \\\` ${now}\`;`,
     // An object literal's braces do not end the substitution they are in.
     `const braces = \`\${ { a: 1 }.a + ${now} }\`;`,
+    // A quoted string is text, and a backtick inside one opens no template.
+    `const quoted = "${now} is only text here";`,
+    `const tick = '\`'; const t = ${now};`,
+    // A string ends at the end of its line, and a block comment where it says.
+    `const open = "never closed`,
+    `const next = ${now};`,
+    `/* ${now} */ const none = 1;`,
+    `/* a comment */ const last = ${now};`,
+    // An escaped quote does not end its string, and a line comment ends
+    // with its line.
+    `const escaped = "a \\" ${now}";`,
+    `// ${now}`,
+    `const end = ${now};`,
   ].join("\n");
-  assert.deepEqual(found(templates), ["test-clock:1", "test-clock:3", "test-clock:5"]);
+  assert.deepEqual(found(templates), [
+    "test-clock:1",
+    "test-clock:3",
+    "test-clock:5",
+    "test-clock:7",
+    "test-clock:9",
+    "test-clock:11",
+    "test-clock:14",
+  ]);
 });
 
 test("in a Rust source only the #[cfg(test)] items count as tests", () => {
