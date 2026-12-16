@@ -4,6 +4,7 @@
 import { expect, test } from "../fixtures";
 import {
   deleteNewestPost,
+  expectAccountPage,
   feedPost,
   follow,
   isolated,
@@ -123,4 +124,34 @@ test("a post its author deleted stays until the feed reads again, then is gone",
   await expect(feedPost(page, "A post its author deletes.")).toHaveCount(0);
   await expect(feedPost(page, "A post that stays.")).toBeVisible();
   await shoot(page, "feed after the deletion");
+});
+
+test("a tap on a byline's initials opens the author's page, and Tab stops at the byline once", async ({
+  page,
+  newContext,
+}) => {
+  const ada = await secondAccount(newContext, newProfile("Ada Author"));
+  await signedInAccount(page);
+  await openAccountPage(page, ada.profile.handle);
+  await follow(page, ada.profile);
+  await writePost(ada.page, "A post under Ada's initials.");
+  await openApp(page);
+  await openFeed(page);
+  await expect(feedPost(page, "A post under Ada's initials.")).toBeVisible();
+
+  // The initials are no second control: Tab passes the byline's link once.
+  const link = page.getByTestId("home-feed").getByRole("link", {
+    name: text("feed.openAuthor", {
+      name: isolated(ada.profile.name),
+      handle: isolated(ada.profile.handle),
+    }),
+  });
+  await expect(link).toHaveCount(1);
+  const name = await link.getAttribute("aria-label");
+  const stops = await walkScreen(page, "feed with one byline");
+  expect(stops.filter((stop) => stop === `link "${name}"`)).toHaveLength(1);
+
+  // A finger aims at the initials first.
+  await page.getByTestId("byline-avatar").tap();
+  await expectAccountPage(page, ada.profile.handle);
 });

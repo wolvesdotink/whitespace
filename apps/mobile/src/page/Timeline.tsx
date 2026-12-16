@@ -322,6 +322,11 @@ function TimelineEntry({
  * least 44 pt. The initials sit beside the link, not in it: they are drawn
  * text that screen readers skip, and inside the link they would be part of
  * its visible label but not of its name (WCAG 2.5.3, label in name).
+ *
+ * A tap on the initials opens the page too, since a person aims there first.
+ * That press is for the finger only: hidden from assistive technology, out
+ * of the Tab order on the web, and no accessibility element on iOS, so the
+ * link stays the one control a screen reader or the keyboard finds.
  */
 export function BylineView({ byline }: { byline: TimelineByline }) {
   const theme = useTheme();
@@ -346,7 +351,20 @@ export function BylineView({ byline }: { byline: TimelineByline }) {
         minHeight: theme.touch.min,
       }}
     >
-      <Avatar name={byline.name} />
+      {byline.open === undefined ? (
+        <Avatar name={byline.name} />
+      ) : (
+        <Pressable
+          testID="byline-avatar"
+          onPress={byline.open.onPress}
+          accessible={false}
+          aria-hidden
+          focusable={false}
+          tabIndex={-1}
+        >
+          <Avatar name={byline.name} />
+        </Pressable>
+      )}
       {byline.open === undefined ? (
         names
       ) : (
