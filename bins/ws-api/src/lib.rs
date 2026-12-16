@@ -593,7 +593,8 @@ pub fn app(
     app_with_clock(registry, state, limits, Arc::new(SystemClock::new()))
 }
 
-/// [`app`] with the rate limiter on `clock`, so that tests can move time.
+/// [`app`] with the rate limiter and the age of the readiness result on
+/// `clock`, so that tests can move time.
 pub fn app_with_clock(
     registry: &ModuleRegistry,
     state: AppState,
@@ -602,6 +603,7 @@ pub fn app_with_clock(
 ) -> Result<Router, RouteError> {
     let (router, openapi) = documented_routes(registry)?.split_for_parts();
     let classes = rate_limit::route_classes(&openapi)?;
+    let readiness = Arc::new(health::Readiness::new(Arc::clone(&clock)));
     let limiter = Arc::new(RateLimiter::new(limits.rate, classes, clock));
     let openapi = Arc::new(openapi);
 
@@ -653,6 +655,7 @@ pub fn app_with_clock(
                 async move { axum::Json(&*openapi).into_response() }
             }),
         )
+        .layer(axum::Extension(readiness))
         .with_state(state)
         .layer(middleware))
 }

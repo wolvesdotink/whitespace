@@ -2880,10 +2880,11 @@
           "health"
         ],
         "summary": "Readiness: the process can serve requests because the database answers.",
+        "description": "The answer comes from a result at most one second old. At most one\n`SELECT 1` runs at a time, and probes that arrive meanwhile share its\nresult, so a flood of probes costs no database work.",
         "operationId": "readyz",
         "responses": {
           "200": {
-            "description": "The database answers.",
+            "description": "The database answered within the last second.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2903,7 +2904,7 @@
             }
           },
           "503": {
-            "description": "The database does not answer.",
+            "description": "The database did not answer the last check, at most one second ago.",
             "content": {
               "application/problem+json": {
                 "schema": {
