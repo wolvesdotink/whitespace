@@ -47,6 +47,9 @@ export type Post =
   /** A post that verified but has no text, such as one with only photos, which the app cannot show yet. */
   | { readonly id: string; readonly kind: "unsupported"; readonly author: string };
 
+/** A post whose signature verified, so its author is the account that signed it. */
+export type VerifiedPost = Exclude<Post, { readonly kind: "unverified" }>;
+
 export type PostsPage = {
   readonly posts: readonly Post[];
   /** The cursor of the next page, or `null` after the last one. */
@@ -94,7 +97,7 @@ export interface AccountApi {
    * verify, or another post than the one asked for, is a problem, not an
    * answer, so the caller can take a post for the one it asked for.
    */
-  readOwnPost(postId: string): Promise<Outcome<Post | null>>;
+  readOwnPost(postId: string): Promise<Outcome<VerifiedPost | null>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */

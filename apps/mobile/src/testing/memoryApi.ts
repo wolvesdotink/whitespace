@@ -11,6 +11,7 @@ import {
   type Outcome,
   type Post,
   type PublicProfile,
+  type VerifiedPost,
 } from "../session/controller";
 import type { Problem } from "../session/problems";
 
@@ -115,9 +116,10 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
     },
     readOwnPost: async (postId) => {
       requests.push(`GET /posts/${postId}`);
-      const answer = queued<Post | null>("readOwnPost");
+      const answer = queued<VerifiedPost | null>("readOwnPost");
       if (answer !== undefined) return answer;
       const found = (state.posts.get(OWN) ?? []).find((post) => post.id === postId);
+      if (found?.kind === "unverified") return { ok: false, problem: { kind: "unexpected" } };
       return { ok: true, value: found ?? null };
     },
     readPostsOf: async (account, cursor) => {

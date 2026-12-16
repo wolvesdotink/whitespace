@@ -6,9 +6,11 @@ export const REQUEST_TIMEOUT_MS = 20_000;
 /**
  * How long the publication of a post, `PUT /posts/{post_id}`, may take. It
  * must stay above the hub's limit for one request, `WS_API_REQUEST_TIMEOUT_SECS`
- * (30 seconds by default): a hub with that limit has then stored the post or
- * given up on it before the app takes the answer for lost, so the check that
- * "Edit the post" makes cannot read 404 while the hub still works on it.
+ * (30 seconds by default): a hub with that limit, counted from when the
+ * request reaches it, has then answered before the app takes the answer for
+ * lost, and stores the post later only if it was already committing it. So the
+ * check that "Edit the post" makes cannot read 404 while the hub still works
+ * on the post.
  */
 export const PUBLISH_TIMEOUT_MS = 35_000;
 
