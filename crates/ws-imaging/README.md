@@ -240,7 +240,7 @@ The walk checks width, height, the frames of an animation and the metadata as it
 
 The decoded-bytes estimate counts the buffers of the pinned decoder versions that grow with the image, read from their source and checked against measured peaks. Per format it adds:
 
-- JPEG: the output, 3 bytes per pixel of RGB or 1 of grey; for each component, three rows of MCUs of its samples across the blocks the scan codes in a row of MCUs; one row of the image for each chroma component, upsampled; and 35,777 bytes for what does not grow with the image (`FIXED_BYTES` in `src/baseline.rs` derives it from the sizes of the structures): nine Huffman tables of at most 3,065 bytes each, 1,024 of lookup and up to 2,041 symbols, since the walk holds the eight a file can define and builds a ninth while a definition replaces one, and at the scan keeps only the tables the scan selects; a list of at most 255 ICC pieces, 6,144 bytes; and 2,048 bytes for the short lists of the frame, the plan and the scan. A file built to reach each part peaked at 33,733 bytes. The decoder allocates nothing else, so the estimate is exact but for that last term. It leaves out the metadata the walk parses before the decoder allocates, the assembled ICC profile with its tag list and the EXIF directories, which `max_metadata_bytes` bounds.
+- JPEG: the output, 3 bytes per pixel of RGB or 1 of grey; for each component, three rows of MCUs of its samples across the blocks the scan codes in a row of MCUs; one row of the image for each chroma component, upsampled; and 35,777 bytes for what does not grow with the image (`FIXED_BYTES` in `src/baseline.rs` derives it from the sizes of the structures): nine Huffman tables of at most 3,065 bytes each, 1,024 of lookup and up to 2,041 symbols, since the walk holds the eight a file can define and builds a ninth while a definition replaces one, and at the scan keeps only the tables the scan selects; a list of at most 255 ICC pieces, 6,144 bytes; and 2,048 bytes for the short lists of the frame, the plan and the scan. A file built to reach each part peaked at 33,753 bytes (see "Measured peaks"). The decoder allocates nothing else, so the estimate is exact but for that last term. It leaves out the metadata the walk parses before the decoder allocates, the assembled ICC profile with its tag list and the EXIF directories, which `max_metadata_bytes` bounds.
 - PNG: the output, 1 to 4 bytes per pixel: grey or RGB at 8 bits, with alpha when the image has an alpha channel or a `tRNS` chunk; 32 raw rows; and 256 KiB.
 - WebP: for a still lossless image, the output plus 1 byte per pixel, and 4 more when it has no alpha, since the decoder then decodes RGBA and converts; for a still lossy image, 448 bytes per macroblock of 16 by 16 pixels for its planes and state, the output, and 6 bytes per pixel when it has an alpha plane. For an animation, the output and a 4-byte canvas per pixel, and for its largest frame 5 bytes per pixel if lossless, or 448 bytes per macroblock plus 3 bytes per pixel if lossy, 5 with alpha. In every case, 288 bytes per byte of the largest chunk in the lossless format (a `VP8L` chunk or an `ALPH` chunk that uses it), for the Huffman tables, see decision 13; and 3 bytes per byte of the largest `VP8 ` chunk, which the decoder copies into its partitions and reads with `read_to_end` into a vector that can grow to twice the data.
 
@@ -252,16 +252,18 @@ The peak of live heap bytes during `inspect`, from a counting allocator, against
 
 | Input | Peak | Estimate |
 |---|---|---|
-| JPEG 4:2:0, 8192 by 8192, 45 MB | 201.94 MB | 201.95 MB (+10.8 KB) |
-| JPEG 4:2:2, 8192 by 8192, 49 MB | 201.74 MB | 201.75 MB (+10.8 KB) |
-| JPEG 4:4:4, 8192 by 8192, 57 MB | 201.94 MB | 201.95 MB (+10.8 KB) |
-| JPEG grey, 8192 by 8192, 45 MB | 67.31 MB | 67.32 MB (+13.8 KB) |
-| JPEG 4:4:0, flat, 8192 by 8192 | 202.13 MB | 202.15 MB (+13.2 KB) |
-| JPEG Y 1x4 with chroma 1x2, flat, 8192 by 8192 | 202.92 MB | 202.93 MB (+13.2 KB) |
-| JPEG 4:2:0, flat, 16384 by 4096 | 202.54 MB | 202.56 MB (+13.2 KB) |
-| JPEG 4:4:0, flat, 16384 by 4096 | 202.94 MB | 202.95 MB (+13.2 KB) |
-| JPEG Y 1x4 with chroma 1x2, flat, 16384 by 4096 | 204.51 MB | 204.52 MB (+13.2 KB) |
-| JPEG grey, flat, 16384 by 4096 | 67.50 MB | 67.52 MB (+14.0 KB) |
+| JPEG 4:2:0, 8192 by 8192, 32 MB | 201.94 MB | 201.97 MB (+30.6 KB) |
+| JPEG 4:2:2, 8192 by 8192, 42 MB | 201.74 MB | 201.77 MB (+30.6 KB) |
+| JPEG 4:4:4, 8192 by 8192, 66 MB | 201.94 MB | 201.97 MB (+30.6 KB) |
+| JPEG grey, 8192 by 8192, 45 MB | 67.31 MB | 67.34 MB (+33.3 KB) |
+| JPEG 4:4:0, flat, 8192 by 8192 | 202.13 MB | 202.17 MB (+33.0 KB) |
+| JPEG Y 1x4 with chroma 1x2, flat, 8192 by 8192 | 202.92 MB | 202.95 MB (+33.0 KB) |
+| JPEG 4:2:0, flat, 16384 by 4096 | 202.54 MB | 202.57 MB (+33.0 KB) |
+| JPEG 4:4:0, flat, 16384 by 4096 | 202.94 MB | 202.97 MB (+33.0 KB) |
+| JPEG Y 1x4 with chroma 1x2, flat, 16384 by 4096 | 204.51 MB | 204.54 MB (+33.0 KB) |
+| JPEG grey, flat, 16384 by 4096 | 67.50 MB | 67.54 MB (+33.5 KB) |
+| JPEG grey, 1 by 1, eight Huffman tables of 2,040 symbols | 24.7 KB | 36.0 KB (+11.3 KB) |
+| JPEG grey, 1 by 1, nine Huffman tables of 2,041 symbols, one replacing another, and 255 ICC pieces | 33.8 KB | 36.0 KB (+2.2 KB) |
 | PNG RGB, 8192 by 8192 | 201.6 MB | 202.4 MB (+0.4%) |
 | PNG RGBA, 8192 by 8192 | 268.7 MB | 269.7 MB (+0.4%) |
 | PNG palette, 8192 by 8192 | 201.6 MB | 201.9 MB (+0.1%) |

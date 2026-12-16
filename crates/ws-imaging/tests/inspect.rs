@@ -359,7 +359,7 @@ fn jpeg_of_full_huffman_tables() -> Vec<u8> {
 /// file's eight tables and, before the fix, a copy of all eight at the
 /// scan: a counting allocator measured a peak of 49,216 bytes against an
 /// estimate of 16,577. The scan now keeps the two it selects, and the
-/// peak measured 24,668 bytes; the estimate covers the eight tables and
+/// peak measured 24,688 bytes; the estimate covers the eight tables and
 /// the rest of the fixed term, and refuses the file below it.
 #[test]
 fn the_jpeg_estimate_covers_its_huffman_tables() {
