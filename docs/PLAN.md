@@ -186,7 +186,7 @@ Three things can keep a reference alive, each with its own access rule:
 
 ## Audio
 
-An audio post is an uploaded audio file with a title, an optional cover image and a waveform player. It can be music, a podcast or a voice recording, and it has no length limit. The account's storage limit applies to it as to any media, and its size shows in the account's footprint. Audio uses the same processing pipeline as video and is built with it.
+An audio post is an uploaded audio file with a title, an optional cover image and a waveform player. It can be music, a podcast or a voice recording, and it has no length limit. Its size counts in the account's footprint like any media, and the limit the hub's storage sets on what one account may keep applies to it. Audio uses the same processing pipeline as video and is built with it.
 
 The uploader confirms that they hold the rights to what they upload. How we handle music licensing is an open question, see the end.
 
@@ -196,7 +196,7 @@ The uploader confirms that they hold the rights to what they upload. How we hand
 
 Likes, follower counts and view counts are visible to the account they belong to and to nobody else. Money raised through support is the one exception, and only by the recipient's choice, see "Support".
 
-- The API returns counts only to the owner. The one exception is a raised total or goal bar that its recipient made public. A test calls every endpoint as a stranger and fails if any other count appears.
+- The API returns counts only to the owner. The exceptions are a raised total or goal bar that its recipient made public, and the record of a project's fund when its split is public. A test calls every endpoint as a stranger and fails if any other count or amount appears.
 - A page that is not one account has its members as owner. The follower count of an organisation and the counts of posts in its voice are visible to its members. The follower count of a project is visible to its members. The counts of a post stay with the post's author.
 - View counts are a plain counter per post or story. They count views, not distinct viewers, because telling viewers apart would mean remembering them.
 - The request that reports a view is signed like every other request, so the server sees which device sent it while it handles it. It adds one to the counter and stores nothing else. A short-lived in-memory limit per device stops one device from inflating a count, and it is never written to disk.
@@ -273,7 +273,7 @@ Direct and group messages, end-to-end encrypted from the first release.
 
 People, organisations and projects are the three kinds of page. Each has a name, a picture or logo, a description, links and one timeline of its posts, newest first. Each can be followed, and each can receive support, see "Support".
 
-A post has one author, who signs it. It can belong to one project, and its author can attach it to one organisation they are a member of. A post reaches the followers of every page it shows on, and someone who follows several of them sees it once.
+A post has one author, who signs it. For a post in an organisation's voice, the author is the organisation. A post can belong to one project, and its author can attach it to one organisation they are a member of. A post reaches the followers of every page it shows on, and someone who follows several of them sees it once.
 
 Nobody sells goods, files or access on Whitespace, and there are no downloads to buy. Collaborations and partnerships are paid work between their parties. Support is a gift.
 
@@ -282,27 +282,27 @@ Nobody sells goods, files or access on Whitespace, and there are no downloads to
 An organisation is any company, studio, label, association or other group, whether it pays creators or not. It replaces what earlier drafts called a brand.
 
 - **Members and roles.** A person becomes a member when the organisation invites them and they accept. Each member has one role. A member belongs to the organisation and can attach their own posts to it. An editor publishes in the organisation's voice. An admin manages members, requests and the page. An owner can do everything, including handling money and closing the organisation. Each role includes the rights of the roles below it. A member can show a title, such as "Photographer".
-- **Who sees a membership.** It shows on the organisation's page and on the person's profile. The person can hide it from both. The organisation's owners and admins always see every member.
-- **Voice.** An editor, admin or owner can publish posts and stories as the organisation. The hub records which member published each one, and the organisation's owners and admins can see that.
-- **Timeline.** An organisation's timeline holds what it publishes in its voice and the posts its members attach to it, each attached post under its member's name. Both reach the organisation's followers. A project's posts show there only when the organisation itself published them.
+- **Who sees a membership.** It shows on the organisation's page and on the person's profile. The person can hide it from both. The organisation's owners and admins always see every member. A member who hides their membership can still attach posts. An attached post shows under their name, and the app says so before they attach it.
+- **Voice.** An editor, admin or owner can publish posts and stories as the organisation. Readers can verify that the organisation published such a post, and cannot tell which member did. The hub records which member published each one, and the organisation's owners and admins can see that.
+- **Timeline.** An organisation's timeline holds what it publishes in its voice and the posts its members attach to it, each attached post under its member's name. Both reach the organisation's followers. Belonging to a project does not bring the project's posts onto the organisation's timeline. A project post shows there only when the organisation published it or a member attached it.
 - **Verification.** An organisation's page is private until it is verified. The organisation proves that it controls its website, with a code on the site or in its DNS, and adds a legal notice with its name, address and contact. Then the page goes public with a "website verified" mark. Before an organisation can pay or receive money, the payment provider checks the legal entity.
-- **Before verification.** The owner can set up the page, invite members and draft posts. All of it is visible only to the organisation's members. An unverified organisation cannot be followed, cannot own or join a project, and cannot send requests.
+- **Before verification.** The owner can set up the page, invite members and draft posts. All of it is visible only to the organisation's members. An unverified organisation cannot be followed, cannot own or join a project, and cannot send requests. Its members' profiles do not show the membership until the organisation is verified.
 - **Closing.** If the account of an organisation's last owner is deleted, the admin who has been a member longest becomes owner. With no admin, the organisation closes. Closing removes its page and the posts in its voice. Attached posts stay on their authors' profiles. A project it owns passes on as under "Leaving" below, and it leaves the projects it belongs to.
 
 ### Projects
 
 A project is work that people and organisations do together: one creator with one organisation, several creators, several organisations, or any mix.
 
-- **Creating and joining.** Any person can create a project, and so can a verified organisation through its owner or an admin. The creator becomes its owner. A project needs no verification of its own. Its owner or an admin invites people and organisations, and an invitee becomes a member by accepting. For an organisation, its owner or an admin accepts.
-- **Members and roles.** A member is a person or an organisation. A project has one owner, who is responsible for the project and its money. An organisation can own a project. An admin manages members and content. A contributor posts into the project. When an organisation is a member, its owners and admins act for it, and it can name other members of its own to act for it there.
-- **Private and public.** A new project is private: only its members see its page, its members and its posts, and its posts stay off their authors' timelines. The owner publishes it. Once public, a project stays public or is archived.
-- **Posts.** A post in a public project shows in the project's timeline and in its author's, and it reaches the followers of both. The author can keep a project post off their own timeline; it then reaches only the project's followers. A contributor's post appears in the project at once. An owner or admin can detach a post from the project, and it stays on its author's profile.
-- **People.** While a project is public, everyone in it is listed with their role. Supporters should see who is behind a project, and the split of its money names its members.
-- **Leaving.** An owner hands the project to another member before they leave. If an owner's account is deleted without that, the admin who has been in the project longest becomes owner. With no admin, the project is archived: people can read it, and it takes no new posts and no new support. When a contributor leaves, their posts stay in the project unless they detach them. When an account is deleted, its posts go, as in any deletion.
+- **Creating and joining.** Any person can create a project, and so can a verified organisation through its owner or an admin. The person or organisation that creates it becomes its owner. A project needs no verification of its own. Its owner or an admin invites people and organisations, and an invitee becomes a member by accepting. For an organisation, its owner or an admin accepts.
+- **Members and roles.** A member is a person or an organisation. A project has one owner, who is responsible for the project and its money. An organisation can own a project. An admin manages members and content. A contributor posts into the project. Each role includes the rights of the roles below it. When an organisation is a member, its owners and admins act for it, and it can name other members of its own to act for it there. Only the people who act for it see a private project as its members do.
+- **Private and public.** A new project is private: only its members see its page, its members and its posts and stories, and its posts stay off their authors' timelines. The owner publishes it. Once public, a project stays public or is archived.
+- **Posts.** A post in a public project shows in the project's timeline and in its author's, and it reaches the followers of both. The author can keep a project post off their own timeline; it then reaches the project's followers, and the followers of the organisation it is attached to, if any. A contributor's post appears in the project at once. An owner or admin can detach a post from the project. It stays on its author's profile, unless the author kept it off their timeline; then only the author sees it until they place it there.
+- **People.** While a project is public, everyone in it is listed with their role. Supporters should see who is behind a project.
+- **Leaving.** An owner hands the project to another member before they leave. If an owner's account is deleted without that, the admin who has been in the project longest becomes owner. With no admin, the project is archived: whoever could read it before still can, and it takes no new posts and no new support. When a contributor leaves, their posts stay in the project unless they detach them, and a detached post follows the rule under "Posts". When an account is deleted, its posts go, as in any deletion.
 
 ### Requests and collaborations
 
-Anyone can send a project request to anyone: an organisation to a creator, a creator to an organisation, one creator to another, one organisation to another. Each person and each organisation chooses who may send them requests: everyone, verified organisations, accounts they follow, or nobody.
+Any person or verified organisation can send a project request to anyone: an organisation to a creator, a creator to an organisation, one creator to another, one organisation to another. Each person and each organisation chooses who may send them requests: everyone, verified organisations, accounts they follow, or nobody.
 
 The flow:
 
@@ -310,7 +310,7 @@ The flow:
 2. It sends a request with a brief.
 3. Both sides negotiate in an encrypted thread. That thread is an MLS group of the people involved. For an organisation these are its owners, its admins and the members it names.
 4. They agree on terms: deliverables, deadlines, price. Terms are structured data on the server, signed by both parties. The platform has to read them to handle payment and disputes.
-5. The agreement creates a project with both sides as members. Every collaboration is a project. It stays private to its members until they publish it, and it becomes public at the latest when its first deliverable goes live, so that anyone can see who was involved in a paid post.
+5. The agreement creates a project with both sides as members. Every collaboration is a project. It stays private to its members until its owner publishes it. When the terms carry a price, it becomes public at the latest when its first deliverable goes live, so that anyone can see who was involved in a paid post.
 6. The side that pays does so. Stripe holds the funds.
 7. The side that delivers submits drafts in the project. The other side approves or asks for changes.
 8. The post goes live in the project with a mandatory paid-partnership label.
@@ -349,10 +349,10 @@ People can give money to a creator, an organisation, a project or the platform i
 A project is not a legal person, so its money always goes to its members.
 
 - The owner sets the split: a share for each member, and a share for the project's own purpose if it has one.
-- The platform pays each member's share straight to that member. The owner never holds other members' money.
+- The platform pays each member's share straight to that member. The owner never holds money from a share another member has accepted.
 - A member's share counts once that member has accepted it. Until then that share goes to the project's fund. A change applies only to money that arrives after it.
 - Every member sees the whole split at all times. The owner chooses whether supporters see it. It is public unless the owner hides it.
-- The share for the project's purpose is paid to the owner, marked as the project's fund. Whenever the fund receives money, the owner states what it is for, and records what it was spent on, as a plain list of entries with a date, an amount and what it was for. Members see those records, and so does everyone when the split is public.
+- The share for the project's purpose is paid to the owner, marked as the project's fund. Whenever the split gives the fund a share, or a share waits there for acceptance, the owner states what the fund is for, and records what it was spent on, as a plain list of entries with a date, an amount and what it was for. Members see those records, and so does everyone when the split is public.
 
 ## Design system
 
@@ -423,7 +423,7 @@ The operating company is a German UG and the platform is open to the world. None
 - Fuzzing with cargo-fuzz on every parser that reads untrusted input: manifests, grants, media headers, MLS messages.
 - Integration tests against a real Postgres.
 - `ws-conformance` against `ws-node` and the hosted backend.
-- Architecture tests: module boundaries, the `OrderingInput` rule, and no counts in any response to a non-owner, except raised totals their recipient made public.
+- Architecture tests: module boundaries, the `OrderingInput` rule, and no counts in any response to a non-owner, except raised totals their recipient made public and the record of a project fund whose split is public.
 - A labelled comment corpus in several languages, with friendly, critical, sarcastic and hostile examples. CI runs the reviewer against it and fails if criticism gets blocked more often than the agreed limit.
 - App: component tests with React Native Testing Library, Maestro end-to-end flows on an Android emulator and an iOS simulator, visual regression with the worst-case fixtures at phone sizes.
 - CI fails on OpenAPI drift, `cargo deny` findings, clippy warnings, or coverage below the agreed floor on `ws-crypto` and `ws-protocol`.
@@ -457,12 +457,12 @@ The operating company is a German UG and the platform is open to the world. None
 - Mobile first.
 - Stories that last 24 hours.
 - Organisations replace brands. Their roles are owner, admin, editor and member, and each role includes the rights of the ones below it.
-- Projects, with owner, admin and contributor roles, and with people and organisations as members.
+- Projects, with owner, admin and contributor roles that each include the rights of the ones below, and with people and organisations as members.
 - One timeline per page. A project post also shows under its author unless the author opts out. A post can belong to one project and be attached to one organisation.
-- A project starts private and its owner publishes it. Anyone can create one, and people join by invitation.
+- A project starts private and its owner publishes it. Any person or verified organisation can create one, and people and organisations join by invitation.
 - An organisation's and a project's counts are visible to its members.
 - Organisations are verified by their website before their page goes public, and by legal entity before any money. Until then an organisation can only prepare its page.
-- Anyone can send a project request to anyone, and the recipient controls who may. Every accepted request becomes a project, which is public at the latest when its first deliverable goes live.
+- Any person or verified organisation can send a project request to anyone, and the recipient controls who may. Every accepted request becomes a project. A paid one is public at the latest when its first deliverable goes live.
 - Partnerships are monthly paid agreements for stated work. Each side chooses whether its page shows one.
 - Support comes one-off, monthly and towards goals. It is a gift with nothing in return, paid on the website, and final (see open question 5).
 - Nobody sells goods, files or access on Whitespace. Paid work between the parties of a collaboration or partnership is not a sale of goods.
@@ -482,4 +482,4 @@ The operating company is a German UG and the platform is open to the world. None
 5. Support and the law. Take to the lawyer and the tax adviser before phase 7: whether a gift through the platform can be final, how support is taxed for the person who receives it, and what the platform must report.
 6. Music licensing for audio posts. Settle before audio opens to the public.
 7. Four choices are proposals the owner has not yet confirmed: until a member accepts their share of a project's money, that share goes to the project's fund; giving and receiving money needs an adult; the record of a project's fund is a plain list of entries; support to the platform beyond costs and the reserve is carried into the next quarter.
-8. The older word "brand" remains in the protocol texts and in two lists of reserved names. A separate change renames it.
+8. The older word "brand" remains in the protocol texts and in two lists of reserved names, and the storage protocol still gives the older access rule for a collaboration record, "the creator and that brand". A separate change brings both in line with this plan.
