@@ -3,21 +3,14 @@
 // through the environment.
 
 import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import { tryLock } from "./harness/lock";
-import { buildsDir, outputDir, screensDir } from "./harness/paths";
+import { secondRun, tryLock } from "./harness/lock";
+import { buildsDir, outputDir, runLock, screensDir } from "./harness/paths";
 import { startStack } from "./harness/stack";
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
   mkdirSync(outputDir, { recursive: true });
-  const taken = tryLock(join(outputDir, "run.lock"));
-  if (!("release" in taken)) {
-    throw new Error(
-      `Another run of the browser suite${taken.owner === null ? "" : ` (process ${taken.owner})`} ` +
-        "uses e2e/output in this checkout, and this run would delete its builds and screenshots. " +
-        "Wait for it to end, or run the second suite from another checkout.",
-    );
-  }
+  const taken = tryLock(runLock);
+  if (!("release" in taken)) throw secondRun(taken.owner);
   try {
     rmSync(screensDir, { recursive: true, force: true });
     rmSync(buildsDir, { recursive: true, force: true });

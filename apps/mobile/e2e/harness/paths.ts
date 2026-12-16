@@ -11,5 +11,7 @@ export const outputDir = join(appDir, "e2e", "output");
 export const buildsDir = join(outputDir, "builds");
 /** The screenshots of every screen the specs reach. */
 export const screensDir = join(outputDir, "screens");
+/** The lock of the one run this checkout allows at a time. */
+export const runLock = join(outputDir, "run.lock");
 /** Playwright's own output: traces, videos and failure screenshots. */
 export const resultsDir = join(outputDir, "results");

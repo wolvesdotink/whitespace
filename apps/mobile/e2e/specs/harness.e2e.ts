@@ -1,11 +1,12 @@
 // The harness's own parts, without a browser: what its server answers to
 // paths a browser would not normally send, and whom its run lock names.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../fixtures";
 import { startTimeOf, tryLock } from "../harness/lock";
-import { outputDir } from "../harness/paths";
+import { appDir, outputDir, resultsDir } from "../harness/paths";
 import { type AppServer, serveApp } from "../harness/server";
 
 let dir = "";
@@ -60,6 +61,37 @@ test("a lock whose owner runs names it, also without a start time", async () => 
   writeFileSync(join(path, "pid"), `${process.pid}`);
   expect(tryLock(path)).toEqual({ owner: process.pid });
   taken.release();
+});
+
+test("a lock whose owner stopped before it wrote its id is taken over once it is old", async () => {
+  const path = join(dir, "run.lock");
+  mkdirSync(path);
+  // Just made: the owner may be about to write its id.
+  expect(tryLock(path)).toEqual({ owner: null });
+  const then = new Date(Date.now() - 60_000);
+  utimesSync(path, then, then);
+  expect("release" in tryLock(path), "the lock was taken over").toBe(true);
+});
+
+test("a second run in this checkout stops before Playwright empties the first run's results", async () => {
+  // This run holds the run lock. Playwright empties `results/` right after
+  // it reads the configuration, so the second run must stop while reading
+  // it. `--list` reads the configuration and runs nothing.
+  const { TEST_WORKER_INDEX: _, TEST_PARALLEL_INDEX: __, ...env } = process.env;
+  const second = spawnSync(
+    process.execPath,
+    [
+      require.resolve("@playwright/test/cli"),
+      "test",
+      "--config",
+      "e2e/playwright.config.ts",
+      "--list",
+    ],
+    { cwd: appDir, env, encoding: "utf8" },
+  );
+  expect(`${second.stdout}${second.stderr}`).toContain("Another run of the browser suite");
+  expect(second.status).not.toBe(0);
+  expect(existsSync(resultsDir), "this run's results are still there").toBe(true);
 });
 
 test("a lock whose process id names a process with another start time is taken over", async () => {

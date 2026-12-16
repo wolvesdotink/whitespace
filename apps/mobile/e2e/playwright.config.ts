@@ -3,10 +3,20 @@
 
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
-import { outputDir, resultsDir } from "./harness/paths";
+import { heldByAnother, secondRun } from "./harness/lock";
+import { outputDir, resultsDir, runLock } from "./harness/paths";
 
-const { CI } = process.env;
+const { CI, TEST_WORKER_INDEX } = process.env;
 const ci = CI !== undefined && CI !== "";
+
+// Playwright empties `outputDir` after it reads this file and before global
+// setup takes the run lock. A second run in this checkout must stop here,
+// or it deletes the traces the first run is writing. Workers read this file
+// too, while their own runner holds the lock, so only the runner checks.
+if (TEST_WORKER_INDEX === undefined) {
+  const owner = heldByAnother(runLock);
+  if (owner !== false) throw secondRun(owner);
+}
 
 export default defineConfig({
   testDir: "./specs",

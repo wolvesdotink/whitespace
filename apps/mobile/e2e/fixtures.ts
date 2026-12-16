@@ -200,6 +200,8 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         ...(deviceScaleFactor !== undefined && { deviceScaleFactor }),
         ...(timezoneId !== undefined && { timezoneId }),
         serviceWorkers: "block",
+        // Playwright gives a new context the test's own options, the proxy
+        // among them. Stated here so the gate does not rest on that.
         proxy: { server: gate.url },
       });
       made.push(context);
