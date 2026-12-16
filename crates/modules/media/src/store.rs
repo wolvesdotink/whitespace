@@ -90,13 +90,15 @@
 //! long, and nothing else.
 //!
 //! Each request holds one connection of the hub's pool at a time. A
-//! registration uses one connection to fetch and verify the objects and
-//! returns it before it begins its transaction.
+//! registration fetches, verifies and scans its objects before it begins
+//! its transaction, and takes a connection only for each read or write
+//! of a verdict, so it holds none while it waits for a scan turn or a
+//! scan runs.
 //!
 //! # The receipt time
 //!
-//! For a new registration, the hub verifies objects it has no recorded
-//! verification for. It then sends one lease for the intended retention.
+//! For a new registration, the hub fetches, verifies and scans the objects
+//! it has no kept verdict for. It then sends one lease for the intended retention.
 //! The in-process provider applies the lease only when every listed
 //! object is present at the atomic lease decision. An `objects_missing`
 //! refusal from this decision leaves existing holds unchanged and creates
@@ -112,9 +114,9 @@
 //! 1. Without a transaction: reads the signing key's standing without a
 //!    lock and peeks at the hub clock, verifies the manifest by
 //!    [`check::verify`] at that reading, checks the locations, and fetches
-//!    and verifies every object that `checked_objects` does not hold yet
-//!    (gate steps 1 and 2). This fails early and holds no lock while it
-//!    reads objects.
+//!    verifies and scans every object that `scanned_objects` holds no
+//!    verdict for (gate steps 1 to 3, see [`crate::scan`]). This fails
+//!    early and holds no lock while it reads and scans objects.
 //! 2. Begins the transaction and takes the manifest id's lock. If the id
 //!    has a row now, it is a retry, below.
 //! 3. Peeks at the hub clock for the lease's issued at and checks the age
@@ -262,8 +264,8 @@
 //! - `media.grants`, the account's grants, after the provider revoked
 //!   them.
 //!
-//! `media.checked_objects`, the record that the hub fetched and verified a
-//! content id and size, names no account and stays: other manifests may
+//! `media.scanned_objects`, the verdicts of the scans of content ids, sizes
+//! and media types, names no account and stays: other manifests may
 //! name the same bytes. The events the module published name the account,
 //! and the outbox removes them with the erasure.
 //!
@@ -299,16 +301,19 @@
 //! keeps the account's objects until their leases end, since the hub
 //! stops renewing them; it learns nothing else of the deletion.
 
+use std::sync::Arc;
+
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tracing::{error, warn};
 use ws_core::{
     AccountStanding, Caller, DeviceKeyRecord, KeyDirectory, ManifestReceipt, Standing,
     publish as publish_event,
 };
+use ws_imaging::ImageType;
 use ws_protocol::limits::MAX_GRANT_LIFETIME_SECS;
 use ws_protocol::{
     AccountId, ContentId, GrantId, KeyId, Lease, LeaseAcknowledgement, Manifest, MediaType,
-    ObjectRole, SignedLease, SignedManifest, UnixTime, UploadGrant, UploadGrantFields,
+    ObjectEntry, ObjectRole, SignedLease, SignedManifest, UnixTime, UploadGrant, UploadGrantFields,
 };
 
 use crate::check;
@@ -317,8 +322,9 @@ use crate::error::{Code, Failure};
 use crate::events::{ManifestDeleted, ManifestRegistered};
 use crate::hooks::hook;
 use crate::hosted::{
-    Apply, HostedMedia, LeaseAnswer, MAX_GRANT_OBJECT_SIZE, ObjectCheck, SKEW, StorageFailure,
+    Apply, Fetched, HostedMedia, LeaseAnswer, MAX_GRANT_OBJECT_SIZE, SKEW, StorageFailure,
 };
+use crate::scan::{self, Verdict};
 use crate::text;
 
 /// The first key of every advisory lock of this module, "mdia" in ASCII.
@@ -858,7 +864,7 @@ pub(crate) async fn register(
     };
     if let Some(manifest) = &precheck {
         check::locations(manifest, &hosted.storage.provider_id())?;
-        fetch_objects(pool, directory, hosted, manifest).await?;
+        scan_objects(pool, hosted, account, manifest).await?;
     }
 
     // Step 2. The account's standing, shared, before the lease: a
@@ -1094,61 +1100,55 @@ async fn deliver(
     Ok(absent)
 }
 
-/// Gate steps 1 and 2 for every object of `manifest` that the hub has not
-/// verified before: fetch it from the hosted provider and verify it by
-/// section 5.3. Records the objects that pass.
-async fn fetch_objects(
+/// What gate steps 1 to 3 found for one object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scanned {
+    /// The object was fetched, verified and scanned, now or before.
+    Verdict(Verdict),
+    /// The hosted provider does not serve it.
+    Absent,
+    /// The hosted provider serves it with another size.
+    SizeMismatch,
+    /// The bytes the hosted provider serves do not hash to its content id.
+    HashMismatch,
+}
+
+/// Gate steps 1 to 3 for every object of `manifest`, as [`crate::scan`]
+/// says: an object without a kept verdict is fetched from the hosted
+/// provider, verified by section 5.3 and scanned, one after the other, and
+/// its verdict kept. Refuses, in this order: entries of a type the hub does
+/// not scan, before anything is fetched; objects the provider does not
+/// serve; objects of another size; objects whose bytes do not hash to
+/// their id; and objects the scan refused, with the code of the first such
+/// object in the manifest's order and every object refused with that code.
+async fn scan_objects(
     pool: &PgPool,
-    directory: &dyn KeyDirectory,
     hosted: &HostedMedia,
+    account: AccountId,
     manifest: &Manifest,
 ) -> Result<(), Failure> {
-    let mut unchecked = Vec::new();
+    let mut images = Vec::new();
+    let mut unsupported = Vec::new();
     for entry in manifest.objects() {
-        let known: Option<i32> = sqlx::query_scalar(
-            "SELECT 1 FROM media.checked_objects WHERE content_id = $1 AND size = $2",
-        )
-        .bind(&entry.id().to_bytes()[..])
-        .bind(text::u64_to_db(entry.size())?)
-        .fetch_optional(pool)
-        .await?;
-        if known.is_none() {
-            unchecked.push((entry.id(), entry.size()));
+        match scan::scanned_type(entry.media_type()) {
+            Some(image) => images.push((entry, image)),
+            None => unsupported.push(entry.id()),
         }
     }
-    if unchecked.is_empty() {
-        return Ok(());
+    if !unsupported.is_empty() {
+        let code = Code::MediaTypeNotSupported;
+        return Err(Failure::about(code, scan::detail(code), unsupported));
     }
-    let (mut absent, mut size, mut hash, mut verified) =
+    let (mut absent, mut size, mut hash, mut refused) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for (id, object_size) in unchecked {
-        match hosted
-            .storage
-            .check_object(id, object_size)
-            .await
-            .map_err(storage)?
-        {
-            ObjectCheck::Verified => verified.push((id, object_size)),
-            ObjectCheck::Absent => absent.push(id),
-            ObjectCheck::SizeMismatch => size.push(id),
-            ObjectCheck::HashMismatch => hash.push(id),
+    for (entry, image) in images {
+        match scan_object(pool, hosted, account, entry, image).await? {
+            Scanned::Verdict(Verdict::Accepted) => {}
+            Scanned::Verdict(Verdict::Refused(code)) => refused.push((code, entry.id())),
+            Scanned::Absent => absent.push(entry.id()),
+            Scanned::SizeMismatch => size.push(entry.id()),
+            Scanned::HashMismatch => hash.push(entry.id()),
         }
-    }
-    if !verified.is_empty() {
-        let mut tx = begin(pool).await?;
-        let now = directory.hub_clock(&mut tx).await?;
-        for (id, object_size) in verified {
-            sqlx::query(
-                "INSERT INTO media.checked_objects (content_id, size, checked_at)
-                 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-            )
-            .bind(&id.to_bytes()[..])
-            .bind(text::u64_to_db(object_size)?)
-            .bind(db_time(now)?)
-            .execute(&mut *tx)
-            .await?;
-        }
-        tx.commit().await?;
     }
     if !absent.is_empty() {
         return Err(Failure::about(
@@ -1179,6 +1179,119 @@ async fn fetch_objects(
             hash,
         ));
     }
+    if let Some(&(code, _)) = refused.first() {
+        let objects = refused
+            .iter()
+            .filter(|(other, _)| *other == code)
+            .map(|(_, id)| *id)
+            .collect();
+        return Err(Failure::about(code, scan::detail(code), objects));
+    }
+    Ok(())
+}
+
+/// Gate steps 1 to 3 for one object: its kept verdict, or else a fetch,
+/// a verification and a scan in a turn of the [`scan::ScanGate`]. The scan
+/// runs on a blocking thread, in a task that keeps its verdict even when
+/// the registration goes away meanwhile, such as at the request timeout,
+/// and that holds the turn until the verdict is kept. So a retry finds the
+/// verdict, and the bounds of the gate hold for scans whose request ended.
+async fn scan_object(
+    pool: &PgPool,
+    hosted: &HostedMedia,
+    account: AccountId,
+    entry: &ObjectEntry,
+    image: ImageType,
+) -> Result<Scanned, Failure> {
+    let id = entry.id();
+    let object_size = entry.size();
+    // Never fetched: the scanner would refuse it unread, and the bytes are
+    // held in memory.
+    if object_size > hosted.scanner.max_input_bytes() {
+        return Ok(Scanned::Verdict(Verdict::Refused(Code::ImageOverLimit)));
+    }
+    let key = VerdictKey {
+        id,
+        size: text::u64_to_db(object_size)?,
+        media_type: i32::from(entry.media_type().code()),
+        scanner: hosted.scanner.version().to_owned(),
+    };
+    if let Some(verdict) = kept_verdict(pool, &key).await? {
+        return Ok(Scanned::Verdict(verdict));
+    }
+    let turn = hosted.scans.turn(account).await?;
+    // Another registration of the same bytes may have scanned them while
+    // this one waited.
+    if let Some(verdict) = kept_verdict(pool, &key).await? {
+        return Ok(Scanned::Verdict(verdict));
+    }
+    let bytes = match hosted
+        .storage
+        .fetch_object(id, object_size)
+        .await
+        .map_err(storage)?
+    {
+        Fetched::Verified(bytes) => bytes,
+        Fetched::Absent => return Ok(Scanned::Absent),
+        Fetched::SizeMismatch => return Ok(Scanned::SizeMismatch),
+        Fetched::HashMismatch => return Ok(Scanned::HashMismatch),
+    };
+    let scanner = Arc::clone(&hosted.scanner);
+    let pool = pool.clone();
+    // The task holds the turn until the verdict is kept, so a registration
+    // that waits for the turn finds the verdict instead of scanning again.
+    let task = tokio::spawn(async move {
+        let answer = tokio::task::spawn_blocking(move || scanner.scan(&bytes, image))
+            .await
+            .map_err(|_| Failure::Internal("the scanner panicked"))?;
+        let verdict = Verdict::of(&answer);
+        keep_verdict(&pool, &key, verdict).await?;
+        drop(turn);
+        Ok(verdict)
+    });
+    task.await
+        .map_err(|_| Failure::Internal("the scan task failed"))?
+        .map(Scanned::Verdict)
+}
+
+/// What a kept verdict is kept under, see [`crate::scan`].
+struct VerdictKey {
+    id: ContentId,
+    size: i64,
+    media_type: i32,
+    scanner: String,
+}
+
+async fn kept_verdict(pool: &PgPool, key: &VerdictKey) -> Result<Option<Verdict>, Failure> {
+    let text: Option<String> = sqlx::query_scalar(
+        "SELECT verdict FROM media.scanned_objects
+         WHERE content_id = $1 AND size = $2 AND media_type = $3 AND scanner = $4",
+    )
+    .bind(&key.id.to_bytes()[..])
+    .bind(key.size)
+    .bind(key.media_type)
+    .bind(&key.scanner)
+    .fetch_optional(pool)
+    .await?;
+    text.map(|text| Verdict::parse(&text).ok_or(Failure::Internal("a kept verdict does not parse")))
+        .transpose()
+}
+
+/// Keeps `verdict`. The verdict is a function of the key, so a second
+/// writer of the same key writes the same verdict, and the first one
+/// stays.
+async fn keep_verdict(pool: &PgPool, key: &VerdictKey, verdict: Verdict) -> Result<(), Failure> {
+    sqlx::query(
+        "INSERT INTO media.scanned_objects (content_id, size, media_type, scanner, verdict)
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+    )
+    .bind(&key.id.to_bytes()[..])
+    .bind(key.size)
+    .bind(key.media_type)
+    .bind(&key.scanner)
+    .bind(verdict.as_str())
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

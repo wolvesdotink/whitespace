@@ -1,0 +1,328 @@
+//! The bounds of scanning and the convergence of registrations that scan,
+//! with a scanner that counts its calls and holds each until the test lets
+//! it go. Each scan waits on a blocking thread; one that ran on the
+//! runtime's only thread would stop the test, and the held scanner panics
+//! after [`WAIT_LIMIT`] instead of waiting for ever.
+
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use axum::http::StatusCode;
+use sqlx::PgPool;
+use ws_imaging::{ImageType, Refusal};
+use ws_protocol::{AccountId, ContentId};
+
+use super::common::{BASE_URL, FakeStorage, GRANT_SEED, Site, TERM, WAIT_LIMIT, account, object};
+use crate::{GrantKey, HostedMedia, Limits, Scanner};
+
+/// What [`HeldScanner`] saw.
+#[derive(Default)]
+struct Seen {
+    /// Scans that run now, by their bytes.
+    running: Vec<Vec<u8>>,
+    /// The most scans that ran at once.
+    most: usize,
+    /// Every scan that started.
+    calls: usize,
+    /// Whether scans go through without being held.
+    open: bool,
+}
+
+/// A scanner that accepts every object, counts the scans that run at once,
+/// and holds each scan until the test opens it.
+#[derive(Default)]
+struct HeldScanner {
+    seen: Mutex<Seen>,
+    opened: Condvar,
+}
+
+impl HeldScanner {
+    fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Lets every held scan, and every later one, go through.
+    fn open(&self) {
+        self.seen().open = true;
+        self.opened.notify_all();
+    }
+
+    /// Waits until `check` holds for what the scanner saw.
+    async fn wait_for(&self, what: &str, check: impl Fn(&Seen) -> bool) {
+        let deadline = Instant::now() + WAIT_LIMIT;
+        while !check(&self.seen()) {
+            assert!(Instant::now() < deadline, "the scanner never saw {what}");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    }
+}
+
+impl Scanner for HeldScanner {
+    fn version(&self) -> &str {
+        "test: held"
+    }
+
+    fn max_input_bytes(&self) -> u64 {
+        u64::MAX
+    }
+
+    fn scan(&self, bytes: &[u8], _: ImageType) -> Result<(), Refusal> {
+        let mut seen = self.seen();
+        seen.calls += 1;
+        seen.running.push(bytes.to_vec());
+        seen.most = seen.most.max(seen.running.len());
+        let (mut seen, timeout) = self
+            .opened
+            .wait_timeout_while(seen, WAIT_LIMIT, |seen| !seen.open)
+            .unwrap_or_else(PoisonError::into_inner);
+        assert!(!timeout.timed_out(), "a held scan was never let go");
+        if let Some(at) = seen.running.iter().position(|running| running == bytes) {
+            seen.running.remove(at);
+        }
+        Ok(())
+    }
+}
+
+/// A site whose hub scans with `scanner` in `slots` slots, and the hosted
+/// media it uses, to look at its gate.
+async fn site(pool: PgPool, scanner: &Arc<HeldScanner>, slots: usize) -> (Site, HostedMedia) {
+    let storage = Arc::new(FakeStorage::new());
+    let limits = Limits {
+        lease_term_secs: TERM,
+        ..Limits::default()
+    };
+    let hosted = HostedMedia::new(
+        storage.clone(),
+        GrantKey::from_seed(&GRANT_SEED),
+        BASE_URL,
+        limits,
+    )
+    .unwrap_or_else(|err| panic!("{err}"))
+    .with_scanner(
+        Arc::clone(scanner) as Arc<dyn Scanner>,
+        NonZeroUsize::new(slots).unwrap_or(NonZeroUsize::MIN),
+    );
+    let site = Site::build_with(pool, |media| media, Some(hosted.clone()), storage).await;
+    (site, hosted)
+}
+
+/// Waits until `count` turns of the gate wait.
+async fn wait_for_waiting(hosted: &HostedMedia, count: usize) {
+    let deadline = Instant::now() + WAIT_LIMIT;
+    while hosted.scans.waiting() != count {
+        assert!(
+            Instant::now() < deadline,
+            "{} turns wait, not {count}",
+            hosted.scans.waiting()
+        );
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// Registers `envelope` as `caller` in a task of its own.
+fn register(
+    site: &Site,
+    caller: AccountId,
+    envelope: Vec<u8>,
+) -> tokio::task::JoinHandle<StatusCode> {
+    let site = site.clone();
+    tokio::spawn(async move { site.register_as(caller, &envelope).await.status })
+}
+
+async fn finish(task: tokio::task::JoinHandle<StatusCode>) -> StatusCode {
+    tokio::time::timeout(WAIT_LIMIT, task)
+        .await
+        .unwrap_or_else(|_| panic!("a registration did not finish"))
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+async fn kept_verdicts(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM media.scanned_objects")
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[sqlx::test(migrations = false)]
+async fn scans_never_run_more_at_once_than_the_slots_allow(pool: PgPool) {
+    let scanner = Arc::new(HeldScanner::default());
+    let (site, hosted) = site(pool, &scanner, 2).await;
+    let mut tasks = Vec::new();
+    for seed in 1..=4 {
+        let creator = site.creator(account(seed), seed).await;
+        let bytes = object(seed, 100);
+        site.storage.put(&bytes);
+        tasks.push(register(
+            &site,
+            creator.account,
+            creator.manifest(&[&bytes]),
+        ));
+    }
+    // Two scan, and the other two wait for a slot.
+    scanner
+        .wait_for("two scans", |seen| seen.running.len() == 2)
+        .await;
+    wait_for_waiting(&hosted, 2).await;
+    assert_eq!(scanner.seen().calls, 2);
+    scanner.open();
+    for task in tasks {
+        assert_eq!(finish(task).await, StatusCode::CREATED);
+    }
+    let seen = scanner.seen();
+    assert_eq!((seen.calls, seen.most), (4, 2));
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_account_scans_one_object_at_a_time_and_others_go_ahead(pool: PgPool) {
+    let scanner = Arc::new(HeldScanner::default());
+    let (site, hosted) = site(pool, &scanner, 2).await;
+    let quill = site.creator(account(1), 1).await;
+    let wren = site.creator(account(2), 2).await;
+    let (first, second, other) = (object(1, 100), object(2, 100), object(3, 100));
+    for bytes in [&first, &second, &other] {
+        site.storage.put(bytes);
+    }
+    let one = register(&site, quill.account, quill.manifest(&[&first]));
+    scanner
+        .wait_for("the first scan", |seen| seen.running.len() == 1)
+        .await;
+    // A second registration of the same account waits for its turn,
+    // though a slot is free.
+    let two = register(&site, quill.account, quill.manifest(&[&second]));
+    wait_for_waiting(&hosted, 1).await;
+    // Another account takes the free slot.
+    let three = register(&site, wren.account, wren.manifest(&[&other]));
+    scanner
+        .wait_for("two scans", |seen| seen.running.len() == 2)
+        .await;
+    assert_eq!(scanner.seen().running, vec![first, other]);
+    assert_eq!(hosted.scans.waiting(), 1);
+    scanner.open();
+    for task in [one, two, three] {
+        assert_eq!(finish(task).await, StatusCode::CREATED);
+    }
+    assert_eq!(scanner.seen().most, 2);
+    assert_eq!(hosted.scans.accounts(), 0, "the gate keeps no idle account");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_manifest_registered_twice_is_scanned_once(pool: PgPool) {
+    let scanner = Arc::new(HeldScanner::default());
+    scanner.open();
+    let (site, _) = site(pool, &scanner, 2).await;
+    let quill = site.creator(account(1), 1).await;
+    let (a, b) = (object(1, 100), object(2, 100));
+    site.storage.put(&a);
+    site.storage.put(&b);
+    let manifest = quill.manifest(&[&a, &b]);
+    site.register(&quill, &manifest)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.register(&quill, &manifest)
+        .await
+        .assert_status(StatusCode::OK);
+    // Another manifest of the same bytes reuses the verdicts.
+    site.register(&quill, &quill.manifest(&[&b, &a]))
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(scanner.seen().calls, 2);
+    assert_eq!(site.storage.state().fetches, 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_registrations_of_one_manifest_at_once_scan_once_and_agree(pool: PgPool) {
+    let scanner = Arc::new(HeldScanner::default());
+    let (site, hosted) = site(pool, &scanner, 2).await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 100);
+    site.storage.put(&bytes);
+    let manifest = quill.manifest(&[&bytes]);
+    let first = register(&site, quill.account, manifest.clone());
+    scanner
+        .wait_for("the scan", |seen| seen.running.len() == 1)
+        .await;
+    let second = register(&site, quill.account, manifest);
+    wait_for_waiting(&hosted, 1).await;
+    scanner.open();
+    let mut answers = vec![finish(first).await, finish(second).await];
+    answers.sort();
+    assert_eq!(answers, vec![StatusCode::OK, StatusCode::CREATED]);
+    assert_eq!(scanner.seen().calls, 1);
+    assert_eq!(site.storage.state().fetches, 1);
+    assert_eq!(site.rows().await, 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_registration_cut_off_after_some_scans_resumes_where_it_stopped(pool: PgPool) {
+    let scanner = Arc::new(HeldScanner::default());
+    scanner.open();
+    let (site, _) = site(pool, &scanner, 2).await;
+    let quill = site.creator(account(1), 1).await;
+    let (a, b, c) = (object(1, 100), object(2, 100), object(3, 100));
+    for bytes in [&a, &b, &c] {
+        site.storage.put(bytes);
+    }
+    // The provider fails on the third object, after the first two were
+    // scanned: the registration ends there.
+    site.storage
+        .state()
+        .unavailable_objects
+        .push(ContentId::of(&c));
+    let manifest = quill.manifest(&[&a, &b, &c]);
+    site.register(&quill, &manifest)
+        .await
+        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    assert_eq!(scanner.seen().calls, 2);
+    assert_eq!(kept_verdicts(&site.pool).await, 2);
+    assert_eq!(site.rows().await, 0);
+
+    site.storage.state().unavailable_objects.clear();
+    site.register(&quill, &manifest)
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(
+        scanner.seen().calls,
+        3,
+        "only the third object is scanned again"
+    );
+    assert_eq!(kept_verdicts(&site.pool).await, 3);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_scan_whose_request_went_away_keeps_its_verdict_and_its_slot(pool: PgPool) {
+    let scanner = Arc::new(HeldScanner::default());
+    let (site, hosted) = site(pool, &scanner, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let wren = site.creator(account(2), 2).await;
+    let (bytes, other) = (object(1, 100), object(2, 100));
+    site.storage.put(&bytes);
+    site.storage.put(&other);
+    let manifest = quill.manifest(&[&bytes]);
+    let dropped = register(&site, quill.account, manifest.clone());
+    scanner
+        .wait_for("the scan", |seen| seen.running.len() == 1)
+        .await;
+    // The request goes away, as at the request timeout of the binary.
+    dropped.abort();
+    assert!(dropped.await.is_err_and(|err| err.is_cancelled()));
+    // The scan still holds the only slot: another account waits.
+    let waiting = register(&site, wren.account, wren.manifest(&[&other]));
+    wait_for_waiting(&hosted, 1).await;
+    assert_eq!(scanner.seen().running.len(), 1);
+    scanner.open();
+    assert_eq!(finish(waiting).await, StatusCode::CREATED);
+    let deadline = Instant::now() + WAIT_LIMIT;
+    while kept_verdicts(&site.pool).await != 2 {
+        assert!(
+            Instant::now() < deadline,
+            "the dropped scan kept no verdict"
+        );
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    // The retry finds the verdict and scans nothing.
+    site.register_as(quill.account, &manifest)
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(scanner.seen().calls, 2);
+}

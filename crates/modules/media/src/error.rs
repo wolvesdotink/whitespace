@@ -88,11 +88,40 @@ pub enum Code {
     /// `account_deleted`: the hub deleted the caller's account while the
     /// request ran.
     AccountDeleted,
+    /// `media_type_not_supported`: an entry has a media type the hub does
+    /// not scan yet, which is every type but JPEG, PNG and WebP. With
+    /// `objects`.
+    MediaTypeNotSupported,
+    /// `image_type_mismatch`: the bytes are not an image of the type the
+    /// entry declares. With `objects`.
+    ImageTypeMismatch,
+    /// `image_over_limit`: the image is above a limit of the scanner, such
+    /// as its size in bytes or pixels, or it is animated. With `objects`.
+    ImageOverLimit,
+    /// `image_truncated`: the image ends before its data does. With
+    /// `objects`.
+    ImageTruncated,
+    /// `image_trailing_data`: bytes follow the end of the image. With
+    /// `objects`.
+    ImageTrailingData,
+    /// `image_malformed`: the image does not decode, or is of a kind the
+    /// hub refuses, such as a progressive JPEG. With `objects`.
+    ImageMalformed,
+    /// `image_unsupported_orientation`: a PNG or WebP with an EXIF
+    /// orientation other than 1. With `objects`.
+    ImageUnsupportedOrientation,
+    /// `image_location_metadata`: the image carries GPS data. With
+    /// `objects`.
+    ImageLocationMetadata,
+    /// `image_personal_metadata`: the image carries metadata that can
+    /// identify a person or device, or a block the hub does not read. With
+    /// `objects`.
+    ImagePersonalMetadata,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 33] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -117,6 +146,30 @@ impl Code {
         Self::HostedStorageOff,
         Self::Unavailable,
         Self::AccountDeleted,
+        Self::MediaTypeNotSupported,
+        Self::ImageTypeMismatch,
+        Self::ImageOverLimit,
+        Self::ImageTruncated,
+        Self::ImageTrailingData,
+        Self::ImageMalformed,
+        Self::ImageUnsupportedOrientation,
+        Self::ImageLocationMetadata,
+        Self::ImagePersonalMetadata,
+    ];
+
+    /// The codes of a scan's refusal, one for each refusal of `ws-imaging`
+    /// apart from `unsupported_type`, which the hub answers with
+    /// `media_type_not_supported`.
+    pub const IMAGE: [Self; 9] = [
+        Self::MediaTypeNotSupported,
+        Self::ImageTypeMismatch,
+        Self::ImageOverLimit,
+        Self::ImageTruncated,
+        Self::ImageTrailingData,
+        Self::ImageMalformed,
+        Self::ImageUnsupportedOrientation,
+        Self::ImageLocationMetadata,
+        Self::ImagePersonalMetadata,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -146,6 +199,15 @@ impl Code {
             Self::HostedStorageOff => "hosted_storage_off",
             Self::Unavailable => "unavailable",
             Self::AccountDeleted => "account_deleted",
+            Self::MediaTypeNotSupported => "media_type_not_supported",
+            Self::ImageTypeMismatch => "image_type_mismatch",
+            Self::ImageOverLimit => "image_over_limit",
+            Self::ImageTruncated => "image_truncated",
+            Self::ImageTrailingData => "image_trailing_data",
+            Self::ImageMalformed => "image_malformed",
+            Self::ImageUnsupportedOrientation => "image_unsupported_orientation",
+            Self::ImageLocationMetadata => "image_location_metadata",
+            Self::ImagePersonalMetadata => "image_personal_metadata",
         }
     }
 
@@ -155,7 +217,7 @@ impl Code {
     /// or account does not hold up is 403. A manifest that verifies but
     /// that the hub may not accept, by its clock or by what the hosted
     /// provider holds, is 422, and so are objects that do not match their
-    /// entries. Objects the provider does not hold, a full account and a
+    /// entries or that the scan refuses. Objects the provider does not hold, a full account and a
     /// deleted manifest id are 409: the hub's records rule them out until
     /// something changes. Too many uploads at once is 429, an unknown
     /// manifest 404, a hub without hosted storage or a provider that is not
@@ -175,7 +237,16 @@ impl Code {
             | Self::Expired
             | Self::SizeMismatch
             | Self::HashMismatch
-            | Self::UnsupportedLocation => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::UnsupportedLocation
+            | Self::MediaTypeNotSupported
+            | Self::ImageTypeMismatch
+            | Self::ImageOverLimit
+            | Self::ImageTruncated
+            | Self::ImageTrailingData
+            | Self::ImageMalformed
+            | Self::ImageUnsupportedOrientation
+            | Self::ImageLocationMetadata
+            | Self::ImagePersonalMetadata => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ObjectsMissing | Self::StorageFull | Self::ManifestDeleted => {
                 StatusCode::CONFLICT
             }

@@ -18,11 +18,11 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::Notify;
 use ws_media::{
-    Apply, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits, ObjectCheck, ProviderStorage,
+    Apply, Fetched, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits, ProviderStorage,
     StorageFailure, StorageFuture,
 };
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, UPLOAD_HOLD_SECS};
-use ws_protocol::{ContentId, UnixTime};
+use ws_protocol::{ContentId, MediaType, ObjectRole, UnixTime};
 use ws_storage::{
     FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderError, ProviderOptions,
     Refusal, UploadPolicy,
@@ -102,8 +102,8 @@ impl HostedStorage for GatedStorage {
         self.inner.upload_usage(account, id, size)
     }
 
-    fn check_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, ObjectCheck> {
-        self.inner.check_object(id, size)
+    fn fetch_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, Fetched> {
+        self.inner.fetch_object(id, size)
     }
 
     fn deliver_lease(&self, envelope: Vec<u8>, apply: Apply) -> StorageFuture<'_, LeaseAnswer> {
@@ -153,6 +153,8 @@ struct World {
     limits: Limits,
     dir: TempDir,
     gate: Arc<DeliveryGate>,
+    /// Whether the hub scans with the real scanner, or accepts everything.
+    scanning: bool,
 }
 
 const WORLD_LIMITS: Limits = Limits {
@@ -167,6 +169,15 @@ impl World {
     }
 
     async fn with_limits(pool: PgPool, limits: Limits) -> Self {
+        Self::open(pool, limits, false).await
+    }
+
+    /// A world whose hub scans with the real scanner of the module.
+    async fn scanning(pool: PgPool) -> Self {
+        Self::open(pool, WORLD_LIMITS, true).await
+    }
+
+    async fn open(pool: PgPool, limits: Limits, scanning: bool) -> Self {
         let dir = TempDir::new();
         // The provider's own pool, as in the binary: a registration holds
         // a connection of the hub's pool while the provider takes its own.
@@ -184,8 +195,16 @@ impl World {
             .unwrap_or_else(|err| panic!("{err}"));
         let clock = ManualClock::new(UnixTime::from_secs(START));
         let gate = Arc::new(DeliveryGate::default());
-        let (site, provider) =
-            Self::assemble(&pool, &provider_pool, &backend, &clock, limits, &gate).await;
+        let (site, provider) = Self::assemble(
+            &pool,
+            &provider_pool,
+            &backend,
+            &clock,
+            limits,
+            &gate,
+            scanning,
+        )
+        .await;
         Self {
             site,
             provider,
@@ -196,6 +215,7 @@ impl World {
             limits,
             dir,
             gate,
+            scanning,
         }
     }
 
@@ -208,6 +228,7 @@ impl World {
         clock: &ManualClock,
         limits: Limits,
         gate: &Arc<DeliveryGate>,
+        scanning: bool,
     ) -> (Site, TestProvider) {
         let grant_key = GrantKey::from_seed(&GRANT_SEED);
         let options = ProviderOptions {
@@ -235,6 +256,7 @@ impl World {
         };
         let hosted = HostedMedia::new(Arc::new(storage), grant_key, BASE_URL, limits)
             .unwrap_or_else(|err| panic!("{err}"));
+        let hosted = if scanning { hosted } else { passing(hosted) };
         let site = Site::build_with(
             pool.clone(),
             |media| media,
@@ -259,13 +281,22 @@ impl World {
             limits,
             dir,
             gate,
+            scanning,
         } = self;
         drop(site);
         tokio::time::timeout(WAIT_LIMIT, provider.close())
             .await
             .unwrap_or_else(|_| panic!("a clone of the provider still lives"));
-        let (site, provider) =
-            Self::assemble(&pool, &provider_pool, &backend, &clock, limits, &gate).await;
+        let (site, provider) = Self::assemble(
+            &pool,
+            &provider_pool,
+            &backend,
+            &clock,
+            limits,
+            &gate,
+            scanning,
+        )
+        .await;
         Self {
             site,
             provider,
@@ -276,6 +307,7 @@ impl World {
             limits,
             dir,
             gate,
+            scanning,
         }
     }
 
@@ -1332,4 +1364,256 @@ async fn a_lease_refused_for_an_ended_account_stops_without_a_loss(pool: PgPool)
         .register(&quill, &quill.manifest(&[&shared]))
         .await
         .assert_refused(StatusCode::GONE, "account_deleted");
+}
+
+// Scanning, step 3 of the publish gate, with the real scanner.
+
+/// An entry for `bytes` of `media_type` and `role`, with no location.
+fn image(bytes: &[u8], media_type: MediaType, role: ObjectRole) -> Item {
+    Item {
+        media_type,
+        role,
+        ..Item::of(bytes)
+    }
+}
+
+/// How many verdicts the hub keeps, and how many of them refuse.
+async fn verdicts(pool: &PgPool) -> (i64, i64) {
+    sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE verdict <> 'accepted')
+         FROM media.scanned_objects",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_manifest_of_images_the_scan_accepts_registers(pool: PgPool) {
+    let world = World::scanning(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let photo = images::jpeg(1);
+    let still = images::png(1);
+    let preview = images::png(2);
+    for bytes in [&photo, &still, &preview] {
+        world.upload(&quill, bytes).await;
+    }
+    let items = [
+        image(&photo, MediaType::Jpeg, ObjectRole::Original),
+        image(&still, MediaType::Png, ObjectRole::Original),
+        image(&preview, MediaType::Png, ObjectRole::Preview),
+    ];
+    let manifest = quill.manifest_with(&items, START, None);
+    world
+        .site
+        .register(&quill, &manifest)
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(verdicts(&world.pool).await, (3, 0));
+}
+
+#[sqlx::test(migrations = false)]
+async fn each_refusal_of_the_scan_refuses_the_manifest_with_its_code(pool: PgPool) {
+    let world = World::scanning(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let good = images::png(9);
+    let mut cut = images::png(3);
+    cut.truncate(cut.len() / 2);
+    let mut trailing = images::png(4);
+    trailing.extend_from_slice(b"more");
+    let cases: Vec<(Vec<u8>, MediaType, &str)> = vec![
+        (
+            b"not an image at all".to_vec(),
+            MediaType::Png,
+            "image_type_mismatch",
+        ),
+        (images::png(5), MediaType::Jpeg, "image_type_mismatch"),
+        (images::png_too_wide(), MediaType::Png, "image_over_limit"),
+        (images::apng(), MediaType::Png, "image_over_limit"),
+        (
+            images::jpeg_with_location(),
+            MediaType::Jpeg,
+            "image_location_metadata",
+        ),
+        (
+            images::png_with_author(),
+            MediaType::Png,
+            "image_personal_metadata",
+        ),
+        (cut, MediaType::Png, "image_truncated"),
+        (trailing, MediaType::Png, "image_trailing_data"),
+        (
+            images::PROGRESSIVE_JPEG.to_vec(),
+            MediaType::Jpeg,
+            "image_malformed",
+        ),
+    ];
+    world.upload(&quill, &good).await;
+    for (bytes, media_type, code) in &cases {
+        let id = world.upload(&quill, bytes).await;
+        // The refused image after one the scan accepts: the manifest is
+        // refused, and names only the refused object.
+        let items = [
+            image(&good, MediaType::Png, ObjectRole::Original),
+            image(bytes, *media_type, ObjectRole::Original),
+        ];
+        world
+            .site
+            .register(&quill, &quill.manifest_with(&items, START, None))
+            .await
+            .assert_refused_objects(StatusCode::UNPROCESSABLE_ENTITY, code, &[id]);
+    }
+    let refused = i64::try_from(cases.len()).unwrap_or(0);
+    assert_eq!(verdicts(&world.pool).await, (refused + 1, refused));
+    assert_eq!(world.site.rows().await, 0, "no manifest was accepted");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_first_refused_object_sets_the_code_and_names_its_kind(pool: PgPool) {
+    let world = World::scanning(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let animated = images::apng();
+    let named = images::png_with_author();
+    let wide = images::png_too_wide();
+    for bytes in [&animated, &named, &wide] {
+        world.upload(&quill, bytes).await;
+    }
+    let items = [
+        image(&animated, MediaType::Png, ObjectRole::Original),
+        image(&named, MediaType::Png, ObjectRole::Original),
+        image(&wide, MediaType::Png, ObjectRole::Original),
+    ];
+    // Every object is scanned. The answer has the code of the first one
+    // refused and names every object refused with that code.
+    world
+        .site
+        .register(&quill, &quill.manifest_with(&items, START, None))
+        .await
+        .assert_refused_objects(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "image_over_limit",
+            &[ContentId::of(&animated), ContentId::of(&wide)],
+        );
+    assert_eq!(verdicts(&world.pool).await, (3, 3));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_media_type_the_hub_does_not_scan_is_refused_before_any_fetch(pool: PgPool) {
+    let world = World::scanning(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let still = images::png(1);
+    world.upload(&quill, &still).await;
+    // Neither is uploaded: the refusal comes before the hub asks the
+    // provider, so it is not objects_missing.
+    let video = object(2, 1000);
+    let avif = object(3, 1000);
+    let items = [
+        image(&still, MediaType::Png, ObjectRole::Original),
+        image(&video, MediaType::Mp4, ObjectRole::Original),
+        image(&avif, MediaType::Avif, ObjectRole::Original),
+    ];
+    world
+        .site
+        .register(&quill, &quill.manifest_with(&items, START, None))
+        .await
+        .assert_refused_objects(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "media_type_not_supported",
+            &[ContentId::of(&video), ContentId::of(&avif)],
+        );
+    assert_eq!(verdicts(&world.pool).await, (0, 0), "nothing was scanned");
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_object_the_provider_does_not_serve_as_named_is_refused_unscanned(pool: PgPool) {
+    let world = World::scanning(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let still = images::png(1);
+    world.upload(&quill, &still).await;
+    let never_uploaded = images::png(2);
+    // The content id of the uploaded bytes with another size.
+    let wrong_size = Item {
+        size: u64::try_from(still.len() + 1).unwrap_or(0),
+        ..image(&still, MediaType::Png, ObjectRole::Preview)
+    };
+    let missing = [image(&never_uploaded, MediaType::Png, ObjectRole::Original)];
+    world
+        .site
+        .register(&quill, &quill.manifest_with(&missing, START, None))
+        .await
+        .assert_refused_objects(
+            StatusCode::CONFLICT,
+            "objects_missing",
+            &[ContentId::of(&never_uploaded)],
+        );
+    world
+        .site
+        .register(&quill, &quill.manifest_with(&[wrong_size], START, None))
+        .await
+        .assert_refused_objects(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "size_mismatch",
+            &[ContentId::of(&still)],
+        );
+    assert_eq!(verdicts(&world.pool).await, (0, 0), "nothing was scanned");
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_image_larger_than_the_scanner_reads_is_refused_unfetched(pool: PgPool) {
+    let world = World::scanning(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    // Never uploaded: a fetch would find it absent.
+    let huge = Item {
+        size: (64 << 20) + 1,
+        ..image(b"never uploaded", MediaType::Jpeg, ObjectRole::Original)
+    };
+    let id = huge.id;
+    world
+        .site
+        .register(&quill, &quill.manifest_with(&[huge], START, None))
+        .await
+        .assert_refused_objects(StatusCode::UNPROCESSABLE_ENTITY, "image_over_limit", &[id]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_verdict_holds_for_the_same_bytes_in_another_account(pool: PgPool) {
+    let world = World::scanning(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let photo = images::jpeg(1);
+    let located = images::jpeg_with_location();
+    for creator in [&quill, &wren] {
+        world.upload(creator, &photo).await;
+        world.upload(creator, &located).await;
+    }
+    for creator in [&quill, &wren] {
+        world
+            .site
+            .register(creator, &creator.manifest(&[&photo]))
+            .await
+            .assert_status(StatusCode::CREATED);
+        world
+            .site
+            .register(creator, &creator.manifest(&[&located]))
+            .await
+            .assert_refused_objects(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "image_location_metadata",
+                &[ContentId::of(&located)],
+            );
+    }
+    // One verdict for each content id, size and type, naming no account.
+    assert_eq!(verdicts(&world.pool).await, (2, 1));
+    // The same bytes declared as another type are scanned again.
+    let as_png = image(&photo, MediaType::Png, ObjectRole::Original);
+    world
+        .site
+        .register(&quill, &quill.manifest_with(&[as_png], START, None))
+        .await
+        .assert_refused_objects(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "image_type_mismatch",
+            &[ContentId::of(&photo)],
+        );
+    assert_eq!(verdicts(&world.pool).await, (3, 2));
 }

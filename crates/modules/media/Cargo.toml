@@ -14,11 +14,14 @@ base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
+# Scans run on blocking threads, bounded by a semaphore.
+tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 ws-core.workspace = true
 ws-crypto.workspace = true
+ws-imaging.workspace = true
 ws-protocol.workspace = true
 ws-storage.workspace = true
 zeroize.workspace = true
@@ -28,6 +31,8 @@ zeroize.workspace = true
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 tower = { workspace = true, features = ["util"] }
+# Test images built in code.
+png.workspace = true
 
 [lints]
 workspace = true

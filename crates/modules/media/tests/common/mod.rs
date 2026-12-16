@@ -26,6 +26,8 @@
 
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
+pub mod images;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -46,8 +48,8 @@ use ws_core::{
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_media::{
-    Apply, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits, Media, MediaRecords,
-    ObjectCheck, StorageFailure, StorageFuture,
+    Apply, Fetched, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits, Media, MediaRecords,
+    Scanner, StorageFailure, StorageFuture,
 };
 use ws_protocol::{
     AccountId, ContentId, KeyId, LeaseAcknowledgement, Manifest, MediaType, ObjectEntry,
@@ -354,6 +356,8 @@ pub struct FakeState {
     pub usage: AccountUsage,
     /// Whether it answers every call as not ready.
     pub unavailable: bool,
+    /// Objects whose fetch it answers as not ready.
+    pub unavailable_objects: Vec<ContentId>,
     /// How many objects the hub fetched.
     pub fetches: u32,
     /// Manifests whose leases it fails to accept, as a storage failure.
@@ -463,20 +467,20 @@ impl HostedStorage for FakeStorage {
         })
     }
 
-    fn check_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, ObjectCheck> {
+    fn fetch_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, Fetched> {
         Box::pin(async move {
             let mut state = self.state();
-            if state.unavailable {
+            if state.unavailable || state.unavailable_objects.contains(&id) {
                 return Err(StorageFailure::Unavailable);
             }
             state.fetches += 1;
             Ok(match state.objects.get(&id) {
-                None => ObjectCheck::Absent,
+                None => Fetched::Absent,
                 Some(bytes) if u64::try_from(bytes.len()).ok() != Some(size) => {
-                    ObjectCheck::SizeMismatch
+                    Fetched::SizeMismatch
                 }
-                Some(bytes) if ContentId::of(bytes) != id => ObjectCheck::HashMismatch,
-                Some(_) => ObjectCheck::Verified,
+                Some(bytes) if ContentId::of(bytes) != id => Fetched::HashMismatch,
+                Some(bytes) => Fetched::Verified(bytes.clone()),
             })
         })
     }
@@ -532,6 +536,30 @@ impl HostedStorage for FakeStorage {
             Ok(LeaseAnswer::Acknowledged(bytes))
         })
     }
+}
+
+/// A scanner that accepts every object, for the tests of everything but
+/// the scan. `tests/scan.rs` and `src/tests/scan.rs` use real or counting
+/// scanners.
+pub struct PassScanner;
+
+impl Scanner for PassScanner {
+    fn version(&self) -> &str {
+        "test: accepts everything"
+    }
+
+    fn max_input_bytes(&self) -> u64 {
+        u64::MAX
+    }
+
+    fn scan(&self, _: &[u8], _: ws_imaging::ImageType) -> Result<(), ws_imaging::Refusal> {
+        Ok(())
+    }
+}
+
+/// `hosted` with [`PassScanner`].
+pub fn passing(hosted: HostedMedia) -> HostedMedia {
+    hosted.with_scanner(Arc::new(PassScanner), std::num::NonZeroUsize::MIN)
 }
 
 /// A creator: an account and one of its device keys.
@@ -659,13 +687,15 @@ impl Site {
     ) -> Self {
         let storage = Arc::new(FakeStorage::new());
         let hosted = limits.map(|limits| {
-            HostedMedia::new(
-                storage.clone(),
-                GrantKey::from_seed(&GRANT_SEED),
-                BASE_URL,
-                limits,
+            passing(
+                HostedMedia::new(
+                    storage.clone(),
+                    GrantKey::from_seed(&GRANT_SEED),
+                    BASE_URL,
+                    limits,
+                )
+                .unwrap_or_else(|err| panic!("{err}")),
             )
-            .unwrap_or_else(|err| panic!("{err}"))
         });
         Self::build_with(pool, configure, hosted, storage).await
     }
