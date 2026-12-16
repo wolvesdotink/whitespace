@@ -1,0 +1,592 @@
+//! Inspection: what the crate accepts, and every refusal it gives.
+
+mod common;
+
+use common::*;
+use ws_imaging::{
+    ColourModel, ImageType, Limit, Limits, MediaProcessor, Orientation, PersonalMetadata, Refusal,
+    RustProcessor,
+};
+
+fn inspect(bytes: &[u8], kind: ImageType) -> Result<ws_imaging::ImageInfo, Refusal> {
+    RustProcessor::default().inspect(bytes, kind)
+}
+
+fn with_limits(
+    limits: Limits,
+    bytes: &[u8],
+    kind: ImageType,
+) -> Result<ws_imaging::ImageInfo, Refusal> {
+    RustProcessor::new(limits).inspect(bytes, kind)
+}
+
+/// One valid image of each decodable type.
+fn samples() -> Vec<(ImageType, Vec<u8>)> {
+    vec![
+        (ImageType::Jpeg, fixture("baseline.jpg")),
+        (ImageType::Jpeg, fixture("progressive.jpg")),
+        (ImageType::Png, png_rgb(16, 12, &gradient_rgb(16, 12))),
+        (
+            ImageType::Webp,
+            webp_encode(16, 12, &gradient_rgb(16, 12), true, false),
+        ),
+        (
+            ImageType::Webp,
+            webp_encode(16, 12, &gradient_rgb(16, 12), false, false),
+        ),
+    ]
+}
+
+#[test]
+fn accepts_each_type() {
+    for name in ["baseline.jpg", "progressive.jpg", "grey.jpg", "cmyk.jpg"] {
+        let info = inspect(&fixture(name), ImageType::Jpeg).unwrap();
+        assert_eq!((info.width, info.height), (16, 12), "{name}");
+        assert_eq!(info.orientation, Orientation::Normal);
+        assert_eq!(info.frames, 1);
+        assert!(!info.has_alpha);
+        assert_eq!(info.colour.bit_depth, 8);
+        let model = match name {
+            "grey.jpg" => ColourModel::Grey,
+            "cmyk.jpg" => ColourModel::Cmyk,
+            _ => ColourModel::Rgb,
+        };
+        assert_eq!(info.colour.model, model, "{name}");
+    }
+
+    let info = inspect(&png_rgb(16, 12, &gradient_rgb(16, 12)), ImageType::Png).unwrap();
+    assert_eq!((info.width, info.height, info.has_alpha), (16, 12, false));
+    let rgba = png_encode(3, 2, png::ColorType::Rgba, &solid(3, 2, &[1, 2, 3, 4]));
+    let info = inspect(&rgba, ImageType::Png).unwrap();
+    assert_eq!((info.width, info.height, info.has_alpha), (3, 2, true));
+
+    for lossy in [true, false] {
+        let webp = webp_encode(16, 12, &gradient_rgb(16, 12), lossy, false);
+        let info = inspect(&webp, ImageType::Webp).unwrap();
+        assert_eq!((info.width, info.height, info.has_alpha), (16, 12, false));
+    }
+    let webp = webp_encode(3, 2, &solid(3, 2, &[1, 2, 3, 4]), false, true);
+    assert!(inspect(&webp, ImageType::Webp).unwrap().has_alpha);
+}
+
+#[test]
+fn type_mismatch() {
+    let jpeg = fixture("baseline.jpg");
+    assert_eq!(
+        inspect(&jpeg, ImageType::Png),
+        Err(Refusal::TypeMismatch {
+            declared: ImageType::Png,
+            found: Some(ImageType::Jpeg)
+        })
+    );
+    let png = png_rgb(2, 2, &solid(2, 2, &[0, 0, 0]));
+    assert_eq!(
+        inspect(&png, ImageType::Webp),
+        Err(Refusal::TypeMismatch {
+            declared: ImageType::Webp,
+            found: Some(ImageType::Png)
+        })
+    );
+    assert_eq!(
+        inspect(
+            b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+            ImageType::Jpeg
+        ),
+        Err(Refusal::TypeMismatch {
+            declared: ImageType::Jpeg,
+            found: None
+        })
+    );
+    assert_eq!(
+        inspect(&jpeg, ImageType::Avif).unwrap_err().code(),
+        "type_mismatch"
+    );
+}
+
+#[test]
+fn avif_and_heic_are_not_decoded_yet() {
+    let avif = b"\0\0\0\x18ftypavif\0\0\0\0mif1avif\0\0\0\x08mdat";
+    assert_eq!(
+        inspect(avif, ImageType::Avif),
+        Err(Refusal::UnsupportedType(ImageType::Avif))
+    );
+    let heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic\0\0\0\x08mdat";
+    assert_eq!(
+        inspect(heic, ImageType::Heic),
+        Err(Refusal::UnsupportedType(ImageType::Heic))
+    );
+    assert_eq!(
+        inspect(heic, ImageType::Avif),
+        Err(Refusal::TypeMismatch {
+            declared: ImageType::Avif,
+            found: Some(ImageType::Heic)
+        })
+    );
+}
+
+#[test]
+fn every_proper_prefix_is_truncated() {
+    for (kind, bytes) in samples() {
+        for len in 0..bytes.len() {
+            assert_eq!(
+                inspect(&bytes[..len], kind),
+                Err(Refusal::Truncated),
+                "{kind} cut to {len} of {} bytes",
+                bytes.len()
+            );
+        }
+    }
+}
+
+#[test]
+fn trailing_bytes_are_refused() {
+    for (kind, mut bytes) in samples() {
+        bytes.extend_from_slice(b"\0\0hidden");
+        assert_eq!(inspect(&bytes, kind), Err(Refusal::TrailingData), "{kind}");
+    }
+    // A second JPEG after the first, as in multi-picture files.
+    let mut jpeg = fixture("baseline.jpg");
+    jpeg.extend_from_slice(&fixture("grey.jpg"));
+    assert_eq!(inspect(&jpeg, ImageType::Jpeg), Err(Refusal::TrailingData));
+}
+
+#[test]
+fn corrupt_data_is_malformed() {
+    // A PNG whose image data checksum is wrong.
+    let mut png = png_rgb(4, 4, &gradient_rgb(4, 4));
+    let len = png.len();
+    png[len - 20] ^= 0xFF;
+    assert_eq!(
+        inspect(&png, ImageType::Png).unwrap_err().code(),
+        "malformed"
+    );
+
+    // A JPEG frame header with 2 components.
+    let mut jpeg = fixture("grey.jpg");
+    let at = jpeg_sof(&jpeg) + 9;
+    jpeg[at] = 2;
+    assert_eq!(
+        inspect(&jpeg, ImageType::Jpeg).unwrap_err().code(),
+        "malformed"
+    );
+}
+
+#[test]
+fn input_bytes_limit() {
+    let jpeg = fixture("baseline.jpg");
+    let limits = Limits {
+        max_input_bytes: jpeg.len() - 1,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        with_limits(limits, &jpeg, ImageType::Jpeg),
+        Err(Refusal::OverLimit(Limit::InputBytes))
+    );
+    let limits = Limits {
+        max_input_bytes: jpeg.len(),
+        ..Limits::DEFAULT
+    };
+    assert!(with_limits(limits, &jpeg, ImageType::Jpeg).is_ok());
+}
+
+#[test]
+fn jpeg_bombs() {
+    let jpeg = fixture("baseline.jpg");
+    // Sizes the frame header claims, far beyond the 16 by 12 pixels of data.
+    assert_eq!(
+        inspect(&jpeg_set_size(&jpeg, 65000, 12), ImageType::Jpeg),
+        Err(Refusal::OverLimit(Limit::Width))
+    );
+    assert_eq!(
+        inspect(&jpeg_set_size(&jpeg, 16, 65000), ImageType::Jpeg),
+        Err(Refusal::OverLimit(Limit::Height))
+    );
+    assert_eq!(
+        inspect(&jpeg_set_size(&jpeg, 16000, 16000), ImageType::Jpeg),
+        Err(Refusal::OverLimit(Limit::Pixels))
+    );
+    // Within the defaults, but with small test limits.
+    let small = Limits {
+        max_pixels: 100,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        with_limits(small, &jpeg, ImageType::Jpeg),
+        Err(Refusal::OverLimit(Limit::Pixels))
+    );
+    let small = Limits {
+        max_decoded_bytes: 16 * 12 * 3 - 1,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        with_limits(small, &jpeg, ImageType::Jpeg),
+        Err(Refusal::OverLimit(Limit::DecodedBytes))
+    );
+    // A progressive JPEG also needs room for its coefficients.
+    let progressive = fixture("progressive.jpg");
+    let small = Limits {
+        max_decoded_bytes: 16 * 12 * 3,
+        ..Limits::DEFAULT
+    };
+    assert!(with_limits(small, &jpeg, ImageType::Jpeg).is_ok());
+    assert_eq!(
+        with_limits(small, &progressive, ImageType::Jpeg),
+        Err(Refusal::OverLimit(Limit::DecodedBytes))
+    );
+    // Each scan of a progressive JPEG touches the whole image again.
+    let few_scans = Limits {
+        max_scans: 2,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        with_limits(few_scans, &progressive, ImageType::Jpeg),
+        Err(Refusal::OverLimit(Limit::Scans))
+    );
+    assert!(with_limits(few_scans, &jpeg, ImageType::Jpeg).is_ok());
+}
+
+#[test]
+fn png_bombs() {
+    // A real image of 4000 by 4000 black pixels compresses to about 16 KB.
+    let big = png_encode(4000, 4000, png::ColorType::Grayscale, &vec![0; 4000 * 4000]);
+    assert!(big.len() < 64 * 1024, "{}", big.len());
+    let small = Limits {
+        max_pixels: 1 << 20,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        with_limits(small, &big, ImageType::Png),
+        Err(Refusal::OverLimit(Limit::Pixels))
+    );
+
+    // A header that claims more than the data holds.
+    let png = png_rgb(4, 4, &gradient_rgb(4, 4));
+    assert_eq!(
+        inspect(&png_set_size(&png, 1 << 20, 4), ImageType::Png),
+        Err(Refusal::OverLimit(Limit::Width))
+    );
+    assert_eq!(
+        inspect(&png_set_size(&png, 4, 1 << 20), ImageType::Png),
+        Err(Refusal::OverLimit(Limit::Height))
+    );
+    assert_eq!(
+        inspect(&png_set_size(&png, 16384, 16384), ImageType::Png),
+        Err(Refusal::OverLimit(Limit::Pixels))
+    );
+    let small = Limits {
+        max_decoded_bytes: 4 * 4 * 4 - 1,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        with_limits(small, &png, ImageType::Png),
+        Err(Refusal::OverLimit(Limit::DecodedBytes))
+    );
+}
+
+#[test]
+fn webp_bombs() {
+    let webp = webp_encode(4, 4, &gradient_rgb(4, 4), false, false);
+    assert_eq!(
+        inspect(
+            &webp_lossless_set_size(&webp, 16384, 16384),
+            ImageType::Webp
+        ),
+        Err(Refusal::OverLimit(Limit::Pixels))
+    );
+    let small = Limits {
+        max_width: 1000,
+        max_height: 1000,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        with_limits(
+            small,
+            &webp_lossless_set_size(&webp, 1001, 4),
+            ImageType::Webp
+        ),
+        Err(Refusal::OverLimit(Limit::Width))
+    );
+    assert_eq!(
+        with_limits(
+            small,
+            &webp_lossless_set_size(&webp, 4, 1001),
+            ImageType::Webp
+        ),
+        Err(Refusal::OverLimit(Limit::Height))
+    );
+    let small = Limits {
+        max_decoded_bytes: 4 * 4 * 4 - 1,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        with_limits(small, &webp, ImageType::Webp),
+        Err(Refusal::OverLimit(Limit::DecodedBytes))
+    );
+    // A lossy image of 4000 by 4000 grey pixels.
+    let big = webp_encode(4000, 4000, &vec![128; 4000 * 4000 * 3], true, false);
+    let small = Limits {
+        max_pixels: 1 << 20,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        with_limits(small, &big, ImageType::Webp),
+        Err(Refusal::OverLimit(Limit::Pixels))
+    );
+}
+
+#[test]
+fn animation_frames() {
+    let frames: Vec<Vec<u8>> = (0..3).map(|i| solid(4, 4, &[i * 80, 0, 0])).collect();
+    let apng = apng(4, 4, &frames);
+    let webp = animated_webp(4, 4, &frames);
+    for (kind, bytes) in [(ImageType::Png, &apng), (ImageType::Webp, &webp)] {
+        // The default refuses every animation.
+        assert_eq!(
+            inspect(bytes, kind),
+            Err(Refusal::OverLimit(Limit::Frames)),
+            "{kind}"
+        );
+        let two = Limits {
+            max_frames: 2,
+            ..Limits::DEFAULT
+        };
+        assert_eq!(
+            with_limits(two, bytes, kind),
+            Err(Refusal::OverLimit(Limit::Frames)),
+            "{kind}"
+        );
+        let three = Limits {
+            max_frames: 3,
+            ..Limits::DEFAULT
+        };
+        let info = with_limits(three, bytes, kind).unwrap();
+        assert_eq!((info.frames, info.width, info.height), (3, 4, 4), "{kind}");
+        assert!(info.is_animated());
+    }
+    // A corrupt later frame is found, because every frame is decoded.
+    let three = Limits {
+        max_frames: 3,
+        ..Limits::DEFAULT
+    };
+    let mut broken = webp.clone();
+    let len = broken.len();
+    for b in &mut broken[len - 6..] {
+        *b = 0xFF;
+    }
+    assert_eq!(
+        with_limits(three, &broken, ImageType::Webp)
+            .unwrap_err()
+            .code(),
+        "malformed"
+    );
+}
+
+#[test]
+fn jpeg_orientation_is_applied() {
+    let jpeg = jpeg_with_exif(&fixture("baseline.jpg"), &exif_orientation(6));
+    let info = inspect(&jpeg, ImageType::Jpeg).unwrap();
+    assert_eq!(info.orientation, Orientation::Rotate90);
+    assert_eq!((info.width, info.height), (16, 12));
+    assert_eq!(info.display_size(), (12, 16));
+    assert!(info.metadata.exif);
+    for value in 1..=8 {
+        let jpeg = jpeg_with_exif(&fixture("baseline.jpg"), &exif_orientation(value));
+        let info = inspect(&jpeg, ImageType::Jpeg).unwrap();
+        assert_eq!(info.orientation.exif_value(), value);
+    }
+    let jpeg = jpeg_with_exif(&fixture("baseline.jpg"), &exif_orientation(0));
+    assert_eq!(
+        inspect(&jpeg, ImageType::Jpeg).unwrap_err().code(),
+        "malformed"
+    );
+}
+
+#[test]
+fn png_and_webp_accept_only_the_normal_orientation() {
+    let png = png_rgb(4, 2, &gradient_rgb(4, 2));
+    let normal = png_insert(&png, b"eXIf", &exif_orientation(1));
+    assert!(inspect(&normal, ImageType::Png).unwrap().metadata.exif);
+    let turned = png_insert(&png, b"eXIf", &exif_orientation(6));
+    assert_eq!(
+        inspect(&turned, ImageType::Png),
+        Err(Refusal::UnsupportedOrientation)
+    );
+
+    let data = gradient_rgb(4, 2);
+    let normal = webp_with(4, 2, &data, false, false, |e| {
+        e.set_exif_metadata(exif_orientation(1))
+    });
+    assert!(inspect(&normal, ImageType::Webp).unwrap().metadata.exif);
+    let turned = webp_with(4, 2, &data, false, false, |e| {
+        e.set_exif_metadata(exif_orientation(8))
+    });
+    assert_eq!(
+        inspect(&turned, ImageType::Webp),
+        Err(Refusal::UnsupportedOrientation)
+    );
+}
+
+#[test]
+fn location_is_refused() {
+    let jpeg = jpeg_with_exif(&fixture("baseline.jpg"), &exif_gps());
+    assert_eq!(
+        inspect(&jpeg, ImageType::Jpeg),
+        Err(Refusal::LocationMetadata)
+    );
+    let png = png_insert(
+        &png_rgb(2, 2, &solid(2, 2, &[9, 9, 9])),
+        b"eXIf",
+        &exif_gps(),
+    );
+    assert_eq!(
+        inspect(&png, ImageType::Png),
+        Err(Refusal::LocationMetadata)
+    );
+    let webp = webp_with(2, 2, &solid(2, 2, &[9, 9, 9]), true, false, |e| {
+        e.set_exif_metadata(exif_gps())
+    });
+    assert_eq!(
+        inspect(&webp, ImageType::Webp),
+        Err(Refusal::LocationMetadata)
+    );
+    // A GPS directory that holds only its version is no location.
+    let jpeg = jpeg_with_exif(&fixture("baseline.jpg"), &exif(&[], &[], &[0]));
+    assert!(inspect(&jpeg, ImageType::Jpeg).is_ok());
+}
+
+#[test]
+fn personal_metadata_is_refused() {
+    use PersonalMetadata::*;
+    let base = fixture("baseline.jpg");
+    let refused = |bytes: &[u8], kind| inspect(bytes, kind).unwrap_err();
+    let personal = Refusal::PersonalMetadata;
+
+    // EXIF fields that name a person or a device.
+    assert_eq!(
+        refused(
+            &jpeg_with_exif(&base, &exif(&[(0x013B, 0)], &[], &[])),
+            ImageType::Jpeg
+        ),
+        personal(Owner)
+    );
+    assert_eq!(
+        refused(
+            &jpeg_with_exif(&base, &exif(&[], &[0xA430], &[])),
+            ImageType::Jpeg
+        ),
+        personal(Owner)
+    );
+    assert_eq!(
+        refused(
+            &jpeg_with_exif(&base, &exif(&[], &[0xA431], &[])),
+            ImageType::Jpeg
+        ),
+        personal(SerialNumber)
+    );
+    assert_eq!(
+        refused(
+            &jpeg_with_exif(&base, &exif(&[], &[0xA435], &[])),
+            ImageType::Jpeg
+        ),
+        personal(SerialNumber)
+    );
+    assert_eq!(
+        refused(
+            &jpeg_with_exif(&base, &exif(&[], &[0x927C], &[])),
+            ImageType::Jpeg
+        ),
+        personal(MakerNote)
+    );
+    // Other EXIF fields pass, such as the time the photo was taken.
+    assert!(
+        inspect(
+            &jpeg_with_exif(&base, &exif(&[], &[0x9003], &[])),
+            ImageType::Jpeg
+        )
+        .is_ok()
+    );
+
+    // XMP and IPTC.
+    let xmp = jpeg_insert(&base, 0xE1, b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>");
+    assert_eq!(refused(&xmp, ImageType::Jpeg), personal(Xmp));
+    let iptc = jpeg_insert(&base, 0xED, b"Photoshop 3.0\08BIM\x04\x04\0\0\0\0\0\0");
+    assert_eq!(refused(&iptc, ImageType::Jpeg), personal(Iptc));
+    let png = png_rgb(2, 2, &solid(2, 2, &[9, 9, 9]));
+    let xmp = png_insert(&png, b"iTXt", b"XML:com.adobe.xmp\0\0\0\0\0<x:xmpmeta/>");
+    assert_eq!(refused(&xmp, ImageType::Png), personal(Xmp));
+    let author = png_insert(&png, b"tEXt", b"Author\0someone");
+    assert_eq!(refused(&author, ImageType::Png), personal(Owner));
+    let raw = png_insert(
+        &png,
+        b"tEXt",
+        b"Raw profile type exif\0\nexif\n  4\n00000000\n",
+    );
+    assert_eq!(refused(&raw, ImageType::Png), personal(Unchecked));
+    let webp = webp_with(2, 2, &solid(2, 2, &[9, 9, 9]), true, false, |e| {
+        e.set_xmp_metadata(b"<x:xmpmeta/>".to_vec())
+    });
+    assert_eq!(refused(&webp, ImageType::Webp), personal(Xmp));
+
+    // Free text passes and is reported.
+    let comment = png_insert(&png, b"tEXt", b"Comment\0hello");
+    assert!(inspect(&comment, ImageType::Png).unwrap().metadata.text);
+    let comment = jpeg_insert(&base, 0xFE, b"hello");
+    assert!(inspect(&comment, ImageType::Jpeg).unwrap().metadata.text);
+
+    // Two EXIF blocks are ambiguous.
+    let twice = jpeg_with_exif(
+        &jpeg_with_exif(&base, &exif_orientation(1)),
+        &exif_orientation(6),
+    );
+    assert_eq!(refused(&twice, ImageType::Jpeg).code(), "malformed");
+}
+
+#[test]
+fn icc_profiles_are_reported() {
+    let jpeg = jpeg_insert(
+        &fixture("baseline.jpg"),
+        0xE2,
+        b"ICC_PROFILE\0\x01\x01not a real profile",
+    );
+    assert!(inspect(&jpeg, ImageType::Jpeg).unwrap().colour.icc_profile);
+    assert!(
+        !inspect(&fixture("baseline.jpg"), ImageType::Jpeg)
+            .unwrap()
+            .colour
+            .icc_profile
+    );
+    let webp = webp_with(2, 2, &solid(2, 2, &[9, 9, 9]), true, false, |e| {
+        e.set_icc_profile(b"not a real profile".to_vec())
+    });
+    assert!(inspect(&webp, ImageType::Webp).unwrap().colour.icc_profile);
+}
+
+#[test]
+fn refusal_codes_are_stable() {
+    let codes = [
+        (
+            Refusal::TypeMismatch {
+                declared: ImageType::Png,
+                found: None,
+            },
+            "type_mismatch",
+        ),
+        (
+            Refusal::UnsupportedType(ImageType::Heic),
+            "unsupported_type",
+        ),
+        (Refusal::OverLimit(Limit::Frames), "over_limit"),
+        (Refusal::Truncated, "truncated"),
+        (Refusal::TrailingData, "trailing_data"),
+        (Refusal::Malformed("x"), "malformed"),
+        (Refusal::UnsupportedOrientation, "unsupported_orientation"),
+        (Refusal::LocationMetadata, "location_metadata"),
+        (
+            Refusal::PersonalMetadata(PersonalMetadata::Xmp),
+            "personal_metadata",
+        ),
+    ];
+    for (refusal, code) in codes {
+        assert_eq!(refusal.code(), code);
+    }
+}
