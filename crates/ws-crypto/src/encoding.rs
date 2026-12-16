@@ -16,7 +16,7 @@ pub(crate) const ML_DSA_87_SIGNATURE: u8 = 0x42;
 
 /// Prepends `tag` to `body`.
 pub(crate) fn tagged(tag: u8, body: &[u8]) -> Box<[u8]> {
-    let mut out = Vec::with_capacity(1 + body.len());
+    let mut out = Vec::with_capacity(body.len().saturating_add(1));
     out.push(tag);
     out.extend_from_slice(body);
     out.into_boxed_slice()

@@ -1,6 +1,6 @@
 //! Content hashing with BLAKE3.
 
-use core::{fmt, str::FromStr};
+use core::{fmt, fmt::Write as _, str::FromStr};
 use std::io;
 
 use crate::Error;
@@ -64,20 +64,23 @@ impl ContentHash {
 
     /// The text form: 64 lowercase hex digits.
     pub fn to_hex(&self) -> String {
-        const DIGITS: &[u8; 16] = b"0123456789abcdef";
         let mut out = String::with_capacity(2 * CONTENT_HASH_LEN);
         for byte in self.0 {
-            out.push(char::from(DIGITS[usize::from(byte >> 4)]));
-            out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+            // Writing to a String cannot fail.
+            let _ = write!(out, "{byte:02x}");
         }
         out
     }
 }
 
+/// The value of a lowercase hex digit. Content hashes are public, so
+/// branching on the digit leaks nothing.
 fn hex_digit(c: u8) -> Result<u8, Error> {
     match c {
-        b'0'..=b'9' => Ok(c - b'0'),
-        b'a'..=b'f' => Ok(c - b'a' + 10),
+        b'0'..=b'9' | b'a'..=b'f' => char::from(c)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok())
+            .ok_or(Error::InvalidEncoding),
         _ => Err(Error::InvalidEncoding),
     }
 }
@@ -154,5 +157,28 @@ impl io::Write for ContentHasher {
 impl fmt::Debug for ContentHasher {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("ContentHasher { .. }")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hex_form_is_64_lowercase_digits_and_only_lowercase_parses() {
+        // BLAKE3 of the empty input.
+        let empty = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
+        assert_eq!(ContentHash::of(b"").to_hex(), empty);
+        assert_eq!(ContentHash::from_hex(empty), Ok(ContentHash::of(b"")));
+        assert_eq!(
+            ContentHash::from_hex(&empty.to_uppercase()),
+            Err(Error::InvalidEncoding)
+        );
+        for (c, value) in [(b'0', Ok(0)), (b'9', Ok(9)), (b'a', Ok(10)), (b'f', Ok(15))] {
+            assert_eq!(hex_digit(c), value);
+        }
+        for &c in b"gAF/:`" {
+            assert_eq!(hex_digit(c), Err(Error::InvalidEncoding));
+        }
     }
 }

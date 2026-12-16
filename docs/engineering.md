@@ -24,7 +24,7 @@ In Rust:
 
 - Parse, do not validate: `BaseUrl` in `crates/ws-protocol/src/base_url.rs` exists only for strings that pass section 9.3 of the directory protocol, so code that holds one does not check again.
 - Name each variant in a `match` on our own enums. A catch-all arm takes a new variant silently (clippy `match_wildcard_for_single_variants`).
-- In the crates that read bytes from strangers (`ws-protocol`, `ws-storage-http`, `ws-core`), no index, slice, arithmetic or cast may panic or wrap. Use `get`, slice patterns, `first_chunk`, `split_at_checked`, `as_chunks`, `checked_*`, `saturating_*` for positions bounded by a length, `try_from` and `char::to_digit`. The block at the top of each crate's `lib.rs` turns these lints on outside tests, and `hostile-lints` in `scripts/rules.mjs` fails on any `allow` or `expect` that turns one of them off again. The same block refuses the calls listed in `clippy.toml` (`disallowed-methods`, `disallowed-macros`): `split_at`, `copy_from_slice`, `chunks` and `windows`, `repeat`, the `pow` of every integer type, `Duration::from_secs_f64` and its kin, `Iterator::sum` and `product`, the index methods of `Vec` and `String`, and the `assert!` family.
+- In the crates that read bytes from strangers (`ws-crypto`, `ws-protocol`, `ws-storage-http`, `ws-core`), no index, slice, arithmetic or cast may panic or wrap. Use `get`, slice patterns, `first_chunk`, `split_at_checked`, `as_chunks`, `checked_*`, `saturating_*` for positions bounded by a length, `try_from` and `char::to_digit`. The block at the top of each crate's `lib.rs` turns these lints on outside tests, and `hostile-lints` in `scripts/rules.mjs` fails on any `allow` or `expect` that turns one of them off again. The same block refuses the calls listed in `clippy.toml` (`disallowed-methods`, `disallowed-macros`): `split_at`, `copy_from_slice`, `chunks` and `windows`, `repeat`, the `pow` of every integer type, `Duration::from_secs_f64` and its kin, `Iterator::sum` and `product`, the index methods of `Vec` and `String`, and the `assert!` family.
 - Not every panic is caught. No check refuses `vec![x; n]` or `Vec::with_capacity(n)` with an `n` the input chooses (an allocation the input sizes), the index of a `HashMap` or `BTreeMap` (`map[&key]`), `RefCell::borrow_mut`, deep recursion, a loop that does not end, a call missing from the lists, or a panic inside a dependency. Bound every length and count before you allocate. Each parser needs a fuzz target; the repository has none yet, so the property tests in `crates/ws-protocol/tests/properties.rs` are the nearest thing, and a review of a new parser asks for one.
 - An explicit, reasoned exception beats a silent default. Where an index cannot fail by construction and no type shows it (a value masked to 6 bits into a table of 64), put `#[cfg_attr(not(test), expect(clippy::indexing_slicing, reason = "..."))]` on that one statement, with a reason of at least three words. Do not write `.get(i)` with a fallback value, `unwrap_or_default()` or an `if let Some` without an `else` instead: if a later change breaks the invariant, the exception fails loudly and the fallback gives plausible wrong output. `pnpm check` lists every exception. A parser that meets a state it cannot reach returns `None`, `Malformed` or a 500, never a default.
 - No `unsafe`: `unsafe_code = "forbid"` in the workspace lints of `Cargo.toml`.
@@ -98,7 +98,7 @@ Choices made when these checks were added, with the alternative we did not take.
 
 - **One command, CI without cargo.** `pnpm check` runs the script rules, Biome, rustfmt and clippy. The CI job `checks` runs `pnpm check --no-cargo`, because the `rust` job already runs rustfmt and clippy. Rejected: running clippy in both jobs, which costs a second full build.
 - **Refused calls through `clippy.toml`.** The workspace turns `disallowed_methods` and `disallowed_macros` off, and the hostile block turns them on, so the lists apply where the panic lints do. Rejected: a rule in `scripts/rules.mjs` that greps for the calls, which cannot tell `slice::split_at` from a method of the same name on our own types; and refusing `vec!`, which would flag every literal list.
-- **Panic lints per crate, not per workspace.** The hostile-input lints sit in a `#![cfg_attr(not(test), warn(...))]` block in each crate's `lib.rs`, and `scripts/rules.mjs` (`hostile-lints`) fails when a listed crate lacks the block or turns one of its lints off outside a single reasoned `expect`. Rejected: a `[lints]` table per crate, which Cargo does not combine with `workspace = true`; and the lints for the whole workspace, which would fail on 205 places in crates that do not read bytes from strangers.
+- **Panic lints per crate, not per workspace.** The hostile-input lints sit in a `#![cfg_attr(not(test), warn(...))]` block in each crate's `lib.rs`, and `scripts/rules.mjs` (`hostile-lints`) fails when a listed crate lacks the block or turns one of its lints off outside a single reasoned `expect`. Rejected: a `[lints]` table per crate, which Cargo does not combine with `workspace = true`; and the lints for the whole workspace, which would fail on 197 places in crates that do not read bytes from strangers.
 - **Test clocks as a script rule.** Rejected: clippy `disallowed-methods`. `clippy.toml` holds one list for every crate, the panic list is on only outside tests of the hostile crates, and a clock list would need the opposite: on in the tests of all 18 crates, through an attribute in each. `Instant::now` is not flagged, because deadlines in poll loops need it.
 - **`wildcard_enum_match_arm` stays off.** It would fail on 49 places, most of them mappings over large or foreign error enums where a catch-all is the intent. `match_wildcard_for_single_variants` catches the worst case.
 - **Type assertions by baseline.** `noUnsafeTypeAssertion` runs with a per-file count that may only shrink. Rejected: 39 `biome-ignore` comments, which say nothing a count does not; and rewriting the 39 casts in this change, which is a mass edit.
@@ -109,20 +109,19 @@ Choices made when these checks were added, with the alternative we did not take.
 
 ### Scoped out, with counts
 
-The panic and wrap lints cover the three crates that read bytes from strangers. The same lints find this many places in the code of the other crates, outside tests. The order is the order to take them on: `ws-storage` reads objects and pages that providers return, the modules read signed requests and uploads, and the rest read little from outside.
+The panic and wrap lints, with the calls of `clippy.toml`, cover the four crates that read bytes from strangers. The same lints find this many places in the code of the other crates, outside tests. The order is the order to take them on. `ws-storage` and `ws-api` parse ids and client addresses from requests before any signature check: the places that do so (`crates/ws-storage/src/ids.rs`, and `client_key` and `gcra` in `bins/ws-api/src/rate_limit.rs`) are rewritten already, except the shard index of `Shards::lock`, which is a remainder by a length that is never 0. The rest of `ws-storage` reads objects and pages that providers return, the modules read signed requests and uploads, and the rest read little from outside.
 
 | Crate | Places |
 | --- | --- |
-| `ws-storage` | 63 |
-| `ws-api` | 14 |
+| `ws-storage` | 57 |
+| `ws-api` | 12 |
 | `directory` | 19 |
 | `media` | 14 |
-| `posts` | 16 |
+| `posts` | 17 |
 | `profiles` | 27 |
-| `social` | 11 |
+| `social` | 13 |
 | `identity` | 9 |
-| `ws-crypto` | 12 |
-| `ws-ffi` | 9 |
+| `ws-ffi` | 18 |
 | `ws-rootkey` | 8 |
 | `costs` | 2 |
 | `ws-mls` | 1 |

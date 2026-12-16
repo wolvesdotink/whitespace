@@ -231,6 +231,12 @@ test("a crate that parses hostile input must carry the lint block, one that does
     hostileLints(files, (path) => without[path]).findings.map(({ path }) => path),
     ["crates/ws-protocol/src/lib.rs"],
   );
+  // Signatures, keys and ciphertexts from strangers are parsed in ws-crypto.
+  const crypto = new Set(["crates/ws-crypto/Cargo.toml", "crates/ws-crypto/src/lib.rs"]);
+  assert.deepEqual(
+    hostileLints(crypto, () => "//! Docs.\n").findings.map(({ path }) => path),
+    ["crates/ws-crypto/src/lib.rs"],
+  );
 });
 
 test("a hostile crate may not turn its panic lints off, except one statement with a reasoned expect", () => {

@@ -497,6 +497,7 @@ export function tsSuppression(path, text) {
  * is skipped, so the lints apply the day it lands.
  */
 export const HOSTILE_CRATES = [
+  "crates/ws-crypto",
   "crates/ws-protocol",
   "crates/ws-storage-http",
   "crates/ws-core",

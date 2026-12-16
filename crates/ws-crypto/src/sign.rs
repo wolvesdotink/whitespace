@@ -34,17 +34,19 @@ pub enum SignatureAlgorithm {
 impl SignatureAlgorithm {
     /// Length in bytes of an encoded [`VerifyingKey`], tag included.
     pub const fn verifying_key_len(self) -> usize {
-        1 + match self {
-            Self::MlDsa65 => 1952,
-            Self::MlDsa87 => 2592,
+        // The tag byte, then the key.
+        match self {
+            Self::MlDsa65 => 1 + 1952,
+            Self::MlDsa87 => 1 + 2592,
         }
     }
 
     /// Length in bytes of an encoded [`Signature`], tag included.
     pub const fn signature_len(self) -> usize {
-        1 + match self {
-            Self::MlDsa65 => 3309,
-            Self::MlDsa87 => 4627,
+        // The tag byte, then the signature.
+        match self {
+            Self::MlDsa65 => 1 + 3309,
+            Self::MlDsa87 => 1 + 4627,
         }
     }
 }
@@ -82,7 +84,15 @@ impl SigningContext {
     /// If `context` is longer than [`MAX_CONTEXT_LEN`] bytes. In a `const`
     /// item, as above, that panic is a compile error.
     pub const fn new(context: &'static [u8]) -> Self {
-        assert!(
+        // The `let` gives the exception a statement to sit on.
+        #[cfg_attr(
+            not(test),
+            expect(
+                clippy::disallowed_macros,
+                reason = "a static context string of the program, checked when a const item compiles"
+            )
+        )]
+        let () = assert!(
             context.len() <= MAX_CONTEXT_LEN,
             "a FIPS 204 context is at most 255 bytes"
         );
@@ -143,7 +153,12 @@ impl SigningKey {
             SignatureAlgorithm::MlDsa65 => {
                 let mut pair = ml_dsa_65::generate_key_pair(*seed);
                 let mut sk = Box::new(ml_dsa_65::MLDSA65SigningKey::zero());
-                sk.as_ref_mut().copy_from_slice(pair.signing_key.as_slice());
+                // Both arrays have the key's size, so zip copies every byte,
+                // in place: a copy through a temporary would leave the
+                // secret on the stack.
+                for (to, from) in sk.as_ref_mut().iter_mut().zip(pair.signing_key.as_ref()) {
+                    *to = *from;
+                }
                 pair.signing_key.as_mut_slice().zeroize();
                 Self {
                     seed,
@@ -160,7 +175,12 @@ impl SigningKey {
             SignatureAlgorithm::MlDsa87 => {
                 let mut pair = ml_dsa_87::generate_key_pair(*seed);
                 let mut sk = Box::new(ml_dsa_87::MLDSA87SigningKey::zero());
-                sk.as_ref_mut().copy_from_slice(pair.signing_key.as_slice());
+                // Both arrays have the key's size, so zip copies every byte,
+                // in place: a copy through a temporary would leave the
+                // secret on the stack.
+                for (to, from) in sk.as_ref_mut().iter_mut().zip(pair.signing_key.as_ref()) {
+                    *to = *from;
+                }
                 pair.signing_key.as_mut_slice().zeroize();
                 Self {
                     seed,
