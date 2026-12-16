@@ -1110,7 +1110,8 @@ fn the_image_scanner_gives_the_pinned_verdicts() {
     ];
     let scanner = ImageScanner::new();
     for (name, bytes, declared, pinned) in &table {
-        let verdict = Verdict::of(&scanner.scan(bytes, *declared));
+        let verdict = Verdict::of(&scanner.scan(bytes, *declared))
+            .unwrap_or_else(|detail| panic!("the scanner met a defect on {name}: {detail}"));
         assert_eq!(
             verdict.as_str(),
             *pinned,
