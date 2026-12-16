@@ -2313,7 +2313,18 @@ fn jpeg_sampling_that_decoders_disagree_on_is_refused() {
             "{sampling:?}"
         );
     }
-    for sampling in [[(4, 4), (1, 1), (1, 1)], [(2, 2), (2, 2), (2, 2)]] {
+    // At 10 blocks an MCU passes, at 11 it does not.
+    for sampling in [[(4, 2), (1, 1), (1, 1)], [(2, 2), (2, 2), (1, 2)]] {
+        assert!(
+            inspect(&jpeg(&sampling), ImageType::Jpeg).is_ok(),
+            "{sampling:?}"
+        );
+    }
+    for sampling in [
+        [(4, 2), (2, 1), (1, 1)],
+        [(4, 4), (1, 1), (1, 1)],
+        [(2, 2), (2, 2), (2, 2)],
+    ] {
         assert_eq!(
             inspect(&jpeg(&sampling), ImageType::Jpeg),
             Err(Refusal::Malformed("a JPEG MCU of more than 10 blocks")),
@@ -2322,6 +2333,78 @@ fn jpeg_sampling_that_decoders_disagree_on_is_refused() {
     }
     // A grey JPEG decodes as one block per MCU whatever its factors.
     assert!(inspect(&jpeg(&[(2, 2)]), ImageType::Jpeg).is_ok());
+}
+
+/// libjpeg-turbo upsamples chroma at half luma's horizontal rate (and the
+/// same or half its vertical rate) smoothly only when it is more than 2
+/// samples wide, and repeats each sample otherwise; zune-jpeg always
+/// smooths. So an image with such chroma must be at least 5 pixels wide.
+/// Other samplings are upsampled alike by both at any width.
+#[test]
+fn chroma_too_narrow_for_smooth_upsampling_is_refused() {
+    let jpeg = |sampling: &[(u8, u8)], width: u16, height: u16| {
+        let h_max = usize::from(sampling.iter().map(|s| s.0).max().unwrap());
+        let v_max = usize::from(sampling.iter().map(|s| s.1).max().unwrap());
+        let mcus = usize::from(width).div_ceil(8 * h_max) * usize::from(height).div_ceil(8 * v_max);
+        let blocks: usize = sampling
+            .iter()
+            .map(|&(h, v)| mcus * usize::from(h) * usize::from(v))
+            .sum();
+        crafted_jpeg(
+            0xC0,
+            width,
+            height,
+            sampling,
+            &[Scan {
+                components: (0..sampling.len() as u8).collect(),
+                spectral: (0, 63),
+                data: (blocks * 2).div_ceil(8),
+            }],
+        )
+    };
+    let narrow = Err(Refusal::Malformed(
+        "a JPEG too narrow for libjpeg's smooth chroma upsampling",
+    ));
+    for sampling in [
+        [(2, 1), (1, 1), (1, 1)],
+        [(2, 2), (1, 1), (1, 1)],
+        [(2, 2), (1, 2), (1, 2)],
+        [(4, 1), (2, 1), (2, 1)],
+        [(4, 1), (2, 1), (1, 1)],
+        [(2, 2), (1, 2), (2, 1)],
+        [(2, 2), (2, 2), (1, 1)],
+    ] {
+        for height in [1, 8, 9, 17] {
+            for width in [1, 2, 4] {
+                assert_eq!(
+                    inspect(&jpeg(&sampling, width, height), ImageType::Jpeg),
+                    narrow,
+                    "{sampling:?} {width}x{height}"
+                );
+            }
+            assert!(
+                inspect(&jpeg(&sampling, 5, height), ImageType::Jpeg).is_ok(),
+                "{sampling:?} 5x{height}"
+            );
+        }
+    }
+    for sampling in [
+        [(1, 1), (1, 1), (1, 1)],
+        [(1, 2), (1, 1), (1, 1)],
+        [(2, 1), (2, 1), (2, 1)],
+        [(4, 1), (1, 1), (1, 1)],
+        [(4, 2), (1, 1), (1, 1)],
+        [(2, 3), (1, 1), (1, 1)],
+        [(2, 4), (1, 1), (1, 1)],
+    ] {
+        for (width, height) in [(1, 1), (2, 7), (4, 8)] {
+            assert!(
+                inspect(&jpeg(&sampling, width, height), ImageType::Jpeg).is_ok(),
+                "{sampling:?} {width}x{height}"
+            );
+        }
+    }
+    assert!(inspect(&jpeg(&[(2, 2)], 1, 1), ImageType::Jpeg).is_ok());
 }
 
 /// Rewrites the identifiers of the three components in the frame header

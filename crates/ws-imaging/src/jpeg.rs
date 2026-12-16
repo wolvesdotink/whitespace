@@ -8,8 +8,9 @@
 //! that scan to find where its last block ends (see `entropy.rs`). It
 //! refuses what zune-jpeg decodes otherwise than libjpeg, which browsers
 //! use: progressive JPEGs, more than one scan, chroma sampled more finely
-//! than luma, four components and colour transforms the two read
-//! differently. Only then does the decoder run.
+//! than luma, chroma too narrow for libjpeg's smooth upsampling, four
+//! components and colour transforms the two read differently. Only then
+//! does the decoder run.
 
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
@@ -267,7 +268,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         "a JPEG with other than 1 or 3 components",
                     ));
                 }
-                check_sampling(&sampling)?;
+                check_sampling(&sampling, width)?;
                 if (1..ids.len()).any(|k| ids[..k].contains(&ids[k])) {
                     return Err(Refusal::Malformed(
                         "two JPEG components with one identifier",
@@ -461,7 +462,13 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
 /// factor must divide it: zune-jpeg misplaces chroma sampled more finely
 /// than luma, and libjpeg does not upsample by fractions. An MCU holds at
 /// most 10 blocks (B.2.3), which libjpeg enforces.
-fn check_sampling(sampling: &[(u8, u8)]) -> Result<(), Refusal> {
+///
+/// libjpeg-turbo upsamples chroma at half luma's horizontal rate, and the
+/// same or half its vertical rate, with a smooth filter only when the
+/// chroma is more than 2 samples wide (`jdsample.c`, `jinit_upsampler`),
+/// and repeats each sample otherwise; zune-jpeg always smooths. So such
+/// chroma must be at least 3 samples wide: the image at least 5 pixels.
+fn check_sampling(sampling: &[(u8, u8)], width: u32) -> Result<(), Refusal> {
     let [(h_max, v_max), rest @ ..] = sampling else {
         return Ok(());
     };
@@ -479,6 +486,15 @@ fn check_sampling(sampling: &[(u8, u8)]) -> Result<(), Refusal> {
         .sum();
     if blocks > 10 {
         return Err(Refusal::Malformed("a JPEG MCU of more than 10 blocks"));
+    }
+    // The factors divide luma's, so `h_max / h == 2` is exact.
+    let smoothed = rest
+        .iter()
+        .any(|&(h, v)| h_max / h == 2 && matches!(v_max / v, 1 | 2));
+    if smoothed && width.div_ceil(2) <= 2 {
+        return Err(Refusal::Malformed(
+            "a JPEG too narrow for libjpeg's smooth chroma upsampling",
+        ));
     }
     Ok(())
 }

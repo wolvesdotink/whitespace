@@ -10,11 +10,25 @@
 //!
 //! JPEG decoders may differ a little: zune-jpeg and libjpeg-turbo round
 //! the inverse DCT, the chroma upsampling and the colour conversion
-//! differently. The cases allow 4 levels per channel. Over 695 JPEG, PNG
-//! and WebP files of every accepted kind, the largest difference found
-//! was 2 levels in grey and at 4:4:4, and 4 where chroma is upsampled;
-//! the kinds the walk refuses for disagreeing reached up to 255 levels.
-//! PNG and WebP decoding is exact.
+//! differently. The cases allow 4 levels per channel. In the last row and
+//! the last column they allow more where a component is upsampled at half
+//! luma's rate and the image ends at an even edge inside a block: there
+//! zune-jpeg blends the block's padding into the edge pixel, and libjpeg
+//! repeats the edge sample. They allow 48 levels for padding as encoders
+//! write it and any difference for hostile padding.
+//!
+//! The cases are a sample of a larger comparison run outside the
+//! repository on 2026-12-16: 37,810 JPEG files, every sampling the walk
+//! accepts and some it refuses, at every size from 1 by 1 to 20 by 20 and
+//! at 15 other sizes up to 200 by 150, with padding as encoders write it
+//! and two hostile paddings; restart intervals, 16-bit tables, extended
+//! frames, component identifiers and EXIF orientations; and Pillow's own
+//! output at qualities 1, 50, 95 and 100 with each subsampling. Of the
+//! 31,090 the walk accepts, none
+//! differs by more than 4 levels inside the image. The last row and column
+//! differ by up to 42 levels with encoders' padding and 188 with hostile
+//! padding, only at an even width or height, and never further in. PNG
+//! and WebP decoding is exact.
 
 use crate::raster::{Frame, Layout};
 use crate::{ImageType, Limits, Orientation, Refusal, RustProcessor};
@@ -83,20 +97,33 @@ fn pixels_match_the_reference_decoder() {
         let (rule, expected) = check.split_once(':').unwrap();
         match rule {
             "near" => {
-                let (tolerance, pixels) = expected.split_once(':').unwrap();
-                let tolerance: u8 = tolerance.parse().unwrap();
+                // Within the tolerance inside, and within the edge
+                // tolerance in the last row and the last column.
+                let mut parts = expected.splitn(3, ':');
+                let (tolerance, edge, pixels) = (
+                    parts.next().unwrap().parse::<u8>().unwrap(),
+                    parts.next().unwrap().parse::<u8>().unwrap(),
+                    parts.next().unwrap(),
+                );
                 let (w, h, ours) =
                     decode(&input, kind, 3).unwrap_or_else(|e| panic!("{name}: {e}"));
                 assert_eq!((w, h), size, "{name}");
                 let theirs = hex(pixels);
                 assert_eq!(ours.len(), theirs.len(), "{name}");
-                let largest = ours
-                    .iter()
-                    .zip(&theirs)
-                    .map(|(a, b)| a.abs_diff(*b))
-                    .max()
-                    .unwrap_or(0);
-                assert!(largest <= tolerance, "{name}: differs by {largest}");
+                let (w, h) = (w as usize, h as usize);
+                for (i, (a, b)) in ours.chunks(3).zip(theirs.chunks(3)).enumerate() {
+                    let (x, y) = (i % w, i / w);
+                    let bound = if x + 1 == w || y + 1 == h {
+                        edge
+                    } else {
+                        tolerance
+                    };
+                    let largest = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+                    assert!(
+                        largest <= Some(bound),
+                        "{name}: differs by {largest:?} at {x}, {y}"
+                    );
+                }
             }
             "same" | "spec" => {
                 let (w, h, ours) =
@@ -112,7 +139,7 @@ fn pixels_match_the_reference_decoder() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 94);
+    assert_eq!(cases, 209);
 }
 
 /// The orientation maps against Pillow's `ImageOps.exif_transpose`, which
