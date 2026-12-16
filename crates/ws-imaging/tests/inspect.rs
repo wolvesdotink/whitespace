@@ -1827,6 +1827,39 @@ fn each_jpeg_header_check_gives_its_reason() {
     );
 }
 
+/// Two samplings the walk passes and zune-jpeg 0.5.15 refuses: a luma
+/// factor of 3 across, which it cannot upsample to, and Y 1x4 with chroma
+/// 1x2, whose data it does not decode. Both are refused, with the
+/// decoder's reason.
+#[test]
+fn samplings_the_decoder_refuses_are_refused() {
+    let one_scan = |blocks: usize| {
+        vec![Scan {
+            components: vec![0, 1, 2],
+            spectral: (0, 63),
+            data: (2 * blocks).div_ceil(8),
+        }]
+    };
+    // 24 by 8 is one MCU of 3 + 1 + 1 blocks.
+    assert_eq!(
+        inspect(
+            &crafted_jpeg(0xC0, 24, 8, &[(3, 1), (1, 1), (1, 1)], &one_scan(5)),
+            ImageType::Jpeg
+        )
+        .map(|_| ()),
+        Err(Refusal::Malformed("the JPEG headers do not decode"))
+    );
+    // 8 by 32 is one MCU of 4 + 2 + 2 blocks.
+    assert_eq!(
+        inspect(
+            &crafted_jpeg(0xC0, 8, 32, &[(1, 4), (1, 2), (1, 2)], &one_scan(8)),
+            ImageType::Jpeg
+        )
+        .map(|_| ()),
+        Err(Refusal::Malformed("the JPEG data does not decode"))
+    );
+}
+
 #[test]
 fn jpeg_segments_carry_only_their_fields() {
     let base = fixture("baseline.jpg");

@@ -57,7 +57,8 @@ For JPEG, 37,810 files: each sampling named in the tables below, and others that
 | JPEG progressive, from Pillow, from the small encoder with libjpeg's and a mozjpeg-style scan script, complete or with scans missing | up to 96 levels where scans leave coefficients incomplete: libjpeg smooths the blocks, zune-jpeg does not | Refuses, malformed, every progressive file (decision 17) |
 | JPEG sequential of more than one scan, such as one scan per component | 255 levels at 4:2:0; at 4:4:4 the files tried matched | Refuses, malformed, at any sampling |
 | JPEG with chroma sampled more finely than luma across, such as Y 1x1 with Cb and Cr 2x1 | 248 levels | Refuses, malformed: luma must have the largest factors, and other factors must divide them |
-| JPEG whose factors do not divide luma's, or with more than 10 blocks per MCU | libjpeg refuses them; zune-jpeg cannot decode a horizontal factor of 3 | Refuses, malformed |
+| JPEG whose factors do not divide luma's, or with more than 10 blocks per MCU | libjpeg refuses them | Refuses, malformed |
+| JPEG with a luma factor of 3 across, or Y 1x4 with chroma 1x2 | libjpeg decodes them, zune-jpeg refuses them | Refuses, malformed, with the decoder's reason |
 | JPEG scan whose components are out of the frame's order | libjpeg refuses it | Refuses, malformed |
 | JPEG of three components whose headers the decoders read as different colour codings: the identifiers `R`, `G`, `B` with a JFIF header or an Adobe transform other than 0, or other identifiers with an Adobe transform other than 1 | up to 255 levels; some matched in the files tried, but zune-jpeg and libjpeg choose the coding by different rules | Refuses, malformed |
 | JPEG of four components, CMYK or YCCK, with or without the Adobe segment | 255 levels with Adobe transform 1; otherwise both convert without the embedded profile, which viewers apply | Refuses, malformed |
