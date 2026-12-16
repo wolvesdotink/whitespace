@@ -253,6 +253,26 @@ posix("on Linux and macOS", () => {
     expect(dropped[0]?.owner).toMatch(owner);
   });
 
+  test("a hub gets no rate limit setting of the shell, only the test's own", async () => {
+    const envFile = join(dir, "env");
+    const script = `require("node:fs").writeFileSync(${JSON.stringify(envFile)}, JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("WS_API_"))))); ${ready} ${exitOnStdinEnd}`;
+    const { launch } = node(script, { env: { WS_API_RATE_LIMIT_FEED: "client=1/60" } });
+    Object.assign(process.env, {
+      WS_API_RATE_LIMIT_HANDLE_LOOKUP: "client=1/3600",
+      WS_API_RATE_LIMIT_FEED: "off",
+    });
+    try {
+      const hub = await startHub(launch);
+      await hub.stop();
+    } finally {
+      Reflect.deleteProperty(process.env, "WS_API_RATE_LIMIT_HANDLE_LOOKUP");
+      Reflect.deleteProperty(process.env, "WS_API_RATE_LIMIT_FEED");
+    }
+    expect(JSON.parse(readFileSync(envFile, "utf8"))).toEqual({
+      WS_API_RATE_LIMIT_FEED: "client=1/60",
+    });
+  });
+
   test("a hub that ignores stdin is killed with everything it started", async () => {
     const pidFile = join(dir, "grandchild");
     // The hub starts a grandchild that ignores stdin too, as Cargo starts the hub.

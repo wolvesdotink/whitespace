@@ -48,6 +48,7 @@
 //!   of downloads, [`Limits::download_write_timeout`], has no effect.
 
 use std::future::Future;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
@@ -756,9 +757,42 @@ pub async fn serve_connection_until<I>(
 ) where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    serve_peer_until(io, None, router, header_read_timeout, shutdown).await;
+}
+
+/// Like [`serve_connection_until`], and puts the address of the peer into
+/// each request as axum's [`ConnectInfo`](axum::extract::ConnectInfo), so
+/// that a layer of the host can tell clients apart, such as the hub's rate
+/// limit.
+pub async fn serve_connection_from<I>(
+    io: I,
+    peer: SocketAddr,
+    router: Router,
+    header_read_timeout: Duration,
+    shutdown: impl Future<Output = ()> + Send,
+) where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    serve_peer_until(io, Some(peer), router, header_read_timeout, shutdown).await;
+}
+
+async fn serve_peer_until<I>(
+    io: I,
+    peer: Option<SocketAddr>,
+    router: Router,
+    header_read_timeout: Duration,
+    shutdown: impl Future<Output = ()> + Send,
+) where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let (handle, aborted, io) = ConnectionAbort::new(io);
     let service = tower::service_fn(move |mut request: Request<hyper::body::Incoming>| {
         request.extensions_mut().insert(handle.clone());
+        if let Some(peer) = peer {
+            request
+                .extensions_mut()
+                .insert(axum::extract::ConnectInfo(peer));
+        }
         router.clone().oneshot(request.map(axum::body::Body::new))
     });
     let connection = http1::Builder::new()
@@ -870,6 +904,42 @@ mod tests {
         let text = String::from_utf8_lossy(&got);
         assert!(text.starts_with("HTTP/1.1 200 OK"), "{text}");
         assert!(text.ends_with("done"), "{text}");
+        server.await.unwrap();
+    }
+
+    /// The host's layers see the peer of the connection in every request.
+    #[tokio::test]
+    async fn serve_connection_from_puts_the_peer_into_each_request() {
+        let router = Router::new().route(
+            "/peer",
+            axum::routing::get(
+                |axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>| async move {
+                    peer.to_string()
+                },
+            ),
+        );
+        let (mut client, io) = tokio::io::duplex(64 * 1024);
+        let peer: SocketAddr = "198.51.100.7:40000".parse().unwrap();
+        let server = tokio::spawn(serve_connection_from(
+            io,
+            peer,
+            router,
+            Duration::from_secs(30),
+            std::future::pending(),
+        ));
+        client
+            .write_all(b"GET /peer HTTP/1.1\r\nhost: x\r\n\r\nGET /peer HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut got = Vec::new();
+        tokio::time::timeout(Duration::from_secs(30), client.read_to_end(&mut got))
+            .await
+            .expect("the connection did not close")
+            .unwrap();
+        let text = String::from_utf8_lossy(&got);
+        // Both requests of the connection carry it.
+        assert_eq!(text.matches("HTTP/1.1 200 OK").count(), 2, "{text}");
+        assert_eq!(text.matches("198.51.100.7:40000").count(), 2, "{text}");
         server.await.unwrap();
     }
 

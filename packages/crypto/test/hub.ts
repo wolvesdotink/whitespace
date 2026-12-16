@@ -40,6 +40,13 @@ export interface HubLaunch {
   readonly armDeadline: (pid: number | undefined) => Promise<void>;
   /** How long the hub may take to exit once its stdin closes. */
   readonly stopGrace: number;
+  /**
+   * More environment for the hub, such as `WS_API_RATE_LIMIT_<CLASS>`
+   * settings. The test hub turns every rate limit off but those it is given
+   * here: the launcher drops every `WS_API_RATE_LIMIT_` variable of its own
+   * environment before it adds these.
+   */
+  readonly env: Readonly<Record<string, string>>;
 }
 
 const repo = join(__dirname, "..", "..", "..");
@@ -54,6 +61,7 @@ const defaults: HubLaunch = {
   startupDeadline: 540_000,
   armDeadline: () => Promise.resolve(),
   stopGrace: 30_000,
+  env: {},
 };
 
 /** A process started in its own process group, and its exit. */
@@ -191,6 +199,18 @@ export async function stopAllHubs(): Promise<void> {
 }
 
 /**
+ * The environment of this process without its rate limit settings. The hub
+ * reads `WS_API_RATE_LIMIT_<CLASS>`, and one set in the developer's shell
+ * or in CI must not change what a test sees. A test passes its own in
+ * `env`.
+ */
+function inheritedEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith("WS_API_RATE_LIMIT_")),
+  );
+}
+
+/**
  * Starts the hub and resolves once it printed a loopback HTTP address, an
  * encoded ML-DSA-87 key and the database name the launcher chose. The hub
  * runs as the leader of its own process group (Linux and macOS).
@@ -222,7 +242,8 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
   const database = newDatabaseName();
   const owner = randomBytes(8).toString("hex");
   const started = start(launch.command, launch.args, {
-    ...process.env,
+    ...inheritedEnv(),
+    ...launch.env,
     WS_TEST_HUB_DATABASE: database,
     WS_TEST_HUB_OWNER: owner,
   });

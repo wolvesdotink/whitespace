@@ -14,6 +14,9 @@
 //!   graph of the social module, the media manifests of the media module
 //!   and whether an account was deleted, inside its own transaction,
 //!   without depending on them.
+//! - [`LimitClass`] and [`limited`]: the rate limit class a module
+//!   declares for each route, which the API server limits by, and
+//!   [`RateLimited`], the refusal of every rate limit.
 //! - [`HubDirectory`]: how a module gets the signed answers of the key
 //!   directory module for what it serves.
 //! - [`erase_account`] and [`AccountDeleted`]: account deletion through
@@ -75,6 +78,7 @@ mod erasure;
 mod error;
 mod event;
 mod export;
+mod limit;
 mod migrate;
 mod module;
 mod name;
@@ -83,7 +87,8 @@ mod records;
 
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME, SignableRequest,
-    SignedParts, SignedRequest, UnverifiedRequest, VerifyFuture, signature_rejection,
+    SignedParts, SignedRequest, UnspentSignedRequest, UnverifiedRequest, VerifyFuture,
+    signature_rejection,
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
@@ -93,6 +98,10 @@ pub use export::{
     AccountExport, BundleError, BundleHeader, BundleSummary, EXPORT_FORMAT, EXPORT_VERSION,
     ExportChunk, ExportError, ExportFuture, ExportHeaderSigner, ExportSink, check_bundle,
     write_bundle,
+};
+pub use limit::{
+    AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, RATE_LIMITED, RateLimited, UnknownLimitClass,
+    classify, limited, operation_class, operations,
 };
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use module::{AppState, Module, ModuleRegistry};

@@ -7,7 +7,10 @@
 //! keys under the root from 60 seconds before the start until 30 days
 //! after it, starts the hub's keys as `ws-api` does, and serves the
 //! complete API on an ephemeral port of 127.0.0.1 with the accept loop of
-//! `ws-api`. Hosted storage is off.
+//! `ws-api`. Hosted storage is off. Every rate limit is off, since every
+//! client of the tests comes from 127.0.0.1, except the budgets that
+//! `WS_API_RATE_LIMIT_<CLASS>` settings give, as for `ws-api`: a test that
+//! wants to see a 429 sets one.
 //! The database is named by `WS_TEST_HUB_DATABASE` if
 //! that is set, and otherwise gets a random name; either way it is
 //! `ws_test_hub_` followed by 16 lowercase hex digits. `WS_TEST_HUB_OWNER`
@@ -51,7 +54,7 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use tokio::net::TcpListener;
 use ws_api::HubKeySettings;
-use ws_api::config::Limits;
+use ws_api::config::{Limits, RateLimits};
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey};
 use ws_posts::HubMediaKey;
@@ -297,7 +300,13 @@ async fn serve(base: &str, database: &str) -> Result<(), Error> {
     let clock = ws_identity::IdentityDirectory::new();
     let (media_key, directory) = ws_api::load_hub_keys(&pool, &clock, settings).await?;
     let state = ws_api::state(&registry, pool.clone(), audience, media_key, directory);
-    let app = ws_api::app(&registry, state, Limits::default())?;
+    // Every client of the tests comes from 127.0.0.1, so the budgets are
+    // off but for the `WS_API_RATE_LIMIT_<CLASS>` settings a test passes.
+    let limits = Limits {
+        rate: RateLimits::off().read_classes(&ws_app::config::Vars::from_process())?,
+        ..Limits::default()
+    };
+    let app = ws_api::app(&registry, state, limits)?;
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let line = serde_json::json!({

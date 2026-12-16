@@ -19,7 +19,7 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_api::config::Limits;
-use ws_core::{AppState, Module, ModuleRegistry, SignedRequest};
+use ws_core::{AppState, LimitClass, Module, ModuleRegistry, SignedRequest, limited};
 
 /// A module that exists only in tests. Its routes exercise the limits and
 /// the module mounting.
@@ -32,11 +32,11 @@ impl Module for Probe {
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         OpenApiRouter::default()
-            .routes(routes!(item))
-            .routes(routes!(echo))
-            .routes(routes!(create))
-            .routes(routes!(slow))
-            .routes(routes!(signed))
+            .routes(limited(LimitClass::PostRead, routes!(item)))
+            .routes(limited(LimitClass::PostRead, routes!(echo)))
+            .routes(limited(LimitClass::PostRead, routes!(create)))
+            .routes(limited(LimitClass::PostRead, routes!(slow)))
+            .routes(limited(LimitClass::ProfileWrite, routes!(signed)))
             // Not documented, so they stay out of the OpenAPI tests.
             .route("/gzip-error", get_route(gzip_error))
             .route("/endless-error", get_route(endless_error))

@@ -79,7 +79,9 @@ fn lookup_error(failure: Failure) -> LookupError {
     match failure {
         Failure::Database(err) => LookupError::Database(err),
         Failure::Internal(what) => LookupError::Internal(what),
-        Failure::Refused(_) => LookupError::Internal("a lookup was refused"),
+        Failure::Refused(_) | Failure::RateLimited(_) => {
+            LookupError::Internal("a lookup was refused")
+        }
         Failure::HubKeyUnusable(why) => LookupError::HubKeyUnusable(why),
     }
 }

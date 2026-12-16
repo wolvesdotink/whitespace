@@ -6,7 +6,7 @@ use axum::Extension;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use sqlx::pool::PoolConnection;
 use sqlx::{PgConnection, Postgres};
@@ -15,7 +15,7 @@ use tracing::{debug, warn};
 use utoipa::ToSchema;
 use ws_core::{
     AccountExport, AppState, BundleHeader, ExportChunk, ExportError, ExportHeaderSigner,
-    ExportSink, Problem, SignedRequest,
+    ExportSink, Problem, UnspentSignedRequest,
 };
 use ws_crypto::EncapsulationKey;
 use ws_protocol::identity::{
@@ -86,7 +86,9 @@ fn malformed(detail: &'static str) -> Failure {
 ///
 /// Signed by any device key of the account, for this account. The hub
 /// allows four export transactions across all processes and one per
-/// account. The 15-minute deadline covers export preparation and bundle
+/// account. An export spends the account's rate limit budget only once it
+/// holds its slot, so a 409, 429 `export_busy` or 503 costs nothing of
+/// it. The 15-minute deadline covers export preparation and bundle
 /// generation, including waits for room in the output channel. Bytes
 /// already queued can reach the device later. If generation stops before
 /// the final chunk is queued, the response is incomplete. The database
@@ -179,8 +181,9 @@ pub(crate) async fn export(
     State(state): State<AppState>,
     Extension(shared): Extension<Shared>,
     Path(account): Path<String>,
-    signed: SignedRequest,
+    unspent: UnspentSignedRequest,
 ) -> Result<Response, Problem> {
+    let signed = unspent.request();
     // The deadline covers the whole export from here on.
     let deadline = Instant::now() + shared.env.export.deadline;
     hook!(shared.env, ExportAccepted);
@@ -192,6 +195,17 @@ pub(crate) async fn export(
             "An account exports only itself.",
         )
         .into());
+    }
+    // An account without budget is refused before the export takes its
+    // own pool connection, a slot or a lock; the extractor has already read
+    // the device key and recorded the nonce, as for every signed request.
+    // Checking spends nothing; the spend comes once the export holds its
+    // slot. Two requests of one account can both pass here. The account
+    // lock lets only one of them run, and one that reaches the lock after
+    // the other spent the last of the budget is refused once it holds its
+    // slot and the locks.
+    if let Err(limited) = unspent.check_account() {
+        return Ok(limited.into_response());
     }
     let verifier = IdentityVerifier::of(&state)?;
     let request: NewExport = signed.json()?;
@@ -240,6 +254,13 @@ pub(crate) async fn export(
     if signer.check_usable(exported_at).is_err() {
         drop(conn);
         return Err(unavailable().into());
+    }
+    // The export holds its slot and will run, so only now does it spend
+    // the account's rate limit budget: a refusal for a busy hub, an export
+    // in progress or an unusable key costs the account nothing.
+    if let Err(limited) = unspent.admit_account() {
+        drop(conn);
+        return Ok(limited.into_response());
     }
     let (ciphertext, shared_secret) = ExportSealer::encapsulate(&recipient)
         .map_err(|_| Failure::Internal("the hub could not encapsulate"))?;

@@ -68,7 +68,7 @@ use tracing::error;
 use ws_protocol::identity::{CanonicalQuery, SIGNATURE_HEADER};
 use ws_protocol::{AccountId, KeyId};
 
-use crate::{AppState, Problem};
+use crate::{AccountLimit, AppState, Problem, RateLimited};
 
 /// The authentication scheme named in the `WWW-Authenticate` header of a
 /// 401 response to a request that needed a signature.
@@ -164,9 +164,28 @@ pub struct SignableRequest {
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
+    /// The account budget of the route's rate limit class, if the server
+    /// limits accounts for it.
+    account_limit: Option<AccountLimit>,
 }
 
 impl SignableRequest {
+    /// Spends one request of `account`'s rate limit budget for this
+    /// route, or refuses. Call it only once the signature verified for
+    /// `account`, so that nobody can spend the budget of an account they
+    /// cannot sign for. [`SignedRequest`] does this by itself. Without an
+    /// account limit for the route, it admits every request.
+    ///
+    /// # Errors
+    ///
+    /// [`RateLimited`] when the account has no budget left.
+    pub fn admit_account(&self, account: AccountId) -> Result<(), RateLimited> {
+        match &self.account_limit {
+            Some(limit) => limit.admit(account),
+            None => Ok(()),
+        }
+    }
+
     /// The parts a verifier checks.
     pub fn unverified(&self) -> UnverifiedRequest<'_> {
         UnverifiedRequest {
@@ -239,6 +258,7 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
             .map_or_else(|| request.uri().clone(), |original| original.0.clone());
         let path = signed_path(request.version(), &uri);
         let headers = request.headers().clone();
+        let account_limit = request.extensions().get::<AccountLimit>().cloned();
         // Reads the whole body under the server's body limit, and answers
         // 413 above it.
         let body = Bytes::from_request(request, state)
@@ -250,6 +270,7 @@ impl<S: Send + Sync> FromRequest<S> for SignableRequest {
             uri,
             headers,
             body,
+            account_limit,
         })
     }
 }
@@ -294,6 +315,10 @@ pub struct SignedParts<'a> {
 ///
 /// The body is limited like every other body: the limit layer of the server
 /// applies while the extractor reads it, and a body over the limit gets 413.
+///
+/// Once the signature verified, it spends one request of the account's
+/// rate limit budget for the route, see [`SignableRequest::admit_account`],
+/// and answers 429 when none is left.
 ///
 /// If the request is unsigned or the signature does not verify, the
 /// extractor answers with the verifier's problem, and with a
@@ -387,6 +412,84 @@ impl FromRequest<AppState> for SignedRequest {
     type Rejection = Response;
 
     async fn from_request(request: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let unspent = UnspentSignedRequest::from_request(request, state).await?;
+        // Only now, with the signature verified, may the request spend its
+        // account's budget.
+        unspent
+            .admit_account()
+            .map_err(IntoResponse::into_response)?;
+        Ok(unspent.request)
+    }
+}
+
+/// A [`SignedRequest`] that has not spent its account's rate limit budget
+/// yet.
+///
+/// For a route that refuses some verified requests for reasons of its own,
+/// such as a busy resource, and must not charge the account for those. It
+/// verifies the signature as [`SignedRequest`] does. The route calls
+/// [`UnspentSignedRequest::check_account`] before any costly work of its
+/// own, so that an account without budget is refused for the price of its
+/// verification and a table lookup, and
+/// [`UnspentSignedRequest::admit_account`] once it knows it serves the
+/// request. A route that never calls `admit_account` lets every verified
+/// request through without a budget; a test in
+/// `bins/ws-api/tests/rate_limit.rs` sends two requests to every route
+/// whose 429 names the account and expects the second to be refused.
+#[derive(Clone)]
+pub struct UnspentSignedRequest {
+    request: SignedRequest,
+    account_limit: Option<AccountLimit>,
+}
+
+impl UnspentSignedRequest {
+    /// The verified request.
+    pub fn request(&self) -> &SignedRequest {
+        &self.request
+    }
+
+    /// Spends one request of the caller's account budget for this route,
+    /// or refuses. Without an account limit for the route, it admits.
+    ///
+    /// # Errors
+    ///
+    /// [`RateLimited`] when the account has no budget left.
+    pub fn admit_account(&self) -> Result<(), RateLimited> {
+        match &self.account_limit {
+            Some(limit) => limit.admit(self.request.caller.account()),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the caller's account has a request of its budget left for
+    /// this route, without spending it. Without an account limit for the
+    /// route, it admits. Two requests of one account can both pass the
+    /// check, so the route still calls
+    /// [`UnspentSignedRequest::admit_account`] before it serves.
+    ///
+    /// # Errors
+    ///
+    /// [`RateLimited`] when the account has no budget left.
+    pub fn check_account(&self) -> Result<(), RateLimited> {
+        match &self.account_limit {
+            Some(limit) => limit.check(self.request.caller.account()),
+            None => Ok(()),
+        }
+    }
+}
+
+impl fmt::Debug for UnspentSignedRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UnspentSignedRequest")
+            .field("request", &self.request)
+            .finish_non_exhaustive()
+    }
+}
+
+impl FromRequest<AppState> for UnspentSignedRequest {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &AppState) -> Result<Self, Self::Rejection> {
         let Some(verifier) = state.request_verifier() else {
             error!("a route requires a signed request, but the app has no request verifier");
             return Err(Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response());
@@ -405,13 +508,16 @@ impl FromRequest<AppState> for SignedRequest {
         let raw_query = signable.query().to_owned();
         let signature = signable.headers.get(SIGNATURE_HEADER).cloned();
         Ok(Self {
-            caller,
-            body: signable.body,
-            query,
-            method: signable.method,
-            path: signable.path,
-            raw_query,
-            signature,
+            request: SignedRequest {
+                caller,
+                body: signable.body,
+                query,
+                method: signable.method,
+                path: signable.path,
+                raw_query,
+                signature,
+            },
+            account_limit: signable.account_limit,
         })
     }
 }
