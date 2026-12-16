@@ -77,13 +77,20 @@ struct Hub {
 /// so the route serves the days the tests record usage on: it serves only
 /// finished days.
 async fn start(pool: &PgPool) -> Hub {
-    start_in(pool, TempDir::new(), ManualClock::new(now())).await
+    start_in(
+        pool,
+        TempDir::new(),
+        ManualClock::new(now()),
+        ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
+    )
+    .await
 }
 
-/// As [`start`], with the provider's files in `dir` and its system time
-/// from `clock`. A second start on the same `dir`, `pool` and `clock` is a
-/// restart of the hub.
-async fn start_in(pool: &PgPool, dir: TempDir, clock: ManualClock) -> Hub {
+/// As [`start`], with the provider's files in `dir`, its system time from
+/// `clock` and `lock_timeout` as `WS_STORAGE_METER_LOCK_TIMEOUT_MS`. A
+/// second start on the same `dir`, `pool` and `clock` is a restart of the
+/// hub.
+async fn start_in(pool: &PgPool, dir: TempDir, clock: ManualClock, lock_timeout: Duration) -> Hub {
     let config = HostedConfig {
         dir: dir.0.clone(),
         provider_id: ProviderId::from_bytes(PROVIDER),
@@ -95,6 +102,8 @@ async fn start_in(pool: &PgPool, dir: TempDir, clock: ManualClock) -> Hub {
         // The task's first step runs at start, and `Setup` waits for it;
         // the next one would come after the test.
         meter_interval: Duration::from_secs(3600),
+        meter_lock_timeout: lock_timeout,
+        meter_read_timeout: ws_storage::DEFAULT_METER_READ_TIMEOUT,
     };
     let provider_pool = PgPoolOptions::new()
         .max_connections(2)
@@ -391,7 +400,13 @@ async fn the_start_meters_the_downtime_before_recovery_changes_a_hold(pool: PgPo
     // gives it an upload hold from the restart on.
     clock.advance(900);
     let restarted = clock.now();
-    let hub = start_in(&pool, dir, clock).await;
+    let hub = start_in(
+        &pool,
+        dir,
+        clock,
+        ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
+    )
+    .await;
     assert_eq!(download(&hub.setup, &owner, id).await, bytes);
     hub.clock.advance(600);
     let metered = hub
@@ -406,6 +421,239 @@ async fn the_start_meters_the_downtime_before_recovery_changes_a_hold(pool: PgPo
     // before recovery raised the hold.
     assert_eq!(stored, 10_000 * 600);
     assert_eq!(served, 10_000);
+}
+
+/// The ids of the outbox's events and the metering cursor.
+async fn outbox_and_cursor(pool: &PgPool) -> (Vec<uuid::Uuid>, Option<i64>) {
+    let events: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM ws_core.events ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let cursor: Option<i64> = sqlx::query_scalar("SELECT sampled_at FROM storage.metering")
+        .fetch_optional(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    (events, cursor)
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_step_that_holds_the_standings_too_long_commits_nothing(pool: PgPool) {
+    let Hub {
+        setup,
+        hosted,
+        clock,
+        _dir,
+    } = start_in(
+        &pool,
+        TempDir::new(),
+        ManualClock::new(now()),
+        Duration::from_millis(300),
+    )
+    .await;
+    let owner = setup.device().await;
+    let bytes = vec![0x21; 7_000];
+    let id = store(&setup, &owner, &bytes).await;
+    assert_eq!(download(&setup, &owner, id).await, bytes);
+    clock.advance(60);
+
+    // Another transaction holds the owner's account row as a deletion
+    // does, so the step's lock waits until its limit ends it.
+    let mut deletion = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("SELECT 1 FROM identity.accounts WHERE account = $1 FOR UPDATE")
+        .bind(&owner.account.as_bytes()[..])
+        .execute(&mut *deletion)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let before = outbox_and_cursor(&pool).await;
+    let failed = hosted.meter_now().await;
+    assert!(
+        matches!(
+            failed,
+            Err(ws_storage::StorageError::MeteringTimedOut(
+                ws_storage::MeteringPart::Sink
+            ))
+        ),
+        "{failed:?}"
+    );
+    assert_eq!(
+        outbox_and_cursor(&pool).await,
+        before,
+        "the step committed something"
+    );
+    deletion
+        .rollback()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    // The served bytes went back to memory: the next step charges them.
+    let metered = hosted
+        .meter_now()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(metered.served_bytes, 7_000);
+    run_outbox(&pool).await;
+    let (_, stored, served) = usage(&setup, &owner).await;
+    assert_eq!(served, 7_000);
+    assert_eq!(stored, 7_000 * 60);
+}
+
+/// An account standing that answers that every account is active, but
+/// only after the server ended the caller's session: it stays idle in the
+/// transaction, as a hub process that stalls between two statements does.
+struct Stalling {
+    pool: PgPool,
+}
+
+impl AccountStanding for Stalling {
+    fn lock_standing<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<Standing>> {
+        Box::pin(async move {
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+                .fetch_one(&mut *conn)
+                .await?;
+            let deadline = tokio::time::Instant::now() + WAIT_LIMIT;
+            loop {
+                let alive: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)",
+                )
+                .bind(pid)
+                .fetch_one(&self.pool)
+                .await?;
+                if !alive {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the server never ended the idle session"
+                );
+                tokio::task::yield_now().await;
+            }
+            Ok(vec![Standing::Active; accounts.len()])
+        })
+    }
+
+    fn deleted<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_limit_holds_while_the_step_is_idle_between_statements(pool: PgPool) {
+    ws_app::registry()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .migrate(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let day = ws_core::day_of(now());
+    let report = UsageReport {
+        accounts: vec![(
+            AccountId::from_bytes([5; 16]),
+            day,
+            UsageKind::ServedBytes,
+            10,
+        )],
+        platform: vec![(day, UsageKind::ServedBytes, 10)],
+    };
+    let sink = OutboxSink::new(Stalling { pool: pool.clone() }, Duration::from_millis(200));
+    let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    let failed = sink.record(&mut tx, &report).await;
+    match failed {
+        Err(err) => assert!(err.is::<ws_storage::SinkTimedOut>(), "{err}"),
+        Ok(()) => panic!("a step idle past its limit went on"),
+    }
+    drop(tx);
+    let events: i64 = sqlx::query_scalar("SELECT count(*) FROM ws_core.events")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(events, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_step_that_charges_the_tested_number_of_accounts_fits_its_limit(pool: PgPool) {
+    use ws_api::metering::TESTED_HOLDERS;
+    ws_app::registry()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .migrate(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let store = ws_storage::PgStateStore::new(pool.clone());
+    store.migrate().await.unwrap_or_else(|err| panic!("{err}"));
+    let holders = i32::try_from(TESTED_HOLDERS).unwrap_or(i32::MAX);
+    // Active accounts, each with its device key, as the identity module
+    // keeps them.
+    sqlx::query(
+        "WITH n AS (SELECT substring(sha256(int4send(i)) FROM 1 FOR 16) AS account, \
+                           sha256(int4send(-i)) AS key_id \
+                    FROM generate_series(1, $1) i), \
+              a AS (INSERT INTO identity.account_ids (account, issued_at) \
+                    SELECT account, 0 FROM n), \
+              b AS (INSERT INTO identity.accounts \
+                        (account, root_key, recorded_at, creation_key_id) \
+                    SELECT account, '\\x00'::bytea, 0, key_id FROM n) \
+         INSERT INTO identity.device_keys \
+             (key_id, account, device_key, certificate, recorded_at) \
+         SELECT key_id, account, '\\x00'::bytea, '\\x00'::bytea, 0 FROM n",
+    )
+    .bind(holders)
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    // One object that every one of them holds without end.
+    let object = ContentId::of(b"held by many").to_bytes().to_vec();
+    let never = i64::MAX;
+    sqlx::query("INSERT INTO storage.objects (content_id, retain_until) VALUES ($1, $2)")
+        .bind(&object)
+        .bind(never)
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query(
+        "INSERT INTO storage.account_holds (content_id, account, retain_until, size) \
+         SELECT $1, account, $2, 1000 FROM identity.accounts",
+    )
+    .bind(&object)
+    .bind(never)
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+
+    let sink = OutboxSink::new(
+        ws_identity::IdentityDirectory::new(),
+        ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
+    );
+    let at = now();
+    let served = ws_storage::ServedTotals::default();
+    let read = ws_storage::DEFAULT_METER_READ_TIMEOUT;
+    store
+        .meter(at, &served, &sink, read)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let started = std::time::Instant::now();
+    let metered = store
+        .meter(at.saturating_add(300), &served, &sink, read)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    eprintln!(
+        "a step for {TESTED_HOLDERS} accounts took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(metered.stored_accounts, TESTED_HOLDERS);
+    let entries: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(sum(jsonb_array_length(payload->'entries')), 0)::bigint \
+         FROM ws_core.events WHERE topic = 'usage.recorded'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(usize::try_from(entries).ok(), Some(TESTED_HOLDERS));
 }
 
 #[sqlx::test(migrations = false)]
@@ -496,10 +744,13 @@ async fn the_sink_publishes_batches_of_active_accounts_only(pool: PgPool) {
         (day, UsageKind::StoredByteSeconds, 7),
         (day, UsageKind::ServedBytes, 8),
     ];
-    let sink = OutboxSink::new(Standings {
-        deleted: deleted.clone(),
-        unknown: unknown.clone(),
-    });
+    let sink = OutboxSink::new(
+        Standings {
+            deleted: deleted.clone(),
+            unknown: unknown.clone(),
+        },
+        ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
+    );
     let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
     sink.record(&mut tx, &report)
         .await

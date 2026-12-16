@@ -179,10 +179,33 @@ pub enum StorageError {
     /// This one committed nothing; the next step charges the time.
     #[error("another metering step ran at the same time")]
     MeteringRaced,
+    /// A part of a metering step ran past its time limit, and the server
+    /// ended it. The step committed nothing and its served bytes wait for
+    /// the next step.
+    #[error("the metering step exceeded its statement timeout in {0}")]
+    MeteringTimedOut(MeteringPart),
     /// A test hook stopped the operation here, as a crash would.
     #[cfg(test)]
     #[error("simulated crash")]
     Crashed,
+}
+
+/// The part of a metering step that ran past its time limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum MeteringPart {
+    /// The read of the holds, under
+    /// [`ProviderOptions::meter_read_timeout`](crate::ProviderOptions::meter_read_timeout).
+    #[error("the read of the holds")]
+    Read,
+    /// The sink's part, from the call of
+    /// [`UsageSink::record`](crate::UsageSink::record) to the commit, under
+    /// the limit the sink sets: the sink reported [`SinkTimedOut`], or a
+    /// statement after it ran into a server time limit.
+    ///
+    /// [`SinkTimedOut`]: crate::SinkTimedOut
+    #[error("the sink's part")]
+    Sink,
 }
 
 impl StorageError {

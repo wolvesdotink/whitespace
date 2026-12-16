@@ -406,6 +406,7 @@ impl Claimed {
             uploads: UploadPolicy::new()
                 .max_stored_bytes(config.limits.max_stored_bytes)
                 .max_concurrent_uploads(config.limits.max_uploads),
+            meter_read_timeout: config.meter_read_timeout,
             ..ProviderOptions::default()
         };
         let provider = Provider::with_options(
@@ -426,8 +427,10 @@ impl Claimed {
         // downtime by. The step needs only the claim, which `claim` took.
         // It also turns on the counting of served bytes before the first
         // download.
-        let sink: Arc<dyn ws_storage::UsageSink> =
-            Arc::new(OutboxSink::new(ws_identity::IdentityDirectory::new()));
+        let sink: Arc<dyn ws_storage::UsageSink> = Arc::new(OutboxSink::new(
+            ws_identity::IdentityDirectory::new(),
+            config.meter_lock_timeout,
+        ));
         let metered = provider.clone();
         let step: MeterStep = Arc::new(move || -> MeterFuture {
             let provider = metered.clone();
@@ -436,7 +439,7 @@ impl Claimed {
         });
         let first = first_step(&step, FIRST_STEP_ATTEMPTS, Duration::from_secs(1))
             .await
-            .map_err(|err| storage(&crate::metering::loggable(&err)))?;
+            .map_err(|err| HostedError::Storage(crate::metering::start_failure(&err)))?;
         info!(?first.interval, "hosted storage usage metered at start");
         let report = provider.recover().await.map_err(|err| storage(&err))?;
         info!(?report, "hosted storage recovered");

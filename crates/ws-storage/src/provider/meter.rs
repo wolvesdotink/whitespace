@@ -29,15 +29,21 @@ where
     ///
     /// # Errors
     ///
-    /// A [`StorageError`] if the database or the sink fails, or
-    /// [`StorageError::MeteringRaced`] if another step ran at the same
-    /// time.
+    /// A [`StorageError`] if the database or the sink fails,
+    /// [`StorageError::MeteringTimedOut`] if a part of the step ran past its
+    /// time limit, or [`StorageError::MeteringRaced`] if another step ran at
+    /// the same time.
     pub async fn meter(&self, sink: Arc<dyn UsageSink>) -> Result<Metered, StorageError> {
         self.detached(move |p| async move {
             p.inner.served.start();
             let served = p.inner.served.take();
             let now = p.inner.clock.now();
-            let result = p.inner.state.meter(now, &served, sink.as_ref()).await;
+            let limit = p.inner.options.meter_read_timeout;
+            let result = p
+                .inner
+                .state
+                .meter(now, &served, sink.as_ref(), limit)
+                .await;
             if result.is_err() {
                 p.inner.served.restore(served);
             }

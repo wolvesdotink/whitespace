@@ -8,7 +8,9 @@
 //! 2. Plain reads, which lock nothing: the stored provider clock (the
 //!    reading T is the later of it and the system time, as a usage read
 //!    takes it, and is not stored) and the metering cursor. Then one
-//!    statement, so one snapshot, reads everything the step charges: the
+//!    statement, so one snapshot, under the read's time limit
+//!    ([`ProviderOptions::meter_read_timeout`](crate::ProviderOptions)),
+//!    reads everything the step charges: the
 //!    holds with a size that were live at the cursor, grouped by account
 //!    and by the reading at which they ended, the platform's bytes grouped
 //!    the same way, and the uploader of each object served since the last
@@ -17,6 +19,9 @@
 //!    the platform totals and the served bytes of a step all see the same
 //!    holds.
 //! 3. The sink, which may lock account standings and writes the outbox.
+//!    It may set a time limit for the rest of the transaction; a server
+//!    time limit that ends a statement from here on is reported as the
+//!    sink's, [`MeteringPart::Sink`].
 //! 4. The cursor moves from the value step 2 read to T, by a statement
 //!    that changes the row only if it still holds that value, or inserts
 //!    it if there was none. If another step moved it first, nothing
@@ -41,6 +46,7 @@
 //! bytes at each moment of the interval.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use sqlx::{Postgres, Transaction};
 use time::Date;
@@ -50,17 +56,23 @@ use ws_protocol::{AccountId, ContentId, UnixTime};
 use super::{
     PgStateStore, decode_account, decode_content_id, decode_time, encode_time, peek_clock,
 };
-use crate::meter::{Metered, ServedTotals, UsageReport, UsageSink, overflow, split_days};
-use crate::{StorageError, rules};
+use crate::meter::{
+    Metered, ServedTotals, SinkTimedOut, UsageReport, UsageSink, overflow, split_days,
+};
+use crate::{MeteringPart, StorageError, rules};
 
 impl PgStateStore {
     /// Runs one metering step at the system time `now`: charges stored
     /// bytes since the last step and `served`, and hands the usage to
-    /// `sink` in the step's transaction. See `crate::meter`.
+    /// `sink` in the step's transaction. The read of the holds may run for
+    /// `read_timeout`, or for a shorter statement timeout the session
+    /// inherits. See `crate::meter`.
     ///
     /// # Errors
     ///
-    /// A [`StorageError`] if the database or the sink fails, or
+    /// A [`StorageError`] if the database or the sink fails,
+    /// [`StorageError::MeteringTimedOut`] if the read of the holds or the
+    /// sink's part ran past its time limit, or
     /// [`StorageError::MeteringRaced`] if another step moved the cursor
     /// meanwhile. Nothing commits then, and the caller keeps `served`.
     pub async fn meter(
@@ -68,6 +80,7 @@ impl PgStateStore {
         now: UnixTime,
         served: &ServedTotals,
         sink: &dyn UsageSink,
+        read_timeout: Duration,
     ) -> Result<Metered, StorageError> {
         let mut tx = self.begin().await?;
         let clock = peek_clock(&mut tx, now).await?;
@@ -101,7 +114,7 @@ impl PgStateStore {
         // count of accounts and the uploaders.
         let from = interval.map_or(clock, |(from, _)| from);
         let ids: BTreeSet<ContentId> = served.objects.keys().map(|(_, id)| *id).collect();
-        let read = read_holds(&mut tx, from, clock, &ids).await?;
+        let read = read_holds_within(&mut tx, from, clock, &ids, read_timeout).await?;
         // The reading at which a group of holds stops being charged.
         let end = |ended: Option<UnixTime>| {
             ended
@@ -153,13 +166,29 @@ impl PgStateStore {
                 .map(|((day, kind), amount)| (day, kind, amount))
                 .collect(),
         };
-        if !report.is_empty() {
-            sink.record(&mut tx, &report)
-                .await
-                .map_err(|err| StorageError::Metering(err.to_string()))?;
+        let sank = !report.is_empty();
+        if sank {
+            sink.record(&mut tx, &report).await.map_err(|err| {
+                if err.is::<SinkTimedOut>() {
+                    StorageError::MeteringTimedOut(MeteringPart::Sink)
+                } else {
+                    StorageError::Metering(err.to_string())
+                }
+            })?;
         }
-        move_cursor(&mut tx, cursor, clock).await?;
-        tx.commit().await?;
+        // After the sink, a server time limit is the one the sink set.
+        let sink_limit = |err: StorageError| match err {
+            StorageError::Database(db) if sank && is_timeout(&db) => {
+                StorageError::MeteringTimedOut(MeteringPart::Sink)
+            }
+            other => other,
+        };
+        move_cursor(&mut tx, cursor, clock)
+            .await
+            .map_err(sink_limit)?;
+        tx.commit()
+            .await
+            .map_err(|err| sink_limit(StorageError::Database(err)))?;
         Ok(Metered {
             interval,
             stored_accounts,
@@ -195,6 +224,56 @@ struct HoldRead {
     /// on it at T, if no other account held the object between the cursor
     /// and T.
     uploaders: BTreeMap<ContentId, AccountId>,
+}
+
+/// The SQLSTATEs of the server's time limits: `query_canceled`, which a
+/// statement timeout raises, an idle transaction timeout and a transaction
+/// timeout.
+const TIMEOUT_STATES: [&str; 3] = ["57014", "25P03", "25P04"];
+
+/// Whether `error` is one of the server's time limits ending a statement
+/// or the session.
+fn is_timeout(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Database(db) => db
+            .code()
+            .is_some_and(|code| TIMEOUT_STATES.contains(&code.as_ref())),
+        _ => false,
+    }
+}
+
+/// [`read_holds`] under a statement timeout of `limit`, or of a shorter
+/// one the session inherits. The statement timeout is back at its value
+/// before for the rest of the step.
+async fn read_holds_within(
+    tx: &mut Transaction<'static, Postgres>,
+    from: UnixTime,
+    clock: UnixTime,
+    ids: &BTreeSet<ContentId>,
+    limit: Duration,
+) -> Result<HoldRead, StorageError> {
+    let millis = i64::try_from(limit.as_millis().clamp(1, i32::MAX as u128)).unwrap_or(1);
+    // The inherited value is in milliseconds; zero means no limit.
+    let (previous, _): (String, String) = sqlx::query_as(
+        "SELECT s.setting, set_config('statement_timeout', \
+             CASE WHEN s.setting::bigint = 0 OR s.setting::bigint > $1 \
+                 THEN $1::text ELSE s.setting END, true) \
+         FROM (SELECT setting FROM pg_settings WHERE name = 'statement_timeout') s",
+    )
+    .bind(millis)
+    .fetch_one(&mut **tx)
+    .await?;
+    let read = match read_holds(tx, from, clock, ids).await {
+        Err(StorageError::Database(err)) if is_timeout(&err) => {
+            return Err(StorageError::MeteringTimedOut(MeteringPart::Read));
+        }
+        other => other?,
+    };
+    sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+        .bind(previous)
+        .execute(&mut **tx)
+        .await?;
+    Ok(read)
 }
 
 /// One row of [`read_holds`]: a tag, then the columns that tag uses.

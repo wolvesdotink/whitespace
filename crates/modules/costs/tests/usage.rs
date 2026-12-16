@@ -347,7 +347,12 @@ async fn the_export_holds_the_current_day_only_once_it_is_over(pool: PgPool) {
     let days = |records: &[serde_json::Value]| -> Vec<String> {
         records
             .iter()
-            .map(|record| record["data"]["day"].as_str().unwrap_or_default().to_owned())
+            .map(|record| {
+                record["data"]["day"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
             .collect()
     };
     // 2026-12-16T12:00:00Z: the 16th is not over, the 17th not begun.

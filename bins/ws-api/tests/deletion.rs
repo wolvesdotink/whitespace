@@ -98,6 +98,8 @@ async fn start_hosted(pool: &PgPool) -> (Setup, Hosted, TempDir) {
         limits: ws_media::Limits::default(),
         sweep_interval: std::time::Duration::from_secs(60),
         meter_interval: std::time::Duration::from_secs(3600),
+        meter_lock_timeout: ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
+        meter_read_timeout: ws_storage::DEFAULT_METER_READ_TIMEOUT,
     };
     let provider_pool = PgPoolOptions::new()
         .max_connections(2)

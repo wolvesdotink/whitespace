@@ -65,13 +65,32 @@ pub struct AccountUsage {
 
 /// The options of a [`Provider`](crate::Provider), see
 /// [`Provider::with_options`](crate::Provider::with_options).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ProviderOptions {
     /// Which accounts the provider stores for, and their limits.
     pub uploads: UploadPolicy,
     /// How a download watches whether its object is still live, see
     /// [`Download::ended`](crate::Download::ended).
     pub watch: WatchTimings,
+    /// How long the one statement of a metering step that reads the holds
+    /// may run, [`DEFAULT_METER_READ_TIMEOUT`] by default. A shorter
+    /// statement timeout the session inherits stays in force. A read that
+    /// runs longer fails the step with
+    /// [`MeteringPart::Read`](crate::MeteringPart::Read).
+    pub meter_read_timeout: Duration,
+}
+
+/// The default of [`ProviderOptions::meter_read_timeout`]: 30 seconds.
+pub const DEFAULT_METER_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+impl Default for ProviderOptions {
+    fn default() -> Self {
+        Self {
+            uploads: UploadPolicy::default(),
+            watch: WatchTimings::default(),
+            meter_read_timeout: DEFAULT_METER_READ_TIMEOUT,
+        }
+    }
 }
 
 /// Which accounts a provider stores for, and how much each may use.

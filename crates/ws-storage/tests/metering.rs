@@ -613,7 +613,12 @@ impl UsageSink for Interloper {
         Box::pin(async move {
             let inner = Recorder::default();
             self.store
-                .meter(self.now, &Default::default(), &inner)
+                .meter(
+                    self.now,
+                    &Default::default(),
+                    &inner,
+                    ws_storage::DEFAULT_METER_READ_TIMEOUT,
+                )
                 .await
                 .map_err(|err| err.to_string())?;
             Ok(())
@@ -635,7 +640,14 @@ async fn two_steps_at_once_charge_the_time_once(pool: PgPool) {
         store: store.clone(),
         now: f.now(),
     };
-    let raced = store.meter(f.now(), &Default::default(), &interloper).await;
+    let raced = store
+        .meter(
+            f.now(),
+            &Default::default(),
+            &interloper,
+            ws_storage::DEFAULT_METER_READ_TIMEOUT,
+        )
+        .await;
     assert!(
         matches!(raced, Err(StorageError::MeteringRaced)),
         "{raced:?}"
@@ -643,4 +655,53 @@ async fn two_steps_at_once_charge_the_time_once(pool: PgPool) {
     // The interloper's step committed and moved the cursor; the outer one
     // committed nothing.
     assert_eq!(store.metering_cursor().await.unwrap(), Some(t(T0 + 300)));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_read_of_the_holds_past_its_limit_commits_nothing(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    f.put(&object(16, 100)).await;
+    meter(&f, &sink).await;
+    f.clock.advance(60);
+    // Another transaction keeps the holds from being read.
+    let mut blocker = f.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE storage.account_holds IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let store = PgStateStore::new(f.pool.clone());
+    let failed = store
+        .meter(
+            f.now(),
+            &Default::default(),
+            sink.as_ref(),
+            std::time::Duration::from_millis(200),
+        )
+        .await;
+    assert!(
+        matches!(
+            failed,
+            Err(StorageError::MeteringTimedOut(
+                ws_storage::MeteringPart::Read
+            ))
+        ),
+        "{failed:?}"
+    );
+    blocker.rollback().await.unwrap();
+    assert_eq!(store.metering_cursor().await.unwrap(), Some(t(T0)));
+    assert!(sink.reports().is_empty());
+
+    // The next step charges the whole time.
+    let metered = meter(&f, &sink).await;
+    assert_eq!(metered.interval, Some((t(T0), t(T0 + 60))));
+    assert_eq!(
+        amount(
+            &sink.last(),
+            UPLOADER,
+            day_of(t(T0)),
+            UsageKind::StoredByteSeconds
+        ),
+        100 * 60
+    );
 }

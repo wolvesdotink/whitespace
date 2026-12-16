@@ -296,6 +296,15 @@ pub type SinkFuture<'a> = Pin<Box<dyn Future<Output = Result<(), SinkError>> + S
 /// served counts for the next step.
 pub type SinkError = Box<dyn std::error::Error + Send + Sync + 'static>;
 
+/// The error a sink returns when its part of the step ran past the time
+/// limit it set. The step reports it as
+/// [`StorageError::MeteringTimedOut`] with
+/// [`MeteringPart::Sink`](crate::MeteringPart::Sink), so the caller can
+/// tell it from other failures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the sink ran past its time limit")]
+pub struct SinkTimedOut;
+
 /// Where a metering step hands its usage: in the hub, the outbox, through
 /// `ws_core::publish`. The provider is not a module, so this is how its
 /// usage reaches the costs module.
@@ -306,6 +315,10 @@ pub trait UsageSink: Send + Sync + 'static {
     /// provider's ownership fence when this is called, so a sink may lock
     /// the standing of accounts first, as `ws_core::AccountStanding`
     /// requires, and leave out the accounts the hub deleted.
+    ///
+    /// A sink that limits its own time returns [`SinkTimedOut`] when the
+    /// limit ends it. A statement of the step after the sink that fails on
+    /// a server time limit counts as the sink's too.
     fn record<'a>(
         &'a self,
         tx: &'a mut Transaction<'static, Postgres>,

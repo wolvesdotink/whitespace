@@ -27,21 +27,13 @@ use std::time::Duration;
 use sqlx::{Postgres, Transaction};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, warn};
+use tracing::{debug, error, warn};
 use ws_core::{AccountStanding, PlatformEntry, Standing, UsageEntry, UsageRecorded};
 use ws_protocol::AccountId;
 use ws_storage::{
-    METERING_SOURCE, Metered, SinkError, SinkFuture, StorageError, UsageReport, UsageSink,
+    METERING_SOURCE, Metered, MeteringPart, SinkError, SinkFuture, SinkTimedOut, StorageError,
+    UsageReport, UsageSink,
 };
-
-/// How long each statement may run from the moment the sink locks account
-/// standings to the end of the step: one second. The step runs three such
-/// statements after the lock (the lock itself, the publish of every event
-/// and the move of the metering cursor), so it holds the standings for
-/// about three seconds at most, below the five seconds an account
-/// deletion waits for a lock. A step that runs out of time fails and
-/// commits nothing; its served bytes wait for the next step.
-pub const SINK_STATEMENT_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Publishes a metering step's usage through the outbox, leaving out
 /// every account that is not active.
@@ -53,39 +45,119 @@ pub const SINK_STATEMENT_TIMEOUT: Duration = Duration::from_secs(1);
 /// the costs module's erasure finds what it wrote. So no event names an
 /// account after its erasure finished.
 ///
-/// From the lock on, every statement of the step runs under
-/// [`SINK_STATEMENT_TIMEOUT`], and all events go out in one statement, so
-/// a slow step never makes a deletion wait past its lock timeout.
+/// # How long it holds the standings
+///
+/// Right before the lock, the sink arms the server's `transaction_timeout`
+/// with its limit (`WS_STORAGE_METER_LOCK_TIMEOUT_MS`, 3 seconds by
+/// default) and sets `statement_timeout` to the same value. From then on
+/// the step runs four statements (the lock, the read of deleted accounts,
+/// the publish of every event and the move of the metering cursor) and its
+/// commit, and the server ends the transaction, and the session with it,
+/// when the limit passes, also while the hub process is between two
+/// statements or no longer talks to the server. So the step holds the
+/// standings for at most that limit, which the configuration keeps at
+/// least one second below the five seconds an account deletion waits for
+/// a lock ([`crate::config::max_meter_lock_timeout`]). Postgres keeps the
+/// transaction timer that `BEGIN` armed when the setting changes to
+/// another positive value, so the sink clears it and sets its own in one
+/// statement, as the account export does. A shorter limit the session
+/// inherits stays in force.
+///
+/// A step that runs out of time commits nothing, fails with
+/// [`StorageError::MeteringTimedOut`], and its served bytes wait for the
+/// next step. All events go out in one statement, so the time does not
+/// grow with the number of events beyond that statement's own work. The
+/// lock and the publish do grow with the number of accounts the step
+/// charges: `bins/ws-api/tests/metering.rs` shows that a step with
+/// [`TESTED_HOLDERS`] accounts fits the default limit.
 pub struct OutboxSink {
     standing: Arc<dyn AccountStanding>,
+    limit: Duration,
 }
 
+/// How many charged accounts one metering step is tested for: 10,000.
+pub const TESTED_HOLDERS: usize = 10_000;
+
 impl OutboxSink {
-    /// A sink that asks `standing` whether an account was deleted.
-    pub fn new(standing: impl AccountStanding) -> Self {
+    /// A sink that asks `standing` whether an account was deleted, and
+    /// holds the standings for at most `limit`.
+    pub fn new(standing: impl AccountStanding, limit: Duration) -> Self {
         Self {
             standing: Arc::new(standing),
+            limit,
         }
     }
 }
 
+/// The SQLSTATEs of the server's time limits: `query_canceled`, which a
+/// statement timeout raises, an idle transaction timeout and a transaction
+/// timeout.
+const TIMEOUT_STATES: [&str; 3] = ["57014", "25P03", "25P04"];
+
+/// Whether `error` is one of the server's time limits.
+fn is_timeout(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Database(db) => db
+            .code()
+            .is_some_and(|code| TIMEOUT_STATES.contains(&code.as_ref())),
+        _ => false,
+    }
+}
+
+/// What the sink returns for a failed statement: [`SinkTimedOut`] for a
+/// time limit, else the error as a log line may hold it.
+fn sink_error(error: &sqlx::Error) -> SinkError {
+    if is_timeout(error) {
+        Box::new(SinkTimedOut)
+    } else {
+        ws_core::loggable_database_error(error).into()
+    }
+}
+
+/// Sets `statement_timeout` and `transaction_timeout` to `limit` from now
+/// on, each unless the session already has a shorter one.
+async fn arm(tx: &mut Transaction<'static, Postgres>, limit: Duration) -> Result<(), SinkError> {
+    let millis = i64::try_from(limit.as_millis().clamp(1, i32::MAX as u128)).unwrap_or(1);
+    let (statement, transaction): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT setting::bigint FROM pg_settings WHERE name = 'statement_timeout'), \
+                (SELECT setting::bigint FROM pg_settings WHERE name = 'transaction_timeout')",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|err| sink_error(&err))?;
+    // Zero means no limit.
+    let longer = |inherited: i64| inherited == 0 || inherited > millis;
+    let statement = if longer(statement) { millis } else { statement };
+    let set = if longer(transaction) {
+        sqlx::query(
+            "SELECT set_config('statement_timeout', $1, true), \
+                    set_config('transaction_timeout', '0', true), \
+                    set_config('transaction_timeout', $2, true)",
+        )
+        .bind(statement.to_string())
+        .bind(millis.to_string())
+    } else {
+        // The timer `BEGIN` armed with the shorter inherited value runs on.
+        sqlx::query("SELECT set_config('statement_timeout', $1, true)").bind(statement.to_string())
+    };
+    set.execute(&mut **tx)
+        .await
+        .map_err(|err| sink_error(&err))?;
+    Ok(())
+}
+
 async fn record(
     standing: &dyn AccountStanding,
+    limit: Duration,
     tx: &mut Transaction<'static, Postgres>,
     report: &UsageReport,
 ) -> Result<(), SinkError> {
     let mut accounts: Vec<AccountId> = report.accounts.iter().map(|(a, _, _, _)| *a).collect();
     accounts.sort_unstable();
     accounts.dedup();
-    // `SET LOCAL` lasts until the step's transaction ends, so it bounds
-    // the move of the cursor and the commit's statements too.
-    let millis = SINK_STATEMENT_TIMEOUT.as_millis();
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SET LOCAL statement_timeout = {millis}"
-    )))
-    .execute(&mut **tx)
-    .await
-    .map_err(|err| ws_core::loggable_database_error(&err))?;
+    // The limits last until the step's transaction ends, so they bound the
+    // move of the cursor and the commit too.
+    arm(tx, limit).await?;
     let standings = if accounts.is_empty() {
         Vec::new()
     } else {
@@ -93,8 +165,8 @@ async fn record(
             .lock_standing(tx, &accounts)
             .await
             .map_err(|err| match err {
-                ws_core::LookupError::Database(err) => ws_core::loggable_database_error(&err),
-                other => other.to_string(),
+                ws_core::LookupError::Database(err) => sink_error(&err),
+                other => other.to_string().into(),
             })?
     };
     if standings.len() != accounts.len() {
@@ -120,7 +192,10 @@ async fn record(
     let events = UsageRecorded::batches(METERING_SOURCE, entries, platform);
     ws_core::publish_all(tx, &events)
         .await
-        .map_err(|err| ws_core::loggable_error(&err))?;
+        .map_err(|err| match err {
+            ws_core::Error::Database(err) => sink_error(&err),
+            other => ws_core::loggable_error(&other).into(),
+        })?;
     Ok(())
 }
 
@@ -130,7 +205,7 @@ impl UsageSink for OutboxSink {
         tx: &'a mut Transaction<'static, Postgres>,
         report: &'a UsageReport,
     ) -> SinkFuture<'a> {
-        Box::pin(record(self.standing.as_ref(), tx, report))
+        Box::pin(record(self.standing.as_ref(), self.limit, tx, report))
     }
 }
 
@@ -139,6 +214,49 @@ pub fn loggable(error: &StorageError) -> String {
     match error {
         StorageError::Database(err) => ws_core::loggable_database_error(err),
         other => other.to_string(),
+    }
+}
+
+/// The setting that bounds `part` of a metering step.
+pub fn timeout_setting(part: MeteringPart) -> &'static str {
+    match part {
+        MeteringPart::Read => crate::config::METER_READ_TIMEOUT,
+        _ => crate::config::METER_LOCK_TIMEOUT,
+    }
+}
+
+/// Why the hub refuses to start after the first metering step failed:
+/// for a step that ran out of time, the setting to raise.
+pub fn start_failure(error: &StorageError) -> String {
+    match error {
+        StorageError::MeteringTimedOut(part) => {
+            let setting = timeout_setting(*part);
+            let bound = match part {
+                MeteringPart::Read => String::new(),
+                _ => format!(
+                    ", up to {} milliseconds",
+                    crate::config::max_meter_lock_timeout().as_millis()
+                ),
+            };
+            format!(
+                "metering step exceeded its statement timeout in {part}. The hub does not \
+                 start until a step succeeds; raise {setting}{bound}"
+            )
+        }
+        other => loggable(other),
+    }
+}
+
+/// Logs a failed metering step: a step that ran out of time as an error of
+/// its own that names the setting, any other failure as a warning.
+fn log_failure(error: &StorageError, what: &'static str) {
+    match error {
+        StorageError::MeteringTimedOut(part) => error!(
+            setting = timeout_setting(*part),
+            part = %part,
+            "metering step exceeded its statement timeout"
+        ),
+        other => warn!(error = %loggable(other), "{what}"),
     }
 }
 
@@ -169,7 +287,7 @@ pub async fn first_step(
         match step().await {
             Ok(metered) => return Ok(metered),
             Err(error) if attempt < attempts => {
-                warn!(error = %loggable(&error), attempt, "the first metering step failed");
+                log_failure(&error, "the first metering step failed");
                 tokio::time::sleep(pause).await;
                 pause = pause.saturating_mul(2);
                 attempt += 1;
@@ -211,7 +329,7 @@ impl Meter {
                     Ok(metered) => {
                         debug!(?metered.interval, metered.stored_accounts, "usage metered")
                     }
-                    Err(error) => warn!(error = %loggable(&error), "metering usage failed"),
+                    Err(error) => log_failure(&error, "metering usage failed"),
                 }
             }
         });
@@ -253,7 +371,7 @@ impl Meter {
                 Ok(Ok(_)) => return,
                 Ok(Err(StorageError::MeteringRaced)) if attempt == 1 => {}
                 Ok(Err(error)) => {
-                    warn!(error = %loggable(&error), "the last metering step failed");
+                    log_failure(&error, "the last metering step failed");
                     return;
                 }
                 Err(_) => {
@@ -382,6 +500,26 @@ mod tests {
         let meter = Meter::start(scripted.step(), Duration::from_secs(86_400));
         meter.stop(Duration::from_secs(10)).await;
         assert_eq!(scripted.log(), ["start 1", "end 1", "start 2", "end 2"]);
+    }
+
+    #[test]
+    fn a_start_that_ran_out_of_time_names_the_setting() {
+        let locked = start_failure(&StorageError::MeteringTimedOut(MeteringPart::Sink));
+        assert!(
+            locked.starts_with("metering step exceeded its statement timeout"),
+            "{locked}"
+        );
+        assert!(locked.contains("raise WS_STORAGE_METER_LOCK_TIMEOUT_MS, up to 4000"));
+        let read = start_failure(&StorageError::MeteringTimedOut(MeteringPart::Read));
+        assert!(read.starts_with("metering step exceeded its statement timeout"));
+        assert!(
+            read.contains("raise WS_STORAGE_METER_READ_TIMEOUT_MS"),
+            "{read}"
+        );
+        assert_eq!(
+            start_failure(&StorageError::MeteringRaced),
+            "another metering step ran at the same time"
+        );
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]

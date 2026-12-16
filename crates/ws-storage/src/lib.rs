@@ -158,14 +158,17 @@ pub use backend::{ClaimReleased, ClaimSignal, StagedWriter, StorageBackend};
 #[cfg(unix)]
 pub use backend::{FsBackend, FsClaim, FsFence};
 pub use clock::{ManualClock, OsClock, SystemClock};
-pub use error::{ProviderError, Refusal, StorageError};
+pub use error::{MeteringPart, ProviderError, Refusal, StorageError};
 pub use ids::{BackendId, GenerationId, UploadId};
 pub use keys::{Cutoffs, DuplicateHubKey, HubGrantKey, HubKeys, KeySource};
 pub use meter::{
-    MAX_SERVED_KEYS, METERING_SOURCE, Metered, ServedTotals, SinkError, SinkFuture, UsageReport,
-    UsageSink,
+    MAX_SERVED_KEYS, METERING_SOURCE, Metered, ServedTotals, SinkError, SinkFuture, SinkTimedOut,
+    UsageReport, UsageSink,
 };
-pub use policy::{AccountLimits, AccountUsage, ProviderOptions, UploadPolicy, WatchTimings};
+pub use policy::{
+    AccountLimits, AccountUsage, DEFAULT_METER_READ_TIMEOUT, ProviderOptions, UploadPolicy,
+    WatchTimings,
+};
 pub use provider::{
     ByteRange, CHUNK_LEN, Conditional, DelistApplied, DelistStatus, Download, Provider,
     RangeRequest, RecoveryReport, SweepReport, Upload, UploadReceipt,
