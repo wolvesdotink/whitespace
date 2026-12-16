@@ -317,45 +317,56 @@ function TimelineEntry({
 
 /**
  * The author of a post: initials, the name and the handle, each its own
- * line so a right-to-left name keeps its direction. A link to the author's
- * page when there is one, with a target of at least 44 pt.
+ * line so a right-to-left name keeps its direction. The name and the handle
+ * are a link to the author's page when there is one, with a target of at
+ * least 44 pt. The initials sit beside the link, not in it: they are drawn
+ * text that screen readers skip, and inside the link they would be part of
+ * its visible label but not of its name (WCAG 2.5.3, label in name).
  */
 export function BylineView({ byline }: { byline: TimelineByline }) {
   const theme = useTheme();
   const surface = useSurface();
-  const content = (
-    <>
-      <Avatar name={byline.name} />
-      <View style={{ flexShrink: 1, minWidth: 0 }}>
-        <Text variant="label">{byline.name}</Text>
-        {byline.handle !== undefined && (
-          <Text variant="caption" tone="muted">
-            {byline.handle}
-          </Text>
-        )}
-      </View>
-    </>
+  const names = (
+    <View style={{ flexShrink: 1, minWidth: 0 }}>
+      <Text variant="label">{byline.name}</Text>
+      {byline.handle !== undefined && (
+        <Text variant="caption" tone="muted">
+          {byline.handle}
+        </Text>
+      )}
+    </View>
   );
-  const row = {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.space.sm,
-    minHeight: theme.touch.min,
-  } as const;
-  if (byline.open === undefined) return <View style={row}>{content}</View>;
   return (
-    <Pressable
-      role="link"
-      aria-label={byline.open.label}
-      onPress={byline.open.onPress}
-      style={({ pressed }) => ({
-        ...row,
-        borderRadius: theme.radius.pill,
-        backgroundColor: pressed ? surface.pressed : undefined,
-      })}
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: theme.space.sm,
+        minHeight: theme.touch.min,
+      }}
     >
-      {content}
-    </Pressable>
+      <Avatar name={byline.name} />
+      {byline.open === undefined ? (
+        names
+      ) : (
+        <Pressable
+          role="link"
+          aria-label={byline.open.label}
+          onPress={byline.open.onPress}
+          style={({ pressed }) => ({
+            flexShrink: 1,
+            minWidth: 0,
+            minHeight: theme.touch.min,
+            justifyContent: "center",
+            paddingHorizontal: theme.space.xs,
+            borderRadius: theme.radius.pill,
+            backgroundColor: pressed ? surface.pressed : undefined,
+          })}
+        >
+          {names}
+        </Pressable>
+      )}
+    </View>
   );
 }
 
