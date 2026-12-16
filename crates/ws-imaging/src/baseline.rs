@@ -25,12 +25,15 @@
 //! - [`Colours`]: the YCbCr to RGB conversion of `jdcolor.c`
 //!   (`build_ycc_rgb_table`, `ycc_rgb_convert`).
 //!
-//! libjpeg-turbo's SIMD routines for x86 compute the inverse DCT in 16-bit
-//! lanes and clamp its output by saturation, where its C routine keeps 32
-//! bits and masks the output into a table. The two agree only while every
-//! 16-bit lane holds its value and the output stays inside the table's
-//! clamping span, so [`transform`] refuses a block that leaves either: then
-//! every decoder that computes the same transform agrees with both.
+//! libjpeg-turbo's SIMD routines hold values in 16-bit lanes: their
+//! multiplications and sums wrap there, and their narrowing steps
+//! saturate, where the C routine keeps 32 bits and masks only its output
+//! into the range-limit table. They agree only while every 16-bit lane
+//! holds its value and the output stays inside the table's clamping span,
+//! so [`transform`] refuses a block that leaves either: then every decoder
+//! that computes the same transform agrees with them. The output bound
+//! implies the 16-bit ones (the crate README gives the proof); those checks
+//! stay as a second line.
 //!
 //! This software is based in part on the work of the Independent JPEG
 //! Group. The routines follow libjpeg-turbo's source, under the IJG
