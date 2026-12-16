@@ -14,7 +14,8 @@ module.exports = {
       preset: "jest-expo",
       setupFiles: ["./jest.setup.ts"],
       transformIgnorePatterns,
-      testPathIgnorePatterns: ["/node_modules/", "\\.web\\.test\\.tsx?$"],
+      // Tests named *.hub.test.tsx need a running hub: see jest.hub.config.js.
+      testPathIgnorePatterns: ["/node_modules/", "\\.web\\.test\\.tsx?$", "\\.hub\\.test\\.tsx?$"],
     },
     {
       // Tests named *.web.test.tsx run the web build with react-native-web in

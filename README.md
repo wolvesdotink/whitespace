@@ -87,6 +87,13 @@ pnpm test
 pnpm --filter @whitespace/mobile export:web
 ```
 
+The client tests against a real hub need Rust and `DATABASE_URL`, since each starts its own test hub (`bins/ws-api/examples/test_hub.rs`):
+
+```sh
+pnpm --filter @whitespace/crypto test:hub
+pnpm --filter @whitespace/mobile test:hub
+```
+
 `pnpm typecheck` and `pnpm test` run in every workspace package that has the script. The app's `typecheck` first generates the types for typed routes, so a link to a route that does not exist is a type error.
 
 CI runs these checks on every pull request. It also runs `cargo deny check` for advisories, licences and sources, a secret scan, and `cargo check` of `ws-crypto`, `ws-protocol` and `ws-mls` for the iOS, Android and WebAssembly targets.
@@ -119,6 +126,19 @@ A web build can call a hub on another origin, such as the app at `http://localho
 Run `npx expo-doctor` in `apps/mobile` after you change dependencies. Add Expo packages with `npx expo install`, so their versions match the SDK.
 
 The app follows the system's light or dark setting.
+
+### Run the app against a hub on your machine
+
+Accounts work in the web build only for now. The app needs the hub's address and its root key, both read when Metro bundles. Start the hub as in "Run the API and the worker" below. The hub sends no CORS headers, so the dev server forwards the hub's routes to it and the page calls its own origin. From the repository root:
+
+```sh
+export WS_HUB_PROXY=http://127.0.0.1:8080
+export EXPO_PUBLIC_HUB_URL=/
+export EXPO_PUBLIC_HUB_ROOT_KEY=$(openssl base64 -A -in .hub/root/root.public)
+pnpm --filter @whitespace/mobile web
+```
+
+`EXPO_PUBLIC_HUB_URL=/` means the page's own origin, and `WS_HUB_PROXY` names the hub the dev server forwards to. The dev server forwards every route of `api/openapi.json`, and only requests from this machine that name `localhost`, `127.0.0.1` or `[::1]` in their `Host` header: a request from the network gets 403, so `expo start` on the network does not open the local hub to it, and neither does a page of another site whose name resolves to this machine. A hub over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`, so a phone on the network cannot use a local hub this way. If `EXPO_PUBLIC_HUB_URL` names a path, such as `https://example.org/hub`, every request is signed with that path, and the hub must see the same path: a reverse proxy in front of it must not strip or add a prefix. Restart Metro with `--clear` after you change an `EXPO_PUBLIC_` variable, since Metro caches the bundle. Without these variables the profile tab says that the build is not connected to Whitespace, and on iOS and Android that accounts are not in this build yet. The app README, [apps/mobile/README.md](apps/mobile/README.md), says where the web build keeps the keys and what protects them.
 
 ## Design system
 
