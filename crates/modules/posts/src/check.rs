@@ -250,7 +250,8 @@ pub(crate) fn publishable(
         let Some((_, size)) = hints.iter().find(|(id, _)| *id == image.original()) else {
             return Err(refuse(
                 Code::MediaNotScanned,
-                "The hub holds no pixel size for this image. Register its manifest again.",
+                "The hub holds no pixel size for this image. Register its manifest again; \
+                 if the hub still holds none, upload the image again in a new manifest.",
             ));
         };
         if !image.aspect_ratio().matches(size.width, size.height) {

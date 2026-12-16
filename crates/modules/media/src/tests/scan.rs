@@ -1372,6 +1372,76 @@ async fn registering_a_manifest_without_hints_again_scans_its_objects(pool: PgPo
     assert_eq!(site.storage.state().fetches, fetches + 2);
 }
 
+/// An accepted manifest stays accepted when the scan for its hints finds
+/// an object gone: the registration answers with the first receipt, as
+/// every retry does, and not with the refusal of a first registration.
+#[sqlx::test(migrations = false)]
+async fn registering_again_answers_the_first_receipt_when_an_object_is_gone(pool: PgPool) {
+    let (site, _) = site_with(pool, Arc::new(ImageScanner::new()), 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let (envelope, images) = two_images(&quill);
+    let ids: Vec<ContentId> = images
+        .iter()
+        .map(|(bytes, _)| site.storage.put(bytes))
+        .collect();
+    let first = site.register(&quill, &envelope).await;
+    first.assert_status(StatusCode::CREATED);
+    // The state migration 4 leaves, and the provider lost an object since.
+    sqlx::query("DELETE FROM media.scanned_objects")
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    site.storage.lose(ids[0]);
+
+    for _ in 0..2 {
+        let again = site.register(&quill, &envelope).await;
+        again.assert_status(StatusCode::OK);
+        assert_eq!(again.body["received_at"], first.body["received_at"]);
+    }
+    // Nothing is scanned while an object is absent, so no hints are kept.
+    assert_eq!(hints_of(&site.pool, &[ContentId::of(&envelope)]).await, []);
+}
+
+/// The same when the scanner now refuses an object it once accepted: the
+/// refusal is kept as a verdict, the other object gets its hints, and the
+/// manifest stays accepted.
+#[sqlx::test(migrations = false)]
+async fn registering_again_answers_the_first_receipt_when_the_scan_refuses(pool: PgPool) {
+    let scanner = Scripted::refusing(&[]);
+    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let (stays, refused) = (object(1, 100), object(2, 100));
+    let stays_id = site.storage.put(&stays);
+    site.storage.put(&refused);
+    let envelope = quill.manifest(&[&stays, &refused]);
+    let first = site.register(&quill, &envelope).await;
+    first.assert_status(StatusCode::CREATED);
+    sqlx::query("DELETE FROM media.scanned_objects")
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    scanner
+        .refused
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(refused.clone());
+    let calls = scanner.calls();
+
+    let again = site.register(&quill, &envelope).await;
+    again.assert_status(StatusCode::OK);
+    assert_eq!(again.body["received_at"], first.body["received_at"]);
+    assert_eq!(scanner.calls(), calls + 2);
+    let kept = hints_of(&site.pool, &[ContentId::of(&envelope)]).await;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].content_id, stays_id);
+
+    // The refusal is a kept verdict: the next registration scans nothing.
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::OK);
+    assert_eq!(scanner.calls(), calls + 2);
+}
+
 /// The receipts of several manifests come back in one read, and an
 /// unknown id is left out.
 #[sqlx::test(migrations = false)]

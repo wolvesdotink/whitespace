@@ -80,8 +80,9 @@ pub enum Code {
     /// `manifest_not_found`: the hub serves no manifest with this id, or,
     /// for a deletion, has none of the caller with this id.
     ManifestNotFound,
-    /// `manifest_in_use`: a post the hub serves names the manifest, so the
-    /// hub keeps it. The caller deletes the post first.
+    /// `manifest_in_use`: a post the hub published and the account has not
+    /// deleted names the manifest, so the hub keeps it. The caller deletes
+    /// the post first.
     ManifestInUse,
     /// `hosted_storage_off`: this hub runs without hosted storage.
     HostedStorageOff,

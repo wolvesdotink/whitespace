@@ -537,8 +537,7 @@ async fn the_manifest_signer_is_checked_at_the_manifest_receipt_time(pool: PgPoo
         .await
         .assert_status(StatusCode::OK);
 
-    // Revoked at the manifest's receipt time: refused, and a post that
-    // names it is withheld.
+    // Revoked at the manifest's receipt time: refused.
     let phone = Creator {
         account: quill.account,
         key: device_key(6),

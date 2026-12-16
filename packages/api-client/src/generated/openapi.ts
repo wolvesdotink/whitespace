@@ -3408,7 +3408,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `manifest_in_use`: a post the hub serves names this manifest. Delete the post first. */
+            /** @description `manifest_in_use`: a post the hub published and the account has not deleted names this manifest. Delete the post first. */
             409: {
                 headers: {
                     [name: string]: unknown;

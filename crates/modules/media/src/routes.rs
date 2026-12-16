@@ -713,8 +713,8 @@ async fn get_manifest(
         ),
         (
             status = 409,
-            description = "`manifest_in_use`: a post the hub serves names this manifest. Delete \
-                           the post first.",
+            description = "`manifest_in_use`: a post the hub published and the account has not \
+                           deleted names this manifest. Delete the post first.",
             body = Problem,
             content_type = "application/problem+json",
         ),

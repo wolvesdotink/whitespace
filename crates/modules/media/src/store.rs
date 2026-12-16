@@ -878,8 +878,11 @@ pub(crate) async fn register(
                 // (migration 4) has objects without them, and posts refuse
                 // to publish with it. Registering it again scans those
                 // objects, as a first registration would, and then answers
-                // by the retry contract. A deleted manifest and a story are
-                // never published with, so they are not scanned again.
+                // by the retry contract, whatever the scan finds: the hub
+                // accepted this manifest, so an object that is gone by now
+                // or that this scanner refuses keeps no hints and changes
+                // no answer. A deleted manifest and a story are never
+                // published with, so they are not scanned again.
                 if earlier.envelope.is_some()
                     && earlier.expires_at.is_none()
                     && lacks_hints(&mut conn, &manifest_id).await?
@@ -894,7 +897,10 @@ pub(crate) async fn register(
                         &account,
                         earlier.received_at,
                     ) {
-                        scan_objects(pool, hosted, account, &manifest).await?;
+                        match scan_objects(pool, hosted, account, &manifest).await {
+                            Ok(()) | Err(Failure::Refused { .. }) => {}
+                            Err(failure) => return Err(failure),
+                        }
                     }
                 }
                 None
