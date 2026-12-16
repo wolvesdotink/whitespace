@@ -29,7 +29,7 @@ Rate limit classes of `ws-api`: `POST /media/grants` is `media_grant`, limited p
 
 ## Refusals
 
-Every refusal is an RFC 9457 problem with a stable `code`. Missing-object, size-mismatch, and hash-mismatch responses list the affected content ids in `objects`, in the manifest's order, so the app knows which to upload again. `unsupported_location` lists the entries at fault the same way.
+Every refusal is an RFC 9457 problem with a stable `code`. Missing-object, size-mismatch, and hash-mismatch responses list the affected content ids in `objects`, in the manifest's order, so the app knows which to upload again. `unsupported_location`, `media_type_not_supported` and the refusals of the scan list the entries at fault the same way.
 
 | Status | Codes |
 |---|---|
@@ -38,17 +38,17 @@ Every refusal is an RFC 9457 problem with a stable `code`. Missing-object, size-
 | 404 | `manifest_not_found` |
 | 409 | `objects_missing`, `storage_full`, `manifest_deleted`. `storage_full` answers a grant whose object would pass the account's byte limit (an object a live hold of the account already charges adds nothing), and a registration whose lease the provider refused for that limit |
 | 410 | `account_deleted`: the caller's account was deleted while the request ran. A request signed after the deletion fails earlier, at the signature check, because the account's device keys are gone |
-| 422 | `not_yet_valid`, `expired`, `unsupported_location`, `size_mismatch`, `hash_mismatch` |
+| 422 | `not_yet_valid`, `expired`, `unsupported_location`, `size_mismatch`, `hash_mismatch`, `media_type_not_supported`, and the refusals of the scan: `image_type_mismatch`, `image_over_limit`, `image_truncated`, `image_trailing_data`, `image_malformed`, `image_unsupported_orientation`, `image_location_metadata`, `image_personal_metadata` (see "Scanning") |
 | 429 | `rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. |
 | 503 | `hosted_storage_off`, `unavailable` with `Retry-After: 5` |
 
-The codes of section 18 of the storage protocol keep their names, and so do `rate_limited` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_not_found`, `account_deleted` and `hosted_storage_off` are the module's own.
+The codes of section 18 of the storage protocol keep their names, and so do `rate_limited` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_not_found`, `account_deleted`, `hosted_storage_off`, `media_type_not_supported` and the `image_` codes are the module's own.
 
 ## Registering a manifest
 
 In this order (section 8 of the storage protocol):
 
-1. Without a lock: the hub verifies the manifest against its record of the signing key at the hub clock, checks that every entry lists no location or only the hosted provider, and fetches and verifies every object it has not verified before (gate steps 1 and 2). A content id names exact bytes, so a verified content id and size stays verified.
+1. Without a lock: the hub verifies the manifest against its record of the signing key at the hub clock, checks that every entry lists no location or only the hosted provider, and fetches, verifies and scans every object it holds no verdict for (gate steps 1 to 3, see "Scanning"). A content id names exact bytes, so a verdict for a content id, size and media type holds for every later entry with the same three, while the scanner stays the same.
 2. It takes the manifest id's lock. A manifest id it has a row for is a retry. An authenticated retry of a known manifest returns its original receipt, or `manifest_deleted` if its account deleted it. The hub verifies the envelope and its account against the recorded acceptance first (`wrong_signer`, `wrong_account`), and runs no time check, so a retry after the age of a story has passed gets the same answer.
 3. It signs one lease for all objects (a manifest has at most 64, a lease may list 2048), to the story's expiry time or for one term, and delivers it on the condition that every listed object is present. The in-process provider applies the lease only when every listed object is present at the atomic lease decision. An `objects_missing` refusal from this decision leaves existing holds unchanged and creates no holds. A subsequent loss can make an object unavailable after that decision. A refusal for the account's byte limit gives `storage_full`, and the provider changed nothing. Otherwise the hub checks the acknowledgement (gate step 4).
 4. It takes the shared lock of the signing key, then reads and stores the receipt time from the hub clock, after every acknowledgement arrived.
@@ -60,7 +60,7 @@ Registration and renewal hold the exclusive manifest lock while awaiting the in-
 
 ### What a registration can leave behind
 
-For a new registration, the hub verifies objects it has no recorded verification for. It then sends one lease for the intended retention. The in-process provider applies the lease only when every listed object is present at the atomic lease decision. An `objects_missing` refusal from this decision leaves existing holds unchanged and creates no holds. A subsequent loss can make an object unavailable after that decision. If the provider applies a lease and the hub later refuses or fails to record the registration, the resulting holds can remain chargeable through the applied lease's deadline plus provider clock skew.
+For a new registration, the hub fetches, verifies and scans the objects it has no kept verdict for. It then sends one lease for the intended retention. The in-process provider applies the lease only when every listed object is present at the atomic lease decision. An `objects_missing` refusal from this decision leaves existing holds unchanged and creates no holds. A subsequent loss can make an object unavailable after that decision. If the provider applies a lease and the hub later refuses or fails to record the registration, the resulting holds can remain chargeable through the applied lease's deadline plus provider clock skew.
 
 That is the orphan-hold policy, and these are its invariants:
 
@@ -84,7 +84,7 @@ This needs a change to the storage protocol, see "Protocol change" below.
 
 ## Account deletion
 
-The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, and its grants in `media.grants`. `media.checked_objects` names no account and stays, because other manifests may name the same bytes. The events the module published name the account, and the outbox removes them when the erasure finishes.
+The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, and its grants in `media.grants`. `media.scanned_objects` names no account and stays, because other manifests may name the same bytes. The events the module published name the account, and the outbox removes them when the erasure finishes.
 
 Before it removes the grant rows, the handler ends the account at the hosted provider (`ws_storage::end_account`, rule 6 in the docs of `ws_storage::state::postgres`):
 
@@ -140,6 +140,81 @@ Grant issuance has a limit of its own, apart from upload admission: an account h
 
 Rotating the hub grant key. Certify the new key for the grant role and the old key as retired at the time T it stops signing, with `ws-rootkey certify`. Start the hub with those certificates, the new signing seed, the retired key's ML-DSA-65 verification key and T. They go in `WS_HUB_GRANT_KEY_SEED`, `WS_HUB_RETIRED_GRANT_KEY` and `WS_HUB_GRANT_KEY_ROTATED_AT`. To get the verification key, run `ws-api --print-grant-key` with the old seed in `WS_HUB_GRANT_KEY_SEED` before the rotation; it prints the key and exits without starting the server. The hosted provider keeps accepting what the old key signed through the cut-offs of section 12: grants and leases until 3900 seconds after the rotation, delist pages until 900 seconds after it. As every provider does, it stops accepting the old key once its certificates end, so no cut-off is later than the latest valid until of the old key's certificates that the hub loaded at start, plus 300 seconds. The hub signs every new grant and lease with the new key. The retired key must differ from the current one. The hub refuses to start hosted storage if no certificate retires the old key at T, if a certificate revokes it, or if a certificate retires the new key, so the hosted provider's cut-offs are the ones every provider takes from the certificates (section 6.4 of the directory protocol). After the cut-offs, remove both settings.
 
+## Scanning
+
+Step 3 of the publish gate (section 8 of the storage protocol): the hub scans every object a manifest lists before it sends the lease. `src/scan.rs` holds the scanner and its bounds, `scan_objects` in `src/store.rs` the steps.
+
+**What a scan is.** The hub scans by media type, for every role alike: original, rendition, preview, HLS playlist and segment, and roles it does not know, since section 8 makes no exception. An entry of type JPEG, PNG or WebP is fetched from the hosted provider (the only provider; another location is still `unsupported_location`), verified against its content id and size (section 5.3), and inspected by `ws-imaging` as the type the entry declares, which is the type a viewer decodes it as (section 7.1). The scanner runs with the default limits of `ws-imaging` (64 MiB of input, 16384 pixels on a side, 2^26 pixels, 512 MiB of decoder memory, one frame, 64 KiB of metadata), whose README gives the reason for each. Every object must pass. Any other type, video, AVIF, HEIC and codes the protocol does not know, is refused with `media_type_not_supported` and the entries in `objects`, before anything is fetched. An image whose entry is larger than the scanner reads is refused with `image_over_limit` without a fetch.
+
+A refusal of the scanner refuses the manifest. Its code is the scanner's code with `image_` in front, `unsupported_type` aside, which the hub never meets, because it refuses AVIF and HEIC before the scan. The detail says what to fix, and the problem names no byte of the file:
+
+| Code | The composer fixes it by |
+|---|---|
+| `image_type_mismatch` | uploading an image of the declared type |
+| `image_over_limit` | staying within the limits above, and sending a still image: animation is refused |
+| `image_truncated` | uploading the whole file |
+| `image_trailing_data` | removing what follows the image |
+| `image_malformed` | encoding again as baseline JPEG, PNG or WebP. A progressive JPEG is refused here |
+| `image_unsupported_orientation` | applying the orientation of a PNG or WebP to its pixels |
+| `image_location_metadata` | removing GPS data |
+| `image_personal_metadata` | removing the metadata `ws-imaging` lists under "Metadata" |
+
+The hub scans every object of the manifest, then answers. Objects the provider does not hold come first (`objects_missing`), then another size and other bytes, then the scan: the code of the first object the scan refused, in the manifest's order, with every object refused for that code in `objects`.
+
+What the scan does not do: it checks the structure, the limits and the metadata of an image, not what the picture shows. Moderation (`ModerationScanner` in the plan) is open work, see "Not here yet".
+
+**Where the work runs and what it costs.** Inside the registration request. The objects of one registration are scanned one after the other, each on a blocking thread (`spawn_blocking`), never on a thread of the async runtime. Before it fetches an object, a registration takes a turn: first the turn of its account, of which each account has one, then one of `SCAN_SLOTS` (2) slots of the process. So:
+
+- The memory of scanning is bounded by the slots: one scan holds up to 512 MiB that the decoder may use and the 64 MiB input, so two slots hold about 1.2 GiB at most. The time of one scan is bounded by the limits: about 0.3 seconds for a 12-megapixel photo, 4.5 seconds for the largest JPEG `ws-imaging` accepts.
+- One account scans one object at a time, however many registrations it sends at once. Its other registrations wait for its turn, and while they wait they hold no slot and no database connection. Each account has at most one waiter at the slots, and the slots serve waiters in order, so a slot goes to the waiting accounts in turn: a hostile account holds at most one slot, and a registration of another account waits at most for one scan of each account ahead of it. The rate limit class `media_manifest` (30 registrations per account in 10 minutes) bounds how much work one account can ask for.
+- A registration takes at most 64 scans. At the request timeout of `ws-api` (`WS_API_REQUEST_TIMEOUT_SECS`, 30 seconds by default) the client gets 503. A scan that has started finishes in a task of its own, keeps its verdict and frees its turn and slot only then, so the bounds hold and the retry goes on from the verdicts already kept. The composer's images take a fraction of a second each, so a post of 64 fits in one request unless the hub is busy.
+- The bounds hold per process. Two `ws-api` processes scan up to twice as much.
+
+While it waits, the client sees nothing but the open request. A story's 300 seconds (section 8, "The age of a story") run while the hub scans: a registration that waits long enough for its scans can be refused with `expired`, and the app signs the story again; the verdicts stay.
+
+**State and convergence.** The module owns the verdicts, in `media.scanned_objects`: one row for each content id, size, media type and scanner version, with the verdict, `accepted` or the refusal code. A verdict is a function of those four, so it is kept per object, not per manifest, and reused across manifests and accounts. It names no account and no manifest, and no answer shows it except as the refusal of the caller's own manifest. It tells an account only what it could compute from bytes it can fetch already: a provider serves any object to whoever knows its content id. The time a reuse saves shows that someone registered those bytes before, but not who, and the provider already shows that the bytes exist. A refused verdict is kept too, so a hostile file is decoded once.
+
+- The same manifest registered twice: the second finds every verdict and scans nothing, then gets the original receipt.
+- Two registrations at once: both wait for the account's turn, and the one that gets it second finds the verdict of the first and does not fetch again. A writer of a verdict that another process wrote first writes nothing (`ON CONFLICT DO NOTHING`), since both verdicts are the same.
+- A registration cut off after some objects, by a provider failure, the request timeout or a restart: each verdict was kept when its scan ended, so the retry scans only the rest. A restart loses only the scans that were running.
+
+The scanner version is `ws-imaging r<SCANNER_REVISION>` with the limits. A change of the limits, or a raise of `SCANNER_REVISION` for a change of `ws-imaging` that changes any verdict, makes the hub find no verdict and scan again. A manifest the hub accepted stays accepted: the gate ran when it was registered. Rows of an older version stay until a migration removes them.
+
+**What the scan yields for later.** Nothing beyond the verdict. `ws-imaging` derives the display hints of posts section 10.4 and a preview with `derive`, which costs the same decode again. This change does not store them: no route or module reads them yet, and their owner and shape belong to the change that serves them, see "Not here yet".
+
+**Failure.** Each failure has one outcome, and none keeps a verdict:
+
+| Failure | Answer | What the app does |
+|---|---|---|
+| The provider is not ready | 503 `unavailable` with `Retry-After` | Sends the same registration again |
+| The provider fails otherwise | 500 | Sends it again later |
+| The object is absent | 409 `objects_missing` | Uploads it again under a new grant |
+| The provider holds another size, or more bytes than the entry names: the fetch stops at the first chunk past the entry's size | 422 `size_mismatch` | Signs a manifest with the right size, or uploads again |
+| The bytes do not hash to the content id | 422 `hash_mismatch` | Uploads again |
+| The scanner refuses | 422 with the `image_` code; the verdict is kept | Fixes the image, uploads it as a new object and signs a new manifest |
+| The scanner panics | 500, logged, no verdict | Sends it again; the hub scans again |
+| The request times out | 503 at `ws-api`'s timeout; the scan in progress finishes and keeps its verdict | Sends it again |
+| The hub restarts mid-scan | The request ends; no verdict for the scans that ran | Sends it again |
+
+The fetch reads at most the entry's size, which is at most the scanner's 64 MiB input limit, and holds the bytes in memory for the scan. The in-process provider reads a local file and has no time bound of its own; the request timeout bounds the request.
+
+**Metering and events.** The fetch is the hub's own read (`Download::unmetered`), so it counts as served bytes for nobody, as the costs module's README already says ("The hub's own check of an upload reads the object too"). The scan publishes no event: nothing would consume one.
+
+### Decisions
+
+These are choices the owner may want different. Each names the alternative we rejected.
+
+1. **The scan runs inside the registration request.** The client keeps one request open and gets its answer at once. Rejected: a job the worker runs while the registration answers "pending", which needs a state for pending registrations, a route or an event to learn the outcome, and a change to the API and the app, for scans that take a fraction of a second for the composer's images.
+2. **Two scan slots per process, as a constant (`SCAN_SLOTS`).** It bounds the memory of scanning at about 1.2 GiB. Rejected: a setting, which can come once an operator needs another number; slots by the number of cores, which would let memory grow with them.
+3. **One scan at a time per account, with waiting.** Rejected: refusing a second registration of the same account with `rate_limited` while one scans, which would make two copies of one registration answer differently.
+4. **Verdicts kept per object, across accounts.** Rejected: verdicts per manifest or per account, which would decode the same bytes again for every manifest, refused files included, and tell nobody anything new.
+5. **Refused verdicts are kept.** A hostile file is decoded once. Rejected: keeping only accepted verdicts.
+6. **A scanner panic keeps no verdict.** A panic is a defect of the hub, not of the file. Rejected: keeping it as `image_malformed`, which would refuse a valid file for good after a bug.
+7. **The scan stays on to the end of the manifest.** The app learns every object the scan refuses for the first reason in one answer. Rejected: stopping at the first refusal, which saves work only for manifests the hub refuses, and whose verdicts are kept anyway.
+8. **Every media type but JPEG, PNG and WebP is refused, for every role.** Rejected: passing HLS playlists and segments or previews unscanned, which section 8 forbids.
+9. **The scanner version is a revision number with the limits.** Rejected: the crate's version, which the workspace does not raise per crate; a hash of the scanner's code, which no build step computes.
+10. **No display hints stored yet**, see above. Rejected: calling `derive` and keeping the hints now, which builds state nobody reads, before the posts change decides the shape.
+
 ## Protocol change
 
 Sections 8 (publish gate step 4), 9.2, 10.4 and question 4 of section 20 of the storage protocol said that a manifest without an expiry time gets a lease without end. Such a lease can never be shortened in version 1, so its objects could never leave the provider, not after the post is deleted, and not after the account is deleted, which the product plan requires ("A storage provider deletes an object once no live reference to it remains"). The change allows a lease with an end that the hub renews while the manifest is live, and says what follows for deletion.
@@ -156,12 +231,14 @@ The HTTP binding's section 13 says how the hosted provider counts stored bytes: 
 
 ## Not here yet
 
-- Scanning, step 3 of the publish gate. The posts module still refuses posts with media.
+- Posts with media. The posts module still refuses them; it does not read manifests yet.
+- Scanning of video, AVIF and HEIC, which the hub refuses with `media_type_not_supported`, and moderation of what an image shows. See "Scanning".
+- Display hints and previews from the scan (posts section 10.4), and the removal of verdicts of an older scanner version.
 - A viewer endpoint for published manifests, and a hub-signed receipt for it. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing (section 12 of the storage protocol); for the manifest of a post the publication record carries it.
 - Repair of lost objects by the hub. The hub has no second copy, so the creator uploads a lost object again.
 - Application-layer confidentiality for unpublished media. An observer who can read the application messages can learn content ids from grant requests and uploads and the signed manifest envelope from registration. A provider serves any available object to a requester who knows its content id. The gate controls what the hub serves. Confidentiality of unpublished media is outside this version's application-layer guarantees. Closing that needs encryption at the application layer, which is an owner decision.
 - Providers other than the hosted one, and the hub delist feed (binding section 7.1). An entry that lists another provider is refused with `unsupported_location`.
-- Derivations, thumbnails, video handling, moderation and usage metering.
+- Derivations, thumbnails, video handling and usage metering.
 - Grant revocation: a grant stays valid until it expires, also after the device key that asked for it is revoked. The provider checks only the grant. Only the deletion of an account revokes grants, those of that account at the hosted provider.
 - Telling a provider the hub does not run that an account was deleted. Such a provider keeps the account's objects until their leases end.
 
@@ -180,8 +257,9 @@ Each event names its account in `ws_core.event_accounts`, so the erasure of a de
 
 - `src/tests/concurrency.rs`: the races, ordered with test hooks and lock waits, never with sleeps: two copies of one registration, a registration against a revocation in both orders and with R equal to and after the receipt time, a registration against a deletion in both orders, an object lost between its check and the lease, a deletion during a registration and a deletion by another account that never wait for the lock, a renewal against a deletion in both orders, two renewal passes at once with a delivered and with a failed lease, and a failure noted late that must not undo a later renewal. And account deletion: a deletion that waits for a registration and for a manifest deletion, a grant, a registration and a manifest deletion that wait for a deletion and are refused, and an erasure that waits for a renewal.
 - `src/tests/renewal.rs`: a full page of failing leases followed by a healthy one, and a pass over several pages.
+- `src/tests/scan.rs`: the bounds and the convergence of scanning, with a scanner that counts the scans that run and holds each until the test lets it go: more scans asked for than there are slots never run more at once, an account's second registration waits for its turn while another account takes the free slot, a manifest registered twice and two registrations of one manifest at once scan each object once, a registration cut off after two of three objects scans only the third on retry, and a scan whose request went away keeps its verdict and its slot until it ends. `src/scan.rs` and `src/hosted.rs` test the gate's bookkeeping, the verdict texts, the types the hub scans, and a fetch that stops at the first chunk past its size.
 - `tests/routes.rs`: the routes, every refusal, and the boundaries: grant lifetime, the byte and upload limits, the role's size limit, `not_yet_valid`, the age of a story, and a story's expiry time, each at the boundary and one step either side.
 - `tests/leases.rs`: the one lease at registration, the renewal boundary with its margin, a two-day lease that becomes due between ticks, a story that is never renewed, an object two manifests share, revocations, a provider that loses an object or is not ready, an object that becomes unconfirmed when renewals fail across its acknowledged retain until, a registration refused with `storage_full`, a registration refused for a missing object that applies no lease, a lower term after a restart that defers the renewal, a lower term that keeps rechecking a lost object until its bytes are back, and a system clock set back after a read found an object unconfirmed.
-- `tests/provider.rs`: the same module with a real `ws_storage::Provider`: grant, upload, registration, deletion, and the provider's sweep once the last lease ended, a shared object and what each account is charged, a story, the provider enforcing the limits, a renewal at the old term plus 299 and plus 300 seconds with and without a restart, a restart after the retention deadline, grants that compete at upload admission, the reclaim of expired grants, a two-object manifest whose provider loses one file and gets it back by a new upload, a lease over the byte limit that refuses the registration, a replacement grant at the exact byte limit after a loss, a registration refused for a missing object that charges nothing, and the holds of a lease the hub failed to record, which end with that lease. And the erasure of a deleted account: its rows gone, its objects no longer served and their bytes swept, its unused grant refused, and another account's copy of the same bytes kept and charged; an erasure with hosted storage off; a registration and a renewal whose lease is delivered after the erasure, which leave nothing at the provider; and a lease refused for an ended account, which stops the renewal without a loss and refuses a registration with `account_deleted`, also for bytes another account keeps.
+- `tests/provider.rs`: the same module with a real `ws_storage::Provider`: grant, upload, registration, deletion, and the provider's sweep once the last lease ended, a shared object and what each account is charged, a story, the provider enforcing the limits, a renewal at the old term plus 299 and plus 300 seconds with and without a restart, a restart after the retention deadline, grants that compete at upload admission, the reclaim of expired grants, a two-object manifest whose provider loses one file and gets it back by a new upload, a lease over the byte limit that refuses the registration, a replacement grant at the exact byte limit after a loss, a registration refused for a missing object that charges nothing, and the holds of a lease the hub failed to record, which end with that lease. And the erasure of a deleted account: its rows gone, its objects no longer served and their bytes swept, its unused grant refused, and another account's copy of the same bytes kept and charged; an erasure with hosted storage off; a registration and a renewal whose lease is delivered after the erasure, which leave nothing at the provider; and a lease refused for an ended account, which stops the renewal without a loss and refuses a registration with `account_deleted`, also for bytes another account keeps. And the scan with the real scanner: a manifest of a JPEG, a PNG and a PNG preview that registers; each refusal of the scanner with its code (a file that is no image, a declared type that does not match, an image too wide, an animation, GPS data, an author's name, a cut file, trailing bytes and a progressive JPEG); the first refusal setting the code; a video and an AVIF refused before any fetch; an absent object and a wrong size, refused unscanned; an image larger than the scanner reads, refused unfetched; and one verdict for the same bytes in two accounts, with another verdict for another declared type.
 
-The tests need Postgres at `DATABASE_URL`. `tests/common` stands in for the request verifier, the key directory and the provider. The tests in `bins/ws-api` run the routes with the real identity module and a real provider.
+The tests need Postgres at `DATABASE_URL`. `tests/common` stands in for the request verifier, the key directory and the provider, and its `PassScanner`, which accepts everything, stands in for the scanner in the tests of everything but the scan. `tests/common/images.rs` builds the test images in code or takes them from the fixtures of `ws-imaging`. The tests in `bins/ws-api` run the routes with the real identity module and a real provider.
