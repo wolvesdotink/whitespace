@@ -1,0 +1,177 @@
+// A list the hub hands out in pages, newest first: the following feed, a
+// page's posts, and the account's own lists. One instance owns one list,
+// and the screens that show it read its snapshot and call its methods.
+
+import type { Outcome } from "../session/controller";
+import type { Problem } from "../session/problems";
+
+/** One page as the list's reader returns it. */
+export type Page<T> = { readonly items: readonly T[]; readonly nextCursor: string | null };
+
+/** Reads one page. `null` asks for the first. */
+export type PageReader<T> = (cursor: string | null) => Promise<Outcome<Page<T>>>;
+
+export type ListSnapshot<T> = {
+  /**
+   * Where the first page stands. `idle` before anything was asked; a list
+   * keeps its items while it reads the first page again.
+   */
+  readonly first:
+    | { readonly kind: "idle" | "loading" | "ready" }
+    | { readonly kind: "error"; readonly problem: Problem };
+  readonly items: readonly T[];
+  /** Where the next page stands. `end` after the last page. */
+  readonly more:
+    | { readonly kind: "idle"; readonly cursor: string }
+    | { readonly kind: "loading" | "end" }
+    | { readonly kind: "error"; readonly cursor: string; readonly problem: Problem };
+  /** A refresh with items on screen runs. */
+  readonly refreshing: boolean;
+  /**
+   * Something this tab did may have changed the list, such as a follow:
+   * the next `load` reads the first page again.
+   */
+  readonly stale: boolean;
+};
+
+const INITIAL = {
+  first: { kind: "idle" },
+  items: [],
+  more: { kind: "end" },
+  refreshing: false,
+  stale: false,
+} as const;
+
+/**
+ * A list in pages. It reads only when asked: `load` reads the first page
+ * once (and again only after `markStale`), `refresh` reads it again, and
+ * `loadMore` reads the next page. It never polls. An answer to a read that
+ * a newer read replaced is dropped.
+ */
+export class PagedList<T extends { readonly id: string }> {
+  #snapshot: ListSnapshot<T> = INITIAL;
+  readonly #listeners = new Set<() => void>();
+  readonly #read: PageReader<T>;
+  /** Counts the walks: a new first page starts one, and drops answers of the last. */
+  #walk = 0;
+
+  constructor(read: PageReader<T>) {
+    this.#read = read;
+  }
+
+  getSnapshot = (): ListSnapshot<T> => this.#snapshot;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  #set(next: ListSnapshot<T>): void {
+    this.#snapshot = next;
+    for (const listener of this.#listeners) listener();
+  }
+
+  /** Reads the first page if the list has none yet, or if it is stale. */
+  load(): Promise<void> {
+    const { first, stale } = this.#snapshot;
+    if (first.kind === "loading") return Promise.resolve();
+    if (first.kind === "idle") return this.#first({ keep: false });
+    if (stale) return this.#first({ keep: true });
+    return Promise.resolve();
+  }
+
+  /** Reads the first page again and replaces the list with it. */
+  refresh(): Promise<void> {
+    return this.#first({ keep: this.#snapshot.items.length > 0 });
+  }
+
+  /** After a failed first page: shows loading and reads it again. */
+  retry(): Promise<void> {
+    return this.#first({ keep: false });
+  }
+
+  async #first({ keep }: { keep: boolean }): Promise<void> {
+    const walk = ++this.#walk;
+    const current = this.#snapshot;
+    this.#set(
+      keep
+        ? { ...current, refreshing: true, stale: false }
+        : { ...INITIAL, first: { kind: "loading" } },
+    );
+    const answer = await this.#read(null);
+    if (walk !== this.#walk) return;
+    if (answer.ok) {
+      this.#set({
+        first: { kind: "ready" },
+        items: unique(answer.value.items),
+        more: moreAfter(answer.value.nextCursor),
+        refreshing: false,
+        stale: false,
+      });
+    } else if (keep) {
+      // The list stays as it was, with the problem where its first page
+      // is, so a failed refresh does not empty a list on screen.
+      this.#set({
+        ...this.#snapshot,
+        first: { kind: "error", problem: answer.problem },
+        refreshing: false,
+      });
+    } else {
+      this.#set({ ...INITIAL, first: { kind: "error", problem: answer.problem } });
+    }
+  }
+
+  /** Reads the next page, if there is one and no read of it runs. */
+  async loadMore(): Promise<void> {
+    const { more } = this.#snapshot;
+    if (more.kind !== "idle" && more.kind !== "error") return;
+    const walk = this.#walk;
+    const cursor = more.cursor;
+    this.#set({ ...this.#snapshot, more: { kind: "loading" } });
+    const answer = await this.#read(cursor);
+    if (walk !== this.#walk) return;
+    const current = this.#snapshot;
+    this.#set(
+      answer.ok
+        ? {
+            ...current,
+            // An item can move to the next page while the list is read; it
+            // shows once.
+            items: unique([...current.items, ...answer.value.items]),
+            more: moreAfter(answer.value.nextCursor),
+          }
+        : { ...current, more: { kind: "error", cursor, problem: answer.problem } },
+    );
+  }
+
+  /** Keeps only the items `keep` accepts, without asking the hub. */
+  filter(keep: (item: T) => boolean): void {
+    const current = this.#snapshot;
+    const items = current.items.filter(keep);
+    if (items.length !== current.items.length) this.#set({ ...current, items });
+  }
+
+  /** Replaces items in place, without asking the hub. */
+  map(change: (item: T) => T): void {
+    const current = this.#snapshot;
+    this.#set({ ...current, items: current.items.map(change) });
+  }
+
+  /** Says that the list may have changed: the next `load` reads it again. */
+  markStale(): void {
+    if (!this.#snapshot.stale) this.#set({ ...this.#snapshot, stale: true });
+  }
+}
+
+function moreAfter(cursor: string | null): ListSnapshot<never>["more"] {
+  return cursor === null ? { kind: "end" } : { kind: "idle", cursor };
+}
+
+function unique<T extends { readonly id: string }>(items: readonly T[]): readonly T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+}

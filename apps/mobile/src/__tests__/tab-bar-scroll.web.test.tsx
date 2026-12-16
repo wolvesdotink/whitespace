@@ -56,7 +56,7 @@ const FULL = "translateY(0px) scale(1)";
  * so the clock moves on between them.
  */
 async function scrollFeed(offset: number) {
-  const feed = byTestId("home-feed") as HTMLElement;
+  const feed = byTestId("home-scroll") as HTMLElement;
   Object.defineProperty(feed, "scrollHeight", { configurable: true, value: 3000 });
   Object.defineProperty(feed, "offsetHeight", { configurable: true, value: 800 });
   now += 1000;

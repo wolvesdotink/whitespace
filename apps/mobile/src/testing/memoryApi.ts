@@ -1,0 +1,242 @@
+// An account API in memory for screen and store tests: a small world of
+// accounts, profiles, posts and follows that the API reads and changes,
+// with a record of every request it got, as the hub would see it. A test
+// can queue answers for the next calls of a method, such as a lost answer
+// or a refusal. Posts here are already "verified": the flow test against the
+// real hub covers signing and verification.
+
+import {
+  type AccountApi,
+  constructText,
+  type Outcome,
+  type Post,
+  type PublicProfile,
+} from "../session/controller";
+import type { Problem } from "../session/problems";
+
+export const OWN = "a".repeat(32);
+
+type Method = Exclude<keyof AccountApi, "account">;
+
+/** What a queued call answers: an outcome, or a promise the test settles itself. */
+type Queued = Outcome<unknown> | Promise<Outcome<unknown>>;
+
+export type World = {
+  profiles: Map<string, PublicProfile>;
+  /** Each account's posts, newest first. */
+  posts: Map<string, Post[]>;
+  /** Accounts the own account follows, newest first. */
+  following: string[];
+  /** Accounts that follow the own account, newest first. */
+  followers: string[];
+  deleted: Set<string>;
+};
+
+export function profileOf(
+  account: string,
+  handle: string,
+  display_name: string,
+  bio: string | null = null,
+): PublicProfile {
+  return { account, handle, display_name, bio, created_at: 1_800_000_000 };
+}
+
+export function textPost(id: string, author: string, text: string, publishedAt: number): Post {
+  return { id, kind: "text", author, text, language: "en", publishedAt };
+}
+
+/**
+ * The API over a world. `pageSize` is how many items each page holds, so a
+ * test can walk pages with few items.
+ */
+export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
+  const state: World = {
+    profiles: world.profiles ?? new Map(),
+    posts: world.posts ?? new Map(),
+    following: world.following ?? [],
+    followers: world.followers ?? [],
+    deleted: world.deleted ?? new Set(),
+  };
+  /** Every request, as `METHOD /path`, in order. */
+  const requests: string[] = [];
+  /** The post ids of every publication the hub received, retries included. */
+  const publications: string[] = [];
+  const queue: Partial<Record<Method, Queued[]>> = {};
+  let signed = 0;
+
+  const queued = <T>(method: Method): Promise<Outcome<T>> | undefined => {
+    const next = queue[method]?.shift();
+    return next === undefined ? undefined : (Promise.resolve(next) as Promise<Outcome<T>>);
+  };
+
+  const page = <T>(items: readonly T[], cursor: string | null) => {
+    const start = cursor === null ? 0 : Number(cursor);
+    const end = start + pageSize;
+    return {
+      items: items.slice(start, end),
+      nextCursor: end < items.length ? String(end) : null,
+    };
+  };
+
+  const feed = () =>
+    state.following
+      .flatMap((account) => state.posts.get(account) ?? [])
+      .sort((a, b) => publishedOf(b) - publishedOf(a));
+
+  const api: AccountApi = {
+    account: OWN,
+    readProfile: async () => ({ ok: true, value: null }),
+    saveProfile: async () => ({ ok: false, problem: { kind: "unexpected" } }),
+    readOwnNumbers: async () => ({
+      ok: true,
+      value: {
+        follower_count: state.followers.length,
+        following_count: state.following.length,
+        following_limit: 5000,
+      },
+    }),
+    readPosts: async (cursor) => {
+      requests.push(`GET /posts/by-account/${OWN}`);
+      const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readPosts");
+      if (answer !== undefined) return answer;
+      const { items, nextCursor } = page(state.posts.get(OWN) ?? [], cursor);
+      return { ok: true, value: { posts: items, nextCursor } };
+    },
+    readPostsOf: async (account, cursor) => {
+      requests.push(`GET /posts/by-account/${account}`);
+      const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readPostsOf");
+      if (answer !== undefined) return answer;
+      const { items, nextCursor } = page(state.posts.get(account) ?? [], cursor);
+      return { ok: true, value: { posts: items, nextCursor } };
+    },
+    readFeed: async (cursor) => {
+      requests.push(`GET /posts/feed${cursor === null ? "" : `?cursor=${cursor}`}`);
+      const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readFeed");
+      if (answer !== undefined) return answer;
+      const { items, nextCursor } = page(feed(), cursor);
+      return { ok: true, value: { posts: items, nextCursor } };
+    },
+    readProfileByHandle: async (handle) => {
+      requests.push(`GET /profiles/${handle}`);
+      const answer = queued<PublicProfile | null>("readProfileByHandle");
+      if (answer !== undefined) return answer;
+      const found = [...state.profiles.values()].find((profile) => profile.handle === handle);
+      return { ok: true, value: found ?? null };
+    },
+    readProfileOf: async (account) => {
+      requests.push(`GET /profiles/by-account/${account}`);
+      const answer = queued<PublicProfile | null>("readProfileOf");
+      if (answer !== undefined) return answer;
+      return { ok: true, value: state.profiles.get(account) ?? null };
+    },
+    readDeleted: async (account) => {
+      requests.push(`GET /identity/accounts/${account}/deletion`);
+      return { ok: true, value: state.deleted.has(account) };
+    },
+    readFollow: async (account) => {
+      requests.push(`GET /social/following/${account}`);
+      const answer = queued<boolean>("readFollow");
+      if (answer !== undefined) return answer;
+      return { ok: true, value: state.following.includes(account) };
+    },
+    setFollow: async (account, on) => {
+      requests.push(`${on ? "PUT" : "DELETE"} /social/following/${account}`);
+      const answer = queued<null>("setFollow");
+      if (answer !== undefined) return answer;
+      if (on && state.deleted.has(account)) {
+        return { ok: false, problem: { kind: "account_deleted" } };
+      }
+      state.following = state.following.filter((other) => other !== account);
+      if (on) state.following.unshift(account);
+      return { ok: true, value: null };
+    },
+    readPeople: async (list, cursor) => {
+      requests.push(`GET /social/${list}`);
+      const answer = queued<{ accounts: string[]; nextCursor: string | null }>("readPeople");
+      if (answer !== undefined) return answer;
+      const { items, nextCursor } = page(
+        list === "followers" ? state.followers : state.following,
+        cursor,
+      );
+      return { ok: true, value: { accounts: items, nextCursor } };
+    },
+    removeFollower: async (account) => {
+      requests.push(`DELETE /social/followers/${account}`);
+      const answer = queued<null>("removeFollower");
+      if (answer !== undefined) return answer;
+      state.followers = state.followers.filter((other) => other !== account);
+      return { ok: true, value: null };
+    },
+    signText: (text, language) => {
+      const answer = queue.signText?.shift();
+      if (answer !== undefined && !(answer instanceof Promise)) {
+        return answer as Outcome<{ postId: string; body: { post: string } }>;
+      }
+      signed += 1;
+      const constructed = constructText(text);
+      return {
+        ok: true,
+        value: {
+          postId: `post-${signed}`,
+          body: { post: JSON.stringify({ text: constructed, language }) },
+        },
+      };
+    },
+    publish: async (post) => {
+      requests.push(`PUT /posts/${post.postId}`);
+      publications.push(post.postId);
+      const answer = queued<null>("publish");
+      if (answer !== undefined) return answer;
+      const own = state.posts.get(OWN) ?? [];
+      if (!own.some((existing) => existing.id === post.postId)) {
+        const { text } = JSON.parse(post.body.post) as { text: string };
+        const newest = Math.max(1_800_000_000, ...own.map(publishedOf)) + 60;
+        state.posts.set(OWN, [textPost(post.postId, OWN, text, newest), ...own]);
+      }
+      return { ok: true, value: null };
+    },
+    deletePost: async (postId) => {
+      requests.push(`DELETE /posts/${postId}`);
+      const answer = queued<null>("deletePost");
+      if (answer !== undefined) return answer;
+      state.posts.set(
+        OWN,
+        (state.posts.get(OWN) ?? []).filter((post) => post.id !== postId),
+      );
+      return { ok: true, value: null };
+    },
+  };
+
+  return {
+    api,
+    world: state,
+    requests,
+    publications,
+    /** Answers the next calls of `method` with these outcomes, in order. */
+    queue(method: Method, ...answers: Queued[]) {
+      queue[method] = [...(queue[method] ?? []), ...answers];
+    },
+    /** How many requests matched `prefix`. */
+    count(prefix: string) {
+      return requests.filter((request) => request.startsWith(prefix)).length;
+    },
+  };
+}
+
+function publishedOf(post: Post): number {
+  return post.kind === "text" ? post.publishedAt : 0;
+}
+
+/** A refusal, for `queue`. */
+export function refused(problem: Problem): Outcome<never> {
+  return { ok: false, problem };
+}
+
+/** A promise the test resolves later, for an answer that has not come yet. */
+export function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}

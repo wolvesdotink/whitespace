@@ -1,0 +1,137 @@
+// What a signed-in account's screens share, in memory, for as long as the
+// session hands out the same account API. A new sign-in, another account or
+// a reload starts from nothing.
+
+import { useSyncExternalStore } from "react";
+import type { AccountApi, Outcome, Post, PublicProfile } from "../session/controller";
+import { DraftStore } from "./draft";
+import { FollowStore } from "./follows";
+import { type Page, PagedList } from "./pagedList";
+
+/** Who wrote a post of the feed, as far as the app could tell. */
+export type Byline =
+  | { readonly kind: "profile"; readonly profile: PublicProfile }
+  /** The hub serves no profile for the account. */
+  | { readonly kind: "none" }
+  /** The lookup failed, or the post did not verify, so its author is not known. */
+  | { readonly kind: "unknown" };
+
+export type FeedEntry = { readonly id: string; readonly post: Post; readonly byline: Byline };
+
+export type AccountStores = {
+  /** The following feed. Its owner: nothing else holds the feed's posts. */
+  readonly feed: PagedList<FeedEntry>;
+  /** The account's own posts, which the profile tab shows and the composer adds to. */
+  readonly ownPosts: PagedList<Post>;
+  /** Whether this account follows the accounts whose pages are open. */
+  readonly followStore: FollowStore;
+  readonly draft: DraftStore;
+};
+
+const stores = new WeakMap<AccountApi, AccountStores>();
+
+/** The stores of `api`, made on first use. */
+export function storesFor(api: AccountApi): AccountStores {
+  const existing = stores.get(api);
+  if (existing !== undefined) return existing;
+  const feed: PagedList<FeedEntry> = new PagedList((cursor) => readFeedPage(api, feed, cursor));
+  const ownPosts = new PagedList<Post>(async (cursor) => {
+    const answer = await api.readPosts(cursor);
+    return answer.ok
+      ? { ok: true, value: { items: answer.value.posts, nextCursor: answer.value.nextCursor } }
+      : answer;
+  });
+  const followStore = new FollowStore(api, (account, on) => {
+    // An unfollowed account's posts leave the feed at once. A followed
+    // account's posts come with the next walk, which the hub starts on a
+    // first page (posts README, "New posts in the feed").
+    if (on) feed.markStale();
+    else feed.filter((entry) => authorOf(entry.post) !== account);
+  });
+  const draft = new DraftStore(api, () => {
+    // The hub serves the new post first, so the own timeline reads its
+    // first page again, if it has read one.
+    if (ownPosts.getSnapshot().first.kind !== "idle") void ownPosts.refresh();
+  });
+  const made = { feed, ownPosts, followStore, draft };
+  stores.set(api, made);
+  return made;
+}
+
+export function authorOf(post: Post): string | null {
+  return post.kind === "unverified" ? null : post.author;
+}
+
+/** How many profile lookups run at once for one page. */
+const LOOKUPS_AT_ONCE = 4;
+
+/**
+ * One page of the feed, with the profile of each author. An author the
+ * list already shows keeps the profile it has; the others are read once
+ * per page, a few at a time.
+ */
+async function readFeedPage(
+  api: AccountApi,
+  feed: PagedList<FeedEntry>,
+  cursor: string | null,
+): Promise<Outcome<Page<FeedEntry>>> {
+  const answer = await api.readFeed(cursor);
+  if (!answer.ok) return answer;
+  const known = new Map<string, Byline>();
+  // A first page replaces the list, so it reads every author again: a
+  // name or handle may have changed since.
+  if (cursor !== null) {
+    for (const entry of feed.getSnapshot().items) {
+      const author = authorOf(entry.post);
+      if (author !== null && entry.byline.kind !== "unknown") known.set(author, entry.byline);
+    }
+  }
+  const missing = [
+    ...new Set(answer.value.posts.map(authorOf).filter((a): a is string => a !== null)),
+  ].filter((author) => !known.has(author));
+  await inBatches(missing, LOOKUPS_AT_ONCE, async (author) => {
+    const read = await api.readProfileOf(author);
+    known.set(
+      author,
+      !read.ok
+        ? { kind: "unknown" }
+        : read.value === null
+          ? { kind: "none" }
+          : { kind: "profile", profile: read.value },
+    );
+  });
+  const items = answer.value.posts.map((post): FeedEntry => {
+    const author = authorOf(post);
+    return {
+      id: post.id,
+      post,
+      byline: author === null ? { kind: "unknown" } : (known.get(author) ?? { kind: "unknown" }),
+    };
+  });
+  return { ok: true, value: { items, nextCursor: answer.value.nextCursor } };
+}
+
+/** Runs `run` for each value, at most `size` at once. */
+export async function inBatches<T>(
+  values: readonly T[],
+  size: number,
+  run: (value: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < values.length) {
+      const value = values[next] as T;
+      next += 1;
+      await run(value);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(size, values.length) }, worker));
+}
+
+/** Reads a store's snapshot and renders again when it changes. */
+export function useSnapshot<S>(store: {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => S;
+}): S {
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}

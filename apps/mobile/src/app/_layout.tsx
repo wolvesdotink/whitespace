@@ -252,6 +252,18 @@ function Routes({
           name="edit-profile"
           options={{ title: intl.formatMessage({ id: "editProfile.title" }) }}
         />
+        <Stack.Screen
+          name="u/[handle]"
+          options={{ title: intl.formatMessage({ id: "accountPage.tabTitle" }) }}
+        />
+        <Stack.Screen
+          name="followers"
+          options={{ title: intl.formatMessage({ id: "people.followersTitle" }) }}
+        />
+        <Stack.Screen
+          name="following"
+          options={{ title: intl.formatMessage({ id: "people.followingTitle" }) }}
+        />
       </Stack.Protected>
       <Stack.Protected guard={onboarding}>
         <Stack.Screen

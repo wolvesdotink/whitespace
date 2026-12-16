@@ -23,6 +23,22 @@ export const FIELD_CODES = [
 
 export type FieldCode = (typeof FIELD_CODES)[number];
 
+/**
+ * The refusals of a post's text: the publish rule of the posts protocol
+ * (sections 9.1 and 9.5), from the client core before it signs or from the
+ * hub (422).
+ */
+export const POST_TEXT_CODES = [
+  "too_long",
+  "invalid_characters",
+  "not_normalized",
+  "invalid_format",
+  "cluster_too_long",
+  "unsupported_block",
+] as const;
+
+export type PostTextCode = (typeof POST_TEXT_CODES)[number];
+
 export type Problem =
   /** No answer: offline, a dropped connection or a timeout. */
   | { readonly kind: "unreachable" }
@@ -57,6 +73,10 @@ export type Problem =
    * it says it has none with this id. The answer is unsigned.
    */
   | { readonly kind: "unknown_account" }
+  /** The account already follows as many accounts as the hub allows (409 `following_limit_reached`). */
+  | { readonly kind: "following_limit" }
+  /** The text of a post breaks a rule of the posts protocol. */
+  | { readonly kind: "post_text"; readonly code: PostTextCode }
   /** Storage on this device failed. */
   | { readonly kind: "storage" }
   /** Anything else. The app has no better words for it. */
@@ -93,11 +113,16 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  *
  * - `signed`: a signed request of a signed-in device.
  * - `creation`: the account creation, `POST /identity/accounts`.
+ * - `post`: the publication of a post, `PUT /posts/{post_id}`, signed.
  */
-export type ProblemContext = "signed" | "creation";
+export type ProblemContext = "signed" | "creation" | "post";
 
 function isFieldCode(code: string): code is FieldCode {
   return (FIELD_CODES as readonly string[]).includes(code);
+}
+
+function isPostTextCode(code: string): code is PostTextCode {
+  return (POST_TEXT_CODES as readonly string[]).includes(code);
 }
 
 /** What an error from the API client means for the person. */
@@ -128,6 +153,18 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "signed" && error.status === 401 && code === "wrong_signer") {
         return { kind: "device_not_accepted" };
       }
+      if (context === "post") {
+        // A post is signed twice: the request, and the post by the same
+        // device key. Either refusal of the key means the hub no longer
+        // accepts this device.
+        if ((error.status === 401 || error.status === 403) && code === "wrong_signer") {
+          return { kind: "device_not_accepted" };
+        }
+        if (error.status === 422 && isPostTextCode(code)) return { kind: "post_text", code };
+      }
+      if (error.status === 409 && code === "following_limit_reached") {
+        return { kind: "following_limit" };
+      }
       if (
         context === "creation" &&
         FINAL_CREATION_REFUSALS.some((r) => r.status === error.status && r.code === code)
@@ -152,6 +189,21 @@ function retryAtOf(header: string | null, now: number = Date.now()): number | un
   if (/^\d+$/.test(trimmed)) return Math.floor(now / 1000) + Number(trimmed);
   const date = Date.parse(trimmed);
   return Number.isNaN(date) ? undefined : Math.floor(date / 1000);
+}
+
+/**
+ * What a refusal of the client core while signing a post means: a rule of
+ * the text, or anything else.
+ */
+export function problemOfSigning(error: unknown): Problem {
+  if (error instanceof Error && error.name === "CryptoError" && "code" in error) {
+    const code = error.code;
+    if (typeof code === "string" && isPostTextCode(code)) return { kind: "post_text", code };
+    if (code === "malformed" || code === "over_limit") {
+      return { kind: "post_text", code: "too_long" };
+    }
+  }
+  return problemOfThrown(error);
 }
 
 /** What a thrown error means. Errors from storage come out as `storage`. */
@@ -193,6 +245,10 @@ export function messageOf(problem: Problem): {
       return { id: "problem.accountDeleted" };
     case "unknown_account":
       return { id: "problem.unknownAccount" };
+    case "following_limit":
+      return { id: "problem.followingLimit" };
+    case "post_text":
+      return postTextMessage(problem.code);
     case "storage":
       return { id: "problem.storage" };
     case "unexpected":
@@ -253,5 +309,20 @@ function fieldMessage(
               ? "profileForm.error.nameCharacters"
               : "profileForm.error.bioCharacters",
       };
+  }
+}
+
+function postTextMessage(code: PostTextCode): { id: MessageId } {
+  switch (code) {
+    case "too_long":
+      return { id: "compose.error.tooLong" };
+    case "invalid_characters":
+      return { id: "compose.error.characters" };
+    case "not_normalized":
+    case "invalid_format":
+    case "unsupported_block":
+      return { id: "compose.error.format" };
+    case "cluster_too_long":
+      return { id: "compose.error.cluster" };
   }
 }

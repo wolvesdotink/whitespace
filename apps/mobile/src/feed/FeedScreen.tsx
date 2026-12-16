@@ -1,0 +1,111 @@
+import { IconButton, Text, useTheme } from "@whitespace/ui";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo } from "react";
+import { type IntlShape, useIntl } from "react-intl";
+import { View } from "react-native";
+import { listMore, listStatus, postItem } from "../page/lists";
+import { Timeline, type TimelineByline } from "../page/Timeline";
+import { pageHref } from "../people/routes";
+import type { AccountApi } from "../session/controller";
+import { type Byline, storesFor, useSnapshot } from "../state/accountStores";
+
+/**
+ * The following feed: the posts of the accounts this account follows,
+ * newest first, as the hub orders them. Nothing is inserted, nothing is
+ * ranked. The list draws at once; its first page loads when the tab first
+ * comes into view, and again only on refresh or after a follow on this tab.
+ */
+export function FeedScreen({ api }: { api: AccountApi }) {
+  const intl = useIntl();
+  const router = useRouter();
+  const theme = useTheme();
+  const { feed } = storesFor(api);
+  const snapshot = useSnapshot(feed);
+
+  // The first page loads when the screen mounts. Coming back to the tab
+  // reads again only when a follow made the list stale: `load` reads
+  // nothing otherwise. The focus event alone is not enough, because a tab
+  // that appears with the signed-in layout can be focused before it mounts.
+  useEffect(() => {
+    void feed.load();
+  }, [feed]);
+  useFocusEffect(
+    useCallback(() => {
+      void feed.load();
+    }, [feed]),
+  );
+
+  const items = useMemo(
+    () =>
+      snapshot.items.map((entry) =>
+        postItem(entry.post, intl, {
+          byline: bylineOf(entry.byline, intl, (handle, account) =>
+            router.push(pageHref(handle, account)),
+          ),
+        }),
+      ),
+    [snapshot.items, intl, router],
+  );
+
+  return (
+    <Timeline
+      testID="home-feed"
+      header={
+        <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text variant="title" role="heading">
+              {intl.formatMessage({ id: "feed.title" })}
+            </Text>
+          </View>
+          <IconButton
+            icon="refresh"
+            label={intl.formatMessage({ id: "feed.refresh" })}
+            onPress={() => void feed.refresh()}
+          />
+        </View>
+      }
+      items={items}
+      rule={intl.formatMessage({ id: "feed.rule" })}
+      label={intl.formatMessage({ id: "feed.label" })}
+      readMore={intl.formatMessage({ id: "feed.readMore" })}
+      showLess={intl.formatMessage({ id: "feed.showLess" })}
+      empty={{
+        icon: "users",
+        title: intl.formatMessage({ id: "feed.emptyTitle" }),
+        body: intl.formatMessage({ id: "feed.emptyBody" }),
+        action: {
+          label: intl.formatMessage({ id: "feed.emptyAction" }),
+          onPress: () => router.navigate("/explore"),
+        },
+      }}
+      status={listStatus(snapshot, feed, intl)}
+      more={listMore(snapshot, feed, intl)}
+      refresh={{ refreshing: snapshot.refreshing, onRefresh: () => void feed.refresh() }}
+    />
+  );
+}
+
+/** The author line of a feed post, which leads to the author's page when it has a handle. */
+function bylineOf(
+  byline: Byline,
+  intl: IntlShape,
+  open: (handle: string, account: string) => void,
+): TimelineByline {
+  switch (byline.kind) {
+    case "profile": {
+      const { profile } = byline;
+      const name = profile.display_name.trim() || intl.formatMessage({ id: "feed.unnamed" });
+      return {
+        name,
+        handle: intl.formatMessage({ id: "ownProfile.handle" }, { handle: profile.handle }),
+        open: {
+          label: intl.formatMessage({ id: "feed.openAuthor" }, { name, handle: profile.handle }),
+          onPress: () => open(profile.handle, profile.account),
+        },
+      };
+    }
+    case "none":
+    case "unknown":
+      return { name: intl.formatMessage({ id: "feed.unnamed" }) };
+  }
+}

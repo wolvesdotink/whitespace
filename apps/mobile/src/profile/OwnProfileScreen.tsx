@@ -4,10 +4,13 @@ import { useCallback, useEffect, useMemo } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
-import { Timeline, type TimelineItem } from "../page/Timeline";
-import type { AccountApi, OwnPost } from "../session/controller";
+import { Timeline } from "../page/Timeline";
+import type { AccountApi } from "../session/controller";
 import { messageOf } from "../session/problems";
+import { storesFor, useSnapshot } from "../state/accountStores";
+import { PostMenu } from "./PostMenu";
 import { useOwnProfile } from "./useOwnProfile";
 
 /**
@@ -20,22 +23,43 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
   const router = useRouter();
   const theme = useTheme();
   const own = useOwnProfile(api);
-  const { loadHeader, loadFirstPage } = own;
+  const { loadHeader } = own;
+  const { ownPosts } = storesFor(api);
+  const posts = useSnapshot(ownPosts);
 
-  // The header loads again each time the tab comes into view, so an edit
-  // shows at once. The posts load once and on refresh.
+  // The header loads again each time the tab comes into view, so an edit,
+  // a follow or an unfollow shows in the numbers at once. The posts load
+  // once, on refresh, and after this device publishes a post.
   useFocusEffect(
     useCallback(() => {
       void loadHeader();
     }, [loadHeader]),
   );
   useEffect(() => {
-    void loadFirstPage();
-  }, [loadFirstPage]);
+    void ownPosts.load();
+  }, [ownPosts]);
+  const refresh = () => {
+    void loadHeader();
+    void ownPosts.refresh();
+  };
 
   const items = useMemo(
-    () => own.posts.items.map((post) => timelineItem(post, intl)),
-    [own.posts.items, intl],
+    () =>
+      posts.items.map((post) =>
+        postItem(post, intl, {
+          menu: (
+            <PostMenu
+              onDelete={async () => {
+                const answer = await api.deletePost(post.id);
+                if (!answer.ok) return answer;
+                ownPosts.filter((item) => item.id !== post.id);
+                return { ok: true };
+              }}
+            />
+          ),
+        }),
+      ),
+    [posts.items, intl, api, ownPosts],
   );
 
   // The row shows in every state of the header, so the device screen, and
@@ -56,7 +80,7 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
         <IconButton
           icon="refresh"
           label={intl.formatMessage({ id: "ownProfile.refresh" })}
-          onPress={() => void own.refresh()}
+          onPress={refresh}
         />
         <IconButton
           icon="settings"
@@ -142,6 +166,18 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
             <Text variant="caption" tone="muted">
               {intl.formatMessage({ id: "ownProfile.numbersPrivate" })}
             </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+              <PillButton
+                role="link"
+                label={intl.formatMessage({ id: "ownProfile.followersLink" })}
+                onPress={() => router.push("/followers")}
+              />
+              <PillButton
+                role="link"
+                label={intl.formatMessage({ id: "ownProfile.followingLink" })}
+                onPress={() => router.push("/following")}
+              />
+            </View>
           </View>
         }
         actions={toolbar(true)}
@@ -149,8 +185,6 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
     );
   }
 
-  const first = own.posts.first;
-  const more = own.posts.more;
   return (
     <Timeline
       testID="own-timeline"
@@ -163,68 +197,14 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
       empty={{
         title: intl.formatMessage({ id: "timeline.emptyTitle" }),
         body: intl.formatMessage({ id: "timeline.emptyBody" }),
+        action: {
+          label: intl.formatMessage({ id: "timeline.emptyAction" }),
+          onPress: () => router.navigate("/create"),
+        },
       }}
-      status={
-        first.kind === "loading"
-          ? { kind: "loading", label: intl.formatMessage({ id: "timeline.loading" }) }
-          : first.kind === "error"
-            ? {
-                kind: "error",
-                message: intl.formatMessage(messageOf(first.problem)),
-                retry: {
-                  label: intl.formatMessage({ id: "common.tryAgain" }),
-                  onPress: own.retryPosts,
-                },
-              }
-            : { kind: "ready" }
-      }
-      more={
-        more.kind === "end"
-          ? { kind: "end" }
-          : more.kind === "loading"
-            ? { kind: "loading", label: intl.formatMessage({ id: "timeline.loadingMore" }) }
-            : more.kind === "error"
-              ? {
-                  kind: "error",
-                  message: intl.formatMessage(messageOf(more.problem)),
-                  retry: {
-                    label: intl.formatMessage({ id: "common.tryAgain" }),
-                    onPress: () => void own.loadMore(),
-                  },
-                }
-              : {
-                  kind: "idle",
-                  load: {
-                    label: intl.formatMessage({ id: "timeline.loadMore" }),
-                    onPress: () => void own.loadMore(),
-                  },
-                }
-      }
-      refresh={{ refreshing: own.refreshing, onRefresh: () => void own.refresh() }}
+      status={listStatus(posts, ownPosts, intl)}
+      more={listMore(posts, ownPosts, intl)}
+      refresh={{ refreshing: posts.refreshing, onRefresh: refresh }}
     />
   );
-}
-
-function timelineItem(post: OwnPost, intl: ReturnType<typeof useIntl>): TimelineItem {
-  switch (post.kind) {
-    case "text":
-      return {
-        id: post.id,
-        kind: "text",
-        text: post.text,
-        date: intl.formatDate(new Date(post.publishedAt * 1000), { dateStyle: "medium" }),
-      };
-    case "unverified":
-      return {
-        id: post.id,
-        kind: "notice",
-        text: intl.formatMessage({ id: "timeline.unverified" }),
-      };
-    case "unsupported":
-      return {
-        id: post.id,
-        kind: "notice",
-        text: intl.formatMessage({ id: "timeline.unsupported" }),
-      };
-  }
 }

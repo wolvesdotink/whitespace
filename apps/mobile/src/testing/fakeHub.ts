@@ -158,6 +158,14 @@ export function fakeHub(crypto: WhitespaceCrypto, now = 1_800_000_000) {
       }
       case "GET /social/me":
         return answer(200, { follower_count: 3, following_count: 1, following_limit: 5000 });
+      // Nobody posts here, so the feed of every account is empty.
+      case "GET /posts/feed":
+        return answer(200, {
+          posts: [],
+          directory: { key_standings: [], hub_key_certificates: [] },
+          rule: "newest_first",
+          next_cursor: null,
+        });
     }
     throw new Error(`the fake hub has no route ${route}`);
   };

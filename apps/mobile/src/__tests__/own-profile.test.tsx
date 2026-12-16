@@ -13,10 +13,11 @@ import type {
   AccountApi,
   Outcome,
   OwnNumbers,
-  OwnPost,
   OwnProfile,
+  Post,
   PostsPage,
 } from "../session/controller";
+import { memoryApi } from "../testing/memoryApi";
 
 // Fixture content lives only in tests. Every name is made up.
 const LONG_NAME = "Aurelia Konstanze Quellenberg-Wintersonne von Hagedorn-Linde";
@@ -47,8 +48,8 @@ function profile(overrides: Partial<OwnProfile> = {}): OwnProfile {
 
 const NUMBERS = { follower_count: 3, following_count: 1, following_limit: 5000 } as OwnNumbers;
 
-function text(id: string, body: string, publishedAt = 1_800_000_000): OwnPost {
-  return { id, kind: "text", text: body, language: "en", publishedAt } as OwnPost;
+function text(id: string, body: string, publishedAt = 1_800_000_000): Post {
+  return { id, kind: "text", author: "a".repeat(32), text: body, language: "en", publishedAt };
 }
 
 type Answers = {
@@ -65,7 +66,7 @@ function fakeApi(answers: Answers) {
       ? fallback
       : (list[Math.min(index, list.length - 1)] as T);
   const api: AccountApi = {
-    account: "a".repeat(32),
+    ...memoryApi().api,
     readProfile: async () => take(answers.profile, calls.profile++, { ok: true, value: profile() }),
     readOwnNumbers: async () =>
       take(answers.numbers, calls.numbers++, { ok: true, value: NUMBERS }),
@@ -76,7 +77,6 @@ function fakeApi(answers: Answers) {
         value: { posts: [], nextCursor: null },
       });
     },
-    saveProfile: async () => ({ ok: false, problem: { kind: "unexpected" } }),
   };
   return { api, calls };
 }
@@ -255,7 +255,7 @@ describe("the timeline", () => {
             posts: [
               text("p2", "Second post", 1_800_000_100),
               { id: "p1", kind: "unverified" },
-              { id: "p0", kind: "unsupported" },
+              { id: "p0", kind: "unsupported", author: "a".repeat(32) },
             ],
             nextCursor: null,
           },
