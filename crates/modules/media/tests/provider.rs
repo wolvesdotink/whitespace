@@ -19,7 +19,7 @@ use sqlx::postgres::PgPoolOptions;
 use tokio::sync::Notify;
 use ws_media::{
     Apply, Fetched, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits, ProviderStorage,
-    StorageFailure, StorageFuture,
+    ScanSize, StorageFailure, StorageFuture,
 };
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, UPLOAD_HOLD_SECS};
 use ws_protocol::{ContentId, MediaType, ObjectRole, UnixTime};
@@ -106,7 +106,7 @@ impl HostedStorage for GatedStorage {
         self.inner.object_size(id)
     }
 
-    fn fetch_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, Fetched> {
+    fn fetch_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Fetched> {
         self.inner.fetch_object(id, size)
     }
 

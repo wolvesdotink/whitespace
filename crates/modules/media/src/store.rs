@@ -322,7 +322,7 @@ use crate::error::{Code, Failure};
 use crate::events::{ManifestDeleted, ManifestRegistered};
 use crate::hooks::hook;
 use crate::hosted::{
-    Apply, Fetched, HostedMedia, LeaseAnswer, MAX_GRANT_OBJECT_SIZE, SKEW, StorageFailure,
+    Apply, Fetched, HostedMedia, LeaseAnswer, MAX_GRANT_OBJECT_SIZE, SKEW, ScanSize, StorageFailure,
 };
 use crate::scan::{self, Verdict};
 use crate::text;
@@ -1243,15 +1243,15 @@ async fn scan_object(
     entry: &ObjectEntry,
     image: ImageType,
 ) -> Result<Scanned, Failure> {
-    let size = entry.size();
-    // Never fetched: the scanner would refuse it unread, and the bytes are
-    // held in memory. Its hash is therefore not checked.
-    if size > hosted.scanner.max_input_bytes() {
+    // Never fetched above the scanner's input limit: the scanner would
+    // refuse it unread, and the bytes are held in memory. Its hash is
+    // therefore not checked.
+    let Some(size) = ScanSize::new(entry.size(), &*hosted.scanner) else {
         return Ok(Scanned::Verdict(Verdict::Refused(Code::ImageOverLimit)));
-    }
+    };
     let key = VerdictKey {
         id: entry.id(),
-        size: text::u64_to_db(size)?,
+        size: text::u64_to_db(size.get())?,
         media_type: i32::from(entry.media_type().code()),
         scanner: hosted.scanner.version().to_owned(),
     };
@@ -1276,7 +1276,7 @@ struct ScanJob {
     pool: PgPool,
     hosted: HostedMedia,
     key: VerdictKey,
-    size: u64,
+    size: ScanSize,
     image: ImageType,
 }
 
@@ -1333,7 +1333,10 @@ pub(crate) struct VerdictKey {
     pub(crate) scanner: String,
 }
 
-pub(crate) async fn kept_verdict(pool: &PgPool, key: &VerdictKey) -> Result<Option<Verdict>, Failure> {
+pub(crate) async fn kept_verdict(
+    pool: &PgPool,
+    key: &VerdictKey,
+) -> Result<Option<Verdict>, Failure> {
     let text: Option<String> = sqlx::query_scalar(
         "SELECT verdict FROM media.scanned_objects
          WHERE content_id = $1 AND size = $2 AND media_type = $3 AND scanner = $4",

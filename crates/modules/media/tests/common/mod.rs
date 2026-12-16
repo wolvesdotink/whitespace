@@ -49,7 +49,7 @@ use ws_core::{
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_media::{
     Apply, Fetched, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits, Media, MediaRecords,
-    Scanner, StorageFailure, StorageFuture,
+    ScanSize, Scanner, StorageFailure, StorageFuture,
 };
 use ws_protocol::{
     AccountId, ContentId, KeyId, LeaseAcknowledgement, Manifest, MediaType, ObjectEntry,
@@ -483,7 +483,7 @@ impl HostedStorage for FakeStorage {
         })
     }
 
-    fn fetch_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, Fetched> {
+    fn fetch_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Fetched> {
         Box::pin(async move {
             let mut state = self.state();
             if state.unavailable || state.unavailable_objects.contains(&id) {
@@ -495,7 +495,7 @@ impl HostedStorage for FakeStorage {
             }
             Ok(match state.objects.get(&id) {
                 None => Fetched::Absent,
-                Some(bytes) if u64::try_from(bytes.len()).ok() != Some(size) => {
+                Some(bytes) if u64::try_from(bytes.len()).ok() != Some(size.get()) => {
                     Fetched::SizeMismatch
                 }
                 Some(bytes) if ContentId::of(bytes) != id => Fetched::HashMismatch,

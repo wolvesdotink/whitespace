@@ -271,8 +271,14 @@ impl fmt::Debug for ScanGate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ScanGate")
             .field("free_slots", &self.slots.available_permits())
-            .field("waiting_for_turn", &self.waiting_for_turn.load(Ordering::SeqCst))
-            .field("waiting_for_slot", &self.waiting_for_slot.load(Ordering::SeqCst))
+            .field(
+                "waiting_for_turn",
+                &self.waiting_for_turn.load(Ordering::SeqCst),
+            )
+            .field(
+                "waiting_for_slot",
+                &self.waiting_for_slot.load(Ordering::SeqCst),
+            )
             .field("tasks", &self.tasks.load(Ordering::SeqCst))
             .finish()
     }
@@ -475,10 +481,8 @@ mod tests {
     /// in `REFUSAL_CODES`.
     #[test]
     fn every_refusal_of_the_scanner_has_its_code() {
-        let mut documented = table_codes(
-            include_str!("../../../ws-imaging/README.md"),
-            "## Refusals",
-        );
+        let mut documented =
+            table_codes(include_str!("../../../ws-imaging/README.md"), "## Refusals");
         let source = include_str!("../../../ws-imaging/src/error.rs");
         let code_fn = source
             .split("pub const fn code(&self)")

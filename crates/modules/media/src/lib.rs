@@ -145,7 +145,7 @@ pub use error::{Code, RETRY_AFTER_SECS};
 pub use hosted::{
     Apply, DEFAULT_LEASE_TERM_SECS, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, Fetched,
     HostedMedia, HostedStorage, LeaseAnswer, Limits, MAX_LEASE_TERM_SECS, MAX_MAX_UPLOADS,
-    MIN_LEASE_TERM_SECS, ProviderStorage, SettingsError, StorageFailure, StorageFuture,
+    MIN_LEASE_TERM_SECS, ProviderStorage, ScanSize, SettingsError, StorageFailure, StorageFuture,
 };
 pub use keys::{GrantKey, parse_grant_verifying_key};
 pub use records::MediaRecords;

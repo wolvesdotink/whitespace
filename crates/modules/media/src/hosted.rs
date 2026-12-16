@@ -13,6 +13,7 @@
 //! checks every acknowledgement itself, as it would one from a provider
 //! across the network.
 
+use std::collections::TryReserveError;
 use std::fmt;
 use std::future::Future;
 use std::num::NonZeroUsize;
@@ -69,6 +70,25 @@ impl fmt::Debug for Fetched {
     }
 }
 
+/// The size of an object the hub fetches to scan: at most the input
+/// limit of the scanner, checked when it is made, so a fetch never holds
+/// or reserves more bytes than the scanner reads, whatever size an entry
+/// names. Only the scan makes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanSize(u64);
+
+impl ScanSize {
+    /// `size`, if `scanner` reads that many bytes.
+    pub(crate) fn new(size: u64, scanner: &dyn Scanner) -> Option<Self> {
+        (size <= scanner.max_input_bytes()).then_some(Self(size))
+    }
+
+    /// The size in bytes.
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
 /// What the hosted provider answered to a lease.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LeaseAnswer {
@@ -121,9 +141,10 @@ pub trait HostedStorage: Send + Sync + 'static {
 
     /// Fetches the object `id` and verifies it against `id` and `size`.
     /// Reads at most `size` bytes: a provider that serves more is answered
-    /// [`Fetched::SizeMismatch`] once the bytes pass `size`. The caller
-    /// bounds `size`, since the bytes are held in memory.
-    fn fetch_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, Fetched>;
+    /// [`Fetched::SizeMismatch`] once the bytes pass `size`. The bytes are
+    /// held in memory, so `size` is a [`ScanSize`], which is at most the
+    /// scanner's input limit.
+    fn fetch_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Fetched>;
 
     /// Delivers the lease envelope `envelope`, applied as `apply` says.
     fn deliver_lease(&self, envelope: Vec<u8>, apply: Apply) -> StorageFuture<'_, LeaseAnswer>;
@@ -189,7 +210,7 @@ where
         })
     }
 
-    fn fetch_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, Fetched> {
+    fn fetch_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Fetched> {
         Box::pin(async move {
             // The hub's own read: no served bytes for anybody.
             let mut download = match self.provider.open(id, None).await {
@@ -197,10 +218,12 @@ where
                 Err(ProviderError::Refused(Refusal::NotFound)) => return Ok(Fetched::Absent),
                 Err(other) => return Err(failure(other)),
             };
-            if download.object_size() != size {
+            if download.object_size() != size.get() {
                 return Ok(Fetched::SizeMismatch);
             }
-            let mut collected = Collected::new(id, size);
+            let mut collected = Collected::new(id, size).map_err(|_| {
+                StorageFailure::Failed("no memory for the bytes of an object".to_owned())
+            })?;
             loop {
                 match download.next_chunk().await {
                     Ok(Some(chunk)) => {
@@ -249,11 +272,16 @@ struct Collected {
 }
 
 impl Collected {
-    fn new(id: ContentId, size: u64) -> Self {
-        Self {
-            verifier: ObjectVerifier::new(id, size),
-            bytes: Vec::new(),
-        }
+    /// Reserves `size` bytes once, so the bytes never grow and copy as
+    /// they arrive. A failed reservation is an error, not an abort.
+    fn new(id: ContentId, size: ScanSize) -> Result<Self, TryReserveError> {
+        let mut bytes = Vec::new();
+        // A size that does not fit in memory fails the same way.
+        bytes.try_reserve_exact(usize::try_from(size.get()).unwrap_or(usize::MAX))?;
+        Ok(Self {
+            verifier: ObjectVerifier::new(id, size.get()),
+            bytes,
+        })
     }
 
     /// Adds `chunk`, or returns `false` and keeps nothing of it if it
@@ -478,7 +506,7 @@ mod tests {
         fn object_size(&self, _: ContentId) -> StorageFuture<'_, Option<u64>> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
-        fn fetch_object(&self, _: ContentId, _: u64) -> StorageFuture<'_, Fetched> {
+        fn fetch_object(&self, _: ContentId, _: ScanSize) -> StorageFuture<'_, Fetched> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
         fn deliver_lease(&self, _: Vec<u8>, _: Apply) -> StorageFuture<'_, LeaseAnswer> {
@@ -490,7 +518,8 @@ mod tests {
     /// for, so a provider that serves more is read no further.
     #[test]
     fn bytes_past_the_size_are_refused_at_once() {
-        let mut collected = Collected::new(ContentId::of(b"anything"), 2500);
+        let mut collected = Collected::new(ContentId::of(b"anything"), ScanSize(2500))
+            .unwrap_or_else(|err| panic!("{err}"));
         let taken = std::iter::repeat_n([0_u8; 1000], 10)
             .take_while(|chunk| collected.push(chunk))
             .count();
@@ -498,17 +527,41 @@ mod tests {
         assert_eq!(collected.bytes.len(), 2000);
     }
 
+    /// The bytes are reserved once, at the size, and never grow.
+    #[test]
+    fn the_size_is_reserved_once() {
+        let bytes = vec![7_u8; 2500];
+        let mut collected = Collected::new(ContentId::of(&bytes), ScanSize(2500))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let reserved = collected.bytes.as_ptr();
+        assert_eq!(collected.bytes.capacity(), 2500);
+        assert!(bytes.chunks(1000).all(|chunk| collected.push(chunk)));
+        assert_eq!(collected.bytes.as_ptr(), reserved, "the bytes moved");
+        assert_eq!(collected.bytes.capacity(), 2500);
+        // A size no memory holds is an error, not an abort.
+        assert!(Collected::new(ContentId::of(&bytes), ScanSize(u64::MAX)).is_err());
+    }
+
+    #[test]
+    fn a_scan_size_is_at_most_the_scanners_input_limit() {
+        let scanner = ImageScanner::new();
+        let limit = scanner.max_input_bytes();
+        assert_eq!(ScanSize::new(limit, &scanner), Some(ScanSize(limit)));
+        assert_eq!(ScanSize::new(limit + 1, &scanner), None);
+    }
+
     #[test]
     fn collected_bytes_are_verified() {
         let bytes = vec![7_u8; 2500];
         let id = ContentId::of(&bytes);
-        let mut collected = Collected::new(id, 2500);
+        let mut collected =
+            Collected::new(id, ScanSize(2500)).unwrap_or_else(|err| panic!("{err}"));
         assert!(bytes.chunks(1000).all(|chunk| collected.push(chunk)));
         assert_eq!(collected.finish(), Fetched::Verified(bytes.clone()));
-        let mut other = Collected::new(id, 2500);
+        let mut other = Collected::new(id, ScanSize(2500)).unwrap_or_else(|err| panic!("{err}"));
         assert!(other.push(&[8_u8; 2500]));
         assert_eq!(other.finish(), Fetched::HashMismatch);
-        let mut short = Collected::new(id, 2500);
+        let mut short = Collected::new(id, ScanSize(2500)).unwrap_or_else(|err| panic!("{err}"));
         assert!(short.push(&bytes[..2499]));
         assert_eq!(short.finish(), Fetched::SizeMismatch);
     }

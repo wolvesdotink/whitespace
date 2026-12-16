@@ -495,7 +495,11 @@ async fn a_kept_acceptance_of_an_object_that_is_gone_answers_missing(pool: PgPoo
     site.register(&wren, &wren.manifest(&[&bytes]))
         .await
         .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[id]);
-    assert_eq!(site.storage.state().fetches, 1, "fetched once, by the first");
+    assert_eq!(
+        site.storage.state().fetches,
+        1,
+        "fetched once, by the first"
+    );
     assert_eq!(scanner.calls(), 1);
 }
 
@@ -559,7 +563,10 @@ async fn an_absent_object_is_answered_before_a_refused_one(pool: PgPool) {
 async fn wait_for_verdicts(pool: &PgPool, count: i64) {
     let deadline = Instant::now() + WAIT_LIMIT;
     while kept_verdicts(pool).await != count {
-        assert!(Instant::now() < deadline, "the hub never kept {count} verdicts");
+        assert!(
+            Instant::now() < deadline,
+            "the hub never kept {count} verdicts"
+        );
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
 }
@@ -800,9 +807,7 @@ impl Scanner for StepScanner {
         steps.running += 1;
         let (mut steps, timeout) = self
             .changed
-            .wait_timeout_while(steps, WAIT_LIMIT, |steps| {
-                !steps.open && steps.allowed == 0
-            })
+            .wait_timeout_while(steps, WAIT_LIMIT, |steps| !steps.open && steps.allowed == 0)
             .unwrap_or_else(PoisonError::into_inner);
         assert!(!timeout.timed_out(), "a scan was never let end");
         if !steps.open {
@@ -969,7 +974,12 @@ fn the_image_scanner_gives_the_pinned_verdicts() {
     let mut trailing = images::png(4);
     trailing.extend_from_slice(b"more");
     let table: Vec<(&str, Vec<u8>, ImageType, &str)> = vec![
-        ("a baseline JPEG", images::jpeg(1), ImageType::Jpeg, "accepted"),
+        (
+            "a baseline JPEG",
+            images::jpeg(1),
+            ImageType::Jpeg,
+            "accepted",
+        ),
         ("a small PNG", images::png(1), ImageType::Png, "accepted"),
         (
             "a PNG declared as JPEG",
@@ -989,7 +999,12 @@ fn the_image_scanner_gives_the_pinned_verdicts() {
             ImageType::Png,
             "image_over_limit",
         ),
-        ("an animated PNG", images::apng(), ImageType::Png, "image_over_limit"),
+        (
+            "an animated PNG",
+            images::apng(),
+            ImageType::Png,
+            "image_over_limit",
+        ),
         ("a PNG cut in half", cut, ImageType::Png, "image_truncated"),
         (
             "a PNG with bytes after it",
@@ -1049,8 +1064,8 @@ fn the_image_scanner_gives_the_pinned_verdicts() {
 #[sqlx::test(migrations = false)]
 async fn the_table_keeps_every_verdict(pool: PgPool) {
     let (site, _) = site_with(pool, Arc::new(Versioned::new_inner("test: table")), 1).await;
-    let verdicts =
-        std::iter::once(Verdict::Accepted).chain(crate::Code::IMAGE.into_iter().map(Verdict::Refused));
+    let verdicts = std::iter::once(Verdict::Accepted)
+        .chain(crate::Code::IMAGE.into_iter().map(Verdict::Refused));
     for (seed, verdict) in (1..).zip(verdicts) {
         let key = VerdictKey {
             id: ContentId::of(&object(seed, 100)),
