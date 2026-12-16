@@ -37,7 +37,7 @@
 //! licence; `licenses/libjpeg-turbo` in this crate holds the notices.
 
 use crate::Refusal;
-use crate::entropy::{Blocks, Coefficients};
+use crate::entropy::{Blocks, Coefficients, TABLE_BYTES};
 
 /// A quantisation table in natural order.
 pub(crate) type Quantisation = [u16; 64];
@@ -502,10 +502,30 @@ impl Plan {
     }
 }
 
-/// What the walk and the decoder hold that does not grow with the image:
-/// the Huffman and quantisation tables, the plan and the component lists.
-/// A counting allocator measured 2.4 to 5.6 KB of it.
-pub(crate) const FIXED_BYTES: u64 = 16 * 1024;
+/// What the walk and the decoder hold on the heap that does not grow with
+/// the image, at most, from the sizes of the structures:
+///
+/// - Huffman tables: the walk holds at most the eight a file can define
+///   (four DC, four AC), and builds a ninth while a definition replaces
+///   one; at the scan it keeps those its components select and drops the
+///   rest, and checks a later definition without keeping it. Each takes
+///   [`TABLE_BYTES`], 3,065 bytes, at most.
+/// - The pieces of an ICC profile: at most [`MAX_PIECES`](crate::icc::MAX_PIECES), in a list that
+///   grows by doubling to 256 entries of 24 bytes (a byte, a byte and a
+///   slice, on a 64-bit target).
+/// - The short lists, each of at most four entries: the frame header, the
+///   plan, the scan's components, selectors and quantisation tables, the
+///   entropy reader's MCU layout and predictions, and the decoder's lists
+///   of buffers. [`LISTS`] bounds them together, as a test sums them.
+///
+/// That is 35,777 bytes. The quantisation tables are arrays, not heap.
+/// The estimate leaves out the metadata the walk parses before the decoder
+/// allocates: the assembled ICC profile and its tag list, and the EXIF
+/// directories, which `max_metadata_bytes` bounds.
+pub(crate) const FIXED_BYTES: u64 = 9 * TABLE_BYTES + 256 * 24 + LISTS;
+
+/// The short lists of [`FIXED_BYTES`] together, at most.
+pub(crate) const LISTS: u64 = 2048;
 
 /// The decoder: transforms the blocks the entropy reader gives into the
 /// buffer of their component, and turns each row of MCUs into output rows

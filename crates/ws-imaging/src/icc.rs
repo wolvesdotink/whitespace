@@ -141,6 +141,9 @@ pub(crate) fn check(profile: &[u8]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The most pieces a JPEG profile has: their count is one byte.
+pub(crate) const MAX_PIECES: usize = 255;
+
 /// Collects the pieces of a profile split over JPEG APP2 segments, each
 /// after `ICC_PROFILE\0` with its number, from 1, and the count of pieces.
 #[derive(Default)]
@@ -154,6 +157,14 @@ impl<'a> Pieces<'a> {
         let [number, count, data @ ..] = body else {
             return Err(BAD);
         };
+        // The count is a byte, so a profile has at most 255 pieces. Refused
+        // here rather than in `assemble`, the list stays small however many
+        // segments a file holds (`baseline::FIXED_BYTES`).
+        if self.pieces.len() == MAX_PIECES {
+            return Err(Refusal::Malformed(
+                "the pieces of an ICC profile do not fit",
+            ));
+        }
         self.pieces.push((*number, *count, data));
         Ok(())
     }

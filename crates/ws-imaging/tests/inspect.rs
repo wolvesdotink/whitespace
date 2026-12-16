@@ -253,8 +253,8 @@ fn jpeg_bombs() {
 /// The JPEG estimate for an image of `width` by `height` with this
 /// sampling, as the crate README states it: the output; for each component
 /// three rows of MCUs of its samples, across the blocks the scan codes; one
-/// row of the image for each component after the first; and 16 KiB for
-/// tables and the plan.
+/// row of the image for each component after the first; and
+/// [`JPEG_FIXED_BYTES`].
 fn jpeg_decoded_bytes(width: u64, height: u64, sampling: &[(u64, u64)]) -> u64 {
     let h_max = sampling.iter().map(|s| s.0).max().unwrap();
     let mcus_x = width.div_ceil(8 * h_max);
@@ -268,7 +268,110 @@ fn jpeg_decoded_bytes(width: u64, height: u64, sampling: &[(u64, u64)]) -> u64 {
             .sum()
     };
     let channels = if components == 1 { 1 } else { 3 };
-    width * height * channels + rows + (components - 1) * width + 16 * 1024
+    width * height * channels + rows + (components - 1) * width + JPEG_FIXED_BYTES
+}
+
+/// The fixed term of the JPEG estimate, as the crate README derives it:
+/// nine Huffman tables of 1,024 bytes of lookup and 2,041 symbols, a list
+/// of 256 ICC pieces of 24 bytes, and 2,048 bytes of short lists.
+const JPEG_FIXED_BYTES: u64 = 9 * (1024 + 2041) + 256 * 24 + 2048;
+
+/// A 1 by 1 grey baseline JPEG whose one DHT segment defines all eight
+/// Huffman tables, each with 255 codes of each length from 9 to 16: 2,040
+/// symbols, all 0. The block is the first 9-bit code of the DC table and
+/// of the AC table, 18 zero bits.
+fn jpeg_of_full_huffman_tables() -> Vec<u8> {
+    let mut dht = Vec::new();
+    for class_and_id in [0x00, 0x01, 0x02, 0x03, 0x10, 0x11, 0x12, 0x13] {
+        dht.push(class_and_id);
+        dht.extend_from_slice(&[0; 8]);
+        dht.extend_from_slice(&[255; 8]);
+        dht.extend_from_slice(&[0; 2040]);
+    }
+    [
+        &[0xFF, 0xD8][..],
+        &segment(0xDB, &[[0].as_slice(), &[1; 64]].concat()),
+        &segment(0xC0, &[8, 0, 1, 0, 1, 1, 1, 0x11, 0]),
+        &segment(0xC4, &dht),
+        &segment(0xDA, &[1, 1, 0x00, 0, 63, 0]),
+        &[0x00, 0x00, 0x3F, 0xFF, 0xD9],
+    ]
+    .concat()
+}
+
+/// Large Huffman tables are covered by the fixed term. The walk held this
+/// file's eight tables and, before the fix, a copy of all eight at the
+/// scan: a counting allocator measured a peak of 49,216 bytes against an
+/// estimate of 16,577. The scan now keeps the two it selects, and the
+/// peak measured 24,668 bytes; the estimate covers the eight tables and
+/// the rest of the fixed term, and refuses the file below it.
+#[test]
+fn the_jpeg_estimate_covers_its_huffman_tables() {
+    let jpeg = jpeg_of_full_huffman_tables();
+    assert_eq!(jpeg.len(), 16_559);
+    let estimate = jpeg_decoded_bytes(1, 1, &[(1, 1)]);
+    // The output, three rows of one block, and the fixed term.
+    assert_eq!(estimate, 1 + 3 * 8 * 8 + JPEG_FIXED_BYTES);
+    // It covers the eight tables the walk holds besides the output and the
+    // rows, and is above the 32 KiB under which the file used to pass.
+    assert!(estimate >= 1 + 3 * 8 * 8 + 8 * (1024 + 2040));
+    assert!(estimate > 32 * 1024);
+    let limits = |max| Limits {
+        max_decoded_bytes: max,
+        ..Limits::DEFAULT
+    };
+    let info = with_limits(limits(estimate), &jpeg, ImageType::Jpeg).unwrap();
+    assert_eq!((info.width, info.height), (1, 1));
+    for below in [estimate - 1, 32 * 1024] {
+        assert_eq!(
+            with_limits(limits(below), &jpeg, ImageType::Jpeg),
+            Err(Refusal::OverLimit(Limit::DecodedBytes)),
+            "{below}"
+        );
+    }
+}
+
+/// A JPEG profile has at most 255 pieces, so the walk refuses the 256th at
+/// once and holds no longer list, however many segments fit in the
+/// metadata limit.
+#[test]
+fn an_icc_profile_has_at_most_255_pieces() {
+    let base = fixture("grey.jpg");
+    let piece = |number: u8| {
+        let mut body = b"ICC_PROFILE\0".to_vec();
+        body.extend_from_slice(&[number, 255]);
+        segment(0xE2, &body)
+    };
+    let with_rest = |pieces: usize, rest: &[u8]| {
+        let mut out = base[..2].to_vec();
+        for k in 0..pieces {
+            out.extend(piece((k % 255 + 1) as u8));
+        }
+        out.extend_from_slice(rest);
+        out
+    };
+    let with = |pieces: usize| with_rest(pieces, &base[2..]);
+    let unfit = Err(Refusal::Malformed(
+        "the pieces of an ICC profile do not fit",
+    ));
+    // 255 empty pieces assemble to no profile, which is refused at the end
+    // of the walk; 256 are refused at the 256th, and so are 10,000.
+    assert_eq!(
+        inspect(&with(255), ImageType::Jpeg),
+        Err(Refusal::Malformed("the ICC profile does not parse"))
+    );
+    for pieces in [256, 10_000] {
+        assert_eq!(inspect(&with(pieces), ImageType::Jpeg), unfit, "{pieces}");
+    }
+    // The 256th piece is refused where it is, before a scan that is cut
+    // short after it.
+    let mut cut = base[2..base.len() - 10].to_vec();
+    cut.extend_from_slice(&[0xFF, 0xD9]);
+    assert_eq!(
+        inspect(&with_rest(255, &cut), ImageType::Jpeg),
+        Err(Refusal::Truncated)
+    );
+    assert_eq!(inspect(&with_rest(256, &cut), ImageType::Jpeg), unfit);
 }
 
 /// A sequential JPEG has one scan with every component, so the decoder
@@ -289,7 +392,7 @@ fn a_sequential_jpeg_needs_no_room_for_coefficients() {
     );
     // The output, three rows of 8 samples of 64 for each component, two
     // upsampled rows, and the fixed part.
-    let bytes = 64 * 48 * 3 + 3 * 3 * 8 * 64 + 2 * 64 + 16 * 1024;
+    let bytes = 64 * 48 * 3 + 3 * 3 * 8 * 64 + 2 * 64 + JPEG_FIXED_BYTES;
     assert_eq!(bytes, jpeg_decoded_bytes(64, 48, &[(1, 1); 3]));
     let output_only = Limits {
         max_decoded_bytes: bytes,

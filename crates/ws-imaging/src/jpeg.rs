@@ -33,8 +33,9 @@ struct Walk<'a> {
 }
 
 /// What the decoder needs to read the scan again: where its data starts,
-/// the Huffman tables as they were when it started, the tables each
-/// component uses and the quantisation table of each component.
+/// the Huffman tables its components select, as they were when it started,
+/// the tables each component uses and the quantisation table of each
+/// component.
 struct ScanData {
     start: usize,
     tables: [[Option<Table>; 4]; 2],
@@ -184,8 +185,12 @@ fn application(marker: u8, body: &[u8]) -> Result<Application<'_>, Refusal> {
 /// encoders write a few hundred bytes of tables.
 const MAX_TABLE_BYTES: u64 = 64 << 10;
 
-/// Reads a DHT segment into the tables it defines.
-fn huffman_tables(mut body: &[u8], tables: &mut [[Option<Table>; 4]; 2]) -> Result<(), Refusal> {
+/// Reads a DHT segment and gives each table it defines to `store`, with
+/// its class and id.
+fn huffman_tables(
+    mut body: &[u8],
+    store: &mut dyn FnMut(usize, usize, Table),
+) -> Result<(), Refusal> {
     let bad = Refusal::Malformed("a bad JPEG Huffman table segment");
     while let [class_and_id, rest @ ..] = body {
         let (class, id) = (
@@ -198,7 +203,7 @@ fn huffman_tables(mut body: &[u8], tables: &mut [[Option<Table>; 4]; 2]) -> Resu
         let counts: [u8; 16] = rest[..16].try_into().map_err(|_| bad.clone())?;
         let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
         let symbols = rest.get(16..16 + total).ok_or(bad.clone())?;
-        tables[class][id] = Some(Table::new(&counts, symbols)?);
+        store(class, id, Table::new(&counts, symbols)?);
         body = &rest[16 + total..];
     }
     Ok(())
@@ -442,9 +447,27 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         "a JPEG scan without its quantisation table",
                     ))?);
                 }
+                // The scan keeps the tables its components select, moved
+                // out, and the rest are dropped: no later scan is accepted.
+                // So at most eight tables are held at any time, and one
+                // more while a definition replaces one of them
+                // (`baseline::FIXED_BYTES`).
+                let mut defined = std::mem::take(&mut huffman);
+                let mut selected: [[Option<Table>; 4]; 2] = Default::default();
+                for &(dc, ac) in &selectors {
+                    for (class, id) in [(0, dc), (1, ac)] {
+                        if let (Some(to), Some(from)) =
+                            (selected[class].get_mut(id), defined[class].get_mut(id))
+                            && to.is_none()
+                        {
+                            *to = from.take();
+                        }
+                    }
+                }
+                drop(defined);
                 let data = ScanData {
                     start: i,
-                    tables: huffman.clone(),
+                    tables: selected,
                     selectors,
                     quantisation: tables,
                     restart_interval: restart_interval.unwrap_or(0),
@@ -467,7 +490,15 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     ));
                 }
                 if marker == 0xC4 {
-                    huffman_tables(body, &mut huffman)?;
+                    // After the scan no scan reads a table, so each is
+                    // built to check it and dropped.
+                    if scans > 0 {
+                        huffman_tables(body, &mut |_, _, _| {})?;
+                    } else {
+                        huffman_tables(body, &mut |class, id, table| {
+                            huffman[class][id] = Some(table);
+                        })?;
+                    }
                 } else {
                     // The decoders take the tables at different times; an
                     // encoder writes them all before the first scan.
@@ -773,4 +804,27 @@ pub(crate) fn peaks(bytes: &[u8]) -> Option<[i64; 3]> {
     )
     .ok()?;
     Some(measure.1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The short lists that [`baseline::LISTS`] bounds, each at its most
+    /// entries: three components, and four in a scan header, which the
+    /// walk refuses only after it has read them.
+    #[test]
+    fn the_short_lists_fit_their_bound() {
+        let frame = 3 * (size_of::<(u8, u8)>() + 2 * size_of::<u8>());
+        let plan = 3 * size_of::<Component>();
+        let scan_header = 4 * (size_of::<usize>() + size_of::<(usize, usize)>());
+        let quantisation = 3 * size_of::<Quantisation>();
+        let reader = 3 * (size_of::<ScanComponent<'_>>() + size_of::<(u32, u32)>() + 4);
+        let decoder = 5 * size_of::<Vec<u8>>();
+        let sum = frame + plan + scan_header + quantisation + reader + decoder;
+        assert!(sum as u64 <= baseline::LISTS, "{sum}");
+        // The list of ICC pieces grows to 256 entries.
+        const { assert!(crate::icc::MAX_PIECES < 256) };
+        assert!(size_of::<(u8, u8, &[u8])>() <= 24);
+    }
 }
