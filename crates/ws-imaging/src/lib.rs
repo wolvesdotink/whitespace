@@ -56,6 +56,8 @@ mod jpeg;
 mod limits;
 mod png;
 mod raster;
+#[cfg(test)]
+mod reference;
 mod srgb;
 mod types;
 mod webp;
