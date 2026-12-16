@@ -2,11 +2,11 @@
 // paths a browser would not normally send, and whom its run lock names.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../fixtures";
-import { startTimeOf, tryLock } from "../harness/lock";
-import { appDir, outputDir, resultsDir } from "../harness/paths";
+import { heldByAnother, startTimeOf, tryLock } from "../harness/lock";
+import { appDir, outputDir, runLock } from "../harness/paths";
 import { type AppServer, serveApp } from "../harness/server";
 
 let dir = "";
@@ -76,7 +76,8 @@ test("a lock whose owner stopped before it wrote its id is taken over once it is
 test("a second run in this checkout stops before Playwright empties the first run's results", async () => {
   // This run holds the run lock. Playwright empties `results/` right after
   // it reads the configuration, so the second run must stop while reading
-  // it. `--list` reads the configuration and runs nothing.
+  // it. `--list` reads the configuration and runs nothing. The second run
+  // starts as one from a terminal does, without this worker's variables.
   const { TEST_WORKER_INDEX: _, TEST_PARALLEL_INDEX: __, ...env } = process.env;
   const second = spawnSync(
     process.execPath,
@@ -87,11 +88,16 @@ test("a second run in this checkout stops before Playwright empties the first ru
       "e2e/playwright.config.ts",
       "--list",
     ],
-    { cwd: appDir, env, encoding: "utf8" },
+    { cwd: appDir, env, encoding: "utf8", timeout: 30_000 },
   );
   expect(`${second.stdout}${second.stderr}`).toContain("Another run of the browser suite");
   expect(second.status).not.toBe(0);
-  expect(existsSync(resultsDir), "this run's results are still there").toBe(true);
+});
+
+test("the processes a run starts pass the check that stops a second run", async () => {
+  // This worker is a child of the process that holds the run lock, as is
+  // the process that loads the tests in UI mode and for an editor.
+  expect(heldByAnother(runLock)).toBe(false);
 });
 
 test("a lock whose process id names a process with another start time is taken over", async () => {

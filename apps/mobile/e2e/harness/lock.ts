@@ -36,12 +36,14 @@ export function tryLock(path: string): { release: () => void } | { owner: number
 
 /**
  * Who else holds the lock at `path` now: the owner's process id, `null` if
- * it has not written its id yet, or `false` if the lock is free, stale or
- * this process's own.
+ * it has not written its id yet, or `false` if the lock is free, stale,
+ * this process's own or its parent's. A process the owner started works
+ * for the owner's run: Playwright's workers, and the process that loads
+ * the tests in UI mode and for an editor.
  */
 export function heldByAnother(path: string): number | null | false {
   const owner = ownerOf(path);
-  return owner === "gone" || owner === process.pid ? false : owner;
+  return owner === "gone" || owner === process.pid || owner === process.ppid ? false : owner;
 }
 
 /** What a second run of the suite in one checkout is told. */
