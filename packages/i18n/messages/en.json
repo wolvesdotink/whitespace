@@ -199,7 +199,6 @@
   "people.followersTitle": "Who follows you",
   "people.followingTitle": "Whom you follow",
   "people.private": "Only you see this list.",
-  "people.rule": "Newest follow first",
   "people.loading": "Loading the list…",
   "people.loadingMore": "Loading more accounts…",
   "people.loadMore": "Show more accounts",
@@ -215,5 +214,5 @@
   "find.label": "Handle",
   "find.hint": "Such as quill.fern, with or without the @",
   "find.open": "Open page",
-  "find.noSearch": "What you type here is not stored or sent anywhere until you open the page."
+  "find.noSearch": "Nothing you type here is sent until you open the page. The app keeps none of it."
 }

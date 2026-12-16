@@ -123,7 +123,7 @@ export function PeopleList({ api, list: kind }: { api: AccountApi; list: ListKin
           </View>
         }
         items={items}
-        rule={intl.formatMessage({ id: "people.rule" })}
+        rule={intl.formatMessage({ id: "timeline.rule.newestFirst" })}
         label={intl.formatMessage({ id: title })}
         readMore={intl.formatMessage({ id: "feed.readMore" })}
         showLess={intl.formatMessage({ id: "feed.showLess" })}

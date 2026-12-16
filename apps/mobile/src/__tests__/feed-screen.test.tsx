@@ -135,6 +135,7 @@ it("speaks German", async () => {
   await renderFeed(memoryApi().api, { locale: "de" });
   expect(await screen.findByText(de["feed.emptyTitle"])).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: de["feed.refresh"] })).toBeOnTheScreen();
+  expect(screen.getByRole("heading", { name: "Folge ich" })).toBeOnTheScreen();
 });
 
 it("says why the feed did not load and tries again", async () => {

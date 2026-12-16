@@ -134,6 +134,17 @@ describe("following", () => {
     expect(screen.queryByRole("button", { name: en["follow.follow"] })).toBeNull();
   });
 
+  it("shows the change in flight in German", async () => {
+    const memory = memoryApi(world());
+    const answer = deferred<{ ok: true; value: null }>();
+    memory.queue("setFollow", answer.promise);
+    await openPage(memory, "/u/noa", { locale: "de" });
+    await fireEvent.press(await screen.findByRole("button", { name: de["follow.follow"] }));
+    expect(screen.getByRole("button", { name: "Folgen …" })).toBeDisabled();
+    answer.resolve({ ok: true, value: null });
+    expect(await screen.findByRole("button", { name: "Entfolgen" })).toBeOnTheScreen();
+  });
+
   it("shows the change in flight and takes no second press", async () => {
     const memory = memoryApi(world());
     const answer = deferred<{ ok: true; value: null }>();

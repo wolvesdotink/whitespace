@@ -159,6 +159,7 @@ describe("the followers list", () => {
     await renderList(memoryApi(), "followers", { locale: "de" });
     expect(await screen.findByText(de["people.emptyTitle"])).toBeOnTheScreen();
     expect(screen.getByText(de["people.followersEmpty"])).toBeOnTheScreen();
+    expect(screen.getByText("Neueste zuerst")).toBeOnTheScreen();
   });
 });
 
@@ -262,6 +263,10 @@ describe("finding a page by handle", () => {
   it("speaks German", async () => {
     await renderFind({ locale: "de" });
     expect(screen.getByRole("heading", { name: de["find.title"] })).toBeOnTheScreen();
-    expect(screen.getByText(de["find.noSearch"])).toBeOnTheScreen();
+    expect(
+      screen.getByText(
+        "Was du hier eingibst, wird erst beim Öffnen der Seite gesendet. Die App behält nichts davon.",
+      ),
+    ).toBeOnTheScreen();
   });
 });
