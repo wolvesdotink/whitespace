@@ -55,6 +55,21 @@ export function secondRun(owner: number | null): Error {
   );
 }
 
+/**
+ * Takes the lock at `path` for the rest of this process's life, or keeps it
+ * if this process holds it already. It is released when the process exits:
+ * after Playwright's reporters wrote the report in a run from the terminal,
+ * and when UI mode or an editor's test server ends, which may run global
+ * setup and teardown many times in one process. Throws `secondRun` if
+ * another process holds it.
+ */
+export function holdUntilExit(path: string): void {
+  if (ownerOf(path) === process.pid) return;
+  const taken = tryLock(path);
+  if (!("release" in taken)) throw secondRun(taken.owner);
+  process.once("exit", taken.release);
+}
+
 /** Takes the lock at `path`, waiting while another process holds it. */
 export async function lock(path: string): Promise<() => void> {
   let taken = tryLock(path);
