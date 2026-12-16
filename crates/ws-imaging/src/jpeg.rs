@@ -446,13 +446,18 @@ fn skip_entropy_coded(bytes: &[u8], mut i: usize) -> Result<(usize, u64), Refusa
         };
         let at = i + offset;
         data += offset as u64;
-        match bytes.get(at + 1) {
+        if bytes.get(at + 1) == Some(&0x00) {
+            data += 1;
+            i = at + 2;
+            continue;
+        }
+        // A restart marker, after any fill bytes, continues the scan. Any
+        // other marker ends it, and so does 0x00 after fill bytes, which
+        // the marker loop then refuses.
+        let code = entropy::marker_code(bytes, at);
+        match bytes.get(code) {
             None => return Err(Refusal::Truncated),
-            Some(0x00) => {
-                data += 1;
-                i = at + 2;
-            }
-            Some(0xD0..=0xD7) => i = at + 2,
+            Some(0xD0..=0xD7) => i = code + 1,
             Some(_) => return Ok((at, data)),
         }
     }

@@ -175,6 +175,18 @@ impl Bits<'_> {
     }
 }
 
+/// The position of the marker code after the 0xFF at `at`, past any
+/// further 0xFF fill bytes, which the JPEG standard allows before every
+/// marker (B.1.1.2) and zune-jpeg skips, also before a restart marker
+/// inside a scan (`bitstream.rs`, `refill`).
+pub(crate) fn marker_code(bytes: &[u8], at: usize) -> usize {
+    let mut code = at.saturating_add(1);
+    while bytes.get(code) == Some(&0xFF) {
+        code += 1;
+    }
+    code
+}
+
 /// A component of a scan: its sampling factors, and its DC and AC tables.
 pub(crate) struct ScanComponent<'t> {
     pub(crate) h: u8,
@@ -225,14 +237,14 @@ pub(crate) fn sequential(bytes: &[u8], start: usize, scan: &Scan<'_>) -> Result<
     let mut next_restart = 0u8;
     for mcu in 0..mcus {
         if interval > 0 && mcu > 0 && mcu % interval == 0 {
-            let at = bits.end()?;
-            if bytes.get(at + 1) != Some(&(0xD0 + next_restart)) {
+            let code = marker_code(bytes, bits.end()?);
+            if bytes.get(code) != Some(&(0xD0 + next_restart)) {
                 return Err(Refusal::Malformed("a JPEG restart marker out of place"));
             }
             next_restart = (next_restart + 1) % 8;
             bits = Bits {
                 bytes,
-                at: at + 2,
+                at: code + 1,
                 acc: 0,
                 n: 0,
                 marker: false,
@@ -245,7 +257,7 @@ pub(crate) fn sequential(bytes: &[u8], start: usize, scan: &Scan<'_>) -> Result<
         }
     }
     let at = bits.end()?;
-    if matches!(bytes.get(at + 1), Some(0xD0..=0xD7)) {
+    if matches!(bytes.get(marker_code(bytes, at)), Some(0xD0..=0xD7)) {
         return Err(Refusal::Malformed("a JPEG restart marker out of place"));
     }
     Ok(at)

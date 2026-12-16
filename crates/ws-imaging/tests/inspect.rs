@@ -1895,3 +1895,82 @@ fn webp_alpha_and_reserved_bits() {
         Err(Refusal::Malformed("a bad WebP frame header"))
     );
 }
+
+/// A grey JPEG of 16 by 8 pixels, two blocks, with a restart interval of
+/// one block: the first block's DC difference is -8, and the restart resets
+/// the prediction, so the second block is mid grey. `fill` 0xFF bytes go
+/// before the restart marker and before the end marker.
+fn jpeg_with_restart(sof: u8, fill: usize) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xD8];
+    let segment = |out: &mut Vec<u8>, marker: u8, body: &[u8]| {
+        out.extend_from_slice(&[0xFF, marker]);
+        out.extend_from_slice(&((body.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(body);
+    };
+    let mut dqt = vec![0];
+    dqt.extend_from_slice(&[1; 64]);
+    segment(&mut out, 0xDB, &dqt);
+    segment(&mut out, sof, &[8, 0, 8, 0, 16, 1, 1, 0x11, 0]);
+    // DC: the codes 0 and 10 for the sizes 0 and 4. AC: the code 0 for
+    // the end of block.
+    let mut dht = vec![0x00, 1, 1];
+    dht.extend_from_slice(&[0; 14]);
+    dht.extend_from_slice(&[0, 4]);
+    dht.extend_from_slice(&[0x10, 1]);
+    dht.extend_from_slice(&[0; 15]);
+    dht.push(0);
+    segment(&mut out, 0xC4, &dht);
+    segment(&mut out, 0xDD, &[0, 1]);
+    let (spectral, first, second) = if sof == 0xC2 {
+        // DC only: 10 0111, then 0, each padded with ones.
+        ((0, 0), 0x9F, 0x7F)
+    } else {
+        // 10 0111 then the end of block; 0 then the end of block.
+        ((0, 63), 0x9D, 0x3F)
+    };
+    segment(&mut out, 0xDA, &[1, 1, 0x00, spectral.0, spectral.1, 0]);
+    out.push(first);
+    out.extend(std::iter::repeat_n(0xFF, fill));
+    out.extend_from_slice(&[0xFF, 0xD0, second]);
+    out.extend(std::iter::repeat_n(0xFF, fill));
+    out.extend_from_slice(&[0xFF, 0xD9]);
+    out
+}
+
+/// The JPEG standard allows 0xFF fill bytes before any marker (B.1.1.2),
+/// and zune-jpeg skips them, also before a restart marker inside a scan.
+/// The walk accepts them, and the decoder reads the file as without them.
+#[test]
+fn fill_bytes_before_a_restart_marker_pass() {
+    let decode = |bytes: &[u8]| {
+        let options = zune_core::options::DecoderOptions::new_safe().set_strict_mode(true);
+        let mut decoder = zune_jpeg::JpegDecoder::new_with_options(
+            zune_core::bytestream::ZCursor::new(bytes),
+            options,
+        );
+        decoder.decode().unwrap()
+    };
+    for sof in [0xC0, 0xC2] {
+        let plain = jpeg_with_restart(sof, 0);
+        let pixels = decode(&plain);
+        // The two blocks differ, so a missed restart would show.
+        let channels = pixels.len() / (16 * 8);
+        assert_ne!(pixels[0], pixels[8 * channels], "sof {sof:x}");
+        for fill in [1, 3] {
+            let filled = jpeg_with_restart(sof, fill);
+            assert_eq!(decode(&filled), pixels, "sof {sof:x}, fill {fill}");
+            let info = inspect(&filled, ImageType::Jpeg).unwrap();
+            assert_eq!((info.width, info.height), (16, 8));
+        }
+        assert!(inspect(&plain, ImageType::Jpeg).is_ok());
+        // Fill bytes before 0x00 are not a stuffed byte to the walk.
+        let mut stuffed = plain.clone();
+        let rst = stuffed.windows(2).position(|w| w == [0xFF, 0xD0]).unwrap();
+        stuffed.splice(rst..rst, [0xFF, 0xFF, 0x00]);
+        assert_eq!(
+            inspect(&stuffed, ImageType::Jpeg).unwrap_err().code(),
+            "malformed",
+            "sof {sof:x}"
+        );
+    }
+}
