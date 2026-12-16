@@ -76,6 +76,7 @@ fn config(dir: &TempDir, retired: Option<RetiredGrantKey>) -> HostedConfig {
         retired_grant_key: retired,
         limits: ws_media::Limits::default(),
         sweep_interval: Duration::from_secs(60),
+        meter_interval: std::time::Duration::from_secs(3600),
     }
 }
 

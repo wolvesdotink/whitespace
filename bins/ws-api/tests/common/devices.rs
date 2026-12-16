@@ -77,6 +77,7 @@ pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
         .and_then(|r| r.register(ws_posts::Posts::new()))
         .and_then(|r| r.register(ws_media::Media::new()))
         .and_then(|r| r.register(ws_directory::Directory::new()))
+        .and_then(|r| r.register(ws_costs::Costs::new()))
         .unwrap_or_else(|err| panic!("{err}"));
     registry
 }
@@ -108,10 +109,38 @@ impl Setup {
         )
     }
 
+    /// As [`start_hosted`](Self::start_hosted), with the provider on
+    /// `clock`: the hub keys start without hosted storage, then hosted
+    /// storage starts on the keys they checked, with its system time from
+    /// `clock`. The grant key check of the directory's start is left out.
+    pub async fn start_hosted_with_clock(
+        pool: PgPool,
+        limits: Limits,
+        config: &HostedConfig,
+        provider_pool: PgPool,
+        clock: ws_storage::ManualClock,
+    ) -> (Self, Hosted) {
+        let (setup, hosted) =
+            Self::build_with(pool, limits, Some((config, provider_pool)), Some(clock)).await;
+        (
+            setup,
+            hosted.unwrap_or_else(|| panic!("hosted storage did not start")),
+        )
+    }
+
     async fn build(
         pool: PgPool,
         limits: Limits,
         hosted: Option<(&HostedConfig, PgPool)>,
+    ) -> (Self, Option<Hosted>) {
+        Self::build_with(pool, limits, hosted, None).await
+    }
+
+    async fn build_with(
+        pool: PgPool,
+        limits: Limits,
+        hosted: Option<(&HostedConfig, PgPool)>,
+        provider_clock: Option<ws_storage::ManualClock>,
     ) -> (Self, Option<Hosted>) {
         let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
         registry
@@ -139,6 +168,10 @@ impl Setup {
             settings.grant_key = Some(key.clone());
         }
         let clock = ws_identity::IdentityDirectory::new();
+        let (hosted, manual) = match provider_clock {
+            Some(provider_clock) => (None, hosted.map(|h| (h, provider_clock))),
+            None => (hosted, None),
+        };
         let ws_api::Started {
             media_key,
             directory,
@@ -146,6 +179,22 @@ impl Setup {
         } = ws_api::start_hub(&pool, &clock, settings, hosted)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+        let hosted = match manual {
+            None => hosted,
+            Some(((config, provider_pool), provider_clock)) => Some(
+                ws_api::hosted::start_with_clock(
+                    config,
+                    directory.keys(),
+                    provider_pool,
+                    provider_clock,
+                )
+                .await
+                .unwrap_or_else(|err| panic!("{err}")),
+            ),
+        };
+        if hosted.is_some() {
+            metering_started(&pool).await;
+        }
         let mut state = ws_api::state(&registry, pool, audience, media_key.clone(), directory);
         if let Some(hosted) = &hosted {
             state = ws_api::with_hosted_media(state, hosted.media.clone());
@@ -419,4 +468,25 @@ pub fn request(method: &str, path: &str, body: String, signature: Option<&str>) 
     builder
         .body(Body::from(body))
         .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// Waits until the first step of hosted storage's metering task has run,
+/// so that a test's own steps never run beside it. That step only takes
+/// the start reading: it writes the cursor row and charges nothing.
+async fn metering_started(pool: &PgPool) {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM storage.metering")
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        if rows == 1 {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < limit,
+            "the first metering step never ran"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
 }

@@ -35,6 +35,7 @@
 //! | `WS_STORAGE_MAX_ACCOUNT_BYTES` | 10737418240 (10 GiB) | The most bytes one account may store, 1 to 2^50 |
 //! | `WS_STORAGE_MAX_UPLOADS` | 8 | The most uploads one account may run at once, 1 to 1024 |
 //! | `WS_STORAGE_SWEEP_INTERVAL_SECS` | 300 | How often the provider sweeps, 1 to 600 |
+//! | `WS_STORAGE_METER_INTERVAL_SECS` | 300 | How often the provider hands its usage to the costs module, 1 to 3600 |
 //! | `WS_MEDIA_LEASE_DAYS` | 7 | The lease term of a manifest without an expiry time, 2 to 365 days |
 
 use std::net::SocketAddr;
@@ -185,6 +186,10 @@ pub struct HostedConfig {
     /// the bytes of objects that ended. Section 10.4 asks for deletion
     /// within an hour, so at most ten minutes.
     pub sweep_interval: Duration,
+    /// `WS_STORAGE_METER_INTERVAL_SECS`: how often the provider hands the
+    /// bytes it stored and served to the costs module. A crash loses the
+    /// served bytes of at most one interval.
+    pub meter_interval: Duration,
 }
 
 /// A hub grant key after a rotation: its verification key and when it
@@ -264,6 +269,7 @@ const GRANT_KEY_ROTATED_AT: &str = "WS_HUB_GRANT_KEY_ROTATED_AT";
 const MAX_ACCOUNT_BYTES: &str = "WS_STORAGE_MAX_ACCOUNT_BYTES";
 const MAX_UPLOADS: &str = "WS_STORAGE_MAX_UPLOADS";
 const SWEEP_INTERVAL: &str = "WS_STORAGE_SWEEP_INTERVAL_SECS";
+const METER_INTERVAL: &str = "WS_STORAGE_METER_INTERVAL_SECS";
 const LEASE_DAYS: &str = "WS_MEDIA_LEASE_DAYS";
 
 /// The settings that hosted storage needs.
@@ -272,7 +278,7 @@ const REQUIRED: [&str; 4] = [STORAGE_DIR, PROVIDER_ID, BASE_URL, GRANT_KEY_SEED]
 /// The settings of hosted storage alone. Any of them turns it on.
 /// `WS_HUB_GRANT_KEY_SEED` is not one of them: the directory certifies the
 /// grant key also when hosted storage is off.
-const HOSTED: [&str; 9] = [
+const HOSTED: [&str; 10] = [
     STORAGE_DIR,
     PROVIDER_ID,
     BASE_URL,
@@ -281,6 +287,7 @@ const HOSTED: [&str; 9] = [
     MAX_ACCOUNT_BYTES,
     MAX_UPLOADS,
     SWEEP_INTERVAL,
+    METER_INTERVAL,
     LEASE_DAYS,
 ];
 
@@ -399,6 +406,7 @@ fn hosted(
         retired_grant_key,
         limits,
         sweep_interval: Duration::from_secs(vars.integer(SWEEP_INTERVAL, 300, 1..=600)?),
+        meter_interval: Duration::from_secs(vars.integer(METER_INTERVAL, 300, 1..=3600)?),
     }))
 }
 
@@ -1133,6 +1141,7 @@ mod tests {
         assert_eq!(hosted.limits.max_uploads, 8);
         assert_eq!(hosted.limits.lease_term_secs, 7 * 86_400);
         assert_eq!(hosted.sweep_interval, Duration::from_secs(300));
+        assert_eq!(hosted.meter_interval, Duration::from_secs(300));
         let expected = GrantKey::from_seed_hex(GRANT_SEED).unwrap_or_else(|| panic!("seed"));
         assert_eq!(hosted.grant_key.key_id(), expected.key_id());
         let debug = format!("{hosted:?}");
@@ -1146,6 +1155,7 @@ mod tests {
             (MAX_ACCOUNT_BYTES, "1"),
             (MAX_UPLOADS, "1"),
             (SWEEP_INTERVAL, "1"),
+            (METER_INTERVAL, "1"),
             (LEASE_DAYS, "2"),
         ])?
         .hosted
@@ -1153,11 +1163,13 @@ mod tests {
         assert_eq!(low.limits.max_stored_bytes, 1);
         assert_eq!(low.limits.max_uploads, 1);
         assert_eq!(low.sweep_interval, Duration::from_secs(1));
+        assert_eq!(low.meter_interval, Duration::from_secs(1));
         assert_eq!(low.limits.lease_term_secs, 2 * 86_400);
         let high = with_storage(&[
             (MAX_ACCOUNT_BYTES, "1125899906842624"),
             (MAX_UPLOADS, "1024"),
             (SWEEP_INTERVAL, "600"),
+            (METER_INTERVAL, "3600"),
             (LEASE_DAYS, "365"),
         ])?
         .hosted
@@ -1165,6 +1177,7 @@ mod tests {
         assert_eq!(high.limits.max_stored_bytes, 1 << 50);
         assert_eq!(high.limits.max_uploads, 1024);
         assert_eq!(high.sweep_interval, Duration::from_secs(600));
+        assert_eq!(high.meter_interval, Duration::from_secs(3600));
         assert_eq!(high.limits.lease_term_secs, 365 * 86_400);
         Ok(())
     }
@@ -1186,6 +1199,12 @@ mod tests {
             (MAX_UPLOADS, "1025", "is not a whole number from 1 to 1024"),
             (SWEEP_INTERVAL, "0", "is not a whole number from 1 to 600"),
             (SWEEP_INTERVAL, "601", "is not a whole number from 1 to 600"),
+            (METER_INTERVAL, "0", "is not a whole number from 1 to 3600"),
+            (
+                METER_INTERVAL,
+                "3601",
+                "is not a whole number from 1 to 3600",
+            ),
             (LEASE_DAYS, "1", "is not a whole number from 2 to 365"),
             (LEASE_DAYS, "366", "is not a whole number from 2 to 365"),
         ];
@@ -1215,7 +1234,8 @@ mod tests {
                  WS_STORAGE_PROVIDER_ID, WS_STORAGE_BASE_URL, \
                  WS_HUB_RETIRED_GRANT_KEY, WS_HUB_GRANT_KEY_ROTATED_AT, \
                  WS_STORAGE_MAX_ACCOUNT_BYTES, WS_STORAGE_MAX_UPLOADS, \
-                 WS_STORAGE_SWEEP_INTERVAL_SECS, WS_MEDIA_LEASE_DAYS"
+                 WS_STORAGE_SWEEP_INTERVAL_SECS, WS_STORAGE_METER_INTERVAL_SECS, \
+                 WS_MEDIA_LEASE_DAYS"
             )
         );
         let message = parse(&[("DATABASE_URL", URL), (LEASE_DAYS, "7")])

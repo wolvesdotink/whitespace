@@ -2,6 +2,37 @@
 // Run `pnpm --filter @whitespace/api-client generate` after the spec changes.
 
 export interface paths {
+    "/costs/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your usage.
+         * @description What the caller's account used of the hub, per UTC day, newest day
+         *     first: bytes kept on the hub's storage in byte-seconds, bytes served
+         *     of the objects it keeps, and milliseconds of transcoding. Only the
+         *     account itself can read its usage; the route takes no account id.
+         *
+         *     An object that several accounts keep counts in full for each of them,
+         *     as the storage quota counts it. Bytes served count for the accounts
+         *     that keep the object, never for the reader. The hub adds usage every
+         *     few minutes, so today's numbers grow during the day.
+         *
+         *     A page holds `limit` days that have usage, 31 by default and 366 at
+         *     most. Pass `next_before` as `before` for the next page.
+         */
+        get: operations["get_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/directory/accounts/{account}/key-standings": {
         parameters: {
             query?: never;
@@ -1781,6 +1812,44 @@ export interface components {
          *     decapsulation key.
          */
         SealedExportBytes: string;
+        /**
+         * @description The caller's usage on one UTC day. Amounts are whole numbers in
+         *     decimal digits, as strings, so that large totals keep every digit in
+         *     JavaScript.
+         */
+        UsageDay: {
+            /**
+             * @description The UTC day, `YYYY-MM-DD`.
+             * @example 2026-12-16
+             */
+            day: string;
+            /**
+             * @description Bytes the hub's storage served of the objects the caller keeps,
+             *     to anyone.
+             * @example 52428800
+             */
+            served_bytes: string;
+            /**
+             * @description Bytes kept on the hub's storage, integrated over the day, in
+             *     byte-seconds: 1 GB kept all day is 86,400,000,000,000. Divide by
+             *     86,400 for the average bytes kept that day.
+             * @example 86400000000000
+             */
+            stored_byte_seconds: string;
+            /**
+             * @description Milliseconds of transcoding of the caller's media. Always "0" until
+             *     the video pipeline exists.
+             * @example 0
+             */
+            transcode_milliseconds: string;
+        };
+        /** @description A page of the caller's usage, newest day first. */
+        UsagePage: {
+            /** @description The days with usage, newest first. A day without usage is left out. */
+            days: components["schemas"]["UsageDay"][];
+            /** @description The `before` of the next page, or null on the last page. */
+            next_before?: string | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -1790,6 +1859,67 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_usage: {
+        parameters: {
+            query?: {
+                /** @description Only days before this UTC day, `YYYY-MM-DD`. */
+                before?: string;
+                /** @description How many days a page holds, 1 to 366. 31 by default. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's usage, newest day first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsagePage"];
+                };
+            };
+            /** @description `malformed`: the query has another parameter or one twice. `invalid_day`: `before` is not a day. `invalid_limit`: `limit` is not a whole number from 1 to 366. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     account_key_standings: {
         parameters: {
             query?: never;

@@ -71,6 +71,10 @@
 //! [`HostedMedia`] into the state. Without the settings the hub runs with
 //! hosted storage off.
 //!
+//! With hosted storage on, [`metering`] hands the bytes the provider
+//! stores and serves to the costs module through the outbox, every
+//! `WS_STORAGE_METER_INTERVAL_SECS` and once more at shutdown.
+//!
 //! The background task runs every ten minutes in both configurations: it
 //! renews the media module's leases when hosted storage is on, and it
 //! periodically removes grants that have expired by the hub clock plus the
@@ -105,6 +109,7 @@
 pub mod config;
 mod health;
 pub mod hosted;
+pub mod metering;
 pub mod middleware;
 
 use std::future::Future;
@@ -193,6 +198,13 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
                            counts and nothing is inserted. Each page names this rule in `rule` as \
                            `newest_first`. Posts with images are refused with \
                            `media_not_supported` for now.",
+        ),
+        (
+            name = "costs",
+            description = "Usage metering: what an account used of the hub per UTC day, bytes \
+                           stored in byte-seconds, bytes served of its objects and transcoding \
+                           time. Only the account itself can read its usage. The plan's \
+                           \"Cost transparency\" describes the module.",
         ),
         (
             name = "media",
@@ -721,8 +733,9 @@ pub async fn serve_until(
 /// connections and waits up to `config.shutdown_timeout` for in-flight
 /// requests. Then it closes the pool, which takes at most 5 seconds. So
 /// `run` returns at most `config.shutdown_timeout` plus 5 seconds after
-/// the signal, plus 10 seconds more with hosted storage on: 5 for the
-/// release of its claim on the provider state and 5 for its pool. The tasks of requests still running at the deadline keep
+/// the signal, plus 15 seconds more with hosted storage on: 5 for its
+/// last metering step, 5 for the release of its claim on the provider
+/// state and 5 for its pool. The tasks of requests still running at the deadline keep
 /// running while the pool closes, so some of them may still finish and
 /// answer in that window. When `run` returns, the process exits and the
 /// runtime drops the rest, which closes their connections without a

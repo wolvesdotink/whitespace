@@ -18,7 +18,7 @@
 //!    configuration too unless the start stored a new certificate, which
 //!    marks it unusable as every working-key refusal that stores one does.
 //! 3. [`Claimed::start`] runs restart recovery and starts the provider's
-//!    sweep. The provider serves nothing before recovery succeeded: the
+//!    sweep and its usage metering (see [`crate::metering`]). The provider serves nothing before recovery succeeded: the
 //!    API binds its socket only after it returned.
 //!
 //! # Why the sweep runs here and not in the worker
@@ -56,6 +56,7 @@ use ws_storage::{
 use ws_storage_http::{Background, StorageHttp};
 
 use crate::config::{HostedConfig, RetiredGrantKey};
+use crate::metering::{Meter, MeterFuture, OutboxSink};
 
 /// The running hosted provider.
 pub struct Hosted {
@@ -72,6 +73,8 @@ pub struct Hosted {
     pub pool: PgPool,
     /// The sweep. Dropping it stops the sweep.
     background: Background,
+    /// The usage metering. Dropping it stops the metering task.
+    meter: Option<Meter>,
     /// This process's claim on the provider state.
     claim: StateClaim,
 }
@@ -104,16 +107,36 @@ impl Hosted {
         self.claim.mark_lost();
     }
 
-    /// Stops the sweep, releases the claim on the provider state and
-    /// closes the provider's pool, waiting at most `limit` for each of the
-    /// last two. Requests still running fail at their next storage step.
+    /// Runs a metering step now: hands the bytes stored and served since
+    /// the last step to the costs module through the outbox.
+    ///
+    /// # Errors
+    ///
+    /// The step's error. Its served bytes wait for the next step.
+    pub async fn meter_now(&self) -> Result<ws_storage::Metered, ws_storage::StorageError> {
+        match &self.meter {
+            Some(meter) => meter.now().await,
+            None => Err(ws_storage::StorageError::Metering(
+                "metering stopped".to_owned(),
+            )),
+        }
+    }
+
+    /// Runs a last metering step, stops the sweep, releases the claim on
+    /// the provider state and closes the provider's pool, waiting at most
+    /// `limit` for each. Requests still running fail at their next storage
+    /// step.
     pub async fn shut_down(self, limit: std::time::Duration) {
         let Self {
             claim,
             pool,
             background,
+            meter,
             ..
         } = self;
+        if let Some(meter) = meter {
+            meter.stop(limit).await;
+        }
         drop(background);
         if tokio::time::timeout(limit, claim.release()).await.is_err() {
             tracing::warn!("releasing the hosted storage claim did not finish in time");
@@ -388,6 +411,18 @@ impl Claimed {
         let report = provider.recover().await.map_err(|err| storage(&err))?;
         info!(?report, "hosted storage recovered");
 
+        // Metering starts after recovery, with a step at once that stores
+        // the first reading or charges the time since the last process.
+        let sink: Arc<dyn ws_storage::UsageSink> =
+            Arc::new(OutboxSink::new(ws_identity::IdentityDirectory::new()));
+        let metered = provider.clone();
+        let step: Arc<dyn Fn() -> MeterFuture + Send + Sync> = Arc::new(move || {
+            let provider = metered.clone();
+            let sink = Arc::clone(&sink);
+            Box::pin(async move { provider.meter(sink).await })
+        });
+        let meter = Meter::start(step, config.meter_interval);
+
         let http_config = ws_storage_http::Config {
             sweep_interval: config.sweep_interval,
             ..ws_storage_http::Config::new()
@@ -410,6 +445,7 @@ impl Claimed {
             connection_limits,
             pool,
             background,
+            meter: Some(meter),
             claim,
         })
     }

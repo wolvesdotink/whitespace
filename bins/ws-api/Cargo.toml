@@ -42,6 +42,8 @@ futures-util.workspace = true
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["io-util"] }
 tower = { workspace = true, features = ["util"] }
+# The usage totals, read in tests/metering.rs.
+ws-costs.workspace = true
 # The client core, tested against the real routes in tests/client_core.rs.
 ws-ffi.workspace = true
 ws-profiles.workspace = true

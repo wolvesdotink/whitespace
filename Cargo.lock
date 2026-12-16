@@ -3834,6 +3834,7 @@ dependencies = [
  "uuid",
  "ws-app",
  "ws-core",
+ "ws-costs",
  "ws-crypto",
  "ws-directory",
  "ws-ffi",
