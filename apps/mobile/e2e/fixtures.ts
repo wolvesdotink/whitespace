@@ -7,10 +7,9 @@
 // - `newContext()`: another browser profile with the same viewport and
 //   locale, such as for a second account.
 // - `guard`: the checks after every test. Every browser profile of the test
-//   refuses a request or a WebSocket to an origin the app may not call, and
-//   the test fails on such a request, on a script error and on a
-//   `console.error`. With the hub on another origin, requests are recorded
-//   but not refused: see `guardFor`.
+//   reaches the network only through `gate`, which refuses every origin but
+//   the app's and the hub's, and the test fails on a refused request, on a
+//   script error and on a `console.error`.
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -21,23 +20,24 @@ import {
   expect,
   type Page,
 } from "@playwright/test";
+import { type Gate, openGate } from "./harness/gate";
 import { screensDir } from "./harness/paths";
 import { type HubOrigin, type Stack, startStack } from "./harness/stack";
 import { showScheme } from "./support/scheme";
 
 /** What the guard found in the browser profiles it watches. */
 export interface Findings {
-  /** Requests and WebSockets to an origin the app may not call, refused. */
+  /** What the gate refused: requests and tunnels to an origin the app may not call. */
   readonly foreign: string[];
   /** Errors thrown in a page and not caught. */
   readonly scriptErrors: string[];
-  /** `console.error` lines of a page, apart from `CONSOLE_ALLOWED`. */
+  /** `console.error` lines of a page, apart from Chromium's network log. */
   readonly consoleErrors: string[];
 }
 
 export interface Guard {
-  /** Watches a browser profile: refuses and records what leaves for another origin, records errors. */
-  watch(context: BrowserContext): Promise<void>;
+  /** Watches a browser profile, which must use the gate: records its requests and errors. */
+  watch(context: BrowserContext): void;
   /**
    * Closes every page of the watched profiles, so nothing can send a
    * request after this, and returns what was found since the last call.
@@ -46,20 +46,10 @@ export interface Guard {
 }
 
 /**
- * `console.error` lines that do not fail a test, each with its reason.
- * Everything else does, since React logs an error an error boundary caught
- * this way.
+ * Chromium's own log line for a request that failed or got a 4xx or 5xx
+ * answer, which it logs as `console.error`.
  */
-export const CONSOLE_ALLOWED: readonly { pattern: RegExp; reason: string }[] = [
-  {
-    pattern: /^Failed to load resource: /,
-    reason:
-      "Chromium logs every request that failed or got a 4xx or 5xx answer: the hub's 404 for " +
-      "`GET /profiles/me` before the account has a profile, its 409 for a taken handle, its 429, " +
-      "a refused connection in hub-down. It is the browser's network log, not the app's; the " +
-      "specs assert what the person sees, and the guard catches requests to other origins.",
-  },
-];
+const NETWORK_LOG = /^Failed to load resource: /;
 
 export interface Fixtures {
   /** Saves screenshots of `page` in light and in dark into `e2e/output/screens`. */
@@ -68,6 +58,8 @@ export interface Fixtures {
   newContext: () => Promise<BrowserContext>;
   /** Every request the test's browser profiles sent, by URL. */
   requests: string[];
+  /** The proxy every browser profile of the test sends through. */
+  gate: Gate;
   guard: Guard;
   checks: undefined;
 }
@@ -83,6 +75,11 @@ export interface WorkerFixtures {
   stack: Stack;
 }
 
+/** The origins the app may call: its own and the hub's. */
+function allowedOrigins(stack: Stack): string[] {
+  return [new URL(stack.url).origin, new URL(stack.hubUrl).origin];
+}
+
 function sharedStack(): Stack {
   const { WS_E2E_APP_URL: url, WS_E2E_HUB_URL: hubUrl, WS_E2E_CORE_CHUNK: coreChunk } = process.env;
   if (url === undefined || hubUrl === undefined || coreChunk === undefined) {
@@ -95,64 +92,32 @@ function sharedStack(): Stack {
 }
 
 /**
- * A guard that lets the app call `origins` and nothing else. With
- * `refuseRequests` false it records requests to other origins without
- * routing them: while any route is active, Playwright answers every CORS
- * preflight itself, with headers that allow everything, so a spec of a hub
- * on another origin would never see the hub's own answers. WebSockets are
- * refused either way.
+ * A guard over the profiles that send through `gate`. A network log line
+ * does not fail the test: the hub's 404 for `GET /profiles/me` before the
+ * account has a profile, its 409 for a taken handle, its 429, a refused
+ * connection in hub-down. The specs assert what the person sees, and the
+ * gate reports what it refused.
  */
-export function guardFor(
-  origins: readonly string[],
-  requests: string[],
-  { refuseRequests }: { refuseRequests: boolean },
-): Guard {
-  const allowed = new Set(origins);
-  const mayCall = (url: URL) =>
-    allowed.has(url.origin) || url.protocol === "data:" || url.protocol === "blob:";
-  // A WebSocket's origin is the HTTP origin of the same host and port.
-  const mayOpen = (url: URL) =>
-    allowed.has(`${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}`);
+export function guardFor(gate: Gate, requests: string[]): Guard {
   const contexts: BrowserContext[] = [];
-  const foreign = new Set<string>();
   let scriptErrors: string[] = [];
   let consoleErrors: string[] = [];
   const onConsole = (message: ConsoleMessage) => {
     if (message.type() !== "error") return;
     const line = message.text();
-    if (CONSOLE_ALLOWED.some(({ pattern }) => pattern.test(line))) return;
+    if (NETWORK_LOG.test(line)) return;
     consoleErrors.push(line);
   };
   return {
-    async watch(context) {
+    watch(context) {
       contexts.push(context);
-      context.on("request", (request) => {
-        requests.push(request.url());
-        if (!mayCall(new URL(request.url()))) foreign.add(request.url());
-      });
+      context.on("request", (request) => requests.push(request.url()));
       context.on("weberror", (error) => scriptErrors.push(error.error().message));
       context.on("console", onConsole);
-      if (refuseRequests) {
-        await context.route(
-          (url) => !mayCall(url),
-          (route) => {
-            foreign.add(route.request().url());
-            return route.abort("blockedbyclient");
-          },
-        );
-      }
-      await context.routeWebSocket(
-        (url) => !mayOpen(url),
-        (socket) => {
-          foreign.add(socket.url());
-          return socket.close({ code: 1008, reason: "another origin" });
-        },
-      );
     },
     async settle() {
       await Promise.all(contexts.flatMap((context) => context.pages()).map((page) => page.close()));
-      const found = { foreign: [...foreign], scriptErrors, consoleErrors };
-      foreign.clear();
+      const found = { foreign: gate.takeRefused(), scriptErrors, consoleErrors };
       scriptErrors = [];
       consoleErrors = [];
       return found;
@@ -182,14 +147,23 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   baseURL: async ({ stack }, use) => use(stack.url),
   // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what a fixture needs from this pattern.
   requests: async ({}, use) => use([]),
-  guard: async ({ stack, hubOrigin, requests }, use) => {
-    const origins = [new URL(stack.url).origin, new URL(stack.hubUrl).origin];
-    await use(guardFor(origins, requests, { refuseRequests: hubOrigin === "same" }));
+  gate: async ({ stack }, use) => {
+    const gate = await openGate(allowedOrigins(stack));
+    try {
+      await use(gate);
+    } finally {
+      await gate.close();
+    }
+  },
+  proxy: async ({ gate }, use) => use({ server: gate.url }),
+  guard: async ({ gate, requests }, use) => {
+    await use(guardFor(gate, requests));
   },
   newContext: async (
     {
       browser,
       guard,
+      gate,
       baseURL,
       viewport,
       locale,
@@ -213,9 +187,10 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         ...(deviceScaleFactor !== undefined && { deviceScaleFactor }),
         ...(timezoneId !== undefined && { timezoneId }),
         serviceWorkers: "block",
+        proxy: { server: gate.url },
       });
       made.push(context);
-      await guard.watch(context);
+      guard.watch(context);
       return context;
     });
     await Promise.all(made.map((context) => context.close()));
@@ -245,7 +220,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   },
   checks: [
     async ({ context, guard }, use) => {
-      await guard.watch(context);
+      guard.watch(context);
       await use(undefined);
       expect(await guard.settle(), "what left the app's origins or went wrong in the page").toEqual(
         {

@@ -3,9 +3,9 @@
 // every hub request crosses origins, with the preflights the browser sends
 // and the CORS answers of the hub (root README, "Cross-origin requests").
 //
-// The guard of this file records requests to origins other than the app's
-// and the hub's but does not refuse them: a route would make Playwright
-// answer the preflights itself (`guardFor` in fixtures.ts).
+// No route may be active in this file: while one is, Playwright answers
+// every preflight itself. The gate of fixtures.ts is a proxy, not a route,
+// so the preflights reach the hub.
 
 import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";

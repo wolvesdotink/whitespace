@@ -32,6 +32,15 @@ export default defineConfig({
     locale: "en-GB",
     timezoneId: "UTC",
     colorScheme: "light",
+    launchOptions: {
+      // What the gate in fixtures.ts cannot see: WebRTC sends no UDP, since
+      // the gate is no UDP proxy, and Chromium resolves no host name but
+      // 127.0.0.1, so a DNS prefetch asks no server.
+      args: [
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+      ],
+    },
   },
   projects: [
     {
