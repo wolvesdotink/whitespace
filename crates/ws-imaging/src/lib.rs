@@ -61,6 +61,7 @@ mod raster;
 #[cfg(test)]
 mod reference;
 mod srgb;
+mod table;
 mod types;
 mod webp;
 mod zlib;
@@ -168,15 +169,6 @@ impl RustProcessor {
                 });
             }
         }
-        // Every frame holds exactly its pixels; the property tests run
-        // with this check on.
-        let sink = &mut |frame: &Frame<'_>, orientation| {
-            debug_assert_eq!(
-                frame.pixels.len() as u64,
-                u64::from(frame.width) * u64::from(frame.height) * frame.layout.channels() as u64
-            );
-            sink(frame, orientation);
-        };
         match declared {
             ImageType::Jpeg => jpeg::decode(bytes, &self.limits, sink),
             ImageType::Png => png::decode(bytes, &self.limits, sink),
@@ -192,16 +184,17 @@ impl MediaProcessor for RustProcessor {
     }
 
     fn derive(&self, bytes: &[u8], declared: ImageType) -> Result<Derived, DeriveError> {
-        let mut working: Option<Working> = None;
+        let mut working: Option<Result<Working, DeriveError>> = None;
         let info = self.run(bytes, declared, &mut |frame, orientation| {
             working = Some(raster::downscale(frame, orientation, PREVIEW_MAX_SIDE));
         })?;
-        let working = working.ok_or_else(|| DeriveError::Preview("no frame was decoded".into()))?;
+        let working =
+            working.ok_or_else(|| DeriveError::Preview("no frame was decoded".into()))??;
         let (width, height) = info.display_size();
-        let (dominant_colour, luminance) = hints::colour_and_luminance(&working);
+        let (dominant_colour, luminance) = hints::colour_and_luminance(&working)?;
         let flat = raster::flatten(&working, dominant_colour);
         let (cx, cy) = hints::components(width, height);
-        let blurhash = hints::blurhash(&flat, working.width, working.height, cx, cy);
+        let blurhash = hints::blurhash(&flat, working.width, working.height, cx, cy)?;
         let preview = encode_preview(&flat, working.width, working.height)?;
         Ok(Derived {
             info,

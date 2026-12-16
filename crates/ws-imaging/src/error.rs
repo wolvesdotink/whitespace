@@ -119,8 +119,9 @@ pub enum DeriveError {
     /// The input is refused.
     #[error(transparent)]
     Refused(#[from] Refusal),
-    /// Encoding the preview failed. This is a bug in the crate, not a
-    /// property of the input.
+    /// Encoding the preview failed, or scaling the image or computing the
+    /// hints met a state no image reaches. This is a bug in the crate, not
+    /// a property of the input.
     #[error("the preview could not be encoded: {0}")]
     Preview(String),
 }

@@ -764,16 +764,12 @@ pub(crate) fn decode(
     );
     decoded?;
     let pixels = decoder.finish();
+    let layout = match walk.coding {
+        Coding::Grey => Layout::Grey,
+        Coding::YCbCr | Coding::Rgb => Layout::Rgb,
+    };
     sink(
-        &Frame {
-            width: frame.width,
-            height: frame.height,
-            layout: match walk.coding {
-                Coding::Grey => Layout::Grey,
-                Coding::YCbCr | Coding::Rgb => Layout::Rgb,
-            },
-            pixels: &pixels,
-        },
+        &Frame::new(frame.width, frame.height, layout, &pixels)?,
         orientation,
     );
 

@@ -581,12 +581,7 @@ pub(crate) fn decode(
         return Err(Refusal::Malformed("the PNG headers disagree"));
     }
     sink(
-        &Frame {
-            width: walk.width,
-            height: walk.height,
-            layout,
-            pixels: &pixels,
-        },
+        &Frame::new(walk.width, walk.height, layout, &pixels)?,
         orientation,
     );
     // The rest of the animation. Each frame is decoded to check it, into

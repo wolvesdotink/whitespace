@@ -1,8 +1,9 @@
 //! Property tests: arbitrary and mutated bytes never panic, never pass the
 //! limits and never take long; every decoded frame holds exactly its
-//! pixels, and the JPEG decoder refuses nothing the walk accepted (both
-//! checked inside the crate in test builds), so a JPEG the walk refuses is
-//! refused before the decoder allocates.
+//! pixels, and the JPEG decoder refuses nothing the walk accepted (the
+//! crate refuses either with a reason of its own, which no input may
+//! reach), so a JPEG the walk refuses is refused before the decoder
+//! allocates.
 //!
 //! The limits here are small, so that each case bounds the work: at most
 //! 4096 pixels and 8 frames per input. Every call must return within a
@@ -165,6 +166,12 @@ fn check(bytes: &[u8], kind: ImageType) {
         );
     }
     if let Err(refusal) = &inspected {
+        // A decoder gave a frame of another size than its header: a defect
+        // of the crate, which no input may reach.
+        assert_ne!(
+            refusal,
+            &Refusal::Malformed("a decoded frame that does not hold exactly its pixels")
+        );
         // Every refusal has one of the documented codes.
         assert!(matches!(
             refusal.code(),

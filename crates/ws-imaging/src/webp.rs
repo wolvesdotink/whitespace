@@ -540,28 +540,12 @@ pub(crate) fn decode(
         for frame in 0..walk.frames {
             decoder.read_frame(&mut pixels).map_err(bad)?;
             if frame == 0 {
-                sink(
-                    &Frame {
-                        width,
-                        height,
-                        layout,
-                        pixels: &pixels,
-                    },
-                    orientation,
-                );
+                sink(&Frame::new(width, height, layout, &pixels)?, orientation);
             }
         }
     } else {
         decoder.read_image(&mut pixels).map_err(bad)?;
-        sink(
-            &Frame {
-                width,
-                height,
-                layout,
-                pixels: &pixels,
-            },
-            orientation,
-        );
+        sink(&Frame::new(width, height, layout, &pixels)?, orientation);
     }
 
     Ok(ImageInfo {
