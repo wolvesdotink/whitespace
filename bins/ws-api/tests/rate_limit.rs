@@ -627,6 +627,95 @@ fn every_documented_route_has_a_class_and_documents_429() {
     }
 }
 
+/// The path of `template` for `device`: its account for `{account}`, and a
+/// well-formed id for every other parameter.
+fn path_for(template: &str, device: &Device) -> String {
+    template
+        .split('/')
+        .map(|segment| match segment {
+            "{account}" => hex(device.account.as_bytes()),
+            // A post id is 33 bytes, a manifest id 32.
+            "{post_id}" => "00".repeat(33),
+            "{manifest_id}" => "00".repeat(32),
+            other if other.starts_with('{') => "x".to_owned(),
+            other => other.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Every route whose 429 says its account can be refused must spend the
+/// account budget. A route that takes `UnspentSignedRequest` and never
+/// spends would pass every other test, so each such route gets two valid
+/// signed requests of a fresh account under a budget of one, and the
+/// second must be refused for the account.
+#[sqlx::test(migrations = false)]
+async fn every_route_that_names_the_account_spends_its_budget(pool: PgPool) {
+    let classes: Vec<_> = LimitClass::ALL
+        .iter()
+        .filter(|class| class.has_account_budget())
+        .map(|class| (*class, account(1, 3600)))
+        .collect();
+    let (setup, _clock) = start(pool, limits(&classes)).await;
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let doc = ws_api::openapi(&registry).unwrap_or_else(|err| panic!("{err}"));
+    let mut checked = std::collections::BTreeSet::new();
+    for (template, item) in &doc.paths.paths {
+        for (method, operation) in ws_core::operations(item) {
+            let Some(utoipa::openapi::RefOr::T(response)) =
+                operation.responses.responses.get("429")
+            else {
+                continue;
+            };
+            if !response.description.contains("its account did") {
+                continue;
+            }
+            let device = setup.device().await;
+            let path = path_for(template, &device);
+            let second = if template.ends_with("/certificates") {
+                // Enrolment verifies with the key it enrols.
+                setup.second_device(&device).await;
+                setup.send(setup.enrolment(&device).1).await
+            } else if template.ends_with("/export") {
+                // The export spends only once it runs.
+                let (reply, _) = setup.export(&device).await;
+                assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+                setup.export(&device).await.0
+            } else {
+                let first = setup.send(setup.signed(&device, method, &path, "")).await;
+                assert!(
+                    first.status != StatusCode::UNAUTHORIZED
+                        && first.status != StatusCode::TOO_MANY_REQUESTS,
+                    "{method} {template}: {} {:?}",
+                    first.status,
+                    first.body
+                );
+                setup.send(setup.signed(&device, method, &path, "")).await
+            };
+            assert_eq!(
+                second.status,
+                StatusCode::TOO_MANY_REQUESTS,
+                "{method} {template} did not spend its account budget: {:?}",
+                second.body
+            );
+            assert_limited(&second, 3600);
+            let class = ws_core::operation_class(operation)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| panic!("{method} {template} has no class"));
+            checked.insert(class);
+        }
+    }
+    // Every class with an account budget has such a route.
+    for class in LimitClass::ALL {
+        assert_eq!(
+            checked.contains(class),
+            class.has_account_budget(),
+            "{class}"
+        );
+    }
+}
+
 /// Each class gets a budget of one request in `BASE + index` seconds, so
 /// the `Retry-After` of the second request names the class that counted
 /// it.
