@@ -269,6 +269,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
     match class {
         LimitClass::Health => "WS_API_RATE_LIMIT_HEALTH",
         LimitClass::Other => "WS_API_RATE_LIMIT_OTHER",
+        LimitClass::Preflight => "WS_API_RATE_LIMIT_PREFLIGHT",
         LimitClass::AccountCreation => "WS_API_RATE_LIMIT_ACCOUNT_CREATION",
         LimitClass::DeviceKeys => "WS_API_RATE_LIMIT_DEVICE_KEYS",
         LimitClass::AccountDeletion => "WS_API_RATE_LIMIT_ACCOUNT_DELETION",
@@ -295,6 +296,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
     let (client, account) = match class {
         LimitClass::Health => (None, None),
         LimitClass::Other => (Some(Quota::of(600, 60)), None),
+        LimitClass::Preflight => (Some(Quota::of(6000, 60)), None),
         LimitClass::AccountCreation => (Some(Quota::of(100, 600)), None),
         LimitClass::DeviceKeys => (SIGNED, Some(Quota::of(10, 3600))),
         LimitClass::AccountDeletion => (SIGNED, None),

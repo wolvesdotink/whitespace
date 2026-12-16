@@ -1,5 +1,6 @@
 //! The rate limit layer writes no client address and no account to the
-//! logs. A test binary of its own, so that its log subscriber is the
+//! logs, and no layer writes the page a request came from. A test binary
+//! of its own, so that its log subscriber is the
 //! process's global one and sees every log line of every thread.
 
 mod common;
@@ -10,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
-use axum::http::{Request, StatusCode};
+use axum::http::{Request, StatusCode, header};
 use common::devices::{Setup, hex, request};
 use serde_json::json;
 use sqlx::PgPool;
@@ -40,9 +41,18 @@ fn quota(requests: u32, per_secs: u32) -> Option<Quota> {
     Some(Quota::new(requests, per_secs).unwrap_or_else(|err| panic!("{err}")))
 }
 
-/// `request` as if it came over a connection from `peer`.
+/// `request` as if it came over a connection from `peer`, sent by a page
+/// of another origin.
 fn from(peer: &str, mut request: Request<Body>) -> Request<Body> {
     let ip: IpAddr = peer.parse().unwrap_or_else(|err| panic!("{peer}: {err}"));
+    for (name, value) in [
+        (header::ORIGIN, "https://page.example"),
+        (header::REFERER, "https://page.example/reading/this"),
+    ] {
+        request
+            .headers_mut()
+            .insert(name, header::HeaderValue::from_static(value));
+    }
     request
         .extensions_mut()
         .insert(ConnectInfo(SocketAddr::new(ip, 40_000)));
@@ -54,7 +64,7 @@ fn get(path: &str) -> Request<Body> {
 }
 
 #[sqlx::test(migrations = false)]
-async fn limited_requests_leave_no_address_or_account_in_the_logs(pool: PgPool) {
+async fn limited_requests_leave_no_address_account_or_origin_in_the_logs(pool: PgPool) {
     let captured = Captured::default();
     let writer = captured.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -109,6 +119,14 @@ async fn limited_requests_leave_no_address_or_account_in_the_logs(pool: PgPool) 
             }
         }
     }
+    // A CORS preflight and its answer, from the same page.
+    let mut preflight = request("OPTIONS", "/profiles/me", String::new(), None);
+    preflight.headers_mut().insert(
+        header::ACCESS_CONTROL_REQUEST_METHOD,
+        header::HeaderValue::from_static("PUT"),
+    );
+    let reply = setup.send(from("203.0.113.77", preflight)).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT);
     // Two of three refused for each of the four.
     assert_eq!(refused, 8);
 
@@ -127,6 +145,7 @@ async fn limited_requests_leave_no_address_or_account_in_the_logs(pool: PgPool) 
         "10.9.8.7",
         "192.0.2.211",
         account.as_str(),
+        "page.example",
     ] {
         assert!(!logs.contains(secret), "the logs name {secret}: {logs}");
     }
