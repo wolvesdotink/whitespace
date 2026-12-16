@@ -1,10 +1,11 @@
 // The time limit on every hub request, and what the person reads when it
-// runs out. Fake timers stand in for the 20 seconds.
+// runs out. Fake timers stand in for the 20 seconds, and for the 35 that a
+// publication gets.
 
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
 import { messageOf, problemOf } from "../session/problems";
-import { REQUEST_TIMEOUT_MS, timedFetch } from "../session/transport";
+import { PUBLISH_TIMEOUT_MS, REQUEST_TIMEOUT_MS, timedFetch } from "../session/transport";
 
 /** A fetch that never answers, and rejects as browsers do when its signal aborts. */
 function hanging() {
@@ -36,6 +37,21 @@ describe("timedFetch", () => {
       (error: unknown) => error,
     );
     await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
+    expect(signals[0]?.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(await outcome).toMatchObject({ name: "AbortError" });
+  });
+
+  it.each([
+    ["GET", "https://hub.example/posts/abc", REQUEST_TIMEOUT_MS],
+    ["DELETE", "https://hub.example/posts/abc", REQUEST_TIMEOUT_MS],
+    ["PUT", "https://hub.example/profiles/me", REQUEST_TIMEOUT_MS],
+    ["PUT", "https://hub.example/posts/abc", PUBLISH_TIMEOUT_MS],
+  ])("gives %s %s its own limit by default", async (method, url, limit) => {
+    const { fetch, signals } = hanging();
+    const outcome = timedFetch(undefined, fetch)(url, { method }).catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(limit - 1);
     expect(signals[0]?.aborted).toBe(false);
     await jest.advanceTimersByTimeAsync(1);
     expect(signals[0]?.aborted).toBe(true);

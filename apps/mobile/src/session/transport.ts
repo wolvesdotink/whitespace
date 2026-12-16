@@ -4,16 +4,37 @@ import type { FetchFunction } from "@whitespace/api-client";
 export const REQUEST_TIMEOUT_MS = 20_000;
 
 /**
- * Wraps `fetch` so that every request ends after `ms`. The API client then
- * reports a network error, which the screens show as "Whitespace did not
- * answer". A signal the caller passes still works.
+ * How long the publication of a post, `PUT /posts/{post_id}`, may take. It
+ * must stay above the hub's limit for one request, `WS_API_REQUEST_TIMEOUT_SECS`
+ * (30 seconds by default): a hub with that limit has then stored the post or
+ * given up on it before the app takes the answer for lost, so the check that
+ * "Edit the post" makes cannot read 404 while the hub still works on it.
+ */
+export const PUBLISH_TIMEOUT_MS = 35_000;
+
+/** The time limit of one request: longer for the publication of a post. */
+export function timeoutOf(input: string, init: RequestInit): number {
+  const path = input.split(/[?#]/, 1)[0] ?? "";
+  const publication = init.method?.toUpperCase() === "PUT" && /\/posts\/[^/]+$/.test(path);
+  return publication ? PUBLISH_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+}
+
+/**
+ * Wraps `fetch` so that every request ends after its time limit: `limit`,
+ * or what `limit` answers for the request. The API client then reports a
+ * network error, which the screens show as "Whitespace did not answer". A
+ * signal the caller passes still works.
  *
  * The global `fetch` is looked up at each call, as the API client does, so a
  * test can replace it.
  */
-export function timedFetch(ms: number = REQUEST_TIMEOUT_MS, base?: FetchFunction): FetchFunction {
+export function timedFetch(
+  limit: number | ((input: string, init: RequestInit) => number) = timeoutOf,
+  base?: FetchFunction,
+): FetchFunction {
   return async (input, init) => {
     const controller = new AbortController();
+    const ms = typeof limit === "number" ? limit : limit(input, init);
     const timer = setTimeout(() => controller.abort(), ms);
     const outer = init.signal;
     const forward = () => controller.abort();

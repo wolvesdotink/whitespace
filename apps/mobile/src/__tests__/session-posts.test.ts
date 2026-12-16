@@ -6,7 +6,9 @@
 
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import type { SessionState } from "../session/controller";
+import { PUBLISH_TIMEOUT_MS, REQUEST_TIMEOUT_MS, timedFetch } from "../session/transport";
 import { storesFor } from "../state/accountStores";
+import { DraftStore } from "../state/draft";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import { environmentFor, newDevice, startedController } from "../testing/session";
@@ -178,6 +180,65 @@ describe("reading one of the own posts by its id", () => {
     expect(await api.readOwnPost(id())).toMatchObject({
       ok: false,
       problem: { kind: "rate_limited" },
+    });
+  });
+});
+
+describe("publishing a post", () => {
+  /**
+   * The fake hub behind the app's time limits, with a hub that answers a
+   * publication after `delay` milliseconds, or never for `null`.
+   */
+  const slowPublication =
+    (delay: number | null) =>
+    (hub: FakeHub): FakeHub["fetch"] =>
+      timedFetch(undefined, (input, init) => {
+        if ((init.method ?? "GET").toUpperCase() !== "PUT" || !input.includes("/posts/")) {
+          return hub.fetch(input, init);
+        }
+        return new Promise((resolve, reject) => {
+          const abort = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+          init.signal?.addEventListener("abort", abort);
+          if (delay !== null) {
+            setTimeout(
+              () => resolve(new Response("{}", { status: 201, headers: JSON_TYPE })),
+              delay,
+            );
+          }
+        });
+      });
+  const JSON_TYPE = { "Content-Type": "application/json" };
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("waits longer than the hub's own limit for its answer, and says it is sending meanwhile", async () => {
+    const { api } = await signedIn({ fetch: slowPublication(30_000) });
+    jest.useFakeTimers();
+    const draft = new DraftStore(api, () => {});
+    draft.setText("Slow but stored");
+    const sent = draft.send(null);
+    await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+    expect(draft.getSnapshot().sending.kind).toBe("sending");
+    await jest.advanceTimersByTimeAsync(30_000 - REQUEST_TIMEOUT_MS);
+    expect(await sent).toBe(true);
+    expect(draft.getSnapshot().sending).toEqual({ kind: "published" });
+  });
+
+  it("takes the answer for lost when none came within 35 seconds", async () => {
+    const { api } = await signedIn({ fetch: slowPublication(null) });
+    jest.useFakeTimers();
+    const draft = new DraftStore(api, () => {});
+    draft.setText("Never answered");
+    const sent = draft.send(null);
+    await jest.advanceTimersByTimeAsync(PUBLISH_TIMEOUT_MS - 1);
+    expect(draft.getSnapshot().sending.kind).toBe("sending");
+    await jest.advanceTimersByTimeAsync(1);
+    expect(await sent).toBe(false);
+    expect(draft.getSnapshot()).toMatchObject({
+      text: "Never answered",
+      sending: { kind: "unknown", problem: { kind: "unreachable" } },
     });
   });
 });
