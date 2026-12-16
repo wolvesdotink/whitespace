@@ -997,7 +997,7 @@ impl Site {
             self.call_with("PUT", &path, Some(caller), body),
         )
         .await
-        .unwrap_or_else(|_| panic!("the registration got no answer"))
+        .unwrap_or_else(|_| panic!("the registration at {path} got no answer"))
     }
 
     /// Registers `envelope` as its creator.

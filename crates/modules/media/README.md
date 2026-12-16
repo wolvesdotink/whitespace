@@ -195,7 +195,7 @@ The scanner version is `ws-imaging r<SCANNER_REVISION>` with every field of the 
 | The bytes do not hash to the content id | 422 `hash_mismatch` | Uploads again |
 | The scanner refuses | 422 with the `image_` code; the verdict is kept | Fixes the image, uploads it as a new object and signs a new manifest |
 | The scanner panics | 500, logged, no verdict | Sends it again; the hub scans again |
-| The database fails, or its pool is closed, while a verdict is read or kept | 503 `unavailable` with `Retry-After`; no verdict | Sends it again |
+| The database fails, or its pool is closed, while a verdict is read or kept | 503 with `Retry-After` and no `code`; no verdict | Sends it again |
 | The request times out | 503 at `ws-api`'s timeout; the scan task of the object goes on, waits for its slot if it has none yet, and keeps its verdict | Sends it again |
 | The hub restarts or shuts down | The request ends; a scan task that waits is dropped and keeps nothing; a scan that runs on its blocking thread runs to its end, and its verdict is kept only if the task still runs then | Sends it again; the hub scans what it holds no verdict for |
 

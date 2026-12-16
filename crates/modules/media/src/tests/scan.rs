@@ -547,6 +547,22 @@ async fn an_object_served_with_another_size_is_refused_unfetched(pool: PgPool) {
             "size_mismatch",
             &[large_id],
         );
+    // A provider that serves more bytes than the entry names, after an
+    // object it serves as named: the manifest is refused before the first
+    // object is fetched or scanned.
+    let good = object(5, 100);
+    site.storage.put(&good);
+    let longer = object(6, 100);
+    let longer_id = ContentId::of(&longer);
+    site.storage.put_as(longer_id, &object(7, 110));
+    site.register(&quill, &quill.manifest(&[&good, &longer]))
+        .await
+        .assert_refused_objects(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "size_mismatch",
+            &[longer_id],
+        );
+    assert_eq!(site.storage.state().fetches, 0, "never fetched");
     assert_eq!(scanner.calls(), 0);
 }
 
