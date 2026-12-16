@@ -1,3 +1,4 @@
+import type { ComponentRef, Ref } from "react";
 import { Pressable } from "react-native";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
@@ -17,6 +18,15 @@ export type PillButtonProps = {
   role?: "button" | "link";
   /** Whether the content it controls is open, for a button that toggles it. */
   expanded?: boolean;
+  /**
+   * Turns the button off, for example while its action runs. Screen readers
+   * hear it as unavailable, and it draws its edge and label in the muted
+   * colour.
+   */
+  disabled?: boolean;
+  testID?: string;
+  /** The pressable view, for a screen that moves focus back to the button. */
+  ref?: Ref<ComponentRef<typeof Pressable>>;
 };
 
 /**
@@ -29,15 +39,22 @@ export function PillButton({
   variant = "outline",
   role = "button",
   expanded,
+  disabled = false,
+  testID,
+  ref,
 }: PillButtonProps) {
   const theme = useTheme();
   const surface = useSurface();
   const primary = variant === "primary";
   return (
     <Pressable
+      ref={ref}
+      testID={testID}
       role={role}
       aria-label={label}
       {...(expanded !== undefined && { "aria-expanded": expanded })}
+      aria-disabled={disabled}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => ({
         maxWidth: "100%",
@@ -49,11 +66,11 @@ export function PillButton({
         paddingVertical: theme.space.sm,
         borderRadius: theme.radius.pill,
         borderWidth: theme.borderWidth.thin,
-        borderColor: primary && pressed ? surface.muted : surface.foreground,
+        borderColor: disabled || (primary && pressed) ? surface.muted : surface.foreground,
         // A press darkens the primary fill towards the muted colour, and lays
         // the pressed layer under an outline button.
         backgroundColor: primary
-          ? pressed
+          ? pressed || disabled
             ? surface.muted
             : surface.foreground
           : pressed
@@ -61,7 +78,11 @@ export function PillButton({
             : undefined,
       })}
     >
-      <Text variant="label" align="center" tone={primary ? "inverse" : "default"}>
+      <Text
+        variant="label"
+        align="center"
+        tone={primary ? "inverse" : disabled ? "muted" : "default"}
+      >
         {label}
       </Text>
     </Pressable>

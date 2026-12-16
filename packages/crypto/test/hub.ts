@@ -206,9 +206,13 @@ export async function stopAllHubs(): Promise<void> {
  * `env`.
  */
 function inheritedEnv(): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("WS_API_RATE_LIMIT_")),
-  );
+  // A copy with the names taken out keeps the type of `process.env`, which
+  // the app's type check widens with required names.
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("WS_API_RATE_LIMIT_")) delete env[name];
+  }
+  return env;
 }
 
 /**

@@ -134,6 +134,10 @@ rm "$ring"
 - `IconButton`: a round button with one icon, a 44 pt target and a required label. Its icon and pressed layer follow the surface. Pass `active` to make it a toggle: screen readers then announce whether it is on, and the icon is filled while it is. Leave `active` out for a button that only runs an action.
 - `PillButton`: a text button in a pill, outlined by default. Use `variant="primary"` for the one main action of a screen, filled with the surface's foreground. Its label wraps instead of being cut off. Use `role="link"` for navigation and `expanded` for a disclosure.
 - `Glass`: the surface for chrome that floats over content. See Liquid Glass above.
+- `PillButton` also takes `disabled`, for an action that is running or not possible yet. Screen readers hear it as unavailable, and its edge and label turn muted. It passes `ref` to its pressable, so a screen can move focus back to it, as after cancelling a confirmation.
+- `TextField`: a labelled text input with an optional hint and error under it. It draws an outline and no fill, so on a panel it stays one surface. The outline is the surface's muted colour, which meets the 3:1 that WCAG asks of a control's edge (the hairline does not), and the foreground while the field has focus or an error. An error also shows the warning icon and is announced, so it does not rest on colour. Screen readers hear the error and the hint after the label each time the field gets focus: on the web the input names both with `aria-describedby`, because react-native-web drops `accessibilityHint`, and on iOS and Android they are its `accessibilityHint`. Its height grows with the text size and, with `multiline`, with its text.
+- `Checkbox`: a confirmation with its label as one 44 pt target. The state shows in the icon's shape, an empty or a ticked box, and screen readers hear a checkbox with its state.
+- `Notice`: a short message with the warning icon and an optional action, such as an error after a request failed. Screen readers announce it. It draws no surface of its own.
 
 ## Feed components
 
