@@ -110,25 +110,24 @@ const NAME_ATTRIBUTES = [
 /**
  * Everything the elements `roots` match show or say, one string per text
  * node or attribute: their text and every attribute in `NAME_ATTRIBUTES`
- * inside them, hidden or not, since a screen reader may read what the eye
- * does not see. Elements with a test id in `skip` are left out with all
- * they hold, and each of `known` is taken out wherever it occurs, so what
- * is left is what the test does not expect to see.
+ * inside them, and what a field holds, hidden or not, since a screen
+ * reader may read what the eye does not see. Each of `known` is taken out
+ * wherever it occurs, so what is left is what the test does not expect to
+ * see.
  */
-export async function shownText(
-  roots: Locator,
-  { known = [], skip = [] }: { known?: readonly string[]; skip?: readonly string[] } = {},
-): Promise<string[]> {
+async function shownText(roots: Locator, known: readonly string[]): Promise<string[]> {
   const found = await roots.evaluateAll(
-    (elements, { attributes, skipped }) => {
+    (elements, attributes) => {
       const texts: string[] = [];
       const visit = (element: Element) => {
-        const id = element.getAttribute("data-testid");
-        if (id !== null && skipped.includes(id)) return;
         if (element.tagName === "SCRIPT" || element.tagName === "STYLE") return;
         for (const name of attributes) {
           const value = element.getAttribute(name);
           if (value !== null) texts.push(value);
+        }
+        if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+          texts.push(element.value);
+          return;
         }
         for (const child of Array.from(element.childNodes)) {
           if (child.nodeType === Node.TEXT_NODE) texts.push(child.textContent ?? "");
@@ -138,7 +137,7 @@ export async function shownText(
       for (const element of elements) visit(element);
       return texts;
     },
-    { attributes: [...NAME_ATTRIBUTES], skipped: [...skip] },
+    [...NAME_ATTRIBUTES],
   );
   // The longest first, so a text that holds a shorter one goes whole.
   const sorted = [...known].sort((a, b) => b.length - a.length);
@@ -149,16 +148,15 @@ export async function shownText(
 
 /**
  * Fails if any digit shows in `roots` or in an accessible name inside them,
- * once `known` and the elements with a test id in `skip` are taken out. A
- * number such as a count of followers cannot then hide in other words or
- * only in an `aria-label`.
+ * or in a field, once `known` is taken out. A number such as a count of
+ * followers cannot then hide in other words or only in an `aria-label`.
  */
 export async function expectNoDigits(
   roots: Locator,
   what: string,
-  options: { known?: readonly string[]; skip?: readonly string[] },
+  known: readonly string[],
 ): Promise<void> {
-  const left = await shownText(roots, options);
+  const left = await shownText(roots, known);
   expect(left.length, `${what}: nothing to check`).toBeGreaterThan(0);
   expect(
     left.filter((value) => /\p{Nd}/u.test(value)),

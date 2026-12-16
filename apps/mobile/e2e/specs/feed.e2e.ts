@@ -150,6 +150,11 @@ test("a tap on a byline's initials opens the author's page, and Tab stops at the
   const name = await link.getAttribute("aria-label");
   const stops = await walkScreen(page, "feed with one byline");
   expect(stops.filter((stop) => stop === `link "${name}"`)).toHaveLength(1);
+  // Nor are they a stop of their own, which a screen reader could not name:
+  // the link is the next stop after the control before the list.
+  await page.getByRole("button", { name: text("feed.refresh") }).focus();
+  await page.keyboard.press("Tab");
+  await expect(link).toBeFocused();
 
   // A finger aims at the initials first.
   await page.getByTestId("byline-avatar").tap();
