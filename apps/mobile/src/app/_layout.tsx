@@ -15,6 +15,7 @@ import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } 
 import { useIntl } from "react-intl";
 import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { Announcements } from "../components/Announcements";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
@@ -203,6 +204,7 @@ function Navigation() {
         />
       </View>
       {loading && <LoadingCover />}
+      {state.status === "signed_in" && <Announcements api={state.api} />}
     </NavigationThemeProvider>
   );
 }
@@ -243,9 +245,24 @@ function Routes({
   return (
     <Stack screenOptions={STACK_OPTIONS}>
       {/* A start during onboarding lands on the tabs' URL, so it names
-          where to go instead of the first screen that is open. */}
+          where to go instead of the first screen that is open. The pages
+          outside the tabs are open while the session loads and where no
+          account can exist, so a shared link keeps its place and says why
+          it cannot show yet. */}
       <Stack.Protected guard={!onboarding} redirectTo="welcome">
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen
+          name="u/[handle]"
+          options={{ title: intl.formatMessage({ id: "accountPage.tabTitle" }) }}
+        />
+        <Stack.Screen
+          name="followers"
+          options={{ title: intl.formatMessage({ id: "people.followersTitle" }) }}
+        />
+        <Stack.Screen
+          name="following"
+          options={{ title: intl.formatMessage({ id: "people.followingTitle" }) }}
+        />
       </Stack.Protected>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen

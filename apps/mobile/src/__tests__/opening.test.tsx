@@ -44,8 +44,9 @@ it("mounts the app under the opening, lets the first touch through and never pla
   // The overlay never becomes the touch target.
   expect(opening()).toHaveProp("pointerEvents", "none");
 
-  // The root ends the opening without claiming the gesture.
-  const action = screen.getByText("Find people in Explore");
+  // The root ends the opening without claiming the gesture. Without an
+  // account the home tab has no action of its own, so the touch goes to a tab.
+  const action = screen.getByRole("button", { name: "Explore, tab, 2 of 5" });
   const capture = captureAbove(action);
   let claimed: boolean | undefined;
   await act(async () => {
