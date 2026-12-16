@@ -162,11 +162,15 @@ pub(crate) enum Verdict {
 }
 
 impl Verdict {
-    /// The verdict for a scanner's answer.
-    pub(crate) fn of(answer: &Result<(), Refusal>) -> Self {
+    /// The verdict for a scanner's answer, or `Err` with the scanner's
+    /// detail for [`Refusal::Defect`]: a defect of the scanner and no
+    /// verdict on the object, so the caller answers an internal error and
+    /// keeps nothing, as for a panic.
+    pub(crate) fn of(answer: &Result<(), Refusal>) -> Result<Self, &'static str> {
         match answer {
-            Ok(()) => Self::Accepted,
-            Err(refusal) => Self::Refused(refusal_code(refusal)),
+            Ok(()) => Ok(Self::Accepted),
+            Err(Refusal::Defect(detail)) => Err(detail),
+            Err(refusal) => Ok(Self::Refused(refusal_code(refusal))),
         }
     }
 
@@ -239,10 +243,11 @@ const REFUSAL_CODES: [(&str, Code); 9] = [
     ("personal_metadata", Code::ImagePersonalMetadata),
 ];
 
-/// The problem code for a refusal of the scanner. `Refusal` may gain
-/// variants: the hub refuses an image for a code it does not know as
-/// malformed, never accepts it, and a test of the codes `ws-imaging`
-/// documents fails until the new code has its row.
+/// The problem code for a refusal of the scanner that is a verdict, which
+/// is every one but [`Refusal::Defect`], see [`Verdict::of`]. `Refusal`
+/// may gain variants: the hub refuses an image for a code it does not
+/// know as malformed, never accepts it, and a test of the codes
+/// `ws-imaging` documents fails until the new code has its row.
 fn refusal_code(refusal: &Refusal) -> Code {
     code_for(refusal.code())
 }
@@ -528,6 +533,13 @@ mod tests {
         documented.sort();
         returned.sort();
         assert_eq!(documented, returned, "ws-imaging's README and code differ");
+        // `defect` is no verdict and has no problem code of its own.
+        documented.retain(|code| code != "defect");
+        assert_eq!(documented.len() + 1, returned.len());
+        assert_eq!(
+            Verdict::of(&Err(Refusal::Defect("a detail"))),
+            Err("a detail")
+        );
         let mut mapped: Vec<String> = REFUSAL_CODES
             .iter()
             .map(|(code, _)| (*code).to_owned())

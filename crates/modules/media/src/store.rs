@@ -1290,7 +1290,7 @@ struct ScanJob {
 /// run. The turn, the slot and the task's count are freed when the task
 /// ends, however it ends: with a verdict, an object that went away while
 /// it waited (answered as absent, and nothing kept), a failed fetch, a
-/// scanner panic, a closed pool or a failed write of the verdict. At the
+/// scanner panic or defect, a closed pool or a failed write of the verdict. At the
 /// hub's shutdown the runtime drops the task where it waits, and keeps
 /// nothing; a scan that already runs on its blocking thread runs to its
 /// end, and its verdict is kept only if the task still runs then.
@@ -1321,7 +1321,10 @@ async fn scan_in_turn(
     let answer = tokio::task::spawn_blocking(move || scanner.scan(&bytes, image))
         .await
         .map_err(|_| Failure::Internal("the scanner panicked"))?;
-    let verdict = Verdict::of(&answer);
+    let verdict = Verdict::of(&answer).map_err(|detail| {
+        error!(detail, "media: the scanner met a defect of its own");
+        Failure::Internal("the scanner met a defect")
+    })?;
     keep_verdict(&job.pool, &job.key, verdict).await?;
     Ok(Scanned::Verdict(verdict))
 }
