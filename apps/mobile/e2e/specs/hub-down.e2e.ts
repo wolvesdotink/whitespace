@@ -7,6 +7,7 @@ import {
   signedInAccount,
 } from "../support/app";
 import { hubDown } from "../support/hub";
+import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
 test("a creation while the hub does not answer says so, and creating works once it is back", async ({
@@ -20,6 +21,7 @@ test("a creation while the hub does not answer says so, and creating works once 
   await expect(page.getByText(text("problem.unreachable"))).toBeVisible();
   await expect(page.getByTestId("welcome")).toBeVisible();
   await shoot(page, "welcome hub did not answer");
+  await walkScreen(page, "welcome, hub did not answer");
 
   await back();
   await page.getByRole("button", { name: text("welcome.create") }).click();
@@ -41,6 +43,7 @@ test("the profile tab says the hub did not answer, and Try again works once it i
   // The gear stays, so the device can still sign out.
   await expect(page.getByRole("button", { name: text("ownProfile.device") })).toBeVisible();
   await shoot(page, "profile hub did not answer");
+  await walkScreen(page, "profile, hub did not answer");
 
   await back();
   await page

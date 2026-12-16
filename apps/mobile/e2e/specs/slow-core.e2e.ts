@@ -1,6 +1,7 @@
 import { expect, test } from "../fixtures";
 import { expectWelcome } from "../support/app";
 import { holdCore } from "../support/hub";
+import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
 // The app README: "If the client core has not arrived after 15 seconds, the
@@ -57,6 +58,7 @@ test("a client core that arrives after 15 seconds lifts the cover, says so, and 
   await expect(page.getByText(text("unavailable.coreSlowBody"))).toBeVisible();
   await expect(page.getByRole("button", { name: text("common.tryAgain") })).toBeVisible();
   await shoot(page, "still loading");
+  await walkScreen(page, "still loading");
 
   core.release();
   await expectWelcome(page);

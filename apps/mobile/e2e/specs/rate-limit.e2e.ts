@@ -1,5 +1,6 @@
 import { expect, test } from "../fixtures";
 import { openEditProfile, openProfile, signedInAccount } from "../support/app";
+import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
 // One profile write per account every 10 minutes: onboarding spends it.
@@ -16,4 +17,5 @@ test("the hub's rate limit shows the sentence with the minutes to wait", async (
   await page.getByRole("button", { name: text("editProfile.save") }).click();
   await expect(page.getByText(text("problem.rateLimitedIn", { minutes: 10 }))).toBeVisible();
   await shoot(page, "rate limited");
+  await walkScreen(page, "edit profile, rate limited");
 });

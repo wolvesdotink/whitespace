@@ -1,52 +1,193 @@
-// Moving through a page with the keyboard alone.
+// Moving through a page with the keyboard alone, and proving that focus
+// shows wherever it lands.
 
 import { expect, type Page } from "@playwright/test";
 
 export interface Focused {
   /** The role and accessible name, such as `button "Continue"`. */
   readonly label: string;
-  /** Whether the element shows a focus indicator: an outline or a box shadow. */
-  readonly visible: boolean;
+  /**
+   * Why focus does not show, or `null` when it does: the element's focused
+   * style differs from its own unfocused style in a drawn outline, its box
+   * shadow, its border or its background.
+   */
+  readonly hidden: string | null;
 }
 
-/** The focused element, described. `null` when focus is on the page itself. */
-export async function focused(page: Page): Promise<Focused | null> {
+/** What shows focus on an element. */
+interface Look {
+  readonly outline: string;
+  readonly drawn: boolean;
+  readonly shadow: string;
+  readonly border: string;
+  readonly background: string;
+}
+
+declare global {
+  interface Window {
+    /** Each element's look as it was last seen unfocused, kept by `focusedAfterMove`. */
+    __wsUnfocused?: WeakMap<Element, Look>;
+  }
+}
+
+/**
+ * Records the style of every element but the focused one, as each looked
+ * unfocused, and describes the focused element. `null` when focus is on the
+ * page itself.
+ */
+async function focusedAfterMove(page: Page): Promise<Focused | null> {
   return page.evaluate(() => {
-    const element = document.activeElement as HTMLElement | null;
-    if (element === null || element === document.body) return null;
+    window.__wsUnfocused ??= new WeakMap();
+    const looks = window.__wsUnfocused;
+    const look = (element: Element): Look => {
+      const s = getComputedStyle(element);
+      return {
+        outline: `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor} ${s.outlineOffset}`,
+        drawn: s.outlineStyle !== "none" && Number.parseFloat(s.outlineWidth) > 0,
+        shadow: s.boxShadow,
+        border: `${s.borderTopColor} ${s.borderTopWidth} ${s.borderBottomColor} ${s.borderBottomWidth}`,
+        background: s.backgroundColor,
+      };
+    };
+    const active = document.activeElement;
+    for (const element of Array.from(document.querySelectorAll("body *"))) {
+      if (element !== active) looks.set(element, look(element));
+    }
+    if (active === null || active === document.body || active === document.documentElement) {
+      return null;
+    }
     const role =
-      element.getAttribute("role") ??
-      (element.tagName === "INPUT" || element.tagName === "TEXTAREA"
+      active.getAttribute("role") ??
+      (active.tagName === "INPUT" || active.tagName === "TEXTAREA"
         ? "textbox"
-        : element.tagName.toLowerCase());
-    const name =
-      element.getAttribute("aria-label") ?? element.textContent?.trim().slice(0, 60) ?? "";
-    const style = getComputedStyle(element);
-    const outline = style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0;
-    const shadow = style.boxShadow !== "none" && style.boxShadow !== "";
-    return { label: `${role} "${name}"`, visible: outline || shadow };
+        : active.tagName.toLowerCase());
+    const name = active.getAttribute("aria-label") ?? active.textContent?.trim().slice(0, 60) ?? "";
+    const label = `${role} "${name}"`;
+    const before = looks.get(active);
+    const now = look(active);
+    let hidden: string | null = null;
+    if (before === undefined) hidden = "it was never seen unfocused";
+    else if (
+      !(now.drawn && now.outline !== before.outline) &&
+      now.shadow === before.shadow &&
+      now.border === before.border &&
+      now.background === before.background
+    ) {
+      hidden = "its focused style is its unfocused style";
+    }
+    return { label, hidden };
   });
+}
+
+/** Presses Tab and checks that focus shows where it lands. */
+async function tab(page: Page): Promise<Focused | null> {
+  await page.keyboard.press("Tab");
+  const now = await focusedAfterMove(page);
+  if (now !== null) expect(now.hidden, `focus does not show on ${now.label}`).toBeNull();
+  return now;
 }
 
 /**
  * Presses Tab until the focused element's label matches `target`, checking
- * that every element on the way shows that it has focus. Fails with the
- * labels it passed, so a missing control is easy to see.
+ * that focus shows at every stop on the way. Fails with the labels it
+ * passed, so a missing control is easy to see.
  */
-export async function tabTo(page: Page, target: RegExp, limit = 25): Promise<string[]> {
+export async function tabTo(page: Page, target: RegExp, limit = 25): Promise<void> {
+  await focusedAfterMove(page);
   const passed: string[] = [];
   for (let i = 0; i < limit; i++) {
-    await page.keyboard.press("Tab");
-    const now = await focused(page);
-    if (now === null) {
-      passed.push("(page)");
-      continue;
-    }
-    passed.push(now.label);
-    expect(now.visible, `focus is not visible on ${now.label}`).toBe(true);
-    if (target.test(now.label)) return passed;
+    const now = await tab(page);
+    passed.push(now?.label ?? "(page)");
+    if (now !== null && target.test(now.label)) return;
   }
   throw new Error(
     `Tab did not reach ${target} within ${limit} presses. It passed: ${passed.join(", ")}`,
   );
+}
+
+/** Roles of controls a person operates. */
+const CONTROL_ROLES = new Set([
+  "button",
+  "checkbox",
+  "combobox",
+  "link",
+  "menuitem",
+  "radio",
+  "searchbox",
+  "slider",
+  "spinbutton",
+  "switch",
+  "tab",
+  "textbox",
+]);
+
+interface AxNode {
+  readonly id: number;
+  readonly label: string;
+  readonly role: string;
+  readonly focused: boolean;
+  readonly control: boolean;
+}
+
+function axValue(value: unknown): unknown {
+  return typeof value === "object" && value !== null && "value" in value ? value.value : undefined;
+}
+
+/** The page's accessibility tree as Chromium reports it, reduced to what the walk needs. */
+async function axNodes(page: Page): Promise<AxNode[]> {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+    return nodes.flatMap((node) => {
+      if (node.ignored || node.backendDOMNodeId === undefined) return [];
+      const role = String(axValue(node.role) ?? "");
+      const name = String(axValue(node.name) ?? "");
+      const property = (key: string) =>
+        axValue(node.properties?.find((entry) => entry.name === key)?.value) === true;
+      return [
+        {
+          id: node.backendDOMNodeId,
+          role,
+          label: `${role} "${name}"`,
+          focused: property("focused") && role !== "RootWebArea",
+          control: CONTROL_ROLES.has(role) && property("focusable") && !property("disabled"),
+        },
+      ];
+    });
+  } finally {
+    await cdp.detach();
+  }
+}
+
+/**
+ * Tabs through every stop of the screen until focus comes back to the first
+ * one, and checks that:
+ *
+ * - every enabled control the accessibility tree reports was reached; the
+ *   tabs of a tab list count as one control, since the list is one stop
+ *   and the arrow keys move within it;
+ * - focus shows at every stop, compared with the element's own unfocused
+ *   style.
+ *
+ * Returns the labels of the stops in order.
+ */
+export async function walkScreen(page: Page, screen: string, limit = 60): Promise<string[]> {
+  const controls = (await axNodes(page)).filter((node) => node.control);
+  const key = (node: AxNode) => (node.role === "tab" ? "tablist" : String(node.id));
+  const expected = new Map(controls.map((node) => [key(node), node.label]));
+  await focusedAfterMove(page);
+  const stops: AxNode[] = [];
+  for (let i = 0; ; i++) {
+    expect(i, `focus did not come back to the first stop on ${screen}`).toBeLessThan(limit);
+    const dom = await tab(page);
+    if (dom === null) continue;
+    const node = (await axNodes(page)).find((candidate) => candidate.focused);
+    if (node === undefined) throw new Error(`No focused node in the tree at ${dom.label}`);
+    if (stops[0]?.id === node.id) break;
+    stops.push(node);
+  }
+  const reached = new Set(stops.map(key));
+  const missed = [...expected].filter(([id]) => !reached.has(id)).map(([, label]) => label);
+  expect(missed, `controls on ${screen} that Tab never reached`).toEqual([]);
+  return stops.map((node) => node.label);
 }
