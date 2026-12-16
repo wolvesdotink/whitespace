@@ -123,6 +123,9 @@ pub struct Download<B, S, K, C> {
     next: u64,
     end: u64,
     signal: Arc<EndSignal>,
+    /// Whether the bytes read count as served bytes. See
+    /// [`Download::unmetered`].
+    metered: bool,
 }
 
 impl<B, S, K, C> Provider<B, S, K, C>
@@ -224,6 +227,7 @@ where
             start: range.start,
             next: range.start,
             end: range.end,
+            metered: true,
         })
     }
 
@@ -280,6 +284,17 @@ where
     /// The content id.
     pub fn content_id(&self) -> ContentId {
         self.content_id
+    }
+
+    /// The same download, with its bytes not counted as served bytes.
+    ///
+    /// For reads by the hub itself, such as the check of an upload before
+    /// a manifest names it. Those bytes go to nobody, so they are no cost
+    /// of serving and no holder should be charged for them.
+    #[must_use]
+    pub fn unmetered(mut self) -> Self {
+        self.metered = false;
+        self
     }
 
     /// The size of the whole object.
@@ -494,11 +509,13 @@ where
         self.next += len as u64;
         // Counted by content id and day only: the download knows nothing
         // of who asked for it. See `crate::meter`.
-        self.provider.inner.served.add(
-            ws_core::day_of(self.provider.inner.clock.now()),
-            self.content_id,
-            len as u64,
-        );
+        if self.metered {
+            self.provider.inner.served.add(
+                ws_core::day_of(self.provider.inner.clock.now()),
+                self.content_id,
+                len as u64,
+            );
+        }
         Ok(Some(bytes))
     }
 }

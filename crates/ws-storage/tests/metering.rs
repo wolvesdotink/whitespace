@@ -205,6 +205,27 @@ async fn served_bytes_go_to_the_holders_and_never_to_the_reader(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn an_unmetered_read_serves_nobody(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let bytes = object(6, 3_000);
+    let id = f.put(&bytes).await;
+    meter(&f, &sink).await;
+    let mut download = f.provider.open(id, None).await.unwrap().unmetered();
+    let mut read = Vec::new();
+    while let Some(chunk) = download.next_chunk().await.unwrap() {
+        read.extend(chunk);
+    }
+    assert_eq!(read, bytes);
+    let metered = meter(&f, &sink).await;
+    assert_eq!(metered.served_bytes, 0);
+    assert_eq!(
+        platform(&sink.last(), day_of(t(T0)), UsageKind::ServedBytes),
+        0
+    );
+}
+
+#[sqlx::test(migrations = false)]
 async fn bytes_served_of_an_object_no_hold_keeps_count_for_the_platform_only(pool: PgPool) {
     let f = Fixture::new(pool).await;
     let sink = Arc::new(Recorder::default());

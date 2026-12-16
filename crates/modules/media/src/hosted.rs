@@ -158,8 +158,9 @@ where
 
     fn check_object(&self, id: ContentId, size: u64) -> StorageFuture<'_, ObjectCheck> {
         Box::pin(async move {
+            // The hub's own read: no served bytes for anybody.
             let mut download = match self.provider.open(id, None).await {
-                Ok(download) => download,
+                Ok(download) => download.unmetered(),
                 Err(ProviderError::Refused(Refusal::NotFound)) => return Ok(ObjectCheck::Absent),
                 Err(other) => return Err(failure(other)),
             };
