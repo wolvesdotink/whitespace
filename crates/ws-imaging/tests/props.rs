@@ -38,7 +38,6 @@ fn seeds() -> &'static [(ImageType, Vec<u8>)] {
             (ImageType::Jpeg, fixture("baseline.jpg")),
             (ImageType::Jpeg, fixture("progressive.jpg")),
             (ImageType::Jpeg, fixture("grey.jpg")),
-            (ImageType::Jpeg, fixture("cmyk.jpg")),
             (
                 ImageType::Jpeg,
                 jpeg_with_exif(&fixture("baseline.jpg"), &exif_orientation(6)),

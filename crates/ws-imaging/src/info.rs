@@ -146,8 +146,6 @@ pub enum ColourModel {
     Rgb,
     /// A PNG palette.
     Indexed,
-    /// Cyan, magenta, yellow and black, from a four-channel JPEG.
-    Cmyk,
 }
 
 /// Metadata the image carries and the hub accepts. The hub never copies any

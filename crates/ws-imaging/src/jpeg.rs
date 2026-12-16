@@ -4,9 +4,13 @@
 //! header, checks that the tables and scan headers are as long as their
 //! content, counts the scans, checks the metadata segments against the few
 //! it accepts and checks that the file ends with the end-of-image marker
-//! and nothing after it. It reads the codes of every sequential scan to
+//! and nothing after it. It reads the codes of the one sequential scan to
 //! find where its last block ends (see `entropy.rs`), and adds up the data
-//! of every progressive scan. Only then does the decoder run.
+//! of every progressive scan. It refuses what zune-jpeg decodes otherwise
+//! than libjpeg, which browsers use: more than one sequential scan, chroma
+//! sampled more finely than luma, four components, colour transforms the
+//! two read differently, and progressive scans that leave coefficients
+//! incomplete. Only then does the decoder run.
 
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
@@ -23,10 +27,6 @@ use crate::{
 /// What the marker walk found.
 struct Walk<'a> {
     frame: FrameHeader,
-    /// Scans in the file.
-    scans: u32,
-    /// Components in the first scan.
-    first_scan_components: u8,
     exif: Option<&'a [u8]>,
     icc_profile: bool,
     text: bool,
@@ -94,10 +94,12 @@ const PHOTOSHOP_IDS: [&[u8]; 2] = [b"Photoshop 3.0\0", b"Adobe_Photoshop2.5:"];
 
 /// An application segment the hub accepts.
 enum Application<'a> {
+    Jfif,
     Exif(&'a [u8]),
     /// A piece of an ICC profile, after the identifier.
     IccProfile(&'a [u8]),
-    Other,
+    /// The Adobe segment, with its colour transform.
+    Adobe(u8),
 }
 
 /// Checks an application segment against the few the hub reads, and
@@ -112,7 +114,7 @@ fn application(marker: u8, body: &[u8]) -> Result<Application<'_>, Refusal> {
         // After the identifier: the version, the units and the two
         // densities, then the width and height of the thumbnail.
         0xE0 if body.starts_with(b"JFIF\0") => match body.get(12..14) {
-            Some([0, 0]) if body.len() == 14 => Ok(Application::Other),
+            Some([0, 0]) if body.len() == 14 => Ok(Application::Jfif),
             Some([0, 0]) => Err(Refusal::Malformed("a JFIF header of the wrong length")),
             Some(_) => refuse(Thumbnail),
             None => Err(Refusal::Malformed("a JFIF header of the wrong length")),
@@ -132,8 +134,8 @@ fn application(marker: u8, body: &[u8]) -> Result<Application<'_>, Refusal> {
         0xED if PHOTOSHOP_IDS.iter().any(|id| body.starts_with(id)) => refuse(Iptc),
         // The identifier, then the version, two flag words and the colour
         // transform.
-        0xEE if body.starts_with(b"Adobe") => match body.len() {
-            12 => Ok(Application::Other),
+        0xEE if body.starts_with(b"Adobe") => match body {
+            [.., transform] if body.len() == 12 => Ok(Application::Adobe(*transform)),
             _ => Err(Refusal::Malformed("an Adobe segment of the wrong length")),
         },
         _ => refuse(Unchecked),
@@ -182,9 +184,12 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let len = bytes.len();
     let mut frame: Option<FrameHeader> = None;
     let mut scans = 0u32;
-    let mut first_scan_components = 0u8;
-    // Which frame components a sequential scan has coded.
-    let mut scanned: Vec<bool> = Vec::new();
+    // For each component of a progressive frame and each coefficient, the
+    // bit position the scans have coded down to so far, as libjpeg tracks
+    // it: -1 before the first scan of the coefficient, 0 when complete.
+    let mut coefficients: Vec<[i8; 64]> = Vec::new();
+    let mut jfif = false;
+    let mut adobe_transform: Option<u8> = None;
     // Bytes of entropy-coded data in all progressive scans, without
     // restart markers.
     let mut entropy_bytes = 0u64;
@@ -280,11 +285,18 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 if width == 0 || height == 0 {
                     return Err(Refusal::Malformed("a JPEG with width or height 0"));
                 }
-                if !matches!(components, 1 | 3 | 4) {
+                if components == 4 {
+                    // CMYK or YCCK: zune-jpeg and libjpeg read the Adobe
+                    // transform differently, and viewers convert with the
+                    // embedded profile, which the hub does not apply.
+                    return Err(Refusal::Malformed("a JPEG of four components"));
+                }
+                if !matches!(components, 1 | 3) {
                     return Err(Refusal::Malformed(
-                        "a JPEG with other than 1, 3 or 4 components",
+                        "a JPEG with other than 1 or 3 components",
                     ));
                 }
+                check_sampling(&sampling)?;
                 if (1..ids.len()).any(|k| ids[..k].contains(&ids[k])) {
                     return Err(Refusal::Malformed(
                         "two JPEG components with one identifier",
@@ -296,7 +308,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 if height > limits.max_height {
                     return Err(Refusal::OverLimit(Limit::Height));
                 }
-                scanned = vec![false; ids.len()];
+                coefficients = vec![[-1i8; 64]; ids.len()];
                 frame = Some(FrameHeader {
                     width,
                     height,
@@ -320,39 +332,53 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 if scans > limits.max_scans {
                     return Err(Refusal::OverLimit(Limit::Scans));
                 }
-                if scans == 1 {
-                    first_scan_components = components as u8;
-                }
-                if frame.progressive {
-                    let (end, data) = skip_entropy_coded(bytes, i)?;
-                    i = end;
-                    entropy_bytes += data;
-                    continue;
-                }
-                if body[1 + 2 * components..] != [0, 63, 0] {
-                    return Err(Refusal::Malformed(
-                        "a sequential JPEG scan of part of the blocks",
-                    ));
-                }
-                let mut scan_components = Vec::with_capacity(components);
+                // The frame index of each component of the scan, which must
+                // follow the frame's order, each once (B.2.3).
+                let mut indices = Vec::with_capacity(components);
                 for spec in body[1..1 + 2 * components].as_chunks::<2>().0 {
                     let index = frame
                         .ids
                         .iter()
                         .position(|&id| id == spec[0])
                         .ok_or(Refusal::Malformed("a JPEG scan of an unknown component"))?;
-                    // Each component in exactly one sequential scan: the
-                    // decoder would take a second scan's data over the
-                    // first's.
-                    let seen = scanned
-                        .get_mut(index)
-                        .ok_or(Refusal::Malformed("a bad JPEG scan header"))?;
-                    if *seen {
+                    if indices.last().is_some_and(|&last| index <= last) {
                         return Err(Refusal::Malformed(
-                            "a JPEG component in more than one sequential scan",
+                            "a JPEG scan whose components are out of frame order",
                         ));
                     }
-                    *seen = true;
+                    indices.push(index);
+                }
+                let [ss, se, approximation] = body[1 + 2 * components..] else {
+                    return Err(Refusal::Malformed("a bad JPEG scan header"));
+                };
+                if frame.progressive {
+                    progression(&mut coefficients, &indices, ss, se, approximation)?;
+                    let (end, data) = skip_entropy_coded(bytes, i)?;
+                    i = end;
+                    entropy_bytes += data;
+                    continue;
+                }
+                // zune-jpeg 0.5.15 decodes a sequential JPEG of more than
+                // one scan wrongly: it leaves out or misplaces the data of
+                // all but one scan. libjpeg, and so the browsers, decode it.
+                // Encoders write one scan with every component.
+                if scans > 1 || indices.len() != frame.ids.len() {
+                    return Err(Refusal::Malformed(
+                        "a sequential JPEG of more than one scan",
+                    ));
+                }
+                if [ss, se, approximation] != [0, 63, 0] {
+                    return Err(Refusal::Malformed(
+                        "a sequential JPEG scan of part of the blocks",
+                    ));
+                }
+                let mut scan_components = Vec::with_capacity(components);
+                for (spec, &index) in body[1..1 + 2 * components]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .zip(&indices)
+                {
                     let missing = Refusal::Malformed("a JPEG scan without its Huffman table");
                     let (dc, ac) = (usize::from(spec[1] >> 4), usize::from(spec[1] & 0x0F));
                     let (h, v) = frame.sampling[index];
@@ -390,6 +416,13 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 if marker == 0xC4 {
                     huffman_tables(body, &mut tables)?;
                 } else {
+                    // The decoders take the tables at different times; an
+                    // encoder writes them all before the first scan.
+                    if scans > 0 {
+                        return Err(Refusal::Malformed(
+                            "a JPEG quantisation table after the first scan",
+                        ));
+                    }
                     quantisation_tables(body)?;
                 }
             }
@@ -398,6 +431,14 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     return Err(Refusal::Malformed("a bad JPEG restart interval"));
                 };
                 restart_interval = u16::from_be_bytes([*high, *low]);
+            }
+            // Readers take the orientation, the profile and the colour
+            // transform from segments before the frame header; zune-jpeg
+            // also reads them later. Encoders write them first.
+            0xE0..=0xEF if frame.is_some() => {
+                return Err(Refusal::Malformed(
+                    "a JPEG application segment after the frame header",
+                ));
             }
             0xE0..=0xEF => match application(marker, body)? {
                 Application::Exif(block) => {
@@ -411,7 +452,13 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     metadata += piece.len() as u64;
                     icc_pieces.add(piece)?;
                 }
-                Application::Other => {}
+                Application::Jfif => jfif = true,
+                Application::Adobe(transform) => {
+                    if adobe_transform.is_some() {
+                        return Err(Refusal::Malformed("more than one Adobe segment"));
+                    }
+                    adobe_transform = Some(transform);
+                }
             },
             0xFE => {
                 metadata += body.len() as u64;
@@ -428,31 +475,130 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     if scans == 0 {
         return Err(Refusal::Malformed("a JPEG without a scan"));
     }
-    // Every block of every component has its DC coefficient coded in some
-    // scan, with a Huffman code of at least one bit. Less data than that is
-    // a cut file, which the decoder would pad with zeros. A sequential scan
-    // was read code by code above.
-    if frame.progressive && entropy_bytes * 8 < frame.covering_blocks() {
-        return Err(Refusal::Truncated);
+    if frame.progressive {
+        // Scans that stop before every coefficient of every component is
+        // complete, as in a cut file: libjpeg then smooths the blocks and
+        // zune-jpeg does not.
+        if coefficients.iter().flatten().any(|&bits| bits != 0) {
+            return Err(Refusal::Truncated);
+        }
+        // Every block of every component has its DC coefficient coded in
+        // some scan, with a Huffman code of at least one bit. Less data
+        // than that is a cut file, which the decoder would pad with zeros.
+        // The sequential scan was read code by code above.
+        if entropy_bytes * 8 < frame.covering_blocks() {
+            return Err(Refusal::Truncated);
+        }
     }
-    // A sequential JPEG whose scans leave out a component, such as a file
-    // of one scan per component cut after the first: the decoder fills the
-    // missing component with zeros.
-    if !frame.progressive && scanned.contains(&false) {
-        return Err(Refusal::Truncated);
-    }
+    colour_transform(&frame, jfif, adobe_transform)?;
     let icc_profile = !icc_pieces.is_empty();
     if icc_profile {
         icc::check(&icc_pieces.assemble()?)?;
     }
     Ok(Walk {
         frame,
-        scans,
-        first_scan_components,
         exif,
         icc_profile,
         text,
     })
+}
+
+/// Refuses sampling factors that zune-jpeg 0.5.15 decodes otherwise than
+/// libjpeg, or that libjpeg refuses. With more than one component, the
+/// first (luma) must have the largest factors both ways, and every other
+/// factor must divide it: zune-jpeg misplaces chroma sampled more finely
+/// than luma, and libjpeg does not upsample by fractions. An MCU holds at
+/// most 10 blocks (B.2.3), which libjpeg enforces.
+fn check_sampling(sampling: &[(u8, u8)]) -> Result<(), Refusal> {
+    let [(h_max, v_max), rest @ ..] = sampling else {
+        return Ok(());
+    };
+    if rest.is_empty() {
+        return Ok(());
+    }
+    if rest.iter().any(|&(h, v)| h_max % h != 0 || v_max % v != 0) {
+        return Err(Refusal::Malformed(
+            "a JPEG whose chroma is not luma's sampling divided by a whole number",
+        ));
+    }
+    let blocks: u32 = sampling
+        .iter()
+        .map(|&(h, v)| u32::from(h) * u32::from(v))
+        .sum();
+    if blocks > 10 {
+        return Err(Refusal::Malformed("a JPEG MCU of more than 10 blocks"));
+    }
+    Ok(())
+}
+
+/// Checks a progressive scan against what earlier scans coded, as libjpeg
+/// does (`jdphuff.c`, `start_pass_phuff_decoder`), but refuses what libjpeg
+/// only warns about. A DC scan codes coefficient 0 of its components, an AC
+/// scan a band of one component whose DC is coded. The first scan of a
+/// coefficient has no high approximation bit, and each later scan refines
+/// it by exactly one bit, so no coefficient is coded twice, which would
+/// hide the first scan's data.
+fn progression(
+    coefficients: &mut [[i8; 64]],
+    indices: &[usize],
+    ss: u8,
+    se: u8,
+    approximation: u8,
+) -> Result<(), Refusal> {
+    let bad = Refusal::Malformed("a progressive JPEG scan out of order");
+    let (ah, al) = (approximation >> 4, approximation & 0x0F);
+    let valid_band = if ss == 0 {
+        se == 0
+    } else {
+        ss <= se && se <= 63 && indices.len() == 1
+    };
+    if !valid_band || al > 13 || (ah != 0 && al + 1 != ah) {
+        return Err(bad);
+    }
+    // Ah is at most 14 here.
+    let expected = if ah == 0 { -1 } else { ah as i8 };
+    for &index in indices {
+        let bits = coefficients.get_mut(index).ok_or(bad.clone())?;
+        if ss > 0 && bits[0] < 0 {
+            return Err(bad);
+        }
+        for bit in &mut bits[usize::from(ss)..=usize::from(se)] {
+            if *bit != expected {
+                return Err(bad);
+            }
+            *bit = al as i8;
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a three-component JPEG whose colour coding zune-jpeg and libjpeg
+/// read differently. libjpeg takes YCbCr when a JFIF header is present,
+/// otherwise the Adobe transform (0 for RGB, 1 for YCbCr), otherwise RGB
+/// for the component identifiers `R`, `G`, `B` and YCbCr for any others.
+/// zune-jpeg takes RGB for those identifiers whatever the headers say, and
+/// reads transform 0 as CMYK. So RGB passes with those identifiers, no JFIF
+/// header and no transform other than 0, and YCbCr with other identifiers
+/// and no transform other than 1.
+fn colour_transform(
+    frame: &FrameHeader,
+    jfif: bool,
+    adobe_transform: Option<u8>,
+) -> Result<(), Refusal> {
+    if frame.ids.len() != 3 {
+        return Ok(());
+    }
+    let agreed = if frame.ids == b"RGB" {
+        !jfif && matches!(adobe_transform, None | Some(0))
+    } else {
+        matches!(adobe_transform, None | Some(1))
+    };
+    if !agreed {
+        return Err(Refusal::Malformed(
+            "a JPEG whose colour transform readers disagree on",
+        ));
+    }
+    Ok(())
 }
 
 /// Returns the position of the marker that ends the entropy-coded data
@@ -486,13 +632,11 @@ fn skip_entropy_coded(bytes: &[u8], mut i: usize) -> Result<(usize, u64), Refusa
 
 /// The bytes zune-jpeg 0.5.15 holds for the image, read from its source and
 /// measured: the RGB output; its buffers for a row of MCUs and the
-/// upsampling; and when it must buffer the whole image before colour
-/// conversion, 64 coefficients of 16 bits for every stored block of every
-/// component. It buffers a progressive JPEG, and a baseline JPEG whose first
-/// scan does not hold every component (`mcu.rs`,
-/// `all_components_in_first_scan`). The estimate also counts a baseline JPEG
-/// with more than one scan, which the decoder only buffers in the second
-/// case.
+/// upsampling; and for a progressive JPEG, which it buffers whole before
+/// colour conversion, 64 coefficients of 16 bits for every stored block of
+/// every component. It would also buffer a sequential JPEG whose first scan
+/// lacks a component (`mcu.rs`, `all_components_in_first_scan`), but the
+/// walk refuses those.
 ///
 /// The row buffers of a component (`components.rs`,
 /// `setup_upsample_scanline`, and `raw_coeff` in `mcu.rs`) are 16-bit
@@ -509,7 +653,7 @@ fn decoded_bytes(walk: &Walk<'_>) -> u64 {
     let padded_width = u64::from(frame.width).div_ceil(8 * h_max) * 8 * h_max;
     let mut bytes = u64::from(frame.width) * u64::from(frame.height) * 3
         + padded_width * 128 * v_max * u64::from(frame.components());
-    if frame.progressive || walk.scans > 1 || walk.first_scan_components != frame.components() {
+    if frame.progressive {
         bytes += frame.stored_blocks() * 64 * 2;
     }
     bytes
@@ -575,7 +719,6 @@ pub(crate) fn decode(
         colour: Colour {
             model: match frame.components() {
                 1 => ColourModel::Grey,
-                4 => ColourModel::Cmyk,
                 _ => ColourModel::Rgb,
             },
             bit_depth: frame.precision,
