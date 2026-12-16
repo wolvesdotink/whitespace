@@ -98,8 +98,3 @@ ws-protocol = { path = "crates/ws-protocol" }
 ws-storage = { path = "crates/ws-storage" }
 ws-storage-http = { path = "crates/ws-storage-http" }
 zeroize = "1.9.2"
-# ws-imaging decodes JPEG with them. Default features off: the "x86" and
-# "neon" features add unsafe SIMD code, and without them zune-jpeg forbids
-# unsafe code and decodes the same bytes to the same pixels on every CPU.
-zune-core = { version = "0.5.4", default-features = false, features = ["std"] }
-zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }

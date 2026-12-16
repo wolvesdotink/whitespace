@@ -1,16 +1,17 @@
-//! JPEG: a marker walk of our own, then zune-jpeg for the pixels.
+//! JPEG: a marker walk of our own, then the baseline decoder for the
+//! pixels.
 //!
 //! The walk reads every marker segment in one pass. It finds the frame
 //! header, checks that the tables and scan headers are as long as their
 //! content, checks the metadata segments against the few it accepts and
 //! checks that the file ends with the end-of-image marker and nothing after
 //! it. It accepts sequential JPEGs of one scan only, and reads every code of
-//! that scan to find where its last block ends (see `entropy.rs`). It
-//! refuses what zune-jpeg decodes otherwise than libjpeg, which browsers
-//! use: progressive JPEGs, more than one scan, chroma sampled more finely
-//! than luma, chroma too narrow for libjpeg's smooth upsampling, four
-//! components and colour transforms the two read differently. Only then
-//! does the decoder run.
+//! that scan to find where its last block ends (see `entropy.rs`), checking
+//! each block against the bounds inside which `baseline.rs` computes what
+//! libjpeg-turbo computes. It refuses progressive JPEGs, more than one
+//! scan, samplings the decoder does not compute exactly, four components
+//! and colour transforms viewers read differently. Only then does the
+//! decoder run, reading the scan a second time.
 
 use crate::baseline::{self, Coding, Component, Decoder, Plan, Quantisation, Ratio};
 use crate::entropy::{self, Blocks, ScanComponent, Table};
@@ -285,7 +286,7 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
             0x00 | 0xD8 | 0xD0..=0xD7 => {
                 return Err(Refusal::Malformed("a JPEG marker in the wrong place"));
             }
-            // TEM has no length, and zune-jpeg refuses it.
+            // TEM has no length and no use in a JPEG file.
             0x01 => return Err(Refusal::Malformed("a JPEG marker the hub does not read")),
             _ => {}
         }
@@ -313,9 +314,9 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         "an arithmetic-coded, lossless or hierarchical JPEG",
                     ));
                 }
-                // zune-jpeg and libjpeg show damaged progressive scans
-                // differently, and reading them code by code would take
-                // most of a decoder. Platform encoders write baseline by default.
+                // A progressive JPEG needs the coefficients of the whole
+                // image held at once and a second decoder for its scans.
+                // Platform encoders write baseline by default.
                 if marker == 0xC2 {
                     return Err(Refusal::Malformed(
                         "a progressive JPEG, which the hub does not accept",
@@ -356,9 +357,8 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                     return Err(Refusal::Malformed("a JPEG with width or height 0"));
                 }
                 if components == 4 {
-                    // CMYK or YCCK: zune-jpeg and libjpeg read the Adobe
-                    // transform differently, and viewers convert with the
-                    // embedded profile, which the hub does not apply.
+                    // CMYK or YCCK: viewers convert them with the embedded
+                    // profile, which the hub does not apply.
                     return Err(Refusal::Malformed("a JPEG of four components"));
                 }
                 if !matches!(components, 1 | 3) {
@@ -417,10 +417,8 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 let [ss, se, approximation] = body[1 + 2 * components..] else {
                     return Err(Refusal::Malformed("a bad JPEG scan header"));
                 };
-                // zune-jpeg 0.5.15 decodes a sequential JPEG of more than
-                // one scan wrongly: it leaves out or misplaces the data of
-                // all but one scan. libjpeg, and so the browsers, decode it.
-                // Encoders write one scan with every component.
+                // The decoder reads one scan with every component, MCU row
+                // by MCU row. Encoders write that.
                 if scans > 1 || indices.len() != frame.ids.len() {
                     return Err(Refusal::Malformed(
                         "a sequential JPEG of more than one scan",
@@ -495,9 +493,9 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 }
                 restart_interval = Some(u16::from_be_bytes([*high, *low]));
             }
-            // Readers take the orientation, the profile and the colour
-            // transform from segments before the frame header; zune-jpeg
-            // also reads them later. Encoders write them first.
+            // The walk takes the orientation, the profile and the colour
+            // transform from segments before the frame header, where
+            // encoders write them. libjpeg also reads them up to the scan.
             0xE0..=0xEF if frame.is_some() => {
                 return Err(Refusal::Malformed(
                     "a JPEG application segment after the frame header",

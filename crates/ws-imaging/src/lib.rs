@@ -123,8 +123,8 @@ pub trait MediaProcessor: Send + Sync {
     fn derive(&self, bytes: &[u8], declared: ImageType) -> Result<Derived, DeriveError>;
 }
 
-/// The [`MediaProcessor`] on pure Rust decoders: zune-jpeg, png and
-/// image-webp. It decodes JPEG, PNG and WebP, and refuses AVIF and HEIC with
+/// The [`MediaProcessor`] on pure Rust decoders: our own baseline JPEG
+/// decoder, png and image-webp. It decodes JPEG, PNG and WebP, and refuses AVIF and HEIC with
 /// [`Refusal::UnsupportedType`].
 #[derive(Clone, Debug, Default)]
 pub struct RustProcessor {

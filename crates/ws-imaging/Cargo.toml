@@ -13,8 +13,6 @@ image-webp.workspace = true
 miniz_oxide.workspace = true
 png.workspace = true
 thiserror.workspace = true
-zune-core.workspace = true
-zune-jpeg.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

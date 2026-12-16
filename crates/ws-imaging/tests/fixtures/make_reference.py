@@ -638,8 +638,8 @@ def main():
         table = flat(4)
         table[63] = entry
         refused("jpeg", f"table-entry-{entry}", grey_blocks([[100] + [0] * 63], table), "malformed", (8, 8))
-    # The kinds review round 6 found, which zune-jpeg decoded otherwise
-    # than libjpeg: a disc whose every DC value has 1024 added with a step
+    # The kinds review round 6 found, now outside the bounds of
+    # baseline.rs: a disc whose every DC value has 1024 added with a step
     # of 8, grey blocks of DC 2000 with a step of 8, DC 1023 with 255, DC
     # 2047 with 16, AC 1023 with 255, and 16-bit tables of 32767, 32768 and
     # 65535 under a DC of 1.

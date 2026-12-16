@@ -177,8 +177,8 @@ impl Bits<'_> {
 
 /// The position of the marker code after the 0xFF at `at`, past any
 /// further 0xFF fill bytes, which the JPEG standard allows before every
-/// marker (B.1.1.2) and zune-jpeg skips, also before a restart marker
-/// inside a scan (`bitstream.rs`, `refill`).
+/// marker (B.1.1.2) and libjpeg skips, also before a restart marker
+/// inside a scan (`jdhuff.c`, `jpeg_fill_bit_buffer`).
 fn marker_code(bytes: &[u8], at: usize) -> usize {
     let mut code = at.saturating_add(1);
     while bytes.get(code) == Some(&0xFF) {

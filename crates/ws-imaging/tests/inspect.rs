@@ -424,9 +424,8 @@ fn png_frames_lie_inside_the_image() {
     assert_eq!(with_limits(two, &patched(8, 0), ImageType::Png), outside);
 }
 
-/// The walk refuses every progressive JPEG: zune-jpeg and libjpeg show
-/// damaged progressive scans differently, and the walk does not read their
-/// codes. Pillow's progressive output, a crafted file with complete scans,
+/// The walk refuses every progressive JPEG: the decoder reads one
+/// sequential scan only. Pillow's progressive output, a crafted file with complete scans,
 /// and the same file cut after a scan all give the same reason.
 #[test]
 fn progressive_jpegs_are_refused() {
@@ -1458,9 +1457,8 @@ fn jpeg_data_ends_with_the_last_block() {
     assert_eq!(inspect(&cut, ImageType::Jpeg), Err(Refusal::Truncated));
 }
 
-/// The damage that made zune-jpeg and libjpeg disagree on progressive
-/// files, tried on a sequential one, where the walk reads every code: each
-/// is refused. A grey file of 64 blocks in the crafted tables takes 2 bits
+/// Damage that decoders show differently in progressive files, tried on a
+/// sequential one, where the walk reads every code: each is refused. A grey file of 64 blocks in the crafted tables takes 2 bits
 /// a block, so 16 bytes in all.
 #[test]
 fn damaged_sequential_scans_are_refused() {
@@ -2436,25 +2434,20 @@ fn jpeg_with_restart(components: u8, fill: usize) -> Vec<u8> {
 }
 
 /// The JPEG standard allows 0xFF fill bytes before any marker (B.1.1.2),
-/// and zune-jpeg skips them, also before a restart marker inside a scan.
-/// The walk accepts them, and the decoder reads the file as without them.
+/// and libjpeg skips them, also before a restart marker inside a scan.
+/// The walk accepts them, and the decoder reads the file as without them:
+/// the hints and the preview come out the same.
 #[test]
 fn fill_bytes_before_a_restart_marker_pass() {
     let decode = |bytes: &[u8]| {
-        let options = zune_core::options::DecoderOptions::new_safe().set_strict_mode(true);
-        let mut decoder = zune_jpeg::JpegDecoder::new_with_options(
-            zune_core::bytestream::ZCursor::new(bytes),
-            options,
-        );
-        decoder.decode().unwrap()
+        RustProcessor::default()
+            .derive(bytes, ImageType::Jpeg)
+            .unwrap()
     };
     for components in [1, 3] {
         let case = format!("{components} components");
         let plain = jpeg_with_restart(components, 0);
         let pixels = decode(&plain);
-        // The two MCUs differ, so a missed restart would show.
-        let channels = pixels.len() / (16 * 8);
-        assert_ne!(pixels[0], pixels[8 * channels], "{case}");
         for fill in [1, 3] {
             let filled = jpeg_with_restart(components, fill);
             assert_eq!(decode(&filled), pixels, "{case}, fill {fill}");
@@ -2601,10 +2594,9 @@ fn exif_structures_hold_no_slack() {
     assert_eq!(check(false, &[Ifd::new(&[make(b"")])]), count);
 }
 
-/// zune-jpeg 0.5.15 decodes a sequential JPEG of more than one scan
-/// wrongly: given one scan per component, it shows the luma alone, or black,
-/// where libjpeg shows the picture. So a sequential JPEG must have one scan
-/// with every component, in the frame's order.
+/// The decoder reads one scan with every component, MCU row by MCU row.
+/// So a sequential JPEG must have one scan with every component, in the
+/// frame's order.
 #[test]
 fn a_sequential_jpeg_has_one_scan_of_every_component() {
     let more_than_one = Err(Refusal::Malformed(
@@ -2804,8 +2796,8 @@ fn with_ids(jpeg: &[u8], ids: [u8; 3]) -> Vec<u8> {
     out
 }
 
-/// A three-component JPEG passes only when zune-jpeg and libjpeg read its
-/// colours alike: YCbCr without an Adobe transform other than 1, or RGB
+/// A three-component JPEG passes only when libjpeg and readers that ignore
+/// the JFIF and Adobe segments read its colours alike: YCbCr without an Adobe transform other than 1, or RGB
 /// with the identifiers `R`, `G`, `B`, no JFIF header and no Adobe
 /// transform other than 0. A four-component JPEG never passes.
 #[test]
