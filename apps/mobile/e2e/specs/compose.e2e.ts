@@ -12,10 +12,35 @@ import {
   writePost,
 } from "../support/app";
 import { expectNoHorizontalOverflow } from "../support/checks";
-import { holdPublications, hubAccountOf, hubPostIds, loseAnswers } from "../support/hub";
+import {
+  type HubRequest,
+  holdPublications,
+  hubAccountOf,
+  hubPostIds,
+  loseAnswers,
+  recordHubRequests,
+} from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
+
+/**
+ * The page's hub requests that a post's sending may make: every write, and
+ * every read of a post by its id, as `METHOD path signed|unsigned`. Reads of
+ * whole pages, such as the profile tab's posts, are left out.
+ */
+function postRequests(sent: readonly HubRequest[]): string[] {
+  return sent
+    .filter(({ method, path }) => method !== "GET" || /^\/posts\/[0-9a-f]+$/.test(path))
+    .map(({ method, path, signed }) => `${method} ${path} ${signed ? "signed" : "unsigned"}`);
+}
+
+/** The post id of a `PUT /posts/{id} signed` line of `postRequests`. */
+function postIdOf(line: string | undefined): string {
+  const id = /^PUT \/posts\/([0-9a-f]+) signed$/.exec(line ?? "")?.[1];
+  if (id === undefined) throw new Error(`Not a publication: ${line}`);
+  return id;
+}
 
 test("a post written on the create tab opens the profile tab with the post first, and the hub holds it @desktop", async ({
   page,
@@ -31,6 +56,7 @@ test("a post written on the create tab opens the profile tab with the post first
   await shoot(page, "composer empty");
   await walkScreen(page, "composer");
 
+  const sent = recordHubRequests(page);
   await writePost(page, "A first post from the browser suite.");
   await shoot(page, "profile with one post");
   await writePost(page, "A second post, which shows above the first.");
@@ -40,9 +66,12 @@ test("a post written on the create tab opens the profile tab with the post first
     "A first post from the browser suite.",
   ]);
   await walkScreen(page, "profile with posts");
-  expect(await hubPostIds(stack.hubUrl, account)).toHaveLength(2);
+  // The hub holds exactly the two posts the page sent, newest first.
+  const [first, second, ...more] = postRequests(sent);
+  expect(more, "more than two writes").toEqual([]);
+  expect(await hubPostIds(stack.hubUrl, account)).toEqual([postIdOf(second), postIdOf(first)]);
 
-  // The composer is empty again and says nothing about the last post once typed in.
+  // The composer is empty again and says the last post was published.
   await openComposer(page);
   await expect(page.getByTestId("compose-text")).toHaveValue("");
   await expect(page.getByTestId("compose").getByText(text("compose.published"))).toBeVisible();
@@ -92,6 +121,7 @@ test("after a lost answer the text locks, and Send again publishes the same post
   const account = await hubAccountOf(stack.hubUrl, profile.handle);
   await openComposer(page);
   await page.getByTestId("compose-text").fill("Sent once, answered never.");
+  const sent = recordHubRequests(page);
   const lost = await loseAnswers(page, true);
   await postButton(page).click();
 
@@ -109,7 +139,12 @@ test("after a lost answer the text locks, and Send again publishes the same post
   await again.click();
   await expect(ownPost(page, "Sent once, answered never.")).toBeVisible({ timeout: 20_000 });
   expect(lost.sent()).toBe(1);
-  expect(await hubPostIds(stack.hubUrl, account)).toHaveLength(1);
+  // The lost send and Send again, the same signed post twice, and no other
+  // write or check: a second publication would carry another id.
+  const [lostSend, ...rest] = postRequests(sent);
+  const id = postIdOf(lostSend);
+  expect(rest).toEqual([`PUT /posts/${id} signed`]);
+  expect(await hubPostIds(stack.hubUrl, account)).toEqual([id]);
   await expect(
     page.getByTestId("own-timeline").getByText("Sent once, answered never."),
   ).toHaveCount(1);
@@ -123,6 +158,7 @@ test("after a lost answer, Edit the post finds the post published and keeps it o
   const account = await hubAccountOf(stack.hubUrl, profile.handle);
   await openComposer(page);
   await page.getByTestId("compose-text").fill("Stored, but the answer went missing.");
+  const sent = recordHubRequests(page);
   const lost = await loseAnswers(page, true);
   await postButton(page).click();
   const edit = page.getByRole("button", { name: text("compose.edit") });
@@ -139,6 +175,11 @@ test("after a lost answer, Edit the post finds the post published and keeps it o
   // The profile tab reads its posts again, since the send's answer was lost.
   await openProfile(page);
   await expect(ownPost(page, "Stored, but the answer went missing.")).toBeVisible();
+  // Edit the post asks the hub for the kept post once, unsigned, and sends nothing.
+  const [lostSend, ...rest] = postRequests(sent);
+  const id = postIdOf(lostSend);
+  expect(rest).toEqual([`GET /posts/${id} unsigned`]);
+  expect(await hubPostIds(stack.hubUrl, account)).toEqual([id]);
 });
 
 test("after a request that never arrived, Edit the post opens the text, and the edited post is the only one", async ({
@@ -151,6 +192,7 @@ test("after a request that never arrived, Edit the post opens the text, and the 
   await openComposer(page);
   const field = page.getByTestId("compose-text");
   await field.fill("A first draft that never left.");
+  const sent = recordHubRequests(page);
   const lost = await loseAnswers(page, false);
   await postButton(page).click();
   const edit = page.getByRole("button", { name: text("compose.edit") });
@@ -168,7 +210,15 @@ test("after a request that never arrived, Edit the post opens the text, and the 
   await postButton(page).click();
   await expect(ownPost(page, "The edited post, published once.")).toBeVisible({ timeout: 20_000 });
   expect(lost.sent()).toBe(1);
-  expect(await hubPostIds(stack.hubUrl, account)).toHaveLength(1);
+  // The send that never arrived, Edit the post's one check of it, and the
+  // edited post, signed anew with an id of its own.
+  const [lostSend, check, edited, ...more] = postRequests(sent);
+  const id = postIdOf(lostSend);
+  expect(check).toBe(`GET /posts/${id} unsigned`);
+  const editedId = postIdOf(edited);
+  expect(editedId).not.toBe(id);
+  expect(more).toEqual([]);
+  expect(await hubPostIds(stack.hubUrl, account)).toEqual([editedId]);
 });
 
 test("a post the hub does not answer says Posting for 35 seconds, then offers Send again", async ({
