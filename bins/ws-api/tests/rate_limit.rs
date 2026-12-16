@@ -420,6 +420,41 @@ async fn the_forwarded_header_counts_only_with_trusted_hops(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn behind_a_proxy_no_request_counts_as_the_proxy(pool: PgPool) {
+    let mut one_hop = limits(&[(LimitClass::Health, client(1, 60))]);
+    one_hop.rate.trusted_proxy_hops = 1;
+    let (setup, _clock) = start(pool, one_hop).await;
+    let via_proxy = |value: Option<&[u8]>| {
+        let mut request = from("10.0.0.1", get("/readyz"));
+        if let Some(value) = value {
+            request.headers_mut().insert(
+                "x-forwarded-for",
+                axum::http::HeaderValue::from_bytes(value).unwrap_or_else(|err| panic!("{err}")),
+            );
+        }
+        request
+    };
+    // nginx joined a byte the client sent and the client's address into
+    // one line. The request counts as that address, so the client spends
+    // only its own budget.
+    let reply = setup.send(via_proxy(Some(b"\x80, 198.51.100.7"))).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    for _ in 0..2 {
+        let reply = setup.send(via_proxy(Some(b"\x80, 198.51.100.7"))).await;
+        assert_limited(&reply, 60);
+    }
+    // Requests without the header share a key of their own, never the
+    // proxy's, so they cannot spend the budget of the proxy's address.
+    let reply = setup.send(via_proxy(None)).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let reply = setup.send(via_proxy(None)).await;
+    assert_limited(&reply, 60);
+    // The proxy's own address still has its whole budget.
+    let reply = setup.send(via_proxy(Some(b"10.0.0.1"))).await;
+    assert_eq!(reply.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_full_table_evicts_the_client_closest_to_a_full_budget(pool: PgPool) {
     let mut limits = limits(&[(LimitClass::Health, client(2, 600))]);
     limits.rate.max_keys = 2;
