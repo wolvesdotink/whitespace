@@ -654,6 +654,37 @@ async fn a_deleted_manifest_is_gone_and_its_id_never_comes_back(pool: PgPool) {
     .assert_refused(StatusCode::BAD_REQUEST, "malformed");
 }
 
+/// A manifest that a post names stays: the posts module would serve a
+/// post whose images no viewer could check.
+#[sqlx::test(migrations = false)]
+async fn a_manifest_a_post_names_is_not_deleted_until_the_post_is(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 10);
+    site.storage.put(&bytes);
+    let envelope = quill.manifest(&[&bytes]);
+    let id = manifest_id(&envelope);
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let content_id = ContentId::from_text(&id).unwrap_or_else(|err| panic!("{err}"));
+    site.name_manifest(&content_id, true).await;
+
+    site.delete(quill.account, &id)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "manifest_in_use");
+    site.read(&id).await.assert_status(StatusCode::OK);
+    assert_eq!(site.events("media.manifest_deleted").await, 0);
+
+    site.name_manifest(&content_id, false).await;
+    site.delete(quill.account, &id)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.read(&id)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
+}
+
 #[sqlx::test(migrations = false)]
 async fn every_route_is_described(pool: PgPool) {
     let site = Site::start(pool).await;

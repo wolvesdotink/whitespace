@@ -113,6 +113,20 @@ pub fn jpeg_with_location() -> Vec<u8> {
     jpeg_insert(0xE1, &body)
 }
 
+/// The baseline JPEG, 16 by 12 pixels, with an EXIF block that holds the
+/// orientation `orientation`. With 6 a viewer shows it as 12 by 16.
+pub fn jpeg_with_orientation(orientation: u8) -> Vec<u8> {
+    // Little-endian TIFF: one directory at 8 with one entry, the
+    // orientation (0x0112) as one SHORT.
+    let mut tiff = b"II\x2a\x00\x08\x00\x00\x00".to_vec();
+    tiff.extend_from_slice(&[1, 0]);
+    tiff.extend_from_slice(&[0x12, 0x01, 3, 0, 1, 0, 0, 0, orientation, 0, 0, 0]);
+    tiff.extend_from_slice(&[0, 0, 0, 0]);
+    let mut body = b"Exif\0\0".to_vec();
+    body.extend_from_slice(&tiff);
+    jpeg_insert(0xE1, &body)
+}
+
 /// The baseline JPEG with a marker segment right after its start.
 fn jpeg_insert(marker: u8, body: &[u8]) -> Vec<u8> {
     let (start, rest) = BASELINE_JPEG.split_at(2);

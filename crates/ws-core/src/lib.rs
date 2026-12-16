@@ -9,10 +9,11 @@
 //!   signed by a device key by taking a `SignedRequest`. The identity
 //!   module implements the verifier, so no module depends on it.
 //! - [`KeyDirectory`], [`KeyRecords`], [`FollowGraph`],
-//!   [`ManifestRecords`] and [`AccountStanding`]: how a module reads the
-//!   device keys and envelopes the identity module records, the follow
-//!   graph of the social module, the media manifests of the media module
-//!   and whether an account was deleted, inside its own transaction,
+//!   [`ManifestRecords`], [`ManifestUsers`] and [`AccountStanding`]: how a
+//!   module reads the device keys and envelopes the identity module
+//!   records, the follow graph of the social module, the media manifests
+//!   of the media module, the manifests the posts of the posts module
+//!   name, and whether an account was deleted, inside its own transaction,
 //!   without depending on them.
 //! - [`LimitClass`] and [`limited`]: the rate limit class a module
 //!   declares for each route, which the API server limits by, and
@@ -134,8 +135,9 @@ pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use records::{
     AccountStanding, AnsweredStanding, BUSY, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
-    HubDirectory, KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt,
-    ManifestRecords, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
+    HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt,
+    ManifestRecords, ManifestUsers, ObjectHints, RecordedDevice, RecordedRevocation,
+    RecordedRootKey, SignedAnswers, Standing,
 };
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,

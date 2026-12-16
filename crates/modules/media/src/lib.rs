@@ -209,6 +209,11 @@ impl Module for Media {
                 "scan verdicts",
                 include_str!("../migrations/0003_scanned_objects.sql"),
             ),
+            Migration::new(
+                4,
+                "display hints",
+                include_str!("../migrations/0004_display_hints.sql"),
+            ),
         ]
     }
 

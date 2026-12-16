@@ -1,8 +1,8 @@
 //! [`ManifestRecords`] for other modules: the receipts of the manifests
-//! the hub accepted.
+//! the hub accepted, and the display hints of their images.
 
 use sqlx::PgConnection;
-use ws_core::{LookupError, LookupFuture, ManifestReceipt, ManifestRecords};
+use ws_core::{LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ObjectHints};
 use ws_protocol::ContentId;
 
 use crate::error::Failure;
@@ -38,11 +38,19 @@ impl ManifestRecords for MediaRecords {
         Box::pin(async move { store::lock_receipt(conn, manifest_id).await.map_err(lookup) })
     }
 
-    fn manifest<'a>(
+    fn manifests<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        manifest_id: &'a ContentId,
-    ) -> LookupFuture<'a, Option<ManifestReceipt>> {
-        Box::pin(async move { store::receipt(conn, manifest_id).await.map_err(lookup) })
+        manifest_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, ManifestReceipt)>> {
+        Box::pin(async move { store::receipts(conn, manifest_ids).await.map_err(lookup) })
+    }
+
+    fn image_hints<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ObjectHints>> {
+        Box::pin(async move { store::image_hints(conn, manifest_ids).await.map_err(lookup) })
     }
 }
