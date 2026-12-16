@@ -91,12 +91,13 @@ pub fn passed_bound(clock: UnixTime) -> Option<UnixTime> {
 }
 
 /// How long the provider keeps an ended account on its list (rule 6 of
-/// the state store), counted from the first provider clock reading that
-/// its sweep stored after the ending: 4200 seconds.
+/// the state store), counted from the reading of the first sweep that
+/// read the entry, a reading taken after the ending committed: 4200
+/// seconds.
 ///
 /// Why this long. The hub signs a lease of an account only before it
-/// deletes the account, so before that first reading R. The hub's clock is
-/// at most the clock skew ahead of the provider's, so the lease's issued
+/// deletes the account, so before that reading R is taken. The hub's clock
+/// is at most the clock skew ahead of the provider's, so the lease's issued
 /// at is at most R plus 300 seconds. Check 3 of section 10.4 refuses a
 /// lease once the provider clock reaches its issued at plus 3600 plus
 /// 300 seconds, so at R plus 4200 seconds at the latest. From that reading

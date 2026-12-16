@@ -655,10 +655,11 @@ pub trait StateStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<u64, StorageError>> + Send;
 
     /// Notes the provider clock, which it reads and stores in the same
-    /// step, as the first reading after the ending of every account on the
-    /// list of ended accounts that has none yet, and removes every entry
-    /// first seen at least [`ENDING_KEPT_SECS`](crate::rules::ENDING_KEPT_SECS)
-    /// before the reading. From that reading on, check 3 of section 10.4
+    /// step, as the first-seen time of every account on the list of ended
+    /// accounts that had none when it read the list before its clock, and
+    /// removes every entry first seen at least
+    /// [`ENDING_KEPT_SECS`](crate::rules::ENDING_KEPT_SECS) before the
+    /// reading. From that reading on, check 3 of section 10.4
     /// refuses every lease the hub signed for the account before it ended
     /// it, so the entry is no longer needed. Returns how many it removed.
     fn remove_endings(

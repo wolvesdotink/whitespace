@@ -39,10 +39,10 @@ where
     /// Runs the deletion decision for every object that is no longer live,
     /// deletes the bytes of every generation on the list, removes the
     /// grant records whose grants have expired, removes the account holds
-    /// that passed, removes the revocations whose grants have expired, and
-    /// notes the first reading after each account ending and removes the
-    /// endings whose leases can no longer arrive (rule 6 of the state
-    /// store).
+    /// that passed, removes the revocations whose grants have expired,
+    /// notes its reading as the first-seen time of each account ending it
+    /// read without one, and removes the endings whose leases can no
+    /// longer arrive (rule 6 of the state store).
     ///
     /// Section 10.4 asks a provider to delete bytes within one hour of the
     /// object's end. Call this at least every few minutes.

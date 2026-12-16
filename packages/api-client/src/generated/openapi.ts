@@ -1079,7 +1079,7 @@ export interface components {
              *     storage provider also keeps the account id on its list of ended
              *     accounts, so that it refuses a lease the hub signed before the
              *     deletion and that arrives after it. Its sweep removes the entry
-             *     4200 seconds after the first reading it takes after the erasure,
+             *     4200 seconds after the reading of the first sweep that finds it,
              *     70 to 80 minutes with the default sweep interval, or longer while
              *     the provider does not run its sweep. A handler that stopped after
              *     its last retry keeps this false until an operator restarts it.

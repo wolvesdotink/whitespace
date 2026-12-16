@@ -5,9 +5,10 @@
 -- ending leaves no hold. A row names the account on purpose: the list is
 -- the record of the ending.
 --
--- seen_at is the first provider clock reading that the sweep stored after
--- the row was inserted; NULL until then. The sweep removes the row at the
--- first reading at or after seen_at plus 4200 seconds, when the provider
+-- seen_at is the clock reading of the first sweep that read the row; that
+-- sweep reads the row before its clock, so the reading is after the row
+-- was inserted. NULL until then. The sweep removes the row at the first
+-- reading at or after seen_at plus 4200 seconds, when the provider
 -- refuses every lease the hub signed before the deletion as expired.
 
 CREATE TABLE ended_accounts (

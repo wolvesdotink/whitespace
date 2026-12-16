@@ -271,13 +271,16 @@
 //!    not apply.
 //!
 //!    The list of ended accounts names the account, on purpose, for a
-//!    bounded time. The sweep notes the first provider clock reading R it
-//!    stores after the insert, and removes the entry at its first reading
-//!    at or after R plus [`ENDING_KEPT_SECS`](rules::ENDING_KEPT_SECS),
-//!    4200 seconds. The hub signs a lease of an account only before it
-//!    deletes the account, so before R, and the hub's clock is at most the
-//!    skew, 300 seconds, ahead of the provider's, so the lease's issued at
-//!    is at most R plus 300. Check 3 of section 10.4 refuses the lease
+//!    bounded time. The sweep notes as R the reading of the first sweep
+//!    that read the entry: it reads the unseen entries before it reads the
+//!    clock, so R is taken after the insert committed. An entry that
+//!    commits after a sweep's read waits for the next sweep. It removes
+//!    the entry at its first reading at or after R plus
+//!    [`ENDING_KEPT_SECS`](rules::ENDING_KEPT_SECS), 4200 seconds. The hub
+//!    signs a lease of an account only before it deletes the account, so
+//!    before R is taken, and the hub's clock is at most the skew, 300
+//!    seconds, ahead of the provider's, so the lease's issued at is at
+//!    most R plus 300. Check 3 of section 10.4 refuses the lease
 //!    once the provider clock reaches its issued at plus 3900 seconds, so
 //!    at R plus 4200 at the latest. The removal and a lease's read of the
 //!    list both hold the clock row, so a lease that no longer finds the
@@ -2172,7 +2175,10 @@ impl StateStore for PgStateStore {
         // row, so an entry can commit after the reading below is taken.
         // Stamping only the entries read here keeps the reading later
         // than the commit of every entry it stamps; an entry that commits
-        // after this read stays unseen until the next sweep.
+        // after this read stays unseen until the next sweep. So this read
+        // must stay before the clock reading: after it, the stamp could
+        // be a reading taken before the entry committed, and rule 6
+        // counts on a reading taken after.
         let unseen: Vec<Vec<u8>> =
             sqlx::query_scalar("SELECT account FROM storage.ended_accounts WHERE seen_at IS NULL")
                 .fetch_all(&mut *tx)

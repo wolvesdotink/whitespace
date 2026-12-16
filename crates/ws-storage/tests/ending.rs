@@ -205,11 +205,11 @@ async fn listed(pool: &PgPool, account: [u8; 16]) -> Option<Option<u64>> {
 }
 
 /// A lease and an upload of an ended account are refused while the
-/// account is on the list, and leave nothing. The sweep notes its first
-/// reading R after the ending, however late, and removes the entry at
-/// R + 4200: the first reading at which the provider refuses, as expired,
-/// a lease issued at R + 300, the latest a hub clock 300 seconds ahead
-/// could sign before the deletion.
+/// account is on the list, and leave nothing. The first sweep that reads
+/// the entry notes its reading R, however late, and a sweep removes the
+/// entry at R + 4200: the first reading at which the provider refuses, as
+/// expired, a lease issued at R + 300, the latest a hub clock 300 seconds
+/// ahead could sign before the deletion.
 #[sqlx::test(migrations = false)]
 async fn an_ended_account_stays_listed_until_its_last_lease_has_expired(pool: PgPool) {
     let f = Fixture::new(pool).await;

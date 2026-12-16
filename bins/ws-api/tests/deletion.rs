@@ -533,7 +533,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     // revocations, so no upload under them completes, and the record of
     // the used grant, as for any grant. It also keeps the account id on
     // its list of ended accounts until its sweep removes the entry, 4200
-    // seconds after its first reading after the ending.
+    // seconds after the reading of the first sweep that found it.
     let grants: &[&str] = &["unused grant id", "used grant id"];
     let kept = places(&[
         ("identity.account_ids.account", &["account id"]),
