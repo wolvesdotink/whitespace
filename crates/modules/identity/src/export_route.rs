@@ -196,11 +196,14 @@ pub(crate) async fn export(
         )
         .into());
     }
-    // An account without budget is refused before the export takes a pool
-    // connection, a slot or a lock, so the account budget bounds the
-    // database work of its exports. Checking spends nothing; the spend
-    // comes once the export holds its slot. Two requests of one account
-    // can both pass here, but the account lock lets only one of them run.
+    // An account without budget is refused before the export takes its
+    // own pool connection, a slot or a lock; the extractor has already read
+    // the device key and recorded the nonce, as for every signed request.
+    // Checking spends nothing; the spend comes once the export holds its
+    // slot. Two requests of one account can both pass here. The account
+    // lock lets only one of them run, and one that reaches the lock after
+    // the other spent the last of the budget is refused once it holds its
+    // slot and the locks.
     if let Err(limited) = unspent.check_account() {
         return Ok(limited.into_response());
     }

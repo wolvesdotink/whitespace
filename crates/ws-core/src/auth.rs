@@ -428,9 +428,9 @@ impl FromRequest<AppState> for SignedRequest {
 /// For a route that refuses some verified requests for reasons of its own,
 /// such as a busy resource, and must not charge the account for those. It
 /// verifies the signature as [`SignedRequest`] does. The route calls
-/// [`UnspentSignedRequest::check_account`] before any costly work, so that
-/// an account without budget is refused for the price of a table lookup,
-/// and [`UnspentSignedRequest::admit_account`] once it knows it serves the
+/// [`UnspentSignedRequest::check_account`] before any costly work of its
+/// own, so that an account without budget is refused for the price of its
+/// verification and a table lookup, and [`UnspentSignedRequest::admit_account`] once it knows it serves the
 /// request. A route that never calls `admit_account` lets every verified
 /// request through without a budget; a test in
 /// `bins/ws-api/tests/rate_limit.rs` sends two requests to every route
