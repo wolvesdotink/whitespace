@@ -19,7 +19,8 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     # The first run of this job on a hosted runner, with no cache, took
-    # 9.4 minutes: 102 s for clippy and 407 s to build and run the tests.
+    # 9.4 minutes: 102 s for clippy and 407 s to build and run the tests,
+    # which the test name check and the test step now share.
     # The next run, with a warm cache, took 5.0 minutes. The limit is
     # twice the cold run, so a cold run on a slow day still fits. That
     # matters when a change to the toolchain or to this job's environment
