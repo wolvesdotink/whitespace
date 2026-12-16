@@ -321,7 +321,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `feed` | `GET /posts/feed` | 6000/60 | 60/60 | One page a second per account, with a burst for fast scrolling |
 | `key_directory` | every `GET /directory/...` | 6000/60 | | A viewer checks the keys of every author it shows, so a shared address needs many. The directory also caps the lookups that run at once (503 `busy`) and caches signed answers; this budget caps one address on top |
 | `media_grant` | `POST /media/grants` | 6000/60 | 120/600 | The media module allows an account at most 64 unexpired grants, each at least 900 seconds long, but counts only the grants it issues. The account budget also bounds the requests it refuses, each a signature check and a database read: 120, then one every 5 seconds |
-| `media_manifest` | `PUT` and `DELETE /media/manifests/{manifest_id}` | 6000/60 | 30/600 | A registration verifies the manifest signature and asks the provider for every object |
+| `media_manifest` | `PUT` and `DELETE /media/manifests/{manifest_id}` | 6000/60 | 30/600 | A registration verifies the manifest signature, fetches every object without a kept verdict and scans it with ws-imaging |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
 
