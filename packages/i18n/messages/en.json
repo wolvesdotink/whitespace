@@ -137,6 +137,7 @@
   "account.signOut": "Sign out of this device",
   "account.signingOut": "Signing out…",
   "account.confirm": "Sign out of this device? You cannot sign in again here in this version.",
+  "account.confirmUnsent": "Sign out of this device? You cannot sign in again here in this version. Your last post may not have reached Whitespace: once you sign out, the app can no longer send it again or check whether it arrived.",
   "signedOut.title": "You signed out on this device",
   "signedOut.body": "This browser still holds the key that proves the account is yours, but no device key, so it cannot act for your account.",
   "signedOut.notYet": "Signing in again is not in this version yet.",

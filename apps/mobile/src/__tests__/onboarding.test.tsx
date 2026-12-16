@@ -4,6 +4,7 @@
 
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
+import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
 import type { ReactNode } from "react";
 import type { SessionEnvironment } from "../session/environment-types";
@@ -187,6 +188,25 @@ it("keeps the device signed in when the hub does not take the sign-out", async (
   await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
   expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
   expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
+});
+
+it("says before signing out that a post whose answer was lost cannot be sent again after it", async () => {
+  const device = newDevice();
+  const hub = fakeHub(crypto);
+  await renderApp(device, hub);
+  await createAccount();
+  await fillProfile("quill", "Quill");
+  await heading(en["feed.emptyTitle"]);
+  await act(() => router.navigate("/create"));
+  hub.queue("PUT /posts/{post_id}", "lost");
+  await fireEvent.changeText(await screen.findByLabelText(en["compose.label"]), "Maybe sent");
+  await fireEvent.press(await button(en["compose.post"]));
+  await screen.findByText(en["compose.unknown"]);
+  await act(() => router.navigate("/account"));
+  await heading(en["account.title"]);
+  await fireEvent.press(await button(en["account.signOut"]));
+  expect(await screen.findByText(en["account.confirmUnsent"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["account.confirm"])).toBeNull();
 });
 
 it("signs out from the profile step when the hub no longer accepts the device", async () => {
