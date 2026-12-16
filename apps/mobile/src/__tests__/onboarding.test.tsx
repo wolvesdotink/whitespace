@@ -5,12 +5,13 @@
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
-import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
+import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
 import type { ReactNode } from "react";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
+import { deferred } from "../testing/memoryApi";
 import { ROUTES } from "../testing/routes";
 import { environmentFor, newDevice, type TestDevice } from "../testing/session";
 
@@ -207,6 +208,41 @@ it("says before signing out that a post whose answer was lost cannot be sent aga
   await fireEvent.press(await button(en["account.signOut"]));
   expect(await screen.findByText(en["account.confirmUnsent"])).toBeOnTheScreen();
   expect(screen.queryByText(en["account.confirm"])).toBeNull();
+});
+
+it("closes the sign-out question when the post at stake is published while it is open", async () => {
+  const device = newDevice();
+  const hub = fakeHub(crypto);
+  const stored = deferred<void>();
+  const environment = environmentFor(device, {
+    hubRootKey,
+    fetch: async (input, init) => {
+      if ((init.method ?? "GET").toUpperCase() === "PUT" && input.includes("/posts/")) {
+        await stored.promise;
+        return new Response("{}", { status: 201, headers: { "Content-Type": "application/json" } });
+      }
+      return hub.fetch(input, init);
+    },
+  });
+  await renderApp(device, hub, { environment });
+  await createAccount();
+  await fillProfile("quill", "Quill");
+  await heading(en["feed.emptyTitle"]);
+  await act(() => router.navigate("/create"));
+  await fireEvent.changeText(await screen.findByLabelText(en["compose.label"]), "In flight");
+  await fireEvent.press(await button(en["compose.post"]));
+  await act(() => router.navigate("/account"));
+  await heading(en["account.title"]);
+  await fireEvent.press(await button(en["account.signOut"]));
+  expect(await screen.findByText(en["account.confirmUnsent"])).toBeOnTheScreen();
+  await act(async () => stored.resolve());
+  await waitFor(() => expect(screen.queryByText(en["account.confirmUnsent"])).toBeNull());
+  // The question does not turn into the other one under the person's finger.
+  expect(screen.queryByText(en["account.confirm"])).toBeNull();
+  expect(screen.getAllByRole("button", { name: en["account.signOut"] })).toHaveLength(1);
+  await fireEvent.press(await button(en["account.signOut"]));
+  expect(await screen.findByText(en["account.confirm"])).toBeOnTheScreen();
+  expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(0);
 });
 
 it("signs out from the profile step when the hub no longer accepts the device", async () => {
