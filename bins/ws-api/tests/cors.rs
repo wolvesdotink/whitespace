@@ -781,3 +781,30 @@ async fn the_storage_routes_keep_their_own_cors(pool: PgPool) {
     drop(setup);
     hosted.shut_down(Duration::from_secs(30)).await;
 }
+
+/// The API description states the policy with the values the layers use,
+/// so the text cannot drift from the code.
+#[test]
+fn the_api_description_states_the_policy() {
+    let doc = production_doc();
+    let text = doc.info.description.unwrap_or_default();
+    assert!(text.contains("`Access-Control-Allow-Origin: *`"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "`Access-Control-Allow-Headers: {}`",
+            ws_api::cors::allow_headers()
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "`Access-Control-Max-Age: {}`",
+            ws_api::cors::MAX_AGE_SECS
+        )),
+        "{text}"
+    );
+    for name in ws_api::cors::EXPOSE_HEADERS.split(", ") {
+        assert!(text.contains(&format!("`{name}`")), "{name}: {text}");
+    }
+    assert!(text.contains("`preflight`"), "{text}");
+}
