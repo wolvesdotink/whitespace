@@ -201,6 +201,7 @@ it("lets the person edit after a lost answer once the hub says it has no such po
   await fireEvent.press(post());
   await fireEvent.press(await screen.findByRole("button", { name: en["compose.edit"] }));
   await waitFor(() => expect(field()).toBeEnabled());
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["compose.absent"]);
   expect(memory.requests).toEqual(["PUT /posts/post-1", "GET /posts/post-1"]);
   await fireEvent.changeText(field(), "Second try");
   await fireEvent.press(post());

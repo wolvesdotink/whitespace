@@ -171,6 +171,7 @@
   "compose.edit": "Beitrag bearbeiten",
   "compose.checking": "Wird geprüft …",
   "compose.unknown": "Whitespace hat nicht geantwortet, darum weiß die App noch nicht, ob dein Beitrag veröffentlicht wurde. Wenn du ihn noch einmal sendest, erscheint er trotzdem nur einmal. Wenn du ihn bearbeiten willst, fragt die App zuerst bei Whitespace nach, ob der Beitrag dort ist. Ist er dort, bleibt er so veröffentlicht, wie er ist.",
+  "compose.absent": "Whitespace hat den Beitrag nicht. Du kannst ihn jetzt bearbeiten.",
   "compose.language": "Sprache: {language}",
   "compose.languageNone": "Nicht angegeben",
   "compose.changeLanguage": "Sprache ändern",

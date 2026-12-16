@@ -62,10 +62,16 @@ export function storesFor(api: AccountApi): AccountStores {
     // first page again, if it has read one.
     if (ownPosts.getSnapshot().first.kind !== "idle") void ownPosts.refresh();
   });
+  let was = draft.getSnapshot().sending.kind;
   draft.subscribe(() => {
+    const now = draft.getSnapshot().sending.kind;
     // A send whose answer was lost may have stored the post: the own
     // timeline reads again when it shows next.
-    if (draft.getSnapshot().sending.kind === "unknown") ownPosts.markStale();
+    if (now === "unknown") ownPosts.markStale();
+    // The check after "Edit the post" found no post: the warning goes and
+    // the text opens, which nothing on screen says aloud.
+    if (was === "checking" && now === "idle") announcer.say("compose.absent");
+    was = now;
   });
   const made = { feed, ownPosts, followStore, draft, announcer };
   stores.set(api, made);
