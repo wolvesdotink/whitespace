@@ -170,7 +170,7 @@ async fn an_interval_over_midnight_splits_into_two_days(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn served_bytes_go_to_the_holders_and_never_to_the_reader(pool: PgPool) {
+async fn served_bytes_go_to_the_uploader_only_and_never_to_the_reader(pool: PgPool) {
     let f = Fixture::new(pool).await;
     let sink = Arc::new(Recorder::default());
     let bytes = object(3, 700_000);
@@ -193,15 +193,209 @@ async fn served_bytes_go_to_the_holders_and_never_to_the_reader(pool: PgPool) {
         amount(&report, UPLOADER, day, UsageKind::ServedBytes),
         701_010
     );
-    assert_eq!(
-        amount(&report, SECOND, day, UsageKind::ServedBytes),
-        701_000
-    );
+    // The second account only leases the object: it never learns how
+    // often the uploader's object is read.
+    assert_eq!(amount(&report, SECOND, day, UsageKind::ServedBytes), 0);
     assert_eq!(platform(&report, day, UsageKind::ServedBytes), 701_010);
 
     // Counts that were taken do not come again.
     let again = meter(&f, &sink).await;
     assert_eq!(again.served_bytes, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn nothing_counts_before_the_first_step(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let id = f.put(&object(9, 2_000)).await;
+    f.read(id).await.unwrap();
+    let first = meter(&f, &sink).await;
+    assert_eq!(
+        first.served_bytes, 0,
+        "a provider that never meters counts nothing"
+    );
+    f.read(id).await.unwrap();
+    assert_eq!(meter(&f, &sink).await.served_bytes, 2_000);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_uploader_whose_hold_ended_is_not_charged_for_serving(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let bytes = object(10, 3_000);
+    // The second account's lease keeps the object for a day; the
+    // uploader's own hold is the upload hold, which ends first.
+    let id = shared_object(&f, &bytes).await;
+    f.clock
+        .advance(ws_protocol::limits::UPLOAD_HOLD_SECS + ws_protocol::limits::MAX_CLOCK_SKEW_SECS);
+    meter(&f, &sink).await;
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+    meter(&f, &sink).await;
+    let report = sink.last();
+    let day = day_of(f.now());
+    for who in [UPLOADER, SECOND] {
+        assert_eq!(amount(&report, who, day, UsageKind::ServedBytes), 0);
+    }
+    assert_eq!(platform(&report, day, UsageKind::ServedBytes), 3_000);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deleted_uploader_is_not_charged_and_nobody_else_is(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let bytes = object(11, 3_000);
+    let grant = f.grant(&bytes);
+    let id = f.upload(&grant, &bytes).await.unwrap().content_id;
+    let lease = f.lease_for(
+        SECOND,
+        f.now(),
+        &[id],
+        f.now().saturating_add(86_400),
+        f.provider_id,
+        &f.hub,
+    );
+    f.accept(&lease).await.unwrap();
+    meter(&f, &sink).await;
+    let grants = [(grant_id_of(&grant), f.now().saturating_add(GRANT_LIFETIME))];
+    ws_storage::end_account(&f.pool, account(UPLOADER), &grants)
+        .await
+        .unwrap();
+    assert_eq!(f.read(id).await.unwrap(), bytes);
+    meter(&f, &sink).await;
+    let report = sink.last();
+    let day = day_of(t(T0));
+    for who in [UPLOADER, SECOND] {
+        assert_eq!(amount(&report, who, day, UsageKind::ServedBytes), 0);
+    }
+    assert_eq!(platform(&report, day, UsageKind::ServedBytes), 3_000);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_first_uploader_is_charged_for_a_copy_another_account_uploaded(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let bytes = object(12, 3_000);
+    let id = f.put(&bytes).await;
+    // The second upload of the same bytes is discarded as a copy; the
+    // provider keeps serving the first.
+    let copy = f.grant_with(GrantSpec::new(&f, &bytes).account(SECOND));
+    f.upload(&copy, &bytes).await.unwrap();
+    meter(&f, &sink).await;
+    f.read(id).await.unwrap();
+    meter(&f, &sink).await;
+    let report = sink.last();
+    let day = day_of(t(T0));
+    assert_eq!(
+        amount(&report, UPLOADER, day, UsageKind::ServedBytes),
+        3_000
+    );
+    assert_eq!(amount(&report, SECOND, day, UsageKind::ServedBytes), 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn after_a_downtime_holds_are_charged_up_to_their_end_and_renewals_from_the_restart(
+    pool: PgPool,
+) {
+    let mut f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let size: u128 = 2_000;
+    let bytes = object(13, 2_000);
+    let id = f.put(&bytes).await;
+    // The uploader keeps the object for 30 days. The second account's
+    // lease ends after one day, while the hub is down.
+    f.accept(&f.lease(&[id], f.now().saturating_add(30 * 86_400)))
+        .await
+        .unwrap();
+    let lease = f.lease_for(
+        SECOND,
+        f.now(),
+        &[id],
+        f.now().saturating_add(86_400),
+        f.provider_id,
+        &f.hub,
+    );
+    f.accept(&lease).await.unwrap();
+    meter(&f, &sink).await;
+
+    // Ten days down. The hub's start runs a step before it renews leases.
+    let gap = 10 * 86_400;
+    f.clock.advance(gap);
+    f.restart_and_recover().await;
+    let first = meter(&f, &sink).await;
+    assert_eq!(first.interval, Some((t(T0), t(T0 + gap))));
+    let report = sink.last();
+    let total = |report: &UsageReport, who| -> u128 {
+        report
+            .accounts
+            .iter()
+            .filter(|(a, _, k, _)| *a == account(who) && *k == UsageKind::StoredByteSeconds)
+            .map(|(_, _, _, amount)| *amount)
+            .sum()
+    };
+    let skew = u128::from(ws_protocol::limits::MAX_CLOCK_SKEW_SECS);
+    assert_eq!(total(&report, UPLOADER), size * u128::from(gap));
+    // Exactly up to the end of its lease, not the whole gap.
+    assert_eq!(total(&report, SECOND), size * (86_400 + skew));
+    // The ended hold's days: its time on the first day and the second.
+    let midnight = (T0 / 86_400 + 1) * 86_400;
+    assert_eq!(
+        amount(&report, SECOND, day_of(t(T0)), UsageKind::StoredByteSeconds),
+        size * u128::from(midnight - T0)
+    );
+    assert_eq!(
+        amount(
+            &report,
+            SECOND,
+            day_of(t(midnight)),
+            UsageKind::StoredByteSeconds
+        ),
+        size * (86_400 + skew - u128::from(midnight - T0))
+    );
+    let platform_stored: u128 = report
+        .platform
+        .iter()
+        .filter(|(_, k, _)| *k == UsageKind::StoredByteSeconds)
+        .map(|(_, _, amount)| *amount)
+        .sum();
+    assert_eq!(platform_stored, size * u128::from(gap), "the object once");
+
+    // The renewal after the step is charged from then on only.
+    let renewal = f.lease_for(
+        SECOND,
+        f.now(),
+        &[id],
+        f.now().saturating_add(86_400),
+        f.provider_id,
+        &f.hub,
+    );
+    f.accept(&renewal).await.unwrap();
+    f.clock.advance(600);
+    meter(&f, &sink).await;
+    let report = sink.last();
+    assert_eq!(total(&report, SECOND), size * 600);
+    assert_eq!(total(&report, UPLOADER), size * 600);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_hold_that_ends_inside_an_interval_is_charged_up_to_its_end(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let sink = Arc::new(Recorder::default());
+    let id = f.put(&object(14, 1_000)).await;
+    f.accept(&f.lease(&[id], f.now().saturating_add(1_000)))
+        .await
+        .unwrap();
+    let hold = ws_protocol::limits::UPLOAD_HOLD_SECS.max(1_000);
+    meter(&f, &sink).await;
+    f.clock.advance(hold + 5_000);
+    meter(&f, &sink).await;
+    let report = sink.last();
+    let charged: u128 = report
+        .accounts
+        .iter()
+        .map(|(_, _, _, amount)| *amount)
+        .sum();
+    let end = hold + ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
+    assert_eq!(charged, 1_000 * u128::from(end));
 }
 
 #[sqlx::test(migrations = false)]

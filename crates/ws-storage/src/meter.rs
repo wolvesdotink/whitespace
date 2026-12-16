@@ -1,61 +1,114 @@
 //! Usage metering: what the provider stores and serves, per account and
 //! per UTC day, for the costs module.
 //!
-//! # Two measurements
+//! # Stored bytes
 //!
-//! - **Stored bytes** come from the provider's own accounting (rule 1 to
-//!   6 of the state store): an account keeps the bytes of each of its live
-//!   holds that has a size. A metering step reads those levels at its
-//!   provider clock reading T and charges each account its level times
-//!   the seconds since the step before, split at UTC midnight, in
-//!   byte-seconds. The reading of the step before is stored in the state
-//!   store and moves forward in the transaction that hands the usage to
-//!   the sink, so a crash or a restart loses no stored time and counts
-//!   none twice: the first step after a restart charges the whole gap.
-//!   The level at T stands for the whole interval, so a hold that started
-//!   or ended inside the interval is charged as if it had started or ended
-//!   at the step before T. The error per change is at most one interval
-//!   of that change's bytes. The first step of a state stores its reading
-//!   and charges nothing.
-//! - **Served bytes** are counted in memory as a download hands out each
-//!   chunk, keyed by UTC day and content id, never by requester. A
-//!   metering step takes the counts and charges them to the accounts that
-//!   hold a live hold with a size on the object at T. Counts of a step
-//!   that fails go back into memory for the next step. A crash loses the
-//!   counts of at most one metering interval; a clean shutdown runs one
-//!   last step and loses none.
-//!   A read by the hub itself, such as the media module's check of an
-//!   upload, uses [`Download::unmetered`](crate::Download::unmetered)
-//!   and counts for nobody.
+//! Stored bytes come from the provider's own accounting (rule 1 to 6 of
+//! the state store): an account keeps the bytes of each of its holds that
+//! has a size, while the hold is live. Pending uploads, which the quota
+//! counts, are not charged until they become holds. There is no second
+//! accounting.
+//!
+//! A metering step takes a provider clock reading T. The reading of the
+//! step before, the cursor, is stored in the state store and moves to T in
+//! the transaction that hands the usage to the sink. The step charges
+//! each hold with a size that was live at the cursor over `[cursor,
+//! min(T, end))`, where `end` is the first reading at which the hold is no
+//! longer live (its retain until plus the clock skew), split at UTC
+//! midnight, in byte-seconds. It reads the holds as their rows stand at T.
+//!
+//! What is exact and what is not:
+//!
+//! - A hold whose row did not change between the cursor and T is charged
+//!   exactly, also when it ended inside the interval: up to its end and
+//!   not a second longer.
+//! - A hold that started inside the interval is charged from the cursor,
+//!   and a hold raised inside the interval (renewed after it ended, or
+//!   given a new size) is charged at its new row over the whole interval:
+//!   an error of at most one interval of that hold's bytes.
+//! - A hold that ended and that the sweep removed before the step, or
+//!   that the ending of an account removed, is not charged for its time in
+//!   the interval: at most one interval of its bytes too.
+//! - No second is charged twice, and none is lost to a crash: the cursor
+//!   and the usage commit together.
+//! - After a downtime, the hub runs one step before it serves, renews
+//!   leases or sweeps (see `ws_api::hosted`). So every hold that ended
+//!   during the downtime is charged exactly up to its end, and a hold that
+//!   is renewed after the restart is charged from that step on. What the
+//!   worker's ending of an account removes during the downtime is not
+//!   charged: those accounts are deleted, and the platform total misses
+//!   their bytes for the time since the cursor.
+//!
+//! The first step of a state stores its reading and charges nothing.
+//!
+//! # Served bytes
+//!
+//! Served bytes are counted in memory as a download hands out each chunk
+//! to the reader's connection, keyed by UTC day and content id, never by
+//! requester. A download that ends early counts the chunks handed out
+//! before it ended. Counting starts with the first metering step of the
+//! provider, so a provider that never meters counts nothing.
+//!
+//! A step takes the counts and charges them to one account: the account
+//! of the attached generation, the uploader whose bytes the provider
+//! serves, if that account has a live hold with a size on the object at
+//! T. Nobody else: an account that only leases the object is never
+//! charged for serving it. So no account can learn how often someone
+//! else's object is read by naming it in a manifest. Bytes served of an
+//! object whose uploader has no such hold at T count for the platform
+//! only. That covers:
+//!
+//! - an uploader whose account the hub deleted: the ending of the account
+//!   clears the object's account;
+//! - an uploader whose own hold ended while another account's hold keeps
+//!   the object;
+//! - objects from before per-account accounting, which have no account.
+//!
+//! When a second account uploads the same bytes while the first upload is
+//! attached, the provider keeps the first and discards the second as a
+//! copy. The first uploader is then charged for every read of those
+//! bytes, also through the second account's posts, while its own hold
+//! lasts. It learns that bytes it uploaded itself are read, never by whom.
+//! The provider cannot tell for which post a download is.
+//!
+//! Counts stay in memory until a step commits them. A step that fails or
+//! races puts them back. A crash loses the served bytes counted since the
+//! last step that committed: one interval while steps succeed, more while
+//! they fail. The memory is bounded: past
+//! [`MAX_SERVED_KEYS`] content ids and days, the bytes of further objects
+//! count for the platform only until the next step. A read by the hub
+//! itself, such as the media module's check of an upload, uses
+//! [`Download::unmetered`](crate::Download::unmetered) and counts for
+//! nobody.
 //!
 //! # An object that several accounts hold
 //!
 //! The provider charges each holder the full size of the object for its
-//! quota, so metering does the same: each holder is charged the object's
-//! full stored byte-seconds and every byte served of it. The platform
-//! totals count each object and each served byte once. Served bytes of an
-//! object that no live hold with a size keeps at T count for the platform
-//! only.
+//! quota, so metering does the same for stored bytes. Served bytes go to
+//! the uploader only, see above. The platform totals count each object
+//! and each served byte once.
 //!
 //! # Which clock
 //!
-//! Days are UTC days of the provider clock (section 10.3), which never
-//! goes back. Stored bytes are measured against the provider clock, since
-//! it is the clock that decides whether a hold is live, so the same clock
-//! cuts the days. Served bytes take the day of the provider's system time
-//! when the chunk was handed out. In the hosted hub both clocks run in the
-//! hub's process.
+//! Stored bytes: UTC days of the provider clock (section 10.3), which
+//! never goes back and decides whether a hold is live. Served bytes: the
+//! UTC day of the hub's system time when the chunk was handed out. In the
+//! hosted hub both run in the hub's process. A forward jump of the system
+//! time moves the provider clock forward for good, so the next step
+//! charges stored time up to the jumped reading, on days that may not
+//! have come yet, and holds end early by that clock.
 //!
 //! # What metering never stores
 //!
 //! No requester: a download carries no identity, and the counts are keyed
-//! by content id only, in memory, for at most one interval. The sink
+//! by content id only, in memory, until a step commits them. The sink
 //! receives totals per account and day. Nothing here logs a content id.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sqlx::{Postgres, Transaction};
 use time::Date;
@@ -67,35 +120,117 @@ use crate::StorageError;
 /// The source name of the provider's usage, as the costs module sees it.
 pub const METERING_SOURCE: &str = "hosted_storage";
 
+/// How many pairs of day and content id the served counts keep in memory
+/// at most, 262,144, about 30 MB. Bytes of further objects count for the
+/// platform only until a step takes the counts.
+pub const MAX_SERVED_KEYS: usize = 1 << 18;
+
+/// The counts are split over this many locks, by content id, so that
+/// downloads of different objects rarely wait for each other.
+const SHARDS: usize = 16;
+
+/// One lock's part of the served counts.
+#[derive(Debug, Default)]
+struct Shard {
+    objects: HashMap<(Date, ContentId), u64>,
+    platform_only: BTreeMap<Date, u64>,
+}
+
 /// Bytes handed out per UTC day and content id, since the last metering
-/// step took them. Shared by every clone of a provider.
+/// step took them. Shared by every clone of a provider. It counts nothing
+/// until the first metering step turns it on.
 #[derive(Debug, Default)]
 pub(crate) struct ServedCounts {
-    counts: Mutex<HashMap<(Date, ContentId), u64>>,
+    on: AtomicBool,
+    shards: [Mutex<Shard>; SHARDS],
 }
 
 /// Served bytes taken from memory by a metering step.
-pub type ServedTotals = HashMap<(Date, ContentId), u64>;
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServedTotals {
+    /// Bytes per UTC day and content id.
+    pub objects: HashMap<(Date, ContentId), u64>,
+    /// Bytes per UTC day that the counts had no room to key by content id.
+    /// They count for the platform only.
+    pub platform_only: BTreeMap<Date, u64>,
+}
+
+impl ServedTotals {
+    /// Whether no byte was served.
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty() && self.platform_only.is_empty()
+    }
+}
+
+fn add_to(total: &mut u64, bytes: u64) {
+    *total = total.saturating_add(bytes);
+}
+
+impl Shard {
+    fn add(&mut self, day: Date, content_id: ContentId, bytes: u64) {
+        let room = MAX_SERVED_KEYS / SHARDS;
+        if let Some(total) = self.objects.get_mut(&(day, content_id)) {
+            add_to(total, bytes);
+        } else if self.objects.len() < room {
+            self.objects.insert((day, content_id), bytes);
+        } else {
+            add_to(self.platform_only.entry(day).or_default(), bytes);
+        }
+    }
+}
 
 impl ServedCounts {
-    /// Adds `bytes` served of `content_id` on `day`.
+    fn shard(&self, content_id: &ContentId) -> &Mutex<Shard> {
+        // The second byte is the first byte of the digest; the first one
+        // names the hash algorithm.
+        let index = usize::from(content_id.to_bytes()[1]) % SHARDS;
+        &self.shards[index]
+    }
+
+    /// Starts counting. The first metering step calls it.
+    pub(crate) fn start(&self) {
+        self.on.store(true, Ordering::Relaxed);
+    }
+
+    /// Adds `bytes` served of `content_id` on `day`, if counting started.
     pub(crate) fn add(&self, day: Date, content_id: ContentId, bytes: u64) {
-        let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = counts.entry((day, content_id)).or_default();
-        *entry = entry.saturating_add(bytes);
+        if !self.on.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut shard = self
+            .shard(&content_id)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        shard.add(day, content_id, bytes);
     }
 
     /// Takes every count, leaving none.
     pub(crate) fn take(&self) -> ServedTotals {
-        std::mem::take(&mut *self.counts.lock().unwrap_or_else(|e| e.into_inner()))
+        let mut totals = ServedTotals::default();
+        for shard in &self.shards {
+            let shard = std::mem::take(&mut *shard.lock().unwrap_or_else(|e| e.into_inner()));
+            totals.objects.extend(shard.objects);
+            for (day, bytes) in shard.platform_only {
+                add_to(totals.platform_only.entry(day).or_default(), bytes);
+            }
+        }
+        totals
     }
 
     /// Puts counts back that a failed step took.
     pub(crate) fn restore(&self, totals: ServedTotals) {
-        let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
-        for (key, bytes) in totals {
-            let entry = counts.entry(key).or_default();
-            *entry = entry.saturating_add(bytes);
+        for ((day, content_id), bytes) in totals.objects {
+            let mut shard = self
+                .shard(&content_id)
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            shard.add(day, content_id, bytes);
+        }
+        if !totals.platform_only.is_empty() {
+            let mut shard = self.shards[0].lock().unwrap_or_else(|e| e.into_inner());
+            for (day, bytes) in totals.platform_only {
+                add_to(shard.platform_only.entry(day).or_default(), bytes);
+            }
         }
     }
 }
@@ -208,15 +343,50 @@ mod tests {
     #[test]
     fn counts_taken_and_restored_add_up() {
         let counts = ServedCounts::default();
+        counts.start();
         let day = ws_core::day_of(UnixTime::from_secs(0));
         let id = ContentId::of(b"x");
         counts.add(day, id, 3);
         counts.add(day, id, 4);
         let taken = counts.take();
-        assert_eq!(taken.get(&(day, id)), Some(&7));
+        assert_eq!(taken.objects.get(&(day, id)), Some(&7));
         assert!(counts.take().is_empty());
         counts.add(day, id, 1);
         counts.restore(taken);
-        assert_eq!(counts.take().get(&(day, id)), Some(&8));
+        assert_eq!(counts.take().objects.get(&(day, id)), Some(&8));
+    }
+
+    #[test]
+    fn nothing_counts_before_the_first_step() {
+        let counts = ServedCounts::default();
+        let day = ws_core::day_of(UnixTime::from_secs(0));
+        counts.add(day, ContentId::of(b"x"), 3);
+        assert!(counts.take().is_empty());
+    }
+
+    #[test]
+    fn counts_past_the_bound_go_to_the_platform_only() {
+        let counts = ServedCounts::default();
+        counts.start();
+        let day = ws_core::day_of(UnixTime::from_secs(0));
+        let ids: Vec<ContentId> = (0..MAX_SERVED_KEYS + 1_000)
+            .map(|i| ContentId::of(&i.to_le_bytes()))
+            .collect();
+        for id in &ids {
+            counts.add(day, *id, 2);
+        }
+        let taken = counts.take();
+        assert!(taken.objects.len() <= MAX_SERVED_KEYS);
+        let keyed: u64 = taken.objects.values().sum();
+        let rest = taken.platform_only.get(&day).copied().unwrap_or(0);
+        assert_eq!(keyed + rest, 2 * ids.len() as u64, "no byte is lost");
+        assert!(rest >= 2_000);
+        // A failed step puts them back, within the bound again.
+        counts.restore(taken.clone());
+        let again = counts.take();
+        assert!(again.objects.len() <= MAX_SERVED_KEYS);
+        let total: u64 =
+            again.objects.values().sum::<u64>() + again.platform_only.values().sum::<u64>();
+        assert_eq!(total, 2 * ids.len() as u64);
     }
 }

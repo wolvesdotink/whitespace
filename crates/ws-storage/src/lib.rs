@@ -162,7 +162,8 @@ pub use error::{ProviderError, Refusal, StorageError};
 pub use ids::{BackendId, GenerationId, UploadId};
 pub use keys::{Cutoffs, DuplicateHubKey, HubGrantKey, HubKeys, KeySource};
 pub use meter::{
-    METERING_SOURCE, Metered, ServedTotals, SinkError, SinkFuture, UsageReport, UsageSink,
+    MAX_SERVED_KEYS, METERING_SOURCE, Metered, ServedTotals, SinkError, SinkFuture, UsageReport,
+    UsageSink,
 };
 pub use policy::{AccountLimits, AccountUsage, ProviderOptions, UploadPolicy, WatchTimings};
 pub use provider::{

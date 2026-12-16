@@ -7,9 +7,14 @@
 //! 1. The ownership fence, as every step takes it.
 //! 2. Plain reads, which lock nothing: the stored provider clock (the
 //!    reading T is the later of it and the system time, as a usage read
-//!    takes it, and is not stored), the metering cursor, the levels of
-//!    the live holds with a size at T, and the holders of each object
-//!    served since the last step.
+//!    takes it, and is not stored) and the metering cursor. Then one
+//!    statement, so one snapshot, reads everything the step charges: the
+//!    holds with a size that were live at the cursor, grouped by account
+//!    and by the reading at which they ended, the platform's bytes grouped
+//!    the same way, and the uploader of each object served since the last
+//!    step if it has a live hold with a size at T. So the account totals,
+//!    the platform totals and the served bytes of a step all see the same
+//!    holds.
 //! 3. The sink, which may lock account standings and writes the outbox.
 //! 4. The cursor moves from the value step 2 read to T, by a statement
 //!    that changes the row only if it still holds that value, or inserts
@@ -22,6 +27,16 @@
 //! takes them before it, so the standing locks come before every lock of
 //! the provider's schema except the fence. The fence is taken exclusively
 //! only by a claim, which holds no other lock.
+//!
+//! # The platform's bytes
+//!
+//! An object keeps, at each moment, the largest size among its holds that
+//! are live then, as the quota of each holder counts it. Its holds,
+//! grouped by the reading at which they end and taken from the latest end
+//! to the earliest, each add what their size is above the largest size of
+//! the groups that end later. Each such increment is kept from the cursor
+//! to the end of its group, so the sum over the groups is the object's
+//! bytes at each moment of the interval.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -80,35 +95,50 @@ impl PgStateStore {
             Ok(())
         };
 
-        let passed = rules::passed_bound(clock).map(encode_time);
-        let never = encode_time(UnixTime::NEVER);
-        let levels = live_levels(&mut tx, passed, never).await?;
-        let stored_accounts = levels.len();
-        if let Some((from, to)) = interval {
-            let physical = physical_level(&mut tx, passed, never).await?;
-            for (day, secs) in split_days(from, to) {
-                let secs = u128::from(secs);
-                for (account, level) in &levels {
-                    let amount = level.checked_mul(secs).ok_or_else(overflow)?;
+        // Without an interval the read covers the holds live at T, for the
+        // count of accounts and the uploaders.
+        let from = interval.map_or(clock, |(from, _)| from);
+        let ids: BTreeSet<ContentId> = served.objects.keys().map(|(_, id)| *id).collect();
+        let read = read_holds(&mut tx, from, clock, &ids).await?;
+        // The reading at which a group of holds stops being charged.
+        let end = |ended: Option<UnixTime>| {
+            ended
+                .map_or(clock, |ended| rules::live_until(ended).min(clock))
+                .max(from)
+        };
+        let stored_accounts = read
+            .accounts
+            .iter()
+            .filter(|(_, ended, _)| ended.is_none())
+            .count();
+        if interval.is_some() {
+            for (account, ended, level) in &read.accounts {
+                for (day, secs) in split_days(from, end(*ended)) {
+                    let amount = level.checked_mul(u128::from(secs)).ok_or_else(overflow)?;
                     add((*account, day, UsageKind::StoredByteSeconds), amount)?;
                 }
-                let amount = physical.checked_mul(secs).ok_or_else(overflow)?;
-                add_platform((day, UsageKind::StoredByteSeconds), amount)?;
+            }
+            for (ended, level) in &read.platform {
+                for (day, secs) in split_days(from, end(*ended)) {
+                    let amount = level.checked_mul(u128::from(secs)).ok_or_else(overflow)?;
+                    add_platform((day, UsageKind::StoredByteSeconds), amount)?;
+                }
             }
         }
 
         let mut served_bytes: u128 = 0;
-        if !served.is_empty() {
-            let ids: BTreeSet<ContentId> = served.keys().map(|(_, id)| *id).collect();
-            let holders = holders(&mut tx, &ids, passed, never).await?;
-            for (&(day, id), &bytes) in served {
-                let bytes = u128::from(bytes);
-                served_bytes = served_bytes.checked_add(bytes).ok_or_else(overflow)?;
-                add_platform((day, UsageKind::ServedBytes), bytes)?;
-                for account in holders.get(&id).into_iter().flatten() {
-                    add((*account, day, UsageKind::ServedBytes), bytes)?;
-                }
+        for (&(day, id), &bytes) in &served.objects {
+            let bytes = u128::from(bytes);
+            served_bytes = served_bytes.checked_add(bytes).ok_or_else(overflow)?;
+            add_platform((day, UsageKind::ServedBytes), bytes)?;
+            if let Some(uploader) = read.uploaders.get(&id) {
+                add((*uploader, day, UsageKind::ServedBytes), bytes)?;
             }
+        }
+        for (&day, &bytes) in &served.platform_only {
+            let bytes = u128::from(bytes);
+            served_bytes = served_bytes.checked_add(bytes).ok_or_else(overflow)?;
+            add_platform((day, UsageKind::ServedBytes), bytes)?;
         }
 
         let report = UsageReport {
@@ -150,78 +180,101 @@ impl PgStateStore {
     }
 }
 
-/// The predicate of a live hold with a size at a reading whose passed
-/// bound is `$1`, with `$2` the encoding of no end. The same rule as the
-/// accounting's usage count.
-const LIVE: &str =
-    "size IS NOT NULL AND (retain_until = $2 OR $1::bigint IS NULL OR retain_until > $1)";
-
-/// Each account with a live hold with a size, and the sum of those sizes.
-async fn live_levels(
-    tx: &mut Transaction<'static, Postgres>,
-    passed: Option<i64>,
-    never: i64,
-) -> Result<Vec<(AccountId, u128)>, StorageError> {
-    let sql = format!(
-        "SELECT account, SUM(size)::text FROM storage.account_holds WHERE {LIVE} \
-         GROUP BY account ORDER BY account"
-    );
-    let rows: Vec<(Vec<u8>, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(passed)
-        .bind(never)
-        .fetch_all(&mut **tx)
-        .await?;
-    rows.into_iter()
-        .map(|(account, level)| Ok((decode_account(&account)?, parse_sum(&level)?)))
-        .collect()
+/// What one step reads, in one snapshot.
+#[derive(Debug, Default)]
+struct HoldRead {
+    /// Per account and end: the sum of the sizes of its holds that were
+    /// live at the cursor and end at that retain until, or `None` for the
+    /// holds still live at T.
+    accounts: Vec<(AccountId, Option<UnixTime>, u128)>,
+    /// The platform's bytes per end, see the module docs.
+    platform: Vec<(Option<UnixTime>, u128)>,
+    /// The uploader of each served object that has a live hold with a size
+    /// on it at T.
+    uploaders: BTreeMap<ContentId, AccountId>,
 }
 
-/// The bytes of the objects that a live hold with a size keeps, each
-/// object once, at the largest size a hold of it records.
-async fn physical_level(
-    tx: &mut Transaction<'static, Postgres>,
-    passed: Option<i64>,
-    never: i64,
-) -> Result<u128, StorageError> {
-    let sql = format!(
-        "SELECT COALESCE(SUM(s), 0)::text FROM ( \
-             SELECT MAX(size) AS s FROM storage.account_holds WHERE {LIVE} GROUP BY content_id \
-         ) o"
-    );
-    let level: String = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-        .bind(passed)
-        .bind(never)
-        .fetch_one(&mut **tx)
-        .await?;
-    parse_sum(&level)
-}
+/// One row of [`read_holds`]: a tag, then the columns that tag uses.
+type HoldRow = (
+    String,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<i64>,
+    Option<String>,
+);
 
-/// The accounts with a live hold with a size on each of `ids`.
-async fn holders(
+/// Reads the holds with a size that are live at `from`, and the uploaders
+/// of `ids`, in one statement. A hold's retain until is reported as its
+/// end if it is no longer live at `clock`.
+///
+/// `$1` is the passed bound at `from`, `$2` the encoding of no end, `$3`
+/// the passed bound at `clock`. The predicates are the accounting's rule
+/// of a live hold, as `raise_hold` and the usage count apply it.
+async fn read_holds(
     tx: &mut Transaction<'static, Postgres>,
+    from: UnixTime,
+    clock: UnixTime,
     ids: &BTreeSet<ContentId>,
-    passed: Option<i64>,
-    never: i64,
-) -> Result<BTreeMap<ContentId, Vec<AccountId>>, StorageError> {
+) -> Result<HoldRead, StorageError> {
     let keys: Vec<Vec<u8>> = ids.iter().map(|id| id.to_bytes().to_vec()).collect();
-    let sql = format!(
-        "SELECT content_id, account FROM storage.account_holds \
-         WHERE {LIVE} AND content_id = ANY($3::bytea[]) ORDER BY content_id, account"
-    );
-    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(passed)
-        .bind(never)
-        .bind(&keys)
-        .fetch_all(&mut **tx)
-        .await?;
-    let mut holders: BTreeMap<ContentId, Vec<AccountId>> = BTreeMap::new();
-    for (id, account) in rows {
-        holders
-            .entry(decode_content_id(&id)?)
-            .or_default()
-            .push(decode_account(&account)?);
+    let rows: Vec<HoldRow> = sqlx::query_as(
+        "WITH h AS ( \
+             SELECT content_id, account, size, \
+                 CASE WHEN retain_until = $2 OR $3::bigint IS NULL OR retain_until > $3 \
+                     THEN NULL ELSE retain_until END AS ended \
+             FROM storage.account_holds \
+             WHERE size IS NOT NULL \
+                 AND (retain_until = $2 OR $1::bigint IS NULL OR retain_until > $1) \
+         ), g AS ( \
+             SELECT content_id, ended, MAX(size) AS s FROM h GROUP BY content_id, ended \
+         ), d AS ( \
+             SELECT ended, GREATEST(s - COALESCE(MAX(s) OVER ( \
+                 PARTITION BY content_id ORDER BY ended DESC NULLS FIRST \
+                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0), 0) AS delta \
+             FROM g \
+         ) \
+         SELECT 'a', account, NULL::bytea, ended, SUM(size)::text \
+             FROM h GROUP BY account, ended \
+         UNION ALL \
+         SELECT 'p', NULL::bytea, NULL::bytea, ended, SUM(delta)::text \
+             FROM d GROUP BY ended HAVING SUM(delta) > 0 \
+         UNION ALL \
+         SELECT 'u', o.account, o.content_id, NULL::bigint, NULL::text \
+             FROM storage.objects o JOIN storage.account_holds k \
+                 ON k.content_id = o.content_id AND k.account = o.account \
+             WHERE o.content_id = ANY($4::bytea[]) AND o.generation IS NOT NULL \
+                 AND k.size IS NOT NULL \
+                 AND (k.retain_until = $2 OR $3::bigint IS NULL OR k.retain_until > $3)",
+    )
+    .bind(rules::passed_bound(from).map(encode_time))
+    .bind(encode_time(UnixTime::NEVER))
+    .bind(rules::passed_bound(clock).map(encode_time))
+    .bind(&keys)
+    .fetch_all(&mut **tx)
+    .await?;
+    let corrupt = || StorageError::Corrupt("a metering row");
+    let mut read = HoldRead::default();
+    for (tag, account, content_id, ended, amount) in rows {
+        let ended = ended.map(decode_time);
+        match tag.as_str() {
+            "a" => read.accounts.push((
+                decode_account(&account.ok_or_else(corrupt)?)?,
+                ended,
+                parse_sum(&amount.ok_or_else(corrupt)?)?,
+            )),
+            "p" => read
+                .platform
+                .push((ended, parse_sum(&amount.ok_or_else(corrupt)?)?)),
+            "u" => {
+                read.uploaders.insert(
+                    decode_content_id(&content_id.ok_or_else(corrupt)?)?,
+                    decode_account(&account.ok_or_else(corrupt)?)?,
+                );
+            }
+            _ => return Err(corrupt()),
+        }
     }
-    Ok(holders)
+    Ok(read)
 }
 
 /// Moves the cursor from `read`, the value the step read, to `clock`, or

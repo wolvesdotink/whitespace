@@ -17,6 +17,10 @@ where
     /// in the step's transaction (see [`UsageSink`]). Run it every few
     /// minutes and once more at shutdown.
     ///
+    /// The first call turns on the counting of served bytes; before it,
+    /// downloads count nothing. Run the first step before the provider
+    /// serves, so that every chunk counts.
+    ///
     /// The step runs in a task of its own, so a dropped caller never stops
     /// it half way. If it fails, the served bytes it took go back to
     /// memory for the next step, and nothing commits.
@@ -28,6 +32,7 @@ where
     /// time.
     pub async fn meter(&self, sink: Arc<dyn UsageSink>) -> Result<Metered, StorageError> {
         self.detached(move |p| async move {
+            p.inner.served.start();
             let served = p.inner.served.take();
             let now = p.inner.clock.now();
             let result = p.inner.state.meter(now, &served, sink.as_ref()).await;
