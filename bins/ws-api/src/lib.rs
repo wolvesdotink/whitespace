@@ -74,7 +74,9 @@
 //! With hosted storage on, [`metering`] hands the bytes the provider
 //! stores and serves to the costs module through the outbox: once at
 //! start, before the API listens, then every
-//! `WS_STORAGE_METER_INTERVAL_SECS` and once more at shutdown.
+//! `WS_STORAGE_METER_INTERVAL_SECS` and once more at shutdown. A step at
+//! start that fails every try is logged as an error and does not stop
+//! the start.
 //!
 //! The background task runs every ten minutes in both configurations: it
 //! renews the media module's leases when hosted storage is on, and it
@@ -442,7 +444,8 @@ pub struct Started {
 ///    working-key refusal that stores one does. On a refusal it releases
 ///    the claim.
 /// 3. With `hosted`, it starts the provider with [`hosted::Claimed::start`]:
-///    restart recovery, then the sweep.
+///    a metering step, restart recovery, then the sweep. A metering step
+///    that fails every try is logged and does not stop the start.
 ///
 /// # Errors
 ///
@@ -738,9 +741,9 @@ pub async fn serve_until(
 /// metering step in flight and its last one, 5 for the release of its
 /// claim on the provider state and 5 for its pool. The tasks of requests
 /// still running at the deadline keep running while the pool closes, so
-/// some of them may still finish and answer in that window. When `run` returns, the process exits and the
-/// runtime drops the rest, which closes their connections without a
-/// response.
+/// some of them may still finish and answer in that window. When `run`
+/// returns, the process exits and the runtime drops the rest, which closes
+/// their connections without a response.
 pub async fn run(config: Config) -> Result<(), RunError> {
     let shutdown = ws_app::listen_for_shutdown()?;
     let registry = ws_app::registry()?;

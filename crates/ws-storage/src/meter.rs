@@ -40,6 +40,9 @@
 //!   worker's ending of an account removes during the downtime is not
 //!   charged: those accounts are deleted, and the platform total misses
 //!   their bytes for the time since the cursor.
+//!   If that step fails every try, the hub starts without it, and the
+//!   next step that succeeds charges the downtime after recovery changed
+//!   holds: at most one downtime more of error for each hold that changed.
 //!
 //! The first step of a state stores its reading and charges nothing.
 //!
@@ -62,13 +65,16 @@
 //! Otherwise the bytes count for the platform only. An account that only
 //! leases the object is never charged for serving it, so no account can
 //! learn how often someone else's object is read by naming it in a
-//! manifest. An uploader is charged only while it is the only holder, so
-//! it never learns how often another account's post of the same bytes is
-//! read either. When a second account uploads the same bytes while the
-//! first upload is attached, the provider keeps the first and discards the
-//! second as a copy; the first uploader's charge for serving then stops
-//! while the second account holds the bytes, also if the first names the
-//! object in a new manifest later. The provider cannot tell for which post
+//! manifest. An uploader is charged only while it is the only holder. So
+//! an uploader never sees the reads of a post on this hub by another
+//! account that holds the same bytes. The provider counts every request
+//! for the content id, though: reads through a post elsewhere that names
+//! this provider for the bytes, and requests by anyone who knows the
+//! content id, count for the uploader. When a second account uploads the
+//! same bytes while the first upload is attached, the provider keeps the
+//! first and discards the second as a copy; the first uploader's charge
+//! for serving then stops while the second account holds the bytes, also
+//! if the first names the object in a new manifest later. The provider cannot tell for which post
 //! a download is, so it cannot charge the post's account instead.
 //!
 //! What the rule costs:
@@ -79,6 +85,10 @@
 //! - Any account can switch the uploader's charge for serving off by
 //!   leasing the object. That under-charges the uploader, and shows the
 //!   leasing account nothing about readers.
+//! - Anyone who knows the content id can raise the uploader's served
+//!   bytes by requesting the object, and a post on another hub that names
+//!   this provider shows its reads to the uploader. Nothing here tells
+//!   those requests apart from reads of the uploader's own posts.
 //!
 //! What is not exact: the step reads the hold rows as they stand at T. A
 //! second account's hold that ended, and that the sweep or the ending of
@@ -126,8 +136,8 @@
 //! The one statement that reads the holds runs under
 //! [`ProviderOptions::meter_read_timeout`](crate::ProviderOptions), and
 //! a sink may bound its own part, as the hub's does. A step that runs past
-//! either fails with [`StorageError::MeteringTimedOut`] and commits
-//! nothing.
+//! either, or that someone cancels, fails with
+//! [`StorageError::MeteringTimedOut`] and commits nothing.
 //!
 //! # Which clock
 //!
