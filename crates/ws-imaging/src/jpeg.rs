@@ -389,6 +389,14 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 let [high, low] = body else {
                     return Err(Refusal::Malformed("a bad JPEG restart interval"));
                 };
+                // Encoders write one before the scan. A second one, or one
+                // after the scan, would be read by one decoder and not
+                // another, or by none.
+                if restart_interval.is_some() || scans > 0 {
+                    return Err(Refusal::Malformed(
+                        "a JPEG restart interval twice or after the scan",
+                    ));
+                }
                 restart_interval = Some(u16::from_be_bytes([*high, *low]));
             }
             // Readers take the orientation, the profile and the colour

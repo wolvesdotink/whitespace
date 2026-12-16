@@ -1434,6 +1434,121 @@ fn jpeg_data_ends_with_the_last_block() {
     assert_eq!(inspect(&cut, ImageType::Jpeg), Err(Refusal::Truncated));
 }
 
+/// The damage that made zune-jpeg and libjpeg disagree on progressive
+/// files, tried on a sequential one, where the walk reads every code: each
+/// is refused. A grey file of 64 blocks in the crafted tables takes 2 bits
+/// a block, so 16 bytes in all.
+#[test]
+fn damaged_sequential_scans_are_refused() {
+    let crafted = crafted_jpeg(
+        0xC0,
+        64,
+        64,
+        &[(1, 1)],
+        &[Scan {
+            components: vec![0],
+            spectral: (0, 63),
+            data: 0,
+        }],
+    );
+    // The file up to the end of the scan header, with a restart interval.
+    let head = |interval: Option<u16>| {
+        let head = crafted[..crafted.len() - 2].to_vec();
+        match interval {
+            Some(n) => jpeg_insert(&head, 0xDD, &n.to_be_bytes()),
+            None => head,
+        }
+    };
+    // Scan data in pieces with a restart marker between each two.
+    let file = |interval: Option<u16>, pieces: &[(&[u8], Option<u8>)]| {
+        let mut out = head(interval);
+        for (data, marker) in pieces {
+            out.extend_from_slice(data);
+            if let Some(m) = marker {
+                out.extend_from_slice(&[0xFF, *m]);
+            }
+        }
+        out.extend_from_slice(&[0xFF, 0xD9]);
+        out
+    };
+    let after = Err(Refusal::Malformed(
+        "data after the last block of a JPEG scan or restart interval",
+    ));
+    let out_of_place = Err(Refusal::Malformed("a JPEG restart marker out of place"));
+    let check = |jpeg: Vec<u8>| inspect(&jpeg, ImageType::Jpeg).map(|_| ());
+
+    assert_eq!(check(file(None, &[(&[0; 16], None)])), Ok(()));
+    assert_eq!(check(file(Some(0), &[(&[0; 16], None)])), Ok(()));
+    // An interval longer than the scan needs no marker.
+    assert_eq!(check(file(Some(1000), &[(&[0; 16], None)])), Ok(()));
+    assert_eq!(
+        check(file(Some(32), &[(&[0; 8], Some(0xD0)), (&[0; 8], None)])),
+        Ok(())
+    );
+    // A scan cut to half its data, the rest of the file intact.
+    assert_eq!(
+        check(file(None, &[(&[0; 8], None)])),
+        Err(Refusal::Truncated)
+    );
+    // A stray restart marker without an interval ends the scan there.
+    assert_eq!(
+        check(file(None, &[(&[0; 8], Some(0xD0)), (&[0; 8], None)])),
+        Err(Refusal::Truncated)
+    );
+    // An interval with no markers in the data.
+    assert_eq!(check(file(Some(32), &[(&[0; 16], None)])), after);
+    // Markers out of order, one too many, and one too few.
+    assert_eq!(
+        check(file(Some(32), &[(&[0; 8], Some(0xD1)), (&[0; 8], None)])),
+        out_of_place
+    );
+    let quarter: &[u8] = &[0; 4];
+    assert_eq!(
+        check(file(
+            Some(16),
+            &[
+                (quarter, Some(0xD0)),
+                (quarter, Some(0xD1)),
+                (quarter, Some(0xD2)),
+                (quarter, Some(0xD3)),
+            ]
+        )),
+        out_of_place
+    );
+    assert_eq!(
+        check(file(
+            Some(16),
+            &[
+                (quarter, Some(0xD0)),
+                (quarter, Some(0xD1)),
+                (&[0; 8], None)
+            ]
+        )),
+        after
+    );
+    // Data after the last block, and after the last block of an interval.
+    assert_eq!(check(file(None, &[(&[0; 17], None)])), after);
+    assert_eq!(
+        check(file(Some(32), &[(&[0; 9], Some(0xD0)), (&[0; 8], None)])),
+        after
+    );
+    // A restart interval twice, or after the scan, where no decoder uses
+    // it.
+    let twice = Err(Refusal::Malformed(
+        "a JPEG restart interval twice or after the scan",
+    ));
+    let mut doubled = jpeg_insert(&head(Some(32)), 0xDD, &[0, 32]);
+    doubled.extend_from_slice(&[0; 8]);
+    doubled.extend_from_slice(&[0xFF, 0xD0]);
+    doubled.extend_from_slice(&[0; 8]);
+    doubled.extend_from_slice(&[0xFF, 0xD9]);
+    assert_eq!(check(doubled), twice);
+    let mut late = head(None);
+    late.extend_from_slice(&[0; 16]);
+    late.extend_from_slice(&[0xFF, 0xDD, 0, 4, 0, 32, 0xFF, 0xD9]);
+    assert_eq!(check(late), twice);
+}
+
 /// Segments the walk accepts must be as long as their fields.
 #[test]
 fn jpeg_segments_carry_only_their_fields() {
