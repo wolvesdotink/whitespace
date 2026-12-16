@@ -29,6 +29,16 @@ pnpm test
 pnpm --filter @whitespace/mobile export:web
 ```
 
+The hub tests and the browser suite need Rust and `DATABASE_URL` as well. The browser suite also needs Chromium, which `pnpm exec playwright install chromium-headless-shell` in `apps/mobile` installs:
+
+```sh
+pnpm --filter @whitespace/crypto test:hub
+pnpm --filter @whitespace/mobile test:hub
+pnpm --filter @whitespace/mobile test:e2e
+```
+
+A change to the app's screens should come with a spec in `apps/mobile/e2e/specs` that proves it in the browser, and a look at the screenshots it saves. [apps/mobile/e2e/README.md](apps/mobile/e2e/README.md) says how.
+
 Run `pnpm format` to fix formatting in JSON and JavaScript files, and `cargo fmt --all` for Rust. CI runs the same checks, plus `cargo deny check` and a secret scan. A pull request must pass all of them.
 
 User-facing text goes through the translation layer, in English and German, with no exceptions. The README explains how to add a string. A test fails when a component contains text written straight into it.

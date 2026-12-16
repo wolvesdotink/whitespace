@@ -94,6 +94,12 @@ pnpm --filter @whitespace/crypto test:hub
 pnpm --filter @whitespace/mobile test:hub
 ```
 
+The browser suite runs the exported web build in Chromium against a test hub, and saves a screenshot of every screen it reaches. It needs the same, plus the browser ([apps/mobile/e2e/README.md](apps/mobile/e2e/README.md) says how to install it):
+
+```sh
+pnpm --filter @whitespace/mobile test:e2e
+```
+
 `pnpm typecheck` and `pnpm test` run in every workspace package that has the script. The app's `typecheck` first generates the types for typed routes, so a link to a route that does not exist is a type error.
 
 CI runs these checks on every pull request. It also runs `cargo deny check` for advisories, licences and sources, a secret scan, and `cargo check` of `ws-crypto`, `ws-protocol` and `ws-mls` for the iOS, Android and WebAssembly targets.
@@ -124,6 +130,8 @@ The app depends on `expo-dev-client`, so the build includes the development laun
 Run `npx expo-doctor` in `apps/mobile` after you change dependencies. Add Expo packages with `npx expo install`, so their versions match the SDK.
 
 The app follows the system's light or dark setting.
+
+To see the exported web build in a real browser against a real hub, run the browser suite: `pnpm --filter @whitespace/mobile test:e2e` starts a test hub, builds and serves the export, drives Chromium through the app's flows and stops everything again. It needs Rust, `DATABASE_URL` and the browser. [apps/mobile/e2e/README.md](apps/mobile/e2e/README.md) says how to run one spec, how to write one and where the screenshots land.
 
 ### Run the app against a hub on your machine
 
