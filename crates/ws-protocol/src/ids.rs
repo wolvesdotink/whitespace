@@ -59,9 +59,11 @@ impl ContentId {
 
     /// The 33-byte binary form.
     pub fn to_bytes(&self) -> [u8; CONTENT_ID_LEN] {
-        let mut out = [0u8; CONTENT_ID_LEN];
-        out[0] = HASH_BLAKE3_256;
-        out[1..].copy_from_slice(self.0.as_bytes());
+        // The algorithm byte, then the 32-byte digest.
+        let mut out = [HASH_BLAKE3_256; CONTENT_ID_LEN];
+        for (slot, byte) in out.iter_mut().skip(1).zip(self.0.as_bytes()) {
+            *slot = *byte;
+        }
         out
     }
 

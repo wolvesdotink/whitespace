@@ -197,7 +197,15 @@ impl<T> Admission<T> {
             .active
             .iter()
             .position(|entry| Arc::ptr_eq(&entry.cell, cell))?;
-        self.active.swap_remove(index).tail
+        #[cfg_attr(
+            not(test),
+            expect(
+                clippy::disallowed_methods,
+                reason = "index comes from position over this vector"
+            )
+        )]
+        let entry = self.active.swap_remove(index);
+        entry.tail
     }
 
     /// Marks the connection aborted. Returns whether it was not before.

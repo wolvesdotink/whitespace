@@ -166,6 +166,13 @@ pub const MAX_GRANT_HEADER_ENVELOPE_LEN: usize = MAX_GRANT_HEADER_LEN / 4 * 3;
 /// [`MAX_GRANT_HEADER_ENVELOPE_LEN`]: 42 + 156 + 3310 + 2252 = 5760.
 pub const MAX_GRANT_EXTENSION_LIST_LEN: usize = 2252;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::disallowed_macros,
+        reason = "a const assertion fails the build, never a run"
+    )
+)]
 const _: () = assert!(
     GRANT_ENVELOPE_FIXED_LEN + MAX_GRANT_EXTENSION_LIST_LEN == MAX_GRANT_HEADER_ENVELOPE_LEN
 );

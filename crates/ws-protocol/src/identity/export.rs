@@ -279,11 +279,23 @@ pub enum ExportOpenError {
 
 /// The associated data of chunk `index`.
 fn chunk_ad(index: u64, last: bool) -> [u8; 13] {
-    let mut ad = [0u8; 13];
-    ad[..4].copy_from_slice(&CHUNK_AD_MAGIC);
-    ad[4..12].copy_from_slice(&index.to_be_bytes());
-    ad[12] = u8::from(last);
-    ad
+    let [m0, m1, m2, m3] = CHUNK_AD_MAGIC;
+    let [i0, i1, i2, i3, i4, i5, i6, i7] = index.to_be_bytes();
+    [
+        m0,
+        m1,
+        m2,
+        m3,
+        i0,
+        i1,
+        i2,
+        i3,
+        i4,
+        i5,
+        i6,
+        i7,
+        u8::from(last),
+    ]
 }
 
 /// The chunk key: the KEM shared secret and the hash of the whole signed
@@ -605,12 +617,10 @@ impl<'a> ExportOpener<'a> {
             let rest = input.get(pos..).ok_or(ExportOpenError::Malformed)?;
             let used = match &mut self.stage {
                 Stage::Preamble => {
-                    let Some((magic, &[version])) =
-                        rest.first_chunk::<5>().map(|preamble| preamble.split_at(4))
-                    else {
+                    let Some(&[m0, m1, m2, m3, version]) = rest.first_chunk::<5>() else {
                         return Ok(pos);
                     };
-                    if magic != SEALED_EXPORT_MAGIC || version != SEALED_EXPORT_VERSION {
+                    if [m0, m1, m2, m3] != SEALED_EXPORT_MAGIC || version != SEALED_EXPORT_VERSION {
                         return Err(ExportOpenError::Malformed);
                     }
                     self.stage = Stage::Header;

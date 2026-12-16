@@ -450,6 +450,13 @@ impl Revoked {
                 .max_by_key(|(_, c)| (r_of(c), Reverse(c.answered_at()), c.signer()))
                 .map(|(i, _)| i);
             if let Some(i) = latest {
+                #[cfg_attr(
+                    not(test),
+                    expect(
+                        clippy::disallowed_methods,
+                        reason = "i comes from enumerating this vector"
+                    )
+                )]
                 let gone = self.candidates.remove(i);
                 self.record_dropped(
                     Dropped {

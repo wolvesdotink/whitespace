@@ -16,10 +16,7 @@ impl<'a> Reader<'a> {
     }
 
     pub(crate) fn bytes(&mut self, len: usize) -> Result<&'a [u8], Error> {
-        if len > self.rest.len() {
-            return Err(Error::Malformed);
-        }
-        let (head, tail) = self.rest.split_at(len);
+        let (head, tail) = self.rest.split_at_checked(len).ok_or(Error::Malformed)?;
         self.rest = tail;
         Ok(head)
     }

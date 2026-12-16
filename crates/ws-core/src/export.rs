@@ -194,8 +194,9 @@ impl ExportSink {
         serde_json::to_writer(&mut self.buffer, value)
             .map_err(|_| ExportError::Internal("unencodable line"))?;
         self.buffer.push(b'\n');
-        while self.buffer.len() >= self.chunk_len {
-            let rest = self.buffer.split_off(self.chunk_len);
+        while let Some(tail) = self.buffer.get(self.chunk_len..) {
+            let rest = tail.to_vec();
+            self.buffer.truncate(self.chunk_len);
             let full = std::mem::replace(&mut self.buffer, rest);
             self.send(full, false).await?;
         }
@@ -501,11 +502,18 @@ mod tests {
         sink.finish().await?;
         let mut bytes = Vec::new();
         let mut lasts = Vec::new();
+        let mut sizes = Vec::new();
         while let Ok(chunk) = chunks.try_recv() {
-            assert!(chunk.bytes.len() <= 10);
+            sizes.push(chunk.bytes.len());
             bytes.extend_from_slice(&chunk.bytes);
             lasts.push(chunk.last);
         }
+        // Every chunk but the last is full.
+        let (last_size, full) = sizes
+            .split_last()
+            .ok_or(ExportError::Internal("no chunk"))?;
+        assert!(full.iter().all(|&size| size == 10), "{sizes:?}");
+        assert!(*last_size <= 10);
         assert_eq!(lasts.last(), Some(&true));
         assert!(lasts[..lasts.len() - 1].iter().all(|last| !last));
         assert_eq!(bytes.last(), Some(&b'\n'));

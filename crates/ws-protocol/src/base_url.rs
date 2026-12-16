@@ -38,7 +38,7 @@ pub fn check_base_url(address: &[u8]) -> Result<(), Error> {
         .or_else(|| address.strip_prefix(b"http://"))
         .ok_or(Error::Malformed)?;
     let split = rest.iter().position(|&b| b == b'/').unwrap_or(rest.len());
-    let (authority, path) = rest.split_at(split);
+    let (authority, path) = rest.split_at_checked(split).ok_or(Error::Malformed)?;
     if check_authority(authority) && check_path(path) {
         Ok(())
     } else {

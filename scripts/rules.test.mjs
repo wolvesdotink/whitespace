@@ -245,7 +245,7 @@ test("a hostile crate may not turn its panic lints off, except one statement wit
   const probe = `${HOSTILE_LINTS}\n#![allow(clippy::indexing_slicing, reason = "the parsers check lengths first")]\npub fn first(b: &[u8]) -> u8 { b[0] }\n`;
   assert.deepEqual(
     hostileLints(files, () => probe).findings.map(({ path, line }) => `${path}:${line}`),
-    [`${lib}:19`, `${parse}:19`],
+    [lib, parse].map((path) => `${path}:${HOSTILE_LINTS.split("\n").length + 1}`),
   );
   // Other spellings that turn a lint off.
   const off = [
@@ -257,6 +257,8 @@ test("a hostile crate may not turn its panic lints off, except one statement wit
     "#![cfg_attr(not(test), allow(clippy::cast_possible_truncation))]",
     "#[allow(warnings)]",
     "fn quiet() {}",
+    '#[allow(clippy::disallowed_methods, reason = "the size is a literal")]',
+    "fn split() {}",
     // An expect that covers a whole function, or has no real reason, or
     // also applies to tests, where the lint is off and the build fails.
     '#[cfg_attr(not(test), expect(clippy::indexing_slicing, reason = "the index is masked first"))]',
@@ -273,8 +275,9 @@ test("a hostile crate may not turn its panic lints off, except one statement wit
     `${parse}:6`,
     `${parse}:7`,
     `${parse}:9`,
-    `${parse}:12`,
+    `${parse}:11`,
     `${parse}:14`,
+    `${parse}:16`,
   ]);
   // What passes: an exception on one statement or const item, counted; other
   // lints; tests; comments and strings.

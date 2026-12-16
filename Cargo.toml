@@ -27,6 +27,10 @@ match_wildcard_for_single_variants = "warn"
 # Libraries report through return values and tracing; binaries and tests may print.
 print_stdout = "warn"
 print_stderr = "warn"
+# The lists of clippy.toml apply only where the crates that read bytes from
+# strangers turn these on, in the block at the top of their lib.rs.
+disallowed_methods = "allow"
+disallowed_macros = "allow"
 
 [workspace.dependencies]
 axum = { version = "0.8.9", default-features = false }

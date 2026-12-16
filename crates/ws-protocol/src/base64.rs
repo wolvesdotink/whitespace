@@ -10,7 +10,7 @@ const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 
 pub(crate) fn encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3).saturating_mul(4));
-    for chunk in bytes.chunks(3) {
+    for chunk in groups::<3>(bytes) {
         // The bytes a short last chunk lacks are zero bits.
         let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
         let n = (byte(0) << 16) | (byte(1) << 8) | byte(2);
@@ -37,6 +37,15 @@ fn symbol(bits: u32) -> char {
     char::from(c)
 }
 
+/// The groups of `N` items of `items`, then the shorter rest if there is
+/// one: `chunks(N)` without a size that could be 0.
+fn groups<const N: usize>(items: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let (full, rest) = items.as_chunks::<N>();
+    full.iter()
+        .map(<[u8; N]>::as_slice)
+        .chain((!rest.is_empty()).then_some(rest))
+}
+
 /// Where each character of a group of four sits in the 24 bits it encodes.
 const SHIFTS: [u32; 4] = [18, 12, 6, 0];
 
@@ -59,7 +68,7 @@ pub(crate) fn decode(text: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = Vec::with_capacity((text.len() / 4).saturating_mul(3).saturating_add(2));
-    for chunk in text.chunks(4) {
+    for chunk in groups::<4>(text) {
         let mut n = 0u32;
         for (shift, &c) in SHIFTS.into_iter().zip(chunk) {
             n |= value(c)?.checked_shl(shift)?;

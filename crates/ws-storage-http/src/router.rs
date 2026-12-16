@@ -55,7 +55,10 @@ impl<'a> Route<'a> {
             return Self::NotFound;
         };
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let (version, rest) = rest.split_at(digits);
+        // The digits are ASCII, so they end on a character boundary.
+        let Some((version, rest)) = rest.split_at_checked(digits) else {
+            return Self::NotFound;
+        };
         if version.is_empty() || !(rest.is_empty() || rest.starts_with('/')) {
             return Self::NotFound;
         }

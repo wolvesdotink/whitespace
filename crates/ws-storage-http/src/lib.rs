@@ -79,8 +79,9 @@
 //!   to a proxy in front.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
-// slice, arithmetic or cast may panic or wrap: use get, checked_*, try_from
-// and iterators. See docs/engineering.md, "Types that refuse wrong states".
+// slice, arithmetic, cast or call in the lists of clippy.toml may panic or
+// wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
+// "Types that refuse wrong states".
 #![cfg_attr(
     not(test),
     warn(
@@ -93,7 +94,9 @@
         clippy::expect_used,
         clippy::panic,
         clippy::unreachable,
-        clippy::string_slice
+        clippy::string_slice,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
     )
 )]
 

@@ -231,7 +231,10 @@ pub(crate) fn normalize_extensions(mut list: Vec<Extension>) -> Result<Vec<Exten
 
 pub(crate) fn read_extensions(r: &mut Reader<'_>) -> Result<Vec<Extension>, Error> {
     let (list, critical) = read_extension_list(r, true)?;
-    debug_assert!(!critical, "strict reading stops at a critical extension");
+    // Strict reading stops at a critical extension, so this never fails.
+    if critical {
+        return Err(Error::UnknownCriticalExtension);
+    }
     Ok(list)
 }
 
