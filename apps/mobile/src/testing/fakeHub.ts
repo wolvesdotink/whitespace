@@ -1,7 +1,9 @@
 // A hub in memory for the session tests: enough of the routes the app uses
-// to walk through creation, the profile and sign-out. It does not verify
-// signatures (the flow test against the real hub does); it checks that a
-// signed route got a signature header and that a signed-out key is refused.
+// to walk through creation, the profile, reading posts and sign-out. It does
+// not verify signatures (the flow test against the real hub does); it checks
+// that a signed route got a signature header and that a signed-out key is
+// refused. It serves whatever post pages and root key statements a test
+// gives it, so a test can play a hub that lies.
 
 import type { FetchFunction } from "@whitespace/api-client";
 import { fromBase64, toHex, type WhitespaceCrypto } from "@whitespace/crypto";
@@ -41,13 +43,38 @@ type Profile = {
 
 export type FakeHub = ReturnType<typeof fakeHub>;
 
+type PostPage = {
+  posts: { post: string; post_id: string; publication: string }[];
+  directory: { key_standings: string[]; hub_key_certificates: string[] };
+  rule: "newest_first";
+  next_cursor: string | null;
+};
+
+const EMPTY_PAGE: PostPage = {
+  posts: [],
+  directory: { key_standings: [], hub_key_certificates: [] },
+  rule: "newest_first",
+  next_cursor: null,
+};
+
 /**
- * Routes: reservations, account creation, the own profile, the own numbers,
- * the account's posts (always empty) and sign-outs. `script` holds answers
- * for the next requests of a route, in order; a route with no script left
- * answers as a working hub does.
+ * Routes: reservations, account creation, the own profile, the profiles of
+ * other accounts, the own numbers, post pages, root key statements and
+ * sign-outs. `script` holds answers for the next requests of a route, in
+ * order; a route with no script left answers as a working hub does.
+ *
+ * `accounts` are the account ids the reservations hand out, in order; after
+ * them, ids made from a counter.
  */
-export function fakeHub(crypto: WhitespaceCrypto, now = 1_800_000_000) {
+export function fakeHub(
+  crypto: WhitespaceCrypto,
+  now = 1_800_000_000,
+  { accounts = [] }: { accounts?: readonly string[] } = {},
+) {
+  /** The page each post route serves: `feed`, or an account id. */
+  const pages = new Map<string, PostPage>();
+  /** The root key statement the hub serves for each account, in base64url. */
+  const rootKeys = new Map<string, string>();
   const script: Record<string, Scripted[]> = {};
   const requests: { method: string; path: string; signed: boolean }[] = [];
   const rootKeyIds = new Map<string, string>();
@@ -80,8 +107,8 @@ export function fakeHub(crypto: WhitespaceCrypto, now = 1_800_000_000) {
 
     switch (route) {
       case "POST /identity/reservations": {
+        const account = accounts[reservations] ?? (reservations + 1).toString(16).padStart(32, "a");
         reservations += 1;
-        const account = reservations.toString(16).padStart(32, "a");
         const { root_key } = JSON.parse(body) as { root_key: string };
         rootKeyIds.set(account, toHex(crypto.hubAudience(fromBase64(root_key))));
         return answer(201, { account, expires_at: now + 600 });
@@ -107,14 +134,28 @@ export function fakeHub(crypto: WhitespaceCrypto, now = 1_800_000_000) {
         for (const request of signedKeys.get(account) ?? []) revoked.add(request);
         return json(201, { key_id: "00".repeat(32), kind: "sign_out", recorded_at: now });
       }
-      // Reading posts needs no signature.
+      // Reading posts, profiles and root keys needs no signature.
       case "GET /posts/by-account/{account}":
-        return answer(200, {
-          posts: [],
-          directory: { key_standings: [], hub_key_certificates: [] },
-          rule: "newest_first",
-          next_cursor: null,
-        });
+        return answer(200, pages.get(pathname.split("/")[3] ?? "") ?? EMPTY_PAGE);
+      case "GET /directory/accounts/{account}/root-key": {
+        const statement = rootKeys.get(pathname.split("/")[3] ?? "");
+        return statement === undefined
+          ? answer(404, problem(404, "unknown_account").body)
+          : answer(200, { statement });
+      }
+      case "GET /profiles/by-account/{account}": {
+        const profile = profiles.get(pathname.split("/")[3] ?? "");
+        return profile === undefined
+          ? answer(404, problem(404, "profile_not_found").body)
+          : answer(200, publicView(profile));
+      }
+    }
+    if (method === "GET" && pathname.startsWith("/profiles/") && pathname !== "/profiles/me") {
+      const handle = pathname.slice("/profiles/".length);
+      const profile = [...profiles.values()].find((p) => p.handle === handle);
+      return profile === undefined
+        ? answer(404, problem(404, "profile_not_found").body)
+        : answer(200, publicView(profile));
     }
 
     // Every other route is signed.
@@ -158,14 +199,14 @@ export function fakeHub(crypto: WhitespaceCrypto, now = 1_800_000_000) {
       }
       case "GET /social/me":
         return answer(200, { follower_count: 3, following_count: 1, following_limit: 5000 });
-      // Nobody posts here, so the feed of every account is empty.
+      // Nobody follows anybody here.
+      case "GET /social/following/{account}":
+        return answer(200, { following: false });
+      case "GET /social/followers":
+      case "GET /social/following":
+        return answer(200, { accounts: [], next_cursor: null });
       case "GET /posts/feed":
-        return answer(200, {
-          posts: [],
-          directory: { key_standings: [], hub_key_certificates: [] },
-          rule: "newest_first",
-          next_cursor: null,
-        });
+        return answer(200, pages.get("feed") ?? EMPTY_PAGE);
     }
     throw new Error(`the fake hub has no route ${route}`);
   };
@@ -175,6 +216,8 @@ export function fakeHub(crypto: WhitespaceCrypto, now = 1_800_000_000) {
     fetch,
     requests,
     profiles,
+    pages,
+    rootKeys,
     created,
     /** Queues answers for the next requests of a route such as `POST /identity/accounts`. */
     queue(route: string, ...answers: Scripted[]) {
@@ -186,4 +229,9 @@ export function fakeHub(crypto: WhitespaceCrypto, now = 1_800_000_000) {
       ).length;
     },
   };
+}
+
+function publicView(profile: Profile) {
+  const { account, handle, display_name, bio, created_at } = profile;
+  return { account, handle, display_name, bio, created_at };
 }

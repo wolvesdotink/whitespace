@@ -10,6 +10,7 @@ import {
 } from "@whitespace/api-client";
 import type {
   AccountRecord,
+  Clock,
   CreateAccountResult,
   RootKey,
   SecretStore,
@@ -660,6 +661,11 @@ export class SessionController {
       : Date.now();
   }
 
+  /** The device clock, in the client core's seconds. */
+  #clock(env: Available): Clock {
+    return () => env.core.unixSecondsFromMillis(this.#now());
+  }
+
   #options(env: Available) {
     // The client core calls this transport for the creation request only
     // after it wrote the attempt to the record. Telling the other tabs right
@@ -675,7 +681,7 @@ export class SessionController {
       store: env.store,
       fetch: send,
       allowCleartextSigning: env.hub.allowCleartextSigning,
-      clock: () => env.core.unixSecondsFromMillis(this.#now()),
+      clock: this.#clock(env),
     };
   }
 
@@ -1053,22 +1059,34 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
-        if (!live()) return { ok: false, problem: { kind: "unexpected" } };
-        const posts = await this.#verifyOthers(env, crypto, hub, answer.data, other);
-        return { ok: true, value: { posts, nextCursor: answer.data.next_cursor ?? null } };
+        return this.#verifyOthers(
+          env,
+          crypto,
+          hub,
+          answer.data,
+          { own: account, list: other },
+          live,
+        );
       },
       readFeed: async (cursor) => {
         const answer = await hub.get("/posts/feed", {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        if (!live()) return { ok: false, problem: { kind: "unexpected" } };
-        const posts = await this.#verifyOthers(env, crypto, hub, answer.data, null);
-        return { ok: true, value: { posts, nextCursor: answer.data.next_cursor ?? null } };
+        return this.#verifyOthers(
+          env,
+          crypto,
+          hub,
+          answer.data,
+          { own: account, list: null },
+          live,
+        );
       },
       readProfileByHandle: async (handle) => {
         const answer = await hub.get("/profiles/{handle}", { path: { handle } });
-        if (answer.ok) return { ok: true, value: answer.data };
+        // Profiles are not signed: the hub's word, checked only against
+        // what was asked, so one account's name cannot stand for another.
+        if (answer.ok) return checkedProfile(answer.data, { handle });
         if (answer.error.kind === "problem" && answer.error.is("profile_not_found")) {
           return { ok: true, value: null };
         }
@@ -1079,7 +1097,7 @@ export class SessionController {
         const answer = await hub.get("/profiles/by-account/{account}", {
           path: { account: other },
         });
-        if (answer.ok) return { ok: true, value: answer.data };
+        if (answer.ok) return checkedProfile(answer.data, { account: other });
         if (answer.error.kind === "problem" && answer.error.is("profile_not_found")) {
           return { ok: true, value: null };
         }
@@ -1099,9 +1117,11 @@ export class SessionController {
       readFollow: async (other) => {
         if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
         const answer = await hub.get("/social/following/{account}", { path: { account: other } });
-        return answer.ok
-          ? { ok: true, value: answer.data.following }
-          : { ok: false, problem: problemOf(answer.error, "signed") };
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const following: unknown = answer.data.following;
+        return typeof following === "boolean"
+          ? { ok: true, value: following }
+          : { ok: false, problem: { kind: "unexpected" } };
       },
       setFollow: async (other, on) => {
         if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
@@ -1119,15 +1139,18 @@ export class SessionController {
           list === "followers"
             ? await hub.get("/social/followers", { query })
             : await hub.get("/social/following", { query });
-        return answer.ok
-          ? {
-              ok: true,
-              value: {
-                accounts: answer.data.accounts.map((entry) => entry.account),
-                nextCursor: answer.data.next_cursor ?? null,
-              },
-            }
-          : { ok: false, problem: problemOf(answer.error, "signed") };
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const entries: unknown = answer.data.accounts;
+        const accounts = Array.isArray(entries)
+          ? entries.map((entry: { readonly account?: unknown } | null) => entry?.account)
+          : null;
+        if (accounts === null || !accounts.every(isAccountIdValue)) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        return {
+          ok: true,
+          value: { accounts, nextCursor: answer.data.next_cursor ?? null },
+        };
       },
       removeFollower: async (other) => {
         if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
@@ -1183,33 +1206,52 @@ export class SessionController {
   }
 
   /**
-   * Verifies the posts of other accounts with a viewer state that lives in
-   * memory only. It pins each author's root key from the hub's root key
-   * statement on first use, and keeps the pin until the page closes. The
-   * stored viewer state pins only this account's own key: storing a pin
-   * for every author the person saw would keep a list of the accounts they
-   * looked at on the device (principle 3 of the plan).
+   * Verifies a page of posts with a viewer state that lives in memory only.
+   * It pins each author's root key from the hub's root key statement on
+   * first use, and keeps the pin until the page closes. The stored viewer
+   * state pins only this account's own key: storing a pin for every author
+   * the person saw would keep a list of the accounts they looked at on the
+   * device (principle 3 of the plan).
+   *
+   * The own account's root key never comes from the hub: this device holds
+   * it first hand. A post that claims the own account gets no pin here, so
+   * it shows as unverified, and the own list goes through `readPosts`.
+   *
+   * `list` is the account whose list the page is, or `null` for the feed,
+   * whose posts name their own authors. A page that does not have the
+   * shape of a post page, or that arrives after the session ended, is a
+   * problem, never a thrown error.
    */
   async #verifyOthers(
     env: Available,
     crypto: WhitespaceCrypto,
     hub: ApiClient,
     page: PostPage,
-    requested: string | null,
-  ): Promise<Post[]> {
-    this.#othersPins ??= crypto.createViewerState(env.hub.hubRootKey);
-    const viewer = this.#othersPins;
-    addCertificates(env.core, viewer, page);
-    const authors = new Set<string>();
-    if (requested !== null) authors.add(requested);
-    else {
-      for (const view of page.posts) {
-        const claimed = claimedAuthorOf(env.core, view.post);
-        if (claimed !== null) authors.add(claimed);
+    { own, list }: { own: string; list: string | null },
+    live: () => boolean,
+  ): Promise<Outcome<PostsPage>> {
+    const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
+    if (!live()) return unexpected;
+    try {
+      this.#othersPins ??= crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
+      const viewer = this.#othersPins;
+      addCertificates(env.core, viewer, page);
+      const authors = new Set<string>();
+      if (list !== null) authors.add(list);
+      else {
+        for (const view of page.posts) {
+          const claimed = claimedAuthorOf(env.core, view.post);
+          if (claimed !== null) authors.add(claimed);
+        }
       }
+      authors.delete(own);
+      await Promise.all([...authors].map((author) => this.#pin(env, viewer, hub, author)));
+      if (!live() || this.#othersPins !== viewer) return unexpected;
+      const posts = verifyPage(env.core, viewer, list, page);
+      return { ok: true, value: { posts, nextCursor: page.next_cursor ?? null } };
+    } catch {
+      return unexpected;
     }
-    await Promise.all([...authors].map((author) => this.#pin(env, viewer, hub, author)));
-    return verifyPage(env.core, viewer, requested, page);
   }
 
   /**
@@ -1219,7 +1261,7 @@ export class SessionController {
    */
   async #pin(env: Available, viewer: ViewerState, hub: ApiClient, author: string): Promise<void> {
     const bytes = env.core.fromHex(author);
-    if (viewer.pinnedRootKey(bytes) !== null) return;
+    if (this.#othersPins !== viewer || viewer.pinnedRootKey(bytes) !== null) return;
     let pending = this.#pinning.get(author);
     if (pending === undefined) {
       pending = (async () => {
@@ -1251,12 +1293,17 @@ export class SessionController {
     if (this.#viewer !== undefined) return this.#viewer;
     let viewer: ViewerState | null = null;
     try {
-      viewer = await env.core.loadViewerState(crypto, env.store, env.hub.hubRootKey);
+      viewer = await env.core.loadViewerState(
+        crypto,
+        env.store,
+        env.hub.hubRootKey,
+        this.#clock(env),
+      );
     } catch {
       // A stored state that does not load is replaced by a new one.
       viewer = null;
     }
-    viewer ??= crypto.createViewerState(env.hub.hubRootKey);
+    viewer ??= crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
     const accountBytes = env.core.fromHex(account);
     if (viewer.pinnedRootKey(accountBytes) === null) {
       let rootKey: RootKey | null = null;
@@ -1457,10 +1504,13 @@ function verifyPage(
   account: string | null,
   page: PostPage,
 ): Post[] {
-  const standings = page.directory.key_standings.map((standing) => core.fromBase64(standing));
   const accountBytes = account === null ? undefined : core.fromHex(account);
+  let standings: Uint8Array[] | undefined;
   return page.posts.map((view): Post => {
     try {
+      // Decoded inside the check: standings that do not decode make the
+      // posts unverified, not the page fail.
+      standings ??= page.directory.key_standings.map((standing) => core.fromBase64(standing));
       const post = viewer.verifyPost({
         record: core.fromBase64(view.publication),
         post: core.fromBase64(view.post),
@@ -1511,6 +1561,30 @@ function claimedAuthorOf(core: CryptoCore, envelope: string): string | null {
 /** Whether `value` is an account id: 32 lowercase hex digits. */
 export function isAccountId(value: string): boolean {
   return /^[0-9a-f]{32}$/.test(value);
+}
+
+function isAccountIdValue(value: unknown): value is string {
+  return typeof value === "string" && isAccountId(value);
+}
+
+/**
+ * A profile the hub served for `asked`, if it is the one asked for. A
+ * profile of another account or handle is `unexpected`, so a name can
+ * never stand beside a post of another account.
+ */
+function checkedProfile(
+  profile: PublicProfile,
+  asked: { readonly account: string } | { readonly handle: string },
+): Outcome<PublicProfile> {
+  const value: unknown = profile;
+  const matches =
+    typeof value === "object" &&
+    value !== null &&
+    isAccountIdValue(profile.account) &&
+    typeof profile.handle === "string" &&
+    typeof profile.display_name === "string" &&
+    ("account" in asked ? profile.account === asked.account : profile.handle === asked.handle);
+  return matches ? { ok: true, value: profile } : { ok: false, problem: { kind: "unexpected" } };
 }
 
 /** The most bytes of UTF-8 one text block can hold (posts protocol section 9.5). */
