@@ -21,13 +21,19 @@ export type CheckboxProps = {
 export function Checkbox({ label, checked, onChange, testID }: CheckboxProps) {
   const theme = useTheme();
   const surface = useSurface();
-  // react-native-web presses a pressable on Enter, but on Space only for
-  // buttons, and Space is the key a checkbox answers to.
-  const onKeyDown = (event: KeyEvent) => {
-    const { key } = event.nativeEvent;
+  // A native checkbox toggles once per press of Space, also when the key is
+  // held, and ignores Enter. react-native-web presses a pressable on Enter,
+  // and on Space only for buttons. This runs in the capture phase, before its
+  // press handling, which then never sees Enter.
+  const onKeyDownCapture = (event: KeyEvent) => {
+    const { key, repeat } = event.nativeEvent;
+    if (key === "Enter") {
+      event.stopPropagation();
+      return;
+    }
     if (key !== " " && key !== "Spacebar") return;
     event.preventDefault();
-    onChange(!checked);
+    if (repeat !== true) onChange(!checked);
   };
   return (
     <Pressable
@@ -36,7 +42,7 @@ export function Checkbox({ label, checked, onChange, testID }: CheckboxProps) {
       aria-checked={checked}
       aria-label={label}
       onPress={() => onChange(!checked)}
-      {...(Platform.OS === "web" && { onKeyDown })}
+      {...(Platform.OS === "web" && { onKeyDownCapture })}
       style={({ pressed }) => ({
         minHeight: theme.touch.min,
         flexDirection: "row",
@@ -56,4 +62,4 @@ export function Checkbox({ label, checked, onChange, testID }: CheckboxProps) {
   );
 }
 
-type KeyEvent = Parameters<NonNullable<PressableProps["onKeyDown"]>>[0];
+type KeyEvent = Parameters<NonNullable<PressableProps["onKeyDownCapture"]>>[0];
