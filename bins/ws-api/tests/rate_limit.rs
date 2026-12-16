@@ -373,6 +373,39 @@ async fn a_replayed_enrolment_spends_no_account_budget(pool: PgPool) {
     assert_limited(&reply, 1800);
 }
 
+#[sqlx::test(migrations = false)]
+async fn a_re_enrolment_of_a_recorded_device_spends_no_account_budget(pool: PgPool) {
+    let (setup, _clock) = start(pool, limits(&[(LimitClass::DeviceKeys, account(2, 3600))])).await;
+    let fern = setup.device().await;
+    let (second, enrol) = setup.enrolment(&fern);
+    let (path, body, _) = replayable(enrol).await;
+    let reply = setup
+        .send(request(
+            "POST",
+            &path,
+            body.clone(),
+            Some(&setup.sign(&second, fern.account, "POST", &path, &body)),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    // The holder of the device key signs the same enrolment anew, each
+    // time with a fresh nonce. The device is recorded, so each is answered
+    // 200 and spends nothing.
+    for _ in 0..10 {
+        let signature = setup.sign(&second, fern.account, "POST", &path, &body);
+        let reply = setup
+            .send(request("POST", &path, body.clone(), Some(&signature)))
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    }
+    // The budget is where the one enrolment left it: a new device enrols,
+    // and only the one after it waits.
+    setup.second_device(&fern).await;
+    let (_, enrol) = setup.enrolment(&fern);
+    let reply = setup.send(enrol).await;
+    assert_limited(&reply, 1800);
+}
+
 /// The class of the export slots in `crates/modules/identity/src/store.rs`,
 /// ASCII "idex", and how many there are.
 const EXPORT_SLOT_CLASS: i32 = 0x6964_6578;
