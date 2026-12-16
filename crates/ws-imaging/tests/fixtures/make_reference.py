@@ -389,7 +389,7 @@ def grey_jpeg(width, height, scans=None, **options):
 
 
 # libjpeg's jpeg_simple_progression, and a script in the style of mozjpeg:
-# DC per component, then bands, one refined.
+# DC per component, then bands, one refined. The walk refuses both.
 SIMPLE3 = [([0, 1, 2], 0, 0, 0, 1), ([0], 1, 5, 0, 2), ([2], 1, 63, 0, 1), ([1], 1, 63, 0, 1),
            ([0], 6, 63, 0, 2), ([0], 1, 63, 2, 1), ([0, 1, 2], 0, 0, 1, 0), ([2], 1, 63, 1, 0),
            ([1], 1, 63, 1, 0), ([0], 1, 63, 1, 0)]
@@ -397,8 +397,6 @@ SIMPLE1 = [([0], 0, 0, 0, 1), ([0], 1, 5, 0, 2), ([0], 6, 63, 0, 2), ([0], 1, 63
            ([0], 0, 0, 1, 0), ([0], 1, 63, 1, 0)]
 MOZ3 = [([0], 0, 0, 0, 0), ([1], 0, 0, 0, 0), ([2], 0, 0, 0, 0), ([0], 1, 2, 0, 1), ([0], 3, 63, 0, 1),
         ([0], 1, 63, 1, 0), ([1], 1, 63, 0, 0), ([2], 1, 63, 0, 0)]
-SPECTRAL3 = [([0, 1, 2], 0, 0, 0, 0), ([0], 1, 9, 0, 0), ([0], 10, 63, 0, 0), ([1], 1, 63, 0, 0),
-             ([2], 1, 63, 0, 0)]
 
 
 # A small PNG encoder for every colour type, bit depth and interlacing.
@@ -489,7 +487,6 @@ def pillow(image, **options):
 def main():
     w, h = 17, 9
     jpeg("grey", grey_jpeg(w, h))
-    jpeg("grey-progressive", grey_jpeg(w, h, SIMPLE1, progressive=True))
     for name, sampling in [("444", [(1, 1)] * 3), ("422", [(2, 1), (1, 1), (1, 1)]),
                            ("420", [(2, 2), (1, 1), (1, 1)]), ("440", [(1, 2), (1, 1), (1, 1)]),
                            ("411", [(4, 1), (1, 1), (1, 1)]), ("410", [(4, 2), (1, 1), (1, 1)]),
@@ -502,21 +499,22 @@ def main():
     jpeg("420-extended", colour_jpeg(w, h, s420, sof=0xC1))
     jpeg("420-restart-1", colour_jpeg(w, h, s420, restart=1))
     jpeg("422-restart-2", colour_jpeg(w, h, [(2, 1), (1, 1), (1, 1)], restart=2))
-    jpeg("420-progressive", colour_jpeg(w, h, s420, SIMPLE3, progressive=True))
-    jpeg("444-progressive", colour_jpeg(w, h, [(1, 1)] * 3, SIMPLE3, progressive=True))
-    jpeg("420-progressive-mozjpeg-style", colour_jpeg(w, h, s420, MOZ3, progressive=True))
-    jpeg("420-progressive-spectral", colour_jpeg(w, h, s420, SPECTRAL3, progressive=True))
-    jpeg("420-progressive-restart-2", colour_jpeg(w, h, s420, SIMPLE3, progressive=True, restart=2))
     image = Image.new("RGB", (w, h))
     image.putdata([picture(w, h)(x, y) for y in range(h) for x in range(w)])
     jpeg("pillow-420", pillow(image, format="JPEG", quality=90))
-    jpeg("pillow-444-progressive", pillow(image, format="JPEG", quality=90, subsampling=0, progressive=True))
     jpeg("pillow-rgb", pillow(image, format="JPEG", quality=90, keep_rgb=True))
     jpeg("pillow-grey", pillow(image.convert("L"), format="JPEG", quality=90))
     # What zune-jpeg 0.5.15 shows otherwise than libjpeg.
     refused("jpeg", "one-scan-per-component", colour_jpeg(32, 32, s420, [([0], 0, 63, 0, 0), ([1], 0, 63, 0, 0), ([2], 0, 63, 0, 0)]), "malformed", (32, 32))
     refused("jpeg", "chroma-wider-than-luma", colour_jpeg(w, h, [(1, 1), (2, 1), (2, 1)]), "malformed", (w, h))
-    refused("jpeg", "progressive-dc-only", colour_jpeg(w, h, s420, [([0, 1, 2], 0, 0, 0, 0)], progressive=True), "truncated", (w, h))
+    # Progressive JPEGs: zune-jpeg and libjpeg show damaged scans
+    # differently, so the walk refuses every progressive file, complete or
+    # not.
+    refused("jpeg", "grey-progressive", grey_jpeg(w, h, SIMPLE1, progressive=True), "malformed", (w, h))
+    refused("jpeg", "420-progressive", colour_jpeg(w, h, s420, SIMPLE3, progressive=True), "malformed", (w, h))
+    refused("jpeg", "420-progressive-mozjpeg-style", colour_jpeg(w, h, s420, MOZ3, progressive=True), "malformed", (w, h))
+    refused("jpeg", "pillow-444-progressive", pillow(image, format="JPEG", quality=90, subsampling=0, progressive=True), "malformed", (w, h))
+    refused("jpeg", "progressive-dc-only", colour_jpeg(w, h, s420, [([0, 1, 2], 0, 0, 0, 0)], progressive=True), "malformed", (w, h))
     rgb = picture(w, h)
     planes = [(i + 1, 1, 1, 0, lambda x, y, i=i: rgb(x, y)[i]) for i in range(3)]
     planes.append((4, 1, 1, 0, lambda x, y: 255 - y * 20))

@@ -24,7 +24,7 @@ fn with_limits(
 fn samples() -> Vec<(ImageType, Vec<u8>)> {
     vec![
         (ImageType::Jpeg, fixture("baseline.jpg")),
-        (ImageType::Jpeg, fixture("progressive.jpg")),
+        (ImageType::Jpeg, fixture("grey.jpg")),
         (ImageType::Png, png_rgb(16, 12, &gradient_rgb(16, 12))),
         (
             ImageType::Webp,
@@ -39,7 +39,7 @@ fn samples() -> Vec<(ImageType, Vec<u8>)> {
 
 #[test]
 fn accepts_each_type() {
-    for name in ["baseline.jpg", "progressive.jpg", "grey.jpg"] {
+    for name in ["baseline.jpg", "grey.jpg"] {
         let info = inspect(&fixture(name), ImageType::Jpeg).unwrap();
         assert_eq!((info.width, info.height), (16, 12), "{name}");
         assert_eq!(info.orientation, Orientation::Normal);
@@ -245,33 +245,11 @@ fn jpeg_bombs() {
         with_limits(small, &jpeg, ImageType::Jpeg),
         Err(Refusal::OverLimit(Limit::DecodedBytes))
     );
-    // A progressive JPEG also needs room for its coefficients: one MCU of
-    // four luma blocks and two chroma blocks, 128 bytes each.
-    let progressive = fixture("progressive.jpg");
-    let small = Limits {
+    let enough = Limits {
         max_decoded_bytes: baseline_bytes,
         ..Limits::DEFAULT
     };
-    assert!(with_limits(small, &jpeg, ImageType::Jpeg).is_ok());
-    assert_eq!(
-        with_limits(small, &progressive, ImageType::Jpeg),
-        Err(Refusal::OverLimit(Limit::DecodedBytes))
-    );
-    let enough = Limits {
-        max_decoded_bytes: baseline_bytes + 6 * 128,
-        ..Limits::DEFAULT
-    };
-    assert!(with_limits(enough, &progressive, ImageType::Jpeg).is_ok());
-    // Each scan of a progressive JPEG touches the whole image again.
-    let few_scans = Limits {
-        max_scans: 2,
-        ..Limits::DEFAULT
-    };
-    assert_eq!(
-        with_limits(few_scans, &progressive, ImageType::Jpeg),
-        Err(Refusal::OverLimit(Limit::Scans))
-    );
-    assert!(with_limits(few_scans, &jpeg, ImageType::Jpeg).is_ok());
+    assert!(with_limits(enough, &jpeg, ImageType::Jpeg).is_ok());
 }
 
 /// A sequential JPEG has one scan with every component, so the decoder
@@ -324,33 +302,25 @@ fn missing_entropy_data_is_truncated() {
     assert!(empty.len() < 200);
     assert_eq!(inspect(&empty, ImageType::Jpeg), Err(Refusal::Truncated));
 
-    // 256 by 256 grey pixels are 1024 blocks, so at least 128 bytes. The
-    // AC scan holds none, so the DC scan must.
+    // 256 by 256 grey pixels are 1024 blocks of two bits each: 256 bytes.
     let scan = |data| {
         crafted_jpeg(
-            0xC2,
+            0xC0,
             256,
             256,
             &[(1, 1)],
-            &[
-                Scan {
-                    components: vec![0],
-                    spectral: (0, 0),
-                    data,
-                },
-                Scan {
-                    components: vec![0],
-                    spectral: (1, 63),
-                    data: 0,
-                },
-            ],
+            &[Scan {
+                components: vec![0],
+                spectral: (0, 63),
+                data,
+            }],
         )
     };
     assert_eq!(
-        inspect(&scan(127), ImageType::Jpeg),
+        inspect(&scan(255), ImageType::Jpeg),
         Err(Refusal::Truncated)
     );
-    assert!(inspect(&scan(128), ImageType::Jpeg).is_ok());
+    assert!(inspect(&scan(256), ImageType::Jpeg).is_ok());
 
     // A file cut halfway through its data, with an end marker appended.
     let jpeg = non_interleaved_jpeg(512, 512, 1);
@@ -432,36 +402,47 @@ fn png_frames_lie_inside_the_image() {
     assert_eq!(with_limits(two, &patched(8, 0), ImageType::Png), outside);
 }
 
-/// A progressive JPEG cut after any of its scans, with an end marker
-/// appended, leaves coefficients incomplete. libjpeg smooths such blocks
-/// and zune-jpeg does not, so the walk refuses it as cut.
+/// The walk refuses every progressive JPEG: zune-jpeg and libjpeg show
+/// damaged progressive scans differently, and the walk does not read their
+/// codes. Pillow's progressive output, a crafted file with complete scans,
+/// and the same file cut after a scan all give the same reason.
 #[test]
-fn a_progressive_jpeg_cut_after_a_scan_is_truncated() {
-    let jpeg = fixture("progressive.jpg");
-    // The start of each scan header after the first.
-    let mut starts = Vec::new();
-    let mut i = 2;
-    while jpeg[i + 1] != 0xD9 {
-        assert_eq!(jpeg[i], 0xFF);
-        let marker = jpeg[i + 1];
-        if marker == 0xDA {
-            starts.push(i);
-        }
-        let len = u16::from_be_bytes([jpeg[i + 2], jpeg[i + 3]]) as usize;
-        i += 2 + len;
-        if marker == 0xDA {
-            while !(jpeg[i] == 0xFF && !matches!(jpeg[i + 1], 0x00 | 0xD0..=0xD7)) {
-                i += 1;
-            }
-        }
+fn progressive_jpegs_are_refused() {
+    let progressive = Err(Refusal::Malformed(
+        "a progressive JPEG, which the hub does not accept",
+    ));
+    assert_eq!(
+        inspect(&fixture("progressive.jpg"), ImageType::Jpeg),
+        progressive
+    );
+    // A DC scan of every component, then each component's AC coefficients.
+    let scans = |count: usize| -> Vec<Scan> {
+        let mut scans = vec![Scan {
+            components: vec![0, 1, 2],
+            spectral: (0, 0),
+            data: 2,
+        }];
+        scans.extend((0..3).map(|c| Scan {
+            components: vec![c],
+            spectral: (1, 63),
+            data: 1,
+        }));
+        scans.truncate(count);
+        scans
+    };
+    for count in 1..=4 {
+        let jpeg = crafted_jpeg(0xC2, 16, 16, &[(1, 1); 3], &scans(count));
+        assert_eq!(inspect(&jpeg, ImageType::Jpeg), progressive, "{count}");
     }
-    assert!(starts.len() > 2);
-    for &start in &starts[1..] {
-        let mut cut = jpeg[..start].to_vec();
-        cut.extend_from_slice(&[0xFF, 0xD9]);
-        assert_eq!(inspect(&cut, ImageType::Jpeg), Err(Refusal::Truncated));
-    }
-    assert!(inspect(&jpeg, ImageType::Jpeg).is_ok());
+    // Under a baseline frame header, the first of these scans codes part
+    // of each block, which a sequential scan may not.
+    let jpeg = crafted_jpeg(0xC0, 16, 16, &[(1, 1); 3], &scans(4));
+    assert_eq!(
+        inspect(&jpeg, ImageType::Jpeg),
+        Err(Refusal::Malformed(
+            "a sequential JPEG scan of part of the blocks"
+        ))
+    );
 }
 
 #[test]
@@ -1891,14 +1872,13 @@ fn webp_alpha_and_reserved_bits() {
     );
 }
 
-/// A JPEG of 16 by 8 pixels with a restart interval of one MCU, two MCUs
-/// of one block per component, grey or with three components. In the first
-/// MCU the first component's DC difference is -8 and the others' 0; the
-/// restart resets the prediction, so the second MCU is mid grey. A
-/// progressive file codes the DC values in one scan and then each
-/// component's AC coefficients, all 0, in a scan of its own. `fill` 0xFF
-/// bytes go before each restart marker and before the end marker.
-fn jpeg_with_restart(sof: u8, components: u8, fill: usize) -> Vec<u8> {
+/// A baseline JPEG of 16 by 8 pixels with a restart interval of one MCU,
+/// two MCUs of one block per component, grey or with three components. In
+/// the first MCU the first component's DC difference is -8 and the others'
+/// 0; the restart resets the prediction, so the second MCU is mid grey.
+/// `fill` 0xFF bytes go before each restart marker and before the end
+/// marker.
+fn jpeg_with_restart(components: u8, fill: usize) -> Vec<u8> {
     let mut out = vec![0xFF, 0xD8];
     let segment = |out: &mut Vec<u8>, marker: u8, body: &[u8]| {
         out.extend_from_slice(&[0xFF, marker]);
@@ -1912,9 +1892,9 @@ fn jpeg_with_restart(sof: u8, components: u8, fill: usize) -> Vec<u8> {
     for c in 1..=components {
         frame.extend_from_slice(&[c, 0x11, 0]);
     }
-    segment(&mut out, sof, &frame);
+    segment(&mut out, 0xC0, &frame);
     // DC: the codes 0 and 10 for the sizes 0 and 4. AC: the code 0 for
-    // the end of block, or in a progressive scan an end-of-band run of 1.
+    // the end of block.
     let mut dht = vec![0x00, 1, 1];
     dht.extend_from_slice(&[0; 14]);
     dht.extend_from_slice(&[0, 4]);
@@ -1937,19 +1917,12 @@ fn jpeg_with_restart(sof: u8, components: u8, fill: usize) -> Vec<u8> {
     };
     let ids: Vec<u8> = (1..=components).collect();
     // The bits of each MCU, each padded with ones to a byte.
-    match (sof, components) {
+    if components == 1 {
         // 10 0111 then the end of block; 0 then the end of block.
-        (0xC0, 1) => scan(&mut out, &ids, (0, 63), &[0x9D], &[0x3F]),
+        scan(&mut out, &ids, (0, 63), &[0x9D], &[0x3F]);
+    } else {
         // The same, then 0 0 for each other component.
-        (0xC0, _) => scan(&mut out, &ids, (0, 63), &[0x9C, 0x1F], &[0x03]),
-        // DC only: 10 0111, then 0 for each other component.
-        (_, 1) => scan(&mut out, &ids, (0, 0), &[0x9F], &[0x7F]),
-        (_, _) => scan(&mut out, &ids, (0, 0), &[0x9C], &[0x1F]),
-    }
-    if sof == 0xC2 {
-        for &id in &ids {
-            scan(&mut out, &[id], (1, 63), &[0x7F], &[0x7F]);
-        }
+        scan(&mut out, &ids, (0, 63), &[0x9C, 0x1F], &[0x03]);
     }
     out.extend(std::iter::repeat_n(0xFF, fill));
     out.extend_from_slice(&[0xFF, 0xD9]);
@@ -1969,15 +1942,15 @@ fn fill_bytes_before_a_restart_marker_pass() {
         );
         decoder.decode().unwrap()
     };
-    for (sof, components) in [(0xC0, 1), (0xC2, 1), (0xC0, 3), (0xC2, 3)] {
-        let case = format!("sof {sof:x}, {components} components");
-        let plain = jpeg_with_restart(sof, components, 0);
+    for components in [1, 3] {
+        let case = format!("{components} components");
+        let plain = jpeg_with_restart(components, 0);
         let pixels = decode(&plain);
         // The two MCUs differ, so a missed restart would show.
         let channels = pixels.len() / (16 * 8);
         assert_ne!(pixels[0], pixels[8 * channels], "{case}");
         for fill in [1, 3] {
-            let filled = jpeg_with_restart(sof, components, fill);
+            let filled = jpeg_with_restart(components, fill);
             assert_eq!(decode(&filled), pixels, "{case}, fill {fill}");
             let info = inspect(&filled, ImageType::Jpeg).expect(&case);
             assert_eq!((info.width, info.height), (16, 8));
@@ -1985,7 +1958,7 @@ fn fill_bytes_before_a_restart_marker_pass() {
         assert!(inspect(&plain, ImageType::Jpeg).is_ok(), "{case}");
         // Fill bytes before a table, the frame header and the scan header.
         let mut headers = plain.clone();
-        for marker in [0xDA, 0xC4, sof, 0xDB] {
+        for marker in [0xDA, 0xC4, 0xC0, 0xDB] {
             let at = headers
                 .windows(2)
                 .position(|w| w == [0xFF, marker])
@@ -2366,168 +2339,17 @@ fn jpeg_segments_out_of_place_are_refused() {
     // Before the frame header the same segment passes.
     assert!(inspect(&jpeg_insert(&base, 0xE1, &body), ImageType::Jpeg).is_ok());
 
-    let progressive = fixture("progressive.jpg");
-    let second_scan = progressive
-        .windows(2)
-        .enumerate()
-        .filter(|(_, w)| w == &[0xFF, 0xDA])
-        .nth(1)
-        .unwrap()
-        .0;
-    let mut dqt = progressive[..second_scan].to_vec();
+    // A table after the scan, before the end marker.
+    let mut dqt = base[..base.len() - 2].to_vec();
     dqt.extend_from_slice(&[0xFF, 0xDB, 0, 67, 0]);
     dqt.extend_from_slice(&[40; 64]);
-    dqt.extend_from_slice(&progressive[second_scan..]);
+    dqt.extend_from_slice(&[0xFF, 0xD9]);
     assert_eq!(
         inspect(&dqt, ImageType::Jpeg),
         Err(Refusal::Malformed(
             "a JPEG quantisation table after the first scan"
         ))
     );
-}
-
-/// The scans of a progressive JPEG must code each coefficient of each
-/// component once, from its first scan down to its last bit, as libjpeg
-/// expects without a warning, and the walk refuses what it only warns
-/// about. A file whose scans stop early is cut: libjpeg smooths its blocks
-/// and zune-jpeg does not.
-#[test]
-fn progressive_scans_code_every_coefficient_once() {
-    // 16 by 16 pixels of three components at 1 by 1: 4 blocks each. Each
-    // scan holds enough data for its blocks in the crafted tables.
-    let jpeg = |scans: &[(Vec<u8>, (u8, u8), u8)]| {
-        let mut out = crafted_jpeg(
-            0xC2,
-            16,
-            16,
-            &[(1, 1); 3],
-            &scans
-                .iter()
-                .map(|(components, spectral, _)| Scan {
-                    components: components.clone(),
-                    spectral: *spectral,
-                    data: 2,
-                })
-                .collect::<Vec<_>>(),
-        );
-        // Set the successive approximation byte of each scan header.
-        let mut k = 0;
-        let mut i = 2;
-        while out[i + 1] != 0xD9 {
-            let len = u16::from_be_bytes([out[i + 2], out[i + 3]]) as usize;
-            if out[i + 1] == 0xDA {
-                out[i + 1 + len] = scans[k].2;
-                k += 1;
-            }
-            i += 2 + len;
-            while out[i] != 0xFF || out[i + 1] == 0 {
-                i += 1;
-            }
-        }
-        out
-    };
-    let dc = |approximation| (vec![0, 1, 2], (0, 0), approximation);
-    let ac = |c: u8, band: (u8, u8), approximation| (vec![c], band, approximation);
-    let complete = [
-        dc(0),
-        ac(0, (1, 63), 0),
-        ac(1, (1, 63), 0),
-        ac(2, (1, 63), 0),
-    ];
-    assert!(inspect(&jpeg(&complete), ImageType::Jpeg).is_ok());
-    // Successive approximation as libjpeg writes it.
-    let refined = [
-        dc(0x01),
-        ac(0, (1, 5), 0x02),
-        ac(2, (1, 63), 0x01),
-        ac(1, (1, 63), 0x01),
-        ac(0, (6, 63), 0x02),
-        ac(0, (1, 63), 0x21),
-        dc(0x10),
-        ac(2, (1, 63), 0x10),
-        ac(1, (1, 63), 0x10),
-        ac(0, (1, 63), 0x10),
-    ];
-    assert!(inspect(&jpeg(&refined), ImageType::Jpeg).is_ok());
-
-    let order = Err(Refusal::Malformed("a progressive JPEG scan out of order"));
-    for scans in [
-        // AC before DC.
-        vec![
-            ac(0, (1, 63), 0),
-            dc(0),
-            ac(1, (1, 63), 0),
-            ac(2, (1, 63), 0),
-        ],
-        // A coefficient coded twice.
-        vec![
-            dc(0),
-            dc(0),
-            ac(0, (1, 63), 0),
-            ac(1, (1, 63), 0),
-            ac(2, (1, 63), 0),
-        ],
-        vec![
-            dc(0),
-            ac(0, (1, 40), 0),
-            ac(0, (20, 63), 0),
-            ac(1, (1, 63), 0),
-            ac(2, (1, 63), 0),
-        ],
-        // A refinement that skips a bit, or follows no first scan.
-        vec![
-            dc(0x02),
-            dc(0x10),
-            ac(0, (1, 63), 0),
-            ac(1, (1, 63), 0),
-            ac(2, (1, 63), 0),
-        ],
-        vec![
-            dc(0x10),
-            ac(0, (1, 63), 0),
-            ac(1, (1, 63), 0),
-            ac(2, (1, 63), 0),
-        ],
-        // An AC scan of two components, a DC scan with AC coefficients.
-        vec![dc(0), ac(0, (1, 63), 0), (vec![1, 2], (1, 63), 0)],
-        vec![
-            (vec![0, 1, 2], (0, 5), 0),
-            ac(0, (6, 63), 0),
-            ac(1, (6, 63), 0),
-            ac(2, (6, 63), 0),
-        ],
-    ] {
-        assert_eq!(inspect(&jpeg(&scans), ImageType::Jpeg), order, "{scans:?}");
-    }
-    for scans in [
-        // Only the DC values, a gap in a band, a last bit never refined, and
-        // a component never coded.
-        vec![dc(0)],
-        vec![
-            dc(0),
-            ac(0, (1, 10), 0),
-            ac(0, (20, 63), 0),
-            ac(1, (1, 63), 0),
-            ac(2, (1, 63), 0),
-        ],
-        vec![
-            dc(0x01),
-            ac(0, (1, 63), 0),
-            ac(1, (1, 63), 0),
-            ac(2, (1, 63), 0),
-        ],
-        vec![
-            (vec![0, 1], (0, 0), 0),
-            ac(0, (1, 63), 0),
-            ac(1, (1, 63), 0),
-        ],
-    ] {
-        assert_eq!(
-            inspect(&jpeg(&scans), ImageType::Jpeg),
-            Err(Refusal::Truncated),
-            "{scans:?}"
-        );
-    }
 }
 
 /// libwebp writes a zero after an odd-sized chunk and sets the flags of the

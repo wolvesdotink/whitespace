@@ -16,7 +16,6 @@ const LIMITS: Limits = Limits {
     max_total_pixels: 8 << 20,
     max_decoded_bytes: 16 << 20,
     max_frames: 16,
-    max_scans: 64,
     max_metadata_bytes: 64 << 10,
 };
 

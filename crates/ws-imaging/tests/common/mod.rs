@@ -633,11 +633,11 @@ pub struct Scan {
 }
 
 /// A JPEG built marker by marker, for inputs no encoder writes. `sof` is
-/// 0xC0 (baseline) or 0xC2 (progressive), `sampling` the sampling factors of
-/// each component. Every Huffman table holds one code of one bit for the
-/// symbol 0: a DC difference of 0, and an end of block. So a block costs
-/// two bits in a baseline scan and one in a progressive DC scan, and data
-/// of zero bytes decodes to a flat grey image.
+/// the frame marker, such as 0xC0 (baseline) or 0xC2 (progressive, which
+/// the walk refuses), `sampling` the sampling factors of each component.
+/// Every Huffman table holds one code of one bit for the symbol 0: a DC
+/// difference of 0, and an end of block. So a block costs two bits in a
+/// baseline scan, and data of zero bytes decodes to a flat grey image.
 pub fn crafted_jpeg(
     sof: u8,
     width: u16,

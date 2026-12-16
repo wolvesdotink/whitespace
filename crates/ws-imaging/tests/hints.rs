@@ -270,11 +270,6 @@ fn output_is_deterministic() {
     let inputs = [
         ("baseline.jpg", ImageType::Jpeg, fixture("baseline.jpg")),
         (
-            "progressive.jpg",
-            ImageType::Jpeg,
-            fixture("progressive.jpg"),
-        ),
-        (
             "png 256x192",
             ImageType::Png,
             png_rgb(256, 192, &gradient_rgb(256, 192)),
@@ -300,7 +295,6 @@ fn output_is_deterministic() {
     }
     let expected = [
         "baseline.jpg: LzHxyV2?wwoyqRWEjte=kUfjfQfj #050479 312 25f8e3b8acc4f8fa",
-        "progressive.jpg: LzHxyV2?wwoyqRWEjte=kUfjfQfj #050479 312 25f8e3b8acc4f8fa",
         "png 256x192: L%Heq12Y$5SghpazfQf7gcfQfQfQ #080780 304 99e721d5717653ae",
         "webp 200x150: L%HVCg2Y$5Sghpazjtf7c8jtfQfQ #18e882 305 a85812e7c33c4ae8",
     ];

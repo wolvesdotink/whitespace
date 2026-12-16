@@ -179,7 +179,7 @@ impl Bits<'_> {
 /// further 0xFF fill bytes, which the JPEG standard allows before every
 /// marker (B.1.1.2) and zune-jpeg skips, also before a restart marker
 /// inside a scan (`bitstream.rs`, `refill`).
-pub(crate) fn marker_code(bytes: &[u8], at: usize) -> usize {
+fn marker_code(bytes: &[u8], at: usize) -> usize {
     let mut code = at.saturating_add(1);
     while bytes.get(code) == Some(&0xFF) {
         code += 1;

@@ -23,7 +23,6 @@ const LIMITS: Limits = Limits {
     max_total_pixels: 4096 * 8,
     max_decoded_bytes: 1 << 20,
     max_frames: 8,
-    max_scans: 16,
     max_metadata_bytes: 1 << 12,
 };
 
@@ -36,7 +35,6 @@ fn seeds() -> &'static [(ImageType, Vec<u8>)] {
         let frames: Vec<Vec<u8>> = (0..3).map(|i| solid(8, 8, &[i * 60, 30, 200])).collect();
         vec![
             (ImageType::Jpeg, fixture("baseline.jpg")),
-            (ImageType::Jpeg, fixture("progressive.jpg")),
             (ImageType::Jpeg, fixture("grey.jpg")),
             (
                 ImageType::Jpeg,
@@ -85,6 +83,18 @@ fn seeds() -> &'static [(ImageType, Vec<u8>)] {
                 ])
             }),
         ]
+    })
+}
+
+/// The seeds, and images the walk refuses that mutations may turn into
+/// others: a progressive JPEG, whose frame marker one bit away is a
+/// baseline one with the scan headers of a progressive file.
+fn mutation_seeds() -> &'static [(ImageType, Vec<u8>)] {
+    static SEEDS: OnceLock<Vec<(ImageType, Vec<u8>)>> = OnceLock::new();
+    SEEDS.get_or_init(|| {
+        let mut all = seeds().to_vec();
+        all.push((ImageType::Jpeg, fixture("progressive.jpg")));
+        all
     })
 }
 
@@ -206,12 +216,12 @@ proptest! {
 
     #[test]
     fn mutated_images(
-        seed in 0..seeds().len(),
+        seed in 0..mutation_seeds().len(),
         mutations in proptest::collection::vec(mutation(), 1..6),
         declared_other in prop::bool::weighted(0.1),
         other in image_type(),
     ) {
-        let (kind, original) = &seeds()[seed];
+        let (kind, original) = &mutation_seeds()[seed];
         let mut bytes = original.clone();
         for m in &mutations {
             apply(&mut bytes, m);

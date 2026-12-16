@@ -2,8 +2,8 @@
 
 /// Limits that every input must stay within.
 ///
-/// The structure walk checks width, height, the frames of an animation, the
-/// scans and the metadata as it reads them; a WebP's width and height come
+/// The structure walk checks width, height, the frames of an animation and
+/// the metadata as it reads them; a WebP's width and height come
 /// from its extended header or, in a simple WebP, from its bitstream
 /// header. Pixels, total pixels, decoded bytes and the single frame of a
 /// still image are checked after that, before any pixel is decoded.
@@ -23,7 +23,7 @@ pub struct Limits {
     pub max_total_pixels: u64,
     /// Most bytes the decoder may hold for one image, as the crate estimates
     /// them before decoding: the output buffer, the decoder's buffers that
-    /// grow with the image, such as JPEG coefficients, WebP planes and the
+    /// grow with the image, such as JPEG row buffers, WebP planes and the
     /// canvas of an animation, and a bound on the Huffman tables of a
     /// lossless WebP. The estimate is read from the source of the pinned
     /// decoder versions and checked against measured peaks; the crate
@@ -35,9 +35,6 @@ pub struct Limits {
     /// Most frames. A still image has one, so 1 refuses every animation
     /// and 0 refuses every image.
     pub max_frames: u32,
-    /// Most scans in a JPEG. Each scan of a progressive JPEG touches the
-    /// whole image again, so the work grows with the scan count.
-    pub max_scans: u32,
     /// Most bytes of accepted metadata, as stored in the file: the EXIF
     /// block, the ICC profile, JPEG comments and PNG text chunks together.
     /// The hub does not decode these bytes, so this bounds what they can
@@ -55,7 +52,6 @@ impl Limits {
         max_total_pixels: 1 << 26,
         max_decoded_bytes: 512 << 20,
         max_frames: 1,
-        max_scans: 64,
         max_metadata_bytes: 64 << 10,
     };
 }
@@ -84,8 +80,6 @@ pub enum Limit {
     DecodedBytes,
     /// [`Limits::max_frames`].
     Frames,
-    /// [`Limits::max_scans`].
-    Scans,
     /// [`Limits::max_metadata_bytes`].
     MetadataBytes,
 }
@@ -101,7 +95,6 @@ impl Limit {
             Self::TotalPixels => "total_pixels",
             Self::DecodedBytes => "decoded_bytes",
             Self::Frames => "frames",
-            Self::Scans => "scans",
             Self::MetadataBytes => "metadata_bytes",
         }
     }
