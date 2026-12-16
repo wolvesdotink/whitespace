@@ -736,9 +736,9 @@ pub async fn serve_until(
 /// `run` returns at most `config.shutdown_timeout` plus 5 seconds after
 /// the signal, plus 15 seconds more with hosted storage on: 5 for its
 /// metering step in flight and its last one, 5 for the release of its
-/// claim on the provider state and 5 for its pool. The tasks of requests still running at the deadline keep
-/// running while the pool closes, so some of them may still finish and
-/// answer in that window. When `run` returns, the process exits and the
+/// claim on the provider state and 5 for its pool. The tasks of requests
+/// still running at the deadline keep running while the pool closes, so
+/// some of them may still finish and answer in that window. When `run` returns, the process exits and the
 /// runtime drops the rest, which closes their connections without a
 /// response.
 pub async fn run(config: Config) -> Result<(), RunError> {

@@ -10,11 +10,18 @@
 //! [`first_step`] runs the first step at start, before restart recovery
 //! and before the hub serves, renews leases or sweeps, so the first step
 //! after a downtime charges every hold that ended meanwhile up to its end,
-//! and no hold that recovery or a renewal raises for the time before it. [`Meter`] then runs a step every
-//! `WS_STORAGE_METER_INTERVAL_SECS`, and one more at shutdown. A crash
-//! loses the served bytes counted since the last step that committed: one
-//! interval while steps succeed, more while they fail. Stored bytes lose
-//! nothing, see `ws_storage`'s metering docs.
+//! and no hold that recovery or a renewal raises for the time before it.
+//! [`Meter`] then runs a step every `WS_STORAGE_METER_INTERVAL_SECS`, and
+//! one more at shutdown. A crash loses the served bytes counted since the
+//! last step that committed: one interval while steps succeed, more while
+//! they fail. Stored bytes lose nothing, see `ws_storage`'s metering docs.
+//!
+//! Two limits bound a step: `WS_STORAGE_METER_READ_TIMEOUT_MS` the read of
+//! the holds, and `WS_STORAGE_METER_LOCK_TIMEOUT_MS` the part that holds
+//! account standings, see [`OutboxSink`]. A step that runs past either
+//! fails with [`StorageError::MeteringTimedOut`] and is logged as the
+//! error "metering step exceeded its statement timeout" with the setting
+//! to raise; a first step that does stops the start with the same words.
 //!
 //! No log line here names an account or a content id: an error is logged
 //! by its kind only.

@@ -121,6 +121,14 @@
 //! each served byte, once. Objects from before per-account accounting have
 //! no holds, so the platform's stored totals miss their bytes.
 //!
+//! # Time limits
+//!
+//! The one statement that reads the holds runs under
+//! [`ProviderOptions::meter_read_timeout`](crate::ProviderOptions), and
+//! a sink may bound its own part, as the hub's does. A step that runs past
+//! either fails with [`StorageError::MeteringTimedOut`] and commits
+//! nothing.
+//!
 //! # Which clock
 //!
 //! Stored bytes: UTC days of the provider clock (section 10.3), which
