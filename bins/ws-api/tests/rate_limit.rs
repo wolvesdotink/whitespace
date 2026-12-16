@@ -717,11 +717,20 @@ async fn every_route_is_counted_in_its_documented_class(pool: PgPool) {
     assert_eq!(counted, LimitClass::Other);
 }
 
-/// The status of `GET path` sent over TCP to `server`, from `local` if
-/// given, or `None` if the platform cannot bind that address.
-async fn status_over_tcp(server: SocketAddr, local: Option<IpAddr>, path: &str) -> Option<u16> {
+/// The status and body of `GET path` sent over TCP to `server`, from
+/// `local` if given, or `None` if the platform cannot bind that address.
+async fn get_over_tcp(
+    server: SocketAddr,
+    local: Option<IpAddr>,
+    path: &str,
+) -> Option<(u16, String)> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let socket = tokio::net::TcpSocket::new_v4().unwrap_or_else(|err| panic!("{err}"));
+    let socket = if server.is_ipv4() {
+        tokio::net::TcpSocket::new_v4()
+    } else {
+        tokio::net::TcpSocket::new_v6()
+    }
+    .unwrap_or_else(|err| panic!("{err}"));
     if let Some(local) = local {
         socket.bind(SocketAddr::new(local, 0)).ok()?;
     }
@@ -744,27 +753,62 @@ async fn status_over_tcp(server: SocketAddr, local: Option<IpAddr>, path: &str) 
     let status = text
         .strip_prefix("HTTP/1.1 ")
         .and_then(|rest| rest.get(..3))
-        .and_then(|code| code.parse().ok());
-    Some(status.unwrap_or_else(|| panic!("no status line: {text}")))
+        .and_then(|code| code.parse().ok())
+        .unwrap_or_else(|| panic!("no status line: {text}"));
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.to_owned())
+        .unwrap_or_default();
+    Some((status, body))
+}
+
+async fn status_over_tcp(server: SocketAddr, local: Option<IpAddr>, path: &str) -> Option<u16> {
+    get_over_tcp(server, local, path)
+        .await
+        .map(|(status, _)| status)
+}
+
+/// Serves `app` on `listener` with the accept loop of `ws-api`.
+fn serve(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+    shutdown: &ws_core::CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    let storage = ws_storage_http::Limits::default();
+    tokio::spawn(ws_api::serve(
+        listener,
+        app,
+        ws_storage_http::ConnectionAdmission::new(&storage),
+        storage.header_read_timeout,
+        shutdown.clone(),
+    ))
 }
 
 #[sqlx::test(migrations = false)]
 async fn the_accept_loop_tells_clients_apart_by_their_address(pool: PgPool) {
     let (setup, _clock) = start(pool, limits(&[(LimitClass::Health, client(1, 60))])).await;
+    // The hub, and a route outside its layers that echoes the peer the
+    // accept loop handed to the request, which the limiter reads too.
+    let app = axum::Router::new()
+        .route(
+            "/peer",
+            axum::routing::get(|ConnectInfo(peer): ConnectInfo<SocketAddr>| async move {
+                peer.ip().to_string()
+            }),
+        )
+        .merge(setup.app.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     let server = listener.local_addr().unwrap_or_else(|err| panic!("{err}"));
     let shutdown = ws_core::CancellationToken::new();
-    let storage = ws_storage_http::Limits::default();
-    let serving = tokio::spawn(ws_api::serve(
-        listener,
-        setup.app.clone(),
-        ws_storage_http::ConnectionAdmission::new(&storage),
-        storage.header_read_timeout,
-        shutdown.clone(),
-    ));
+    let mut serving = vec![serve(listener, app.clone(), &shutdown)];
     let loopback = Some(IpAddr::from([127, 0, 0, 1]));
+    assert_eq!(
+        get_over_tcp(server, loopback, "/peer").await,
+        Some((200, "127.0.0.1".to_owned())),
+        "the request does not carry its peer"
+    );
     assert_eq!(
         status_over_tcp(server, loopback, "/healthz").await,
         Some(200)
@@ -775,12 +819,31 @@ async fn the_accept_loop_tells_clients_apart_by_their_address(pool: PgPool) {
         status_over_tcp(server, loopback, "/healthz").await,
         Some(429)
     );
-    match status_over_tcp(server, Some(IpAddr::from([127, 0, 0, 2])), "/healthz").await {
-        Some(status) => assert_eq!(status, 200, "another address has its own budget"),
-        None => eprintln!("127.0.0.2 cannot be bound here; only one address was checked"),
-    }
+    // Another address has its own budget: 127.0.0.2 where it can be bound,
+    // else ::1 over a second listener of the same hub.
+    let other = match status_over_tcp(server, Some(IpAddr::from([127, 0, 0, 2])), "/healthz").await
+    {
+        Some(status) => status,
+        None => {
+            let listener = tokio::net::TcpListener::bind("[::1]:0")
+                .await
+                .unwrap_or_else(|err| panic!("neither 127.0.0.2 nor ::1 can be bound: {err}"));
+            let v6 = listener.local_addr().unwrap_or_else(|err| panic!("{err}"));
+            serving.push(serve(listener, app, &shutdown));
+            assert_eq!(
+                get_over_tcp(v6, None, "/peer").await,
+                Some((200, "::1".to_owned()))
+            );
+            status_over_tcp(v6, None, "/healthz")
+                .await
+                .unwrap_or_else(|| panic!("no answer over ::1"))
+        }
+    };
+    assert_eq!(other, 200, "another address has its own budget");
     shutdown.cancel();
-    serving.await.unwrap_or_else(|err| panic!("{err}"));
+    for task in serving {
+        task.await.unwrap_or_else(|err| panic!("{err}"));
+    }
 }
 
 /// A module that forgot to classify its route.
