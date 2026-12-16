@@ -137,7 +137,7 @@
   "account.signOut": "Auf diesem Gerät abmelden",
   "account.signingOut": "Wird abgemeldet …",
   "account.confirm": "Auf diesem Gerät abmelden? In dieser Version kannst du dich hier nicht wieder anmelden.",
-  "account.confirmUnsent": "Auf diesem Gerät abmelden? In dieser Version kannst du dich hier nicht wieder anmelden. Dein letzter Beitrag ist vielleicht nicht bei Whitespace angekommen: Nach dem Abmelden kann die App ihn nicht mehr noch einmal senden und nicht prüfen, ob er angekommen ist.",
+  "account.confirmUnsent": "Auf diesem Gerät abmelden? In dieser Version kannst du dich hier nicht wieder anmelden. Dein letzter Beitrag ist vielleicht nicht bei Whitespace angekommen: Nach dem Abmelden kann die App ihn weder noch einmal senden noch prüfen, ob er angekommen ist.",
   "signedOut.title": "Du hast dich auf diesem Gerät abgemeldet",
   "signedOut.body": "Dieser Browser hat noch den Schlüssel, der zeigt, dass das Konto dir gehört, aber keinen Geräteschlüssel. Deshalb kann er nicht für dein Konto handeln.",
   "signedOut.notYet": "Sich wieder anzumelden geht in dieser Version noch nicht.",

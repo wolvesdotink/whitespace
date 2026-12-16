@@ -170,7 +170,7 @@
   "compose.sendAgain": "Send again",
   "compose.edit": "Edit the post",
   "compose.checking": "Checking…",
-  "compose.unknown": "Whitespace did not answer, so the app cannot tell yet whether your post was published. Sending it again cannot publish it twice. If you choose to edit it, the app first asks Whitespace whether it has the post. If it has, your post stays published as it is.",
+  "compose.unknown": "Whitespace did not answer, so the app cannot tell yet whether your post was published. Sending it again cannot publish it twice. If you choose to edit it, the app first asks Whitespace whether it has the post. If it does, your post stays published as it is.",
   "compose.absent": "Whitespace does not have the post. You can edit it now.",
   "compose.language": "Language: {language}",
   "compose.languageNone": "Not stated",
