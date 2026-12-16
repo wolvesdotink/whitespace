@@ -50,4 +50,4 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Expo packages added with `npx expo install`; no analytics or tracking SDKs | review |
 | Tests claim behaviour; state changes converge | review, see `docs/engineering.md` |
 
-A finding that is right to keep takes `check-allow(<rule>): <reason>` on its line or the line above. Add a row here when you add a check.
+A finding of a per-line rule of `scripts/rules.mjs` that is right to keep takes `check-allow(<rule>): <reason>`, with a reason of at least three words, after the code on its line or alone on the line above. `type-assertion` and `hostile-lints` take no marker: see docs/engineering.md. Add a row here when you add a check.

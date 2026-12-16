@@ -24,9 +24,11 @@ import {
 } from "./rules.mjs";
 
 const lines = (findings) => findings.map(({ rule, line }) => `${rule}:${line}`);
+// Built at run time, so this file holds no em dash for the rule to find.
+const EM = String.fromCodePoint(0x2014);
 
 test("em dashes are caught, en dashes and hyphens pass", () => {
-  assert.deepEqual(lines(emDash("a.md", "ok - fine\nnot \u2014 this\n1\u20132")), ["em-dash:2"]);
+  assert.deepEqual(lines(emDash("a.md", `ok - fine\nnot ${EM} this\n1\u20132`)), ["em-dash:2"]);
 });
 
 test("home directories are caught, relative paths and the CI runner pass", () => {
@@ -68,8 +70,28 @@ test("a marker with a reason keeps a finding, a marker without one does not", ()
   assert.deepEqual(headingCase("a.md", kept), []);
   const bare = "<!-- check-allow(heading-case): -->\n## Liquid Glass";
   assert.deepEqual(lines(headingCase("a.md", bare)), ["heading-case:2"]);
-  const other = "<!-- check-allow(em-dash): a reason -->\n## Liquid Glass";
+  const other = "<!-- check-allow(em-dash): a reason here -->\n## Liquid Glass";
   assert.deepEqual(lines(headingCase("a.md", other)), ["heading-case:2"]);
+});
+
+test("a marker covers one line, and its reason has at least three words", () => {
+  // The past mistakes: one marker at the end of a line hid an em dash on
+  // that line and one on the next, and a reason of three letters passed.
+  const after = `a ${EM} b <!-- check-allow(em-dash): quoted from the spec -->\nc ${EM} d`;
+  assert.deepEqual(lines(emDash("a.md", after)), ["em-dash:2"]);
+  for (const reason of ["abc", "yes", "a quote"]) {
+    const short = `a ${EM} b <!-- check-allow(em-dash): ${reason} -->`;
+    assert.deepEqual(lines(emDash("a.md", short)), ["em-dash:1"], reason);
+  }
+  // A marker alone on its line covers the next line only.
+  const alone = ["// check-allow(em-dash): quoted from the spec", `x ${EM} y`, `z ${EM} w`].join(
+    "\n",
+  );
+  assert.deepEqual(lines(emDash("a.rs", alone)), ["em-dash:3"]);
+  for (const opener of ["//", "#", "<!--", "/*", " *", "--"]) {
+    const text = `${opener} check-allow(em-dash): quoted from the spec\nx ${EM} y`;
+    assert.deepEqual(emDash("a.txt", text), [], opener);
+  }
 });
 
 test("URLs with credentials are caught: the fixture that once failed the secret scan", () => {

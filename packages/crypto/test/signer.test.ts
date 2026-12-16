@@ -161,7 +161,7 @@ test("the default clock is the device clock in seconds", async () => {
   // check-allow(test-clock): the default signer reads the system clock, which is what this test claims.
   const before = Math.floor(Date.now() / 1000);
   await client.get("/social/following", { query: { limit: 5 } });
-  // check-allow(test-clock): see above.
+  // check-allow(test-clock): the default signer again.
   const after = Math.floor(Date.now() / 1000);
   const time = fields(sent[0]?.header ?? "").time;
   expect(time).toBeGreaterThanOrEqual(before);

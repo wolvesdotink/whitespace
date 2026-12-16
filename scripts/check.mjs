@@ -99,7 +99,7 @@ for (const { rule, path, line, message } of findings) {
 }
 if (findings.length > 0) {
   console.error(
-    `\n${findings.length} finding(s). To keep one on purpose, add \`check-allow(<rule>): <reason>\` in a comment on its line or the line above.`,
+    `\n${findings.length} finding(s). To keep a finding of a per-line rule on purpose, add \`check-allow(<rule>): <reason>\`, with a reason of at least three words, in a comment after the code on its line or alone on the line above. type-assertion and hostile-lints take no marker: see docs/engineering.md.`,
   );
   process.exit(1);
 }

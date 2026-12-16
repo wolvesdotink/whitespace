@@ -84,7 +84,7 @@ A review looks for what the tests cannot see: a wrong shape, a missing case, a r
 
 ## Encode the lesson
 
-When the same mistake comes back, make a machine catch it. Prefer, in order: a type, a compiler or clippy lint, a Biome rule, a test, a rule in `scripts/rules.mjs`, a CI job. Each check names the file and line and says what to write instead. When a check finds a place that is right as it is, mark that place, with the reason, on its line or the line above:
+When the same mistake comes back, make a machine catch it. Prefer, in order: a type, a compiler or clippy lint, a Biome rule, a test, a rule in `scripts/rules.mjs`, a CI job. Each check names the file and line and says what to write instead. When a check of `scripts/rules.mjs` finds a place that is right as it is, mark that place with a reason of at least three words: in a comment after the code on its line, which covers that line, or in a comment alone on the line above, which covers the next line only:
 
 ```text
 // check-allow(test-clock): the hub checks signatures against the system clock.

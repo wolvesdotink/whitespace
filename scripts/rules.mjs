@@ -2,21 +2,34 @@
 // tracked file's path and text to findings, so scripts/rules.test.mjs can
 // call it on small sources and see it fail. AGENTS.md lists every rule.
 //
-// A finding that is right to keep takes a marker on its line or on the line
-// above: `check-allow(<rule>): <reason>`. The reason is required.
+// A finding that is right to keep takes a marker: `check-allow(<rule>):
+// <reason>`, with a reason of at least three words. A marker after code
+// covers its own line; a marker alone on its line covers the next line.
 
 /** @typedef {{ rule: string, path: string, line: number, message: string }} Finding */
 
 const MARKER = /check-allow\(([a-z-]+)\):\s*(\S.*)?$/;
+// What may stand before a marker that is alone on its line: a comment opener.
+const ALONE = /^\s*(?:\/\/[/!]?|#|<!--|\/\*+|\*|--)?\s*$/;
 
-/** Whether line `index` (0-based) or the line above carries a marker for `rule` with a reason. */
+/** Words in a reason; three make the shortest reason that says why. */
+const words = (reason) => reason.match(/\p{L}[\p{L}\p{N}'-]*/gu)?.length ?? 0;
+
+/** The marker on `line` for `rule` with a reason, and whether it stands alone. */
+function marker(line, rule) {
+  const found = line?.match(MARKER);
+  if (found?.[1] !== rule) return undefined;
+  const reason = found[2]?.replace(/(?:-->|\*\/)\s*$/, "") ?? "";
+  if (words(reason) < 3) return undefined;
+  return { alone: ALONE.test(line.slice(0, found.index)) };
+}
+
+/**
+ * Whether a marker for `rule` covers line `index` (0-based): one on the
+ * line itself, or one alone on the line above.
+ */
 function allowed(lines, index, rule) {
-  for (const candidate of [lines[index], lines[index - 1]]) {
-    const found = candidate?.match(MARKER);
-    const reason = found?.[2]?.replace(/(?:-->|\*\/)\s*$/, "") ?? "";
-    if (found?.[1] === rule && /\p{L}{3,}/u.test(reason)) return true;
-  }
-  return false;
+  return marker(lines[index], rule) !== undefined || marker(lines[index - 1], rule)?.alone === true;
 }
 
 /** Findings for every line that matches `pattern`, minus the lines a marker allows. */
@@ -530,9 +543,6 @@ export const HOSTILE_LINTS = `// Bytes from strangers reach this crate. In code 
 // The lints of HOSTILE_LINTS, and the groups that would turn them off too.
 const HOSTILE_LINT_NAMES = [...HOSTILE_LINTS.matchAll(/clippy::[a-z_]+/g)].map((m) => m[0]);
 const LINT_GROUPS = ["clippy::restriction", "warnings"];
-
-/** Words in a reason; three make the shortest reason that says why. */
-const words = (reason) => reason.match(/\p{L}[\p{L}\p{N}'-]*/gu)?.length ?? 0;
 
 // What an exception may sit on: one statement or one `const` item, never an
 // item that holds more code (a function, a module, an impl block).
