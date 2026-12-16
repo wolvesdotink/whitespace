@@ -814,9 +814,10 @@ export interface paths {
         };
         /**
          * Readiness: the process can serve requests because the database answers.
-         * @description The answer comes from a result at most one second old. At most one
-         *     `SELECT 1` runs at a time, and probes that arrive meanwhile share its
-         *     result, so a flood of probes costs no database work.
+         * @description The answer comes from a check that ended at most one second ago. At
+         *     most one `SELECT 1` runs at a time, probes that arrive meanwhile share
+         *     its result, and a probe that goes away does not cancel it, so a flood
+         *     of probes costs at most one `SELECT 1` at a time, about one a second.
          */
         get: operations["readyz"];
         put?: never;
@@ -3979,7 +3980,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The database answered within the last second. */
+            /** @description The database answered the last check, which ended at most one second ago. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3997,7 +3998,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The database did not answer the last check, at most one second ago. */
+            /** @description The database did not answer the last check, which ended at most one second ago. */
             503: {
                 headers: {
                     [name: string]: unknown;
