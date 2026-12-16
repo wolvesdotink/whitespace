@@ -48,6 +48,7 @@
 //!   of downloads, [`Limits::download_write_timeout`], has no effect.
 
 use std::future::Future;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
@@ -756,9 +757,42 @@ pub async fn serve_connection_until<I>(
 ) where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    serve_peer_until(io, None, router, header_read_timeout, shutdown).await;
+}
+
+/// Like [`serve_connection_until`], and puts the address of the peer into
+/// each request as axum's [`ConnectInfo`](axum::extract::ConnectInfo), so
+/// that a layer of the host can tell clients apart, such as the hub's rate
+/// limit.
+pub async fn serve_connection_from<I>(
+    io: I,
+    peer: SocketAddr,
+    router: Router,
+    header_read_timeout: Duration,
+    shutdown: impl Future<Output = ()> + Send,
+) where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    serve_peer_until(io, Some(peer), router, header_read_timeout, shutdown).await;
+}
+
+async fn serve_peer_until<I>(
+    io: I,
+    peer: Option<SocketAddr>,
+    router: Router,
+    header_read_timeout: Duration,
+    shutdown: impl Future<Output = ()> + Send,
+) where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let (handle, aborted, io) = ConnectionAbort::new(io);
     let service = tower::service_fn(move |mut request: Request<hyper::body::Incoming>| {
         request.extensions_mut().insert(handle.clone());
+        if let Some(peer) = peer {
+            request
+                .extensions_mut()
+                .insert(axum::extract::ConnectInfo(peer));
+        }
         router.clone().oneshot(request.map(axum::body::Body::new))
     });
     let connection = http1::Builder::new()

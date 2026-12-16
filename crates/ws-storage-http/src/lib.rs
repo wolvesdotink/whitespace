@@ -109,7 +109,8 @@ pub use problem::status_of;
 pub use range::parse_range;
 pub use serve::{
     ConnectionAbort, ConnectionAborted, ConnectionAdmission, ConnectionPermit,
-    MAX_CONNECTION_BUFFER, TrackedIo, serve, serve_connection, serve_connection_until,
+    MAX_CONNECTION_BUFFER, TrackedIo, serve, serve_connection, serve_connection_from,
+    serve_connection_until,
 };
 
 /// The protocol versions the adapter speaks.
