@@ -18,7 +18,9 @@
 //! 3. The amounts of the active accounts, then the platform amounts, each
 //!    in one statement that adds to the existing row. The rows come in key
 //!    order (see [`Batch`]), so two handlers that add to the same rows take
-//!    their locks in the same order.
+//!    their locks in the same order. A total stops at the largest `u128`
+//!    rather than fail (see `MAX_AMOUNT` in `totals.rs`): a delivery that
+//!    failed for good would block the erasure of every account it names.
 //!
 //! Every platform amount of a day touches the same row, so handlers that
 //! add to one day run one after the other from that statement to their
@@ -42,7 +44,7 @@ use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
 use crate::text;
-use crate::totals::Batch;
+use crate::totals::{Batch, MAX_AMOUNT};
 
 /// What [`record`] did with an event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,12 +129,14 @@ pub(crate) async fn record(
              FROM unnest($1::bytea[], $2::date[], $3::text[], $4::text[]) \
                  WITH ORDINALITY AS u (a, d, k, n, i) \
              ORDER BY i \
-             ON CONFLICT (account, day, kind) DO UPDATE SET amount = t.amount + EXCLUDED.amount",
+             ON CONFLICT (account, day, kind) \
+                 DO UPDATE SET amount = LEAST(t.amount + EXCLUDED.amount, $5::numeric)",
         )
         .bind(&ids)
         .bind(&days)
         .bind(&kinds)
         .bind(&amounts)
+        .bind(MAX_AMOUNT.to_string())
         .execute(&mut *tx)
         .await?;
     }
@@ -149,11 +153,13 @@ pub(crate) async fn record(
              SELECT d, k, n::numeric \
              FROM unnest($1::date[], $2::text[], $3::text[]) WITH ORDINALITY AS u (d, k, n, i) \
              ORDER BY i \
-             ON CONFLICT (day, kind) DO UPDATE SET amount = t.amount + EXCLUDED.amount",
+             ON CONFLICT (day, kind) \
+                 DO UPDATE SET amount = LEAST(t.amount + EXCLUDED.amount, $4::numeric)",
         )
         .bind(&days)
         .bind(&kinds)
         .bind(&amounts)
+        .bind(MAX_AMOUNT.to_string())
         .execute(&mut *tx)
         .await?;
     }

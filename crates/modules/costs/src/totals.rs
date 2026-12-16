@@ -24,9 +24,9 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
-    /// The entries of `event` summed per key, without zero amounts.
-    /// Refuses an event with an entry that does not parse, or whose sums
-    /// do not fit.
+    /// The entries of `event` summed per key, without zero amounts. A sum
+    /// stops at [`MAX_AMOUNT`]. Refuses an event with an entry that does
+    /// not parse.
     pub(crate) fn of(event: &UsageRecorded) -> Result<Self, &'static str> {
         let mut batch = Self::default();
         for entry in &event.entries {
@@ -58,10 +58,14 @@ impl Batch {
     }
 }
 
+/// The largest amount a total holds: the largest `u128`. A sum that would
+/// pass it stops there, here and in the store. A refusal instead would
+/// leave the delivery failing for good, and an erasure of an account the
+/// event names would wait for it forever.
+pub(crate) const MAX_AMOUNT: u128 = u128::MAX;
+
 fn add(total: &mut u128, amount: u128) -> Result<(), &'static str> {
-    *total = total
-        .checked_add(amount)
-        .ok_or("a usage sum above the u128 range")?;
+    *total = total.saturating_add(amount);
     Ok(())
 }
 
@@ -96,11 +100,13 @@ pub(crate) mod model {
             }
             for (key, amount) in &batch.accounts {
                 if !deleted.contains(&key.0) {
-                    *self.accounts.entry(*key).or_default() += amount;
+                    let total = self.accounts.entry(*key).or_default();
+                    *total = total.saturating_add(*amount);
                 }
             }
             for (key, amount) in &batch.platform {
-                *self.platform.entry(*key).or_default() += amount;
+                let total = self.platform.entry(*key).or_default();
+                *total = total.saturating_add(*amount);
             }
         }
 
