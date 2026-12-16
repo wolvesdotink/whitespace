@@ -1,5 +1,5 @@
 import { expect, test } from "../fixtures";
-import { expectTabs, hubSignOut, newProfile, openApp } from "../support/app";
+import { expectTabs, expectWelcome, hubSignOut, newProfile, openApp } from "../support/app";
 import { tabTo, walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
@@ -13,6 +13,8 @@ test("every screen from onboarding to signing out works with the keyboard alone,
 }) => {
   const profile = newProfile("Kim Keys");
   await openApp(page);
+  await expectWelcome(page);
+  await expect(page.getByRole("button", { name: text("welcome.create") })).toBeEnabled();
   await walkScreen(page, "welcome");
   await tabTo(page, exact(text("welcome.create")));
   await shoot(page, "welcome focus");
@@ -39,6 +41,9 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   await page.keyboard.press("Enter");
   await expectTabs(page);
 
+  // The stories row and the empty feed come from the hub after the tabs show.
+  await expect(page.getByTestId("story-own")).toBeVisible();
+  await expect(page.getByRole("button", { name: text("feed.emptyAction") })).toBeVisible();
   await walkScreen(page, "home");
   // The tab bar is one stop; the arrow keys and End move within it.
   await tabTo(page, /^tab "/);
@@ -49,6 +54,7 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("profile-header")).toBeVisible();
 
+  await expect(page.getByTestId("own-timeline")).toBeVisible();
   await walkScreen(page, "profile");
   await tabTo(page, exact(text("ownProfile.edit")));
   await page.keyboard.press("Enter");

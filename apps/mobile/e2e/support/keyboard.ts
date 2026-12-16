@@ -66,8 +66,10 @@ async function focusedAfterMove(page: Page): Promise<Focused | null> {
     const before = looks.get(active);
     const now = look(active);
     let hidden: string | null = null;
-    if (before === undefined) hidden = "it was never seen unfocused";
-    else if (
+    if (before === undefined) {
+      hidden =
+        "it was never seen unfocused: it appeared after the walk began, so wait for the screen first";
+    } else if (
       !(now.drawn && now.outline !== before.outline) &&
       now.shadow === before.shadow &&
       now.border === before.border &&
@@ -161,7 +163,7 @@ async function axNodes(page: Page): Promise<AxNode[]> {
 
 /**
  * Tabs through every stop of the screen until focus comes back to the first
- * one, and checks that:
+ * one. Call it once the screen shows all its controls. It checks that:
  *
  * - every enabled control the accessibility tree reports was reached; the
  *   tabs of a tab list count as one control, since the list is one stop
