@@ -1,3 +1,4 @@
+import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, renderRouter, screen } from "expo-router/testing-library";
 import { Platform } from "react-native";
 import { ROUTES } from "../testing/routes";
@@ -71,6 +72,19 @@ describe.each(LANGUAGES)("in %s", (language, tag) => {
       expect(screen.getByRole("button", { name: tab.spoken[language] })).toBeOnTheScreen();
     }
   });
+
+  it.each(["/u/alice", "/followers", "/following"])(
+    "says at %s that this build has no accounts, with a way back",
+    async (url) => {
+      await renderAt([tag], url);
+      expect(screen.getByRole("heading", { name: NO_ACCOUNTS[language] })).toBeOnTheScreen();
+      expect(screen).toHavePathname(url);
+      await fireEvent.press(
+        screen.getByRole("button", { name: MESSAGES[language]["common.back"] }),
+      );
+      expect(screen).toHavePathname("/");
+    },
+  );
 
   it("names the tabs on iOS with their position and selects the current one", async () => {
     await renderAt([tag], "/messages");

@@ -243,15 +243,12 @@ function Routes({
   return (
     <Stack screenOptions={STACK_OPTIONS}>
       {/* A start during onboarding lands on the tabs' URL, so it names
-          where to go instead of the first screen that is open. */}
+          where to go instead of the first screen that is open. The pages
+          outside the tabs are open while the session loads and where no
+          account can exist, so a shared link keeps its place and says why
+          it cannot show yet. */}
       <Stack.Protected guard={!onboarding} redirectTo="welcome">
         <Stack.Screen name="(tabs)" />
-      </Stack.Protected>
-      <Stack.Protected guard={signedIn}>
-        <Stack.Screen
-          name="edit-profile"
-          options={{ title: intl.formatMessage({ id: "editProfile.title" }) }}
-        />
         <Stack.Screen
           name="u/[handle]"
           options={{ title: intl.formatMessage({ id: "accountPage.tabTitle" }) }}
@@ -263,6 +260,12 @@ function Routes({
         <Stack.Screen
           name="following"
           options={{ title: intl.formatMessage({ id: "people.followingTitle" }) }}
+        />
+      </Stack.Protected>
+      <Stack.Protected guard={signedIn}>
+        <Stack.Screen
+          name="edit-profile"
+          options={{ title: intl.formatMessage({ id: "editProfile.title" }) }}
         />
       </Stack.Protected>
       <Stack.Protected guard={onboarding}>
