@@ -97,7 +97,8 @@ export class DraftStore {
   /**
    * After a lost answer: asks the hub for the kept post before the text
    * opens, since an edited post would be a second one. If the hub has it,
-   * it is published and the draft empties; if the hub answers that it has
+   * it is published and the draft empties (`readOwnPost` answers only with
+   * the verified post asked for); if the hub answers that it has
    * no such post, the text opens. Any other answer says nothing about the
    * post: the draft stays `unknown` with the problem.
    */
@@ -111,11 +112,8 @@ export class DraftStore {
       this.#set({ ...this.#draft, sending: { kind: "unknown", post, problem: answer.problem } });
     } else if (answer.value === null) {
       this.#set({ ...this.#draft, sending: { kind: "idle", problem: null } });
-    } else if (answer.value.kind !== "unverified" && answer.value.id === post.postId) {
-      this.#published();
     } else {
-      const problem = { kind: "unexpected" } as const;
-      this.#set({ ...this.#draft, sending: { kind: "unknown", post, problem } });
+      this.#published();
     }
   }
 

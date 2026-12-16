@@ -91,7 +91,8 @@ export interface AccountApi {
    * One of the account's own posts by its id, verified against the own root
    * key, or `null` if the hub answers that it serves no post with this id:
    * one it never published, or one deleted since. A post that does not
-   * verify is a problem, not an answer.
+   * verify, or another post than the one asked for, is a problem, not an
+   * answer, so the caller can take a post for the one it asked for.
    */
   readOwnPost(postId: string): Promise<Outcome<Post | null>>;
   /** One page of another account's posts, newest first. */

@@ -421,24 +421,19 @@ describe("DraftStore", () => {
     expect(draft.getSnapshot().text).toBe("Not there, changed");
   });
 
-  it.each<[string, Outcome<Post | null>]>([
-    ["fails", refused({ kind: "rate_limited" })],
-    ["is lost", refused({ kind: "unreachable" })],
-    ["names another post", { ok: true, value: textPost("other", OWN, "Other", 1_800_000_000) }],
-    [
-      "serves a post that does not verify",
-      { ok: true, value: { id: "post-1", kind: "unverified" } },
-    ],
-  ])("keeps the signed post and the text locked when the read %s", async (_, answer) => {
+  it.each<[string, Problem]>([
+    ["fails", { kind: "rate_limited" }],
+    ["is lost", { kind: "unreachable" }],
+    ["is not the post asked for", { kind: "unexpected" }],
+  ])("keeps the signed post and the text locked when the read %s", async (_, problem) => {
     const memory = memoryApi();
     memory.queue("publish", refused({ kind: "unreachable" }));
-    memory.queue("readOwnPost", answer);
+    memory.queue("readOwnPost", refused(problem));
     const draft = new DraftStore(memory.api, () => {});
     draft.setText("Kept");
     await draft.send(null);
     const kept = draft.getSnapshot().sending;
     await draft.edit();
-    const problem = answer.ok ? { kind: "unexpected" } : answer.problem;
     expect(draft.getSnapshot()).toEqual({
       text: "Kept",
       language: null,

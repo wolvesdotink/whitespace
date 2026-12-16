@@ -226,6 +226,34 @@ it("turns a taken handle into a field problem", async () => {
   second.dispose();
 });
 
+it("refuses another post of the account served for the one asked for", async () => {
+  const browser = newBrowser();
+  const env = environment(browser);
+  // A hub that answers the read of one post with another verified post of
+  // the same account.
+  let swap: { asked: string; served: string } | null = null;
+  const controller = new SessionController({
+    ...env,
+    fetch: (input, init) =>
+      env.fetch(swap === null ? input : input.replace(swap.asked, swap.served), init),
+  });
+  await controller.start();
+  await controller.create();
+  const state = controller.getState();
+  if (state.status !== "signed_in") throw new Error(state.status);
+  const asked = state.api.signText("The one asked for.", "en");
+  const served = state.api.signText("Another one.", "en");
+  if (!asked.ok || !served.ok) throw new Error("signing failed");
+  expect(await state.api.publish(asked.value)).toEqual({ ok: true, value: null });
+  expect(await state.api.publish(served.value)).toEqual({ ok: true, value: null });
+  swap = { asked: `/posts/${asked.value.postId}`, served: `/posts/${served.value.postId}` };
+  expect(await state.api.readOwnPost(asked.value.postId)).toEqual({
+    ok: false,
+    problem: { kind: "unexpected" },
+  });
+  controller.dispose();
+});
+
 it("publishes the same signed post once, however often it is sent, and never after a deletion", async () => {
   const browser = newBrowser();
   const statuses: number[] = [];
