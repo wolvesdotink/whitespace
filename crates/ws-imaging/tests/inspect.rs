@@ -214,8 +214,15 @@ fn jpeg_bombs() {
         inspect(&jpeg_set_size(&jpeg, 16, 65000), ImageType::Jpeg),
         Err(Refusal::OverLimit(Limit::Height))
     );
+    // Within the width and height limits, the data is far too short for the
+    // size, so the file is cut.
     assert_eq!(
         inspect(&jpeg_set_size(&jpeg, 16000, 16000), ImageType::Jpeg),
+        Err(Refusal::Truncated)
+    );
+    // With enough data for the size, the pixel limit refuses it.
+    assert_eq!(
+        inspect(&non_interleaved_jpeg(16000, 16000, 1), ImageType::Jpeg),
         Err(Refusal::OverLimit(Limit::Pixels))
     );
     // Within the defaults, but with small test limits.
@@ -256,6 +263,97 @@ fn jpeg_bombs() {
         Err(Refusal::OverLimit(Limit::Scans))
     );
     assert!(with_limits(few_scans, &jpeg, ImageType::Jpeg).is_ok());
+}
+
+/// A baseline JPEG whose first scan does not hold every component makes the
+/// decoder keep the coefficients of the whole image, as for a progressive
+/// one.
+#[test]
+fn non_interleaved_baseline_needs_room_for_coefficients() {
+    for components in [3u8, 4] {
+        let jpeg = non_interleaved_jpeg(64, 48, components);
+        let output = 64 * 48 * 3;
+        let coefficients = 64 * 48 * u64::from(components) * 2;
+        let tight = Limits {
+            max_decoded_bytes: output + coefficients - 1,
+            ..Limits::DEFAULT
+        };
+        assert_eq!(
+            with_limits(tight, &jpeg, ImageType::Jpeg),
+            Err(Refusal::OverLimit(Limit::DecodedBytes)),
+            "{components} components"
+        );
+        let enough = Limits {
+            max_decoded_bytes: output + coefficients,
+            ..Limits::DEFAULT
+        };
+        let info = with_limits(enough, &jpeg, ImageType::Jpeg).unwrap();
+        assert_eq!((info.width, info.height), (64, 48));
+    }
+    // One scan with every component needs no such room.
+    let interleaved = crafted_jpeg(
+        0xC0,
+        64,
+        48,
+        &[(1, 1); 3],
+        &[Scan {
+            components: vec![0, 1, 2],
+            spectral: (0, 63),
+            data: 64 * 48 / 64 * 3 * 2 / 8,
+        }],
+    );
+    let output_only = Limits {
+        max_decoded_bytes: 64 * 48 * 3,
+        ..Limits::DEFAULT
+    };
+    assert!(with_limits(output_only, &interleaved, ImageType::Jpeg).is_ok());
+}
+
+/// The decoder pads missing entropy-coded data with zeros, so the walk
+/// refuses a scan too short for the frame: under one bit per block.
+#[test]
+fn missing_entropy_data_is_truncated() {
+    // The frame header claims 8192 by 8192 pixels and the scan holds no
+    // data at all.
+    let empty = crafted_jpeg(
+        0xC0,
+        8192,
+        8192,
+        &[(1, 1)],
+        &[Scan {
+            components: vec![0],
+            spectral: (0, 63),
+            data: 0,
+        }],
+    );
+    assert!(empty.len() < 200);
+    assert_eq!(inspect(&empty, ImageType::Jpeg), Err(Refusal::Truncated));
+
+    // 256 by 256 grey pixels are 1024 blocks, so at least 128 bytes.
+    let scan = |data| {
+        crafted_jpeg(
+            0xC2,
+            256,
+            256,
+            &[(1, 1)],
+            &[Scan {
+                components: vec![0],
+                spectral: (0, 0),
+                data,
+            }],
+        )
+    };
+    assert_eq!(
+        inspect(&scan(127), ImageType::Jpeg),
+        Err(Refusal::Truncated)
+    );
+    assert!(inspect(&scan(128), ImageType::Jpeg).is_ok());
+
+    // A file cut halfway through its data, with an end marker appended.
+    let jpeg = non_interleaved_jpeg(512, 512, 1);
+    let mut cut = jpeg[..jpeg.len() / 2].to_vec();
+    cut.extend_from_slice(&[0xFF, 0xD9]);
+    assert_eq!(inspect(&cut, ImageType::Jpeg), Err(Refusal::Truncated));
 }
 
 #[test]

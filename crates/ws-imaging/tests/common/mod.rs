@@ -309,3 +309,80 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
     }
     hash
 }
+
+/// A JPEG scan for [`crafted_jpeg`]: the indices of its components in the
+/// frame, the spectral range, and the bytes of entropy-coded data.
+pub struct Scan {
+    pub components: Vec<u8>,
+    pub spectral: (u8, u8),
+    pub data: usize,
+}
+
+/// A JPEG built marker by marker, for inputs no encoder writes. `sof` is
+/// 0xC0 (baseline) or 0xC2 (progressive), `sampling` the sampling factors of
+/// each component. Every Huffman table holds one code of one bit for the
+/// symbol 0: a DC difference of 0, and an end of block. So a block costs
+/// two bits in a baseline scan and one in a progressive DC scan, and data
+/// of zero bytes decodes to a flat grey image.
+pub fn crafted_jpeg(
+    sof: u8,
+    width: u16,
+    height: u16,
+    sampling: &[(u8, u8)],
+    scans: &[Scan],
+) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xD8];
+    let segment = |out: &mut Vec<u8>, marker: u8, body: &[u8]| {
+        out.extend_from_slice(&[0xFF, marker]);
+        out.extend_from_slice(&((body.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(body);
+    };
+    let mut dqt = vec![0];
+    dqt.extend_from_slice(&[1; 64]);
+    segment(&mut out, 0xDB, &dqt);
+    let mut frame = vec![8];
+    frame.extend_from_slice(&height.to_be_bytes());
+    frame.extend_from_slice(&width.to_be_bytes());
+    frame.push(sampling.len() as u8);
+    for (i, &(h, v)) in sampling.iter().enumerate() {
+        frame.extend_from_slice(&[i as u8 + 1, (h << 4) | v, 0]);
+    }
+    segment(&mut out, sof, &frame);
+    for class in [0x00, 0x10] {
+        let mut dht = vec![class, 1];
+        dht.extend_from_slice(&[0; 15]);
+        dht.push(0);
+        segment(&mut out, 0xC4, &dht);
+    }
+    for scan in scans {
+        let mut sos = vec![scan.components.len() as u8];
+        for &c in &scan.components {
+            sos.extend_from_slice(&[c + 1, 0x00]);
+        }
+        sos.extend_from_slice(&[scan.spectral.0, scan.spectral.1, 0]);
+        segment(&mut out, 0xDA, &sos);
+        out.extend(std::iter::repeat_n(0u8, scan.data));
+    }
+    out.extend_from_slice(&[0xFF, 0xD9]);
+    out
+}
+
+/// A baseline JPEG of grey pixels whose components each have a scan of
+/// their own, with exactly the data each needs.
+pub fn non_interleaved_jpeg(width: u16, height: u16, components: u8) -> Vec<u8> {
+    let blocks = usize::from(width).div_ceil(8) * usize::from(height).div_ceil(8);
+    let scans: Vec<Scan> = (0..components)
+        .map(|c| Scan {
+            components: vec![c],
+            spectral: (0, 63),
+            data: (blocks * 2).div_ceil(8),
+        })
+        .collect();
+    crafted_jpeg(
+        0xC0,
+        width,
+        height,
+        &vec![(1, 1); components.into()],
+        &scans,
+    )
+}

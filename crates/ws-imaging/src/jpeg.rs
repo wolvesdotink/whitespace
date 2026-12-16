@@ -18,14 +18,64 @@ use crate::{
 
 /// What the marker walk found.
 struct Walk<'a> {
-    width: u32,
-    height: u32,
-    components: u8,
-    precision: u8,
-    progressive: bool,
+    frame: FrameHeader,
+    /// Scans in the file.
+    scans: u32,
+    /// Components in the first scan.
+    first_scan_components: u8,
     exif: Option<&'a [u8]>,
     icc_profile: bool,
     text: bool,
+}
+
+/// The frame header.
+struct FrameHeader {
+    width: u32,
+    height: u32,
+    precision: u8,
+    progressive: bool,
+    /// The horizontal and vertical sampling factors of each component, 1
+    /// to 4.
+    sampling: Vec<(u8, u8)>,
+}
+
+impl FrameHeader {
+    fn components(&self) -> u8 {
+        self.sampling.len() as u8
+    }
+
+    fn max_sampling(&self) -> (u64, u64) {
+        let h = self.sampling.iter().map(|s| s.0).max().unwrap_or(1);
+        let v = self.sampling.iter().map(|s| s.1).max().unwrap_or(1);
+        (u64::from(h), u64::from(v))
+    }
+
+    /// The 8 by 8 blocks of each component, as the decoder stores them for
+    /// the whole image: whole MCUs, so padded to the largest sampling
+    /// factors.
+    fn stored_blocks(&self) -> u64 {
+        let (h_max, v_max) = self.max_sampling();
+        let mcus_x = u64::from(self.width).div_ceil(8 * h_max);
+        let mcus_y = u64::from(self.height).div_ceil(8 * v_max);
+        self.sampling
+            .iter()
+            .map(|&(h, v)| mcus_x * mcus_y * u64::from(h) * u64::from(v))
+            .sum()
+    }
+
+    /// The 8 by 8 blocks that cover each component, without padding to
+    /// whole MCUs. A scan of one component codes exactly these.
+    fn covering_blocks(&self) -> u64 {
+        let (h_max, v_max) = self.max_sampling();
+        self.sampling
+            .iter()
+            .map(|&(h, v)| {
+                let width = (u64::from(self.width) * u64::from(h)).div_ceil(h_max);
+                let height = (u64::from(self.height) * u64::from(v)).div_ceil(v_max);
+                width.div_ceil(8) * height.div_ceil(8)
+            })
+            .sum()
+    }
 }
 
 const EXIF_ID: &[u8] = b"Exif\0\0";
@@ -38,8 +88,11 @@ const PHOTOSHOP_ID: &[u8] = b"Photoshop 3.0\0";
 
 fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
     let len = bytes.len();
-    let mut frame: Option<(u32, u32, u8, u8, bool)> = None;
+    let mut frame: Option<FrameHeader> = None;
     let mut scans = 0u32;
+    let mut first_scan_components = 0u8;
+    // Bytes of entropy-coded data in all scans, without restart markers.
+    let mut entropy_bytes = 0u64;
     let mut exif = None;
     let mut icc_profile = false;
     let mut text = false;
@@ -111,6 +164,18 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                         "a JPEG frame header of the wrong length",
                     ));
                 }
+                let sampling: Vec<(u8, u8)> = body[6..]
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|c| (c[1] >> 4, c[1] & 0x0F))
+                    .collect();
+                if sampling
+                    .iter()
+                    .any(|&(h, v)| !(1..=4).contains(&h) || !(1..=4).contains(&v))
+                {
+                    return Err(Refusal::Malformed("a JPEG sampling factor outside 1 to 4"));
+                }
                 if width == 0 || height == 0 {
                     return Err(Refusal::Malformed("a JPEG with width or height 0"));
                 }
@@ -125,17 +190,31 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
                 if height > limits.max_height {
                     return Err(Refusal::OverLimit(Limit::Height));
                 }
-                frame = Some((width, height, components, precision, marker == 0xC2));
+                frame = Some(FrameHeader {
+                    width,
+                    height,
+                    precision,
+                    progressive: marker == 0xC2,
+                    sampling,
+                });
             }
             0xDA => {
                 if frame.is_none() {
                     return Err(Refusal::Malformed("a JPEG scan before the frame header"));
                 }
+                let Some(&components) = body.first() else {
+                    return Err(Refusal::Malformed("a short JPEG scan header"));
+                };
                 scans += 1;
                 if scans > limits.max_scans {
                     return Err(Refusal::OverLimit(Limit::Scans));
                 }
-                i = skip_entropy_coded(bytes, i)?;
+                if scans == 1 {
+                    first_scan_components = components;
+                }
+                let (end, data) = skip_entropy_coded(bytes, i)?;
+                i = end;
+                entropy_bytes += data;
             }
             0xE1 => {
                 if let Some(block) = body.strip_prefix(EXIF_ID) {
@@ -155,18 +234,22 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
             _ => {}
         }
     }
-    let Some((width, height, components, precision, progressive)) = frame else {
+    let Some(frame) = frame else {
         return Err(Refusal::Malformed("a JPEG without a frame header"));
     };
     if scans == 0 {
         return Err(Refusal::Malformed("a JPEG without a scan"));
     }
+    // Every block of every component has its DC coefficient coded in some
+    // scan, with a Huffman code of at least one bit. Less data than that is
+    // a cut file, which the decoder would pad with zeros.
+    if entropy_bytes * 8 < frame.covering_blocks() {
+        return Err(Refusal::Truncated);
+    }
     Ok(Walk {
-        width,
-        height,
-        components,
-        precision,
-        progressive,
+        frame,
+        scans,
+        first_scan_components,
         exif,
         icc_profile,
         text,
@@ -174,20 +257,43 @@ fn walk<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Walk<'a>, Refusal> {
 }
 
 /// Returns the position of the marker that ends the entropy-coded data
-/// starting at `i`. Inside it, 0xFF is followed by 0x00 (a stuffed byte) or
-/// a restart marker.
-fn skip_entropy_coded(bytes: &[u8], mut i: usize) -> Result<usize, Refusal> {
+/// starting at `i`, and the bytes of data before it. Inside the data, 0xFF
+/// is followed by 0x00 (a stuffed byte, counted as one byte of data) or a
+/// restart marker (not counted).
+fn skip_entropy_coded(bytes: &[u8], mut i: usize) -> Result<(usize, u64), Refusal> {
+    let mut data = 0u64;
     loop {
         let Some(offset) = bytes[i..].iter().position(|&b| b == 0xFF) else {
             return Err(Refusal::Truncated);
         };
         let at = i + offset;
+        data += offset as u64;
         match bytes.get(at + 1) {
             None => return Err(Refusal::Truncated),
-            Some(0x00 | 0xD0..=0xD7) => i = at + 2,
-            Some(_) => return Ok(at),
+            Some(0x00) => {
+                data += 1;
+                i = at + 2;
+            }
+            Some(0xD0..=0xD7) => i = at + 2,
+            Some(_) => return Ok((at, data)),
         }
     }
+}
+
+/// The bytes zune-jpeg 0.5.15 holds for the image: the RGB output, and when
+/// it must buffer the whole image before colour conversion, 64 coefficients
+/// of 16 bits for every stored block of every component. It buffers a
+/// progressive JPEG, and a baseline JPEG whose first scan does not hold
+/// every component (`mcu.rs`, `all_components_in_first_scan`). The estimate
+/// also counts a baseline JPEG with more than one scan, which the decoder
+/// only buffers in the second case. Its other buffers hold a row of MCUs.
+fn decoded_bytes(walk: &Walk<'_>) -> u64 {
+    let frame = &walk.frame;
+    let mut bytes = u64::from(frame.width) * u64::from(frame.height) * 3;
+    if frame.progressive || walk.scans > 1 || walk.first_scan_components != frame.components() {
+        bytes += frame.stored_blocks() * 64 * 2;
+    }
+    bytes
 }
 
 pub(crate) fn decode(
@@ -201,15 +307,10 @@ pub(crate) fn decode(
         None => Orientation::Normal,
     };
 
-    // The decoder writes RGB, and a progressive JPEG also keeps 16-bit
-    // coefficients for every component, padded to whole 8 by 8 blocks.
-    let (w, h) = (u64::from(walk.width), u64::from(walk.height));
-    let mut decoded = w * h * 3;
-    if walk.progressive {
-        decoded += w.div_ceil(8) * 8 * h.div_ceil(8) * 8 * u64::from(walk.components) * 2;
-    }
+    let frame = &walk.frame;
+    let (w, h) = (u64::from(frame.width), u64::from(frame.height));
     limits
-        .check_frame(walk.width, walk.height, decoded)
+        .check_frame(frame.width, frame.height, decoded_bytes(&walk))
         .map_err(Refusal::OverLimit)?;
 
     let options = DecoderOptions::new_safe()
@@ -225,7 +326,7 @@ pub(crate) fn decode(
     let size = decoder
         .output_buffer_size()
         .ok_or(Refusal::Malformed("the JPEG headers do not decode"))?;
-    if decoder.dimensions() != Some((walk.width as usize, walk.height as usize))
+    if decoder.dimensions() != Some((frame.width as usize, frame.height as usize))
         || size as u64 != w * h * 3
     {
         return Err(Refusal::Malformed("the JPEG headers disagree"));
@@ -236,8 +337,8 @@ pub(crate) fn decode(
         .map_err(|_| Refusal::Malformed("the JPEG data does not decode"))?;
     sink(
         &Frame {
-            width: walk.width,
-            height: walk.height,
+            width: frame.width,
+            height: frame.height,
             layout: Layout::Rgb,
             pixels: &pixels,
         },
@@ -246,18 +347,18 @@ pub(crate) fn decode(
 
     Ok(ImageInfo {
         image_type: ImageType::Jpeg,
-        width: walk.width,
-        height: walk.height,
+        width: frame.width,
+        height: frame.height,
         orientation,
         has_alpha: false,
         frames: 1,
         colour: Colour {
-            model: match walk.components {
+            model: match frame.components() {
                 1 => ColourModel::Grey,
                 4 => ColourModel::Cmyk,
                 _ => ColourModel::Rgb,
             },
-            bit_depth: walk.precision,
+            bit_depth: frame.precision,
             icc_profile: walk.icc_profile,
         },
         metadata: Metadata {
