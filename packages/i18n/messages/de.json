@@ -131,6 +131,8 @@
   "timeline.emptyBody": "Deine Beiträge erscheinen hier, die neuesten zuerst.",
   "timeline.unverified": "Dieser Beitrag ließ sich nicht prüfen und wird deshalb nicht gezeigt.",
   "timeline.unsupported": "Dieser Beitrag hat Inhalte, die diese Version noch nicht zeigen kann.",
+  "timeline.image": "Bild: {alt}",
+  "timeline.imageWithoutAlt": "Ein Bild ohne Beschreibung.",
   "account.title": "Dieses Gerät",
   "account.body": "Abmelden löscht den Schlüssel dieses Geräts und sagt Whitespace, ihn nicht mehr anzunehmen.",
   "account.rootKeyStays": "Der Schlüssel, der zeigt, dass das Konto dir gehört, bleibt in diesem Browser. Sich auf diesem Gerät wieder anzumelden geht in dieser Version noch nicht.",

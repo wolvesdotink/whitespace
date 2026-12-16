@@ -15,6 +15,9 @@ import { environmentFor, newDevice, startedController } from "../testing/session
 import {
   AUTHOR,
   HUB_ROOT_KEY,
+  IMAGE_ALT,
+  IMAGE_POST_ID,
+  IMAGE_TEXT,
   REVOKED_POST_ID,
   ROOT_KEY_STATEMENT,
   SIGNED_AT,
@@ -69,7 +72,10 @@ describe("posts of other accounts", () => {
     const feed = await api.readFeed(null);
     expect(feed).toMatchObject({
       ok: true,
-      value: { posts: [{ kind: "text", author: AUTHOR, text: TEXT }], nextCursor: null },
+      value: {
+        posts: [{ kind: "text", author: AUTHOR, parts: [{ kind: "text", text: TEXT }] }],
+        nextCursor: null,
+      },
     });
     expect(await api.readPostsOf(AUTHOR, null)).toEqual(feed);
     expect(rootKeyRequests(hub, AUTHOR)).toBe(1);
@@ -84,10 +90,42 @@ describe("posts of other accounts", () => {
       value: {
         posts: [
           { kind: "unverified", id: REVOKED_POST_ID },
-          expect.objectContaining({ kind: "text", author: AUTHOR, text: TEXT }),
+          expect.objectContaining({
+            kind: "text",
+            author: AUTHOR,
+            parts: [{ kind: "text", text: TEXT }],
+          }),
         ],
         nextCursor: null,
       },
+    });
+  });
+
+  it("show a post with an image as its text and its image's alt text, checked with its manifest", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    hub.pages.set("feed", signedPage({ entries: ["image"] }));
+    expect(await api.readFeed(null)).toMatchObject({
+      ok: true,
+      value: {
+        posts: [
+          {
+            id: IMAGE_POST_ID,
+            kind: "text",
+            author: AUTHOR,
+            parts: [
+              { kind: "text", text: IMAGE_TEXT },
+              { kind: "image", altText: IMAGE_ALT },
+            ],
+          },
+        ],
+      },
+    });
+    // Without the manifest the post does not verify.
+    hub.pages.set("feed", signedPage({ entries: ["image"], withoutManifests: true }));
+    expect(await api.readFeed(null)).toMatchObject({
+      ok: true,
+      value: { posts: [{ id: IMAGE_POST_ID, kind: "unverified" }] },
     });
   });
 

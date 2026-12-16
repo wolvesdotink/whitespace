@@ -30,7 +30,9 @@ const post = () => screen.getByRole("button", { name: en["compose.post"] });
 /** What the hub received as the post's text and language. */
 const sent = (memory: ReturnType<typeof memoryApi>) =>
   (memory.world.posts.get(OWN) ?? []).map((p) =>
-    p.kind === "text" ? { text: p.text } : { kind: p.kind },
+    p.kind === "text"
+      ? { text: p.parts.map((part) => (part.kind === "text" ? part.text : "")).join("") }
+      : { kind: p.kind },
   );
 
 beforeEach(() => {

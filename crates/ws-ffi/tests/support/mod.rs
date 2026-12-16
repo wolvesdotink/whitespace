@@ -17,9 +17,12 @@ use ws_protocol::directory::{
 use ws_protocol::identity::{
     DeviceCertificate, DeviceRevocation, SignedDeviceCertificate, SignedDeviceRevocation,
 };
-use ws_protocol::post::{Block, LanguageTag, Post, Publication, Receipts, TextBlock};
+use ws_protocol::post::{
+    AspectRatio, Block, ImageBlock, LanguageTag, Post, Publication, Receipts, TextBlock,
+};
 use ws_protocol::{
-    AccountId, ContentId, ENVELOPE_MAGIC, ENVELOPE_VERSION, KeyId, StructureType, UnixTime,
+    AccountId, ContentId, ENVELOPE_MAGIC, ENVELOPE_VERSION, KeyId, Manifest, MediaType,
+    ObjectEntry, ObjectRole, StructureType, UnixTime,
 };
 
 /// The time the fixture is made for.
@@ -74,6 +77,8 @@ pub struct Published {
     pub record: Vec<u8>,
     pub standing: Vec<u8>,
     pub device_key_id: KeyId,
+    /// The manifest the post names, for a post with images.
+    pub manifest: Option<Vec<u8>>,
 }
 
 /// Everything the fixture holds.
@@ -88,6 +93,9 @@ pub struct Fixture {
     /// A post by a device key that the root key revoked before the hub
     /// received the post.
     pub revoked: Published,
+    /// A post with text and an image, by the device key in good standing,
+    /// with the manifest it names.
+    pub image: Published,
 }
 
 /// The seeded keys every fixture signs with.
@@ -230,6 +238,76 @@ impl Keys {
             record,
             standing,
             device_key_id: KeyId::of(device.verifying_key()),
+            manifest: None,
+        }
+    }
+
+    /// A post of `text` and one square image with `alt_text` by `device`,
+    /// naming a manifest of that image which `device` signed, created
+    /// 700 seconds before `now` and received 650 seconds before it. The
+    /// post is created, received and published at the offsets of `times`.
+    fn publish_image(
+        &self,
+        now: u64,
+        device: &SigningKey,
+        text: &str,
+        alt_text: &str,
+        times: [i64; 3],
+        standing: Vec<u8>,
+    ) -> Published {
+        let [created, received, published] = times;
+        let original = ContentId::of(b"the fixture's image");
+        let entry = ObjectEntry::new(
+            original,
+            1000,
+            MediaType::Jpeg,
+            ObjectRole::Original,
+            Vec::new(),
+        )
+        .unwrap();
+        let manifest = Manifest::new(self.account, at(now, -700), vec![entry]).unwrap();
+        let manifest = envelope(
+            StructureType::MediaManifest,
+            &manifest.to_payload_bytes().unwrap(),
+            device,
+        );
+        let manifest_id = ContentId::of(&manifest);
+        let post = Post::new(
+            self.account,
+            at(now, created),
+            Some(manifest_id),
+            vec![
+                Block::Text(TextBlock::new(text).unwrap()),
+                Block::Image(ImageBlock::new(original, AspectRatio::Square, alt_text).unwrap()),
+            ],
+        )
+        .unwrap()
+        .with_language(Some(LanguageTag::parse("en").unwrap()));
+        let post = envelope(
+            StructureType::Post,
+            &post.to_payload_bytes().unwrap(),
+            device,
+        );
+        let post_id = ContentId::of(&post);
+        let record = Publication::new(
+            post_id,
+            self.account,
+            Receipts::new(at(now, received), Some((manifest_id, at(now, -650)))),
+            at(now, published),
+        )
+        .unwrap();
+        let record = envelope(
+            StructureType::Publication,
+            &record.to_payload_bytes().unwrap(),
+            &self.media,
+        );
+        Published {
+            post,
+            post_id,
+            record,
+            standing,
+            device_key_id: KeyId::of(device.verifying_key()),
+            manifest: Some(manifest),
         }
     }
 }
@@ -269,6 +347,15 @@ impl Fixture {
             ),
         );
 
+        let image = k.publish_image(
+            NOW,
+            &k.device,
+            "A photo from the fixture.",
+            "A grey square.",
+            [-600, -500, -400],
+            k.standing(NOW, &k.device, None),
+        );
+
         Self {
             hub_root_key: k.hub_root.verifying_key().as_bytes().to_vec(),
             hub_key_certificates: k.hub_key_certificates(NOW),
@@ -277,6 +364,7 @@ impl Fixture {
             root_key_statement: k.root_key_statement(NOW),
             active,
             revoked,
+            image,
         }
     }
 
@@ -294,19 +382,24 @@ impl Fixture {
             "root_key_statement": hex(&self.root_key_statement),
             "active": published(&self.active),
             "revoked": published(&self.revoked),
+            "image": published(&self.image),
             "boundary": boundary.to_json(),
         })
     }
 }
 
 fn published(p: &Published) -> Value {
-    json!({
+    let mut value = json!({
         "post": hex(&p.post),
         "post_id": p.post_id.to_text(),
         "record": hex(&p.record),
         "standing": hex(&p.standing),
         "device_key_id": hex(p.device_key_id.as_bytes()),
-    })
+    });
+    if let Some(manifest) = &p.manifest {
+        value["manifest"] = json!(hex(manifest));
+    }
+    value
 }
 
 /// Answers made for a viewer whose clock reads [`MAX_JS_TIME`], with the

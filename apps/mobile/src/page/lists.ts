@@ -93,7 +93,15 @@ export function postItem(
       return {
         id: post.id,
         kind: "text",
-        text: post.text,
+        // An image shows as a sentence with its alt text until the app
+        // draws images.
+        text: post.parts
+          .map((part) => {
+            if (part.kind === "text") return part.text;
+            if (part.altText === "") return intl.formatMessage({ id: "timeline.imageWithoutAlt" });
+            return intl.formatMessage({ id: "timeline.image" }, { alt: part.altText });
+          })
+          .join("\n\n"),
         date: intl.formatDate(new Date(post.publishedAt * 1000), { dateStyle: "medium" }),
         ...extra,
       };

@@ -50,7 +50,14 @@ function profile(overrides: Partial<OwnProfile> = {}): OwnProfile {
 const NUMBERS = { follower_count: 3, following_count: 1, following_limit: 5000 } as OwnNumbers;
 
 function text(id: string, body: string, publishedAt = 1_800_000_000): Post {
-  return { id, kind: "text", author: "a".repeat(32), text: body, language: "en", publishedAt };
+  return {
+    id,
+    kind: "text",
+    author: "a".repeat(32),
+    parts: [{ kind: "text", text: body }],
+    language: "en",
+    publishedAt,
+  };
 }
 
 type Answers = {

@@ -31,20 +31,27 @@ export type OwnNumbers = components["schemas"]["CountsView"];
 /** A profile as anyone sees it. */
 export type PublicProfile = components["schemas"]["ProfileView"];
 
+/** One block of a verified post, as the app shows it. */
+export type PostPart =
+  | { readonly kind: "text"; readonly text: string }
+  /** An image, which the app shows as a placeholder with its alt text, empty when it has none. */
+  | { readonly kind: "image"; readonly altText: string };
+
 /** A post, after the client core verified it. `author` is the account id that signed it. */
 export type Post =
   | {
       readonly id: string;
       readonly kind: "text";
       readonly author: string;
-      readonly text: string;
+      /** Its text and image blocks, in order. */
+      readonly parts: readonly PostPart[];
       readonly language: string | null;
       /** When the hub published it, in seconds since the Unix epoch. */
       readonly publishedAt: number;
     }
   /** A post that did not verify. The app shows that, and none of its content. */
   | { readonly id: string; readonly kind: "unverified" }
-  /** A post that verified but has no text, such as one with only photos, which the app cannot show yet. */
+  /** A post that verified but has no text or image block, which the app cannot show yet. */
   | { readonly id: string; readonly kind: "unsupported"; readonly author: string };
 
 /** A post whose signature verified, so its author is the account that signed it. */
@@ -1556,21 +1563,23 @@ function verifyPage(
       const post = viewer.verifyPost({
         record: core.fromBase64(view.publication),
         post: core.fromBase64(view.post),
+        ...(view.manifest != null && { manifest: core.fromBase64(view.manifest) }),
         standings,
         ...(accountBytes !== undefined && { requestedAccount: accountBytes }),
         ...(postId !== undefined && { requestedPost: core.fromHex(postId) }),
       });
-      const text = post.blocks
-        .map((block) => (block.kind === "text" ? (block.text ?? "") : ""))
-        .filter((part) => part !== "")
-        .join("\n\n");
+      const parts = post.blocks.flatMap((block): PostPart[] => {
+        if (block.kind === "text" && block.text) return [{ kind: "text", text: block.text }];
+        if (block.kind === "image") return [{ kind: "image", altText: block.altText ?? "" }];
+        return [];
+      });
       const author = post.accountText;
-      if (text === "") return { id: post.postIdText, kind: "unsupported", author };
+      if (parts.length === 0) return { id: post.postIdText, kind: "unsupported", author };
       return {
         id: post.postIdText,
         kind: "text",
         author,
-        text,
+        parts,
         language: post.language,
         publishedAt: post.publishedAt,
       };
