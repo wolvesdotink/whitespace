@@ -2,7 +2,7 @@
 // paths a browser would not normally send, whom its run lock names, and
 // how long a run, UI mode and an editor's test server hold it.
 
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -20,6 +20,8 @@ import { type AppServer, serveApp } from "../harness/server";
 
 let dir = "";
 let server: AppServer | null = null;
+// A child the test started; killed after the test, also after a timeout.
+let child: ChildProcess | null = null;
 
 test.beforeEach(async () => {
   mkdirSync(outputDir, { recursive: true });
@@ -27,6 +29,8 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
+  child?.kill();
+  child = null;
   await server?.close();
   server = null;
   rmSync(dir, { recursive: true, force: true });
@@ -205,57 +209,54 @@ test("an editor's test server lists and runs the tests while the run lock is hel
     [playwright, "test-server", "--config", probeConfig, "--host", "127.0.0.1", "--port", "0"],
     { cwd: appDir, env, stdio: ["ignore", "pipe", "inherit"] },
   );
+  child = server;
   const exited = new Promise((resolve) => server.once("exit", resolve));
-  try {
-    const url = await new Promise<string>((resolve, reject) => {
-      let out = "";
-      server.stdout.on("data", (chunk: Buffer) => {
-        out += chunk.toString();
-        const found = /Listening on (ws:\/\/\S+)/.exec(out);
-        if (found?.[1] !== undefined) resolve(found[1]);
-      });
-      server.once("exit", () => reject(new Error(`The test server ended: ${out}`)));
+  const url = await new Promise<string>((resolve, reject) => {
+    let out = "";
+    server.stdout.on("data", (chunk: Buffer) => {
+      out += chunk.toString();
+      const found = /Listening on (ws:\/\/\S+)/.exec(out);
+      if (found?.[1] !== undefined) resolve(found[1]);
     });
-    const editor = await connect(url);
-    await editor.call("initialize", {
-      interceptStdio: false,
-      watchTestDirs: false,
-      closeOnDisconnect: true,
-    });
-    expect(JSON.stringify(await editor.call("listTests"))).toContain(
-      "runs while its runner holds the lock",
-    );
-    expect(await editor.call("runGlobalSetup")).toMatchObject({ status: "passed" });
-    expect(holder(lock), "the lock's owner after global setup").toBe(server.pid);
-    for (const run of [1, 2]) {
-      editor.events.length = 0;
-      expect(await editor.call("runTests"), `run ${run}`).toEqual({ status: "passed" });
-      const ends = editor.events
-        .filter((event) => event.method === "report")
-        .map((event) => event.params);
-      expect(ends, `run ${run}`).toContainEqual(
-        expect.objectContaining({
-          method: "onTestEnd",
-          params: expect.objectContaining({
-            result: expect.objectContaining({ status: "passed" }),
-          }),
+    server.once("exit", () => reject(new Error(`The test server ended: ${out}`)));
+  });
+  const editor = await connect(url);
+  await editor.call("initialize", {
+    interceptStdio: false,
+    watchTestDirs: false,
+    closeOnDisconnect: true,
+  });
+  expect(JSON.stringify(await editor.call("listTests"))).toContain(
+    "runs while its runner holds the lock",
+  );
+  expect(await editor.call("runGlobalSetup")).toMatchObject({ status: "passed" });
+  expect(holder(lock), "the lock's owner after global setup").toBe(server.pid);
+  for (const run of [1, 2]) {
+    editor.events.length = 0;
+    expect(await editor.call("runTests"), `run ${run}`).toEqual({ status: "passed" });
+    const ends = editor.events
+      .filter((event) => event.method === "report")
+      .map((event) => event.params);
+    expect(ends, `run ${run}`).toContainEqual(
+      expect.objectContaining({
+        method: "onTestEnd",
+        params: expect.objectContaining({
+          result: expect.objectContaining({ status: "passed" }),
         }),
-      );
-      expect(holder(lock), `the lock's owner after run ${run}`).toBe(server.pid);
-    }
-    expect(await editor.call("runGlobalTeardown")).toMatchObject({ status: "passed" });
-    expect(holder(lock), "the lock's owner after global teardown").toBe(server.pid);
-    // UI mode runs global setup again in the same process when asked to.
-    expect(await editor.call("runGlobalSetup"), "global setup again").toMatchObject({
-      status: "passed",
-    });
-    expect(await editor.call("runGlobalTeardown")).toMatchObject({ status: "passed" });
-    // With `closeOnDisconnect`, the test server ends when the editor that
-    // started it disconnects.
-    editor.close();
-    await exited;
-  } finally {
-    server.kill();
+      }),
+    );
+    expect(holder(lock), `the lock's owner after run ${run}`).toBe(server.pid);
   }
+  expect(await editor.call("runGlobalTeardown")).toMatchObject({ status: "passed" });
+  expect(holder(lock), "the lock's owner after global teardown").toBe(server.pid);
+  // UI mode runs global setup again in the same process when asked to.
+  expect(await editor.call("runGlobalSetup"), "global setup again").toMatchObject({
+    status: "passed",
+  });
+  expect(await editor.call("runGlobalTeardown")).toMatchObject({ status: "passed" });
+  // With `closeOnDisconnect`, the test server ends when the editor that
+  // started it disconnects.
+  editor.close();
+  await exited;
   expect(existsSync(lock), "the lock after the test server ended").toBe(false);
 });
