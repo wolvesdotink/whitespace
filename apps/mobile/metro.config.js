@@ -1,9 +1,10 @@
 // Metro, as Expo configures it, plus one thing for development on the web:
 // with WS_HUB_PROXY set, the dev server forwards the hub's routes to that
-// hub. The hub sends no CORS headers, so a page can only call a hub on its
-// own origin. The path stays as it is, because each request's signature
-// covers it. Exported web builds do not include this: they need the hub on
-// their own origin or CORS on the hub.
+// hub, and the page calls its own origin, as it does where one origin
+// serves the app and the hub. The path stays as it is, because each
+// request's signature covers it. Exported web builds do not include this:
+// they call the hub on their own origin or on another one, which the hub's
+// CORS answers allow.
 //
 // The routes come from the hub's API document, so a new module is
 // forwarded without a change here. Only requests from this machine are
