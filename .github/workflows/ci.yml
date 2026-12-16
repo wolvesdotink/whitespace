@@ -20,9 +20,11 @@ jobs:
     runs-on: ubuntu-latest
     # The first run of this job on a hosted runner, with no cache, took
     # 9.4 minutes: 102 s for clippy and 407 s to build and run the tests.
-    # The limit is twice that, so a cold run on a slow day still fits: a
-    # run cancelled on main saves no cache, every run after it builds
-    # cold, and a cold run that does not fit would be cancelled again.
+    # The next run, with a warm cache, took 5.0 minutes. The limit is
+    # twice the cold run, so a cold run on a slow day still fits. That
+    # matters when a change to the toolchain or to this job's environment
+    # leaves no older cache to restore: a run cancelled on main saves no
+    # cache, so every run would then build cold until one finishes.
     # See "Test speed in CI" in CONTRIBUTING.md.
     timeout-minutes: 20
     services:
@@ -100,25 +102,35 @@ jobs:
           echo "$RUNNER_TEMP/nextest" >> "$GITHUB_PATH"
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # sqlx::test names a test's database after the test file and the
+      # function. Two packages can each have a tests/outbox.rs, and two
+      # tests of the same name in them would share a database and fail
+      # at random when they run at the same time. This step runs before
+      # the tests, so such a pair fails here with its names. It builds the
+      # test binaries, which the test step then reuses. The shell is named
+      # so that a failing list or jq fails the step: without it GitHub
+      # runs bash without pipefail.
+      - name: Check that test names do not repeat across same-named test files
+        shell: bash
+        run: |
+          names=$(cargo nextest list --workspace --locked --message-format json \
+            | jq -r '."rust-suites"[] | select(.kind=="test" or .kind=="example")
+                     | ."binary-name" as $b | .testcases | keys[] | "\($b)::\(.)"')
+          if [ -z "$names" ]; then
+            echo "::error::cargo nextest list named no integration tests, so the check cannot tell whether names repeat"
+            exit 1
+          fi
+          dup=$(sort <<<"$names" | uniq -d)
+          if [ -n "$dup" ]; then
+            echo "$dup"
+            echo "::error::Tests in same-named test files share a name, so their sqlx::test databases would collide. The names are in the log above."
+            exit 1
+          fi
       # Nextest runs the tests of all test binaries side by side, each in a
       # process of its own. cargo test runs one binary after another, and
       # a few slow binaries left most cores idle.
       - name: Test the workspace
         run: cargo nextest run --workspace --locked --profile ci
-      # sqlx::test names a test's database after the test file and the
-      # function. Two packages can each have a tests/outbox.rs, and two
-      # tests of the same name in them would share a database and fail
-      # at random when they run at the same time.
-      - name: Check that test names do not repeat across same-named test files
-        run: |
-          dup=$(cargo nextest list --workspace --locked --message-format json \
-            | jq -r '."rust-suites"[] | select(.kind=="test" or .kind=="example")
-                     | ."binary-name" as $b | .testcases | keys[] | "\($b)::\(.)"' \
-            | sort | uniq -d)
-          if [ -n "$dup" ]; then
-            echo "::error::Tests in same-named test files share a name, so their sqlx::test databases would collide: $dup"
-            exit 1
-          fi
       # Nextest does not run doc tests.
       - name: Run the doc tests
         run: cargo test --workspace --doc --locked
