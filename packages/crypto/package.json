@@ -8,6 +8,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./test-author": "./test/author.ts",
     "./test-hub": "./test/hub.ts",
     "./test-png": "./test/png.ts",
     "./test-viewer-fixture": "./test/fixtures/viewer.json"
