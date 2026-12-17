@@ -27,7 +27,7 @@ use utoipa::openapi::OpenApi;
 use ws_core::{
     AppState, Caller, ModuleRegistry, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
 };
-use ws_protocol::{AccountId, KeyId};
+use ws_protocol::{AccountId, ContentId, KeyId};
 use ws_social::Social;
 
 /// Upper bound for any wait. Tests that pass never wait this long.
@@ -233,9 +233,11 @@ impl Site {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         TestStanding::install(&pool).await;
+        TestPosts::install(&pool).await;
         let state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_account_standing(TestStanding)
+            .with_published_posts(TestPosts)
             .with_account_exports(registry.account_exports());
         let (router, openapi) = registry.router().split_for_parts();
         Self {
@@ -424,6 +426,110 @@ impl Site {
                 None => return out,
             }
         }
+    }
+
+    /// `PUT /social/post-likes/{post}` as `liker`.
+    pub async fn like(&self, liker: AccountId, post: ContentId) -> Reply {
+        let path = format!("/social/post-likes/{}", post.to_text());
+        self.call("PUT", &path, Some(liker)).await
+    }
+
+    /// `DELETE /social/post-likes/{post}` as `liker`.
+    pub async fn unlike(&self, liker: AccountId, post: ContentId) -> Reply {
+        let path = format!("/social/post-likes/{}", post.to_text());
+        self.call("DELETE", &path, Some(liker)).await
+    }
+
+    /// `GET /social/post-likes?post_ids=...` as `liker`.
+    pub async fn likes(&self, liker: AccountId, posts: &[ContentId]) -> Reply {
+        let ids: Vec<String> = posts.iter().map(ContentId::to_text).collect();
+        let path = format!("/social/post-likes?post_ids={}", ids.join(","));
+        self.call("GET", &path, Some(liker)).await
+    }
+
+    /// Whether `liker` likes each of `posts`, as `GET /social/post-likes`
+    /// answers.
+    pub async fn liked(&self, liker: AccountId, posts: &[ContentId]) -> Vec<bool> {
+        let reply = self.likes(liker, posts).await;
+        let body = reply.assert_status(StatusCode::OK);
+        let likes = body["likes"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no likes: {body:#}"));
+        for (entry, post) in likes.iter().zip(posts) {
+            assert_eq!(entry["post_id"], post.to_text(), "{body:#}");
+        }
+        assert_eq!(likes.len(), posts.len(), "{body:#}");
+        likes
+            .iter()
+            .map(|entry| {
+                entry["liked"]
+                    .as_bool()
+                    .unwrap_or_else(|| panic!("{body:#}"))
+            })
+            .collect()
+    }
+
+    /// `GET /social/post-likes/{post}/likers` as `caller`, with `query`.
+    pub async fn likers(&self, caller: AccountId, post: ContentId, query: &str) -> Reply {
+        let path = format!("/social/post-likes/{}/likers", post.to_text());
+        self.call("GET", &with_query(&path, query), Some(caller))
+            .await
+    }
+
+    /// The total of `post`'s likes and every account that likes it, newest
+    /// like first, as its author `author` reads them in pages of `limit`.
+    pub async fn walk_likers(
+        &self,
+        author: AccountId,
+        post: ContentId,
+        limit: u32,
+    ) -> (u64, Vec<String>) {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut total = None;
+        loop {
+            let mut query = format!("limit={limit}");
+            if let Some(cursor) = &cursor {
+                query.push_str(&format!("&cursor={cursor}"));
+            }
+            let reply = self.likers(author, post, &query).await;
+            let page_total = reply.assert_status(StatusCode::OK)["total"]
+                .as_u64()
+                .unwrap_or_else(|| panic!("no total: {:#}", reply.body));
+            assert_eq!(*total.get_or_insert(page_total), page_total);
+            out.extend(reply.accounts());
+            match reply.next_cursor() {
+                Some(next) => cursor = Some(next),
+                None => return (page_total, out),
+            }
+        }
+    }
+
+    /// The rows of `social.post_likes` and `social.liked_posts` of `post`.
+    pub async fn like_rows(&self, post: ContentId) -> (i64, i64) {
+        sqlx::query_as(
+            "SELECT (SELECT count(*) FROM social.post_likes WHERE post_id = $1),
+                    (SELECT count(*) FROM social.liked_posts WHERE post_id = $1)",
+        )
+        .bind(post.to_bytes().to_vec())
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// Asserts that every stored total of likes equals the likes it counts.
+    pub async fn assert_like_totals_match_rows(&self) {
+        let wrong: Vec<(Vec<u8>, i64, i64)> = sqlx::query_as(
+            "SELECT p.post_id, p.like_total,
+                    (SELECT count(*) FROM social.post_likes l WHERE l.post_id = p.post_id)
+             FROM social.liked_posts p
+             WHERE p.like_total
+                       <> (SELECT count(*) FROM social.post_likes l WHERE l.post_id = p.post_id)",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert!(wrong.is_empty(), "totals differ from the rows: {wrong:?}");
     }
 
     /// The number of events of `topic` in the outbox.
@@ -732,6 +838,146 @@ impl ws_core::AccountStanding for TestStanding {
                 .filter_map(|b| <[u8; 16]>::try_from(b).ok())
                 .map(AccountId::from_bytes)
                 .collect())
+        })
+    }
+}
+
+/// A post id from a seed byte.
+pub fn post(seed: u8) -> ContentId {
+    ContentId::of(&[b'p', seed])
+}
+
+/// A stand-in for the posts module's published posts, in the test schema
+/// `test_posts`, which only these tests create. A post is published once
+/// [`TestPosts::publish`] recorded it, and deleted once
+/// [`TestPosts::delete`] did.
+///
+/// The locks are the ones the posts module takes, as row locks: a like
+/// locks the post's row `FOR SHARE`, and a deletion locks it `FOR UPDATE`
+/// before it marks the post deleted and publishes `posts.post_deleted` in
+/// the same transaction.
+pub struct TestPosts;
+
+impl TestPosts {
+    /// Creates the stand-in's table.
+    pub async fn install(pool: &PgPool) {
+        for sql in [
+            "CREATE SCHEMA IF NOT EXISTS test_posts",
+            "CREATE TABLE IF NOT EXISTS test_posts.posts (
+                 post_id bytea PRIMARY KEY,
+                 account bytea NOT NULL,
+                 deleted boolean NOT NULL DEFAULT false
+             )",
+        ] {
+            sqlx::query(sql)
+                .execute(pool)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+    }
+
+    /// Records `post` as published by `account`.
+    pub async fn publish(pool: &PgPool, post: ContentId, account: AccountId) {
+        sqlx::query("INSERT INTO test_posts.posts (post_id, account) VALUES ($1, $2)")
+            .bind(post.to_bytes().to_vec())
+            .bind(account.as_bytes().to_vec())
+            .execute(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Locks `post` as a deletion does, in a transaction of its own, and
+    /// returns it. [`TestPosts::finish_delete`] deletes the post in it.
+    pub async fn begin_delete(
+        pool: &PgPool,
+        post: ContentId,
+    ) -> sqlx::Transaction<'static, sqlx::Postgres> {
+        let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("SELECT 1 FROM test_posts.posts WHERE post_id = $1 FOR UPDATE")
+            .bind(post.to_bytes().to_vec())
+            .fetch_optional(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        tx
+    }
+
+    /// Marks `post` deleted and publishes `posts.post_deleted` in `tx`, and
+    /// commits.
+    pub async fn finish_delete(
+        mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
+        post: ContentId,
+    ) {
+        let account: Vec<u8> = sqlx::query_scalar(
+            "UPDATE test_posts.posts SET deleted = true WHERE post_id = $1 RETURNING account",
+        )
+        .bind(post.to_bytes().to_vec())
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        let event = ws_core::PostDeleted {
+            post_id: post.to_text(),
+            account: hex(&account),
+        };
+        ws_core::publish(&mut tx, &event)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Deletes `post` as the posts module does.
+    pub async fn delete(pool: &PgPool, post: ContentId) {
+        let tx = Self::begin_delete(pool, post).await;
+        Self::finish_delete(tx, post).await;
+    }
+}
+
+fn post_rows(rows: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(ContentId, AccountId)> {
+    rows.into_iter()
+        .filter_map(|(post, account)| {
+            Some((
+                ContentId::from_bytes(&post).ok()?,
+                AccountId::from_bytes(<[u8; 16]>::try_from(account).ok()?),
+            ))
+        })
+        .collect()
+}
+
+impl ws_core::PublishedPosts for TestPosts {
+    fn lock_post<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        post_id: &'a ContentId,
+    ) -> ws_core::LookupFuture<'a, Option<AccountId>> {
+        Box::pin(async move {
+            let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+                "SELECT post_id, account FROM test_posts.posts
+                 WHERE post_id = $1 AND NOT deleted FOR SHARE",
+            )
+            .bind(post_id.to_bytes().to_vec())
+            .fetch_all(&mut *conn)
+            .await?;
+            Ok(post_rows(rows)
+                .into_iter()
+                .next()
+                .map(|(_, account)| account))
+        })
+    }
+
+    fn post_accounts<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        post_ids: &'a [ContentId],
+    ) -> ws_core::LookupFuture<'a, Vec<(ContentId, AccountId)>> {
+        Box::pin(async move {
+            let ids: Vec<Vec<u8>> = post_ids.iter().map(|p| p.to_bytes().to_vec()).collect();
+            let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+                "SELECT post_id, account FROM test_posts.posts
+                 WHERE post_id = ANY($1) AND NOT deleted",
+            )
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?;
+            Ok(post_rows(rows))
         })
     }
 }

@@ -3,7 +3,9 @@
 //! Every route is signed, and the account that acts or reads is always
 //! the one that signed. A route answers only about the caller's own graph:
 //! whom it follows, who follows it, and how many. An account id in a path
-//! names the other end of one of the caller's own follows.
+//! names the other end of one of the caller's own follows. The routes of
+//! likes answer only about the caller's own likes, and about the likes of
+//! the caller's own posts.
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
@@ -15,12 +17,14 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AccountStanding, AppState, LimitClass, Problem, SignedRequest, limited};
-use ws_protocol::AccountId;
+use ws_core::{
+    AccountStanding, AppState, LimitClass, Problem, PublishedPosts, SignedRequest, limited,
+};
+use ws_protocol::{AccountId, ContentId};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
-use crate::store::{self, FOLLOWING_LIMIT, Follow, List};
+use crate::store::{self, FOLLOWING_LIMIT, Follow, List, Page};
 use crate::text;
 
 /// The largest body the module reads: none. No route takes a body, and a
@@ -56,6 +60,9 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(list_followers)))
         .routes(limited(LimitClass::Follow, routes!(delete_follower)))
         .routes(limited(LimitClass::AccountRead, routes!(get_me)))
+        .routes(limited(LimitClass::Like, routes!(put_like, delete_like)))
+        .routes(limited(LimitClass::AccountRead, routes!(get_likes)))
+        .routes(limited(LimitClass::AccountRead, routes!(list_likers)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))
@@ -67,6 +74,14 @@ fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     state
         .account_standing()
         .ok_or(Failure::Internal("the app has no account standing"))
+}
+
+/// The published posts of the app. A missing source is a wiring mistake,
+/// and the route fails closed.
+fn published_posts(state: &AppState) -> Result<&dyn PublishedPosts, Failure> {
+    state.published_posts().ok_or(Failure::Internal(
+        "the app has no source of published posts",
+    ))
 }
 
 async fn no_store(mut response: Response) -> Response {
@@ -119,6 +134,47 @@ pub struct CountsView {
     pub following_limit: u32,
 }
 
+/// Whether the caller likes a post.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LikeView {
+    /// The post id, 66 lowercase hex digits.
+    #[schema(example = "01a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9")]
+    pub post_id: String,
+    /// Whether the caller likes it.
+    pub liked: bool,
+}
+
+/// Whether the caller likes each post it asked about.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LikesView {
+    /// One entry per post id of the request, in the request's order.
+    pub likes: Vec<LikeView>,
+}
+
+/// The likes of one of the caller's posts: the total and one page of the
+/// accounts that like it. Nobody but the post's author can read it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LikersPage {
+    /// The post id, 66 lowercase hex digits.
+    #[schema(example = "01a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9")]
+    pub post_id: String,
+    /// How many accounts like the post. Until the hub has removed the
+    /// likes of a deleted account, it still counts them, and the list
+    /// leaves them out.
+    pub total: u64,
+    /// The accounts of this page, newest like first.
+    pub accounts: Vec<AccountEntry>,
+    /// The cursor of the next page, or null on the last page. Pass it as
+    /// `cursor` to read on. It is a position in the post's list of likes,
+    /// so it leads only through the likes of a post the caller wrote.
+    /// Treat it as opaque: its format may change.
+    pub next_cursor: Option<String>,
+}
+
+/// How many post ids `GET /social/post-likes` takes at most: a page of the
+/// feed or of a creator's posts, which hold at most 50.
+pub const MAX_LIKE_QUERY: usize = 50;
+
 // Parsing.
 
 fn malformed(detail: &'static str) -> Failure {
@@ -142,6 +198,45 @@ fn path_account(path: AccountPath) -> Result<AccountId, Failure> {
         return Err(refused());
     };
     text::parse_account(&text).ok_or_else(refused)
+}
+
+/// The post id parameter of a path, as axum extracted it or failed to. See
+/// [`AccountPath`] for why it is a `Result`.
+type PostPath = Result<Path<String>, PathRejection>;
+
+/// The post id of a path: the text form of a content id, 66 lowercase hex
+/// digits.
+fn path_post(path: PostPath) -> Result<ContentId, Failure> {
+    let refused = || malformed("A post id is 66 lowercase hex digits.");
+    let Ok(Path(text)) = path else {
+        return Err(refused());
+    };
+    text::parse_post_id(text.as_bytes()).ok_or_else(refused)
+}
+
+/// The `post_ids` parameter: 1 to [`MAX_LIKE_QUERY`] post ids, separated
+/// by commas.
+fn post_ids(value: Option<&[u8]>) -> Result<Vec<ContentId>, Failure> {
+    let refused = || {
+        malformed("post_ids is 1 to 50 post ids of 66 lowercase hex digits, separated by commas.")
+    };
+    let value = value.ok_or_else(refused)?;
+    // Bounded first: a value longer than 50 ids and their commas is
+    // refused unread.
+    if value.len() > MAX_LIKE_QUERY * 67 {
+        return Err(refused());
+    }
+    value
+        .split(|&byte| byte == b',')
+        .map(|id| text::parse_post_id(id).ok_or_else(refused))
+        .collect::<Result<Vec<_>, _>>()
+        .and_then(|ids| {
+            if ids.len() > MAX_LIKE_QUERY {
+                Err(refused())
+            } else {
+                Ok(ids)
+            }
+        })
 }
 
 /// The query of a request, checked to have no name but `allowed`, and
@@ -198,21 +293,35 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
 // caller may read anyway. Positions are per list, so a position tells the
 // caller nothing about another account's lists. The README says what a
 // position does tell the owner of the list.
+//
+// A cursor of the likes of a post is a position in that post's list of
+// likes. It is accepted only on a post the caller wrote, so it too leads
+// only through a list the caller may read.
 
 /// The first byte of the cursors of each list, so that a cursor of one
-/// list is refused by the other.
-const fn cursor_tag(list: List) -> u8 {
+/// list is refused by the others.
+const fn cursor_tag(list: Cursor) -> u8 {
     match list {
-        List::Following => 0x01,
-        List::Followers => 0x02,
+        Cursor::Follows(List::Following) => 0x01,
+        Cursor::Follows(List::Followers) => 0x02,
+        Cursor::Likes => 0x03,
     }
+}
+
+/// The list a cursor leads through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cursor {
+    /// One of the caller's two lists.
+    Follows(List),
+    /// The likes of a post of the caller.
+    Likes,
 }
 
 /// The length of a cursor: 18 lowercase hex digits, the list's tag and the
 /// position as 8 bytes in big-endian order.
 const CURSOR_LEN: usize = 18;
 
-fn encode_cursor(list: List, position: u64) -> String {
+fn encode_cursor(list: Cursor, position: u64) -> String {
     let mut bytes = [0u8; 9];
     bytes[0] = cursor_tag(list);
     bytes[1..].copy_from_slice(&position.to_be_bytes());
@@ -221,18 +330,18 @@ fn encode_cursor(list: List, position: u64) -> String {
 
 /// The position of a `cursor` parameter of `list`: the page holds the
 /// accounts below it. Refuses a cursor that is not 18 lowercase hex
-/// digits, that has the other list's tag, or whose position is 0 or above
+/// digits, that has another list's tag, or whose position is 0 or above
 /// the largest position the database can hold. A position above the
-/// newest follow is accepted and gives the list from the newest follow, as
+/// newest entry is accepted and gives the list from the newest entry, as
 /// the first page does.
-fn decode_cursor(list: List, value: Option<&[u8]>) -> Result<Option<u64>, Failure> {
+fn decode_cursor(list: Cursor, value: Option<&[u8]>) -> Result<Option<u64>, Failure> {
     let Some(value) = value else {
         return Ok(None);
     };
     let refused = || {
         Failure::refuse(
             Code::InvalidCursor,
-            "cursor is malformed, or it is a cursor of the other list.",
+            "cursor is malformed, or it is a cursor of another list.",
         )
     };
     if value.len() != CURSOR_LEN {
@@ -267,7 +376,7 @@ async fn list(
 ) -> Result<AccountPage, Failure> {
     let [cursor, limit] = query(signed, [b"cursor", b"limit"])?;
     let limit = page_limit(limit)?;
-    let before = decode_cursor(list, cursor)?;
+    let before = decode_cursor(Cursor::Follows(list), cursor)?;
     let account = signed.caller().account();
     let page = store::page(
         state.pool(),
@@ -279,15 +388,20 @@ async fn list(
     )
     .await?;
     Ok(AccountPage {
-        accounts: page
-            .accounts
-            .iter()
-            .map(|account| AccountEntry {
-                account: text::hex(account.as_bytes()),
-            })
-            .collect(),
-        next_cursor: page.next.map(|position| encode_cursor(list, position)),
+        accounts: entries(&page),
+        next_cursor: page
+            .next
+            .map(|position| encode_cursor(Cursor::Follows(list), position)),
     })
+}
+
+fn entries(page: &Page) -> Vec<AccountEntry> {
+    page.accounts
+        .iter()
+        .map(|account| AccountEntry {
+            account: text::hex(account.as_bytes()),
+        })
+        .collect()
 }
 
 // Handlers.
@@ -752,13 +866,321 @@ async fn get_me(
     }))
 }
 
+// Likes of posts.
+
+/// The 404 of the likes routes, see `store::likes_page`.
+const POST_NOT_FOUND: &str = "`post_not_found`: the hub never published the post, deleted it, \
+                              or deleted its account.";
+
+/// Like a post.
+///
+/// The caller likes the post in the path. Idempotent: 200 whether the like
+/// is new or the caller liked the post before, so a retry after a lost
+/// answer gets the same answer. Any account may like a post the hub
+/// publishes, its author too. A like is a statement to the post's author:
+/// only the author sees who liked, and only the liker sees its own like.
+/// It publishes no event.
+#[utoipa::path(
+    put,
+    path = "/post-likes/{post_id}",
+    tag = "social",
+    params(("post_id" = String, Path, description = "The post to like, 66 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The caller likes the post.", body = LikeView),
+        (
+            status = 400,
+            description = "`malformed`: the post id is not 66 lowercase hex digits, or the \
+                           request has a query. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = POST_NOT_FOUND,
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The request has a body. No route of this module takes one.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn put_like(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    post: PostPath,
+    signed: SignedRequest,
+) -> Result<Json<LikeView>, Failure> {
+    let post_id = path_post(post)?;
+    no_query(&signed)?;
+    let liker = signed.caller().account();
+    store::like(
+        state.pool(),
+        standing(&state)?,
+        published_posts(&state)?,
+        &liker,
+        &post_id,
+        &shared.env,
+    )
+    .await?;
+    Ok(Json(LikeView {
+        post_id: post_id.to_text(),
+        liked: true,
+    }))
+}
+
+/// Take back a like.
+///
+/// Idempotent: 204 whether or not the caller liked the post, and whether
+/// or not the post exists.
+#[utoipa::path(
+    delete,
+    path = "/post-likes/{post_id}",
+    tag = "social",
+    params(("post_id" = String, Path, description = "The post, 66 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The caller does not like the post."),
+        (
+            status = 400,
+            description = "`malformed`: the post id is not 66 lowercase hex digits, or the \
+                           request has a query. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The request has a body. No route of this module takes one.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn delete_like(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    post: PostPath,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let post_id = path_post(post)?;
+    no_query(&signed)?;
+    let liker = signed.caller().account();
+    store::unlike(
+        state.pool(),
+        standing(&state)?,
+        &liker,
+        &post_id,
+        &shared.env,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whether you like posts.
+///
+/// For each post id of `post_ids`, whether the caller likes it: one
+/// request for a page of the feed or of a creator's posts. The answer
+/// tells nothing about anyone else's likes, and nothing about whether a
+/// post exists: a post the hub does not publish is not liked.
+#[utoipa::path(
+    get,
+    path = "/post-likes",
+    tag = "social",
+    params(
+        ("post_ids" = String, Query, description = "1 to 50 post ids, each 66 lowercase hex digits, separated by commas."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "Whether the caller likes each post, in the order of the request.", body = LikesView),
+        (
+            status = 400,
+            description = "`malformed`: `post_ids` is missing, holds no post id, more than 50, \
+                           or one that is not 66 lowercase hex digits, or the query has \
+                           another parameter, or one twice. Or the signature header does not \
+                           parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The request has a body. No route of this module takes one.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn get_likes(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<LikesView>, Failure> {
+    let [ids] = query(&signed, [b"post_ids"])?;
+    let post_ids = post_ids(ids)?;
+    let liker = signed.caller().account();
+    let liked = store::liked(
+        state.pool(),
+        standing(&state)?,
+        published_posts(&state)?,
+        &liker,
+        &post_ids,
+    )
+    .await?;
+    Ok(Json(LikesView {
+        likes: post_ids
+            .iter()
+            .zip(liked)
+            .map(|(post, liked)| LikeView {
+                post_id: post.to_text(),
+                liked,
+            })
+            .collect(),
+    }))
+}
+
+/// Who likes your post.
+///
+/// The total and one page of the accounts that like a post the caller
+/// wrote. Nobody else can read them: for any other post the answer is the
+/// same 404 as for a post that does not exist. The order: newest like
+/// first. A like that is taken back and given again counts as new.
+/// Nothing else decides the order.
+///
+/// Pages are read with `cursor` as in the caller's lists of follows: a
+/// walk shows each account at most once, and shows every like that existed
+/// when the walk began and still exists when the walk reaches its place.
+/// A cursor of another list, or a malformed one, gets `invalid_cursor`.
+#[utoipa::path(
+    get,
+    path = "/post-likes/{post_id}/likers",
+    tag = "social",
+    params(
+        ("post_id" = String, Path, description = "A post of the caller, 66 lowercase hex digits."),
+        ("cursor" = Option<String>, Query, description = "A position in the post's list of likes, as the `next_cursor` of the page before gives it. Without it, the first page."),
+        ("limit" = Option<u32>, Query, description = "How many accounts a page holds at most: 1 to 100, by default 50.", minimum = 1, maximum = 100),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The total and one page of the accounts that like the post, newest like first.", body = LikersPage),
+        (
+            status = 400,
+            description = "`invalid_cursor`: the cursor is malformed, or it is a cursor of \
+                           another list. \
+                           `invalid_limit`: the limit is not a whole number from 1 to 100. \
+                           `malformed`: the post id is not 66 lowercase hex digits, or the \
+                           query has another parameter, or one twice. Or the signature \
+                           header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`post_not_found`: the hub never published the post, deleted it, or \
+                           published it for another account than the caller.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The request has a body. No route of this module takes one.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn list_likers(
+    State(state): State<AppState>,
+    post: PostPath,
+    signed: SignedRequest,
+) -> Result<Json<LikersPage>, Failure> {
+    let post_id = path_post(post)?;
+    let [cursor, limit] = query(&signed, [b"cursor", b"limit"])?;
+    let limit = page_limit(limit)?;
+    let before = decode_cursor(Cursor::Likes, cursor)?;
+    let author = signed.caller().account();
+    let likes = store::likes_page(
+        state.pool(),
+        standing(&state)?,
+        published_posts(&state)?,
+        &author,
+        &post_id,
+        before,
+        limit,
+    )
+    .await?;
+    Ok(Json(LikersPage {
+        post_id: post_id.to_text(),
+        total: likes.total,
+        accounts: entries(&likes.page),
+        next_cursor: likes
+            .page
+            .next
+            .map(|position| encode_cursor(Cursor::Likes, position)),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_cursor_round_trips_in_its_own_list_only() {
-        for list in [List::Following, List::Followers] {
+        let lists = [
+            Cursor::Follows(List::Following),
+            Cursor::Follows(List::Followers),
+            Cursor::Likes,
+        ];
+        for list in lists {
             let cursor = encode_cursor(list, 4_711);
             assert_eq!(cursor.len(), CURSOR_LEN);
             assert_eq!(
@@ -766,8 +1188,14 @@ mod tests {
                 Some(Some(4_711))
             );
         }
-        let following = encode_cursor(List::Following, 7);
-        assert!(decode_cursor(List::Followers, Some(following.as_bytes())).is_err());
+        for (from, to) in lists.iter().flat_map(|a| lists.iter().map(move |b| (a, b))) {
+            let cursor = encode_cursor(*from, 7);
+            assert_eq!(
+                decode_cursor(*to, Some(cursor.as_bytes())).is_ok(),
+                from == to,
+                "{from:?} in {to:?}"
+            );
+        }
         for bad in [
             "",
             "01",
@@ -779,10 +1207,39 @@ mod tests {
             "zz0000000000000001",
         ] {
             assert!(
-                decode_cursor(List::Following, Some(bad.as_bytes())).is_err(),
+                decode_cursor(Cursor::Follows(List::Following), Some(bad.as_bytes())).is_err(),
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn post_ids_are_1_to_50_ids_separated_by_commas() {
+        let ids: Vec<String> = (0..51u8).map(|n| ContentId::of(&[n]).to_text()).collect();
+        let joined = |n: usize| ids[..n].join(",");
+        for n in [1, 2, 50] {
+            assert_eq!(
+                post_ids(Some(joined(n).as_bytes()))
+                    .ok()
+                    .map(|ids| ids.len()),
+                Some(n)
+            );
+        }
+        let one = &ids[0];
+        for bad in [
+            String::new(),
+            joined(51),
+            format!("{one},"),
+            format!(",{one}"),
+            format!("{one},,{one}"),
+            one.to_uppercase(),
+            one[..64].to_owned(),
+            format!("02{}", &one[2..]),
+            format!("{one} "),
+        ] {
+            assert!(post_ids(Some(bad.as_bytes())).is_err(), "{bad}");
+        }
+        assert!(post_ids(None).is_err());
     }
 
     #[test]

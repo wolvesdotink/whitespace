@@ -26,17 +26,22 @@ pub enum Code {
     /// `account_deleted`: the hub deleted the caller's account or the
     /// account the caller wants to follow.
     AccountDeleted,
+    /// `post_not_found`: no post the hub publishes has the id, or, for the
+    /// likes of a post, the caller is not its author. The same code as the
+    /// posts module's for a post it does not serve.
+    PostNotFound,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Malformed,
         Self::InvalidCursor,
         Self::InvalidLimit,
         Self::CannotFollowSelf,
         Self::FollowingLimitReached,
         Self::AccountDeleted,
+        Self::PostNotFound,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -48,6 +53,7 @@ impl Code {
             Self::CannotFollowSelf => "cannot_follow_self",
             Self::FollowingLimitReached => "following_limit_reached",
             Self::AccountDeleted => "account_deleted",
+            Self::PostNotFound => "post_not_found",
         }
     }
 
@@ -56,13 +62,15 @@ impl Code {
     /// A path or query that does not parse is 400. A follow that breaks a
     /// rule of its own, whatever the state, is 422. A follow that the
     /// state of the caller's graph rules out is 409. A request about an
-    /// account the hub deleted is 410.
+    /// account the hub deleted is 410. A post that is not there, for the
+    /// caller, is 404.
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Malformed | Self::InvalidCursor | Self::InvalidLimit => StatusCode::BAD_REQUEST,
             Self::CannotFollowSelf => StatusCode::UNPROCESSABLE_ENTITY,
             Self::FollowingLimitReached => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
+            Self::PostNotFound => StatusCode::NOT_FOUND,
         }
     }
 }

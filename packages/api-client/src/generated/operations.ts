@@ -300,5 +300,35 @@ export const operationTable = {
         "200": "json"
       }
     }
+  },
+  "/social/post-likes": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/social/post-likes/{post_id}": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/social/post-likes/{post_id}/likers": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
   }
 } as const;

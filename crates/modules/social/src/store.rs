@@ -1,5 +1,6 @@
-//! The module's records: the follow graph and the counts of each account.
-//! Every query of the module lives here.
+//! The module's records: the follow graph and the counts of each account,
+//! and the likes of posts with the total of each post. Every query of the
+//! module lives here.
 //!
 //! # Isolation
 //!
@@ -62,6 +63,10 @@
 //! | [`follow`], [`unfollow`], [`remove_follower`] | 0. standing of both accounts, shared; 1. the two rows of `accounts`, smaller id first |
 //! | An account deletion (identity module) | the deleted account's standing, exclusive; then only tables of the identity module and the outbox |
 //! | [`erase`], one batch | the rows of `accounts` of the deleted account and of up to [`ERASE_BATCH`] accounts it follows or that follow it, in one statement, in the order of their ids |
+//! | [`like`] | 0. the post id, shared, through [`PublishedPosts::lock_post`]; 1. standing of the liker and of the post's account, shared; 2. the post's row of `liked_posts`, inserted just before if it is missing |
+//! | [`unlike`] | 1. standing of the liker, shared; 2. the post's row of `liked_posts` |
+//! | A deletion of a post (posts module) | the post id, exclusive; the account's standing, shared; then only tables of the posts module and the outbox |
+//! | [`erase_likes`], one batch, and [`remove_post_likes`], one batch | rows of `liked_posts`, in one statement, in the order of their post ids |
 //!
 //! No cycle: the deletion locks nothing of this module, so it waits only
 //! for writes at step 0 or later, which wait for no deletion once they
@@ -87,6 +92,40 @@
 //! has run. A read whose snapshot comes before the deletion's commit
 //! answers as a read before the deletion.
 //!
+//! # Likes
+//!
+//! A like follows the order of the posts module, which takes a post id's
+//! lock before an account's standing: first the post id, shared, then the
+//! standing of both accounts, then the post's row of `liked_posts`. The
+//! rows of `accounts` and of `liked_posts` are never held together, and
+//! no transaction holds a row of this module and then waits for a post id
+//! or a standing. So likes, follows, the handlers and the deletions of
+//! posts and accounts never wait for each other in a cycle: each waits
+//! only for a lock later in that order, or, in the batches of the
+//! handlers, for a row of a larger post id than any it holds.
+//!
+//! A like is only ever written by a transaction that holds its post's
+//! row, and so is the total, so two likes of one account never add two
+//! rows, the total never drifts from the rows, and a like and an unlike of
+//! one account end as the one that took the row later. An unlike inserts
+//! nothing: if the post has no row, no like of it exists, and a like that
+//! is inserting the row at the same moment has not committed, so the
+//! unlike comes before it.
+//!
+//! No like outlives its post. A deletion of the post takes the post id's
+//! lock exclusively and publishes `posts.post_deleted` in its transaction.
+//! A like either holds the shared lock first, and the deletion, its event
+//! and so [`remove_post_likes`] come after the like's commit and see it,
+//! or the like waits and then finds the post deleted. The hub never
+//! publishes a deleted post id again. The same holds for the accounts: a
+//! like holds the standing of the liker and of the author, so an account
+//! deletion either comes after it, and [`erase_likes`] sees the like, or
+//! before it, and the like is refused.
+//!
+//! Between a post's deletion and its handler, the post's likes are still
+//! stored. Every read asks [`PublishedPosts`] in its snapshot and leaves
+//! the post out, so no answer shows them.
+//!
 //! # Counts
 //!
 //! `following_count` and `follower_count` are stored on the account's
@@ -110,8 +149,8 @@
 //! how many follows happened elsewhere.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, Standing, publish};
-use ws_protocol::AccountId;
+use ws_core::{AccountStanding, PublishedPosts, Standing, publish};
+use ws_protocol::{AccountId, ContentId};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
@@ -171,11 +210,12 @@ fn lookup_failure(error: ws_core::LookupError) -> Failure {
     match error {
         ws_core::LookupError::Database(err) => Failure::Database(err),
         ws_core::LookupError::Internal(what) => Failure::Internal(what),
-        // The account standing signs nothing and has no work limit.
+        // The account standing and the published posts sign nothing and
+        // have no work limit.
         ws_core::LookupError::HubKeyUnusable(_) => {
-            Failure::Internal("an account standing lookup found a hub key unusable")
+            Failure::Internal("a lookup of another module found a hub key unusable")
         }
-        ws_core::LookupError::Busy => Failure::Internal("an account standing lookup was busy"),
+        ws_core::LookupError::Busy => Failure::Internal("a lookup of another module was busy"),
     }
 }
 
@@ -537,31 +577,49 @@ pub(crate) async fn follows(
     Ok(follows)
 }
 
-/// Up to `fetch` rows of a list of `account` with a position of at most
-/// `upto`, newest first, as (other account, position).
+/// A list that a page reads: one of an account's two lists, or the likes
+/// of a post.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Rows<'a> {
+    /// The list `List` of the account.
+    Follows(&'a AccountId, List),
+    /// The accounts that like the post.
+    Likes(&'a ContentId),
+}
+
+/// Up to `fetch` rows of `rows` with a position of at most `upto`, newest
+/// first, as (other account, position).
 async fn list_rows(
     conn: &mut PgConnection,
-    account: &AccountId,
-    list: List,
+    rows: Rows<'_>,
     upto: i64,
     fetch: i64,
 ) -> Result<Vec<(Vec<u8>, i64)>, Failure> {
-    let sql = match list {
-        List::Following => {
+    let (sql, key) = match rows {
+        Rows::Follows(account, List::Following) => (
             "SELECT followee, following_position FROM social.follows
              WHERE follower = $1 AND following_position <= $2
              ORDER BY following_position DESC
-             LIMIT $3"
-        }
-        List::Followers => {
+             LIMIT $3",
+            id(account).to_vec(),
+        ),
+        Rows::Follows(account, List::Followers) => (
             "SELECT follower, follower_position FROM social.follows
              WHERE followee = $1 AND follower_position <= $2
              ORDER BY follower_position DESC
-             LIMIT $3"
-        }
+             LIMIT $3",
+            id(account).to_vec(),
+        ),
+        Rows::Likes(post_id) => (
+            "SELECT liker, position FROM social.post_likes
+             WHERE post_id = $1 AND position <= $2
+             ORDER BY position DESC
+             LIMIT $3",
+            post_id.to_bytes().to_vec(),
+        ),
     };
     Ok(sqlx::query_as(sql)
-        .bind(id(account))
+        .bind(key)
         .bind(upto)
         .bind(fetch)
         .fetch_all(&mut *conn)
@@ -573,20 +631,8 @@ const MAX_PAGE_BATCH: i64 = 1024;
 
 /// One page of a list of `account`: at most `limit` accounts with a
 /// position below `before`, or from the newest if `before` is `None`,
-/// newest first, in one read snapshot.
-///
-/// Refuses a deleted `account`. Leaves out the accounts that are deleted,
-/// before it chooses the page: it reads the list in batches, drops the
-/// deleted accounts of each, and goes on until it holds `limit + 1`
-/// visible accounts or the list ends. The first `limit` are the page, the
-/// extra one tells that the list goes on, and the cursor is the position
-/// of the page's last account. So the page size and the cursor depend only
-/// on visible follows, and a page is short only at the end of the list.
-///
-/// The first batch reads `limit + 1` rows and each further batch twice as
-/// many, up to [`MAX_PAGE_BATCH`]. Edges of a deleted account stay until
-/// the social erasure removes them, so a run of them costs a page that
-/// passes it more batches until then.
+/// newest first, in one read snapshot. Refuses a deleted `account`. See
+/// [`visible_page`].
 pub(crate) async fn page(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -595,30 +641,65 @@ pub(crate) async fn page(
     before: Option<u64>,
     limit: u32,
 ) -> Result<Page, Failure> {
+    let mut tx = begin_read(pool).await?;
+    refuse_deleted_caller(&mut tx, standing, account).await?;
+    let page = visible_page(
+        &mut tx,
+        standing,
+        Rows::Follows(account, list),
+        before,
+        limit,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(page)
+}
+
+/// One page of `rows`: at most `limit` accounts with a position below
+/// `before`, or from the newest if `before` is `None`, newest first, in
+/// the caller's read snapshot.
+///
+/// Leaves out the accounts that are deleted, before it chooses the page:
+/// it reads the list in batches, drops the deleted accounts of each, and
+/// goes on until it holds `limit + 1` visible accounts or the list ends.
+/// The first `limit` are the page, the extra one tells that the list goes
+/// on, and the cursor is the position of the page's last account. So the
+/// page size and the cursor depend only on visible rows, and a page is
+/// short only at the end of the list.
+///
+/// The first batch reads `limit + 1` rows and each further batch twice as
+/// many, up to [`MAX_PAGE_BATCH`]. Rows of a deleted account stay until
+/// the social erasure removes them, so a run of them costs a page that
+/// passes it more batches until then.
+async fn visible_page(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    rows: Rows<'_>,
+    before: Option<u64>,
+    limit: u32,
+) -> Result<Page, Failure> {
     // The largest position of the page. A cursor is at least 1, so the
     // position below it is at least 0. Without a cursor the page starts at
-    // the largest position the database holds, and includes a follow there.
+    // the largest position the database holds, and includes a row there.
     let mut upto = match before {
         Some(position) => position_to_db(position)?.saturating_sub(1),
         None => i64::MAX,
     };
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
-    let mut tx = begin_read(pool).await?;
-    refuse_deleted_caller(&mut tx, standing, account).await?;
     let mut visible: Vec<(AccountId, u64)> = Vec::with_capacity(take + 1);
     loop {
-        let rows = list_rows(&mut tx, account, list, upto, batch).await?;
-        let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
-        let mut read = Vec::with_capacity(rows.len());
-        for (other, position) in rows {
+        let found = list_rows(conn, rows, upto, batch).await?;
+        let ended = i64::try_from(found.len()).unwrap_or(i64::MAX) < batch;
+        let mut read = Vec::with_capacity(found.len());
+        for (other, position) in found {
             read.push((text::account_from_db(&other)?, position));
         }
         if let Some((_, position)) = read.last() {
             upto = position.saturating_sub(1);
         }
         let others: Vec<AccountId> = read.iter().map(|(other, _)| *other).collect();
-        let gone = deleted_among(&mut tx, standing, &others).await?;
+        let gone = deleted_among(conn, standing, &others).await?;
         for (other, position) in read {
             if !gone.contains(&other) {
                 visible.push((other, position_from_db(position)?));
@@ -629,7 +710,6 @@ pub(crate) async fn page(
         }
         batch = (batch * 2).min(MAX_PAGE_BATCH);
     }
-    tx.commit().await?;
     let more = visible.len() > take;
     visible.truncate(take);
     let next = if more {
@@ -683,6 +763,393 @@ pub(crate) async fn counts(
         followers: u64::try_from(followers)
             .map_err(|_| Failure::Internal("a negative count in the database"))?,
     })
+}
+
+// Likes of posts.
+
+fn post_not_found() -> Failure {
+    Failure::refuse(
+        Code::PostNotFound,
+        "No post the hub publishes has this id, or the caller may not read its likes.",
+    )
+}
+
+/// The page of a post's likes, for its author: the total and one page of
+/// the accounts that like it, newest like first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LikesPage {
+    pub(crate) total: u64,
+    pub(crate) page: Page,
+}
+
+/// `liker` likes `post_id`. Changes nothing if it did already.
+///
+/// The locks, in this order, see the module docs: the post id, shared,
+/// through [`PublishedPosts::lock_post`]; the standing of the liker and of
+/// the post's account, shared; the post's row in `liked_posts`, inserted
+/// just before it is locked if it is missing. The like and the total
+/// change only while the row is held.
+///
+/// Refuses with `post_not_found` if the hub never published the post, or
+/// deleted it, or deleted its account, and with `account_deleted` if the
+/// hub deleted the liker. Publishes nothing.
+pub(crate) async fn like(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    posts: &dyn PublishedPosts,
+    liker: &AccountId,
+    post_id: &ContentId,
+    env: &Env,
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    let Some(author) = posts
+        .lock_post(&mut tx, post_id)
+        .await
+        .map_err(lookup_failure)?
+    else {
+        tx.rollback().await?;
+        return Err(post_not_found());
+    };
+    hook!(env, PostLocked);
+    if lock_standing(&mut tx, standing, liker, &author, env).await? {
+        tx.rollback().await?;
+        return Err(post_not_found());
+    }
+    let post = &post_id.to_bytes()[..];
+    sqlx::query(
+        "INSERT INTO social.liked_posts (post_id, author) VALUES ($1, $2)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(post)
+    .bind(id(&author))
+    .execute(&mut *tx)
+    .await?;
+    // A statement of its own that reads only the row it locks, see the
+    // module docs.
+    let recorded: Vec<u8> =
+        sqlx::query_scalar("SELECT author FROM social.liked_posts WHERE post_id = $1 FOR UPDATE")
+            .bind(post)
+            .fetch_one(&mut *tx)
+            .await?;
+    if recorded != id(&author) {
+        return Err(Failure::Internal("a liked post with another author"));
+    }
+    hook!(env, LikedPostLocked);
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM social.post_likes WHERE liker = $1 AND post_id = $2)",
+    )
+    .bind(id(liker))
+    .bind(post)
+    .fetch_one(&mut *tx)
+    .await?;
+    if exists {
+        tx.rollback().await?;
+        return Ok(());
+    }
+    let position: i64 = sqlx::query_scalar(
+        "UPDATE social.liked_posts
+         SET like_total = like_total + 1, likes_issued = likes_issued + 1
+         WHERE post_id = $1
+         RETURNING likes_issued",
+    )
+    .bind(post)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO social.post_likes (liker, post_id, position) VALUES ($1, $2, $3)")
+        .bind(id(liker))
+        .bind(post)
+        .bind(position)
+        .execute(&mut *tx)
+        .await?;
+    hook!(env, ChangeRecorded);
+    tx.commit().await?;
+    Ok(())
+}
+
+/// `liker` takes back its like of `post_id`, if it has one. Whether the
+/// post exists makes no difference.
+///
+/// Locks the liker's standing, shared, then the post's row in
+/// `liked_posts`. Refuses with `account_deleted` if the hub deleted the
+/// liker. Publishes nothing.
+pub(crate) async fn unlike(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    liker: &AccountId,
+    post_id: &ContentId,
+    env: &Env,
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    let standings = standing
+        .lock_standing(&mut tx, std::slice::from_ref(liker))
+        .await
+        .map_err(lookup_failure)?;
+    if standings.contains(&Standing::Deleted) {
+        tx.rollback().await?;
+        return Err(deleted());
+    }
+    hook!(env, StandingLocked);
+    let post = &post_id.to_bytes()[..];
+    let held: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM social.liked_posts WHERE post_id = $1 FOR UPDATE")
+            .bind(post)
+            .fetch_optional(&mut *tx)
+            .await?;
+    hook!(env, LikedPostLocked);
+    let removed = match held {
+        Some(_) => sqlx::query("DELETE FROM social.post_likes WHERE liker = $1 AND post_id = $2")
+            .bind(id(liker))
+            .bind(post)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected(),
+        None => 0,
+    };
+    if removed == 0 {
+        tx.rollback().await?;
+        return Ok(());
+    }
+    sqlx::query("UPDATE social.liked_posts SET like_total = like_total - 1 WHERE post_id = $1")
+        .bind(post)
+        .execute(&mut *tx)
+        .await?;
+    hook!(env, ChangeRecorded);
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Whether `liker` likes each post of `post_ids`, in the same order, in
+/// one read snapshot. A post the hub never published, deleted, or whose
+/// account it deleted is not liked, also before the handlers that remove
+/// its likes have run. Refuses a deleted `liker`.
+pub(crate) async fn liked(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    posts: &dyn PublishedPosts,
+    liker: &AccountId,
+    post_ids: &[ContentId],
+) -> Result<Vec<bool>, Failure> {
+    let mut tx = begin_read(pool).await?;
+    refuse_deleted_caller(&mut tx, standing, liker).await?;
+    let ids: Vec<Vec<u8>> = post_ids
+        .iter()
+        .map(|post| post.to_bytes().to_vec())
+        .collect();
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT post_id FROM social.post_likes WHERE liker = $1 AND post_id = ANY($2)",
+    )
+    .bind(id(liker))
+    .bind(&ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut found = Vec::with_capacity(rows.len());
+    for row in rows {
+        found.push(text::post_id_from_db(&row)?);
+    }
+    let mut live = Vec::with_capacity(found.len());
+    if !found.is_empty() {
+        let published = posts
+            .post_accounts(&mut tx, &found)
+            .await
+            .map_err(lookup_failure)?;
+        let authors: Vec<AccountId> = published.iter().map(|(_, author)| *author).collect();
+        let gone = deleted_among(&mut tx, standing, &authors).await?;
+        live.extend(
+            published
+                .into_iter()
+                .filter(|(_, author)| !gone.contains(author))
+                .map(|(post, _)| post),
+        );
+    }
+    tx.commit().await?;
+    Ok(post_ids.iter().map(|post| live.contains(post)).collect())
+}
+
+/// The total of `post_id`'s likes and one page of the accounts that like
+/// it, newest like first, in one read snapshot, for `author`. See
+/// [`visible_page`] for the page.
+///
+/// Refuses a deleted `author` with `account_deleted`. Refuses with
+/// `post_not_found` if the hub never published the post, deleted it, or
+/// published it for another account than `author`: the three answers are
+/// the same, so nobody but the author learns anything of the post's
+/// likes, not even whether it has any.
+///
+/// The total counts every stored like. Until the deletion handler of a
+/// liker has run, it still includes that liker's like, which the page
+/// leaves out.
+pub(crate) async fn likes_page(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    posts: &dyn PublishedPosts,
+    author: &AccountId,
+    post_id: &ContentId,
+    before: Option<u64>,
+    limit: u32,
+) -> Result<LikesPage, Failure> {
+    let mut tx = begin_read(pool).await?;
+    refuse_deleted_caller(&mut tx, standing, author).await?;
+    let published = posts
+        .post_accounts(&mut tx, std::slice::from_ref(post_id))
+        .await
+        .map_err(lookup_failure)?;
+    if !published
+        .iter()
+        .any(|(post, owner)| post == post_id && owner == author)
+    {
+        tx.rollback().await?;
+        return Err(post_not_found());
+    }
+    let total: Option<i64> =
+        sqlx::query_scalar("SELECT like_total FROM social.liked_posts WHERE post_id = $1")
+            .bind(&post_id.to_bytes()[..])
+            .fetch_optional(&mut *tx)
+            .await?;
+    let page = visible_page(&mut tx, standing, Rows::Likes(post_id), before, limit).await?;
+    tx.commit().await?;
+    Ok(LikesPage {
+        total: u64::try_from(total.unwrap_or(0))
+            .map_err(|_| Failure::Internal("a negative total in the database"))?,
+        page,
+    })
+}
+
+/// How many likes one batch of [`remove_post_likes`] deletes at most.
+pub(crate) const LIKES_BATCH: i64 = 100;
+
+/// Removes every like of `post_id` and then its row in `liked_posts`.
+/// Publishes nothing.
+///
+/// Runs for a post whose account deleted it, from the handler of
+/// `posts.post_deleted`, and for each post of a deleted account, from the
+/// handler of `identity.account_deleted`. In both cases no like of the post
+/// can be added any more: [`like`] holds the post id's lock and the
+/// account's standing, so a like either committed before the deletion,
+/// and this sees it, or finds the post or its account deleted.
+///
+/// Works in batches of at most [`LIKES_BATCH`] likes, each its own
+/// transaction at `READ COMMITTED` that first locks the post's row. A
+/// batch that finds the row gone ends: the work was done before. So the
+/// handler is idempotent, and after a crash between batches the next
+/// delivery goes on where the last committed batch stopped.
+pub(crate) async fn remove_post_likes(
+    pool: &PgPool,
+    post_id: &ContentId,
+    env: &Env,
+) -> Result<(), Failure> {
+    let post = &post_id.to_bytes()[..];
+    loop {
+        let mut tx = begin(pool).await?;
+        let held: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM social.liked_posts WHERE post_id = $1 FOR UPDATE")
+                .bind(post)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if held.is_none() {
+            tx.rollback().await?;
+            return Ok(());
+        }
+        hook!(env, ErasureLocked);
+        let removed = sqlx::query(
+            "DELETE FROM social.post_likes WHERE post_id = $1 AND position IN (
+                 SELECT position FROM social.post_likes WHERE post_id = $1
+                 ORDER BY position DESC LIMIT $2)",
+        )
+        .bind(post)
+        .bind(LIKES_BATCH)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if removed < LIKES_BATCH.unsigned_abs() {
+            sqlx::query("DELETE FROM social.liked_posts WHERE post_id = $1")
+                .bind(post)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(());
+        }
+        sqlx::query(
+            "UPDATE social.liked_posts SET like_total = like_total - $2 WHERE post_id = $1",
+        )
+        .bind(post)
+        .bind(i64::try_from(removed).map_err(|_| Failure::Internal("a batch beyond i64"))?)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
+}
+
+/// Removes every like `account`, which the hub deleted, gave, and then
+/// every like of its posts. Publishes nothing.
+///
+/// The likes it gave go in batches of at most [`LIKES_BATCH`], each its
+/// own transaction at `READ COMMITTED`: it picks up to that many posts the
+/// account likes, locks their rows in `liked_posts` in one statement in
+/// the order of their ids, deletes the account's likes of them and takes
+/// each from its post's total. Then [`remove_post_likes`] runs for each of
+/// the account's posts that has a row. Every batch only deletes, so the
+/// handler is idempotent and goes on after a crash with what is left.
+///
+/// No like of or by the account is added after the deletion: [`like`]
+/// locks the standing of the liker and of the post's account before it
+/// writes, see the module docs.
+pub(crate) async fn erase_likes(
+    pool: &PgPool,
+    account: &AccountId,
+    env: &Env,
+) -> Result<(), Failure> {
+    let me = id(account);
+    loop {
+        let mut tx = begin(pool).await?;
+        let posts: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT post_id FROM social.post_likes WHERE liker = $1 ORDER BY post_id LIMIT $2",
+        )
+        .bind(me)
+        .bind(LIKES_BATCH)
+        .fetch_all(&mut *tx)
+        .await?;
+        if posts.is_empty() {
+            tx.rollback().await?;
+            break;
+        }
+        sqlx::query(
+            "SELECT 1 FROM social.liked_posts WHERE post_id = ANY($1)
+             ORDER BY post_id FOR UPDATE",
+        )
+        .bind(&posts)
+        .execute(&mut *tx)
+        .await?;
+        hook!(env, ErasureLocked);
+        // Each like's post has a row, so each deleted like updates exactly
+        // one row.
+        sqlx::query(
+            "WITH gone AS (
+                 DELETE FROM social.post_likes WHERE liker = $1 AND post_id = ANY($2)
+                 RETURNING post_id)
+             UPDATE social.liked_posts SET like_total = like_total - 1
+             WHERE post_id IN (SELECT post_id FROM gone)",
+        )
+        .bind(me)
+        .bind(&posts)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
+    loop {
+        let posts: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT post_id FROM social.liked_posts WHERE author = $1 ORDER BY post_id LIMIT $2",
+        )
+        .bind(me)
+        .bind(LIKES_BATCH)
+        .fetch_all(pool)
+        .await?;
+        if posts.is_empty() {
+            return Ok(());
+        }
+        for post in posts {
+            remove_post_likes(pool, &text::post_id_from_db(&post)?, env).await?;
+        }
+    }
 }
 
 // Account deletion.
@@ -809,7 +1276,7 @@ pub(crate) async fn export_page(
         Some(position) => position_to_db(position)?.saturating_sub(1),
         None => i64::MAX,
     };
-    let rows = list_rows(conn, account, list, upto, EXPORT_PAGE).await?;
+    let rows = list_rows(conn, Rows::Follows(account, list), upto, EXPORT_PAGE).await?;
     let full = rows.len() == usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX);
     let mut accounts = Vec::with_capacity(rows.len());
     let mut last = None;
@@ -820,4 +1287,81 @@ pub(crate) async fn export_page(
     let gone = deleted_among(conn, standing, &accounts).await?;
     accounts.retain(|other| !gone.contains(other));
     Ok((accounts, if full { last } else { None }))
+}
+
+/// One page of the posts `account` likes, for the export: up to
+/// [`EXPORT_PAGE`] post ids after `after`, in the order of their ids.
+/// Returns the post ids and the one to read on after, or `None` after the
+/// last page.
+pub(crate) async fn export_likes_given(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: Option<ContentId>,
+) -> Result<(Vec<ContentId>, Option<ContentId>), Failure> {
+    let after = after
+        .map(|post| post.to_bytes().to_vec())
+        .unwrap_or_default();
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT post_id FROM social.post_likes WHERE liker = $1 AND post_id > $2
+         ORDER BY post_id LIMIT $3",
+    )
+    .bind(id(account))
+    .bind(after)
+    .bind(EXPORT_PAGE)
+    .fetch_all(&mut *conn)
+    .await?;
+    let full = rows.len() == usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX);
+    let mut posts = Vec::with_capacity(rows.len());
+    for row in rows {
+        posts.push(text::post_id_from_db(&row)?);
+    }
+    let next = if full { posts.last().copied() } else { None };
+    Ok((posts, next))
+}
+
+/// Where a page of [`export_likes_received`] starts: after this post, or
+/// in this post below this position.
+pub(crate) type ReceivedPlace = (ContentId, u64);
+
+/// One page of the likes of `account`'s posts, for the export: up to
+/// [`EXPORT_PAGE`] likes after `after`, by post id and in each post newest
+/// like first, without the likes of deleted accounts. Returns the post ids
+/// with their likers and the place to read on from, or `None` after the
+/// last page.
+pub(crate) async fn export_likes_received(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+    after: Option<ReceivedPlace>,
+) -> Result<(Vec<(ContentId, AccountId)>, Option<ReceivedPlace>), Failure> {
+    let (post, below) = match after {
+        Some((post, position)) => (post.to_bytes().to_vec(), position_to_db(position)?),
+        None => (Vec::new(), i64::MAX),
+    };
+    let rows: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT l.post_id, l.liker, l.position
+         FROM social.liked_posts p JOIN social.post_likes l ON l.post_id = p.post_id
+         WHERE p.author = $1
+             AND (l.post_id > $2 OR (l.post_id = $2 AND l.position < $3))
+         ORDER BY l.post_id, l.position DESC
+         LIMIT $4",
+    )
+    .bind(id(account))
+    .bind(post)
+    .bind(below)
+    .bind(EXPORT_PAGE)
+    .fetch_all(&mut *conn)
+    .await?;
+    let full = rows.len() == usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX);
+    let mut likes = Vec::with_capacity(rows.len());
+    let mut last = None;
+    for (post, liker, position) in rows {
+        let post = text::post_id_from_db(&post)?;
+        likes.push((post, text::account_from_db(&liker)?));
+        last = Some((post, position_from_db(position)?));
+    }
+    let likers: Vec<AccountId> = likes.iter().map(|(_, liker)| *liker).collect();
+    let gone = deleted_among(conn, standing, &likers).await?;
+    likes.retain(|(_, liker)| !gone.contains(liker));
+    Ok((likes, if full { last } else { None }))
 }

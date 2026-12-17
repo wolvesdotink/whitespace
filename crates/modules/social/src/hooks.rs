@@ -37,10 +37,16 @@ mod points {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub(crate) enum Point {
         /// A write holds the shared locks on the standing of both its
-        /// accounts and no row of this module.
+        /// accounts and no row of this module. An unlike holds the
+        /// liker's alone.
         StandingLocked,
-        /// One batch of an account erasure holds the rows it locked and
+        /// A like holds the shared lock on the post id and nothing else.
+        PostLocked,
+        /// A like or an unlike holds the post's row in `liked_posts` and
         /// has changed nothing yet.
+        LikedPostLocked,
+        /// One batch of an account erasure, or of the removal of a post's
+        /// likes, holds the rows it locked and has changed nothing yet.
         ErasureLocked,
         /// A write holds the lock on the first of its two account rows,
         /// in the order of their ids, and has not asked for the second.

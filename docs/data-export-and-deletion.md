@@ -109,7 +109,7 @@ The statement changes exactly one row, or none if the delivery is not dead. A ru
 | The hub directory key: settings, start checks, export header signer | `bins/ws-api/src/config.rs`, [`crates/modules/directory`](../crates/modules/directory/README.md) (`src/export.rs`) |
 | Directory: removal of stored answers | `crates/modules/directory/src/erase.rs` |
 | Profiles: removal and export | [`crates/modules/profiles`](../crates/modules/profiles/README.md) |
-| Social: removal and export | [`crates/modules/social`](../crates/modules/social/README.md) |
+| Social: removal and export of follows and likes, and removal of the likes of a deleted post | [`crates/modules/social`](../crates/modules/social/README.md) |
 | Posts: removal and export | [`crates/modules/posts`](../crates/modules/posts/README.md) |
 | Costs: removal and export | [`crates/modules/costs`](../crates/modules/costs/README.md) |
 | Waiting until every module is done | `crates/ws-core/src/erasure.rs` |

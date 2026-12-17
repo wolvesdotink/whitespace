@@ -31,7 +31,7 @@ crates/       Rust library crates
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
     profiles  The public face of an account: handle, display name and bio
-    social    The follow graph: who follows whom, and each account's own counts
+    social    The follow graph and likes of posts: who follows whom, who likes what, and each account's own counts
     posts     Text posts: publishing, reading, deleting, a creator's posts and the following feed
     directory The key directory: hub key certificates and signed key standings, root key statements and provider entries
     costs     Usage metering: what each account used of the hub per day, and the platform's daily totals
@@ -316,6 +316,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `profile_write` | `PUT` and `DELETE /profiles/me` | 6000/60 | 10/600 | A 409 tells whether a handle is taken or held, so writes are probes. 10 tries per account, then one a minute, is enough to pick a handle. Many accounts can still probe together |
 | `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
 | `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}` | 6000/60 | 60/600 | Follows send events to other accounts. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
+| `like` | `PUT` and `DELETE /social/post-likes/{post_id}` | 6000/60 | 120/600 | A like writes two rows and sends no event. 120, then one every 5 seconds, covers liking while scrolling a feed, whose pages come at most one a second, and bounds the rows one account adds |
 | `post_write` | `PUT` and `DELETE /posts/{post_id}` | 6000/60 | 30/600 | Each publication verifies a signature and is signed by the hub media key. 30, then one every 20 seconds per account |
 | `post_read` | `GET /posts/{post_id}`, `GET /posts/by-account/{account}` | 6000/60 | | Public reads that a scrolling viewer makes many of, without signing in. 100 a second per address serves many viewers of one carrier address |
 | `feed` | `GET /posts/feed` | 6000/60 | 60/60 | One page a second per account, with a burst for fast scrolling |
@@ -452,7 +453,7 @@ A handle is ASCII: `a` to `z`, digits, `_` and `.`, 3 to 30 characters. When an 
 
 ## Social
 
-The social module in `crates/modules/social` keeps the follow graph in the Postgres schema `social`. Every route is signed, and the account that acts or reads is always the signer.
+The social module in `crates/modules/social` keeps the follow graph and the likes of posts in the Postgres schema `social`. Every route is signed, and the account that acts or reads is always the signer.
 
 | Route | Does |
 |---|---|
@@ -463,8 +464,12 @@ The social module in `crates/modules/social` keeps the follow graph in the Postg
 | `GET /social/followers` | The accounts that follow the caller, newest follow first, in pages |
 | `DELETE /social/followers/{account}` | The caller removes one of its followers. Idempotent |
 | `GET /social/me` | The caller's following and follower counts |
+| `PUT /social/post-likes/{post_id}` | The caller likes the post. Idempotent |
+| `DELETE /social/post-likes/{post_id}` | The caller takes back its like. Idempotent |
+| `GET /social/post-likes` | Whether the caller likes each of up to 50 posts |
+| `GET /social/post-likes/{post_id}/likers` | For the post's author only: the total and the accounts that like it, newest like first, in pages |
 
-Counts and lists are visible to their own account and to nobody else. An account follows at most 5,000 accounts and cannot follow itself. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. The module cannot check that a followed account exists, so a follow of an id that no account has is inert. Removing a follower does not stop it from following again. `crates/modules/social/README.md` lists each decision and why.
+Counts and lists are visible to their own account and to nobody else. An account follows at most 5,000 accounts and cannot follow itself. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. The module cannot check that a followed account exists, so a follow of an id that no account has is inert. Removing a follower does not stop it from following again. A like is a statement to the post's author: the liker sees its own like, the author sees the total and who liked, and nobody else sees either. A like publishes no event, and the likes of a post go when the post or its author goes. `crates/modules/social/README.md` lists each decision and why.
 
 ## Posts
 
