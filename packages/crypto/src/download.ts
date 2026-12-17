@@ -152,6 +152,32 @@ export function directoryAddresses(client: ApiClient, viewer: ViewerState): Prov
   };
 }
 
+/**
+ * The time limits of one download attempt.
+ *
+ * - `firstByteMs`: from the request to the status and headers.
+ * - `bytesPerSecond`: the slowest rate the body may come at. The whole
+ *   attempt, headers included, ends `firstByteMs` plus the object's size at
+ *   this rate after it began. The largest image the hub publishes is
+ *   64 MiB (the scanner's input limit, media module README), which at
+ *   32 KiB/s takes 2048 seconds: a weak mobile link (EDGE carries about
+ *   200 to 400 kbit/s) still finishes it, and a provider that sends a byte
+ *   now and then is cut off once that time is up. A typical photo of 4 MiB
+ *   gets 30 + 128 seconds.
+ */
+export const downloadLimits = Object.freeze({ firstByteMs: 30_000, bytesPerSecond: 32 * 1024 });
+
+/** The timers a download uses: the platform's by default, fakes in tests. */
+export interface Timers {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+const platformTimers: Timers = {
+  setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
 /** What happened at one address. */
 export interface DownloadAttempt {
   readonly address: string;
@@ -159,6 +185,8 @@ export interface DownloadAttempt {
     | "unsafe_address"
     /** No answer, a redirect or a broken connection. */
     | "network"
+    /** No headers within `downloadLimits.firstByteMs`, or the body came too slowly. */
+    | "timeout"
     /** An answer other than 200, such as 404 for an object not served. */
     | "status"
     /** Other bytes than the signed size: more stops the download at once. */
@@ -172,10 +200,19 @@ export interface DownloadAttempt {
 export type DownloadResult =
   /** The bytes, checked against size and content id. */
   | { readonly ok: true; readonly bytes: Uint8Array; readonly mediaType: string | null }
-  /** No location served the object, or the signal aborted the download. */
+  /**
+   * No bytes. `reason`:
+   *
+   * - `not_served`: no address of any location served the object; the
+   *   attempts say why.
+   * - `aborted`: the signal aborted the download.
+   * - `unsupported_platform`: this platform's `fetch` gives no readable
+   *   response body, so the size could not be held to the signed one while
+   *   reading. Nothing was fetched, or the attempt stopped at the headers.
+   */
   | {
       readonly ok: false;
-      readonly aborted: boolean;
+      readonly reason: "not_served" | "aborted" | "unsupported_platform";
       readonly attempts: readonly DownloadAttempt[];
     };
 
@@ -183,9 +220,14 @@ export interface DownloadOptions {
   readonly crypto: WhitespaceCrypto;
   readonly image: Pick<VerifiedImage, "original" | "size" | "mediaType" | "locations">;
   readonly addresses: ProviderAddresses;
-  /** Defaults to `globalThis.fetch`. */
+  /**
+   * Defaults to `globalThis.fetch`. Its responses must have a readable
+   * `body`: React Native's `fetch` has none, Expo's streaming `fetch` has.
+   */
   readonly fetch?: (input: string, init: RequestInit) => Promise<Response>;
   readonly signal?: AbortSignal;
+  /** Defaults to the platform's timers. */
+  readonly timers?: Timers;
 }
 
 /**
@@ -193,19 +235,23 @@ export interface DownloadOptions {
  * manifest names, and each address of it, in order. The request carries
  * no account, signature, cookie, referrer or header of its own: only
  * `GET`, the path and what the platform adds. Bytes come out only after
- * the whole object checked out; a wrong, short or long answer hands out
- * nothing and the next address is tried.
+ * the whole object checked out; a wrong, short, long or slow answer hands
+ * out nothing and the next address is tried. Each attempt has the time
+ * limits of `downloadLimits`. On a platform without response streams it
+ * fetches nothing and answers `unsupported_platform`.
  */
 export async function downloadImage(options: DownloadOptions): Promise<DownloadResult> {
   const { crypto, image, signal } = options;
   const fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const timers = options.timers ?? platformTimers;
   const attempts: DownloadAttempt[] = [];
   const aborted = () => signal?.aborted === true;
-  const end = (): DownloadResult => ({
+  const end = (reason?: "unsupported_platform"): DownloadResult => ({
     ok: false,
-    aborted: aborted(),
+    reason: reason ?? (aborted() ? "aborted" : "not_served"),
     attempts: Object.freeze(attempts),
   });
+  if (typeof globalThis.ReadableStream !== "function") return end("unsupported_platform");
   for (const provider of image.locations) {
     if (aborted()) return end();
     let addresses: readonly string[];
@@ -223,12 +269,14 @@ export async function downloadImage(options: DownloadOptions): Promise<DownloadR
       const attempt = await fetchChecked(
         crypto,
         fetchImpl,
+        timers,
         `${address}/v1/objects/${image.original}`,
         image.size,
         image.original,
         signal,
       );
       if (attempt.ok) return { ok: true, bytes: attempt.bytes, mediaType: image.mediaType };
+      if (attempt.outcome === "unsupported_platform") return end("unsupported_platform");
       attempts.push({ address, outcome: attempt.outcome, status: attempt.status });
     }
   }
@@ -239,53 +287,63 @@ type Fetched =
   | { readonly ok: true; readonly bytes: Uint8Array }
   | {
       readonly ok: false;
-      readonly outcome: DownloadAttempt["outcome"];
+      readonly outcome: DownloadAttempt["outcome"] | "unsupported_platform";
       readonly status: number | null;
     };
+
+/** Thrown into the waits of an attempt when one of its time limits passed. */
+class TimedOut {}
 
 async function fetchChecked(
   crypto: WhitespaceCrypto,
   fetchImpl: (input: string, init: RequestInit) => Promise<Response>,
+  timers: Timers,
   url: string,
   size: number,
   original: string,
   signal: AbortSignal | undefined,
 ): Promise<Fetched> {
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      ...providerRequest,
-      method: "GET",
-      ...(signal !== undefined && { signal }),
-    });
-  } catch {
-    return { ok: false, outcome: "network", status: null };
-  }
-  if (response.status !== 200) {
-    await response.body?.cancel().catch(() => undefined);
-    return { ok: false, outcome: "status", status: response.status };
-  }
+  // The attempt's own signal: the caller's abort, or a time limit, ends it.
+  const controller = new AbortController();
+  const forward = () => controller.abort();
+  signal?.addEventListener("abort", forward);
+  let expire: (reason: TimedOut) => void = () => undefined;
+  const expired = new Promise<never>((_, reject) => {
+    expire = reject;
+  });
+  // Nothing may stay unhandled when no wait is racing it.
+  expired.catch(() => undefined);
+  const stop = () => {
+    expire(new TimedOut());
+    controller.abort();
+  };
+  const whole = timers.setTimeout(
+    stop,
+    downloadLimits.firstByteMs + Math.ceil((size * 1000) / downloadLimits.bytesPerSecond),
+  );
+  const firstByte = timers.setTimeout(stop, downloadLimits.firstByteMs);
+  const timed = <T>(wait: Promise<T>): Promise<T> => Promise.race([wait, expired]);
   const check = crypto.objectCheck(fromHex(original), size);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
+    if (signal?.aborted === true) controller.abort();
+    const response = await timed(
+      fetchImpl(url, { ...providerRequest, method: "GET", signal: controller.signal }),
+    );
+    timers.clearTimeout(firstByte);
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => undefined);
+      return { ok: false, outcome: "status", status: response.status };
+    }
+    reader = response.body?.getReader();
+    // Without a stream the body can only be read whole, whatever its size.
+    if (reader === undefined) return { ok: false, outcome: "unsupported_platform", status: 200 };
     const chunks: Uint8Array[] = [];
-    const reader = response.body?.getReader();
-    if (reader === undefined) {
-      // A platform without response streams reads the body at once.
-      const whole = new Uint8Array(await response.arrayBuffer());
-      check.update(whole);
-      chunks.push(whole);
-    } else {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        try {
-          check.update(value);
-        } catch (error: unknown) {
-          await reader.cancel().catch(() => undefined);
-          throw error;
-        }
-        chunks.push(value);
-      }
+    for (;;) {
+      const { done, value } = await timed(reader.read());
+      if (done) break;
+      check.update(value);
+      chunks.push(value);
     }
     check.finish();
     const bytes = new Uint8Array(size);
@@ -296,12 +354,17 @@ async function fetchChecked(
     }
     return { ok: true, bytes };
   } catch (error: unknown) {
+    await reader?.cancel().catch(() => undefined);
+    if (error instanceof TimedOut) return { ok: false, outcome: "timeout", status: null };
     if (error instanceof CryptoError) {
       const outcome = error.code === "hash_mismatch" ? "hash_mismatch" : "size_mismatch";
       return { ok: false, outcome, status: 200 };
     }
-    return { ok: false, outcome: "network", status: 200 };
+    return { ok: false, outcome: "network", status: reader === undefined ? null : 200 };
   } finally {
+    timers.clearTimeout(firstByte);
+    timers.clearTimeout(whole);
+    signal?.removeEventListener("abort", forward);
     check.dispose();
   }
 }

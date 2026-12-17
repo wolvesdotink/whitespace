@@ -7,6 +7,7 @@ import {
   type Clock,
   directoryAddresses,
   downloadImage,
+  downloadLimits,
   hintsFit,
   imagesOf,
   loadCrypto,
@@ -95,7 +96,7 @@ test("wrong, short and missing bytes hand out nothing and the next address is tr
   const result = await downloadImage({ crypto, image: imageOf(), addresses, fetch });
   expect(result).toEqual({
     ok: false,
-    aborted: false,
+    reason: "not_served",
     attempts: [
       { address: "https://one.test", outcome: "hash_mismatch", status: 200 },
       { address: "https://two.test/base", outcome: "size_mismatch", status: 200 },
@@ -155,7 +156,7 @@ test("a network failure, a failing directory and an abort", async () => {
   });
   expect(failing).toEqual({
     ok: false,
-    aborted: false,
+    reason: "not_served",
     attempts: [{ address: "https://one.test", outcome: "network", status: null }],
   });
   const controller = new AbortController();
@@ -167,7 +168,160 @@ test("a network failure, a failing directory and an abort", async () => {
     fetch,
     signal: controller.signal,
   });
-  expect(aborted).toEqual({ ok: false, aborted: true, attempts: [] });
+  expect(aborted).toEqual({ ok: false, reason: "aborted", attempts: [] });
+});
+
+/** Timers that fire only when the test says so. */
+class FakeTimers {
+  readonly #pending = new Map<number, { callback: () => void; ms: number }>();
+  #next = 0;
+  readonly setTimeout = (callback: () => void, ms: number): unknown => {
+    this.#next += 1;
+    this.#pending.set(this.#next, { callback, ms });
+    return this.#next;
+  };
+  readonly clearTimeout = (handle: unknown): void => {
+    this.#pending.delete(Number(handle));
+  };
+  /** The delays of the timers that are set, in order. */
+  delays(): number[] {
+    return [...this.#pending.values()].map((t) => t.ms);
+  }
+  /** Fires the timers set with `ms`. */
+  fire(ms: number): void {
+    for (const [id, timer] of [...this.#pending]) {
+      if (timer.ms !== ms) continue;
+      this.#pending.delete(id);
+      timer.callback();
+    }
+  }
+}
+
+/** Lets every queued promise job run. */
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+describe("time limits", () => {
+  const one = () => ({ ...imageOf(), locations: ["aa".repeat(32)] });
+  const whole =
+    downloadLimits.firstByteMs + Math.ceil((bytes.length * 1000) / downloadLimits.bytesPerSecond);
+
+  test("a provider that never answers is left after the first-byte limit", async () => {
+    const timers = new FakeTimers();
+    const { fetch } = providers({
+      "https://one.test": () => {
+        throw new Error("replaced below");
+      },
+      "https://two.test": () => new Response(bytes),
+    });
+    const silent: FetchFunction = (url, init) =>
+      url.startsWith("https://one.test")
+        ? new Promise<Response>(() => undefined)
+        : fetch(url, init);
+    const result = downloadImage({ crypto, image: one(), addresses, fetch: silent, timers });
+    await settle();
+    expect(timers.delays()).toEqual([whole, downloadLimits.firstByteMs]);
+    timers.fire(downloadLimits.firstByteMs);
+    expect(await result).toEqual({ ok: true, bytes, mediaType: "image/jpeg" });
+    expect(timers.delays()).toEqual([]);
+  });
+
+  test("a body that comes a byte now and then is left once its time is up", async () => {
+    const timers = new FakeTimers();
+    let signal: AbortSignal | null | undefined;
+    const drip: FetchFunction = async (url, init) => {
+      signal = init.signal;
+      if (!url.startsWith("https://one.test")) return new Response(bytes);
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array([bytes[0] ?? 0]));
+          },
+        }),
+      );
+    };
+    const result = downloadImage({ crypto, image: one(), addresses, fetch: drip, timers });
+    await settle();
+    // The headers came: only the limit of the whole attempt is left.
+    expect(timers.delays()).toEqual([whole]);
+    timers.fire(whole);
+    expect(await result).toEqual({ ok: true, bytes, mediaType: "image/jpeg" });
+    const failed = await downloadImage({
+      crypto,
+      image: { ...one(), locations: ["bb".repeat(32)] },
+      addresses: async () => ["https://one.test"],
+      fetch: drip,
+      timers: {
+        setTimeout: (callback, ms) => (ms === whole ? setImmediate(callback) : 0),
+        clearTimeout: (handle) => {
+          if (typeof handle === "object") clearImmediate(handle as NodeJS.Immediate);
+        },
+      },
+    });
+    expect(failed).toEqual({
+      ok: false,
+      reason: "not_served",
+      attempts: [{ address: "https://one.test", outcome: "timeout", status: null }],
+    });
+    // The request was cut: its signal is aborted.
+    expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe("a platform without response streams", () => {
+  test("fetches nothing", async () => {
+    const { fetch, seen } = providers({ "https://one.test": () => new Response(bytes) });
+    const streams = globalThis.ReadableStream;
+    Reflect.deleteProperty(globalThis, "ReadableStream");
+    try {
+      expect(await downloadImage({ crypto, image: imageOf(), addresses, fetch })).toEqual({
+        ok: false,
+        reason: "unsupported_platform",
+        attempts: [],
+      });
+    } finally {
+      globalThis.ReadableStream = streams;
+    }
+    expect(seen).toHaveLength(0);
+  });
+
+  test("never reads a body it cannot stream", async () => {
+    let read = false;
+    const bodiless = async () => {
+      const response = new Response(bytes);
+      Object.defineProperty(response, "body", { value: null });
+      response.arrayBuffer = async () => {
+        read = true;
+        return new ArrayBuffer(0);
+      };
+      return response;
+    };
+    const result = await downloadImage({ crypto, image: imageOf(), addresses, fetch: bodiless });
+    expect(result).toEqual({ ok: false, reason: "unsupported_platform", attempts: [] });
+    expect(read).toBe(false);
+  });
+});
+
+test("the provider lookup is the public read: no signature, no credentials", async () => {
+  const seen: RequestInit[] = [];
+  const fetch: FetchFunction = async (_, init) => {
+    seen.push(init);
+    return new Response(JSON.stringify({ entry: toBase64Url(f.provider.entry) }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  // The app's client signs what must be signed.
+  const signed = createApiClient({
+    baseUrl: "https://hub.test",
+    fetch,
+    signer: async () => "c2ln",
+  });
+  expect(await directoryAddresses(signed, ready())(f.provider.id)).toEqual(f.provider.addresses);
+  const [init] = seen;
+  const headers = new Headers(init?.headers);
+  expect(headers.has("whitespace-signature")).toBe(false);
+  expect(headers.has("authorization")).toBe(false);
+  expect(init?.credentials).toBe("omit");
 });
 
 test("provider addresses come from a verified directory entry", async () => {
