@@ -211,6 +211,46 @@ fn sizes_and_content_ids_are_checked() {
     );
 }
 
+/// Inside one image block the faults come in a fixed order, so the
+/// composer names the fault the person can act on first: the type, then
+/// the shape, then the size, then the alt text. Each image here also
+/// breaks every later rule.
+#[test]
+fn the_faults_of_one_image_come_in_order() {
+    let max = ws_ffi::HUB_IMAGE_MAX_BYTES;
+    let too_big = |i: &mut DraftImage| {
+        i.size = max + 1;
+        i.width = 9000;
+        i.height = 9000;
+        i.alt_text = " padded".into();
+    };
+    for (change, expected) in [
+        (
+            (|i: &mut DraftImage| i.media_type = 999) as fn(&mut DraftImage),
+            ErrorCode::UnknownMediaType,
+        ),
+        (|i| i.media_type = 16, ErrorCode::MediaMismatch),
+        (|i| i.media_type = 4, ErrorCode::MediaTypeNotSupported),
+        (|i| i.aspect_ratio = 7, ErrorCode::InvalidInput),
+        (|i| i.width = 8000, ErrorCode::AspectMismatch),
+        (|_| {}, ErrorCode::OverLimit),
+    ] {
+        let checked = check_post_draft(&with_image(|i| {
+            too_big(i);
+            change(i);
+        }));
+        assert_eq!(checked, fault(expected, Some(1)), "{expected:?}");
+    }
+    // The size alone, then the alt text alone.
+    assert_eq!(
+        check_post_draft(&with_image(|i| {
+            i.size = max + 1;
+            i.alt_text = " padded".into();
+        })),
+        fault(ErrorCode::OverLimit, Some(1))
+    );
+}
+
 #[test]
 fn signing_runs_the_same_checks() {
     let device = session([0xac; 16]);
