@@ -217,13 +217,21 @@ impl ExportRequest {
     }
 
     /// Opens the hub's whole answer once and returns the bundle.
+    ///
+    /// The answer arrives as an owned buffer, which is wiped before the
+    /// call returns. The bundle goes out as a new JavaScript array, and
+    /// its Rust buffer is wiped: a `Vec<u8>` returned through the glue
+    /// would be freed without that.
     pub fn open(
         &self,
         signature: &str,
-        sealed: &[u8],
+        mut sealed: Vec<u8>,
         verification_time: f64,
-    ) -> JsResult<Vec<u8>> {
-        wrap(self.0.open(signature, sealed, time(verification_time)?))
+    ) -> JsResult<Uint8Array> {
+        let opened =
+            time(verification_time).and_then(|time| wrap(self.0.open(signature, &sealed, time)));
+        sealed.zeroize();
+        opened.map(|bundle| Uint8Array::from(bundle.as_slice()))
     }
 }
 

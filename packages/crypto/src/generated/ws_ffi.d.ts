@@ -19,6 +19,11 @@ export class ExportRequest {
     static generate(account: Uint8Array | number[], hub_root_key: Uint8Array | number[]): ExportRequest;
     /**
      * Opens the hub's whole answer once and returns the bundle.
+     *
+     * The answer arrives as an owned buffer, which is wiped before the
+     * call returns. The bundle goes out as a new JavaScript array, and
+     * its Rust buffer is wiped: a `Vec<u8>` returned through the glue
+     * would be freed without that.
      */
     open(signature: string, sealed: Uint8Array | number[], verification_time: number): Uint8Array;
 }
@@ -363,7 +368,7 @@ export interface InitOutput {
     readonly errorCodes: () => [number, number];
     readonly exportrequest_body: (a: number) => [number, number];
     readonly exportrequest_generate: (a: number, b: number, c: number, d: number) => [number, number, number];
-    readonly exportrequest_open: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly exportrequest_open: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly hubAudience: (a: number, b: number) => [number, number, number, number];
     readonly postIdText: (a: number, b: number) => [number, number, number, number];
     readonly postblock_altText: (a: number) => [number, number];

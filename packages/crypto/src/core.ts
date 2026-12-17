@@ -610,7 +610,10 @@ export class ExportRequest {
    * `verificationTime` the device clock when the answer began to arrive.
    * The first call drops the private key, so a second one fails with
    * `invalid_input` whatever the first did. The bundle's own end line and
-   * record count are the caller's to check.
+   * record count are the caller's to check. The client core wipes its own
+   * copies of the answer and the bundle before it frees them, also when
+   * the opening fails; `sealed` and the returned bundle are the caller's
+   * to wipe.
    */
   open(signature: string, sealed: Uint8Array, verificationTime: UnixSeconds): Uint8Array {
     const header = wellFormed(signature);

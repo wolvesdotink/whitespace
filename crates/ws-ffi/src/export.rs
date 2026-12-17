@@ -10,6 +10,7 @@ use ws_protocol::identity::{
     request_id,
 };
 use ws_protocol::{AccountId, UnixTime};
+use zeroize::Zeroizing;
 
 use crate::encoding::{self, base64url, hex};
 use crate::error::{ErrorCode, Result};
@@ -75,7 +76,8 @@ impl ExportRequest {
     ///
     /// The bundle is authentic once this returns. Its own end line and
     /// record count are the caller's to check (identity module README,
-    /// "Bundle format").
+    /// "Bundle format"). The bundle is wiped when it is dropped, and so is
+    /// every buffer that held plaintext on the way, also when this fails.
     ///
     /// # Errors
     ///
@@ -92,7 +94,12 @@ impl ExportRequest {
     /// open, and [`Malformed`](ErrorCode::Malformed) for a signature value
     /// that does not parse, broken framing, a stream that ends before its
     /// last chunk and bytes after it.
-    pub fn open(&self, signature: &str, sealed: &[u8], verification_time: u64) -> Result<Vec<u8>> {
+    pub fn open(
+        &self,
+        signature: &str,
+        sealed: &[u8],
+        verification_time: u64,
+    ) -> Result<Zeroizing<Vec<u8>>> {
         let key = self
             .key
             .lock()
@@ -246,7 +253,7 @@ mod tests {
         let signature = signed(&hub, &body);
         let sealed = hub.answer(ACCOUNT, &body, &signature, &[b"first line\n", b"end\n"]);
         assert_eq!(
-            request.open(&signature, &sealed, NOW).unwrap(),
+            request.open(&signature, &sealed, NOW).unwrap().as_slice(),
             b"first line\nend\n"
         );
         // Section 10.9: at most one result per request, then the key goes.

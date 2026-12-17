@@ -63,6 +63,11 @@ export class ExportRequest {
     }
     /**
      * Opens the hub's whole answer once and returns the bundle.
+     *
+     * The answer arrives as an owned buffer, which is wiped before the
+     * call returns. The bundle goes out as a new JavaScript array, and
+     * its Rust buffer is wiped: a `Vec<u8>` returned through the glue
+     * would be freed without that.
      * @param {string} signature
      * @param {Uint8Array | number[]} sealed
      * @param {number} verification_time
@@ -82,12 +87,10 @@ export class ExportRequest {
             throw e;
         }
         const ret = wasm.exportrequest_open(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
-        if (ret[3]) {
-            throw takeFromExternrefTable0(ret[2]);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
         }
-        var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
-        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-        return v4;
+        return takeFromExternrefTable0(ret[0]);
     }
 }
 if (Symbol.dispose) ExportRequest.prototype[Symbol.dispose] = ExportRequest.prototype.free;

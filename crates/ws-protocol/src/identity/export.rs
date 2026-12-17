@@ -22,6 +22,7 @@ use ws_crypto::{
     ContentHash, DecapsulationKey, EncapsulationKey, KemAlgorithm, KemCiphertext, SEAL_OVERHEAD,
     SigningKey, SymmetricKey,
 };
+use zeroize::Zeroizing;
 
 use crate::{
     AccountId, Error, KeyId, UnixTime,
@@ -494,14 +495,24 @@ impl<'a> ExportOpener<'a> {
     /// Takes the next bytes of the stream and returns the plaintext of the
     /// chunks they complete, in order.
     ///
+    /// Every buffer that held plaintext is wiped when it is dropped: the
+    /// one returned, on success and on error, and each chunk's. The
+    /// returned buffer is allocated once and never grows, so no
+    /// reallocation leaves a copy behind.
+    ///
     /// # Errors
     ///
     /// The first error of the stream. Every later call returns it again.
-    pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<u8>, ExportOpenError> {
+    pub fn push(&mut self, bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, ExportOpenError> {
         if let Some(failed) = self.failed {
             return Err(failed);
         }
-        let mut plaintext = Vec::new();
+        // A chunk's plaintext is shorter than its frame, and this call
+        // opens only frames that the buffer and `bytes` hold, so this
+        // capacity holds all it opens.
+        let mut plaintext = Zeroizing::new(Vec::with_capacity(
+            self.buffer.len().saturating_add(bytes.len()),
+        ));
         match self.read(bytes, &mut plaintext) {
             Ok(()) => Ok(plaintext),
             Err(err) => {
@@ -684,9 +695,10 @@ impl<'a> ExportOpener<'a> {
                         return Ok(pos);
                     };
                     let key = self.key.as_ref().ok_or(ExportOpenError::Malformed)?;
-                    let opened = key
-                        .open(sealed, &chunk_ad(self.next, last))
-                        .map_err(|_| ExportOpenError::Tampered)?;
+                    let opened = Zeroizing::new(
+                        key.open(sealed, &chunk_ad(self.next, last))
+                            .map_err(|_| ExportOpenError::Tampered)?,
+                    );
                     plaintext.extend_from_slice(&opened);
                     self.next = self.next.saturating_add(1);
                     if last {
@@ -811,7 +823,7 @@ pub fn open_sealed_export(
     keyring: HubKeyring,
     expected: ExpectedExport<'_>,
     now: UnixTime,
-) -> Result<Vec<u8>, ExportOpenError> {
+) -> Result<Zeroizing<Vec<u8>>, ExportOpenError> {
     let mut opener = ExportOpener::new(recipient, keyring, expected, now);
     let plaintext = opener.push(bytes)?;
     opener.finish()?;
@@ -954,7 +966,7 @@ mod tests {
 
         // The preamble's first byte alone, then everything else.
         let mut opener = opener(&sealed);
-        assert_eq!(opener.push(&stream[..1]), Ok(Vec::new()));
+        assert_eq!(opener.push(&stream[..1]).map(|p| p.len()), Ok(0));
         let opened = opener.push(&stream[1..]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(opened.len(), chunks * piece.len());
         assert!(
@@ -1004,7 +1016,7 @@ mod tests {
             w.into_vec()
         };
         let mut opener = opener(&sealed);
-        assert_eq!(opener.push(&sealed.opening), Ok(Vec::new()));
+        assert_eq!(opener.push(&sealed.opening).map(|p| p.len()), Ok(0));
         opener.next = u64::MAX;
         assert_eq!(opener.push(&frame), Err(ExportOpenError::Malformed));
     }

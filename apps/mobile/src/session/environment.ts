@@ -81,7 +81,15 @@ const DOWNLOAD_URL_LIFETIME_MS = 60_000;
  * array once this resolves.
  */
 export async function download(file: ExportFile): Promise<void> {
-  const blob = new Blob([new Uint8Array(file.bytes)], { type: file.mediaType });
+  // A `Blob` takes only arrays over an `ArrayBuffer`, so the bytes go
+  // through a copy of their own, which is wiped once the Blob holds them.
+  const copy = new Uint8Array(file.bytes);
+  let blob: Blob;
+  try {
+    blob = new Blob([copy], { type: file.mediaType });
+  } finally {
+    copy.fill(0);
+  }
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

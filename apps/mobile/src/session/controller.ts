@@ -151,9 +151,15 @@ export interface AccountApi {
    * Asks the hub for the account's export, checks it, and hands the file to
    * the platform to keep. The client core verifies and decrypts the sealed
    * answer (identity protocol section 10.9), then the bundle's own frame is
-   * checked. Nothing of the export stays in the app: its bytes are wiped
-   * once the platform took them, and an export that fails or stops keeps
-   * nothing. `signal` stops it.
+   * checked. Once the platform took the file, or the export failed or
+   * stopped, the app wipes every copy it holds: the sealed answer and the
+   * bundle here, and the client core wipes its own buffers of both before
+   * it frees them. It cannot wipe what it does not hold: the browser's
+   * buffers of the response, the Blob the download reads until its
+   * address is revoked and the browser frees it, and memory of the
+   * JavaScript engine that a copy passed through and that the engine has
+   * not reused yet. Those last until they are reused or the tab closes.
+   * `signal` stops it.
    */
   exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary>>;
 }
