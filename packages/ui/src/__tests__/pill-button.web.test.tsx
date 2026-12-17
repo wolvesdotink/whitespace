@@ -97,6 +97,22 @@ describe("PillButton on the web", () => {
     );
     expect(await click(pill, { ctrlKey: true })).toBe(false);
     expect(await click(pill, { metaKey: true })).toBe(false);
+    expect(await click(pill, { shiftKey: true })).toBe(false);
+    expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it("leaves a click with another button than the main one to the browser", async () => {
+    const onPress = jest.fn();
+    const pill = await show(
+      <PillButton
+        testID="pill"
+        role="link"
+        href="/followers"
+        label="Who follows you"
+        onPress={onPress}
+      />,
+    );
+    expect(await click(pill, { button: 1 })).toBe(false);
     expect(onPress).not.toHaveBeenCalled();
   });
 
