@@ -99,7 +99,9 @@ export function storesFor(api: AccountApi): AccountStores {
  * Ends what the stores of `api` hold beyond the page's memory, once the
  * session no longer hands `api` out: after a sign-out, a deletion, or
  * another account. The images stop downloading and release their bytes
- * and addresses. The rest is memory the page drops with the stores.
+ * and addresses. The rest is memory the page drops with the stores: the
+ * likes hold no download and no address, and a like's answer that arrives
+ * after the end lands in a store no screen reads.
  */
 export function endStores(api: AccountApi): void {
   stores.get(api)?.images.end();
