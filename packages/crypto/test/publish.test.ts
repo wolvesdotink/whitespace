@@ -822,6 +822,23 @@ describe("the hub's post answers", () => {
     expect(kept).toEqual(keep ? signed : null);
   });
 
+  test("a later copy refused by the body limit, a 413 with no code, clears the post", async () => {
+    // The hub's body limit answers before the handler, with a problem that
+    // carries only the status: it reads nothing but the size.
+    const { result, kept } = await laterCopy(
+      () =>
+        new Response(
+          JSON.stringify({ type: "about:blank", title: "Payload Too Large", status: 413 }),
+          {
+            status: 413,
+            headers: { "Content-Type": "application/problem+json" },
+          },
+        ),
+    );
+    expect(result.kind).toBe("refused");
+    expect(kept).toBeNull();
+  });
+
   test.each(laterCopies.map(([code]) => code))(
     "a refusal of the first copy with %s",
     async (code) => {
