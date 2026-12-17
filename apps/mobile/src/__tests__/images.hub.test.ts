@@ -3,12 +3,13 @@
 // through the session the app uses on the web build's environment, sees it
 // in the following feed with its images in order, and the image store
 // downloads and verifies each one. A provider that serves other bytes than
-// the signed ones ends in the stated failure, not in a picture. Run with
-// `pnpm test:hub`.
+// the signed ones ends in the stated failure, not in a picture. A new
+// account that follows nobody sees the images of its own post after its
+// empty feed. Run with `pnpm test:hub`.
 
 import type { FetchFunction } from "@whitespace/api-client";
 import * as core from "@whitespace/crypto";
-import { imageAuthor } from "@whitespace/crypto/test-author";
+import { authorOf, imageAuthor } from "@whitespace/crypto/test-author";
 import { startHub, stopAllHubs, type TestHub } from "@whitespace/crypto/test-hub";
 import { scene } from "@whitespace/crypto/test-png";
 import { IDBFactory } from "fake-indexeddb";
@@ -68,8 +69,8 @@ function running(): TestHub {
   return hub;
 }
 
-/** A reader in a browser profile of its own, following `author`. */
-async function reader(author: string): Promise<AccountApi> {
+/** A new account in a browser profile of its own, and the store the app keeps its keys in. */
+async function newAccount() {
   globals.indexedDB = new IDBFactory();
   const env = defaultEnvironment();
   if (env.kind !== "available") throw new Error(`the environment is ${env.reason}`);
@@ -82,8 +83,14 @@ async function reader(author: string): Promise<AccountApi> {
   await session.create();
   const state = session.getState();
   if (state.status !== "signed_in") throw new Error(state.status);
-  expect(await state.api.setFollow(author, true)).toEqual({ ok: true, value: null });
-  return state.api;
+  return { api: state.api, store: env.store };
+}
+
+/** A reader in a browser profile of its own, following `author`. */
+async function reader(author: string): Promise<AccountApi> {
+  const { api } = await newAccount();
+  expect(await api.setFollow(author, true)).toEqual({ ok: true, value: null });
+  return api;
 }
 
 /** The images of the newest post in `api`'s feed, in the order the post shows them. */
@@ -163,4 +170,31 @@ it("refuses an image whose provider serves other bytes, and offers no second try
   } finally {
     globals.fetch = nodeFetch;
   }
+});
+
+it("shows the image of a new account's own post after its empty feed", async () => {
+  const crypto = await core.loadCrypto();
+  const { api, store } = await newAccount();
+  // The test publishes as the account the app stored, from its own process.
+  const session = await core.loadSession(crypto, store, running().rootKey);
+  if (session === null) throw new Error("the app stored no session");
+  const me = authorOf(crypto, running().url, session);
+  expect((await me.publish("My own view.", PICTURES.slice(0, 1))).kind).toBe("published");
+
+  // The account follows nobody: the hub sends no key certificate with an
+  // empty feed.
+  expect(await api.readFeed(null)).toEqual({ ok: true, value: { posts: [], nextCursor: null } });
+  const page = await api.readPosts(null);
+  if (!page.ok) throw new Error(page.problem.kind);
+  const [post] = page.value.posts;
+  if (post?.kind !== "text") throw new Error(`the post is ${post?.kind}`);
+  const [image] = post.parts.flatMap((part) => (part.kind === "image" ? [part.image] : []));
+  if (image === undefined) throw new Error("the post has no image");
+  expect(await settled(api, image)).toEqual({
+    kind: "shown",
+    uri: expect.stringMatching(/^decoded:/),
+    width: PICTURES[0]?.width,
+    height: PICTURES[0]?.height,
+    hintsFit: true,
+  });
 });
