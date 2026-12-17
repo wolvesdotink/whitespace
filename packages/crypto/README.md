@@ -190,7 +190,7 @@ This package holds the client side of media below the app's screens: signing man
 | `imagesOf(post, displayHints)` | The image blocks of a `VerifiedPost` with what the signed manifest says of each, and the hub's hints as `hub`. |
 | `hintsFit(hints, width, height)` | Whether the hub's hints agree with the decoded image. |
 | `directoryAddresses(client, viewer)` | The base URLs of a provider from `GET /directory/providers/{provider_id}`, verified with the hub directory key. |
-| `downloadImage({ crypto, image, addresses })` | The bytes of an original, only after their size and content id match, or every attempt and how it failed. Each attempt has time limits (`downloadLimits`). |
+| `downloadImage({ crypto, image, addresses })` | The bytes of an original, only after their size and content id match, or every attempt and how it failed. A size above what the hub accepts for an image is refused before anything is fetched. Each attempt has time limits (`downloadLimits` in `src/download.ts`). |
 
 ### Signing
 
@@ -252,7 +252,16 @@ The real hub reaches no answer the fake covers alone without a wait or a fault t
 
 `downloadImage` fetches `{base}/v1/objects/{content id}` from each address of each location in order. It streams the body into an `ObjectCheck`, stops reading as soon as more bytes arrive than the manifest states, and hands out bytes only after `finish` passed. An unsafe address, no answer, another status, a wrong size or hash, or an attempt past its time limit moves on to the next address; the result lists every attempt.
 
-Each attempt has two limits (`downloadLimits`): 30 seconds to the status and headers, and for the whole attempt 30 seconds plus the object's size at 32 KiB/s. The largest image the hub publishes is 64 MiB, the scanner's input limit: at 32 KiB/s that is 2048 seconds, so a weak mobile link (EDGE carries about 200 to 400 kbit/s) still finishes it, while a provider that sends a byte now and then is cut off once the time is up. A photo of 4 MiB gets 158 seconds. A minimum rate, rather than one fixed limit for every size, keeps a small image from waiting as long as the largest. The timers are injected (`timers`), so the tests read no clock.
+Before it fetches anything, `downloadImage` refuses a signed size above `hubImageMaxBytes` (64 MiB, the constant `HUB_IMAGE_MAX_BYTES` of `ws-ffi` that the draft check uses too) with `too_large`: the protocol allows 4 GiB, and a hostile account can sign any size, but no post the hub published names a larger image. Each attempt reads into one buffer of the signed size, allocated once the status is 200, and `ObjectCheck.update` refuses a part past that size before it is copied in. So a download of the largest image holds at most 64 MiB plus the part the stream hands over and its copy in WebAssembly memory for hashing.
+
+Each attempt ends after 30 seconds without a byte (the status and headers count), and in any case after 30 seconds plus the object's size at 8 KiB/s (`downloadLimits`). 8 KiB/s is 64 kbit/s: eight downloads at once on a link of 1 Mbit/s get about 15.6 KiB/s each, nearly twice that. The arithmetic:
+
+| Image | Size at 8 KiB/s | Limit of one attempt |
+|---|---|---|
+| a photo of 4 MiB | 4,194,304 / 8,192 = 512 s | 542 s, about 9 minutes |
+| the largest the hub accepts, 64 MiB | 67,108,864 / 8,192 = 8,192 s | 8,222 s, about 2 hours 17 minutes |
+
+A provider that sends a byte every 29 seconds holds one attempt that long at most. A manifest entry names at most 4 locations and a provider entry at most 4 addresses (directory protocol section 9.1), so one download makes at most 16 attempts: a hostile creator who names 4 providers that all drip holds it for at most 16 times 8,222 seconds, about 36.5 hours. The caller's `signal` ends it at once, and the app aborts a download whose image left the screen. A minimum rate, rather than one fixed limit for every size, keeps a small image from waiting as long as the largest. The timers are injected (`timers`), so the tests read no clock.
 
 `downloadImage` needs a `fetch` whose responses have a readable `body`; without one it fetches nothing and returns `unsupported_platform`. A body read whole could be as large as a hostile provider likes, which binding section 8.6 forbids. The web build and Node have response streams. React Native's `fetch` has none: the native builds will use Expo's streaming `fetch` (`expo/fetch`), passed in as `fetch`, once they hold an account.
 

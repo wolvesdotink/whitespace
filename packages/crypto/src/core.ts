@@ -935,6 +935,15 @@ export class WhitespaceCrypto {
   }
 
   /**
+   * The largest original, in bytes, the hub accepts: `checkPostDraft`
+   * refuses a larger one with `over_limit`, and `downloadImage` fetches
+   * none.
+   */
+  get hubImageMaxBytes(): number {
+    return this.#module.hubImageMaxBytes();
+  }
+
+  /**
    * A check of downloaded bytes against the content id (33 bytes) and size
    * a verified manifest names (storage protocol section 8.6).
    */

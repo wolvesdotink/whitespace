@@ -3,11 +3,11 @@
 // address. And what a verified post says of its images.
 
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
+import { downloadLimits } from "../src/download.ts";
 import {
   type Clock,
   directoryAddresses,
   downloadImage,
-  downloadLimits,
   hintsFit,
   imagesOf,
   loadCrypto,
@@ -171,14 +171,15 @@ test("a network failure, a failing directory and an abort", async () => {
   expect(aborted).toEqual({ ok: false, reason: "aborted", attempts: [] });
 });
 
-/** Timers that fire only when the test says so. */
+/** Timers on a clock of their own, which moves only when the test says so. */
 class FakeTimers {
-  readonly #pending = new Map<number, { callback: () => void; ms: number }>();
+  readonly #pending = new Map<number, { callback: () => void; ms: number; due: number }>();
   #next = 0;
+  #now = 0;
   readonly after = (ms: number, callback: () => void): (() => void) => {
     this.#next += 1;
     const id = this.#next;
-    this.#pending.set(id, { callback, ms });
+    this.#pending.set(id, { callback, ms, due: this.#now + ms });
     return () => this.#pending.delete(id);
   };
   /** The delays of the timers that are set, in order. */
@@ -193,6 +194,15 @@ class FakeTimers {
       timer.callback();
     }
   }
+  /** Moves the clock on by `ms` and fires every timer due by then. */
+  advance(ms: number): void {
+    this.#now += ms;
+    for (const [id, timer] of [...this.#pending]) {
+      if (timer.due > this.#now) continue;
+      this.#pending.delete(id);
+      timer.callback();
+    }
+  }
 }
 
 /** Lets every queued promise job run. */
@@ -200,10 +210,10 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe("time limits", () => {
   const one = () => ({ ...imageOf(), locations: ["aa".repeat(32)] });
-  const whole =
-    downloadLimits.firstByteMs + Math.ceil((bytes.length * 1000) / downloadLimits.bytesPerSecond);
+  const idle = downloadLimits.idleMs;
+  const whole = idle + Math.ceil((bytes.length * 1000) / downloadLimits.bytesPerSecond);
 
-  test("a provider that never answers is left after the first-byte limit", async () => {
+  test("a provider that never answers is left after the idle limit", async () => {
     const timers = new FakeTimers();
     const { fetch } = providers({
       "https://one.test": () => {
@@ -217,53 +227,138 @@ describe("time limits", () => {
         : fetch(url, init);
     const result = downloadImage({ crypto, image: one(), addresses, fetch: silent, timers });
     await settle();
-    expect(timers.delays()).toEqual([whole, downloadLimits.firstByteMs]);
-    timers.fire(downloadLimits.firstByteMs);
+    expect(timers.delays()).toEqual([whole, idle]);
+    timers.fire(idle);
     expect(await result).toEqual({ ok: true, bytes, mediaType: "image/jpeg" });
     expect(timers.delays()).toEqual([]);
   });
 
-  test("a body that comes a byte now and then is left once its time is up", async () => {
-    const timers = new FakeTimers();
+  /** A body that sends `data` one byte at a time, each when `next` is called. */
+  function dripping(data: Uint8Array<ArrayBuffer> = bytes) {
+    const sent: (() => void)[] = [];
     let signal: AbortSignal | null | undefined;
-    const drip: FetchFunction = async (url, init) => {
+    const fetch: FetchFunction = async (url, init) => {
+      if (!url.startsWith("https://one.test")) return new Response(data);
       signal = init.signal;
-      if (!url.startsWith("https://one.test")) return new Response(bytes);
+      let at = 0;
       return new Response(
         new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(new Uint8Array([bytes[0] ?? 0]));
+          pull(controller) {
+            return new Promise<void>((resolve) => {
+              sent.push(() => {
+                controller.enqueue(data.slice(at, at + 1));
+                at += 1;
+                resolve();
+              });
+            });
           },
         }),
       );
     };
-    const result = downloadImage({ crypto, image: one(), addresses, fetch: drip, timers });
+    return {
+      fetch,
+      next: () => sent.shift()?.(),
+      aborted: () => signal?.aborted === true,
+    };
+  }
+
+  test("a body that stops is left after the idle limit, and each part starts the wait again", async () => {
+    const timers = new FakeTimers();
+    // 1 MiB, so the whole attempt may take 30 + 128 seconds.
+    const large = Uint8Array.from({ length: 1 << 20 }, (_, i) => (i * 13) % 256);
+    const drip = dripping(large);
+    const image = { ...imageOf(large), locations: ["aa".repeat(32)] };
+    const result = downloadImage({ crypto, image, addresses, fetch: drip.fetch, timers });
     await settle();
-    // The headers came: only the limit of the whole attempt is left.
-    expect(timers.delays()).toEqual([whole]);
-    timers.fire(whole);
-    expect(await result).toEqual({ ok: true, bytes, mediaType: "image/jpeg" });
-    const failed = await downloadImage({
+    // A part comes every 20 seconds, three times: the attempt goes on.
+    for (let i = 0; i < 3; i += 1) {
+      timers.advance(20_000);
+      drip.next();
+      await settle();
+    }
+    expect(drip.aborted()).toBe(false);
+    // Then nothing: 30 seconds after the last part the attempt ends, and
+    // the next address serves the bytes.
+    timers.advance(idle - 1);
+    await settle();
+    expect(drip.aborted()).toBe(false);
+    timers.advance(1);
+    expect(await result).toEqual({ ok: true, bytes: large, mediaType: "image/jpeg" });
+    expect(drip.aborted()).toBe(true);
+  });
+
+  test("a body that comes a byte now and then is left once the whole attempt's time is up", async () => {
+    const timers = new FakeTimers();
+    const drip = dripping();
+    const result = downloadImage({
       crypto,
       image: { ...one(), locations: ["bb".repeat(32)] },
       addresses: async () => ["https://one.test"],
-      fetch: drip,
-      timers: {
-        after: (ms, callback) => {
-          if (ms !== whole) return () => undefined;
-          const handle = setImmediate(callback);
-          return () => clearImmediate(handle);
-        },
-      },
+      fetch: drip.fetch,
+      timers,
     });
-    expect(failed).toEqual({
+    await settle();
+    drip.next();
+    await settle();
+    timers.fire(whole);
+    expect(await result).toEqual({
       ok: false,
       reason: "not_served",
       attempts: [{ address: "https://one.test", outcome: "timeout", status: null }],
     });
-    // The request was cut: its signal is aborted.
-    expect(signal?.aborted).toBe(true);
+    // The request was cut: its signal is aborted, and no timer is left.
+    expect(drip.aborted()).toBe(true);
+    expect(timers.delays()).toEqual([]);
   });
+
+  test("the limits are 30 seconds without a byte and 8 KiB/s on average", () => {
+    expect(downloadLimits).toEqual({ idleMs: 30_000, bytesPerSecond: 8192 });
+    // A photo of 4 MiB, and the largest image the hub accepts.
+    const limit = (size: number) => idle + (size * 1000) / downloadLimits.bytesPerSecond;
+    expect(limit(4 * 1024 * 1024)).toBe(542_000);
+    expect(limit(crypto.hubImageMaxBytes)).toBe(8_222_000);
+  });
+});
+
+test("a size above what the hub accepts is refused before anything is fetched", async () => {
+  const max = crypto.hubImageMaxBytes;
+  const asked: string[] = [];
+  const { fetch, seen } = providers({ "https://one.test": () => new Response(bytes) });
+  const download = (size: number) =>
+    downloadImage({
+      crypto,
+      image: { ...imageOf(), size },
+      addresses: async (provider) => {
+        asked.push(provider);
+        return addresses(provider);
+      },
+      fetch,
+    });
+  expect(await download(max + 1)).toEqual({ ok: false, reason: "too_large", attempts: [] });
+  expect(asked).toEqual([]);
+  expect(seen).toHaveLength(0);
+  // At the limit the download goes ahead, and the draft check draws the
+  // same line from the same constant.
+  expect((await download(max)).ok).toBe(false);
+  expect(seen).not.toHaveLength(0);
+  const draft = (size: number) =>
+    crypto.checkPostDraft({
+      blocks: [
+        {
+          kind: "image",
+          image: {
+            contentId: crypto.contentId(bytes),
+            size,
+            mediaType: "image/jpeg",
+            width: 1000,
+            height: 1000,
+            aspectRatio: 1,
+          },
+        },
+      ],
+    });
+  expect(draft(max)).toBeNull();
+  expect(draft(max + 1)).toEqual({ code: "over_limit", block: 0 });
 });
 
 describe("a platform without response streams", () => {

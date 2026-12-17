@@ -431,6 +431,11 @@ export function errorCodes(): string[];
 export function hubAudience(hub_root_key: Uint8Array | number[]): Uint8Array;
 
 /**
+ * The largest original, in bytes, the hub accepts: the draft check's limit.
+ */
+export function hubImageMaxBytes(): number;
+
+/**
  * The media type codes the hub accepts for originals.
  */
 export function hubImageTypes(): Uint16Array;
@@ -472,6 +477,7 @@ export interface InitOutput {
     readonly draftfault_code: (a: number) => [number, number];
     readonly errorCodes: () => [number, number];
     readonly hubAudience: (a: number, b: number) => [number, number, number, number];
+    readonly hubImageMaxBytes: () => number;
     readonly hubImageTypes: () => [number, number];
     readonly mediaTypeCode: (a: number, b: number) => number;
     readonly mediaTypeMime: (a: number) => [number, number];

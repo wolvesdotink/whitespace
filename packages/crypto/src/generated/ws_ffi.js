@@ -1465,6 +1465,15 @@ export function hubAudience(hub_root_key) {
 }
 
 /**
+ * The largest original, in bytes, the hub accepts: the draft check's limit.
+ * @returns {number}
+ */
+export function hubImageMaxBytes() {
+    const ret = wasm.hubImageMaxBytes();
+    return ret;
+}
+
+/**
  * The media type codes the hub accepts for originals.
  * @returns {Uint16Array}
  */

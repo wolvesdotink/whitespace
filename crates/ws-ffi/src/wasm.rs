@@ -151,6 +151,12 @@ pub fn hub_image_types() -> Vec<u16> {
     crate::HUB_IMAGE_TYPES.to_vec()
 }
 
+/// The largest original, in bytes, the hub accepts: the draft check's limit.
+#[wasm_bindgen(js_name = hubImageMaxBytes)]
+pub fn hub_image_max_bytes() -> f64 {
+    byte_number(crate::HUB_IMAGE_MAX_BYTES)
+}
+
 /// The first fault of a draft, or `undefined` if it can be signed.
 #[wasm_bindgen(js_name = checkPostDraft)]
 pub fn check_post_draft(draft: &PostDraft) -> Option<DraftFault> {

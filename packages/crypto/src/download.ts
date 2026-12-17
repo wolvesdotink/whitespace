@@ -155,17 +155,18 @@ export function directoryAddresses(client: ApiClient, viewer: ViewerState): Prov
 /**
  * The time limits of one download attempt.
  *
- * - `firstByteMs`: from the request to the status and headers.
- * - `bytesPerSecond`: the slowest rate the body may come at. The whole
- *   attempt, headers included, ends `firstByteMs` plus the object's size at
- *   this rate after it began. The largest image the hub publishes is
- *   64 MiB (the scanner's input limit, media module README), which at
- *   32 KiB/s takes 2048 seconds: a weak mobile link (EDGE carries about
- *   200 to 400 kbit/s) still finishes it, and a provider that sends a byte
- *   now and then is cut off once that time is up. A typical photo of 4 MiB
- *   gets 30 + 128 seconds.
+ * - `idleMs`: the longest wait for the status and headers, and then for
+ *   each next part of the body. A provider that sends nothing for this
+ *   long is left.
+ * - `bytesPerSecond`: the slowest rate the body may come at on average.
+ *   The whole attempt, headers included, ends `idleMs` plus the object's
+ *   size at this rate after it began. 8 KiB/s is 64 kbit/s: eight
+ *   downloads at once on a link of 1 Mbit/s get about 15.6 KiB/s each,
+ *   twice that. A photo of 4 MiB gets 30 + 512 seconds, the largest image
+ *   the hub accepts (64 MiB) 30 + 8192 seconds, so a provider that sends a
+ *   byte every 29 seconds holds one attempt at most that long.
  */
-export const downloadLimits = Object.freeze({ firstByteMs: 30_000, bytesPerSecond: 32 * 1024 });
+export const downloadLimits = Object.freeze({ idleMs: 30_000, bytesPerSecond: 8 * 1024 });
 
 /** The timers a download uses: the platform's by default, fakes in tests. */
 export interface Timers {
@@ -187,7 +188,7 @@ export interface DownloadAttempt {
     | "unsafe_address"
     /** No answer, a redirect or a broken connection. */
     | "network"
-    /** No headers within `downloadLimits.firstByteMs`, or the body came too slowly. */
+    /** Nothing for `downloadLimits.idleMs`, or the body came too slowly on average. */
     | "timeout"
     /** An answer other than 200, such as 404 for an object not served. */
     | "status"
@@ -207,6 +208,9 @@ export type DownloadResult =
    *
    * - `not_served`: no address of any location served the object; the
    *   attempts say why.
+   * - `too_large`: the signed size is above what the hub accepts for an
+   *   image (`WhitespaceCrypto.hubImageMaxBytes`), so no honest post names
+   *   it. Nothing was fetched.
    * - `aborted`: the signal aborted the download.
    * - `unsupported_platform`: this platform's `fetch` gives no readable
    *   response body, so the size could not be held to the signed one while
@@ -214,7 +218,7 @@ export type DownloadResult =
    */
   | {
       readonly ok: false;
-      readonly reason: "not_served" | "aborted" | "unsupported_platform";
+      readonly reason: "not_served" | "too_large" | "aborted" | "unsupported_platform";
       readonly attempts: readonly DownloadAttempt[];
     };
 
@@ -239,8 +243,10 @@ export interface DownloadOptions {
  * `GET`, the path and what the platform adds. Bytes come out only after
  * the whole object checked out; a wrong, short, long or slow answer hands
  * out nothing and the next address is tried. Each attempt has the time
- * limits of `downloadLimits`. On a platform without response streams it
- * fetches nothing and answers `unsupported_platform`.
+ * limits of `downloadLimits`, and reads into one buffer of the signed
+ * size. A size above what the hub accepts for an image is refused with
+ * `too_large` before anything is fetched. On a platform without response
+ * streams it fetches nothing and answers `unsupported_platform`.
  */
 export async function downloadImage(options: DownloadOptions): Promise<DownloadResult> {
   const { crypto, image, signal } = options;
@@ -248,11 +254,15 @@ export async function downloadImage(options: DownloadOptions): Promise<DownloadR
   const timers = options.timers ?? platformTimers;
   const attempts: DownloadAttempt[] = [];
   const aborted = () => signal?.aborted === true;
-  const end = (reason?: "unsupported_platform"): DownloadResult => ({
+  const end = (reason?: "unsupported_platform" | "too_large"): DownloadResult => ({
     ok: false,
     reason: reason ?? (aborted() ? "aborted" : "not_served"),
     attempts: Object.freeze(attempts),
   });
+  // A hostile account can sign any size up to the protocol's 4 GiB: hold
+  // it to what the hub publishes, so one buffer of that size is the most
+  // a download holds.
+  if (image.size > crypto.hubImageMaxBytes) return end("too_large");
   if (typeof globalThis.ReadableStream !== "function") return end("unsupported_platform");
   for (const provider of image.locations) {
     if (aborted()) return end();
@@ -320,10 +330,15 @@ async function fetchChecked(
     controller.abort();
   };
   const cancelWhole = timers.after(
-    downloadLimits.firstByteMs + Math.ceil((size * 1000) / downloadLimits.bytesPerSecond),
+    downloadLimits.idleMs + Math.ceil((size * 1000) / downloadLimits.bytesPerSecond),
     stop,
   );
-  const cancelFirstByte = timers.after(downloadLimits.firstByteMs, stop);
+  let cancelIdle = timers.after(downloadLimits.idleMs, stop);
+  // Something arrived: the wait for the next part starts again.
+  const arrived = () => {
+    cancelIdle();
+    cancelIdle = timers.after(downloadLimits.idleMs, stop);
+  };
   const timed = <T>(wait: Promise<T>): Promise<T> => Promise.race([wait, expired]);
   const check = crypto.objectCheck(fromHex(original), size);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -332,7 +347,7 @@ async function fetchChecked(
     const response = await timed(
       fetchImpl(url, { ...providerRequest, method: "GET", signal: controller.signal }),
     );
-    cancelFirstByte();
+    arrived();
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => undefined);
       return { ok: false, outcome: "status", status: response.status };
@@ -340,20 +355,19 @@ async function fetchChecked(
     reader = response.body?.getReader();
     // Without a stream the body can only be read whole, whatever its size.
     if (reader === undefined) return { ok: false, outcome: "unsupported_platform", status: 200 };
-    const chunks: Uint8Array[] = [];
+    // The one buffer: `update` refuses a part past the signed size before
+    // it is copied in.
+    const bytes = new Uint8Array(size);
+    let at = 0;
     for (;;) {
       const { done, value } = await timed(reader.read());
       if (done) break;
+      arrived();
       check.update(value);
-      chunks.push(value);
+      bytes.set(value, at);
+      at += value.length;
     }
     check.finish();
-    const bytes = new Uint8Array(size);
-    let at = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, at);
-      at += chunk.length;
-    }
     return { ok: true, bytes };
   } catch (error: unknown) {
     await reader?.cancel().catch(() => undefined);
@@ -364,7 +378,7 @@ async function fetchChecked(
     }
     return { ok: false, outcome: "network", status: reader === undefined ? null : 200 };
   } finally {
-    cancelFirstByte();
+    cancelIdle();
     cancelWhole();
     signal?.removeEventListener("abort", forward);
     check.dispose();
