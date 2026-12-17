@@ -21,7 +21,9 @@ use std::collections::{BTreeMap, btree_map};
 
 use time::Date;
 
-use super::{Category, Change, Currency, Entry, EntryId, Month, Note, Refusal, Sourced};
+use super::{
+    Category, Change, Currency, Entry, EntryId, Month, Note, Refusal, Sourced, format_amount,
+};
 
 /// An entry as the ledger holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,10 +242,11 @@ pub(crate) fn plan(
             refusals.push(refusal(
                 &sourced.place,
                 format!(
-                    "with its corrections, {} would sum to {} minor units. A cost and its \
-                     corrections never sum to less than zero",
+                    "with its corrections, {} would sum to {} {}. A cost and its corrections \
+                     never sum to less than zero",
                     target.as_str(),
-                    sum
+                    format_amount(sum, currency.digits()),
+                    currency.code()
                 ),
             ));
         }
