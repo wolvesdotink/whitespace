@@ -61,16 +61,6 @@
               }
             }
           },
-          "413": {
-            "description": "The request has a body. No route of this module takes one.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
           "429": {
             "description": "`rate_limited`: the client sent too many requests of the rate limit class `cost_read`. The response includes `Retry-After` in seconds.",
             "content": {

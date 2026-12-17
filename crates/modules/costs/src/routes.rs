@@ -28,8 +28,9 @@ use crate::ledger::totals::{EntryKind, cost_per_account, month_totals};
 use crate::ledger::{Category, Month};
 use crate::{ledger, store};
 
-/// The largest body the module reads: none. A body of one byte or more
-/// gets 413 before the signature is checked.
+/// The largest body the usage route reads: none. A body of one byte or
+/// more gets 413 before the signature is checked. The cost months route
+/// reads no body, so it ignores one, as the hub's other unsigned reads do.
 pub const BODY_LIMIT_BYTES: usize = 0;
 
 /// `Cache-Control` of every answer of the usage route. Every answer is
@@ -422,12 +423,6 @@ fn parse_month(value: Option<&[u8]>) -> Result<Option<Month>, Failure> {
             description = "`malformed`: the query does not parse, has another parameter or one \
                            twice. `invalid_month`: `before` is not a month. `invalid_limit`: \
                            `limit` is not a whole number from 1 to 120.",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-        (
-            status = 413,
-            description = "The request has a body. No route of this module takes one.",
             body = Problem,
             content_type = "application/problem+json",
         ),

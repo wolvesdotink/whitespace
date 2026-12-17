@@ -14,9 +14,9 @@ The crate docs (`cargo doc -p ws-costs --open`) hold the full rules. This file i
 | Route | Does | Answers |
 |---|---|---|
 | `GET /costs/usage` | The caller's own usage per finished UTC day, newest day first | 200, 400, 401, 410, 413 |
-| `GET /costs/months` | The platform's costs per finished month, the same for everyone, newest month first | 200, 400, 413 |
+| `GET /costs/months` | The platform's costs per finished month, the same for everyone, newest month first | 200, 400 |
 
-No route takes a body: a body of one byte or more gets 413. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers of each class and the reasons.
+The usage route takes no body: a body of one byte or more gets 413. The cost months route reads no body and ignores one, as the hub's other unsigned reads do. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers of each class and the reasons.
 
 ### Usage
 
