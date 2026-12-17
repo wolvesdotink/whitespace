@@ -127,6 +127,17 @@ export type ProviderAddresses = (
   signal?: AbortSignal,
 ) => Promise<readonly string[] | "unverified">;
 
+/**
+ * Leave to ask a provider. `downloadImage` calls it with the provider id
+ * before its first request to that provider's addresses, and waits. It
+ * resolves with the function that gives the leave back, which the download
+ * calls once, as soon as it moves on to the next location or ends. A gate
+ * should resolve at once with a function that does nothing when `signal`
+ * aborts while it waits; a leave granted after the download stopped
+ * waiting is given back at once all the same.
+ */
+export type ProviderGate = (providerId: string, signal?: AbortSignal) => Promise<() => void>;
+
 /** `wait`, or `null` as soon as `signal` aborts, whichever comes first. */
 function unlessAborted<T>(wait: Promise<T>, signal: AbortSignal | undefined): Promise<T | null> {
   if (signal === undefined) return wait;
@@ -309,6 +320,12 @@ export interface DownloadOptions {
    */
   readonly fetch?: (input: string, init: RequestInit) => Promise<Response>;
   readonly signal?: AbortSignal;
+  /**
+   * Waited for before each provider is asked, so the caller can bound how
+   * many downloads one provider holds at once. Without one, a provider is
+   * asked as soon as its addresses are known.
+   */
+  readonly gate?: ProviderGate;
   /** Defaults to the platform's timers. */
   readonly timers?: Timers;
 }
@@ -357,24 +374,42 @@ export async function downloadImage(options: DownloadOptions): Promise<DownloadR
       attempts.push({ address: provider, outcome: "unverified_entry", status: null });
       continue;
     }
-    for (const address of addresses) {
-      if (aborted()) return end();
-      if (!isSafeAddress(address)) {
-        attempts.push({ address, outcome: "unsafe_address", status: null });
-        continue;
+    // The leave to ask this provider, taken before its first request.
+    let giveBack: (() => void) | null = null;
+    try {
+      for (const address of addresses) {
+        if (aborted()) return end();
+        if (!isSafeAddress(address)) {
+          attempts.push({ address, outcome: "unsafe_address", status: null });
+          continue;
+        }
+        if (giveBack === null && options.gate !== undefined) {
+          const leave = options.gate(provider, signal);
+          giveBack = await unlessAborted(leave, signal);
+          if (giveBack === null) {
+            // Granted after the download stopped waiting: given back at once.
+            leave.then(
+              (late) => late(),
+              () => undefined,
+            );
+            return end();
+          }
+        }
+        const attempt = await fetchChecked(
+          crypto,
+          fetchImpl,
+          timers,
+          `${address}/v1/objects/${image.original}`,
+          image.size,
+          image.original,
+          signal,
+        );
+        if (attempt.ok) return { ok: true, bytes: attempt.bytes, mediaType: image.mediaType };
+        if (attempt.outcome === "unsupported_platform") return end("unsupported_platform");
+        attempts.push({ address, outcome: attempt.outcome, status: attempt.status });
       }
-      const attempt = await fetchChecked(
-        crypto,
-        fetchImpl,
-        timers,
-        `${address}/v1/objects/${image.original}`,
-        image.size,
-        image.original,
-        signal,
-      );
-      if (attempt.ok) return { ok: true, bytes: attempt.bytes, mediaType: image.mediaType };
-      if (attempt.outcome === "unsupported_platform") return end("unsupported_platform");
-      attempts.push({ address, outcome: attempt.outcome, status: attempt.status });
+    } finally {
+      giveBack?.();
     }
   }
   return end();
