@@ -517,10 +517,10 @@ type Outcome = PublishResult extends infer R
  * on what changed since the first copy (a key revoked or signed out, a
  * manifest deleted, an expiry passed) does not.
  */
-export type PostStanding = "published" | "not_published" | "unknown";
+type PostStanding = "published" | "not_published" | "unknown";
 
 /** `PostStanding` of a refusal of a later copy, for each code of the posts module. */
-export const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.freeze({
+const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.freeze({
   // Steps 1 to 3 and the parts of step 4 that read only the bytes: every
   // copy gets the same answer.
   malformed: "not_published",
@@ -566,7 +566,7 @@ export const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Obje
  * What `error`, the answer to a `PUT /posts/{post_id}`, proves about the
  * post, `first` if no earlier copy of it was sent.
  */
-export function postStanding(error: ApiError, first: boolean): PostStanding {
+function postStanding(error: ApiError, first: boolean): PostStanding {
   switch (error.kind) {
     case "signature":
     case "request":

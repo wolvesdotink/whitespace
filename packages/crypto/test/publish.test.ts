@@ -7,7 +7,6 @@ import {
   type Abandoned,
   abandonPost,
   type Clock,
-  isSafeAddress,
   loadCrypto,
   type PendingPost,
   type PostDraft,
@@ -20,7 +19,7 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { LATE_REQUEST_SECS } from "../src/publish.ts";
+import { isSafeAddress, LATE_REQUEST_SECS } from "../src/publish.ts";
 import { Drafts } from "./drafts.ts";
 import { loadFixture } from "./helpers.ts";
 import { hubUrl, problem, World } from "./world.ts";

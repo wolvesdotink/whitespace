@@ -17,11 +17,11 @@ import {
   loadCrypto,
   MemorySecretStore,
   preparePost,
-  providerRequest,
   publishPost,
   systemClock,
   type WhitespaceCrypto,
 } from "../src/index.ts";
+import { providerRequest } from "../src/publish.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
 import { png } from "./png.ts";
 
