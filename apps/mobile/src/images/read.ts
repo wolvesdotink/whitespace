@@ -64,7 +64,12 @@ export type ImageFailure =
   | "platform";
 
 export type ImageRead =
-  | { readonly kind: "shown"; readonly image: DecodedImage }
+  | {
+      readonly kind: "shown";
+      readonly image: DecodedImage;
+      /** Whether the hub's hints agree with the decoded size; false without hints. */
+      readonly hintsFit: boolean;
+    }
   | { readonly kind: "failed"; readonly failure: ImageFailure }
   /** The caller's signal stopped it. Nothing is held. */
   | { readonly kind: "aborted" };
@@ -75,6 +80,12 @@ export type ReadImageDeps = {
   readonly decode: ImageDecoder | undefined;
   /** The MIME types the hub scans (`hubImageTypes`). */
   readonly types: readonly string[];
+  /**
+   * The client core's `hintsFit`. It comes in here, from the core the
+   * session loaded, so no screen imports the core's package: a static
+   * import would put the client core in the bundle every start loads.
+   */
+  readonly hintsFit: (hints: HubHints, width: number, height: number) => boolean;
 };
 
 /** Whether another try may show the image. */
@@ -119,7 +130,12 @@ export async function readImage(
     decoded.release();
     return { kind: "aborted" };
   }
-  return { kind: "shown", image: decoded };
+  const { hints } = image;
+  return {
+    kind: "shown",
+    image: decoded,
+    hintsFit: hints !== null && deps.hintsFit(hints, decoded.width, decoded.height),
+  };
 }
 
 function failed(failure: ImageFailure): ImageRead {

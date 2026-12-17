@@ -131,6 +131,8 @@ it("shows another account's post in the feed with its images, each verified and 
       uri: expect.stringMatching(/^decoded:/),
       width: PICTURES[index]?.width,
       height: PICTURES[index]?.height,
+      // The hub's hints are the size its scan read from the same bytes.
+      hintsFit: true,
     });
   }
 });

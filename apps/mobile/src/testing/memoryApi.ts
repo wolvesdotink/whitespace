@@ -313,6 +313,7 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
           bytes: image.size,
           release: () => released.push(uri),
         },
+        hintsFit: image.hints !== null,
       };
     },
   };

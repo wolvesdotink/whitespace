@@ -34,6 +34,7 @@ function harness(options: { budget?: number } = {}) {
         bytes,
         release: () => released.push(`blob:${call.image.original}`),
       },
+      hintsFit: true,
     });
   return { store, calls, released, shown };
 }
@@ -48,7 +49,13 @@ it("downloads an image once for every screen that shows it", async () => {
   expect(store.stateOf("c1")).toEqual({ kind: "loading" });
   shown(calls[0] as Call);
   await flush();
-  expect(store.stateOf("c1")).toEqual({ kind: "shown", uri: "blob:c1", width: 800, height: 1000 });
+  expect(store.stateOf("c1")).toEqual({
+    kind: "shown",
+    uri: "blob:c1",
+    width: 800,
+    height: 1000,
+    hintsFit: true,
+  });
   feed();
   page();
   store.want(photo("c1"));

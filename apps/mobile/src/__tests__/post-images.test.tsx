@@ -87,6 +87,7 @@ it("holds the signed frame with the hub's blur until the bytes arrive, then draw
     arrival.resolve({
       kind: "shown",
       image: { uri: "blob:c0", width: 800, height: 1000, bytes: 4096, release: () => {} },
+      hintsFit: true,
     }),
   );
   expect(drawn("images-p0-1")).toBe("blob:c0");
@@ -99,6 +100,7 @@ it("drops the hub's hints once the decoded image disagrees with them", async () 
   const shown: ImageRead = {
     kind: "shown",
     image: { uri: "blob:c0", width: 640, height: 640, bytes: 4096, release: () => {} },
+    hintsFit: false,
   };
   const memory = memoryApi(world({ images: new Map([["c0", shown]]) }));
   await renderFeed(memory.api);

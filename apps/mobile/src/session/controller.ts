@@ -1484,6 +1484,7 @@ export class SessionController {
               env.core.downloadImage({ crypto, image: shown, addresses: lookup, signal: stop }),
             decode: env.decodeImage,
             types: crypto.hubImageTypes(),
+            hintsFit: env.core.hintsFit,
           },
           image,
           signal,

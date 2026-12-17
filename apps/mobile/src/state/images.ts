@@ -14,9 +14,11 @@ export type ImageState =
   | {
       readonly kind: "shown";
       readonly uri: string;
-      /** The size the platform decoded, to check the hub's hints against. */
+      /** The size the platform decoded. */
       readonly width: number;
       readonly height: number;
+      /** Whether the hub's hints agree with that size, so their placeholder may stay behind it. */
+      readonly hintsFit: boolean;
     }
   | { readonly kind: "failed"; readonly failure: ImageFailure; readonly retry: boolean };
 
@@ -196,7 +198,7 @@ export class ImageStore {
       case "shown": {
         const { uri, width, height } = result.image;
         entry.decoded = result.image;
-        this.#set(entry, { kind: "shown", uri, width, height });
+        this.#set(entry, { kind: "shown", uri, width, height, hintsFit: result.hintsFit });
         break;
       }
       case "failed":

@@ -3,7 +3,6 @@
 // by its alt text. Several images in a row are one set that shows one image
 // at a time.
 
-import { hintsFit } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import {
   IconButton,
@@ -73,7 +72,7 @@ export function PostPhoto({ store, image, maxHeight, testID }: PhotoProps) {
   const label = useLabel(image);
   const hints = image.hints;
   const placeholder =
-    hints === null || (state.kind === "shown" && !hintsFit(hints, state.width, state.height))
+    hints === null || (state.kind === "shown" && !state.hintsFit)
       ? undefined
       : { blurhash: hints.blurhash, color: hints.dominantColour };
   return (

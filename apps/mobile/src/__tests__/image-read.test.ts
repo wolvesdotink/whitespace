@@ -2,7 +2,7 @@
 // image says for each: the decoder sees only bytes that matched the
 // manifest, carry the header of the signed type and fit the hub's scan.
 
-import type { DownloadAttempt, DownloadResult } from "@whitespace/crypto";
+import { type DownloadAttempt, type DownloadResult, hintsFit } from "@whitespace/crypto";
 import { png } from "@whitespace/crypto/test-png";
 import {
   type DecodedImage,
@@ -40,7 +40,7 @@ function setup(result: DownloadResult, decode: ImageDecoder | null = async () =>
     run: (
       image: PostImage = { ...photo("c1"), mediaType: "image/png" },
       signal = new AbortController().signal,
-    ) => readImage({ download, decode: decoder, types: TYPES }, image, signal),
+    ) => readImage({ download, decode: decoder, types: TYPES, hintsFit }, image, signal),
   };
 }
 
@@ -55,8 +55,21 @@ it("hands the matched bytes to the decoder under the signed type and shows what 
   expect(await run()).toEqual({
     kind: "shown",
     image: expect.objectContaining({ uri: "blob:one" }),
+    // The hub's hints state 800 by 1000; the decoder found 16 by 20.
+    hintsFit: false,
   });
   expect(decoder).toHaveBeenCalledWith(PNG, "image/png");
+});
+
+it("says that the hub's hints fit only where they state the decoded size", async () => {
+  const sized = async () => ({ ...decoded(), width: 800, height: 1000 });
+  const fitting = setup({ ok: true, bytes: PNG, mediaType: "image/png" }, sized);
+  expect(await fitting.run()).toMatchObject({ kind: "shown", hintsFit: true });
+  const without = setup({ ok: true, bytes: PNG, mediaType: "image/png" }, sized);
+  expect(await without.run({ ...photo("c1"), mediaType: "image/png", hints: null })).toMatchObject({
+    kind: "shown",
+    hintsFit: false,
+  });
 });
 
 it.each<[string, string | null]>([

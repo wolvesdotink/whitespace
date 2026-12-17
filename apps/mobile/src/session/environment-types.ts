@@ -32,6 +32,7 @@ export type CryptoCore = Pick<
   | "imagesOf"
   | "directoryAddresses"
   | "downloadImage"
+  | "hintsFit"
 >;
 
 /** Why this build cannot hold an account. */
