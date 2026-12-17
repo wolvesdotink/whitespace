@@ -248,7 +248,7 @@ fn image_block(image: &DraftImage) -> Result<(ObjectEntry, ImageBlock)> {
     if !media_type.is_known() {
         return Err(ErrorCode::UnknownMediaType.into());
     }
-    if !is_image(media_type) {
+    if !media_type.is_image() {
         return Err(ErrorCode::MediaMismatch.into());
     }
     if !hub_accepts_media_type(image.media_type) {
@@ -267,13 +267,6 @@ fn image_block(image: &DraftImage) -> Result<(ObjectEntry, ImageBlock)> {
     let entry = ObjectEntry::new(id, image.size, media_type, ObjectRole::Original, Vec::new())?;
     let block = ImageBlock::new(id, ratio, &image.alt_text)?;
     Ok((entry, block))
-}
-
-const fn is_image(media_type: MediaType) -> bool {
-    matches!(
-        media_type,
-        MediaType::Jpeg | MediaType::Png | MediaType::Webp | MediaType::Avif | MediaType::Heic
-    )
 }
 
 /// The originals of `built` with `provider` as their one location, for a

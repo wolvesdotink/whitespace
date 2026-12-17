@@ -3,7 +3,7 @@
 use ws_crypto::SigningKey;
 
 use crate::{
-    AccountId, ContentId, Error, MediaType, ObjectRole, SignedManifest, UnixTime,
+    AccountId, ContentId, Error, ObjectRole, SignedManifest, UnixTime,
     codec::{Reader, Writer, narrow},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     ids::check_not_future,
@@ -450,21 +450,12 @@ impl Post {
                 .object(&image.original())
                 .filter(|entry| entry.role() == ObjectRole::Original)
                 .ok_or(Error::UnknownSource)?;
-            if entry.media_type().is_known() && !is_image(entry.media_type()) {
+            if entry.media_type().is_known() && !entry.media_type().is_image() {
                 return Err(Error::MediaMismatch);
             }
         }
         Ok(Some(verified))
     }
-}
-
-/// Whether `media_type` is one of the image types of section 7.1 of the
-/// storage protocol.
-pub(crate) fn is_image(media_type: MediaType) -> bool {
-    matches!(
-        media_type,
-        MediaType::Jpeg | MediaType::Png | MediaType::Webp | MediaType::Avif | MediaType::Heic
-    )
 }
 
 fn check_count(count: usize) -> Result<(), Error> {
