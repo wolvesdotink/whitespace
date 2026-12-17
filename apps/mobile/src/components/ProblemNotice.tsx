@@ -1,11 +1,11 @@
-import { Notice } from "@whitespace/ui";
+import { Notice, type NoticeProps } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { messageOf, type Problem } from "../session/problems";
 
 export type ProblemNoticeProps = {
   problem: Problem;
-  /** A way out, such as trying again. */
-  action?: { label: string; onPress: () => void };
+  /** A way out, such as trying again, and its button's ref for a screen that moves focus to it. */
+  action?: NoticeProps["action"];
   testID?: string;
 };
 

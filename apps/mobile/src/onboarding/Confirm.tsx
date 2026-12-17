@@ -1,6 +1,6 @@
-import { PillButton, Text, useTheme } from "@whitespace/ui";
+import { PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 
 export type ConfirmProps = {
@@ -25,7 +25,8 @@ type Handle = FocusTarget;
  * Asks before an action that cannot be undone. It goes in the screen's
  * action bar, in place of the button that asked, so the answer stays in
  * thumb reach. No dialog. Focus moves to the question when it appears, so
- * neither the keyboard nor a screen reader is left on a button that is gone.
+ * neither the keyboard nor a screen reader is left on a button that is gone,
+ * and back to it while the action runs (`busy`).
  */
 export function Confirm({
   question,
@@ -38,11 +39,22 @@ export function Confirm({
 }: ConfirmProps) {
   const theme = useTheme();
   const asked = useRef<Handle>(null);
+  const box = useRef<Handle>(null);
   useEffect(() => {
     focus(asked.current);
   }, []);
+  // While the action runs, both buttons are disabled and leave the focus
+  // order, and a browser drops focus that sits on one to the page. Focus
+  // inside the question goes back to its text, so it stays where it was.
+  useEffect(() => {
+    if (busy && Platform.OS === "web") {
+      const active = document.activeElement;
+      if (active === null || active === document.body || webElement(box.current)?.contains(active))
+        focus(asked.current);
+    }
+  }, [busy]);
   return (
-    <View style={{ gap: theme.space.md }} testID="confirm">
+    <View ref={box} style={{ gap: theme.space.md }} testID="confirm">
       <View ref={asked} tabIndex={-1} testID="confirm-question">
         <Text role="alert">{question}</Text>
       </View>
