@@ -287,9 +287,10 @@ async fn an_entry_cannot_change_and_a_correction_shows_in_the_public_read(pool: 
 }
 
 /// A cost entered after its month was served changes the month's total,
-/// and `entered` shows it on the day the hub took it in. A second take-in
-/// on a day already listed changes that day's row. The rows up to a day
-/// sum to the month as it stood at the end of that day.
+/// and `entered` shows it on the day of its take-in. A second take-in on a
+/// day already listed changes that day's row or adds one, and a correction
+/// that raises a cost is still a correction. The rows up to a day sum to
+/// the month as it stood at the end of that day.
 #[sqlx::test(migrations = false)]
 async fn a_late_cost_shows_in_entered_on_its_day(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -335,17 +336,22 @@ async fn a_late_cost_shows_in_entered_on_its_day(pool: PgPool) {
     let month = &first.assert_status(StatusCode::OK)["months"][0];
     assert_eq!(month["total_cost_minor"], "100400");
     assert_eq!(month["entered"][3], row("90000", 1));
-    // The second take-in of the day changes that day's row.
+    // The second take-in of the day changes that day's row, and adds one
+    // for a correction that raises a cost: a correction by its kind, not
+    // by its sign.
     assert_eq!(
         taken(
-            site.take_in(&cost("late-b", "2029-11", "infrastructure", "50.00"))
-                .await
+            site.take_in(&file(&[
+                cost("late-b", "2029-11", "infrastructure", "50.00"),
+                correction("servers-more", "servers", "3.00"),
+            ]))
+            .await
         ),
-        (1, 0)
+        (2, 0)
     );
     let reply = site.months("").await;
     let month = &reply.assert_status(StatusCode::OK)["months"][0];
-    assert_eq!(month["total_cost_minor"], "105400");
+    assert_eq!(month["total_cost_minor"], "105700");
     assert_eq!(month["last_entered_on"], "2030-02-14");
     let entered = json!([
         {"category": "infrastructure", "kind": "cost", "entered_on": "2029-12-03",
@@ -355,6 +361,8 @@ async fn a_late_cost_shows_in_entered_on_its_day(pool: PgPool) {
         {"category": "payment_fees", "kind": "correction", "entered_on": "2030-02-01",
          "amount_minor": "-100", "entries": 1},
         row("95000", 2),
+        {"category": "infrastructure", "kind": "correction", "entered_on": "2030-02-14",
+         "amount_minor": "300", "entries": 1},
     ]);
     assert_eq!(month["entered"], entered);
     // The rows up to 3 December sum to the total that was served then.
