@@ -109,8 +109,9 @@ describe("deleting the account", () => {
     await fireEvent.changeText(field, " @Quill ");
     expect(confirm()).toBeEnabled();
     await fireEvent.press(confirm());
-    await heading(en["signedOut.title"]);
-    expect(screen.getByText(en["signedOut.deletedBody"])).toBeOnTheScreen();
+    await heading(en["signedOut.deletionTitle"]);
+    expect(screen.getByText(en["signedOut.deletionBody"])).toBeOnTheScreen();
+    expect(screen.queryByText(en["signedOut.title"])).toBeNull();
     expect(hub.deleted.size).toBe(1);
     expect((await readAccountRecord(device.store))?.state).toBe("signed_out");
   });
@@ -123,7 +124,7 @@ describe("deleting the account", () => {
     );
     await fireEvent.changeText(field, "Delete");
     await fireEvent.press(screen.getByRole("button", { name: en["deleteAccount.confirmDelete"] }));
-    await heading(en["signedOut.title"]);
+    await heading(en["signedOut.deletionTitle"]);
     expect(hub.deleted.size).toBe(1);
   });
 
@@ -157,7 +158,7 @@ describe("deleting the account", () => {
     expect(await screen.findByText(en["deleteAccount.unknown"])).toBeOnTheScreen();
     expect(screen.getByText(en["problem.unreachable"])).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: en["deleteAccount.confirmDelete"] }));
-    await heading(en["signedOut.title"]);
+    await heading(en["signedOut.deletionTitle"]);
   });
 
   it("says that the hub is busy with the account, and that nothing was deleted", async () => {
@@ -209,6 +210,41 @@ describe("deleting the account", () => {
       expect(hub.deleted.size).toBe(1);
     },
   );
+
+  it.each([
+    ["en-US", en],
+    ["de-DE", de],
+  ])("names the person's own deletion on the end screen, not a sign-out (%s)", async (tag, m) => {
+    await accountScreen("quill", { tag });
+    await openDeletion(m);
+    await fireEvent.changeText(
+      await screen.findByLabelText(
+        m["deleteAccount.typeHandle"].replace("{handle}", "\u2068@quill\u2069"),
+      ),
+      "quill",
+    );
+    await fireEvent.press(screen.getByRole("button", { name: m["deleteAccount.confirmDelete"] }));
+    await heading(m["signedOut.deletionTitle"]);
+    expect(screen.getByText(m["signedOut.deletionBody"])).toBeOnTheScreen();
+    expect(screen.queryByRole("heading", { name: m["signedOut.title"] })).toBeNull();
+    // Removing the key still warns that the answer may be false.
+    await fireEvent.press(screen.getByRole("button", { name: m["signedOut.remove"] }));
+    expect(screen.getByText(m["signedOut.goneConfirm"])).toBeOnTheScreen();
+  });
+
+  it.each([
+    ["en-US", en],
+    ["de-DE", de],
+  ])("names a sign-out the hub answered with 410 as a sign-out (%s)", async (tag, m) => {
+    const { hub } = await accountScreen("quill", { tag });
+    hub.queue("POST /identity/accounts/{account}/sign-outs", problem(410, "account_deleted"));
+    await fireEvent.press(await button(m["account.signOut"]));
+    const confirms = await screen.findAllByRole("button", { name: m["account.signOut"] });
+    await fireEvent.press(confirms.at(-1) as (typeof confirms)[number]);
+    await heading(m["signedOut.title"]);
+    expect(screen.getByText(m["signedOut.deletedBody"])).toBeOnTheScreen();
+    expect(screen.queryByRole("heading", { name: m["signedOut.deletionTitle"] })).toBeNull();
+  });
 
   it("offers the export first", async () => {
     await accountScreen("quill");

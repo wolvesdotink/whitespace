@@ -172,7 +172,7 @@ it("deletes an account: its handle is held, its posts leave the feed, and the de
   expect(leaving.controller.getState()).toMatchObject({
     status: "signed_out",
     account: leaving.state.account,
-    gone: "account_deleted",
+    gone: "deletion_accepted",
     problem: null,
   });
   // The record keeps the root key and no device key.

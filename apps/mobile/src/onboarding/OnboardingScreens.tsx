@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Checkbox, Icon, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -439,6 +440,34 @@ export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => v
  * question before the removal keeps the warning for the case that the hub
  * does have the account.
  */
+/** The person's own deletion is named as such; every other reason follows a sign-out. */
+function signedOutTitle(gone: GoneReason | null): MessageId {
+  switch (gone) {
+    case "deletion_accepted":
+    case "deletion_unknown":
+      return "signedOut.deletionTitle";
+    case "account_deleted":
+    case "unknown_account":
+    case null:
+      return "signedOut.title";
+  }
+}
+
+/** What Whitespace answered, which the app cannot check: the answers are unsigned. */
+function signedOutBody(gone: GoneReason | null): MessageId {
+  switch (gone) {
+    case "deletion_accepted":
+      return "signedOut.deletionBody";
+    case "account_deleted":
+      return "signedOut.deletedBody";
+    case "unknown_account":
+    case "deletion_unknown":
+      return "signedOut.goneBody";
+    case null:
+      return "signedOut.body";
+  }
+}
+
 export function SignedOut({
   gone,
   busy,
@@ -480,18 +509,9 @@ export function SignedOut({
       <Panel gap="lg">
         <Icon name="signOut" decorative />
         <Text variant="title" role="heading">
-          {intl.formatMessage({ id: "signedOut.title" })}
+          {intl.formatMessage({ id: signedOutTitle(gone) })}
         </Text>
-        <Text>
-          {intl.formatMessage({
-            id:
-              gone === "account_deleted"
-                ? "signedOut.deletedBody"
-                : gone === "unknown_account"
-                  ? "signedOut.goneBody"
-                  : "signedOut.body",
-          })}
-        </Text>
+        <Text>{intl.formatMessage({ id: signedOutBody(gone) })}</Text>
         {gone === null && (
           <Text tone="muted">{intl.formatMessage({ id: "signedOut.notYet" })}</Text>
         )}

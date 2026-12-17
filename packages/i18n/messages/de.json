@@ -146,6 +146,8 @@
   "signedOut.notYet": "Sich wieder anzumelden geht in dieser Version noch nicht.",
   "signedOut.goneBody": "Whitespace hat geantwortet, dass es dieses Konto nicht hat. Dieser Browser hat noch den Schlüssel des Kontos.",
   "signedOut.deletedBody": "Whitespace hat geantwortet, dass dieses Konto gelöscht wurde. Dieser Browser hat noch den Schlüssel des Kontos.",
+  "signedOut.deletionTitle": "Du hast verlangt, dein Konto zu löschen",
+  "signedOut.deletionBody": "Whitespace hat geantwortet, dass dein Konto gelöscht ist. Dieser Browser hat noch den Schlüssel des Kontos.",
   "signedOut.remove": "Konto aus diesem Browser entfernen",
   "signedOut.confirm": "Das löscht den Schlüssel des Kontos aus diesem Browser. Ohne ihn kann sich niemand mehr bei diesem Konto anmelden, auf keinem Gerät, und niemand kann es löschen: Sofern das Konto nicht schon gelöscht wurde, bleiben dein Profil und deine Beiträge auf Whitespace.",
   "signedOut.goneConfirm": "Das löscht den Schlüssel des Kontos aus diesem Browser. Falls Whitespace das Konto doch noch hat, kann es danach niemand mehr nutzen oder löschen.",

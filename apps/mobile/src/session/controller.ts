@@ -207,7 +207,7 @@ export type SessionState =
       readonly reason: "damaged" | "other_hub";
       readonly record: string | null;
     } & Busy)
-  | ({
+  | {
       readonly status: "signed_in";
       readonly record: string;
       readonly account: string;
@@ -221,7 +221,7 @@ export type SessionState =
       /** The action that runs, or `null`. */
       readonly busy: SignedInAction | null;
       readonly problem: Problem | null;
-    })
+    }
   /**
    * This device signed out. The root key stays; the device key is gone.
    * `gone` says why the sign-out ended on this device alone: the hub
@@ -707,10 +707,11 @@ export class SessionController {
    *
    * Once the hub took it (202, or 200 for an account it deleted before) or
    * answers 404 `unknown_account`, the device marks the record signed out
-   * and keeps the hub's answer beside it, as a sign-out that ended on 410
-   * or 404 does: the device key acts no more, and the root key stays until
-   * the person removes it on the signed-out screen. The other tabs hear it
-   * on the channel and read the record.
+   * and keeps the hub's answer beside it as the reason, as a sign-out that
+   * ended on 410 or 404 does, with reasons of its own, so the signed-out
+   * screen names the deletion and not a sign-out: the device key acts no
+   * more, and the root key stays until the person removes it on that
+   * screen. The other tabs hear it on the channel and read the record.
    *
    * Any other answer leaves the device signed in, with the problem, and the
    * same account API, so the screens keep what they show. Nothing is sent
@@ -766,13 +767,13 @@ export class SessionController {
           body: statement.body,
         });
         if (answer.ok) {
-          gone = "account_deleted";
+          gone = "deletion_accepted";
         } else if (
           answer.error.kind === "problem" &&
           answer.error.status === 404 &&
           answer.error.is("unknown_account")
         ) {
-          gone = "unknown_account";
+          gone = "deletion_unknown";
         } else {
           stay(problemOfDeletion(answer.error));
           return;

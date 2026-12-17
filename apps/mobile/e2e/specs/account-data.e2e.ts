@@ -135,17 +135,18 @@ test("the deletion asks for the handle, then signs out every tab and keeps the r
   expect(await answer.request().headerValue("whitespace-signature")).toBeNull();
 
   await expect(page.getByTestId("signed-out")).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText(text("signedOut.deletedBody"))).toBeVisible();
+  await expect(page.getByRole("heading", { name: text("signedOut.deletionTitle") })).toBeVisible();
+  await expect(page.getByText(text("signedOut.deletionBody"))).toBeVisible();
   await check(page, shoot, "deleted");
   // The other tab heard it.
   await expect(other.getByTestId("signed-out")).toBeVisible();
-  await expect(other.getByText(text("signedOut.deletedBody"))).toBeVisible();
+  await expect(other.getByText(text("signedOut.deletionBody"))).toBeVisible();
 
   // The root key stays in this browser until the person removes it.
   expect((await stored(page)).keys).toContain("whitespace/secrets/account");
   await page.reload();
   await appReady(page);
-  await expect(page.getByText(text("signedOut.deletedBody"))).toBeVisible();
+  await expect(page.getByText(text("signedOut.deletionBody"))).toBeVisible();
 });
 
 test.describe("in German", () => {

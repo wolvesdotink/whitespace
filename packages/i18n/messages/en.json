@@ -146,6 +146,8 @@
   "signedOut.notYet": "Signing in again is not in this version yet.",
   "signedOut.goneBody": "Whitespace answered that it does not have this account. This browser still holds the account's key.",
   "signedOut.deletedBody": "Whitespace answered that this account was deleted. This browser still holds the account's key.",
+  "signedOut.deletionTitle": "You asked to delete your account",
+  "signedOut.deletionBody": "Whitespace answered that your account is deleted. This browser still holds the account's key.",
   "signedOut.remove": "Remove the account from this browser",
   "signedOut.confirm": "This deletes the account's key from this browser. Without it nobody can sign in to this account again, from any device, and nobody can delete it: unless the account was already deleted, your profile and posts stay on Whitespace.",
   "signedOut.goneConfirm": "This deletes the account's key from this browser. If Whitespace does have the account after all, nobody can use or delete it afterwards.",

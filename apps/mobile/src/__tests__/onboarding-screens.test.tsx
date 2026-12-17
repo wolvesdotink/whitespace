@@ -253,22 +253,27 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
   });
 
   it.each([
-    ["account_deleted", "signedOut.deletedBody"],
-    ["unknown_account", "signedOut.goneBody"],
-  ] as const)("says only what the hub answered after a sign-out on %s", async (gone, body) => {
-    await renderIn(
-      <SignedOut gone={gone} busy={false} problem={null} onRemove={noop} />,
-      locale,
-      scheme,
-    );
-    expect(screen.getByRole("heading", { name: m["signedOut.title"] })).toBeOnTheScreen();
-    expect(screen.getByText(m[body])).toBeOnTheScreen();
-    // Neither "not in this version yet" nor "your posts stay" holds here.
-    expect(screen.queryByText(m["signedOut.notYet"])).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: m["signedOut.remove"] }));
-    expect(screen.getByText(m["signedOut.goneConfirm"])).toBeOnTheScreen();
-    expect(screen.queryByText(m["signedOut.confirm"])).toBeNull();
-  });
+    ["account_deleted", "signedOut.title", "signedOut.deletedBody"],
+    ["unknown_account", "signedOut.title", "signedOut.goneBody"],
+    ["deletion_accepted", "signedOut.deletionTitle", "signedOut.deletionBody"],
+    ["deletion_unknown", "signedOut.deletionTitle", "signedOut.goneBody"],
+  ] as const)(
+    "names the action and says only what the hub answered on %s",
+    async (gone, title, body) => {
+      await renderIn(
+        <SignedOut gone={gone} busy={false} problem={null} onRemove={noop} />,
+        locale,
+        scheme,
+      );
+      expect(screen.getByRole("heading", { name: m[title] })).toBeOnTheScreen();
+      expect(screen.getByText(m[body])).toBeOnTheScreen();
+      // Neither "not in this version yet" nor "your posts stay" holds here.
+      expect(screen.queryByText(m["signedOut.notYet"])).toBeNull();
+      await fireEvent.press(screen.getByRole("button", { name: m["signedOut.remove"] }));
+      expect(screen.getByText(m["signedOut.goneConfirm"])).toBeOnTheScreen();
+      expect(screen.queryByText(m["signedOut.confirm"])).toBeNull();
+    },
+  );
 });
 
 describe("the profile form", () => {

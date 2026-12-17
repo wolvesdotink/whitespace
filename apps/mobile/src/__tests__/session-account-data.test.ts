@@ -76,7 +76,7 @@ describe("deleting the account", () => {
       status: "signed_out",
       record: state.record,
       account: state.account,
-      gone: "account_deleted",
+      gone: "deletion_accepted",
       busy: false,
       problem: null,
     });
@@ -89,7 +89,7 @@ describe("deleting the account", () => {
     // The old API no longer signs: its key handle is gone.
     expect(await state.api.readProfile()).toMatchObject({ ok: false });
     const again = await start(device, hub);
-    expect(again.getState()).toMatchObject({ status: "signed_out", gone: "account_deleted" });
+    expect(again.getState()).toMatchObject({ status: "signed_out", gone: "deletion_accepted" });
   });
 
   it("sends the root key's signature in the body and no device signature", async () => {
@@ -134,7 +134,10 @@ describe("deleting the account", () => {
     // The second deletion is signed anew; the hub answers 200 with the
     // deletion it recorded.
     await controller.deleteAccount();
-    expect(controller.getState()).toMatchObject({ status: "signed_out", gone: "account_deleted" });
+    expect(controller.getState()).toMatchObject({
+      status: "signed_out",
+      gone: "deletion_accepted",
+    });
     expect(hub.count(DELETION)).toBe(2);
   });
 
@@ -142,14 +145,17 @@ describe("deleting the account", () => {
     const { hub, controller } = await signedInDevice();
     await Promise.all([controller.deleteAccount(), controller.deleteAccount()]);
     expect(hub.count(DELETION)).toBe(1);
-    expect(controller.getState()).toMatchObject({ status: "signed_out", gone: "account_deleted" });
+    expect(controller.getState()).toMatchObject({
+      status: "signed_out",
+      gone: "deletion_accepted",
+    });
   });
 
   it("ends signed out when the hub does not know the account", async () => {
     const { hub, controller } = await signedInDevice();
     hub.queue(DELETION, problem(404, "unknown_account"));
     await controller.deleteAccount();
-    expect(controller.getState()).toMatchObject({ status: "signed_out", gone: "unknown_account" });
+    expect(controller.getState()).toMatchObject({ status: "signed_out", gone: "deletion_unknown" });
   });
 
   it.each([
@@ -195,7 +201,7 @@ describe("deleting the account", () => {
     expect(b.getState().status).toBe("signed_in");
     await a.deleteAccount();
     const state = await stateMatching(b, (s) => s.status === "signed_out");
-    expect(state).toMatchObject({ gone: "account_deleted" });
+    expect(state).toMatchObject({ gone: "deletion_accepted" });
   });
 
   it("ends in one signed-out record when two tabs delete at once", async () => {
@@ -210,7 +216,7 @@ describe("deleting the account", () => {
       expect(tab.getState()).toMatchObject({
         status: "signed_out",
         record,
-        gone: "account_deleted",
+        gone: "deletion_accepted",
       });
     }
     expect(await readAccountRecord(device.store)).toMatchObject({
