@@ -52,6 +52,9 @@ export interface Guard {
  */
 const NETWORK_LOG = /^Failed to load resource: /;
 
+/** The provider's 429 for an upload while another upload of the account runs. */
+const PROVIDER_BUSY = /^Failed to load resource: the server responded with a status of 429\b/;
+
 export interface Fixtures {
   /** Saves screenshots of `page` in light and in dark into `e2e/output/screens`. */
   shoot: (page: Page, name: string) => Promise<void>;
@@ -107,24 +110,26 @@ function sharedStack(): Stack {
  * only `origins`. A network log line does not fail the test when it is about
  * a hub request on those origins (the hub's 404 for `GET /profiles/me`
  * before the account has a profile, its 409 for a taken handle, its 429, a
- * refused connection in hub-down) or a request to the provider the hub
- * runs under `/hosted-storage/` (its 429 for an upload while another
- * runs), since the specs assert what the person sees and what the client
- * returns, or about a request the gate refused, which the guard reports
- * itself. Any other, such as for a file of the app that is missing, does.
+ * refused connection in hub-down) or the 429 of the provider the hub runs
+ * under `/hosted-storage/` for an upload while another runs, since the
+ * specs assert what the person sees and what the client returns, or about
+ * a request the gate refused, which the guard reports itself. Any other,
+ * such as for a file of the app that is missing or another failure of the
+ * provider, does.
  */
 export function guardFor(gate: Gate, origins: readonly string[], requests: string[]): Guard {
   const allowed = new Set(origins);
   const contexts: BrowserContext[] = [];
   let scriptErrors: string[] = [];
   let consoleErrors: string[] = [];
-  const expectedFailure = (location: string) => {
+  const expectedFailure = (location: string, line: string) => {
     if (gate.refused(location)) return true;
     try {
       const url = new URL(location);
       return (
         allowed.has(url.origin) &&
-        (isHubRequest(url) || url.pathname.startsWith("/hosted-storage/"))
+        (isHubRequest(url) ||
+          (url.pathname === "/hosted-storage/v1/uploads" && PROVIDER_BUSY.test(line)))
       );
     } catch {
       return false;
@@ -133,7 +138,7 @@ export function guardFor(gate: Gate, origins: readonly string[], requests: strin
   const onConsole = (message: ConsoleMessage) => {
     if (message.type() !== "error") return;
     const line = message.text();
-    if (NETWORK_LOG.test(line) && expectedFailure(message.location().url)) return;
+    if (NETWORK_LOG.test(line) && expectedFailure(message.location().url, line)) return;
     consoleErrors.push(line);
   };
   return {

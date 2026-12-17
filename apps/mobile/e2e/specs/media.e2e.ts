@@ -553,3 +553,20 @@ test("Chromium sends every media request of the client to a hub on another origi
       .join(", "),
   });
 });
+
+test("the guard fails on a failed status of the provider other than the 429 of an upload", async ({
+  page,
+  guard,
+  stack,
+}) => {
+  await openApp(page);
+  const url = `${stack.hubUrl}/hosted-storage/v1/objects/01${"ab".repeat(32)}`;
+  const logged = page.waitForEvent("console", (message) => message.type() === "error");
+  expect(await page.evaluate((target) => fetch(target).then((r) => r.status), url)).toBe(404);
+  await logged;
+  expect(await guard.settle()).toEqual({
+    foreign: [],
+    scriptErrors: [],
+    consoleErrors: [expect.stringMatching(/^Failed to load resource: .*404/)],
+  });
+});
