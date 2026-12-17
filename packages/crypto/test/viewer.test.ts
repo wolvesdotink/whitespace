@@ -66,9 +66,38 @@ test("a published post verifies", () => {
       imageOriginal: null,
       aspectRatio: null,
       altText: null,
+      imageSize: null,
+      imageMediaType: null,
+      imageLocations: [],
     },
   ]);
+  expect(post.manifestIdText).toBeNull();
   expect(Object.isFrozen(post)).toBe(true);
+});
+
+test("an image block says what to fetch and what the bytes must be", () => {
+  const manifest = f.image.manifest;
+  if (manifest === undefined) throw new Error("the fixture's image post has a manifest");
+  const post = ready().verifyPost({
+    record: f.image.record,
+    post: f.image.post,
+    manifest,
+    standings: [f.image.standing],
+  });
+  expect(post.manifestIdText).toBe(crypto.contentIdText(manifest));
+  const image = post.blocks[1];
+  expect(image).toEqual({
+    kind: "image",
+    typeCode: 2,
+    text: null,
+    imageOriginal: crypto.contentIdText(new TextEncoder().encode("the fixture's image")),
+    aspectRatio: 1,
+    altText: "A grey square.",
+    imageSize: 1000,
+    imageMediaType: "image/jpeg",
+    imageLocations: [],
+  });
+  expect(Object.isFrozen(image?.imageLocations)).toBe(true);
 });
 
 test("what does not check out is refused", () => {

@@ -17,7 +17,7 @@ use ws_protocol::post::{DirectoryAnswers, KeyStatus, Receipts, SignedPost as Pro
 use ws_protocol::{AccountId, ENVELOPE_HEADER_LEN, KeyId, UnixTime};
 
 use crate::stored::{self, Kind};
-use crate::{ErrorCode, RootKey, Session};
+use crate::{ErrorCode, PostDraft, RootKey, Session};
 
 const IDENTITY: &str = include_str!("../../ws-protocol/tests/vectors/identity-v1.json");
 const POSTS: &str = include_str!("../../ws-protocol/tests/vectors/posts-v1.json");
@@ -300,7 +300,7 @@ fn sign_outs_match_the_vectors_and_verify_with_the_reference() {
             ErrorCode::SignedOut
         );
         assert_eq!(
-            code(device.sign_text_post("x", None, 1)),
+            code(device.sign_post(&PostDraft::text("x", None), None, 1)),
             ErrorCode::SignedOut
         );
         checked += 1;
@@ -466,7 +466,11 @@ fn text_posts_match_the_vectors_and_verify_with_the_reference() {
         let language = contents["language"].as_str().map(str::to_owned);
         let account = unhex(s(contents, "account"));
         let device = session(&v, "creator", &account, POSTS_HUB);
-        let result = device.sign_text_post(text, language, u(contents, "created_at"));
+        let result = device.sign_post(
+            &PostDraft::text(text, language),
+            None,
+            u(contents, "created_at"),
+        );
         // The vectors hold posts that verify. Some break the publish rule,
         // and this crate refuses to sign those, as the hub refuses to
         // publish them.
@@ -541,7 +545,7 @@ fn text_vectors_decide_what_a_post_may_say() {
         let Ok(text) = String::from_utf8(unhex(s(case, "text"))) else {
             continue;
         };
-        let result = device.sign_text_post(&text, None, 1_800_000_000);
+        let result = device.sign_post(&PostDraft::text(&text, None), None, 1_800_000_000);
         let format = &case["format"];
         let publish = &case["publish"];
         if s(format, "result") != "ok" {
@@ -555,7 +559,7 @@ fn text_vectors_decide_what_a_post_may_say() {
     }
     assert!(checked > 20);
     assert_eq!(
-        code(device.sign_text_post("x", Some("EN".into()), 1)),
+        code(device.sign_post(&PostDraft::text("x", Some("EN".into())), None, 1)),
         ErrorCode::Malformed
     );
 }

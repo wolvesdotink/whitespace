@@ -98,6 +98,15 @@ impl MediaType {
     pub const fn is_known(self) -> bool {
         !matches!(self, Self::Unknown(_))
     }
+
+    /// Whether this is one of the image types of section 7.1: the types an
+    /// image block of a post may name (posts protocol section 10).
+    pub const fn is_image(self) -> bool {
+        matches!(
+            self,
+            Self::Jpeg | Self::Png | Self::Webp | Self::Avif | Self::Heic
+        )
+    }
 }
 
 /// What an object is for within a post.

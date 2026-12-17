@@ -19,6 +19,8 @@ export interface Stack {
   readonly hubUrl: string;
   /** The path of the client core chunk, for specs that delay it. */
   readonly coreChunk: string;
+  /** The hub root key, base64url, for specs that create an account outside a page. */
+  readonly hubRootKey: string;
   stop(): Promise<void>;
 }
 
@@ -50,15 +52,14 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
   const hub: TestHub = await startHub({ env: options.hubEnv ?? {} });
   try {
     const other = options.hubOrigin === "other";
-    const build = await buildExport({
-      rootKey: Buffer.from(hub.rootKey).toString("base64url"),
-      hubUrl: other ? hub.url : "/",
-    });
+    const hubRootKey = Buffer.from(hub.rootKey).toString("base64url");
+    const build = await buildExport({ rootKey: hubRootKey, hubUrl: other ? hub.url : "/" });
     const server = await serveApp(build.dir, other ? null : hub.url);
     return {
       url: server.url,
       hubUrl: other ? hub.url : server.url,
       coreChunk: build.coreChunk,
+      hubRootKey,
       stop: async () => {
         try {
           await server.close();

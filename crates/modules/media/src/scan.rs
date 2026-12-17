@@ -156,6 +156,14 @@ impl fmt::Debug for dyn Scanner {
     }
 }
 
+/// Whether the hub scans originals of `media_type`, and so accepts them in
+/// a manifest. The client core keeps the same list
+/// (`ws_ffi::HUB_IMAGE_TYPES`) to refuse other types before an upload; a
+/// test in `ws-api` holds the two together.
+pub const fn scans(media_type: MediaType) -> bool {
+    scanned_type(media_type).is_some()
+}
+
 /// The image type the hub scans an entry of `media_type` as, or `None`
 /// for a type it does not scan yet.
 pub(crate) const fn scanned_type(media_type: MediaType) -> Option<ImageType> {
