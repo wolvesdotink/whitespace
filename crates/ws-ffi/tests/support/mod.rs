@@ -11,8 +11,8 @@
 use serde_json::{Value, json};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::directory::{
-    HubKeyCertificate, HubKeyRole, HubKeyState, KeyStanding, Revocation, RootKeyStatement,
-    SignedKeyStanding,
+    HubKeyCertificate, HubKeyRole, HubKeyState, KeyStanding, ProviderEntry, Revocation,
+    RootKeyStatement, SignedKeyStanding,
 };
 use ws_protocol::identity::{
     DeviceCertificate, DeviceRevocation, SignedDeviceCertificate, SignedDeviceRevocation,
@@ -22,7 +22,7 @@ use ws_protocol::post::{
 };
 use ws_protocol::{
     AccountId, ContentId, ENVELOPE_MAGIC, ENVELOPE_VERSION, KeyId, Manifest, MediaType,
-    ObjectEntry, ObjectRole, StructureType, UnixTime,
+    ObjectEntry, ObjectRole, ProviderId, StructureType, UnixTime,
 };
 
 /// The time the fixture is made for.
@@ -119,6 +119,17 @@ impl Keys {
             device: key(SignatureAlgorithm::MlDsa65, 0xb2),
             lost_device: key(SignatureAlgorithm::MlDsa65, 0xb3),
             account: AccountId::from_bytes([0xac; 16]),
+        }
+    }
+
+    /// The keys of another account on the same hub.
+    fn other_account() -> Self {
+        Self {
+            account_root: key(SignatureAlgorithm::MlDsa87, 0xc1),
+            device: key(SignatureAlgorithm::MlDsa65, 0xc2),
+            lost_device: key(SignatureAlgorithm::MlDsa65, 0xc3),
+            account: AccountId::from_bytes([0xbd; 16]),
+            ..Self::new()
         }
     }
 
@@ -255,6 +266,32 @@ impl Keys {
         times: [i64; 3],
         standing: Vec<u8>,
     ) -> Published {
+        let manifest = ManifestOf {
+            signer: device,
+            account: self.account,
+            locations: Vec::new(),
+        };
+        self.publish_image_with(now, device, text, alt_text, times, standing, &manifest)
+    }
+
+    /// As [`publish_image`](Self::publish_image), with the manifest
+    /// `manifest` describes.
+    #[expect(clippy::too_many_arguments, reason = "a test helper")]
+    fn publish_image_with(
+        &self,
+        now: u64,
+        device: &SigningKey,
+        text: &str,
+        alt_text: &str,
+        times: [i64; 3],
+        standing: Vec<u8>,
+        manifest: &ManifestOf<'_>,
+    ) -> Published {
+        let ManifestOf {
+            signer: manifest_signer,
+            account: manifest_account,
+            locations,
+        } = manifest;
         let [created, received, published] = times;
         let original = ContentId::of(b"the fixture's image");
         let entry = ObjectEntry::new(
@@ -262,14 +299,14 @@ impl Keys {
             1000,
             MediaType::Jpeg,
             ObjectRole::Original,
-            Vec::new(),
+            locations.clone(),
         )
         .unwrap();
-        let manifest = Manifest::new(self.account, at(now, -700), vec![entry]).unwrap();
+        let manifest = Manifest::new(*manifest_account, at(now, -700), vec![entry]).unwrap();
         let manifest = envelope(
             StructureType::MediaManifest,
             &manifest.to_payload_bytes().unwrap(),
-            device,
+            manifest_signer,
         );
         let manifest_id = ContentId::of(&manifest);
         let post = Post::new(
@@ -312,7 +349,125 @@ impl Keys {
     }
 }
 
+/// Who signed the manifest of an image post, for which account, and where
+/// it says the image is.
+struct ManifestOf<'a> {
+    signer: &'a SigningKey,
+    account: AccountId,
+    locations: Vec<ProviderId>,
+}
+
+impl Keys {
+    /// The standing of the lost device key: revoked 900 seconds before
+    /// `now`.
+    fn revoked_standing(&self, now: u64) -> Vec<u8> {
+        let revocation = DeviceRevocation::new(
+            self.account,
+            KeyId::of(self.lost_device.verifying_key()),
+            at(now, -1_000),
+        );
+        let revocation = SignedDeviceRevocation::from_bytes(&envelope(
+            StructureType::DeviceRevocation,
+            &revocation.to_payload_bytes().unwrap(),
+            &self.account_root,
+        ))
+        .unwrap();
+        self.standing(
+            now,
+            &self.lost_device,
+            Some((at(now, -900), Revocation::Device(revocation))),
+        )
+    }
+}
+
+/// Who signs the manifest of [`Fixture::image_post`].
+pub enum ManifestSigner {
+    /// The device key in good standing, which signs the post too.
+    Device,
+    /// The device key the root key revoked before the hub received the
+    /// manifest.
+    RevokedDevice,
+    /// A device key in good standing of another account.
+    OtherAccount,
+}
+
+/// A post of the device in good standing with text and one square image,
+/// the standings of every device key involved, and the root key
+/// statements to pin beyond the fixture's account.
+pub struct ImagePost {
+    pub published: Published,
+    pub standings: Vec<Vec<u8>>,
+    pub root_key_statements: Vec<([u8; 16], Vec<u8>)>,
+}
+
+/// The provider id the manifests of [`Fixture::image_post`] name.
+pub const PROVIDER: [u8; 32] = [0x9e; 32];
+
 impl Fixture {
+    /// A post of the device in good standing with one image, whose
+    /// manifest `signer` signed for its own account, listing the image at
+    /// [`PROVIDER`]. Not in the committed fixture.
+    pub fn image_post(signer: ManifestSigner) -> ImagePost {
+        let k = Keys::new();
+        let other = Keys::other_account();
+        let (signer, account) = match signer {
+            ManifestSigner::Device => (&k.device, k.account),
+            ManifestSigner::RevokedDevice => (&k.lost_device, k.account),
+            ManifestSigner::OtherAccount => (&other.device, other.account),
+        };
+        let manifest = ManifestOf {
+            signer,
+            account,
+            locations: vec![ProviderId::from_bytes(PROVIDER)],
+        };
+        let published = k.publish_image_with(
+            NOW,
+            &k.device,
+            "A photo.",
+            "A grey square.",
+            [-600, -500, -400],
+            k.standing(NOW, &k.device, None),
+            &manifest,
+        );
+        ImagePost {
+            standings: vec![
+                published.standing.clone(),
+                k.revoked_standing(NOW),
+                other.standing(NOW, &other.device, None),
+            ],
+            root_key_statements: vec![(*other.account.as_bytes(), other.root_key_statement(NOW))],
+            published,
+        }
+    }
+
+    /// A provider entry for the provider whose identity key is made from
+    /// the seed byte `provider`, with `addresses`, answered `age` seconds
+    /// before [`NOW`], signed by the hub directory key or, with
+    /// `by_media_key`, by the hub media key. Returns the provider id and
+    /// the envelope.
+    pub fn provider_entry(
+        provider: u8,
+        addresses: &[&str],
+        age: i64,
+        by_media_key: bool,
+    ) -> ([u8; 32], Vec<u8>) {
+        let k = Keys::new();
+        let identity = key(SignatureAlgorithm::MlDsa65, provider);
+        let entry = ProviderEntry::new(
+            identity.verifying_key(),
+            at(NOW, -age),
+            addresses.iter().map(|a| (*a).to_owned()).collect(),
+        )
+        .unwrap();
+        let signer = if by_media_key { &k.media } else { &k.directory };
+        let bytes = envelope(
+            StructureType::ProviderEntry,
+            &entry.to_payload_bytes().unwrap(),
+            signer,
+        );
+        (*entry.provider().as_bytes(), bytes)
+    }
+
     pub fn build() -> Self {
         let k = Keys::new();
         let active = k.publish(
@@ -323,28 +478,13 @@ impl Fixture {
             k.standing(NOW, &k.device, None),
         );
 
-        let revocation = DeviceRevocation::new(
-            k.account,
-            KeyId::of(k.lost_device.verifying_key()),
-            at(NOW, -1_000),
-        );
-        let revocation = SignedDeviceRevocation::from_bytes(&envelope(
-            StructureType::DeviceRevocation,
-            &revocation.to_payload_bytes().unwrap(),
-            &k.account_root,
-        ))
-        .unwrap();
         // R is before the receipt time of the post: the post does not count.
         let revoked = k.publish(
             NOW,
             &k.lost_device,
             "Posted from a lost phone.",
             [-600, -500, -400],
-            k.standing(
-                NOW,
-                &k.lost_device,
-                Some((at(NOW, -900), Revocation::Device(revocation))),
-            ),
+            k.revoked_standing(NOW),
         );
 
         let image = k.publish_image(
@@ -383,10 +523,30 @@ impl Fixture {
             "active": published(&self.active),
             "revoked": published(&self.revoked),
             "image": published(&self.image),
+            "provider": provider_json(),
             "boundary": boundary.to_json(),
         })
     }
 }
+
+/// A provider entry for the provider [`PROVIDER_ADDRESSES`] names, answered
+/// 60 seconds before [`NOW`].
+fn provider_json() -> Value {
+    let (id, entry) = Fixture::provider_entry(0x51, &PROVIDER_ADDRESSES, 60, false);
+    json!({
+        "id": hex(&id),
+        "entry": hex(&entry),
+        "addresses": PROVIDER_ADDRESSES,
+    })
+}
+
+/// The addresses of the fixture's provider entry. Their line is longer
+/// than Biome's line width, so Biome keeps the array of the generated
+/// JSON on several lines, as `serde_json` writes it.
+pub const PROVIDER_ADDRESSES: [&str; 2] = [
+    "https://media.example/whitespace-objects",
+    "https://backup.example/objects/second-copy",
+];
 
 fn published(p: &Published) -> Value {
     let mut value = json!({

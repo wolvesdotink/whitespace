@@ -9,7 +9,7 @@
 
 import type { components, SignatureInput, Signer } from "@whitespace/api-client";
 import { toHex } from "./bytes.ts";
-import { CryptoError, call, type ErrorCode, errorCodes } from "./errors.ts";
+import { CryptoError, call, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
 import type * as wasm from "./generated/ws_ffi.js";
 
 type Schemas = components["schemas"];
@@ -17,6 +17,7 @@ export type ReservationBody = Schemas["ReservationRequest"];
 export type NewAccountBody = Schemas["NewAccount"];
 export type NewCertificateBody = Schemas["NewCertificate"];
 export type NewPostBody = Schemas["NewPost"];
+export type NewManifestBody = Schemas["NewManifest"];
 export type NewRevocationBody = Schemas["NewRevocation"];
 export type NewSignOutBody = Schemas["NewSignOut"];
 export type NewAccountDeletionBody = Schemas["NewAccountDeletion"];
@@ -151,6 +152,58 @@ export interface SignedPost {
   readonly body: NewPostBody;
 }
 
+/** A signed media manifest and the body of `PUT /media/manifests/{manifest_id}`. */
+export interface SignedManifest {
+  readonly envelope: Uint8Array;
+  /** 33 bytes. */
+  readonly manifestId: Uint8Array;
+  /** 66 lowercase hex digits, the `{manifest_id}` of the route. */
+  readonly manifestIdText: string;
+  readonly body: NewManifestBody;
+}
+
+/**
+ * The aspect ratio codes of posts protocol section 7.3: 1 is 1:1, 2 is 4:5,
+ * 3 is 3:4, 4 is 9:16, 5 is 4:3, 6 is 16:9.
+ */
+export type AspectRatioCode = 1 | 2 | 3 | 4 | 5 | 6;
+
+/** One image of a post to sign: the original described, and how the post shows it. */
+export interface DraftImage {
+  /** The content id of the original's bytes, 33 bytes, from `contentId`. */
+  readonly contentId: Uint8Array;
+  /** The original's size in bytes. */
+  readonly size: number;
+  /** The MIME type, such as `image/jpeg`. The hub accepts JPEG, PNG and WebP. */
+  readonly mediaType: string;
+  /** Pixel width as the image is shown, after its orientation. */
+  readonly width: number;
+  /** Pixel height as the image is shown, after its orientation. */
+  readonly height: number;
+  /** The block's ratio. It must match the pixel size by posts section 10.5. */
+  readonly aspectRatio: AspectRatioCode;
+  /** The alt text, if any. */
+  readonly altText?: string;
+}
+
+/** One block of a post to sign. */
+export type DraftBlock =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "image"; readonly image: DraftImage };
+
+/** What a person means to publish. Texts are in NFC and trimmed. */
+export interface PostDraft {
+  readonly blocks: readonly DraftBlock[];
+  /** A lowercase BCP 47 tag. */
+  readonly language?: string;
+}
+
+/** Why a draft cannot be published: the code and the block at fault, from 0. */
+export interface DraftFault {
+  readonly code: ErrorCode;
+  readonly block: number | null;
+}
+
 /** One block of a verified post. */
 export interface PostBlock {
   readonly kind: "text" | "image" | "unsupported";
@@ -160,6 +213,18 @@ export interface PostBlock {
   readonly imageOriginal: string | null;
   readonly aspectRatio: number | null;
   readonly altText: string | null;
+  /** The size in bytes of an image's original, from the verified manifest. */
+  readonly imageSize: number | null;
+  /**
+   * The MIME type of an image's original, from the verified manifest, or
+   * null for a type this version does not know.
+   */
+  readonly imageMediaType: string | null;
+  /**
+   * The provider ids, hex, the verified manifest names as the original's
+   * locations, in its order. Empty for other blocks.
+   */
+  readonly imageLocations: readonly string[];
 }
 
 /** A post that passed the checks of posts protocol section 11. */
@@ -177,6 +242,8 @@ export interface VerifiedPost {
   readonly publishedAt: UnixSeconds;
   readonly language: string | null;
   readonly paidPartnership: boolean;
+  /** The manifest id of a post with images, hex. */
+  readonly manifestIdText: string | null;
   readonly blocks: readonly PostBlock[];
 }
 
@@ -220,14 +287,91 @@ function signedPost(made: wasm.SignedPost): SignedPost {
   }
 }
 
+function signedManifest(made: wasm.SignedManifest): SignedManifest {
+  try {
+    return Object.freeze({
+      envelope: made.envelope,
+      manifestId: made.manifestId,
+      manifestIdText: made.manifestIdText,
+      body: parse<NewManifestBody>(made.body, ["manifest"]),
+    });
+  } finally {
+    made.free();
+  }
+}
+
+/** A whole number of bytes a JavaScript number holds exactly. */
+function byteCount(value: number): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new CryptoError("invalid_input");
+  }
+  return value;
+}
+
+/** A pixel count the module takes: a whole number below 2^32. */
+function pixels(value: number): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+    throw new CryptoError("invalid_input");
+  }
+  return value;
+}
+
+/** Builds the module's draft. The caller frees it. */
+function moduleDraft(module: Module, draft: PostDraft): wasm.PostDraft {
+  const language = draft.language === undefined ? undefined : wellFormed(draft.language);
+  const made = new module.PostDraft(language);
+  try {
+    for (const block of draft.blocks) {
+      if (block.kind === "text") {
+        made.addText(wellFormed(block.text));
+      } else {
+        const image = block.image;
+        // A MIME type the protocol does not name is not an image type.
+        const code = module.mediaTypeCode(wellFormed(image.mediaType)) ?? 0xffff;
+        const ratio = image.aspectRatio;
+        if (!Number.isInteger(ratio) || ratio < 0 || ratio > 255) {
+          throw new CryptoError("invalid_input");
+        }
+        const contentId = plainCopy(image.contentId);
+        call(() =>
+          made.addImage(
+            contentId,
+            byteCount(image.size),
+            code,
+            pixels(image.width),
+            pixels(image.height),
+            ratio,
+            wellFormed(image.altText ?? ""),
+          ),
+        );
+      }
+    }
+    return made;
+  } catch (error) {
+    made.free();
+    throw error;
+  }
+}
+
+/** Runs `use` with the module's draft of `draft`, then frees it. */
+function withDraft<T>(module: Module, draft: PostDraft, use: (made: wasm.PostDraft) => T): T {
+  const made = moduleDraft(module, draft);
+  try {
+    return use(made);
+  } finally {
+    made.free();
+  }
+}
+
 function blockKind(kind: string): PostBlock["kind"] {
   return kind === "text" || kind === "image" ? kind : "unsupported";
 }
 
-function verifiedPost(made: wasm.VerifiedPost): VerifiedPost {
+function verifiedPost(module: Module, made: wasm.VerifiedPost): VerifiedPost {
   try {
     const blocks = made.blocks.map((block) => {
       try {
+        const mediaType = block.imageMediaType;
         return Object.freeze({
           kind: blockKind(block.kind),
           typeCode: block.typeCode,
@@ -235,6 +379,10 @@ function verifiedPost(made: wasm.VerifiedPost): VerifiedPost {
           imageOriginal: block.imageOriginal ?? null,
           aspectRatio: block.aspectRatio ?? null,
           altText: block.altText ?? null,
+          imageSize: block.imageSize ?? null,
+          imageMediaType:
+            mediaType === undefined ? null : (module.mediaTypeMime(mediaType) ?? null),
+          imageLocations: Object.freeze([...block.imageLocations]),
         });
       } finally {
         block.free();
@@ -253,6 +401,7 @@ function verifiedPost(made: wasm.VerifiedPost): VerifiedPost {
       publishedAt: unixSeconds(made.publishedAt),
       language: made.language ?? null,
       paidPartnership: made.paidPartnership,
+      manifestIdText: made.manifestIdText ?? null,
       blocks: Object.freeze(blocks),
     });
   } finally {
@@ -355,11 +504,13 @@ export class RootKey {
  */
 export class Session {
   #session: wasm.Session;
+  #module: Module;
 
   /** @internal */
-  constructor(given: symbol, session: wasm.Session) {
+  constructor(given: symbol, session: wasm.Session, module: Module) {
     check(given);
     this.#session = session;
+    this.#module = module;
   }
 
   /** The account id, 16 bytes. */
@@ -446,16 +597,35 @@ export class Session {
   }
 
   /**
-   * Signs a post of one text block. The helper applies the text
-   * construction and publish rules before signing and returns the
-   * applicable validation error. A text or language with a lone surrogate
-   * fails with `invalid_input`.
+   * Signs the media manifest of the draft's originals, each at the provider
+   * `provider` (32 bytes): the hub's hosted provider, from a grant. The
+   * draft's checks run first. Sign once per draft and keep the result: a
+   * resent registration and `signPost` need the same bytes.
    */
-  signTextPost(text: string, options: { language?: string; createdAt: UnixSeconds }): SignedPost {
-    const checked = wellFormed(text);
-    const language = options.language === undefined ? undefined : wellFormed(options.language);
-    const createdAt = unixSeconds(options.createdAt);
-    return signedPost(call(() => this.#session.signTextPost(checked, language, createdAt)));
+  signManifest(draft: PostDraft, provider: Uint8Array, createdAt: UnixSeconds): SignedManifest {
+    const time = unixSeconds(createdAt);
+    const id = plainCopy(provider);
+    return withDraft(this.#module, draft, (made) =>
+      signedManifest(call(() => this.#session.signManifest(made, id, time))),
+    );
+  }
+
+  /**
+   * Signs the post of `draft`, the one way to sign a post. A draft with
+   * images needs `manifest`, the envelope `signManifest` of this session
+   * returned for the same originals; a draft of text alone takes none. The
+   * draft's checks run first, then those of the manifest. Text with a lone
+   * surrogate fails with `invalid_input`.
+   */
+  signPost(
+    draft: PostDraft,
+    options: { readonly manifest?: Uint8Array; readonly createdAt: UnixSeconds },
+  ): SignedPost {
+    const time = unixSeconds(options.createdAt);
+    const manifest = options.manifest === undefined ? undefined : plainCopy(options.manifest);
+    return withDraft(this.#module, draft, (made) =>
+      signedPost(call(() => this.#session.signPost(made, manifest, time))),
+    );
   }
 
   /**
@@ -504,12 +674,14 @@ export class Session {
 export class ViewerState {
   #state: wasm.ViewerState;
   #clock: Clock;
+  #module: Module;
 
   /** @internal */
-  constructor(given: symbol, state: wasm.ViewerState, clock: Clock) {
+  constructor(given: symbol, state: wasm.ViewerState, clock: Clock, module: Module) {
     check(given);
     this.#state = state;
     this.#clock = clock;
+    this.#module = module;
   }
 
   #now(): UnixSeconds {
@@ -569,7 +741,19 @@ export class ViewerState {
         now,
       ),
     );
-    return verifiedPost(made);
+    return verifiedPost(this.#module, made);
+  }
+
+  /**
+   * Verifies the provider entry `envelope` (from
+   * `GET /directory/providers/{provider_id}`) for the provider `provider`,
+   * 32 bytes, with the hub directory key this state learned (directory
+   * protocol section 11.5). Returns the provider's base URLs in order of
+   * preference.
+   */
+  verifyProviderEntry(provider: Uint8Array, envelope: Uint8Array): readonly string[] {
+    const now = this.#now();
+    return Object.freeze(call(() => this.#state.verifyProviderEntry(provider, envelope, now)));
   }
 
   /** Disposal frees the underlying handle, after which operations that require it fail. */
@@ -579,6 +763,41 @@ export class ViewerState {
 
   toJSON(): { readonly type: "ViewerState"; readonly clockFloor: UnixSeconds } {
     return { type: "ViewerState", clockFloor: this.clockFloor };
+  }
+}
+
+/**
+ * Checks bytes as they arrive against a content id and size. Feed them in
+ * order with `update`, then call `finish` once. Show, store or pass on
+ * nothing of the bytes before `finish` returns. `update` fails with
+ * `size_mismatch` as soon as more bytes arrived than declared.
+ */
+export class ObjectCheck {
+  #check: wasm.ObjectCheck;
+
+  /** @internal */
+  constructor(given: symbol, handle: wasm.ObjectCheck) {
+    check(given);
+    this.#check = handle;
+  }
+
+  update(data: Uint8Array): void {
+    call(() => this.#check.update(data));
+  }
+
+  /** Bytes accepted so far. */
+  get received(): number {
+    return call(() => this.#check.received);
+  }
+
+  /** Checks size and hash: `size_mismatch` or `hash_mismatch` if they differ. */
+  finish(): void {
+    call(() => this.#check.finish());
+  }
+
+  /** Disposal frees the underlying handle. */
+  dispose(): void {
+    this.#check.free();
   }
 }
 
@@ -670,6 +889,7 @@ export class WhitespaceCrypto {
     return new Session(
       token,
       call(() => this.#module.Session.generate(account, hubRootKey)),
+      this.#module,
     );
   }
 
@@ -684,6 +904,7 @@ export class WhitespaceCrypto {
     return new Session(
       token,
       withSecret(stored, (copy) => call(() => this.#module.Session.restore(hub, copy))),
+      this.#module,
     );
   }
 
@@ -699,6 +920,7 @@ export class WhitespaceCrypto {
       token,
       call(() => new this.#module.ViewerState(hubRootKey)),
       clock,
+      this.#module,
     );
   }
 
@@ -721,6 +943,7 @@ export class WhitespaceCrypto {
       token,
       call(() => this.#module.ViewerState.restore(hubRootKey, stored, now)),
       clock,
+      this.#module,
     );
   }
 
@@ -753,6 +976,66 @@ export class WhitespaceCrypto {
   /** The audience of the hub whose root key is `hubRootKey`. */
   hubAudience(hubRootKey: Uint8Array): Uint8Array {
     return call(() => this.#module.hubAudience(hubRootKey));
+  }
+
+  /**
+   * The first fault of `draft`, or null if it can be signed: the checks of
+   * `Session.signManifest` and `Session.signPost` without a key, so an app
+   * learns them before it uploads anything. See `checkPostDraft` in
+   * `crates/ws-ffi/src/media.rs` for the order.
+   */
+  checkPostDraft(draft: PostDraft): DraftFault | null {
+    return withDraft(this.#module, draft, (made) => {
+      const fault = this.#module.checkPostDraft(made);
+      if (fault === undefined) return null;
+      try {
+        const code = fault.code;
+        return Object.freeze({
+          code: isErrorCode(code) ? code : "unexpected",
+          block: fault.block ?? null,
+        });
+      } finally {
+        fault.free();
+      }
+    });
+  }
+
+  /** The media type code of storage protocol section 7.1 for a MIME type, or null. */
+  mediaTypeCode(mime: string): number | null {
+    return this.#module.mediaTypeCode(wellFormed(mime)) ?? null;
+  }
+
+  /** The MIME types the hub accepts for an original. */
+  hubImageTypes(): readonly string[] {
+    const types = this.#module.hubImageTypes();
+    return Object.freeze(
+      [...types].flatMap((code) => {
+        const mime = this.#module.mediaTypeMime(code);
+        return mime === undefined ? [] : [mime];
+      }),
+    );
+  }
+
+  /**
+   * The largest original, in bytes, the hub accepts: `checkPostDraft`
+   * refuses a larger one with `over_limit`, and `downloadImage` fetches
+   * none.
+   */
+  get hubImageMaxBytes(): number {
+    return this.#module.hubImageMaxBytes();
+  }
+
+  /**
+   * A check of downloaded bytes against the content id (33 bytes) and size
+   * a verified manifest names (storage protocol section 8.6).
+   */
+  objectCheck(contentId: Uint8Array, size: number): ObjectCheck {
+    const id = plainCopy(contentId);
+    const bytes = byteCount(size);
+    return new ObjectCheck(
+      token,
+      call(() => new this.#module.ObjectCheck(id, bytes)),
+    );
   }
 
   /** The error codes the module knows, to check against `errorCodes`. */

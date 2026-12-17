@@ -123,6 +123,8 @@ An error may end up in a log, a crash report or an error tracker. Such a tool ma
 
 What the hub sent is kept in a module-level `WeakMap` and comes out only through `is` and `read`, methods that no logger calls. `String(error)`, `JSON.stringify(error)` (through `toJSON`), `console.error` and Node's `util.inspect` (through the `Symbol.for("nodejs.util.inspect.custom")` method, which needs no Node import) show the class, the message and the properties above. With `customInspect: false`, Node also shows the stack, which holds the fixed message and the call sites. No error has a `cause`. The platform's error from `fetch`, the signer or `JSON.parse` can quote a request body, a signature or a response body, so the client drops it and keeps only a fixed reason or `aborted`.
 
+The codes a caller branches on are typed for the media and posts routes: `mediaProblemCodes` and `postProblemCodes` list them, and `knownCode(problem, codes)` returns the problem's code if it is one of them, or null. A test reads the codes from the Rust sources of the media and posts modules and fails when either list differs, so a code changes here together with the hub.
+
 The result of a failed call is `{ ok: false, error }` and holds nothing else. A successful result holds `data` and `headers` from the hub on purpose: they are what the caller asked for, so do not log a successful result whole.
 
 ## Regenerate after the spec changes

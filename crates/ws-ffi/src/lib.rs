@@ -2,16 +2,21 @@
 //! account and talk to the hub, behind one small interface that binding
 //! generators can wrap.
 //!
-//! The interface has four handles and a few plain functions:
+//! The interface has five handles and a few plain functions:
 //!
 //! - [`RootKey`]: the account root key. `RootKey` builds the reservation
 //!   body and signs device certificates, revocations and the deletion of
 //!   the account.
 //! - [`Session`]: one device key, fixed to one account and one hub. Signs
-//!   API requests, posts and its own sign-out.
+//!   API requests, media manifests, posts and its own sign-out.
 //! - [`ViewerState`]: what a viewer keeps across restarts to verify what
 //!   the hub serves: hub keys, root key pins, revocation evidence and a
 //!   time floor.
+//! - [`ObjectCheck`]: checks downloaded bytes against the content id and
+//!   size a verified manifest names.
+//! - [`PostDraft`], what a person means to publish, and
+//!   [`check_post_draft`], which finds its faults before anything is
+//!   uploaded.
 //! - [`ExportRequest`]: the key pair of one account export, which opens
 //!   the hub's sealed answer once.
 //! - [`content_id`], [`content_id_text`] and [`post_id_text`].
@@ -56,6 +61,7 @@
 mod encoding;
 mod error;
 mod export;
+mod media;
 mod root;
 mod session;
 mod stored;
@@ -65,6 +71,11 @@ mod wasm;
 
 pub use error::{ClientError, ErrorCode, Result};
 pub use export::ExportRequest;
+pub use media::{
+    DraftBlock, DraftFault, DraftImage, HUB_IMAGE_MAX_BYTES, HUB_IMAGE_MAX_PIXELS, HUB_IMAGE_TYPES,
+    ObjectCheck, PostDraft, check_post_draft, hub_accepts_media_type, media_type_code,
+    media_type_mime,
+};
 pub use root::RootKey;
 pub use session::Session;
 pub use viewer::ViewerState;
@@ -96,6 +107,21 @@ pub struct SignedPost {
     pub body: String,
 }
 
+/// A signed media manifest: the envelope, its manifest id and the JSON body
+/// of `PUT /media/manifests/{manifest_id}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedManifest {
+    /// The envelope bytes.
+    pub envelope: Vec<u8>,
+    /// The manifest id: the content id of the envelope, 33 bytes.
+    pub manifest_id: Vec<u8>,
+    /// The manifest id as the hub's paths write it: 66 lowercase hex
+    /// digits.
+    pub manifest_id_text: String,
+    /// The JSON body: `{"manifest":"<base64url>"}`.
+    pub body: String,
+}
+
 /// What a block of a verified post is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BlockKind {
@@ -123,6 +149,16 @@ pub struct PostBlock {
     pub aspect_ratio: Option<u8>,
     /// The alt text of an image block, if it has one.
     pub alt_text: Option<String>,
+    /// The size in bytes of an image block's original, from the verified
+    /// manifest.
+    pub image_size: Option<u64>,
+    /// The media type code of an image block's original (storage section
+    /// 6.3), from the verified manifest.
+    pub image_media_type: Option<u16>,
+    /// The provider ids, 64 hex digits each, the verified manifest names
+    /// as the locations of an image block's original, in its order. Empty
+    /// for other blocks.
+    pub image_locations: Vec<String>,
 }
 
 /// A post that passed every check of posts section 11, with what a viewer
@@ -149,6 +185,8 @@ pub struct VerifiedPost {
     pub language: Option<String>,
     /// Whether the post carries the paid-partnership label.
     pub paid_partnership: bool,
+    /// The manifest id of a post with media, 66 lowercase hex digits.
+    pub manifest_id_text: Option<String>,
     /// The blocks, in order.
     pub blocks: Vec<PostBlock>,
 }

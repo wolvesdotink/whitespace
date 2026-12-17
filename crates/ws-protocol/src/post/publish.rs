@@ -6,7 +6,7 @@ use core::fmt;
 use crate::{
     Manifest, ObjectRole,
     limits::{MAX_ALT_TEXT_CLUSTERS, MAX_POST_TEXT_CLUSTERS},
-    post::{Block, Post, payload::is_image, text::check_publishable},
+    post::{Block, Post, text::check_publishable},
 };
 
 /// Why the hub refuses to publish a post that verified.
@@ -135,7 +135,7 @@ impl Post {
                 Block::Image(image) => {
                     let known_image = manifest
                         .and_then(|m| m.object(&image.original()))
-                        .is_some_and(|entry| is_image(entry.media_type()));
+                        .is_some_and(|entry| entry.media_type().is_image());
                     if !known_image {
                         return Err(PublishError::new(PublishCode::UnsupportedBlock, Some(i)));
                     }

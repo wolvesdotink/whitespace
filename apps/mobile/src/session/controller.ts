@@ -1361,10 +1361,13 @@ export class SessionController {
           return { ok: false, problem: { kind: "post_text", code: "too_long" } };
         }
         try {
-          const signed = session.signTextPost(constructed, {
-            ...(language !== null && { language }),
-            createdAt: env.core.unixSecondsFromMillis(this.#now()),
-          });
+          const signed = session.signPost(
+            {
+              blocks: [{ kind: "text", text: constructed }],
+              ...(language !== null && { language }),
+            },
+            { createdAt: env.core.unixSecondsFromMillis(this.#now()) },
+          );
           return { ok: true, value: { postId: signed.postIdText, body: signed.body } };
         } catch (error: unknown) {
           return { ok: false, problem: problemOfSigning(error) };

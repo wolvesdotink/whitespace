@@ -4,9 +4,12 @@ use core::fmt;
 use std::sync::{Mutex, PoisonError};
 
 use ws_crypto::{ContentHash, VerifyingKey};
+use ws_protocol::directory::SignedProviderEntry;
 use ws_protocol::directory::{DirectoryState, HubKeyring, RootKeyPins, SignedRootKeyStatement};
 use ws_protocol::post::Block;
-use ws_protocol::{AccountId, ContentId, KeyId, TimeFloor, UnixTime};
+use ws_protocol::{
+    AccountId, ContentId, KeyId, Manifest, ObjectEntry, ProviderId, TimeFloor, UnixTime,
+};
 
 use crate::encoding::{self, hex};
 use crate::error::{ErrorCode, Result};
@@ -337,7 +340,12 @@ impl ViewerState {
         let record = published.publication().contents();
         let verified = published.post();
         let contents = verified.contents();
-        let blocks = contents.blocks().iter().map(block_view).collect();
+        let manifest = published.manifest().map(|m| m.contents());
+        let blocks = contents
+            .blocks()
+            .iter()
+            .map(|b| block_view(b, manifest))
+            .collect();
         Ok(VerifiedPost {
             post_id: verified.id().to_bytes().to_vec(),
             post_id_text: verified.id().to_text(),
@@ -349,39 +357,81 @@ impl ViewerState {
             published_at: record.published_at().as_secs(),
             language: contents.language().map(|l| l.as_str().to_owned()),
             paid_partnership: contents.paid_partnership(),
+            manifest_id_text: contents.manifest().map(|id| id.to_text()),
             blocks,
         })
     }
+
+    /// Verifies the provider entry `envelope` the hub's directory served
+    /// for the provider `provider`, 32 bytes, with the hub directory key
+    /// this state holds (directory section 11.5), and returns the
+    /// provider's base URLs in order of preference.
+    ///
+    /// A client fetches an object only from a base URL this returned, for
+    /// a provider a verified manifest names as the object's location.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for a provider id that is
+    /// not 32 bytes, then the envelope and verification errors of
+    /// directory section 11.5:
+    /// [`WrongSigner`](ErrorCode::WrongSigner) without a usable directory
+    /// key, [`WrongProvider`](ErrorCode::WrongProvider) for the entry of
+    /// another provider, and [`Expired`](ErrorCode::Expired) for one past
+    /// its freshness bound.
+    pub fn verify_provider_entry(
+        &self,
+        provider: &[u8],
+        envelope: &[u8],
+        system_time: u64,
+    ) -> Result<Vec<String>> {
+        let provider = ProviderId::from_bytes(encoding::array(provider)?);
+        let signed = SignedProviderEntry::from_bytes(envelope)?;
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let verified = signed.verify(inner.state.keyring(), &provider, now)?;
+        Ok(verified.contents().addresses().to_vec())
+    }
 }
 
-fn block_view(block: &Block) -> PostBlock {
+/// What a viewer shows of `block`. `manifest` is the post's verified
+/// manifest: verification checked that it lists each image's original.
+fn block_view(block: &Block, manifest: Option<&Manifest>) -> PostBlock {
+    let empty = PostBlock {
+        kind: BlockKind::Unsupported,
+        type_code: block.kind(),
+        text: None,
+        image_original: None,
+        aspect_ratio: None,
+        alt_text: None,
+        image_size: None,
+        image_media_type: None,
+        image_locations: Vec::new(),
+    };
     match block {
         Block::Text(text) => PostBlock {
             kind: BlockKind::Text,
-            type_code: block.kind(),
             text: Some(text.text().to_owned()),
-            image_original: None,
-            aspect_ratio: None,
-            alt_text: None,
+            ..empty
         },
-        Block::Image(image) => PostBlock {
-            kind: BlockKind::Image,
-            type_code: block.kind(),
-            text: None,
-            image_original: Some(image.original().to_text()),
-            aspect_ratio: Some(image.aspect_ratio().code()),
-            alt_text: image.alt_text().map(str::to_owned),
-        },
+        Block::Image(image) => {
+            let entry = manifest.and_then(|m| m.object(&image.original()));
+            PostBlock {
+                kind: BlockKind::Image,
+                image_original: Some(image.original().to_text()),
+                aspect_ratio: Some(image.aspect_ratio().code()),
+                alt_text: image.alt_text().map(str::to_owned),
+                image_size: entry.map(ObjectEntry::size),
+                image_media_type: entry.map(|e| e.media_type().code()),
+                image_locations: entry
+                    .map(|e| e.locations().iter().map(|p| hex(p.as_bytes())).collect())
+                    .unwrap_or_default(),
+                ..empty
+            }
+        }
         // An unknown block: the app draws a neutral fallback card (posts
         // section 7).
-        Block::Unsupported(_) => PostBlock {
-            kind: BlockKind::Unsupported,
-            type_code: block.kind(),
-            text: None,
-            image_original: None,
-            aspect_ratio: None,
-            alt_text: None,
-        },
+        Block::Unsupported(_) => empty,
     }
 }
 

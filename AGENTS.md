@@ -51,7 +51,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Plain words, active voice, no filler | review |
 | Expo packages added with `npx expo install`; no analytics or tracking SDKs | review |
 | Tests claim behaviour; state changes converge | review, see `docs/engineering.md` |
-| A `Problem` code changes only together with the client that reads it (`packages/api-client/src/errors.ts`) | review |
+| A `Problem` code changes only together with the client that reads it (`packages/api-client/src/errors.ts`) | review; for the media and posts codes, test `packages/api-client/test/codes.test.ts` |
 | Each piece of state has one owner; no copy kept in a second place that can drift | review |
 | Tests assert what a caller sees, not which internal functions were called | review |
 | An owner decision states the alternative it rejected (`docs/engineering.md`, "Decisions") | review |
