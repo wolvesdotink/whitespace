@@ -302,7 +302,7 @@ The ledger adds nothing to the export: none of its rows is about an account.
 ## Tests
 
 - `src/totals.rs`: proptest of the aggregation against a model ledger, with any order and any redelivery.
-- `src/tests.rs`: the store against the same model, and an erasure.
+- `src/tests.rs`: the store against the same model, and an erasure; and the ledger's bounds, kept in the code and in the migration's checks: an entry at each bound of the code (ids with every allowed byte, the longest id and note, the largest amount either way, every currency and category) taken in through `take_in`, and one step past each bound written by SQL, which the database refuses.
 - `tests/usage.rs`: usage from the outbox to the route once, amounts past the `u64` range, a sum past the `u128` range, the stranger test, paging, the current day left out until it is over, every refusal, deletion with late usage, the export, and the current day left out of the export until it is over.
 - `crates/ws-storage/src/meter.rs`: the midnight split, the served counts, nothing counted before the first step, and the bound of the counts.
 - `crates/ws-storage/tests/metering.rs`: byte-seconds per holder, the midnight split, a hold that ends inside an interval, a restart after ten days in which one hold ended and one was renewed, served bytes for a sole uploader and for nobody of an object two accounts hold, an uploader whose hold ended, a deleted uploader, a copy uploaded by a second account whose reads the first uploader never sees (also after it names the object again), a second hold that ended inside an interval and still switches the charge off for it, an unmetered read, a restart, a failed sink, two steps at once, and a read of the holds past its limit.
