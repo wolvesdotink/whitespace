@@ -40,10 +40,11 @@ CREATE INDEX ledger_entries_entered_on ON ledger_entries (entered_on);
 CREATE INDEX ledger_entries_corrects ON ledger_entries (source, corrects)
     WHERE corrects IS NOT NULL;
 
--- The UTC day by the database's clock. A take-in enters its entries on
--- this day, or on the latest day the ledger holds if that is later. Only
--- here does the ledger read a clock for the day of its entries, so every
--- take-in reads the same one.
+-- The UTC day by the database's clock at the moment of the call, not at
+-- the start of the transaction, and whatever the session's time zone. A
+-- take-in enters its entries on this day, or on the latest day the ledger
+-- holds if that is later. Only here does the ledger read a clock for the
+-- day of its entries, so every take-in reads the same one.
 CREATE FUNCTION ledger_today() RETURNS date LANGUAGE sql VOLATILE AS $$
     SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date
 $$;

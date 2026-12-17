@@ -11,7 +11,7 @@
 //!   values is taken in again as nothing; with other values it is refused,
 //!   because an entry cannot change. The same holds for an id twice in one
 //!   source.
-//! - A cost's month is not after the current month.
+//! - A cost's month is not after the month of the take-in's day.
 //! - A correction names a cost, not a correction, of the same source,
 //!   stored or in the same source, in any order. It takes that cost's
 //!   month and category.

@@ -492,7 +492,7 @@ The hub checks a post in the order of section 12.1, with its own receipt time an
 
 The costs module in `crates/modules/costs` meters what each account uses of the hub, per UTC day, in the Postgres schema `costs`. Today the hub's storage provider reports bytes stored, in byte-seconds, charged to each account that keeps an object, and bytes served, charged to the account that uploaded the object while it is the only account that holds it. Neither is ever charged to the reader, and no table, event or log line links a reader to what it read. Usage comes through the outbox, so the module depends on no other module.
 
-The module also keeps the cost ledger: what the platform paid, as entries with a month, a category, an amount in whole minor units of one currency, and a source. An entry never changes; a later entry corrects it. The public read shows every entry summed per category, kind and the day the hub took it in, so a cost or a correction entered after the fact leaves a trace. The operator takes costs in from a file of JSON lines, all or none, and taking the same file in again changes nothing:
+The module also keeps the cost ledger: what the platform paid, as entries with a month, a category, an amount in whole minor units of one currency, and a source. An entry never changes; a later entry corrects it. The public read shows every entry summed per category, kind and the UTC day of its take-in by the database's clock, never before an earlier take-in, so a cost or a correction entered after the fact leaves a trace. The operator takes costs in from a file of JSON lines, all or none, and taking the same file in again changes nothing:
 
 ```sh
 cargo run -p ws-api -- --enter-costs costs-2026-11.jsonl
