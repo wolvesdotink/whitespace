@@ -9,6 +9,7 @@ import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
   type AccountApi,
   constructText,
+  isPostId,
   type Outcome,
   type OwnProfile,
   type Post,
@@ -237,6 +238,8 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
       return { ok: true, value: null };
     },
     readLikers: async (postId, cursor) => {
+      // As the session's API: an id of another form is no post, unasked.
+      if (!isPostId(postId)) return { ok: true, value: null };
       requests.push(`GET /social/post-likes/${postId}/likers`);
       const answer = queued<{ total: number; accounts: string[]; nextCursor: string | null }>(
         "readLikers",

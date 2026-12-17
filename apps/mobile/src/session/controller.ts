@@ -162,7 +162,8 @@ export interface AccountApi {
   /**
    * One page of the accounts that like one of this account's posts, or
    * `null` if the hub has no such post of this account: another account's,
-   * deleted, or never published.
+   * deleted, or never published. An id that is not a post id, as in an
+   * address typed by hand, gets `null` too, without a request.
    */
   readLikers(postId: string, cursor: string | null): Promise<Outcome<LikersPage | null>>;
   /**
@@ -1415,7 +1416,7 @@ export class SessionController {
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
       readLikers: async (postId, cursor) => {
-        if (!isPostId(postId)) return { ok: false, problem: { kind: "unexpected" } };
+        if (!isPostId(postId)) return { ok: true, value: null };
         const answer = await hub.get("/social/post-likes/{post_id}/likers", {
           path: { post_id: postId },
           query: cursor === null ? {} : { cursor },
@@ -1930,9 +1931,13 @@ function isAccountIdValue(value: unknown): value is string {
   return typeof value === "string" && isAccountId(value);
 }
 
-/** A post id as the hub writes it: 66 lowercase hex digits. */
+/**
+ * A post id as the hub parses it: 66 lowercase hex digits that begin with
+ * `01`, the one hash algorithm protocol version 1 knows (BLAKE3-256). The
+ * hub refuses any other form.
+ */
 export function isPostId(value: string): boolean {
-  return /^[0-9a-f]{66}$/.test(value);
+  return /^01[0-9a-f]{64}$/.test(value);
 }
 
 /** The most post ids one `GET /social/post-likes` may name (social README). */

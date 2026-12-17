@@ -187,6 +187,17 @@ describe("the author's list of who likes a post", () => {
     ]);
   });
 
+  it.each([
+    ["no hex", "abc"],
+    ["66 zeros", "0".repeat(66)],
+    ["a hash algorithm the hub does not know", `02${"1".repeat(64)}`],
+    ["upper-case digits", `01${"A".repeat(64)}`],
+  ])("answers that the post is gone for an id with %s, without a request", async (_, id) => {
+    const { hub, api } = await signedIn();
+    expect(await api.readLikers(id, null)).toEqual({ ok: true, value: null });
+    expect(likeRequests(hub)).toEqual([]);
+  });
+
   it("answers that the post is gone on the hub's 404", async () => {
     const { hub, api } = await signedIn();
     hub.queue("GET /social/post-likes/{post_id}/likers", problem(404, "post_not_found"));

@@ -10,12 +10,7 @@ import { isolate } from "../i18n/isolate";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { listMore, listStatus } from "../page/lists";
 import { BylineView, Timeline, type TimelineByline, type TimelineStatus } from "../page/Timeline";
-import {
-  type AccountApi,
-  isPostId,
-  type PeopleList as ListKind,
-  type Outcome,
-} from "../session/controller";
+import type { AccountApi, PeopleList as ListKind, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { type Byline, inBatches, storesFor, useSnapshot } from "../state/accountStores";
 import { type Page, PagedList } from "../state/pagedList";
@@ -71,10 +66,6 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
           return answer.ok ? withBylines(api, answer.value) : answer;
         }
         const { post } = source;
-        // An address typed by hand can name anything. An id of the wrong
-        // form gets the answer the hub gives for a post that is not one of
-        // the account's, without asking it.
-        if (!isPostId(post)) return { ok: false, problem: { kind: "post_gone" } };
         const answer = await api.readLikers(post, cursor);
         if (!answer.ok) return answer;
         if (answer.value === null) {

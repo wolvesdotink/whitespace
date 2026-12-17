@@ -447,9 +447,12 @@ describe("the author's list of who liked", () => {
     expect(memory.requests).toEqual([`GET /social/post-likes/${theirs}/likers`]);
   });
 
-  it("says the same of an address that holds no post id, and asks the hub nothing", async () => {
+  it.each([
+    ["holds no post id", "abc"],
+    ["holds 66 hex digits of a hash algorithm the hub does not know", `02${"a".repeat(64)}`],
+  ])("says the same of an address that %s, and asks the hub nothing", async (_, post) => {
     const memory = memoryApi(likedWorld([C]));
-    await renderLikers(memory, {}, "abc");
+    await renderLikers(memory, {}, post);
     expect(await screen.findByText(en["likers.gone"])).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
     expect(memory.requests).toEqual([]);
