@@ -323,7 +323,7 @@ What each subject needs:
 |---|---|---|
 | A manifest never sent (`sentAt` null, not registered) | none | nothing: it is dropped |
 | A registered manifest | a repeat of the registration answers `manifest_deleted` once the manifest is deleted | its deletion, 204 |
-| A manifest sent and not known to be registered | registers it, if it arrives before a deletion: a deletion of an id the hub never registered answers 404 `manifest_not_found` and leaves no record | registering it with the same envelope, then deleting it, so the hub keeps the deleted id and refuses the late copy with `manifest_deleted`; or a refusal of that registration that the hub gives every copy; or, from `sentAt` + 641 on, the deletion alone |
+| A manifest sent and not known to be registered | registers it, if it arrives before a deletion: a deletion of an id the hub never registered answers 404 `manifest_not_found` and leaves no record | registering it with the same envelope, then deleting it, so the hub keeps the deleted id and refuses the late copy with `manifest_deleted`; or a refusal of that registration that the hub gives every copy while it runs the same scanner version and body limit; or, from `sentAt` + 641 on, the deletion alone |
 | A post with images | is refused once its manifest is deleted: the hub publishes a post under the manifest's lock and deletes the manifest under the same lock, so either the deletion sees the post (`manifest_in_use`) or the publication finds no manifest | the deletion of its manifest |
 | A text post | is published, as nothing else at the hub refers to it | `GET /posts/{post_id}` answering 404 with a `Date` of `sentAt` + 371 or later |
 
@@ -474,7 +474,7 @@ The Rust side is tested in `crates/ws-ffi`: against the protocol's test vectors 
 
 ## The interface of ws-ffi
 
-`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey` is immutable, `Session`, `ViewerState` and `ExportRequest` protect mutable state with a `Mutex`, and all four are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock and the storage.
+`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey` is immutable, `Session`, `ViewerState`, `ObjectCheck` and `ExportRequest` protect mutable state with a `Mutex`, and all five are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock and the storage.
 
 The crate refuses the unsafe-by-accident cases itself:
 

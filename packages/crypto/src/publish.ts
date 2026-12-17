@@ -661,9 +661,8 @@ function postStanding(error: ApiError, first: boolean): PostStanding {
       const code = knownCode(error, postProblemCodes);
       if (code === "post_deleted") return "published";
       if (first) return "not_published";
-      // A refused request signature (401) comes before every check.
       // The body limit reads only the bytes. A refused request signature
-      // comes before every check.
+      // (401) comes before every check.
       if (error.status === 413) return "not_published";
       if (error.status === 401 || code === null) return "unknown";
       return postAnswers[code];
@@ -787,11 +786,12 @@ function answered(error: ApiError): boolean {
 
 /**
  * Whether the hub refused a registration in a way it refuses every copy
- * of the same envelope, now and later: its checks of the bytes (400, 413,
- * and the signature, key and account of the manifest, 403), its scan,
- * whose verdict it keeps for the content id, a time already past (the hub
- * clock never goes back), or an account it deleted (410). Media module
- * README, "Registering a manifest".
+ * of the same envelope, now and later, while the hub runs the same scanner
+ * version and body limit: its checks of the bytes (400, 413, and the
+ * signature, key and account of the manifest, 403), its scan, whose
+ * verdict it keeps for the content id and scanner version, a time already
+ * past (the hub clock never goes back), or an account it deleted (410).
+ * Media module README, "Registering a manifest".
  */
 function neverRegisters(error: ApiProblem): boolean {
   if ([400, 403, 410, 413].includes(error.status)) return true;
