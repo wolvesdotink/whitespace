@@ -177,6 +177,81 @@ The account helpers and viewer-state storage helpers wipe their temporary storag
 
 `MemorySecretStore` keeps copies of the bytes in JavaScript memory, also of a Node `Buffer`, whose `slice` would share memory. Each call completes in one step of the event loop, which makes it atomic within one realm only. It is for tests and for sessions that should end with the page, and it protects nothing.
 
+## Images
+
+This package holds the client side of media below the app's screens: signing manifests and posts with images, uploading over the storage HTTP binding, registering and publishing, and the verified download. Each step uses `fetch` and nothing else, so the same code runs on the web and in React Native.
+
+| Function | What it does |
+|---|---|
+| `preparePost(crypto, draft)` | Checks a `PostDraft` with `checkPostDraft` and returns a `PendingPost`, or the first fault with its block. |
+| `revisePost(crypto, pending, draft)` | A changed draft as a new `PendingPost`. A change of text keeps the manifest; a change of images gives it up. Refused once a post is signed. |
+| `publishPost(options)` | Advances a `PendingPost` from wherever it stopped. Returns `published`, `retry` with a reason and the seconds to wait, `refused` with a code, its objects and its block, or `aborted`. |
+| `abandonPost(client, pending)` | Deletes the manifests of a pending post at the hub. Says `published` if the hub keeps one for a post. |
+| `imagesOf(post, displayHints)` | The image blocks of a `VerifiedPost` with what the signed manifest says of each, and the hub's hints as `hub`. |
+| `hintsFit(hints, width, height)` | Whether the hub's hints agree with the decoded image. |
+| `directoryAddresses(client, viewer)` | The base URLs of a provider from `GET /directory/providers/{provider_id}`, verified with the hub directory key. |
+| `downloadImage({ crypto, image, addresses })` | The bytes of an original, only after their size and content id match, or every attempt and how it failed. |
+
+### Signing
+
+The client core signs. `Session.signManifest` signs a manifest of the draft's originals at the provider of the grant, and `Session.signPost` signs the post that names it. `signPost` verifies the manifest with the session's own device key, so a manifest of another key or account is refused, and checks that it lists exactly the post's originals (`manifest_mismatch`). `checkPostDraft` runs every check of both that needs no key, so the composer shows a fault, such as an aspect ratio that does not fit the pixels or a type the hub does not scan, before anything is uploaded. The content id comes from the core too (`contentId`), so the hash that names an upload is the one the manifest signs.
+
+Decision: the manifest and the post are signed in Rust, and TypeScript holds no rule of either. Rejected: building the manifest in TypeScript and passing bytes to a generic signer, which would put a second copy of the format and its limits where it can drift from `ws-protocol`.
+
+Decision: the list of types the hub scans (`hubImageTypes`) lives in `ws-ffi`, tied to the hub's scanner by the test `the_client_core_knows_which_media_types_the_hub_scans`. Rejected: moving it into `ws-protocol`, which states what the protocol allows, not what one hub scans.
+
+### Verifying and display hints
+
+`ViewerState.verifyPost` verifies the manifest with the post (posts protocol section 11, step 11). An image block then carries the size, type and locations of the verified manifest. `imagesOf` joins the hub's display hints by original and puts them under `hub`, checked for their form and nothing more: the creator did not sign them. The app may draw a placeholder from them, and drops them when `hintsFit` says the decoded image disagrees.
+
+Decision: the hints stay apart from the signed facts, named as the hub's. Rejected: merging them into the block, which would let the hub's word pass for the creator's.
+
+### Upload and download
+
+`publishPost` uploads each original under a grant of `POST /media/grants` to the base URL the grant names, with the headers `Whitespace-Grant` and `Content-Type: application/octet-stream`. The bytes come from the app through `bytes(contentId)` and are hashed again before they go, so a file changed on disk ends in `bytes_changed`, not in a manifest that names other bytes. Failures:
+
+- No answer: the run asks the provider with `HEAD` whether it holds the object, and moves on if it does (binding section 5.5). Otherwise `retry` with `network`.
+- `grant_in_use`: `HEAD`; a 404 counts a round, and after three rounds the run asks for a new grant.
+- An expired, refused or unknown grant: one new grant per original and run.
+- `rate_limited`, `unavailable`: `retry` with the `Retry-After` seconds, at most until the grant expires and at most 300.
+- `delisted`, `account_not_served`, `too_large`, `unknown_media_type`: `refused`, naming the original.
+- Registration refusals with `objects` (`objects_missing`, `size_mismatch`, `hash_mismatch`): those originals are uploaded again under new grants, once per run, then the same manifest is registered. Scan refusals such as `image_location_metadata` come back as `refused` with their objects.
+- `storage_full` and the other hub codes: `refused` with the code. The codes are typed: `mediaProblemCodes` and `postProblemCodes` of `@whitespace/api-client`.
+- The hub not ready (`unavailable`, `busy`, `hub_key_unusable`, 5xx): `retry` with `unavailable`.
+
+`signal` aborts any step and ends the run with `aborted` and the value where it stopped. `onProgress` reports the stage and how many originals and bytes the provider holds.
+
+`downloadImage` fetches `{base}/v1/objects/{content id}` from each address of each location in order. It streams the body into an `ObjectCheck`, stops reading as soon as more bytes arrive than the manifest states, and hands out bytes only after `finish` passed. A platform without response streams, such as React Native's `fetch`, reads the whole body first and checks it the same way. An unsafe address, no answer, another status, a wrong size or hash moves on to the next address; the result lists every attempt.
+
+Decision: progress is counted per original, not per byte. Rejected: byte progress of the upload body, which `fetch` does not report.
+
+Decision: a run never sleeps. `retry` says how long to wait and the app schedules the next run. Rejected: waiting inside `publishPost`, which would hold a promise across app suspension and hide the wait from the screen.
+
+Decision: this module sends to `https:` addresses only, and `http:` only on loopback (`isSafeAddress`). Rejected: trusting whatever base URL the hub or the directory names, which could send a grant or what a viewer looks at across a network in clear text.
+
+### Convergence
+
+`PendingPost` holds everything a retry needs and is plain JSON: the blocks, the provider of the grants, each upload's state, the signed manifest and whether the hub accepted it, the signed post, and the manifests it gave up. The app's draft store owns it. `publishPost` calls `save` with each new value before any request that value describes, so a run that stops anywhere, a crash included, finds the manifest and post it may have sent and sends the same ones again. The manifest and the post are signed once; a second run sends the same envelopes and the hub answers 200. An object the provider holds is never uploaded again.
+
+What may change after which step:
+
+- Before a manifest is signed, anything.
+- After the manifest is signed, the text and the language (`revisePost` keeps the manifest). A change of images gives the manifest up: it goes to `retired`, and the next run deletes it at the hub before it registers a new one. Uploads the provider holds stay `held`.
+- After the post is signed, nothing: `revisePost` refuses, because the hub may have published it.
+
+Abandoning a draft calls `abandonPost`, which deletes the manifest and every retired one. The provider then drops the bytes when their leases end. Uploads that no manifest names need nothing: their upload hold ends after six hours (storage protocol section 10.3). If the hub refuses the delete with `manifest_in_use`, the post was published, and `abandonPost` says so.
+
+Decision: the app's draft store owns `PendingPost`, and the bytes stay with the app, read through `bytes(contentId)`. Rejected: a store of this package, which would be a second owner of the draft, and keeping the bytes in the value, which would copy every image into the draft store.
+
+Decision: abandoning deletes the manifest. Rejected: leaving it, which keeps the objects leased and charged to the account until someone deletes it.
+
+### What an observer sees
+
+- The hub sees what it already must: the grant request (content id, size, type, role), the manifest and the post, each signed by the device key. A reader's `GET /directory/providers/{provider_id}` names a provider, not an image.
+- The provider sees the upload with its grant, which names the account's device key, and the bytes. It never sees the account's request signature.
+- A download is a plain `GET` of a content id with `credentials: "omit"`, `referrerPolicy: "no-referrer"`, `cache: "no-store"` and `redirect: "error"` (`providerRequest`). It carries no account, no signature, no cookie and no identifying header, so the provider learns that some address fetched an object and nothing that links a reader to it. The hub does not see downloads at all.
+- Nothing relies on TLS for integrity: the bytes are checked against the signed content id, and the provider entry against the hub directory key.
+
 ## Keys and what each platform protects
 
 The secret keys live in Rust objects behind opaque handles. The TypeScript classes keep the module's object in a private field and show only the key id and the account in `toJSON` and Node's `inspect`. The one way out is `exportForDeviceStorage()`, which the caller calls on purpose to store the key. Dropping a signing key wipes its owned seed and expanded key; temporary copies can remain. The wrapper wipes its temporary JavaScript copy in `finally`. Rust wipes the temporary storage buffers it receives or exports when the call reaches cleanup. The restore glue copies the public hub key first, so a failure converting that argument occurs before the secret is copied into WebAssembly memory. Key derivation can leave seed copies on the WebAssembly stack, and a trap can bypass Rust cleanup.
@@ -237,7 +312,7 @@ The `wasm-bindgen` crate in `Cargo.toml` is pinned to exactly the same version, 
 - The key tests check that no secret shows in JSON, strings, Node's inspection (with and without the classes' own) or errors, in hex, base64, JSON number arrays or Buffer form, with a positive control for each form. They also check that a failed argument conversion copies no secret into WebAssembly memory.
 - A test imports the package in a plain Node process without Jest or Babel.
 
-`pnpm --filter @whitespace/crypto test:hub` runs the end-to-end tests. They start the hub of `bins/ws-api/examples/test_hub.rs`, which needs Rust and `DATABASE_URL` naming a Postgres server where it may create and drop a database. The launcher names the database and an owner token and starts the hub in its own process group. After the launcher observes the leader's exit and signals the process group, it attempts database cleanup and reports the database name if cleanup fails. The drop command waits for in-flight creation, removes the staging database named by the claim, and drops the final database only if its comment matches the owner token. The tests of `test_hub.rs` cover a creation whose hub was killed and a name that was already taken. The tests use real routes to create accounts, update a profile, publish and read a post, and submit a sign-out statement. They also restore a stored session and mark the account record signed out locally. They recover an account whose creation answer was lost or replaced with a 404 `unknown_account`, a 400 problem or a `null` body after the hub created it. They sign a percent-encoded query, an empty body and a JSON body, and check that changing the query, the body or the path after signing fails with `bad_signature`. They also check that the hub refuses a clock an hour behind and a session made for another hub. The test hub turns every rate limit off, since all its clients come from 127.0.0.1, except the `WS_API_RATE_LIMIT_<CLASS>` settings a test passes through the `env` option of `startHub`. The launcher drops every `WS_API_RATE_LIMIT_` variable of the shell, so a setting there cannot change a test; one test sets a handle lookup budget and checks that the typed client hands the app a 429 `rate_limited` problem with `Retry-After`. CI runs them in the `client-e2e` job.
+`pnpm --filter @whitespace/crypto test:hub` runs the end-to-end tests. They start the hub of `bins/ws-api/examples/test_hub.rs`, which needs Rust and `DATABASE_URL` naming a Postgres server where it may create and drop a database. The launcher names the database and an owner token and starts the hub in its own process group. After the launcher observes the leader's exit and signals the process group, it attempts database cleanup and reports the database name if cleanup fails. The drop command waits for in-flight creation, removes the staging database named by the claim, and drops the final database only if its comment matches the owner token. The tests of `test_hub.rs` cover a creation whose hub was killed and a name that was already taken. The tests use real routes to create accounts, update a profile, publish and read a post, and submit a sign-out statement. They also restore a stored session and mark the account record signed out locally. They recover an account whose creation answer was lost or replaced with a 404 `unknown_account`, a 400 problem or a `null` body after the hub created it. They sign a percent-encoded query, an empty body and a JSON body, and check that changing the query, the body or the path after signing fails with `bad_signature`. They also check that the hub refuses a clock an hour behind and a session made for another hub. The media tests publish a PNG built in code, read it from a follower's feed, verify it, download it and compare the bytes; lose the answer to the grant, the upload, the registration and the publication in turn and check that the hub keeps one manifest and one post and the provider one object; get `image_location_metadata` for a PNG with a GPS directory; and abandon a post. The CORS tests send every request of publishing and downloading from another origin, with the preflights a browser sends. The test hub turns every rate limit off, since all its clients come from 127.0.0.1, except the `WS_API_RATE_LIMIT_<CLASS>` settings a test passes through the `env` option of `startHub`. The launcher drops every `WS_API_RATE_LIMIT_` variable of the shell, so a setting there cannot change a test; one test sets a handle lookup budget and checks that the typed client hands the app a 429 `rate_limited` problem with `Retry-After`. CI runs them in the `client-e2e` job.
 
 The Rust side is tested in `crates/ws-ffi`: against the protocol's test vectors with the reference verifiers of `ws-protocol`, on the host and on `wasm32-wasip1`, and against the real hub routes in `bins/ws-api/tests/client_core.rs`.
 
@@ -271,6 +346,7 @@ The change that adds it must:
 ## Next steps for the app
 
 - Store keys on the device: the native binding above, and on the web a decision on whether a session may outlive the page at all. Persisting a key in IndexedDB gives it to any script on the origin.
+- Use `publishPost`, `imagesOf` and `downloadImage` in the composer and the feed. The screens do not use them yet, and the app has no image picker.
 - Correct the clock: read the hub's `Date` header after an `expired` problem and pass the corrected clock to `signer`.
 - Fetch the key directory once the hub serves signed answers, so the app can verify posts from others. The viewer state is ready for it; the hub tests play the directory role for now.
 - Back up the root key. Without it the account cannot add devices or revoke a lost one.
