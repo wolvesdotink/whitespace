@@ -888,9 +888,16 @@ def main():
         same("webp", f"lossless-palette-{n}", pillow(image, format="WEBP", lossless=True))
     frame = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     frame.paste(opaque.crop((0, 0, 5, 4)), (6, 2))
+    # libwebp writes the second frame with blending on. A lossy frame
+    # without alpha does not blend; a lossless one does, which image-webp
+    # 0.2.5 cannot always do, so the walk refuses it (see the crate README).
     for lossless in [False, True]:
         kind = "lossless" if lossless else "lossy"
-        same("webp", f"animation-{kind}", pillow(rgba, format="WEBP", save_all=True, append_images=[frame], duration=[100, 100], lossless=lossless, quality=80))
+        data = pillow(rgba, format="WEBP", save_all=True, append_images=[frame], duration=[100, 100], lossless=lossless, quality=80)
+        if lossless:
+            refused("webp", f"animation-{kind}", data, "malformed", (w, h))
+        else:
+            same("webp", f"animation-{kind}", data)
     # A raw alpha plane with each filter, written by hand into the lossy
     # file with alpha.
     data = pillow(rgba, format="WEBP", quality=75)

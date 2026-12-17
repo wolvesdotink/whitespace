@@ -54,62 +54,74 @@ const TEXT_TAGS: [&[u8; 4]; 10] = [
 
 const BAD: Refusal = Refusal::Malformed("the ICC profile does not parse");
 
+/// The 4 bytes at `at`.
+fn bytes_at(data: &[u8], at: usize) -> Result<&[u8; 4], Refusal> {
+    data.get(at..).and_then(<[u8]>::first_chunk).ok_or(BAD)
+}
+
 fn u32_at(data: &[u8], at: usize) -> Result<u32, Refusal> {
-    let b = data.get(at..at + 4).ok_or(BAD)?;
-    Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    bytes_at(data, at).map(|b| u32::from_be_bytes(*b))
 }
 
 /// Checks a whole profile, as the bytes of all its pieces together.
 pub(crate) fn check(profile: &[u8]) -> Result<(), Refusal> {
     let len = profile.len();
-    if len < 132 || u32_at(profile, 0)? as usize != len || &profile[36..40] != b"acsp" {
+    // The header and the tag count.
+    let Some(header) = profile.first_chunk::<132>() else {
+        return Err(BAD);
+    };
+    if u32_at(header, 0)? as usize != len || &header[36..40] != b"acsp" {
         return Err(BAD);
     }
     // Reserved, zero in every version.
-    if profile[100..128].iter().any(|&b| b != 0) {
+    if header[100..128].iter().any(|&b| b != 0) {
         return Err(Refusal::Malformed("the ICC header has reserved bytes set"));
     }
     // The device class: a display. Input, output, link, colour space and
     // abstract profiles describe something other than the image's pixels.
-    if &profile[12..16] != b"mntr" {
+    if &header[12..16] != b"mntr" {
         return Err(Refusal::Malformed(
             "an ICC profile other than a display profile",
         ));
     }
-    let count = u32_at(profile, 128)? as usize;
-    if count > (len - 132) / 12 {
+    let count = u32_at(header, 128)? as usize;
+    // The header is 132 bytes, so the subtraction does not saturate.
+    if count > len.saturating_sub(132) / 12 {
         return Err(BAD);
     }
-    let table_end = 132 + count * 12;
+    // The table fits in the profile, so these do not overflow.
+    let entry = |i: usize| i.checked_mul(12)?.checked_add(132);
+    let table_end = entry(count).ok_or(BAD)?;
     // A table of more tags than the specification has repeats one or holds
     // one outside it, and is refused either way after the checks of each
     // tag. The lists are kept only for a table that can pass, so they stay
     // short however large the count.
     let listed = count <= TAGS.len();
     let mut used: Vec<(usize, usize)> = Vec::with_capacity(if listed { count } else { 0 });
-    let mut signatures: Vec<&[u8]> = Vec::with_capacity(if listed { count } else { 0 });
+    let mut signatures: Vec<&[u8; 4]> = Vec::with_capacity(if listed { count } else { 0 });
     let mut unchecked = false;
     for i in 0..count {
-        let at = 132 + i * 12;
-        let signature = &profile[at..at + 4];
+        let at = entry(i).ok_or(BAD)?;
+        let field = |n: usize| at.checked_add(n).ok_or(BAD);
+        let signature = bytes_at(profile, at)?;
         if listed {
             signatures.push(signature);
         }
-        let offset = u32_at(profile, at + 4)? as usize;
-        let size = u32_at(profile, at + 8)? as usize;
+        let offset = u32_at(profile, field(4)?)? as usize;
+        let size = u32_at(profile, field(8)?)? as usize;
         let end = offset.checked_add(size).ok_or(BAD)?;
         if offset < table_end || end > len {
             return Err(BAD);
         }
-        if !TAGS.iter().any(|t| &t[..] == signature) {
+        if !TAGS.contains(&signature) {
             // Includes `meta`.
             unchecked = true;
             continue;
         }
-        if TRANSFORM_TAGS.iter().any(|t| &t[..] == signature) {
+        if TRANSFORM_TAGS.contains(&signature) {
             return Err(Refusal::Malformed("an ICC profile with a lookup table"));
         }
-        if TEXT_TAGS.iter().any(|t| &t[..] == signature) && size > MAX_TEXT_TAG {
+        if TEXT_TAGS.contains(&signature) && size > MAX_TEXT_TAG {
             return Err(Refusal::Malformed("an ICC text tag above 4096 bytes"));
         }
         if listed {
@@ -128,7 +140,11 @@ pub(crate) fn check(profile: &[u8]) -> Result<(), Refusal> {
     // other would not cover what it shows. The 52 system profiles of a
     // Linux desktop repeat no signature.
     signatures.sort_unstable();
-    if signatures.windows(2).any(|pair| pair[0] == pair[1]) {
+    if signatures
+        .iter()
+        .zip(signatures.iter().skip(1))
+        .any(|(a, b)| a == b)
+    {
         return Err(Refusal::Malformed("an ICC tag occurs twice"));
     }
     if unchecked {
@@ -140,17 +156,19 @@ pub(crate) fn check(profile: &[u8]) -> Result<(), Refusal> {
     used.dedup();
     let mut covered = table_end;
     for (start, end) in used {
-        if start < covered {
-            return Err(Refusal::Malformed("ICC tags overlap"));
-        }
-        if start - covered > MAX_PADDING {
-            return Err(Refusal::Malformed(
-                "an ICC profile holds bytes no tag refers to",
-            ));
+        match start.checked_sub(covered) {
+            None => return Err(Refusal::Malformed("ICC tags overlap")),
+            Some(gap) if gap > MAX_PADDING => {
+                return Err(Refusal::Malformed(
+                    "an ICC profile holds bytes no tag refers to",
+                ));
+            }
+            Some(_) => {}
         }
         covered = end;
     }
-    if len - covered > MAX_PADDING {
+    // Every tag ends inside the profile, and so does the table.
+    if len.checked_sub(covered).ok_or(BAD)? > MAX_PADDING {
         return Err(Refusal::Malformed(
             "an ICC profile holds bytes no tag refers to",
         ));
@@ -198,8 +216,8 @@ impl<'a> Pieces<'a> {
         let in_order = self
             .pieces
             .iter()
-            .enumerate()
-            .all(|(i, p)| usize::from(p.0) == i + 1 && p.1 == count);
+            .zip(1usize..)
+            .all(|(p, number)| usize::from(p.0) == number && p.1 == count);
         if !in_order || self.pieces.len() != usize::from(count) {
             return Err(Refusal::Malformed(
                 "the pieces of an ICC profile do not fit",

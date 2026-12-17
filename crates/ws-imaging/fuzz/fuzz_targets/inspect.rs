@@ -4,7 +4,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use ws_imaging::{ImageType, Limits, MediaProcessor, RustProcessor};
+use ws_imaging::{ImageType, Limits, MediaProcessor, Refusal, RustProcessor};
 
 /// Smaller than the hub's defaults, so each input stays fast and the
 /// fuzzer explores more of them.
@@ -33,4 +33,8 @@ fuzz_target!(|data: &[u8]| {
         assert!(info.frames <= LIMITS.max_frames);
     }
     assert_eq!(inspected.is_ok(), derived.is_ok());
+    // A defect of the crate, which no input may reach.
+    if let Err(refusal) = &inspected {
+        assert!(!matches!(refusal, Refusal::Defect(_)), "{refusal:?}");
+    }
 });
