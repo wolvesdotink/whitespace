@@ -233,11 +233,20 @@ async fn fill(setup: &Setup) -> Filled {
     assert_status(&reply, StatusCode::CREATED);
     let kept = publish(setup, &gone, &post(&gone, "Kept until the end.")).await;
     let deleted = publish(setup, &gone, &post(&gone, "Deleted before.")).await;
+    // The other account likes both posts of the deleted account, the
+    // first before it is deleted.
+    for id in [&kept, &deleted] {
+        let path = format!("/social/post-likes/{id}");
+        assert_status(&setup.call(&other, "PUT", &path).await, StatusCode::OK);
+    }
     let reply = setup
         .call(&gone, "DELETE", &format!("/posts/{deleted}"))
         .await;
     assert_status(&reply, StatusCode::NO_CONTENT);
-    publish(setup, &other, &post(&other, "Not the deleted account's.")).await;
+    let others = publish(setup, &other, &post(&other, "Not the deleted account's.")).await;
+    // The deleted account likes the other account's post.
+    let path = format!("/social/post-likes/{others}");
+    assert_status(&setup.call(&gone, "PUT", &path).await, StatusCode::OK);
     // The directory signs and stores answers about the account: its root
     // key statement and the key standing of each of its device keys.
     for what in ["root-key", "key-standings"] {
@@ -398,6 +407,15 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         before.contains_key("costs.account_days.account"),
         "{before:#?}"
     );
+    // The likes the account gave and the likes of its post.
+    for place in [
+        "social.post_likes.liker",
+        "social.post_likes.post_id",
+        "social.liked_posts.post_id",
+        "social.liked_posts.author",
+    ] {
+        assert!(before.contains_key(place), "{place}: {before:#?}");
+    }
     for needle in needles.keys() {
         assert!(
             before.values().any(|names| names.contains(needle)),
@@ -639,6 +657,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("profiles", "profile"),
         ("social", "following"),
         ("social", "follower"),
+        ("social", "post_like"),
+        ("social", "like_received"),
         ("posts", "post"),
         ("posts", "deleted_post"),
         ("costs", "usage"),
@@ -660,7 +680,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     };
     sorted.sort_by_key(|section| rank(section));
     assert_eq!(order, sorted);
-    // Another account appears only as the other end of a follow.
+    // Another account appears only as the other end of a follow or of a
+    // like of the account's post.
     let other = hex(filled.other.account.as_bytes());
     for record in records {
         if record["data"].to_string().contains(&other) {
