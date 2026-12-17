@@ -98,7 +98,7 @@ async fn likes_reach_the_author_alone_and_leave_with_the_post(pool: PgPool) {
     let quill = setup.device().await;
     let moss = setup.device().await;
     let wren = setup.device().await;
-    let (quill_id, moss_id) = (hex(quill.account.as_bytes()), hex(moss.account.as_bytes()));
+    let moss_id = hex(moss.account.as_bytes());
     let post = publish(&setup, &quill, "Liked by moss.").await;
     let other = publish(&setup, &wren, "Not liked.").await;
     let like_path = format!("/social/post-likes/{post}");
