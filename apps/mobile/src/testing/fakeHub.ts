@@ -79,7 +79,7 @@ const EMPTY_PAGE: PostPage = {
 /**
  * Routes: reservations, account creation, the own profile, the profiles of
  * other accounts, the own numbers, post pages, root key statements,
- * sign-outs, the account deletion and the account export. The deletion
+ * provider entries, sign-outs, the account deletion and the account export. The deletion
  * is not checked: the hub records it and from then on refuses the account's
  * keys, as the real hub does. The export answers `sealed`, which no device
  * can open unless a test puts in what one can. `script` holds answers for the next requests of a route, in
@@ -97,6 +97,8 @@ export function fakeHub(
   const pages = new Map<string, PostPage>();
   /** The root key statement the hub serves for each account, in base64url. */
   const rootKeys = new Map<string, string>();
+  /** The directory entry the hub serves for each provider id, in base64url. */
+  const providers = new Map<string, string>();
   const script: Record<string, Scripted[]> = {};
   const requests: { method: string; path: string; signed: boolean }[] = [];
   const rootKeyIds = new Map<string, string>();
@@ -201,6 +203,12 @@ export function fakeHub(
           : answer(200, publicView(profile));
       }
     }
+    if (method === "GET" && pathname.startsWith("/directory/providers/")) {
+      const entry = providers.get(pathname.slice("/directory/providers/".length));
+      return entry === undefined
+        ? answer(404, problem(404, "unknown_provider").body)
+        : answer(200, { entry });
+    }
     if (method === "GET" && pathname.startsWith("/profiles/") && pathname !== "/profiles/me") {
       const handle = pathname.slice("/profiles/".length);
       const profile = [...profiles.values()].find((p) => p.handle === handle);
@@ -295,6 +303,7 @@ export function fakeHub(
     profiles,
     pages,
     rootKeys,
+    providers,
     created,
     deleted,
     /** Sets what the export route answers. */

@@ -19,7 +19,7 @@ export function newDevice(): TestDevice {
 export type EnvironmentExtras = Partial<
   Pick<
     Extract<SessionEnvironment, { kind: "available" }>,
-    "channel" | "persist" | "store" | "now" | "saveFile" | "loadCore"
+    "channel" | "persist" | "store" | "now" | "saveFile" | "loadCore" | "decodeImage"
   >
 >;
 

@@ -89,6 +89,8 @@ export function photo(original: string, ratio = 4 / 5, altText = "A photo."): Po
       dominantColour: "#6b7a5e",
       luminance: 420,
     },
+    // The memory API's `readImage` does not ask the directory.
+    addresses: async () => [],
   };
 }
 

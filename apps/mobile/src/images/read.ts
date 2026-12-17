@@ -3,7 +3,7 @@
 // manifest, the header check, and the platform's decoder. Every road ends in
 // one `ImageRead`, so a screen never meets an error it has no words for.
 
-import type { DownloadResult, HubHints } from "@whitespace/crypto";
+import type { DownloadResult, HubHints, ProviderAddresses } from "@whitespace/crypto";
 import { headerSize, withinScanLimit } from "./header";
 
 /** One image of a verified post, as the app needs it to fetch and frame it. */
@@ -22,6 +22,12 @@ export type PostImage = {
   readonly altText: string;
   /** The hub's display hints, its word and not the creator's, or null. */
   readonly hints: HubHints | null;
+  /**
+   * Where the providers are kept: the directory lookup of the viewer state
+   * that verified the post, which holds the hub key certificates that
+   * verify a provider entry.
+   */
+  readonly addresses: ProviderAddresses;
 };
 
 /**
