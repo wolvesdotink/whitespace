@@ -82,14 +82,24 @@ function allowedOrigins(stack: Stack): string[] {
 }
 
 function sharedStack(): Stack {
-  const { WS_E2E_APP_URL: url, WS_E2E_HUB_URL: hubUrl, WS_E2E_CORE_CHUNK: coreChunk } = process.env;
-  if (url === undefined || hubUrl === undefined || coreChunk === undefined) {
+  const {
+    WS_E2E_APP_URL: url,
+    WS_E2E_HUB_URL: hubUrl,
+    WS_E2E_CORE_CHUNK: coreChunk,
+    WS_E2E_HUB_ROOT_KEY: hubRootKey,
+  } = process.env;
+  if (
+    url === undefined ||
+    hubUrl === undefined ||
+    coreChunk === undefined ||
+    hubRootKey === undefined
+  ) {
     throw new Error(
       "The shared stack is missing: run the suite with `pnpm test:e2e` in apps/mobile, " +
         "which runs e2e/global-setup.ts.",
     );
   }
-  return { url, hubUrl, coreChunk, stop: async () => {} };
+  return { url, hubUrl, coreChunk, hubRootKey, stop: async () => {} };
 }
 
 /**
