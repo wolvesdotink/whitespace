@@ -186,7 +186,7 @@ This package holds the client side of media below the app's screens: signing man
 | `preparePost(crypto, draft)` | Checks a `PostDraft` with `checkPostDraft` and returns a `PendingPost`, or the first fault with its block. |
 | `revisePost(crypto, pending, draft)` | A changed draft as a new `PendingPost`. A change of text keeps the manifest; a change of images gives it up. Refused while a signed post may be at the hub, and after an abandon. |
 | `publishPost(options)` | Advances a `PendingPost` from wherever it stopped. Returns `published`, `retry` with a reason and the seconds to wait, `refused` with a code, its objects and its block, `aborted`, `superseded` when another run or an abandon took the value, or `abandoned`. |
-| `abandonPost({ client, clock, pending, save })` | Takes the value, asks the hub for a signed post, and gives up the manifests of the pending post. Says `published` if the hub has the post or keeps a manifest for it, and `in_flight` while a copy sent before may still arrive. |
+| `abandonPost({ client, clock, pending, save })` | Takes the value, asks the hub for a signed post, and gives up the manifests of the pending post. Says `published` if the hub has the post or keeps a manifest for it, `in_flight` while a copy sent before may still arrive, and `device_not_accepted` once the device was signed out. |
 | `imagesOf(post, displayHints)` | The image blocks of a `VerifiedPost` with what the signed manifest says of each, and the hub's hints as `hub`. |
 | `hintsFit(hints, width, height)` | Whether the hub's hints agree with the decoded image. |
 | `directoryAddresses(client, viewer)` | The base URLs of a provider from `GET /directory/providers/{provider_id}`, verified with the hub directory key. |
@@ -243,11 +243,12 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | `PUT /media/manifests/{manifest_id}`, giving up a manifest a registration may still reach (below) | 200 or 201 | registered, then deleted | fake; real |
 | the same | 409 `manifest_deleted`; 400, 403 and 413 with any code; 410 `account_deleted`; 422 `expired`, `unsupported_location`, `media_type_not_supported` and the scan refusals: the hub refuses every copy of this envelope, now and later | gone, no deletion needed | fake, one test per code |
 | the same | 409 `objects_missing`, `storage_full`; 422 `size_mismatch`, `hash_mismatch`, `not_yet_valid`; a code this client does not know: the hub may take a later copy | a run: `retry`, `in_flight`; `abandonPost`: `in_flight`; both with the seconds until no copy can arrive | fake |
-| the same | 401 `wrong_signer` | a run: `refused`, `device_not_accepted`; `abandonPost`: `retry` | fake |
+| the same | 401 `wrong_signer` | a run: `refused`, `device_not_accepted`; `abandonPost`: `device_not_accepted` | fake |
 | the same | 429, 5xx, another 401, no answer | `retry` | fake |
 | `DELETE /media/manifests/{manifest_id}` | 204 | gone | fake; real |
 | `DELETE /media/manifests/{manifest_id}` | 404 `manifest_not_found` | gone: the manifest was registered, so the account's rows were erased, or no registration of it can still arrive | fake; real |
 | `DELETE /media/manifests/{manifest_id}` | 409 `manifest_in_use`, by `abandonPost` | `published` | fake |
+| `DELETE /media/manifests/{manifest_id}` | 401 `wrong_signer`, by `abandonPost` | `device_not_accepted`, with the value | fake |
 | `GET /posts/{post_id}`, by `abandonPost` | 200 | `published` | fake; real |
 | `GET /posts/{post_id}`, by `abandonPost` | 404 `post_not_found` | a text post that may still arrive: `in_flight`; otherwise the manifests are given up | fake; real |
 | `GET /posts/{post_id}`, by `abandonPost` | anything else | `retry` | fake |
@@ -360,7 +361,7 @@ What may change after which step:
 
 #### Abandoning
 
-`abandonPost` takes the value (`abandoned`, one revision on), so no run publishes it from then on. If a post is signed, it asks the hub for it with the public `GET /posts/{post_id}`, which a device that was signed out can still send: a post the hub serves answers `published`, and only 404 `post_not_found` lets it go on. A post the hub deleted is not served, so the abandon goes on too. A text post that may still arrive answers `in_flight` with the seconds to wait, and the next call asks the hub again. Then it gives up the manifest and every retired one, as "Requests still in flight" says. The provider drops the bytes when their leases end. Uploads that no manifest names need nothing: their upload hold ends after six hours (storage protocol section 10.3). If the hub refuses a deletion with `manifest_in_use`, a post names the manifest, and `abandonPost` answers `published`. Any other failure answers `retry` with the value to abandon again.
+`abandonPost` takes the value (`abandoned`, one revision on), so no run publishes it from then on. If a post is signed, it asks the hub for it with the public `GET /posts/{post_id}`, which a device that was signed out can still send: a post the hub serves answers `published`, and only 404 `post_not_found` lets it go on. A post the hub deleted is not served, so the abandon goes on too. A text post that may still arrive answers `in_flight` with the seconds to wait, and the next call asks the hub again. Then it gives up the manifest and every retired one, as "Requests still in flight" says. The provider drops the bytes when their leases end. Uploads that no manifest names need nothing: their upload hold ends after six hours (storage protocol section 10.3). If the hub refuses a deletion with `manifest_in_use`, a post names the manifest, and `abandonPost` answers `published`. If it refuses a request with `wrong_signer`, the device was signed out or revoked: `device_not_accepted`, with the value. Any other failure answers `retry` with the value to abandon again.
 
 Every row follows from the rule of "Requests still in flight":
 
@@ -375,6 +376,9 @@ Every row follows from the rule of "Requests still in flight":
 | Post with images signed (sent or not) | `GET /posts/{post_id}`: 200 is `published`; 404 goes on to delete the manifest, where `manifest_in_use` is `published`. A copy that arrives after the deletion is refused, so no wait |
 | A run in flight | the run's next save fails, and it ends with `superseded`. What it has in flight: the rows above, by the `sentAt` it stored before it sent |
 | Already abandoned | the same steps again; deleted manifests count as gone |
+| Device signed out or revoked | `device_not_accepted` at the first deletion or registration the hub refuses with `wrong_signer` |
+
+After a sign-out or a revocation, the hub keeps what the device registered: a manifest deleted by nobody stays live, and its lease is renewed, because a revocation after its receipt time does not end it. No route lists an account's manifests, but the value names them, and the hub lets any device of the account delete them: this device after it signs in again to the same account, or another device of the account, which can also find them in the account export (media module README, "Account export"). The account's deletion removes them all. So the app abandons every pending post before it signs a device out.
 
 Decision: the abandon asks the hub before it gives anything up, as the app's "Edit the post" does for a text post. Rejected: answering from the value alone, which called a published text post abandoned.
 

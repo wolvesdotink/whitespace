@@ -1339,6 +1339,13 @@ export type Abandoned =
    * came.
    */
   | { readonly kind: "retry"; readonly pending: PendingPost; readonly error: ApiError | null }
+  /**
+   * The hub no longer accepts this device (`wrong_signer`): it was signed
+   * out or revoked, and cannot delete what is left. `pending` names the
+   * manifests: another device of the account, or this one signed in again,
+   * can abandon it.
+   */
+  | { readonly kind: "device_not_accepted"; readonly pending: PendingPost }
   /** The store holds a newer value: read it, and abandon that one. */
   | { readonly kind: "superseded" };
 
@@ -1380,7 +1387,12 @@ export async function abandonPost(options: AbandonOptions): Promise<Abandoned> {
     left = value;
     return true;
   };
-  const failed = (error: ApiError): Abandoned => ({ kind: "retry", pending: left, error });
+  const failed = (error: ApiError): Abandoned =>
+    error instanceof ApiProblem &&
+    error.is("wrong_signer") &&
+    (error.status === 401 || error.status === 403)
+      ? { kind: "device_not_accepted", pending: left }
+      : { kind: "retry", pending: left, error };
   if (!(await set({ abandoned: true }))) return { kind: "superseded" };
   const post = left.post;
   if (post !== null) {

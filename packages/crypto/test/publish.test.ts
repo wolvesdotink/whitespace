@@ -1041,7 +1041,7 @@ describe("abandoning", () => {
     ["hash_mismatch", 422, "in_flight"],
     ["not_yet_valid", 422, "in_flight"],
     ["newer_code", 409, "in_flight"],
-    ["wrong_signer", 401, "retry"],
+    ["wrong_signer", 401, "device_not_accepted"],
     ["expired", 401, "retry"],
     ["rate_limited", 429, "retry"],
     ["unavailable", 503, "retry"],
@@ -1085,6 +1085,18 @@ describe("abandoning", () => {
     advance(40);
     expect(await abandon()).toEqual({ kind: "abandoned" });
     expect(world.deleted).toHaveLength(1);
+  });
+
+  test("an abandon after the device was signed out says so, and keeps the manifests", async () => {
+    const { world, drafts, run, abandon } = harness();
+    world.once("PUT /posts/", () => problem(422, "invalid_format", { block: 0 }));
+    await run(prepared());
+    world.once("DELETE /media/manifests/", () => problem(401, "wrong_signer"));
+    expect(await abandon()).toEqual({ kind: "device_not_accepted", pending: drafts.current() });
+    expect(world.manifests.size).toBe(1);
+    // Signed in again, the account deletes them.
+    expect(await abandon()).toEqual({ kind: "abandoned" });
+    expect(world.manifests.size).toBe(0);
   });
 
   test("a run that meets its manifest deleted signs nothing new", async () => {
