@@ -71,6 +71,16 @@ fn the_block_count_is_checked_at_its_edges() {
         check_post_draft(&images(33)),
         fault(ErrorCode::OverLimit, None)
     );
+    // The count comes before the blocks: a fault in a block past the
+    // limit does not hide it.
+    let mut blocks: Vec<_> = (0..33).map(|i| image(square(&[i]))).collect();
+    let mut wide = square(&[99]);
+    wide.width = 2000;
+    blocks[32] = image(wide);
+    assert_eq!(
+        check_post_draft(&draft(blocks)),
+        fault(ErrorCode::OverLimit, None)
+    );
 }
 
 #[test]
