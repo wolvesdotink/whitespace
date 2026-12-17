@@ -1,0 +1,184 @@
+// The account's data: the export downloads one file the app checked, and
+// the deletion, behind a typed handle, ends on the signed-out screen in
+// every open tab while the root key stays in this browser.
+
+import { readFile } from "node:fs/promises";
+import type { Page } from "@playwright/test";
+import type { Locale } from "@whitespace/i18n";
+import { expect, test } from "../fixtures";
+import {
+  appReady,
+  chooseProfile,
+  confirmRecovery,
+  createAccount,
+  expectTabs,
+  isolated,
+  newProfile,
+  openApp,
+  openDevice,
+  openProfile,
+  signedInAccount,
+  writePost,
+} from "../support/app";
+import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
+import { hubAccountOf } from "../support/hub";
+import { walkScreen } from "../support/keyboard";
+import { expectAnnounced } from "../support/live";
+import { text } from "../support/messages";
+import { stored } from "../support/storage";
+
+/** From the profile tab: the account screen, then the screen behind `button`. */
+async function openFromAccount(page: Page, button: "account.export" | "account.delete") {
+  await openDevice(page);
+  await page.getByRole("button", { name: text(button) }).click();
+  await expect(
+    page.getByTestId(button === "account.export" ? "export-data" : "delete-account"),
+  ).toBeVisible();
+}
+
+/** Every check a new screen gets: both schemes, Tab, axe and the width. */
+async function check(page: Page, shoot: (page: Page, name: string) => Promise<void>, name: string) {
+  await expectNoHorizontalOverflow(page, name);
+  await shoot(page, name);
+  await walkScreen(page, name);
+  await expectAccessible(page, name);
+}
+
+test("the export downloads one checked file and keeps nothing in the browser @desktop", async ({
+  page,
+  stack,
+  shoot,
+}) => {
+  const profile = await signedInAccount(page);
+  const account = await hubAccountOf(stack.hubUrl, profile.handle);
+  await writePost(page, "A post for the export.");
+  await openProfile(page);
+  await openDevice(page);
+  await expect(page.getByRole("heading", { name: text("account.dataTitle") })).toBeVisible();
+  await check(page, shoot, "account");
+  const before = await stored(page);
+
+  await page.getByRole("button", { name: text("account.export") }).click();
+  await expect(page.getByTestId("export-data")).toBeVisible();
+  await expect(page.getByText(text("exportData.notBackup"))).toBeVisible();
+  await check(page, shoot, "export");
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: text("exportData.export") }).click();
+  const file = await download;
+  const name = file.suggestedFilename();
+  expect(name).toMatch(new RegExp(`^whitespace-export-${account}-\\d{4}-\\d{2}-\\d{2}\\.jsonl$`));
+  const path = await file.path();
+  const lines = (await readFile(path, "utf8"))
+    .trimEnd()
+    .split("\n")
+    .map(
+      (line) =>
+        JSON.parse(line) as { type: string; section?: string; kind?: string; records?: number },
+    );
+  expect(lines[0]).toMatchObject({ type: "header", account });
+  expect(lines.filter((l) => l.section === "posts" && l.kind === "post")).toHaveLength(1);
+  const end = lines.at(-1);
+  expect(end).toMatchObject({ type: "end" });
+
+  const saved = page.getByTestId("export-saved");
+  await expect(saved).toHaveText(text("exportData.saved", { name, records: end?.records ?? -1 }));
+  await expectAnnounced(page, "announcements", text("exportData.announced", { name }));
+  await check(page, shoot, "export saved");
+
+  // The export went to the download and nowhere the site can read it again.
+  expect(await stored(page)).toEqual(before);
+});
+
+test("the deletion asks for the handle, then signs out every tab and keeps the root key @desktop", async ({
+  page,
+  shoot,
+}) => {
+  const profile = await signedInAccount(page);
+  const other = await page.context().newPage();
+  await openApp(other);
+  await expectTabs(other);
+
+  await openProfile(page);
+  await openFromAccount(page, "account.delete");
+  await expect(page.getByText(text("deleteAccount.stays"))).toBeVisible();
+  await check(page, shoot, "delete");
+
+  await page.getByRole("button", { name: text("deleteAccount.delete") }).click();
+  await expect(page.getByTestId("confirm-question")).toBeFocused();
+  const field = page.getByLabel(
+    text("deleteAccount.typeHandle", { handle: isolated(`@${profile.handle}`) }),
+  );
+  const confirm = page.getByRole("button", { name: text("deleteAccount.confirmDelete") });
+  await expect(confirm).toBeDisabled();
+  await check(page, shoot, "delete confirm");
+
+  await field.fill(`@${profile.handle.toUpperCase()}`);
+  await expect(confirm).toBeEnabled();
+  const atHub = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/deletion"),
+  );
+  await confirm.click();
+  const answer = await atHub;
+  expect(answer.status(), "a first deletion of the account").toBe(202);
+  // The route takes the root key's signature in its body, not a device's.
+  expect(await answer.request().headerValue("whitespace-signature")).toBeNull();
+
+  await expect(page.getByTestId("signed-out")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(text("signedOut.deletedBody"))).toBeVisible();
+  await check(page, shoot, "deleted");
+  // The other tab heard it.
+  await expect(other.getByTestId("signed-out")).toBeVisible();
+  await expect(other.getByText(text("signedOut.deletedBody"))).toBeVisible();
+
+  // The root key stays in this browser until the person removes it.
+  expect((await stored(page)).keys).toContain("whitespace/secrets/account");
+  await page.reload();
+  await appReady(page);
+  await expect(page.getByText(text("signedOut.deletedBody"))).toBeVisible();
+});
+
+test.describe("in German", () => {
+  test.use({ locale: "de-DE" });
+
+  test("the account, export and deletion screens read in German and fit 360 wide", async ({
+    page,
+    shoot,
+  }) => {
+    const de: Locale = "de";
+    const profile = newProfile();
+    await openApp(page);
+    await createAccount(page, de);
+    await confirmRecovery(page, de);
+    // The profile step offers the account screen before there is a profile.
+    await page.getByRole("button", { name: text("account.title", undefined, de) }).click();
+    await expect(page.getByTestId("account")).toBeVisible();
+    await expectNoHorizontalOverflow(page, "account in German");
+    await shoot(page, "account in German");
+    await page.getByRole("button", { name: text("common.back", undefined, de) }).click();
+    await chooseProfile(page, profile, de);
+    await openProfile(page, de);
+    await page.getByRole("button", { name: text("ownProfile.device", undefined, de) }).click();
+
+    await page.getByRole("button", { name: text("account.export", undefined, de) }).click();
+    await expect(page.getByTestId("export-data")).toBeVisible();
+    await expectNoHorizontalOverflow(page, "export in German");
+    await shoot(page, "export in German");
+    await page.getByRole("button", { name: text("common.back", undefined, de) }).click();
+
+    await page.getByRole("button", { name: text("account.delete", undefined, de) }).click();
+    await expect(page.getByTestId("delete-account")).toBeVisible();
+    await expectNoHorizontalOverflow(page, "delete in German");
+    await shoot(page, "delete in German");
+    await page.getByRole("button", { name: text("deleteAccount.delete", undefined, de) }).click();
+    await expect(
+      page.getByLabel(
+        text("deleteAccount.typeHandle", { handle: isolated(`@${profile.handle}`) }, de),
+      ),
+    ).toBeVisible();
+    await expectNoHorizontalOverflow(page, "delete confirm in German");
+    await shoot(page, "delete confirm in German");
+  });
+});
