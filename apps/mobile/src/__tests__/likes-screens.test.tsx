@@ -3,8 +3,9 @@
 // test checks what a person sees and what the hub received.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { Stack } from "expo-router";
-import { fireEvent, screen, within } from "expo-router/testing-library";
+import { router, Stack } from "expo-router";
+import { act, fireEvent, screen, within } from "expo-router/testing-library";
+import { AccessibilityInfo } from "react-native";
 import { FeedScreen } from "../feed/FeedScreen";
 import { PeopleList } from "../people/PeopleList";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
@@ -191,6 +192,61 @@ describe("the like control", () => {
       "GET /social/post-likes?post_ids=b1,c1",
       "PUT /social/post-likes/b1",
     ]);
+  });
+
+  it("offers no control on a post that did not verify, and asks nothing about it", async () => {
+    const memory = memoryApi(world());
+    memory.world.posts.set(B, [
+      textPost("b1", B, "Morning light on the harbour.", 1_800_000_300),
+      { id: "x1", kind: "unverified" },
+    ]);
+    await renderFeed(memory);
+    await screen.findByText(en["timeline.unverified"]);
+    expect(screen.getAllByTestId("like-control")).toHaveLength(2);
+    expect(likeRequests(memory)).toEqual(["GET /social/post-likes?post_ids=b1,c1"]);
+  });
+
+  it("lets go of a page's posts when the page closes, and asks again when it opens", async () => {
+    const memory = memoryApi({ ...world(), following: [] });
+    await renderFeed(memory);
+    await screen.findByText(en["feed.emptyTitle"]);
+    const open = async () => {
+      await act(() => router.push(`/u/${LONG_HANDLE}?account=${B}`));
+      await screen.findByRole("button", { name: en["like.toggle"] });
+    };
+    await open();
+    await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
+    await screen.findByText(en["feed.emptyTitle"]);
+    expect(storesFor(memory.api).likes.get("b1").kind).toBe("loading");
+    await open();
+    expect(likeRequests(memory)).toEqual([
+      "GET /social/post-likes?post_ids=b1",
+      "GET /social/post-likes?post_ids=b1",
+    ]);
+  });
+
+  it("takes a post that is gone off the page and moves focus to the page's list, not the feed's", async () => {
+    const memory = memoryApi(world());
+    await renderFeed(memory);
+    await screen.findByText("Low tide again.");
+    await act(() => router.push(`/u/${LONG_HANDLE}?account=${B}`));
+    const page = await screen.findByTestId("account-timeline");
+    memory.world.posts.set(B, []);
+    const moved = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent").mockClear();
+    await fireEvent.press(within(page).getByRole("button", { name: en["like.toggle"] }));
+    expect(within(page).queryByText("Morning light on the harbour.")).toBeNull();
+    // Once: the feed under the page is not in view, so it moves no focus.
+    expect(moved.mock.calls).toEqual([
+      [
+        expect.objectContaining({ props: expect.objectContaining({ testID: "timeline-start" }) }),
+        "focus",
+      ],
+    ]);
+    moved.mockRestore();
+    // The feed under the page let the post go too.
+    await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
+    await screen.findByText("Low tide again.");
+    expect(screen.queryByText("Morning light on the harbour.")).toBeNull();
   });
 
   it("names the toggle in German", async () => {

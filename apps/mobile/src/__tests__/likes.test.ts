@@ -108,16 +108,18 @@ describe("reading the likes of shown posts", () => {
   it("drops an answer for a post that no screen shows any more", async () => {
     const { memory, store } = setup(1, ["p0"]);
     const late = deferred<Outcome<ReadonlyMap<string, boolean>>>();
-    memory.queue("readLikes", late.promise, { ok: true, value: new Map([["p0", false]]) });
+    const newer = deferred<Outcome<ReadonlyMap<string, boolean>>>();
+    memory.queue("readLikes", late.promise, newer.promise);
     const page = {};
     store.show(page, ["p0"]);
     store.show(page, []);
     store.show(page, ["p0"]);
-    await flush();
-    expect(shown(store, "p0")).toBe("off");
-    // The first read's answer arrives last and says otherwise: it was for a
-    // post the screen had let go, so the newer answer stands.
+    // The first read's answer arrives while the second read runs: it was
+    // for a post the screen had let go, so the post waits for the second.
     late.resolve({ ok: true, value: new Map([["p0", true]]) });
+    await flush();
+    expect(shown(store, "p0")).toBe("loading");
+    newer.resolve({ ok: true, value: new Map([["p0", false]]) });
     await flush();
     expect(shown(store, "p0")).toBe("off");
   });
