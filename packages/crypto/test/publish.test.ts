@@ -528,6 +528,28 @@ describe("the provider's upload answers", () => {
     expect(world.sent("POST /media/grants")).toHaveLength(2);
   });
 
+  test.each([
+    [429, "rate_limited", "rate_limited"],
+    [503, "unavailable", "unavailable"],
+  ])("a HEAD answered %i waits as Retry-After says", async (status, code, reason) => {
+    const { world, again, drafts } = harness([first]);
+    drafts.put(prepared(draftWith([first])));
+    // The upload's answer is lost, and the provider asks to wait when asked.
+    world.once("POST provider:/v1/uploads", () => {
+      throw new TypeError("the connection broke");
+    });
+    world.once("HEAD provider:/v1/objects/", () =>
+      problem(status, code, {}, { "Retry-After": "7" }),
+    );
+    expect(await again()).toMatchObject({ kind: "retry", reason, after: 7 });
+    // The next run asks first, before it sends the bytes again.
+    world.once("HEAD provider:/v1/objects/", () =>
+      problem(status, code, {}, { "Retry-After": "11" }),
+    );
+    expect(await again()).toMatchObject({ kind: "retry", reason, after: 11 });
+    expect(world.sent("POST provider:/v1/uploads")).toHaveLength(1);
+  });
+
   test("a delisted object needs the person", async () => {
     const { world, run } = harness([first]);
     world.once("POST provider:/v1/uploads", () => problem(403, "delisted"));

@@ -1079,12 +1079,18 @@ class Run {
     return `${this.pending.provider?.baseUrl ?? ""}/v1/objects/${contentId}`;
   }
 
-  /** Whether the provider serves the object: true, false, or null for no usable answer. */
+  /**
+   * Whether the provider serves the object: true, false, or null for no
+   * usable answer. A wait it asks for (429, 503) ends the run with its
+   * `Retry-After`, as for every other request.
+   */
   async holds(contentId: string): Promise<boolean | null> {
     const response = await this.provider(this.objectUrl(contentId), { method: "HEAD" });
     if (response === null) return null;
     if (response.status === 200) return true;
     if (response.status === 404) return false;
+    if (response.status === 429) this.retry("rate_limited", retryAfter(response.headers));
+    if (response.status === 503) this.retry("unavailable", retryAfter(response.headers));
     return null;
   }
 
