@@ -5,11 +5,18 @@
 export type OnboardingStep = "recovery" | "profile" | "done";
 
 /**
- * Why the hub had no device key to revoke when this device signed out: it
- * answered 410 `account_deleted` or 404 `unknown_account`. Both answers are
- * unsigned, so the app knows only what the hub said.
+ * Why this device signed out without a sign-out the hub recorded. After a
+ * sign-out, the hub answered 410 `account_deleted` or 404
+ * `unknown_account`. After a deletion the person asked for on this device,
+ * the hub answered that it deleted the account (`deletion_accepted`) or
+ * that it does not have it (`deletion_unknown`). Every one of these answers
+ * is unsigned, so the app knows only what the hub said.
  */
-export type GoneReason = "account_deleted" | "unknown_account";
+export type GoneReason =
+  | "account_deleted"
+  | "unknown_account"
+  | "deletion_accepted"
+  | "deletion_unknown";
 
 export interface ProgressStore {
   /** The step for `account`, or `null` if none is stored for it. */
@@ -32,7 +39,12 @@ type Entry =
   | { readonly account: string; readonly gone: GoneReason };
 
 const STEPS: readonly OnboardingStep[] = ["recovery", "profile", "done"];
-const REASONS: readonly GoneReason[] = ["account_deleted", "unknown_account"];
+const REASONS: readonly GoneReason[] = [
+  "account_deleted",
+  "unknown_account",
+  "deletion_accepted",
+  "deletion_unknown",
+];
 const KEY = "whitespace.onboarding";
 
 function isStep(value: unknown): value is OnboardingStep {

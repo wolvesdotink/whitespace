@@ -5,7 +5,10 @@
 //! of value. The table in the crate docs lists every tag. Tag values are part
 //! of the stored format: never change or reuse one.
 
+// Without the feature `ml-kem-768` these two tags are unknown.
+#[cfg(feature = "ml-kem-768")]
 pub(crate) const ML_KEM_768_ENCAPSULATION_KEY: u8 = 0x11;
+#[cfg(feature = "ml-kem-768")]
 pub(crate) const ML_KEM_768_CIPHERTEXT: u8 = 0x12;
 pub(crate) const ML_KEM_1024_ENCAPSULATION_KEY: u8 = 0x21;
 pub(crate) const ML_KEM_1024_CIPHERTEXT: u8 = 0x22;

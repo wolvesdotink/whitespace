@@ -497,7 +497,7 @@ impl Setup {
         )
         .unwrap_or_else(|err| panic!("{err}"));
         ws_core::check_bundle(&opened).unwrap_or_else(|err| panic!("{err}"));
-        (reply, Some(opened))
+        (reply, Some(opened.to_vec()))
     }
 }
 

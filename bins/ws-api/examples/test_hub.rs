@@ -34,6 +34,12 @@
 //! the audience of signed requests. The keys exist only in memory. When
 //! stdin closes, the hub shuts down and attempts to drop its database.
 //!
+//! With `--handlers`, the hub also delivers outbox events to every
+//! module's handlers, as `ws-worker` does beside `ws-api` in a deployment,
+//! so a test can see what the handlers do, such as the erasure after an
+//! account deletion. The dispatcher stops with the hub when stdin closes,
+//! so one process and one guard do what a deployment's two processes do.
+//!
 //! Creating and dropping both hold a session-level advisory lock on the
 //! maintenance database, keyed by the database name, so a drop waits for a
 //! creation in progress, also one whose hub was killed. Creation makes a
@@ -314,7 +320,14 @@ impl Drop for StorageDir {
     }
 }
 
-async fn serve(base: &str, database: &str) -> Result<(), Error> {
+/// How long the dispatcher of `--handlers` may take to finish its round
+/// once stdin closed. A round waits for its handlers, so a test that ends
+/// while one runs gets a stop within this time; the deliveries of a round
+/// cut short keep their lease, as after a crash, and the database goes
+/// anyway.
+const HANDLERS_STOP: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> {
     let url = with_database(base, database)?;
     let pool = PgPoolOptions::new()
         .max_connections(8)
@@ -423,6 +436,16 @@ async fn serve(base: &str, database: &str) -> Result<(), Error> {
     println!("{line}");
 
     let shutdown = ws_core::CancellationToken::new();
+    let dispatcher = if handlers {
+        let dispatcher = ws_core::Dispatcher::new(
+            ws_app::handler_state(pool.clone()),
+            &registry,
+            ws_core::DispatcherConfig::default(),
+        )?;
+        Some(tokio::spawn(dispatcher.run(shutdown.clone())))
+    } else {
+        None
+    };
     let stdin_closed = shutdown.clone();
     tokio::spawn(async move {
         // Reading stdin blocks, so it runs on a thread of its own.
@@ -443,6 +466,15 @@ async fn serve(base: &str, database: &str) -> Result<(), Error> {
         shutdown,
     )
     .await;
+    if let Some(dispatcher) = dispatcher {
+        let abort = dispatcher.abort_handle();
+        if tokio::time::timeout(HANDLERS_STOP, dispatcher)
+            .await
+            .is_err()
+        {
+            abort.abort();
+        }
+    }
     stored.shut_down(std::time::Duration::from_secs(30)).await;
     pool.close().await;
     drop(storage_dir);
@@ -459,9 +491,11 @@ async fn run() -> Result<(), Error> {
         let mut admin = PgConnection::connect(&base).await?;
         return drop_database(&mut admin, &claim).await;
     }
-    if !args.is_empty() {
-        return Err("the only argument is --drop <database> <owner token>".into());
-    }
+    let handlers = match args.as_slice() {
+        [] => false,
+        [flag] if flag == "--handlers" => true,
+        _ => return Err("the arguments are --handlers, or --drop <database> <owner token>".into()),
+    };
     let name = match std::env::var("WS_TEST_HUB_DATABASE") {
         Ok(name) => name,
         Err(_) => format!("{PREFIX}{}", random_hex16()?),
@@ -478,7 +512,7 @@ async fn run() -> Result<(), Error> {
         let _ = drop_database(&mut admin, &claim).await;
         return Err(err);
     }
-    let served = serve(&base, &claim.name).await;
+    let served = serve(&base, &claim.name, handlers).await;
     let dropped = drop_database(&mut admin, &claim).await;
     served?;
     dropped?;

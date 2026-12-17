@@ -20,7 +20,7 @@ tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 ws-core.workspace = true
-ws-crypto = { path = "../../ws-crypto" }
+ws-crypto = { path = "../../ws-crypto", default-features = false }
 ws-protocol.workspace = true
 
 [dev-dependencies]

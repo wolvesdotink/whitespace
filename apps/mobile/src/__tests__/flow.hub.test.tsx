@@ -191,7 +191,7 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   await fireEvent.press(screen.getByRole("button", { name: en["editProfile.save"] }));
   expect(await screen.findByText("Runs in CI.", {}, WAIT)).toBeOnTheScreen();
 
-  await fireEvent.press(screen.getByRole("button", { name: en["ownProfile.device"] }));
+  await fireEvent.press(screen.getByRole("button", { name: en["ownProfile.account"] }));
   await heading(en["account.title"]);
   await fireEvent.press(screen.getByRole("button", { name: en["account.signOut"] }));
   const confirm = await screen.findAllByRole("button", { name: en["account.signOut"] }, WAIT);

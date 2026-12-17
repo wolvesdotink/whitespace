@@ -336,6 +336,57 @@ impl RootKey {
         )
         .map(SignedStatement::from)
     }
+
+    /// Signs an account deletion.
+    #[wasm_bindgen(js_name = deleteAccount)]
+    pub fn delete_account(
+        &self,
+        account: &[u8],
+        hub_root_key: &[u8],
+        signed_at: f64,
+    ) -> JsResult<SignedStatement> {
+        wrap(
+            self.0
+                .delete_account(account, hub_root_key, time(signed_at)?),
+        )
+        .map(SignedStatement::from)
+    }
+}
+
+/// The key pair of one account export.
+#[wasm_bindgen]
+pub struct ExportRequest(crate::ExportRequest);
+
+#[wasm_bindgen]
+impl ExportRequest {
+    /// A new key pair for the export of `account` from the hub
+    /// `hub_root_key`.
+    pub fn generate(account: &[u8], hub_root_key: &[u8]) -> JsResult<ExportRequest> {
+        wrap(crate::ExportRequest::generate(account, hub_root_key)).map(Self)
+    }
+
+    /// The body of `POST /identity/accounts/{account}/export`.
+    pub fn body(&self) -> String {
+        self.0.body()
+    }
+
+    /// Opens the hub's whole answer once and returns the bundle.
+    ///
+    /// The answer arrives as an owned buffer, which is wiped before the
+    /// call returns. The bundle goes out as a new JavaScript array, and
+    /// its Rust buffer is wiped: a `Vec<u8>` returned through the glue
+    /// would be freed without that.
+    pub fn open(
+        &self,
+        signature: &str,
+        mut sealed: Vec<u8>,
+        verification_time: f64,
+    ) -> JsResult<Uint8Array> {
+        let opened =
+            time(verification_time).and_then(|time| wrap(self.0.open(signature, &sealed, time)));
+        sealed.zeroize();
+        opened.map(|bundle| Uint8Array::from(bundle.as_slice()))
+    }
 }
 
 /// A device key fixed to one account and hub.

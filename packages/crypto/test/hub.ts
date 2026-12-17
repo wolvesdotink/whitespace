@@ -53,6 +53,15 @@ export interface HubLaunch {
 const repo = join(__dirname, "..", "..", "..");
 const cargoArgs = ["run", "--quiet", "--locked", "-p", "ws-api", "--example", "test_hub"];
 
+/**
+ * `startHub(withHandlers)` starts the hub with `--handlers`: it also
+ * delivers outbox events to every module's handlers, as `ws-worker` does in
+ * a deployment, and stops them with itself when its stdin closes.
+ */
+export const withHandlers: Partial<HubLaunch> = {
+  args: [...cargoArgs, "--", "--handlers"],
+};
+
 /** The first run compiles the hub, so the deadlines are long. */
 const defaults: HubLaunch = {
   command: "cargo",

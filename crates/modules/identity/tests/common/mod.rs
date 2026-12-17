@@ -438,6 +438,7 @@ impl Hub {
             },
             UnixTime::from_secs(self.now()),
         )
+        .map(|bundle| bundle.to_vec())
     }
 
     /// Sends `request` and reads the body until it ends or fails. Returns

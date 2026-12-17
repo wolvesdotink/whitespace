@@ -9,10 +9,14 @@ use ws_crypto::{
 
 const CONTEXT: SigningContext = SigningContext::new(b"ws-crypto/test");
 
+#[cfg(feature = "ml-kem-768")]
 const KEM_ALGORITHMS: [KemAlgorithm; 2] = [KemAlgorithm::MlKem768, KemAlgorithm::MlKem1024];
+#[cfg(not(feature = "ml-kem-768"))]
+const KEM_ALGORITHMS: [KemAlgorithm; 1] = [KemAlgorithm::MlKem1024];
 const SIGNATURE_ALGORITHMS: [SignatureAlgorithm; 2] =
     [SignatureAlgorithm::MlDsa65, SignatureAlgorithm::MlDsa87];
 
+#[cfg(feature = "ml-kem-768")]
 fn other_kem(algorithm: KemAlgorithm) -> KemAlgorithm {
     match algorithm {
         KemAlgorithm::MlKem768 => KemAlgorithm::MlKem1024,
@@ -33,6 +37,7 @@ fn hex(bytes: &[u8]) -> String {
 
 // Parameter set confusion.
 
+#[cfg(feature = "ml-kem-768")]
 #[test]
 fn kem_ciphertext_of_other_parameter_set_is_rejected() {
     for algorithm in KEM_ALGORITHMS {
@@ -66,6 +71,28 @@ fn kem_material_with_swapped_tag_is_rejected() {
                 Error::InvalidEncoding
             );
         }
+    }
+}
+
+/// The WebAssembly client core leaves ML-KEM-768 out. A key or a
+/// ciphertext of it, well formed, is then refused like any unknown tag,
+/// with an error and not a panic.
+#[cfg(not(feature = "ml-kem-768"))]
+#[test]
+fn ml_kem_768_material_is_refused_without_its_feature() {
+    let mut key = vec![0x11u8];
+    key.resize(1 + 1184, 0);
+    let mut ciphertext = vec![0x12u8];
+    ciphertext.resize(1 + 1088, 0);
+    for bytes in [&key, &ciphertext] {
+        assert_eq!(
+            EncapsulationKey::from_bytes(bytes).unwrap_err(),
+            Error::InvalidEncoding
+        );
+        assert_eq!(
+            KemCiphertext::from_bytes(bytes).unwrap_err(),
+            Error::InvalidEncoding
+        );
     }
 }
 
@@ -124,7 +151,7 @@ fn signature_material_with_swapped_tag_is_rejected() {
 
 #[test]
 fn kem_and_signature_material_do_not_mix() {
-    let kem = DecapsulationKey::generate(KemAlgorithm::MlKem768).unwrap();
+    let kem = DecapsulationKey::generate(KemAlgorithm::MlKem1024).unwrap();
     let sig = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
     assert!(VerifyingKey::from_bytes(kem.encapsulation_key().as_bytes()).is_err());
     assert!(Signature::from_bytes(kem.encapsulation_key().as_bytes()).is_err());

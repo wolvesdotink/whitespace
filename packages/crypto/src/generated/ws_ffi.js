@@ -48,6 +48,101 @@ export class DraftFault {
 if (Symbol.dispose) DraftFault.prototype[Symbol.dispose] = DraftFault.prototype.free;
 
 /**
+ * The key pair of one account export.
+ */
+export class ExportRequest {
+    static __wrap(ptr) {
+        const obj = Object.create(ExportRequest.prototype);
+        obj.__wbg_ptr = ptr;
+        ExportRequestFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ExportRequestFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_exportrequest_free(ptr, 0);
+    }
+    /**
+     * The body of `POST /identity/accounts/{account}/export`.
+     * @returns {string}
+     */
+    body() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.exportrequest_body(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * A new key pair for the export of `account` from the hub
+     * `hub_root_key`.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} hub_root_key
+     * @returns {ExportRequest}
+     */
+    static generate(account, hub_root_key) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.exportrequest_generate(ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ExportRequest.__wrap(ret[0]);
+    }
+    /**
+     * Opens the hub's whole answer once and returns the bundle.
+     *
+     * The answer arrives as an owned buffer, which is wiped before the
+     * call returns. The bundle goes out as a new JavaScript array, and
+     * its Rust buffer is wiped: a `Vec<u8>` returned through the glue
+     * would be freed without that.
+     * @param {string} signature
+     * @param {Uint8Array | number[]} sealed
+     * @param {number} verification_time
+     * @returns {Uint8Array}
+     */
+    open(signature, sealed, verification_time) {
+        const val3 = +verification_time;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(signature, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(sealed, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.exportrequest_open(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+}
+if (Symbol.dispose) ExportRequest.prototype[Symbol.dispose] = ExportRequest.prototype.free;
+
+/**
  * Checks downloaded bytes against a content id and size.
  */
 export class ObjectCheck {
@@ -347,6 +442,32 @@ export class RootKey {
         var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v4;
+    }
+    /**
+     * Signs an account deletion.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} hub_root_key
+     * @param {number} signed_at
+     * @returns {SignedStatement}
+     */
+    deleteAccount(account, hub_root_key, signed_at) {
+        const val3 = +signed_at;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.rootkey_deleteAccount(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SignedStatement.__wrap(ret[0]);
     }
     /**
      * The stored form of the secret key.
@@ -1587,6 +1708,9 @@ function __wbg_get_imports() {
 const DraftFaultFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_draftfault_free(ptr, 1));
+const ExportRequestFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_exportrequest_free(ptr, 1));
 const ObjectCheckFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_objectcheck_free(ptr, 1));

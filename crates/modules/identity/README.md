@@ -79,12 +79,12 @@ A failure or timeout during preparation answers before any byte of the export an
 
 **Memory and locks.** Each module reads its rows in pages of at most 100, and sealed chunks pass through a channel of 8 chunks, so a slow reader slows the export down instead of filling memory. The export holds a slot, its account's export lock and a shared lock on the account row, which only a deletion waits for, and takes no other row locks. Plain reads take no row locks. They can still wait on conflicting table locks.
 
-**What is in it, and what is not.** The bundle holds the records each module lists in its section: the identity records below, the profile and handles, both follow lists, and every post with its record and request. It leaves out:
+**What is in it, and what is not.** The bundle holds the records each module lists in its section: the identity records below, the profile and handles, both follow lists, every post with its record and request, the media manifests and the costs per day. It leaves out:
 
 - The outbox history: past event payloads in `ws_core.events` and their deliveries.
 - The stored follow counts and the positions that order each follow list.
 - The directory's stored answers about the account, which are signed copies of the identity records in the bundle.
-- The account's media records: upload grants, manifests, their objects and leases. The media module has no export section yet.
+- The account's upload grants, and the objects behind its manifests and their leases. The `media` section holds the manifests themselves (media module README, "Account export").
 
 Outbox messages and deliveries are internal history and can describe past changes absent from the exported records. The dispatcher removes events naming the deleted account after their deliveries are done. The export omits stored follow counts and positions. The lengths of its lists count visible follows in the export snapshot. Stored counters can still include edges awaiting deletion cleanup.
 

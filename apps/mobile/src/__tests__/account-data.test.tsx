@@ -1,0 +1,417 @@
+// The export and the deletion as a person reaches them: the whole app with a
+// session on a device in memory and a hub in memory. The export screen's
+// saved state needs an export that opens: it runs with an account API in
+// memory at the end, and against the real hub in `flow.hub.test.tsx`.
+
+import { loadCrypto, readAccountRecord, type WhitespaceCrypto } from "@whitespace/crypto";
+import { MESSAGES } from "@whitespace/i18n";
+import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
+import type { ReactNode } from "react";
+import { AccessibilityInfo } from "react-native";
+import { typedMatches } from "../account/DeleteScreen";
+import { ExportScreen } from "../account/ExportScreen";
+import type { ExportFile } from "../session/accountExport";
+import { SessionEnvironmentContext } from "../session/SessionProvider";
+import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
+import { deferred, memoryApi, refused } from "../testing/memoryApi";
+import { ROUTES } from "../testing/routes";
+import { renderScreens } from "../testing/screens";
+import {
+  type EnvironmentExtras,
+  environmentFor,
+  newDevice,
+  type TestDevice,
+} from "../testing/session";
+
+let mockLanguageTags: string[] = ["en-US"];
+
+jest.mock("expo-localization", () => ({
+  useLocales: () => mockLanguageTags.map((languageTag) => ({ languageTag })),
+}));
+
+let crypto: WhitespaceCrypto;
+let hubRootKey: Uint8Array;
+
+beforeAll(async () => {
+  crypto = await loadCrypto();
+  const root = crypto.generateRootKey();
+  hubRootKey = root.verifyingKey;
+  root.dispose();
+});
+
+const en = MESSAGES.en;
+const de = MESSAGES.de;
+
+async function renderApp(
+  device: TestDevice,
+  hub: FakeHub,
+  { tag = "en-US", extras = {} }: { tag?: string; extras?: EnvironmentExtras } = {},
+) {
+  mockLanguageTags = [tag];
+  const env = environmentFor(device, { fetch: hub.fetch, hubRootKey }, extras);
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <SessionEnvironmentContext value={() => env}>{children}</SessionEnvironmentContext>
+  );
+  return renderRouter(ROUTES, { initialUrl: "/", wrapper });
+}
+
+const heading = (name: string) => screen.findByRole("heading", { name });
+const button = (name: string) => screen.findByRole("button", { name });
+
+/** Creates an account, with a profile unless `handle` is null, and opens its account screen. */
+async function accountScreen(
+  handle: string | null,
+  { tag = "en-US", extras = {} }: { tag?: string; extras?: EnvironmentExtras } = {},
+) {
+  const device = newDevice();
+  const hub = fakeHub(crypto);
+  await renderApp(device, hub, { tag, extras });
+  const m = tag.startsWith("de") ? de : en;
+  await fireEvent.press(await button(m["welcome.create"]));
+  await fireEvent.press(await screen.findByRole("checkbox", { name: m["recovery.confirm"] }));
+  await fireEvent.press(await button(m["recovery.continue"]));
+  await heading(m["profileSetup.title"]);
+  if (handle === null) {
+    // Profile setup offers the account screen before there is a profile.
+    await fireEvent.press(await button(m["account.title"]));
+  } else {
+    await fireEvent.changeText(await screen.findByLabelText(m["profileForm.handle"]), handle);
+    await fireEvent.changeText(await screen.findByLabelText(m["profileForm.name"]), "Quill");
+    await fireEvent.press(await button(m["profileSetup.save"]));
+    await fireEvent.press(await screen.findByRole("button", { name: /^(Profile|Profil), Tab/i }));
+    await fireEvent.press(await button(m["ownProfile.account"]));
+  }
+  await heading(m["account.title"]);
+  return { device, hub };
+}
+
+/** The texts a screen reader announces as alerts, in the order of the screen. */
+function alertTexts(): string[] {
+  return screen.getAllByRole("alert").map((alert) => {
+    const { children }: { children?: unknown } = alert.props;
+    return typeof children === "string" ? children : "";
+  });
+}
+
+async function openDeletion(m = en) {
+  await fireEvent.press(await button(m["account.delete"]));
+  await heading(m["deleteAccount.title"]);
+  await fireEvent.press(await button(m["deleteAccount.delete"]));
+}
+
+describe("deleting the account", () => {
+  it("asks for the handle, deletes, and ends on the signed-out screen", async () => {
+    const { device, hub } = await accountScreen("quill");
+    await openDeletion();
+    expect(screen.getByText(en["deleteAccount.confirm"])).toBeOnTheScreen();
+    const field = await screen.findByLabelText(
+      en["deleteAccount.typeHandle"].replace("{handle}", "\u2068@quill\u2069"),
+    );
+    const confirm = () => screen.getByRole("button", { name: en["deleteAccount.confirmDelete"] });
+    expect(confirm()).toBeDisabled();
+    await fireEvent.changeText(field, "quil");
+    expect(confirm()).toBeDisabled();
+    await fireEvent.press(confirm());
+    expect(hub.deleted.size).toBe(0);
+
+    await fireEvent.changeText(field, " @Quill ");
+    expect(confirm()).toBeEnabled();
+    await fireEvent.press(confirm());
+    await heading(en["signedOut.deletionTitle"]);
+    expect(screen.getByText(en["signedOut.deletionBody"])).toBeOnTheScreen();
+    expect(screen.queryByText(en["signedOut.title"])).toBeNull();
+    expect(hub.deleted.size).toBe(1);
+    expect((await readAccountRecord(device.store))?.state).toBe("signed_out");
+  });
+
+  it("asks for the word when the account has no profile", async () => {
+    const { hub } = await accountScreen(null);
+    await openDeletion();
+    const field = await screen.findByLabelText(
+      en["deleteAccount.typeWord"].replace("{word}", en["deleteAccount.word"]),
+    );
+    await fireEvent.changeText(field, "Delete");
+    await fireEvent.press(screen.getByRole("button", { name: en["deleteAccount.confirmDelete"] }));
+    await heading(en["signedOut.deletionTitle"]);
+    expect(hub.deleted.size).toBe(1);
+  });
+
+  it("asks for the word when the profile does not load", async () => {
+    const { hub } = await accountScreen("quill");
+    hub.queue("GET /profiles/me", problem(503, "unavailable"));
+    await openDeletion();
+    expect(
+      await screen.findByLabelText(
+        en["deleteAccount.typeWord"].replace("{word}", en["deleteAccount.word"]),
+      ),
+    ).toBeOnTheScreen();
+  });
+
+  it("asks for the German word in German", async () => {
+    await accountScreen(null, { tag: "de-DE" });
+    await openDeletion(de);
+    const field = await screen.findByLabelText(
+      de["deleteAccount.typeWord"].replace("{word}", de["deleteAccount.word"]),
+    );
+    await fireEvent.changeText(field, "löschen");
+    expect(screen.getByRole("button", { name: de["deleteAccount.confirmDelete"] })).toBeEnabled();
+  });
+
+  it("says that a lost answer may have deleted the account, and deletes on a retry", async () => {
+    const { hub } = await accountScreen("quill");
+    hub.queue("POST /identity/accounts/{account}/deletion", "lost");
+    await openDeletion();
+    await fireEvent.changeText(await screen.findByLabelText(/Type your handle/), "quill");
+    await fireEvent.press(screen.getByRole("button", { name: en["deleteAccount.confirmDelete"] }));
+    expect(await screen.findByText(en["deleteAccount.unknown"])).toBeOnTheScreen();
+    expect(screen.getByText(en["problem.unreachable"])).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["deleteAccount.confirmDelete"] }));
+    await heading(en["signedOut.deletionTitle"]);
+  });
+
+  it("says that the hub is busy with the account, and that nothing was deleted", async () => {
+    const { hub } = await accountScreen("quill");
+    hub.queue("POST /identity/accounts/{account}/deletion", problem(409, "account_busy"));
+    await openDeletion();
+    await fireEvent.changeText(await screen.findByLabelText(/Type your handle/), "quill");
+    await fireEvent.press(screen.getByRole("button", { name: en["deleteAccount.confirmDelete"] }));
+    expect(await screen.findByText(en["problem.accountBusy"])).toBeOnTheScreen();
+    expect(screen.queryByText(en["deleteAccount.unknown"])).toBeNull();
+    expect(hub.count("POST /identity/accounts/{account}/deletion")).toBe(1);
+  });
+
+  it.each([
+    [
+      "the hub cannot be reached",
+      "lost" as const,
+      [en["problem.unreachable"], en["deleteAccount.unknown"]],
+    ],
+    [
+      "the hub limits the requests",
+      { ...problem(429, "rate_limited"), headers: { "Retry-After": "120" } },
+      [en["problem.rateLimitedIn"].replace(/\{minutes.*\}\}/, "2 minutes")],
+    ],
+  ])("announces what happened when %s, and deletes nothing", async (_, answer, alerts) => {
+    const { hub, device } = await accountScreen("quill");
+    hub.queue("POST /identity/accounts/{account}/deletion", answer);
+    await openDeletion();
+    await fireEvent.changeText(await screen.findByLabelText(/Type your handle/), "quill");
+    await fireEvent.press(screen.getByRole("button", { name: en["deleteAccount.confirmDelete"] }));
+    await waitFor(() => expect(alertTexts()).toEqual([...alerts, en["deleteAccount.confirm"]]));
+    expect(hub.deleted.size).toBe(0);
+    expect((await readAccountRecord(device.store))?.state).toBe("finalized");
+  });
+
+  it("sends one deletion when the person taps twice", async () => {
+    const { hub } = await accountScreen("quill");
+    let answer = () => {};
+    hub.queue("POST /identity/accounts/{account}/deletion", {
+      wait: new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    });
+    await openDeletion();
+    await fireEvent.changeText(await screen.findByLabelText(/Type your handle/), "quill");
+    const confirm = screen.getByRole("button", { name: en["deleteAccount.confirmDelete"] });
+    await fireEvent.press(confirm);
+    await fireEvent.press(
+      await screen.findByRole("button", { name: en["deleteAccount.deleting"] }),
+    );
+    answer();
+    await heading(en["signedOut.deletionTitle"]);
+    expect(hub.count("POST /identity/accounts/{account}/deletion")).toBe(1);
+  });
+
+  it("does not show a sign-out's problem as the deletion's", async () => {
+    const { hub } = await accountScreen("quill");
+    hub.queue("POST /identity/accounts/{account}/sign-outs", "lost");
+    await fireEvent.press(await button(en["account.signOut"]));
+    const confirms = await screen.findAllByRole("button", { name: en["account.signOut"] });
+    await fireEvent.press(confirms.at(-1) as (typeof confirms)[number]);
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    await openDeletion();
+    expect(screen.queryByText(en["problem.unreachable"])).toBeNull();
+  });
+
+  it.each([
+    ["en-US", en],
+    ["de-DE", de],
+  ])(
+    "names the deletion, not a sign-out, on the account screen while it runs (%s)",
+    async (tag, m) => {
+      const { hub } = await accountScreen("quill", { tag });
+      const held = deferred<void>();
+      hub.queue("POST /identity/accounts/{account}/deletion", { wait: held.promise });
+      await openDeletion(m);
+      await fireEvent.changeText(
+        await screen.findByLabelText(
+          m["deleteAccount.typeHandle"].replace("{handle}", "\u2068@quill\u2069"),
+        ),
+        "quill",
+      );
+      await fireEvent.press(screen.getByRole("button", { name: m["deleteAccount.confirmDelete"] }));
+      expect(await button(m["deleteAccount.deleting"])).toBeDisabled();
+      await fireEvent.press(screen.getByRole("button", { name: m["common.back"] }));
+      await heading(m["account.title"]);
+      expect(await button(m["account.deleting"])).toBeDisabled();
+      expect(screen.queryByText(m["account.signingOut"])).toBeNull();
+      expect(screen.queryByText(m["account.signOut"])).toBeNull();
+      await act(async () => held.resolve());
+      expect(hub.deleted.size).toBe(1);
+    },
+  );
+
+  it.each([
+    ["en-US", en],
+    ["de-DE", de],
+  ])("names the person's own deletion on the end screen, not a sign-out (%s)", async (tag, m) => {
+    await accountScreen("quill", { tag });
+    await openDeletion(m);
+    await fireEvent.changeText(
+      await screen.findByLabelText(
+        m["deleteAccount.typeHandle"].replace("{handle}", "\u2068@quill\u2069"),
+      ),
+      "quill",
+    );
+    await fireEvent.press(screen.getByRole("button", { name: m["deleteAccount.confirmDelete"] }));
+    await heading(m["signedOut.deletionTitle"]);
+    expect(screen.getByText(m["signedOut.deletionBody"])).toBeOnTheScreen();
+    expect(screen.queryByRole("heading", { name: m["signedOut.title"] })).toBeNull();
+    // Removing the key still warns that the answer may be false.
+    await fireEvent.press(screen.getByRole("button", { name: m["signedOut.remove"] }));
+    expect(screen.getByText(m["signedOut.goneConfirm"])).toBeOnTheScreen();
+  });
+
+  it.each([
+    ["en-US", en],
+    ["de-DE", de],
+  ])("names a sign-out the hub answered with 410 as a sign-out (%s)", async (tag, m) => {
+    const { hub } = await accountScreen("quill", { tag });
+    hub.queue("POST /identity/accounts/{account}/sign-outs", problem(410, "account_deleted"));
+    await fireEvent.press(await button(m["account.signOut"]));
+    const confirms = await screen.findAllByRole("button", { name: m["account.signOut"] });
+    await fireEvent.press(confirms.at(-1) as (typeof confirms)[number]);
+    await heading(m["signedOut.title"]);
+    expect(screen.getByText(m["signedOut.deletedBody"])).toBeOnTheScreen();
+    expect(screen.queryByRole("heading", { name: m["signedOut.deletionTitle"] })).toBeNull();
+  });
+
+  it("offers the export first", async () => {
+    await accountScreen("quill");
+    await fireEvent.press(await button(en["account.delete"]));
+    expect(screen.getByText(en["deleteAccount.exportFirst"])).toBeOnTheScreen();
+    await fireEvent.press(await button(en["account.export"]));
+    await heading(en["exportData.title"]);
+  });
+});
+
+describe("the typed confirmation", () => {
+  it("takes the handle with or without @, in any case, with spaces around", () => {
+    expect(typedMatches("quill", "quill", true)).toBe(true);
+    expect(typedMatches(" @QUILL ", "quill", true)).toBe(true);
+    expect(typedMatches("@delete", "delete", false)).toBe(false);
+    expect(typedMatches("", "", true)).toBe(false);
+    expect(typedMatches("@", "", true)).toBe(false);
+    expect(typedMatches("quil", "quill", true)).toBe(false);
+  });
+
+  it("takes the word in any case, also when a translation writes it with a capital", () => {
+    expect(typedMatches("löschen", "Löschen", false)).toBe(true);
+  });
+});
+
+describe("exporting the account", () => {
+  it("keeps nothing and says so when the answer does not open", async () => {
+    const files: ExportFile[] = [];
+    await accountScreen("quill", {
+      extras: {
+        saveFile: async (file) => {
+          files.push(file);
+        },
+      },
+    });
+    await fireEvent.press(await button(en["account.export"]));
+    await fireEvent.press(await button(en["exportData.export"]));
+    expect(await screen.findByText(en["problem.exportFailed"])).toBeOnTheScreen();
+    expect(files).toEqual([]);
+    // The button is there again for a new export.
+    expect(screen.getByRole("button", { name: en["exportData.export"] })).toBeEnabled();
+  });
+
+  it("says what it saved, and says so out loud", async () => {
+    const spoken = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation();
+    const memory = memoryApi();
+    const answer = deferred<Awaited<ReturnType<typeof memory.api.exportAccount>>>();
+    memory.queue("exportAccount", answer.promise);
+    await renderScreens(memory.api, { index: () => <ExportScreen api={memory.api} /> });
+    await fireEvent.press(await button(en["exportData.export"]));
+    expect(screen.getByRole("button", { name: en["exportData.exporting"] })).toBeDisabled();
+    expect(screen.getByText(en["exportData.wait"])).toBeOnTheScreen();
+    await act(async () =>
+      answer.resolve({
+        ok: true,
+        value: { name: "whitespace-export-x-2027-01-15.jsonl", records: 1, exportedAt: 0 },
+      }),
+    );
+    expect(await screen.findByTestId("export-saved")).toHaveTextContent(
+      "Your export is saved as whitespace-export-x-2027-01-15.jsonl, with 1 record.",
+    );
+    await waitFor(() =>
+      expect(spoken).toHaveBeenCalledWith(
+        "Your export is saved as whitespace-export-x-2027-01-15.jsonl.",
+      ),
+    );
+    spoken.mockRestore();
+  });
+
+  it.each([
+    ["the hub cannot be reached", "lost" as const, en["problem.unreachable"]],
+    [
+      "the hub limits the requests",
+      { ...problem(429, "rate_limited"), headers: { "Retry-After": "120" } },
+      en["problem.rateLimitedIn"].replace(/\{minutes.*\}\}/, "2 minutes"),
+    ],
+  ])("announces what happened when %s, and saves nothing", async (_, answer, alert) => {
+    const files: ExportFile[] = [];
+    const { hub } = await accountScreen("quill", {
+      extras: {
+        saveFile: async (file) => {
+          files.push(file);
+        },
+      },
+    });
+    hub.queue("POST /identity/accounts/{account}/export", answer);
+    await fireEvent.press(await button(en["account.export"]));
+    await fireEvent.press(await button(en["exportData.export"]));
+    await waitFor(() => expect(alertTexts()).toEqual([alert]));
+    expect(files).toEqual([]);
+  });
+
+  it("says that another export runs", async () => {
+    const memory = memoryApi();
+    memory.queue("exportAccount", refused({ kind: "export_busy" }));
+    await renderScreens(memory.api, { index: () => <ExportScreen api={memory.api} /> });
+    await fireEvent.press(await button(en["exportData.export"]));
+    expect(await screen.findByText(en["problem.exportBusy"])).toBeOnTheScreen();
+    expect(memory.count("POST /identity/accounts/")).toBe(1);
+  });
+
+  it("stops the export when the person leaves", async () => {
+    const memory = memoryApi();
+    let stopped: AbortSignal | undefined;
+    const exportAccount = memory.api.exportAccount;
+    const api = {
+      ...memory.api,
+      exportAccount: (signal?: AbortSignal) => {
+        stopped = signal;
+        return exportAccount(signal);
+      },
+    };
+    memory.queue("exportAccount", deferred<never>().promise);
+    const { unmount } = await renderScreens(api, { index: () => <ExportScreen api={api} /> });
+    await fireEvent.press(await button(en["exportData.export"]));
+    expect(stopped?.aborted).toBe(false);
+    await act(async () => unmount());
+    expect(stopped?.aborted).toBe(true);
+  });
+});

@@ -12,15 +12,29 @@ import type {
   AccountRecord,
   Clock,
   CreateAccountResult,
+  ExportRequest,
   RootKey,
   SecretStore,
   Session,
   ViewerState,
   WhitespaceCrypto,
 } from "@whitespace/crypto";
+import {
+  checkBundle,
+  EXPORT_MEDIA_TYPE,
+  type ExportSummary,
+  exportFileName,
+} from "./accountExport";
 import type { HubConfig } from "./config";
 import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
-import { type Problem, problemOf, problemOfSigning, problemOfThrown } from "./problems";
+import {
+  type Problem,
+  problemOf,
+  problemOfDeletion,
+  problemOfExport,
+  problemOfSigning,
+  problemOfThrown,
+} from "./problems";
 import type { GoneReason, OnboardingStep } from "./progress";
 
 export type OwnProfile = components["schemas"]["OwnProfileView"];
@@ -133,9 +147,31 @@ export interface AccountApi {
   publish(post: SignedText): Promise<Outcome<null>>;
   /** Deletes one of the account's posts. Deleting it twice is safe. */
   deletePost(postId: string): Promise<Outcome<null>>;
+  /**
+   * Asks the hub for the account's export, checks it, and hands the file to
+   * the platform to keep. The client core verifies and decrypts the sealed
+   * answer (identity protocol section 10.9), then the bundle's own frame is
+   * checked. Once the platform took the file, or the export failed or
+   * stopped, the app wipes every copy it holds: the sealed answer and the
+   * bundle here, and the client core wipes its own buffers of both before
+   * it frees them. It cannot wipe what it does not hold: the browser's
+   * buffers of the response, the Blob the download reads until its
+   * address is revoked and the browser frees it, and memory of the
+   * JavaScript engine that a copy passed through and that the engine has
+   * not reused yet. Those last until they are reused or the tab closes.
+   * `signal` stops it.
+   */
+  exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary>>;
 }
 
 type Busy = { readonly busy: boolean; readonly problem: Problem | null };
+
+/**
+ * The action a signed-in device runs: a sign-out or the account's
+ * deletion. Both disable every other action, and each screen names the
+ * one that runs.
+ */
+export type SignedInAction = "sign_out" | "delete";
 
 export type SessionState =
   | { readonly status: "loading" }
@@ -171,7 +207,7 @@ export type SessionState =
       readonly reason: "damaged" | "other_hub";
       readonly record: string | null;
     } & Busy)
-  | ({
+  | {
       readonly status: "signed_in";
       readonly record: string;
       readonly account: string;
@@ -182,7 +218,10 @@ export type SessionState =
        * it answers, or where it cannot say.
        */
       readonly storageKept: boolean | null;
-    } & Busy)
+      /** The action that runs, or `null`. */
+      readonly busy: SignedInAction | null;
+      readonly problem: Problem | null;
+    }
   /**
    * This device signed out. The root key stays; the device key is gone.
    * `gone` says why the sign-out ended on this device alone: the hub
@@ -538,12 +577,12 @@ export class SessionController {
       const state = this.#state;
       const session = this.#session;
       if (state.status !== "signed_in" || session === undefined) return;
-      this.#set({ ...state, busy: true, problem: null });
+      this.#set({ ...state, busy: "sign_out", problem: null });
       let record: AccountRecord | null;
       try {
         record = await env.core.readAccountRecord(env.store);
       } catch (error: unknown) {
-        this.#set({ ...state, busy: false, problem: problemOfThrown(error) });
+        this.#set({ ...state, busy: null, problem: problemOfThrown(error) });
         return;
       }
       // Another tab can have signed this account out and made another one
@@ -661,6 +700,108 @@ export class SessionController {
     });
   }
 
+  /**
+   * Deletes the account at the hub, as identity protocol section 9.5 says:
+   * the root key this device holds signs a deletion that names the hub, and
+   * the hub records it at once and for good.
+   *
+   * Once the hub took it (202, or 200 for an account it deleted before) or
+   * answers 404 `unknown_account`, the device marks the record signed out
+   * and keeps the hub's answer beside it as the reason, as a sign-out that
+   * ended on 410 or 404 does, with reasons of its own, so the signed-out
+   * screen names the deletion and not a sign-out: the device key acts no
+   * more, and the root key stays until the person removes it on that
+   * screen. The other tabs hear it on the channel and read the record.
+   *
+   * Any other answer leaves the device signed in, with the problem, and the
+   * same account API, so the screens keep what they show. Nothing is sent
+   * again by itself. A deletion is valid for 300 seconds after it is
+   * signed, so a retry signs a new one; if the first one arrived, the hub
+   * answers the new one with the deletion it recorded.
+   */
+  deleteAccount(): Promise<void> {
+    return this.#action("signed_in", async (env, crypto) => {
+      const state = this.#state;
+      if (state.status !== "signed_in") return;
+      this.#set({ ...state, busy: "delete", problem: null });
+      const stay = (problem: Problem) => {
+        const now = this.#state;
+        if (now.status === "signed_in" && now.record === state.record) {
+          this.#set({ ...now, busy: null, problem });
+        }
+      };
+      let record: AccountRecord | null;
+      try {
+        record = await env.core.readAccountRecord(env.store);
+      } catch (error: unknown) {
+        stay(problemOfThrown(error));
+        return;
+      }
+      // Another tab can have signed this account out and made another one.
+      // The hub hands out account ids, so the record's own id is what says
+      // that it is still the one this tab loaded.
+      if (
+        record === null ||
+        record.state !== "finalized" ||
+        record.id !== state.record ||
+        record.account !== state.account
+      ) {
+        await this.#settle({ resumePending: false });
+        return;
+      }
+      let gone: GoneReason;
+      let rootKey: RootKey | null = null;
+      try {
+        rootKey = await env.core.loadRootKey(crypto, env.store);
+        if (rootKey === null) {
+          await this.#settle({ resumePending: false });
+          return;
+        }
+        const statement = rootKey.deleteAccount(
+          env.core.fromHex(state.account),
+          env.hub.hubRootKey,
+          env.core.unixSecondsFromMillis(this.#now()),
+        );
+        // The route is not signed: the body holds the root key's signature.
+        const hub = createApiClient({ baseUrl: env.hub.baseUrl, fetch: env.fetch });
+        const answer = await hub.post("/identity/accounts/{account}/deletion", {
+          path: { account: state.account },
+          body: statement.body,
+        });
+        if (answer.ok) {
+          gone = "deletion_accepted";
+        } else if (
+          answer.error.kind === "problem" &&
+          answer.error.status === 404 &&
+          answer.error.is("unknown_account")
+        ) {
+          gone = "deletion_unknown";
+        } else {
+          stay(problemOfDeletion(answer.error));
+          return;
+        }
+      } catch (error: unknown) {
+        stay(problemOfThrown(error));
+        return;
+      } finally {
+        rootKey?.dispose();
+      }
+      let marked: AccountRecord | null;
+      try {
+        marked = await env.core.markSignedOut(env.store, record);
+      } catch (error: unknown) {
+        await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+        return;
+      }
+      if (marked === null || marked.id !== state.record) {
+        await this.#settle({ resumePending: false });
+        return;
+      }
+      env.progress.setGone(state.account, gone);
+      await this.#settle({ resumePending: false });
+    });
+  }
+
   /** Releases the key handles and stops listening to other tabs, for tests and for a reload of the root. */
   dispose(): void {
     this.#disposed = true;
@@ -705,7 +846,9 @@ export class SessionController {
 
   #markBusy(): void {
     const state = this.#state;
-    if ("busy" in state) this.#set({ ...state, busy: true, problem: null });
+    if ("busy" in state && state.status !== "signed_in") {
+      this.#set({ ...state, busy: true, problem: null });
+    }
   }
 
   #advance(from: OnboardingStep, to: OnboardingStep): void {
@@ -948,7 +1091,7 @@ export class SessionController {
       step,
       api: this.#accountApi(env, crypto, client, record),
       storageKept: kept,
-      busy: false,
+      busy: null,
       problem,
     });
     if (this.#kept?.record !== record.id) void this.#askToKeep(env, record.id);
@@ -1248,6 +1391,71 @@ export class SessionController {
           return { ok: true, value: null };
         }
         return { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      exportAccount: async (signal) => {
+        const session = this.#session;
+        const save = env.saveFile;
+        // The hub hands out account ids, so only the record says that the
+        // session is still this API's.
+        if (!live() || session === undefined || session.accountText !== account) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        // Only a platform that can hand the person a file offers the export.
+        if (save === undefined) return { ok: false, problem: { kind: "unexpected" } };
+        let request: ExportRequest | undefined;
+        let sealed: Uint8Array | undefined;
+        let bundle: Uint8Array | undefined;
+        try {
+          request = crypto.createExportRequest(env.core.fromHex(account), env.hub.hubRootKey);
+          // The request id is the hash of the signature the request carries
+          // (section 10.9), so this one request gets a signer that keeps it.
+          let signature: string | undefined;
+          // Section 10.9 takes the verification time when the answer starts
+          // to arrive: the hub dates its header when the export starts.
+          let answered = env.core.unixSecondsFromMillis(this.#now());
+          const exporting = createApiClient({
+            baseUrl: env.hub.baseUrl,
+            fetch: async (input, init) => {
+              const response = await env.fetch(input, init);
+              answered = env.core.unixSecondsFromMillis(this.#now());
+              return response;
+            },
+            signer: (input) => {
+              signature = session.signRequest(input, env.core.unixSecondsFromMillis(this.#now()));
+              return signature;
+            },
+            allowCleartextSigning: env.hub.allowCleartextSigning,
+          });
+          const answer = await exporting.post("/identity/accounts/{account}/export", {
+            path: { account },
+            body: request.body(),
+            ...(signal !== undefined && { signal }),
+          });
+          if (!answer.ok) return { ok: false, problem: problemOfExport(answer.error) };
+          sealed = answer.data.bytes;
+          if (sealed === undefined || signature === undefined) {
+            return { ok: false, problem: { kind: "unexpected" } };
+          }
+          try {
+            bundle = request.open(signature, sealed, answered);
+          } catch {
+            return { ok: false, problem: { kind: "export_failed" } };
+          }
+          const checked = checkBundle(bundle, {
+            account,
+            hub: env.core.toHex(crypto.hubAudience(env.hub.hubRootKey)),
+          });
+          if (checked === null) return { ok: false, problem: { kind: "export_failed" } };
+          const name = exportFileName(account, checked.exportedAt);
+          await save({ name, mediaType: EXPORT_MEDIA_TYPE, bytes: bundle });
+          return { ok: true, value: { name, ...checked } };
+        } catch (error: unknown) {
+          return { ok: false, problem: problemOfThrown(error) };
+        } finally {
+          request?.dispose();
+          sealed?.fill(0);
+          bundle?.fill(0);
+        }
       },
     };
     return api;

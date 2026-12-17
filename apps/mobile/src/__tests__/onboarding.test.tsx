@@ -96,7 +96,7 @@ it("creates an account, sets up the profile, shows it and signs out", async () =
   expect(screen.getByText(en["ownProfile.numbersPrivate"])).toBeOnTheScreen();
   expect(await screen.findByText(en["timeline.emptyTitle"])).toBeOnTheScreen();
 
-  await fireEvent.press(await button(en["ownProfile.device"]));
+  await fireEvent.press(await button(en["ownProfile.account"]));
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));
   // The confirmation asks first; its own button signs out.
@@ -181,7 +181,7 @@ it("keeps the device signed in when the hub does not take the sign-out", async (
   await fillProfile("quill", "Quill");
   await openProfile();
   await heading("Quill");
-  await fireEvent.press(await button(en["ownProfile.device"]));
+  await fireEvent.press(await button(en["ownProfile.account"]));
   await heading(en["account.title"]);
   hub.queue("POST /identity/accounts/{account}/sign-outs", "lost");
   await fireEvent.press(await button(en["account.signOut"]));
@@ -255,7 +255,7 @@ it("signs out from the profile step when the hub no longer accepts the device", 
   hub.queue("PUT /profiles/me", problem(401, "wrong_signer"));
   await fillProfile("quill", "Quill");
   expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
-  // The notice itself leads to the device screen, which signs out.
+  // The notice itself leads to the account screen, which signs out.
   await fireEvent.press(await button(en["account.signOut"]));
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));

@@ -162,6 +162,7 @@ fn open(hub: &Hub, request: &Request, bytes: &[u8]) -> Result<Vec<u8>, ExportOpe
         request.expected(),
         now(),
     )
+    .map(|plaintext| plaintext.to_vec())
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -199,7 +200,7 @@ fn the_device_opens_its_export_and_an_observer_reads_nothing() {
         DecapsulationKey::generate(KemAlgorithm::MlKem1024).unwrap_or_else(|err| panic!("{err}"));
     let eavesdropped =
         open_sealed_export(&bytes, &observer, hub.keyring(), request.expected(), now());
-    assert_eq!(eavesdropped, Err(ExportOpenError::WrongRecipient));
+    assert_eq!(eavesdropped.err(), Some(ExportOpenError::WrongRecipient));
 }
 
 #[test]
@@ -226,7 +227,7 @@ fn a_large_export_opens_in_pieces_of_any_size() {
         );
         let mut opened = Vec::new();
         for part in bytes.chunks(piece) {
-            opened.extend(opener.push(part).unwrap_or_else(|err| panic!("{err}")));
+            opened.extend_from_slice(&opener.push(part).unwrap_or_else(|err| panic!("{err}")));
         }
         assert_eq!(opener.finish(), Ok(()));
         assert_eq!(opened, plaintext, "pieces of {piece}");

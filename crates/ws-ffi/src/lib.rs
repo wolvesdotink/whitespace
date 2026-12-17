@@ -2,10 +2,11 @@
 //! account and talk to the hub, behind one small interface that binding
 //! generators can wrap.
 //!
-//! The interface has three handles and a few plain functions:
+//! The interface has five handles and a few plain functions:
 //!
 //! - [`RootKey`]: the account root key. `RootKey` builds the reservation
-//!   body and signs device certificates and revocations.
+//!   body and signs device certificates, revocations and the deletion of
+//!   the account.
 //! - [`Session`]: one device key, fixed to one account and one hub. Signs
 //!   API requests, media manifests, posts and its own sign-out.
 //! - [`ViewerState`]: what a viewer keeps across restarts to verify what
@@ -16,6 +17,8 @@
 //! - [`PostDraft`], what a person means to publish, and
 //!   [`check_post_draft`], which finds its faults before anything is
 //!   uploaded.
+//! - [`ExportRequest`]: the key pair of one account export, which opens
+//!   the hub's sealed answer once.
 //! - [`content_id`], [`content_id_text`] and [`post_id_text`].
 //!
 //! The binding interface uses byte slices, strings, integers, options,
@@ -57,6 +60,7 @@
 
 mod encoding;
 mod error;
+mod export;
 mod media;
 mod root;
 mod session;
@@ -66,6 +70,7 @@ mod viewer;
 mod wasm;
 
 pub use error::{ClientError, ErrorCode, Result};
+pub use export::ExportRequest;
 pub use media::{
     DraftBlock, DraftFault, DraftImage, HUB_IMAGE_MAX_BYTES, HUB_IMAGE_MAX_PIXELS, HUB_IMAGE_TYPES,
     ObjectCheck, PostDraft, check_post_draft, hub_accepts_media_type, media_type_code,

@@ -9,9 +9,10 @@ import { needsOnboarding, useSession } from "../session/SessionProvider";
 import { storesFor, useSnapshot } from "../state/accountStores";
 
 /**
- * This device and its sign-in. Signing out follows the identity protocol:
- * the hub records the sign-out, then the device deletes its key. The
- * account's root key stays in this browser.
+ * The account: the way to its export and its deletion, and this device's
+ * sign-in. Signing out follows the identity protocol: the hub records the
+ * sign-out, then the device deletes its key. The account's root key stays
+ * in this browser.
  */
 export default function AccountScreen() {
   const { state, actions } = useSession();
@@ -34,7 +35,8 @@ function SignedInDevice({
   const { kind } = useSnapshot(storesFor(state.api).draft).sending;
   const atStake = kind !== "idle" && kind !== "published";
   const { confirming, ask, cancel, trigger } = useConfirmation(atStake);
-  const busy = state.busy;
+  const running = state.busy;
+  const busy = running !== null;
   return (
     <ActionScreen
       testID="account"
@@ -57,7 +59,14 @@ function SignedInDevice({
           <PillButton
             ref={trigger}
             variant="primary"
-            label={intl.formatMessage({ id: busy ? "account.signingOut" : "account.signOut" })}
+            label={intl.formatMessage({
+              id:
+                running === "delete"
+                  ? "account.deleting"
+                  : running === "sign_out"
+                    ? "account.signingOut"
+                    : "account.signOut",
+            })}
             onPress={ask}
             disabled={busy}
           />
@@ -73,9 +82,28 @@ function SignedInDevice({
             : router.replace(needsOnboarding(state) ? "/welcome" : "/profile")
         }
       />
+      <Text variant="title" level={1}>
+        {intl.formatMessage({ id: "account.title" })}
+      </Text>
       <Panel gap="lg">
-        <Text variant="title" role="heading">
-          {intl.formatMessage({ id: "account.title" })}
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "account.dataTitle" })}
+        </Text>
+        <Text>{intl.formatMessage({ id: "account.dataBody" })}</Text>
+        <PillButton
+          label={intl.formatMessage({ id: "account.export" })}
+          onPress={() => router.push("/export-data")}
+          disabled={busy}
+        />
+        <PillButton
+          label={intl.formatMessage({ id: "account.delete" })}
+          onPress={() => router.push("/delete-account")}
+          disabled={busy}
+        />
+      </Panel>
+      <Panel gap="lg">
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "account.deviceTitle" })}
         </Text>
         <Text>{intl.formatMessage({ id: "account.body" })}</Text>
         <Text tone="muted">{intl.formatMessage({ id: "account.rootKeyStays" })}</Text>

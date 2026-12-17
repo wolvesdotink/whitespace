@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Checkbox, Icon, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -346,7 +347,7 @@ export function Recovery({
  * again, never the form.
  *
  * If the hub no longer accepts this device's key, nothing here can work,
- * so the notice offers the device screen, which signs out.
+ * so the notice offers the account screen, which signs out.
  */
 export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => void }) {
   const intl = useIntl();
@@ -421,10 +422,43 @@ export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => v
       title={intl.formatMessage({ id: "profileSetup.title" })}
       intro={intl.formatMessage({ id: "profileSetup.body" })}
       submitLabel={intl.formatMessage({ id: "profileSetup.save" })}
+      // The account exists from here on, so its export and deletion are a tap away.
+      secondary={{
+        label: intl.formatMessage({ id: "account.title" }),
+        onPress: () => router.push("/account"),
+      }}
       problemAction={(problem) => (problem.kind === "device_not_accepted" ? signOut : undefined)}
       onSaved={onDone}
     />
   );
+}
+
+/** The person's own deletion is named as such; every other reason follows a sign-out. */
+function signedOutTitle(gone: GoneReason | null): MessageId {
+  switch (gone) {
+    case "deletion_accepted":
+    case "deletion_unknown":
+      return "signedOut.deletionTitle";
+    case "account_deleted":
+    case "unknown_account":
+    case null:
+      return "signedOut.title";
+  }
+}
+
+/** What Whitespace answered, which the app cannot check: the answers are unsigned. */
+function signedOutBody(gone: GoneReason | null): MessageId {
+  switch (gone) {
+    case "deletion_accepted":
+      return "signedOut.deletionBody";
+    case "account_deleted":
+      return "signedOut.deletedBody";
+    case "unknown_account":
+    case "deletion_unknown":
+      return "signedOut.goneBody";
+    case null:
+      return "signedOut.body";
+  }
 }
 
 /**
@@ -475,18 +509,9 @@ export function SignedOut({
       <Panel gap="lg">
         <Icon name="signOut" decorative />
         <Text variant="title" role="heading">
-          {intl.formatMessage({ id: "signedOut.title" })}
+          {intl.formatMessage({ id: signedOutTitle(gone) })}
         </Text>
-        <Text>
-          {intl.formatMessage({
-            id:
-              gone === "account_deleted"
-                ? "signedOut.deletedBody"
-                : gone === "unknown_account"
-                  ? "signedOut.goneBody"
-                  : "signedOut.body",
-          })}
-        </Text>
+        <Text>{intl.formatMessage({ id: signedOutBody(gone) })}</Text>
         {gone === null && (
           <Text tone="muted">{intl.formatMessage({ id: "signedOut.notYet" })}</Text>
         )}

@@ -5,10 +5,12 @@
 // or a refusal. Posts here are already "verified": the flow test against the
 // real hub covers signing and verification.
 
+import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
   type AccountApi,
   constructText,
   type Outcome,
+  type OwnProfile,
   type Post,
   type PublicProfile,
   type VerifiedPost,
@@ -97,7 +99,8 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
 
   const api: AccountApi = {
     account: OWN,
-    readProfile: async () => ({ ok: true, value: null }),
+    readProfile: async () =>
+      (await queued<OwnProfile | null>("readProfile")) ?? { ok: true, value: null },
     saveProfile: async () => ({ ok: false, problem: { kind: "unexpected" } }),
     readOwnNumbers: async () => ({
       ok: true,
@@ -232,6 +235,16 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
         (state.posts.get(OWN) ?? []).filter((post) => post.id !== postId),
       );
       return { ok: true, value: null };
+    },
+    exportAccount: async () => {
+      requests.push(`POST /identity/accounts/${OWN}/export`);
+      const answer = queued<ExportSummary>("exportAccount");
+      if (answer !== undefined) return answer;
+      const exportedAt = 1_800_000_000;
+      return {
+        ok: true,
+        value: { name: exportFileName(OWN, exportedAt), records: 7, exportedAt },
+      };
     },
   };
 

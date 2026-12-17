@@ -19,6 +19,33 @@ export class DraftFault {
 }
 
 /**
+ * The key pair of one account export.
+ */
+export class ExportRequest {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The body of `POST /identity/accounts/{account}/export`.
+     */
+    body(): string;
+    /**
+     * A new key pair for the export of `account` from the hub
+     * `hub_root_key`.
+     */
+    static generate(account: Uint8Array | number[], hub_root_key: Uint8Array | number[]): ExportRequest;
+    /**
+     * Opens the hub's whole answer once and returns the bundle.
+     *
+     * The answer arrives as an owned buffer, which is wiped before the
+     * call returns. The bundle goes out as a new JavaScript array, and
+     * its Rust buffer is wiped: a `Vec<u8>` returned through the glue
+     * would be freed without that.
+     */
+    open(signature: string, sealed: Uint8Array | number[], verification_time: number): Uint8Array;
+}
+
+/**
  * Checks downloaded bytes against a content id and size.
  */
 export class ObjectCheck {
@@ -118,6 +145,10 @@ export class RootKey {
      * Signs a device certificate.
      */
     certifyDevice(account: Uint8Array | number[], device_key: Uint8Array | number[], issued_at: number): Uint8Array;
+    /**
+     * Signs an account deletion.
+     */
+    deleteAccount(account: Uint8Array | number[], hub_root_key: Uint8Array | number[], signed_at: number): SignedStatement;
     /**
      * The stored form of the secret key.
      */
@@ -460,6 +491,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_draftfault_free: (a: number, b: number) => void;
+    readonly __wbg_exportrequest_free: (a: number, b: number) => void;
     readonly __wbg_objectcheck_free: (a: number, b: number) => void;
     readonly __wbg_postblock_free: (a: number, b: number) => void;
     readonly __wbg_postdraft_free: (a: number, b: number) => void;
@@ -476,6 +508,9 @@ export interface InitOutput {
     readonly draftfault_block: (a: number) => number;
     readonly draftfault_code: (a: number) => [number, number];
     readonly errorCodes: () => [number, number];
+    readonly exportrequest_body: (a: number) => [number, number];
+    readonly exportrequest_generate: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly exportrequest_open: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly hubAudience: (a: number, b: number) => [number, number, number, number];
     readonly hubImageMaxBytes: () => number;
     readonly hubImageTypes: () => [number, number];
@@ -499,6 +534,7 @@ export interface InitOutput {
     readonly postdraft_addText: (a: number, b: number, c: number) => void;
     readonly postdraft_new: (a: number, b: number) => number;
     readonly rootkey_certifyDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly rootkey_deleteAccount: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly rootkey_exportForDeviceStorage: (a: number) => any;
     readonly rootkey_generate: () => [number, number, number];
     readonly rootkey_keyId: (a: number) => [number, number];

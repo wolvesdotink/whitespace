@@ -10,8 +10,8 @@
 use serde_json::Value;
 use ws_crypto::{SignatureAlgorithm, VerifyingKey};
 use ws_protocol::identity::{
-    Audience, HttpRequest, RequestSignature, SignedDeviceCertificate, SignedDeviceRevocation,
-    SignedSignOut, canonical_request,
+    Audience, HttpRequest, RequestSignature, SignedAccountDeletion, SignedDeviceCertificate,
+    SignedDeviceRevocation, SignedSignOut, canonical_request,
 };
 use ws_protocol::post::{DirectoryAnswers, KeyStatus, Receipts, SignedPost as ProtocolPost};
 use ws_protocol::{AccountId, ENVELOPE_HEADER_LEN, KeyId, UnixTime};
@@ -193,6 +193,75 @@ fn revocations_match_the_vectors_and_verify_with_the_reference() {
         checked += 1;
     }
     assert!(checked > 0);
+}
+
+#[test]
+fn deletions_match_the_vectors_and_verify_with_the_reference() {
+    let v = json(IDENTITY);
+    let hub = verifying_key(&v, "hub");
+    let audience = Audience::of(&VerifyingKey::from_bytes(&hub).unwrap());
+    let mut checked = 0;
+    for case in v["envelopes"].as_array().unwrap() {
+        let expected = &case["expected"];
+        if s(case, "verify_as") != "account-deletion" || s(expected, "result") != "ok" {
+            continue;
+        }
+        let contents = &expected["contents"];
+        let account = unhex(s(contents, "account"));
+        let root = root_key(&v, s(case, "key"));
+        let mine = root
+            .delete_account(&account, &hub, u(contents, "signed_at"))
+            .unwrap();
+        let theirs = unhex(s(case, "envelope"));
+        assert_eq!(signed_part(&mine.envelope), signed_part(&theirs));
+        let body: Value = serde_json::from_str(&mine.body).unwrap();
+        assert_eq!(body.as_object().unwrap().len(), 1);
+        assert_eq!(
+            s(&body, "deletion"),
+            crate::encoding::base64url(&mine.envelope)
+        );
+        let root_vk = VerifyingKey::from_bytes(&verifying_key(&v, s(case, "key"))).unwrap();
+        let account = AccountId::from_bytes(account.try_into().unwrap());
+        let signed = SignedAccountDeletion::from_bytes(&mine.envelope).unwrap();
+        signed
+            .verify(
+                &root_vk,
+                &account,
+                &audience,
+                UnixTime::from_secs(u(case, "now")),
+            )
+            .unwrap();
+        // The deletion names its hub: another hub refuses it.
+        let other =
+            Audience::of(&VerifyingKey::from_bytes(&verifying_key(&v, "other-root")).unwrap());
+        assert!(
+            signed
+                .verify(
+                    &root_vk,
+                    &account,
+                    &other,
+                    UnixTime::from_secs(u(case, "now"))
+                )
+                .is_err()
+        );
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+fn a_deletion_needs_an_account_and_a_hub_root_key() {
+    let v = json(IDENTITY);
+    let root = root_key(&v, "root");
+    let hub = verifying_key(&v, "hub");
+    assert_eq!(
+        code(root.delete_account(&[0; 15], &hub, 1)),
+        ErrorCode::InvalidInput
+    );
+    assert_eq!(
+        code(root.delete_account(&[0; 16], &verifying_key(&v, "device"), 1)),
+        ErrorCode::UnsupportedAlgorithm
+    );
 }
 
 #[test]

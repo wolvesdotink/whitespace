@@ -17,7 +17,10 @@ export function newDevice(): TestDevice {
 
 /** What a test can add to or change in an environment. */
 export type EnvironmentExtras = Partial<
-  Pick<Extract<SessionEnvironment, { kind: "available" }>, "channel" | "persist" | "store" | "now">
+  Pick<
+    Extract<SessionEnvironment, { kind: "available" }>,
+    "channel" | "persist" | "store" | "now" | "saveFile" | "loadCore"
+  >
 >;
 
 export function environmentFor(
