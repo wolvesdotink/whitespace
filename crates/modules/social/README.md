@@ -81,7 +81,7 @@ What a position tells the owner of the list:
 
 Under the rule that an account sees its own followers, this is about the caller's own followers, and each of those follows was in its list while it lasted. So it does not break the rule. It is still more than the list and the count show at one moment, and the notifications planned on `social.followed` would tell the account about each follow anyway.
 
-The likes of a post are a third list with the same paging: newest like first, a position per post given out under the post's row lock, and cursors with a tag of their own (`03`), which the lists of follows refuse and which they refuse. A like taken back and given again counts as new. A position counts every like of the post that began up to it, including likes taken back since, so two cursors show the author how many likes of its post began between them. That is about the author's own post, whose likes the author sees anyway.
+The likes of a post are a third list with the same paging: newest like first, a position per post given out under the post's row lock, and cursors with a tag of their own (`03`): the lists of follows refuse a likes cursor, and the likes list refuses a cursor of a list of follows. A like taken back and given again counts as new. A position counts every like of the post that began up to it, including likes taken back since, so two cursors show the author how many likes of its post began between them. That is about the author's own post, whose likes the author sees anyway.
 
 ## Decisions
 

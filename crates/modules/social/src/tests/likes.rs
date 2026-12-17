@@ -227,3 +227,28 @@ async fn the_removal_of_a_posts_likes_commits_each_batch(pool: PgPool) {
     assert!(join(handler).await.is_ok());
     assert_eq!(site.like_rows(quills).await, (0, 0));
 }
+
+#[sqlx::test(migrations = false)]
+async fn the_removal_is_done_for_a_post_nobody_liked_and_for_a_second_delivery(pool: PgPool) {
+    let (site, _gates, quills) = setup(pool).await;
+    let unliked = post(2);
+    TestPosts::publish(&site.pool, unliked, account(QUILL)).await;
+    site.like(account(MOSS), quills)
+        .await
+        .assert_status(StatusCode::OK);
+    TestPosts::delete(&site.pool, quills).await;
+    TestPosts::delete(&site.pool, unliked).await;
+    // `run_outbox` asserts that both deliveries are done.
+    site.run_outbox().await;
+    assert_eq!(site.events("posts.post_deleted").await, 2);
+    // The same events delivered again find nothing and still succeed.
+    let env = crate::env::Env::default();
+    for post in [quills, unliked] {
+        assert!(
+            crate::store::remove_post_likes(&site.pool, &post, &env)
+                .await
+                .is_ok()
+        );
+        assert_eq!(site.like_rows(post).await, (0, 0));
+    }
+}

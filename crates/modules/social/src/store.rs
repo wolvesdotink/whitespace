@@ -99,7 +99,12 @@
 //! standing of both accounts, then the post's row of `liked_posts`. The
 //! rows of `accounts` and of `liked_posts` are never held together, and
 //! no transaction holds a row of this module and then waits for a post id
-//! or a standing. So likes, follows, the handlers and the deletions of
+//! or a standing. No test fails when a like takes these in another order:
+//! every lock a like takes is shared, a deletion of a post takes the post
+//! id exclusively and the standing shared, and a deletion of an account
+//! takes the standing exclusively and no post id, so no cycle forms today.
+//! The order is for the writer that one day takes a standing exclusively
+//! and then a post id. So likes, follows, the handlers and the deletions of
 //! posts and accounts never wait for each other in a cycle: each waits
 //! only for a lock later in that order, or, in the batches of the
 //! handlers, for a row of a larger post id than any it holds.

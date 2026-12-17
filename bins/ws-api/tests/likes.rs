@@ -197,10 +197,30 @@ async fn likes_reach_the_author_alone_and_leave_with_the_post(pool: PgPool) {
         logs.contains("/social/post-likes/{post_id}/likers"),
         "{logs}"
     );
-    for needle in [&post, &other, &quill_id, &moss_id] {
+    let mut needles = vec![post.clone(), other.clone()];
+    for text in [&post, &other] {
+        let id = ContentId::from_text(text).unwrap_or_else(|err| panic!("{err}"));
+        needles.extend(forms(&id.to_bytes()));
+    }
+    needles.extend(forms(quill.account.as_bytes()));
+    needles.extend(forms(moss.account.as_bytes()));
+    for needle in needles {
         assert!(
             !logs.contains(needle.as_str()),
             "a log line holds {needle}: {logs}"
         );
     }
+}
+
+/// The forms a log line could hold an id in: hex in both cases, base64url,
+/// and the decimal list that `Debug` prints for bytes. The first eight
+/// bytes are enough to tell an id from anything else in the logs.
+fn forms(bytes: &[u8]) -> Vec<String> {
+    let head: Vec<String> = bytes.iter().take(8).map(u8::to_string).collect();
+    vec![
+        hex(bytes),
+        hex(bytes).to_uppercase(),
+        URL_SAFE_NO_PAD.encode(bytes),
+        head.join(", "),
+    ]
 }

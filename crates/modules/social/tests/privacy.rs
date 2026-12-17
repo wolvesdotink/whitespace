@@ -257,6 +257,12 @@ async fn script(
     caller: Option<AccountId>,
 ) -> Vec<(String, Reply)> {
     let mut out = Vec::new();
+    // Before any `PUT`: taking back a like the caller never gave answers
+    // the same whether or not somebody else likes the post. Nobody likes
+    // wren's post in the first world, and quill does in the second.
+    let never_liked = format!("/social/post-likes/{}", wrens_post().to_text());
+    let reply = site.call("DELETE", &never_liked, caller).await;
+    out.push((format!("delete {never_liked} before any put"), reply));
     for method in ORDER {
         for (template, route_method) in routes {
             if route_method != method {

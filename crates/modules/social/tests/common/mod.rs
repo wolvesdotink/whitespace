@@ -250,7 +250,10 @@ impl Site {
     }
 
     /// Works off the outbox: runs the dispatcher of this site's module until
-    /// nothing is due.
+    /// nothing is due, and asserts that every delivery is done. The
+    /// dispatcher keeps a failed delivery for a later try and reports no
+    /// error, so without this a handler that fails would pass a test that
+    /// only looks at the rows.
     pub async fn run_outbox(&self) {
         let dispatcher = ws_core::Dispatcher::new(
             AppState::new(self.pool.clone()),
@@ -262,6 +265,13 @@ impl Site {
             .run_until_idle()
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+        let open: Vec<(String, String)> = sqlx::query_as(
+            "SELECT d.handler, d.status FROM ws_core.deliveries d WHERE d.status <> 'done'",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert!(open.is_empty(), "deliveries that are not done: {open:?}");
     }
 
     /// The records of the social section of `account`'s export, each as
