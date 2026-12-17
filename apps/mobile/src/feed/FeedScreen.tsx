@@ -1,5 +1,5 @@
 import { IconButton, Text, useTheme } from "@whitespace/ui";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
@@ -20,7 +20,8 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const router = useRouter();
   const theme = useTheme();
-  const { feed } = storesFor(api);
+  const { feed, images } = storesFor(api);
+  const focused = useIsFocused();
   const snapshot = useSnapshot(feed);
 
   // The first page loads when the screen mounts. Coming back to the tab
@@ -51,6 +52,7 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   return (
     <Timeline
       testID="home-feed"
+      images={{ store: images, active: focused }}
       header={
         <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
           <View style={{ flex: 1, minWidth: 0 }}>

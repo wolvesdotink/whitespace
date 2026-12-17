@@ -131,7 +131,6 @@
   "timeline.emptyBody": "Your posts will show here, newest first.",
   "timeline.unverified": "This post could not be checked, so it is not shown.",
   "timeline.unsupported": "This post has content this version cannot show yet.",
-  "timeline.image": "Image: {alt}",
   "timeline.imageWithoutAlt": "An image without a description.",
   "account.title": "Your account",
   "account.body": "Signing out deletes this device's key and tells Whitespace to stop accepting it.",
@@ -261,5 +260,15 @@
   "find.label": "Handle",
   "find.hint": "Such as quill.fern, with or without the @",
   "find.open": "Open page",
-  "find.noSearch": "Nothing you type here is sent until you open the page. The app stores none of it."
+  "find.noSearch": "Nothing you type here is sent until you open the page. The app stores none of it.",
+  "image.failed.unreachable": "This image could not be loaded.",
+  "image.failed.altered": "This image is not shown: the copy that arrived is not the one its creator published.",
+  "image.failed.unlisted": "This image is not shown: Whitespace could not confirm where it is kept.",
+  "image.failed.format": "This image is in a format this version cannot show.",
+  "image.failed.undecodable": "This image could not be opened.",
+  "image.failed.tooLarge": "This image is not shown: it is larger than Whitespace allows.",
+  "image.failed.platform": "This browser cannot show images safely.",
+  "image.previous": "Previous image",
+  "image.next": "Next image",
+  "image.position": "Image {position} of {last}"
 }

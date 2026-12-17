@@ -1,5 +1,5 @@
 import { IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useRouter } from "expo-router";
+import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -166,7 +166,8 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
-  const { followStore } = storesFor(api);
+  const { followStore, images } = storesFor(api);
+  const focused = useIsFocused();
   // The page's posts live as long as the page: nothing keeps them after it closes.
   const [list] = useState(
     () =>
@@ -191,6 +192,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
     <View style={{ flex: 1, backgroundColor: theme.colors.frame }} testID="account-page">
       <Timeline
         testID="account-timeline"
+        images={{ store: images, active: focused }}
         header={
           <PageHeader
             testID="account-header"

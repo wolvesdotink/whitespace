@@ -13,12 +13,23 @@ import {
   useSurface,
   useTheme,
 } from "@whitespace/ui";
-import { type ReactElement, type Ref, useCallback, useState } from "react";
+import {
+  createContext,
+  type ReactElement,
+  type Ref,
+  useCallback,
+  useContext,
+  useRef,
+  useState,
+} from "react";
 import { FlatList, Pressable, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { FocusTarget } from "../components/focus";
+import type { PostImage } from "../images/read";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
+import type { ImageStore } from "../state/images";
+import { PostImages } from "./PostImages";
 
 /** Who wrote a post, for a timeline that mixes authors, such as the feed. */
 export type TimelineByline = {
@@ -42,10 +53,27 @@ export type TimelineItem =
       /** The post's own controls, such as its menu, at the end of its header. */
       readonly menu?: ReactElement;
     }
+  /**
+   * A post with images: its text and image blocks in order, where the
+   * images that follow each other form one run.
+   */
+  | {
+      readonly id: string;
+      readonly kind: "post";
+      readonly blocks: readonly TimelineBlock[];
+      readonly date: string;
+      readonly byline?: TimelineByline;
+      readonly menu?: ReactElement;
+    }
   /** A post the app cannot show, with a sentence that says why. */
   | { readonly id: string; readonly kind: "notice"; readonly text: string }
   /** An entry that is not a post, such as an account in a list, drawn by the caller. */
   | { readonly id: string; readonly kind: "row"; readonly row: ReactElement };
+
+/** One block of a post with images, as the timeline lays it out. */
+export type TimelineBlock =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "images"; readonly images: readonly PostImage[] };
 
 /** Where loading the list stands. */
 export type TimelineStatus =
@@ -97,8 +125,29 @@ export type TimelineProps = {
    * focus when the focused row leaves, as after a deletion.
    */
   startRef?: Ref<FocusTarget>;
+  /**
+   * Where the images of posts come from, and whether the screen is open.
+   * Images are fetched only while the screen is open and their post is on
+   * screen or next to it.
+   */
+  images?: { readonly store: ImageStore; readonly active: boolean };
   testID?: string;
 };
+
+/**
+ * How many posts before the first one on screen, and after the last one,
+ * count as near: their images are fetched, so a slow scroll finds them
+ * there. One before covers a step back; two after cover the direction a
+ * timeline is read in.
+ */
+const NEAR_BEFORE = 1;
+const NEAR_AFTER = 2;
+
+/** The rows on screen, by index, or none before the list reported them. */
+type Window = { readonly first: number; readonly last: number } | null;
+
+/** Whether a post's images may be fetched now, by its id. */
+const NearContext = createContext<(id: string) => boolean>(() => false);
 
 /**
  * One timeline of a page's posts, newest first, as a virtualised list on the
@@ -123,6 +172,7 @@ export function Timeline({
   readMore,
   showLess,
   startRef,
+  images,
   testID,
 }: TimelineProps) {
   const theme = useTheme();
@@ -144,6 +194,24 @@ export function Timeline({
       return { items: current.items, ids };
     });
   }, []);
+  const [window, setWindow] = useState<Window>(null);
+  // FlatList refuses a new function here after the first render.
+  const onViewable = useRef(
+    ({ viewableItems }: { viewableItems: readonly { index?: number | null | undefined }[] }) => {
+      const indexes = viewableItems
+        .map((token) => token.index)
+        .filter((index): index is number => typeof index === "number");
+      setWindow(
+        indexes.length === 0 ? null : { first: Math.min(...indexes), last: Math.max(...indexes) },
+      );
+    },
+  ).current;
+  const active = images?.active === true;
+  const isNear = (id: string) => {
+    if (!active || window === null) return false;
+    const index = items.findIndex((item) => item.id === id);
+    return index >= window.first - NEAR_BEFORE && index <= window.last + NEAR_AFTER;
+  };
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
   const inset = (child: ReactElement) => (
     <View
@@ -209,51 +277,59 @@ export function Timeline({
     );
 
   return (
-    <FlatList
-      {...scroll}
-      testID={testID}
-      aria-label={label}
-      style={{ flex: 1, backgroundColor: theme.colors.frame }}
-      contentInsetAdjustmentBehavior="never"
-      data={items}
-      keyExtractor={(item) => item.id}
-      extraData={open}
-      renderItem={({ item }) =>
-        inset(
-          <TimelineEntry
-            item={item}
-            open={open}
-            toggle={toggle}
-            readMore={readMore}
-            showLess={showLess}
-          />,
-        )
-      }
-      ListHeaderComponent={listHeader}
-      ListEmptyComponent={inset(emptyContent)}
-      ListFooterComponent={footer === null ? undefined : inset(footer)}
-      onEndReachedThreshold={0.5}
-      onEndReached={() => {
-        if (more.kind === "idle") more.load.onPress();
-      }}
-      refreshControl={
-        <RefreshControl
-          refreshing={refresh.refreshing}
-          onRefresh={refresh.onRefresh}
-          tintColor={theme.colors.onFrame}
-          colors={[theme.colors.onPanel]}
-          progressBackgroundColor={theme.colors.panel}
-        />
-      }
-      contentContainerStyle={{
-        flexGrow: 1,
-        gap: theme.space.sm,
-        paddingTop: insets.top + theme.space.lg,
-        paddingBottom: tabBar + theme.layout.gutter,
-      }}
-    />
+    <NearContext value={isNear}>
+      <FlatList
+        {...scroll}
+        testID={testID}
+        aria-label={label}
+        style={{ flex: 1, backgroundColor: theme.colors.frame }}
+        contentInsetAdjustmentBehavior="never"
+        data={items}
+        keyExtractor={(item) => item.id}
+        extraData={open}
+        renderItem={({ item }) =>
+          inset(
+            <TimelineEntry
+              item={item}
+              open={open}
+              toggle={toggle}
+              readMore={readMore}
+              showLess={showLess}
+              images={images?.store}
+            />,
+          )
+        }
+        onViewableItemsChanged={onViewable}
+        viewabilityConfig={VIEWABILITY}
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={inset(emptyContent)}
+        ListFooterComponent={footer === null ? undefined : inset(footer)}
+        onEndReachedThreshold={0.5}
+        onEndReached={() => {
+          if (more.kind === "idle") more.load.onPress();
+        }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refresh.refreshing}
+            onRefresh={refresh.onRefresh}
+            tintColor={theme.colors.onFrame}
+            colors={[theme.colors.onPanel]}
+            progressBackgroundColor={theme.colors.panel}
+          />
+        }
+        contentContainerStyle={{
+          flexGrow: 1,
+          gap: theme.space.sm,
+          paddingTop: insets.top + theme.space.lg,
+          paddingBottom: tabBar + theme.layout.gutter,
+        }}
+      />
+    </NearContext>
   );
 }
+
+/** A row counts as on screen once any of it shows. */
+const VIEWABILITY = { itemVisiblePercentThreshold: 1 };
 
 function TimelineEntry({
   item,
@@ -261,15 +337,17 @@ function TimelineEntry({
   toggle,
   readMore,
   showLess,
+  images,
 }: {
   item: TimelineItem;
   open: ReadonlySet<string>;
   toggle: (id: string) => void;
   readMore: string;
   showLess: string;
+  images: ImageStore | undefined;
 }) {
-  const theme = useTheme();
   if (item.kind === "row") return item.row;
+  if (item.kind === "post") return <PostEntry item={item} images={images} />;
   if (item.kind === "notice") {
     return (
       <Panel>
@@ -284,26 +362,7 @@ function TimelineEntry({
   return (
     <TextCard
       text={item.text}
-      header={
-        <View style={{ gap: theme.space.sm }}>
-          {item.byline !== undefined && <BylineView byline={item.byline} />}
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: theme.space.sm,
-            }}
-          >
-            <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-              <Text variant="caption" tone="muted" testID="post-date">
-                {item.date}
-              </Text>
-            </View>
-            {item.menu}
-          </View>
-        </View>
-      }
+      header={<PostHeader item={item} />}
       {...(truncated && {
         readMore: {
           label: expanded ? showLess : readMore,
@@ -312,6 +371,81 @@ function TimelineEntry({
         },
       })}
     />
+  );
+}
+
+/** The author, the date and the post's own controls, above its content. */
+function PostHeader({
+  item,
+}: {
+  item: Pick<Extract<TimelineItem, { kind: "text" }>, "byline" | "date" | "menu">;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={{ gap: theme.space.sm }}>
+      {item.byline !== undefined && <BylineView byline={item.byline} />}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: theme.space.sm,
+        }}
+      >
+        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+          <Text variant="caption" tone="muted" testID="post-date">
+            {item.date}
+          </Text>
+        </View>
+        {item.menu}
+      </View>
+    </View>
+  );
+}
+
+/**
+ * A post with images, on one panel: the header and the text set in from
+ * the panel's edge as on a text post, the images inset by `space.sm` with
+ * corners that run parallel to the panel's. Its text is shown whole, in
+ * body type.
+ */
+function PostEntry({
+  item,
+  images,
+}: {
+  item: Extract<TimelineItem, { kind: "post" }>;
+  images: ImageStore | undefined;
+}) {
+  const theme = useTheme();
+  const near = useContext(NearContext)(item.id);
+  const inner = theme.space.xl - theme.space.sm;
+  return (
+    <Panel padding="sm" gap="md">
+      <View style={{ paddingHorizontal: inner, paddingTop: inner }}>
+        <PostHeader item={item} />
+      </View>
+      {item.blocks.map((block, index) => {
+        const key = `${item.id}-${index}`;
+        if (block.kind === "text") {
+          return (
+            <View key={key} style={{ paddingHorizontal: inner }}>
+              <Text variant="body">{block.text}</Text>
+            </View>
+          );
+        }
+        if (images === undefined) return null;
+        return (
+          <PostImages
+            key={key}
+            store={images}
+            images={block.images}
+            near={near}
+            testID={`images-${item.id}-${index}`}
+          />
+        );
+      })}
+      <View style={{ height: inner - theme.space.md }} />
+    </Panel>
   );
 }
 

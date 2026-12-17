@@ -131,7 +131,6 @@
   "timeline.emptyBody": "Deine Beiträge erscheinen hier, die neuesten zuerst.",
   "timeline.unverified": "Dieser Beitrag ließ sich nicht prüfen und wird deshalb nicht gezeigt.",
   "timeline.unsupported": "Dieser Beitrag hat Inhalte, die diese Version noch nicht zeigen kann.",
-  "timeline.image": "Bild: {alt}",
   "timeline.imageWithoutAlt": "Ein Bild ohne Beschreibung.",
   "account.title": "Dein Konto",
   "account.body": "Abmelden löscht den Schlüssel dieses Geräts und sagt Whitespace, ihn nicht mehr anzunehmen.",
@@ -261,5 +260,15 @@
   "find.label": "Handle",
   "find.hint": "Etwa quill.fern, mit oder ohne @",
   "find.open": "Seite öffnen",
-  "find.noSearch": "Was du hier eingibst, wird erst beim Öffnen der Seite gesendet. Die App speichert nichts davon."
+  "find.noSearch": "Was du hier eingibst, wird erst beim Öffnen der Seite gesendet. Die App speichert nichts davon.",
+  "image.failed.unreachable": "Dieses Bild ließ sich nicht laden.",
+  "image.failed.altered": "Dieses Bild wird nicht gezeigt: Die Kopie, die ankam, ist nicht die, die veröffentlicht wurde.",
+  "image.failed.unlisted": "Dieses Bild wird nicht gezeigt: Whitespace konnte nicht bestätigen, wo es liegt.",
+  "image.failed.format": "Dieses Bild hat ein Format, das diese Version nicht zeigen kann.",
+  "image.failed.undecodable": "Dieses Bild ließ sich nicht öffnen.",
+  "image.failed.tooLarge": "Dieses Bild wird nicht gezeigt: Es ist größer, als Whitespace erlaubt.",
+  "image.failed.platform": "Dieser Browser kann Bilder nicht sicher zeigen.",
+  "image.previous": "Vorheriges Bild",
+  "image.next": "Nächstes Bild",
+  "image.position": "Bild {position} von {last}"
 }
