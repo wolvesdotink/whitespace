@@ -178,21 +178,19 @@ pub async fn platform_totals(
         })
 }
 
-/// Takes in the entries of `source` at `now`, all of them or none: the
-/// ledger keeps an entry it holds already with the same values, and
-/// refuses the whole source if one entry breaks a rule. Two take-ins at
-/// once run one after the other.
+/// Takes in the entries of `source`, all of them or none: the ledger keeps
+/// an entry it holds already with the same values, and refuses the whole
+/// source if one entry breaks a rule. Two take-ins at once run one after
+/// the other. The new entries are entered on the UTC day by the database's
+/// clock, or on the latest day the ledger holds if that is later; the
+/// caller's clock plays no part.
 ///
 /// # Errors
 ///
 /// [`TakeInError::Refused`] with every entry the ledger refuses and why,
 /// each naming its place in the source; or the database error.
-pub async fn take_in(
-    pool: &PgPool,
-    source: &dyn CostSource,
-    now: UnixTime,
-) -> Result<TakenIn, TakeInError> {
-    ledger::store::take_in(pool, source, ws_core::day_of(now)).await
+pub async fn take_in(pool: &PgPool, source: &dyn CostSource) -> Result<TakenIn, TakeInError> {
+    ledger::store::take_in(pool, source).await
 }
 
 /// Stores the number of accounts, as `counter` reads it now, for the month

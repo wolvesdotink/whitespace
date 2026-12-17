@@ -294,7 +294,7 @@ pub(crate) struct CategoryCost {
     pub amount_minor: String,
 }
 
-/// The entries of one category and kind in a month that the hub took in on
+/// The entries of one category and kind in a month that take-ins entered on
 /// one UTC day, summed.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub(crate) struct CostEntered {
@@ -302,7 +302,8 @@ pub(crate) struct CostEntered {
     pub category: Category,
     /// Whether they are costs or corrections of costs.
     pub kind: EntryKind,
-    /// The UTC day the hub took them in, `YYYY-MM-DD`.
+    /// The UTC day of their take-in, `YYYY-MM-DD`, by the database's clock,
+    /// and never a day before an earlier take-in.
     #[schema(example = "2026-12-03")]
     pub entered_on: String,
     /// Their sum in minor units of `currency`, as decimal digits with a
@@ -332,15 +333,16 @@ pub(crate) struct CostMonth {
     /// say it cost nothing.
     pub categories: Vec<CategoryCost>,
     /// Every entry of the month, costs and corrections, summed per
-    /// category, kind and the UTC day the hub took it in, oldest day first,
+    /// category, kind and the UTC day of the take-in, oldest day first,
     /// then costs before corrections, then in the order of `categories`.
-    /// The month's state at the end of any day is the sum of the rows up to
-    /// that day: a cost entered late shows as a row of its day, and a
+    /// The day of a take-in is never before an earlier take-in, so the rows
+    /// up to a day are the month as it stood at the end of that day. A cost
+    /// entered late shows as a row of its day, and a
     /// second take-in on a listed day changes that row's sum and number of
     /// entries.
     pub entered: Vec<CostEntered>,
-    /// The UTC day the hub took in the month's latest entry, `YYYY-MM-DD`:
-    /// the `entered_on` of the last row of `entered`.
+    /// The UTC day of the take-in of the month's latest entry, `YYYY-MM-DD`:
+    /// the `entered_on` of the last row of `entered`. It never goes back.
     #[schema(example = "2026-12-03")]
     pub last_entered_on: String,
     /// How many accounts the hub held, created and not deleted, when it
@@ -399,7 +401,7 @@ fn parse_month(value: Option<&[u8]>) -> Result<Option<Month>, Failure> {
 ///
 /// What the platform paid per finished month, from its cost ledger: the
 /// total, each category, every entry summed per category, kind and the
-/// day the hub took it in, the number
+/// day of its take-in, the number
 /// of accounts when the month closed, and the cost per account. The same
 /// for every caller, without a signature. Amounts are whole minor units of
 /// `currency`, as decimal digits that can pass 2^53: parse them as big

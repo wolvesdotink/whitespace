@@ -135,6 +135,9 @@ pub struct Site {
     pub registry: Arc<ModuleRegistry>,
     /// The system time the route reads, at [`LATER`] until a test sets it.
     pub clock: Arc<ManualClock>,
+    /// The day the database's `costs.ledger_today()` answers, once a
+    /// take-in of the test has set it.
+    ledger_day: Arc<tokio::sync::Mutex<Option<Date>>>,
 }
 
 impl Site {
@@ -155,6 +158,7 @@ impl Site {
             pool,
             registry: Arc::new(registry),
             clock,
+            ledger_day: Arc::default(),
         }
     }
 
@@ -291,10 +295,42 @@ impl Site {
         self.send(request("GET", &path, None, Body::empty())).await
     }
 
-    /// Takes in the manual file `text` at the site's clock.
+    /// Takes in the manual file `text` with the database's clock on the
+    /// UTC day of the site's clock.
     pub async fn take_in(&self, text: &str) -> Result<ws_costs::TakenIn, ws_costs::TakeInError> {
+        let today = ws_core::day_of(ws_costs::Clock::now(&*self.clock));
+        self.take_in_on(today, text).await
+    }
+
+    /// Takes in the manual file `text` with the database's clock on `today`.
+    pub async fn take_in_on(
+        &self,
+        today: Date,
+        text: &str,
+    ) -> Result<ws_costs::TakenIn, ws_costs::TakeInError> {
+        self.set_ledger_day(today).await;
         let file = ws_costs::ManualFile::new(text.as_bytes().to_vec());
-        ws_costs::take_in(&self.pool, &file, ws_costs::Clock::now(&*self.clock)).await
+        ws_costs::take_in(&self.pool, &file).await
+    }
+
+    /// Sets the database's clock, as the ledger reads it, to `today`: the
+    /// test replaces `costs.ledger_today()`, as only the database owner
+    /// can. Two take-ins at once on the same day replace it once.
+    pub async fn set_ledger_day(&self, today: Date) {
+        let mut set = self.ledger_day.lock().await;
+        if *set == Some(today) {
+            return;
+        }
+        // The day is digits and dashes from `format_day`.
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE OR REPLACE FUNCTION costs.ledger_today() RETURNS date LANGUAGE sql \
+             VOLATILE AS $$ SELECT DATE '{}' $$",
+            ws_core::format_day(today)
+        )))
+        .execute(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        *set = Some(today);
     }
 
     /// Every row of `costs.ledger_entries`, as text, in source and id

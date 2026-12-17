@@ -2,7 +2,7 @@
 //! are read, and the cost per account.
 //!
 //! The database sums the entries of a month per category, kind and the UTC
-//! day the hub took them in ([`Entered`]); this file adds those sums up to
+//! day of their take-in ([`Entered`]); this file adds those sums up to
 //! the categories and the month. Sums are commutative, so the totals do not
 //! depend on the order of the entries, nor on how they were split over
 //! take-ins. The property tests below check that, with corrections, against
@@ -38,7 +38,7 @@ pub(crate) enum EntryKind {
     Correction,
 }
 
-/// The entries of one month, category and kind that the hub took in on
+/// The entries of one month, category and kind that take-ins entered on
 /// one UTC day, summed: one row of the public read's `entered`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Entered {
@@ -268,17 +268,24 @@ mod tests {
             .collect()
     }
 
-    /// Takes in each file in turn, as the store does, file `n` on day
-    /// `days[n]` after [`TODAY`] (files may share a day), and every file a
-    /// second time at the end, which must add nothing.
+    /// Takes in each file in turn, as the store does, and every file a
+    /// second time at the end, which must add nothing. Take-in `n` comes
+    /// `days[n % days.len()]` days after the one before it (files may share
+    /// a day), starting on [`TODAY`]. The days never go back, because the
+    /// store's never do: it takes no day before the latest one the ledger
+    /// holds.
     fn take_in_all(files: &[Vec<Sourced>], days: &[u8]) -> Vec<Booked> {
         let mut ledger: Vec<Booked> = Vec::new();
+        let mut on = day(TODAY);
         for (round, file) in files.iter().chain(files).enumerate() {
+            let later = days
+                .get(round.checked_rem(days.len()).unwrap_or_default())
+                .copied()
+                .unwrap_or_default();
+            on += time::Duration::days(i64::from(later));
             if file.is_empty() {
                 continue;
             }
-            let later = days.get(round % files.len()).copied().unwrap_or_default();
-            let on = day(TODAY) + time::Duration::days(i64::from(later));
             let plan = plan(&Stored::whole(&ledger), Some(Currency::Eur), file, on)
                 .unwrap_or_else(|err| panic!("file {round}: {err:?}"));
             if round >= files.len() {

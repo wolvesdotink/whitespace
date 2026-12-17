@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_costs::{Closing, TakeInError};
 
-use common::{Site, TestStanding, account};
+use common::{Site, TestStanding, account, day};
 
 /// Upper bound for any wait. Tests that pass never wait this long.
 const WAIT_LIMIT: Duration = Duration::from_secs(30);
@@ -373,6 +373,97 @@ async fn a_late_cost_shows_in_entered_on_its_day(pool: PgPool) {
     assert_eq!(sum_to("2029-12-03").to_string(), before["total_cost_minor"]);
     assert_eq!(sum_to("2030-02-01"), 10400);
     assert_eq!(sum_to("2030-02-14").to_string(), month["total_cost_minor"]);
+}
+
+/// A take-in never lands on a day before an earlier one: one whose clock
+/// is behind takes the latest day the ledger holds, so `last_entered_on`
+/// never goes back and the rows up to a day stay the month at its end.
+#[sqlx::test(migrations = false)]
+async fn a_take_in_whose_clock_is_behind_lands_on_the_latest_day(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.clock.set(FEB_14);
+    let served = || async {
+        let reply = site.months("").await;
+        reply.assert_status(StatusCode::OK)["months"][0].clone()
+    };
+    assert_eq!(
+        taken(
+            site.take_in_on(day("2030-02-14"), &cost("c", "2030-01", "other", "10.00"))
+                .await
+        ),
+        (1, 0)
+    );
+    assert_eq!(served().await["last_entered_on"], "2030-02-14");
+    // A cost and a correction from a clock at 1 February.
+    assert_eq!(
+        taken(
+            site.take_in_on(day("2030-02-01"), &cost("late", "2030-01", "other", "5.00"))
+                .await
+        ),
+        (1, 0)
+    );
+    assert_eq!(served().await["last_entered_on"], "2030-02-14");
+    assert_eq!(
+        taken(
+            site.take_in_on(day("2030-02-01"), &correction("fix", "c", "-10.00"))
+                .await
+        ),
+        (1, 0)
+    );
+    let month = served().await;
+    assert_eq!(month["total_cost_minor"], "500");
+    assert_eq!(month["last_entered_on"], "2030-02-14");
+    assert_eq!(
+        month["entered"],
+        json!([
+            {"category": "other", "kind": "cost", "entered_on": "2030-02-14",
+             "amount_minor": "1500", "entries": 2},
+            {"category": "other", "kind": "correction", "entered_on": "2030-02-14",
+             "amount_minor": "-1000", "entries": 1},
+        ])
+    );
+    let days: Vec<String> = site
+        .ledger()
+        .await
+        .into_iter()
+        .map(|row| row[7].clone())
+        .collect();
+    assert_eq!(days, ["2030-02-14"; 3]);
+}
+
+/// A take-in takes its day once it holds the ledger's lock: one that waits
+/// for the lock across midnight lands on the day it gets the lock.
+#[sqlx::test(migrations = false)]
+async fn a_take_in_that_waits_across_midnight_lands_on_the_next_day(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let mut other = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("LOCK TABLE costs.ledger_entries IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *other)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let taking = tokio::spawn({
+        let site = site.clone();
+        async move {
+            site.take_in_on(day("2030-02-01"), &cost("a", "2030-01", "other", "1.00"))
+                .await
+        }
+    });
+    until_a_statement_waits(&site.pool).await;
+    site.set_ledger_day(day("2030-02-02")).await;
+    other.rollback().await.unwrap_or_else(|err| panic!("{err}"));
+    let result = taking.await.unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(taken(result), (1, 0));
+    let days: Vec<String> = site
+        .ledger()
+        .await
+        .into_iter()
+        .map(|row| row[7].clone())
+        .collect();
+    assert_eq!(days, ["2030-02-02"]);
 }
 
 /// A take-in reads only the entries its file names, but a correction still

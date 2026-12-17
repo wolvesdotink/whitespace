@@ -8,15 +8,24 @@
 //! 1. `LOCK TABLE ledger_entries IN SHARE ROW EXCLUSIVE MODE`, which a
 //!    second take-in waits for and a read does not. So two take-ins at once
 //!    run one after the other, and the second sees what the first stored.
-//! 2. The currency, the stored entries the source names (as an entry or
-//!    in `corrects`) and the sum of each cost it corrects, read under the
-//!    lock. No other entry is read.
+//! 2. The day of the take-in, the currency, the stored entries the source
+//!    names (as an entry or in `corrects`) and the sum of each cost it
+//!    corrects, read under the lock. No other entry is read.
 //! 3. [`plan`] decides what to store, or refuses the whole source.
 //! 4. The currency, if the ledger had none, and the new entries, costs
 //!    before corrections. Then the commit.
 //!
 //! Taking the same entries in again finds them all and stores nothing. A
 //! take-in whose answer was lost can be run again for the same reason.
+//!
+//! # The day of a take-in
+//!
+//! The database decides it, under the lock: the later of `ledger_today()`,
+//! the UTC day by the database's clock, and the latest `entered_on` the
+//! ledger holds. So no take-in lands on a day before an earlier one, also
+//! when it waited for the lock across midnight, and the rows up to a day
+//! are the month as it stood at the end of that day. The caller's clock
+//! plays no part. A cost's month may be at most the month of that day.
 //!
 //! # Closing a month
 //!
@@ -222,12 +231,21 @@ async fn stored(
     })
 }
 
-/// Takes in the entries of `source` on the UTC day `today`: all of them or
-/// none. See the module docs.
+/// The day of a take-in that holds the lock: see the module docs.
+async fn day(tx: &mut Transaction<'static, Postgres>) -> Result<Date, Failure> {
+    Ok(sqlx::query_scalar(
+        "SELECT greatest(costs.ledger_today(), \
+                         (SELECT max(entered_on) FROM costs.ledger_entries))",
+    )
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+/// Takes in the entries of `source`: all of them or none. See the module
+/// docs.
 pub(crate) async fn take_in(
     pool: &PgPool,
     source: &dyn CostSource,
-    today: Date,
 ) -> Result<TakenIn, TakeInError> {
     let entries = source.entries().await.map_err(TakeInError::Refused)?;
     let mut tx = pool.begin().await?;
@@ -237,6 +255,7 @@ pub(crate) async fn take_in(
     sqlx::query("LOCK TABLE costs.ledger_entries IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
+    let today = day(&mut tx).await?;
     let ledger_currency = currency(&mut tx).await?;
     let stored = stored(&mut tx, source.source(), &entries).await?;
     let Plan {

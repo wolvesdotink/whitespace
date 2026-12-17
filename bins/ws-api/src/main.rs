@@ -203,8 +203,7 @@ fn enter_costs(path: &str) -> ExitCode {
                          of this ws-api ({err}). {advice}"
                     )
                 })?;
-            let now = ws_costs::Clock::now(&ws_costs::SystemClock);
-            ws_costs::take_in(&pool, &file, now)
+            ws_costs::take_in(&pool, &file)
                 .await
                 .map_err(|err| match err {
                     ws_costs::TakeInError::Refused(_) => {

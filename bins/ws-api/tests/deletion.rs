@@ -298,7 +298,7 @@ async fn fill(setup: &Setup) -> Filled {
 /// Takes the operator's file `text` into the cost ledger.
 async fn take_in(pool: &PgPool, text: &str) -> (usize, usize) {
     let file = ws_costs::ManualFile::new(text.as_bytes().to_vec());
-    let taken = ws_costs::take_in(pool, &file, now())
+    let taken = ws_costs::take_in(pool, &file)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     (taken.added, taken.already)
