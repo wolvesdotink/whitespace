@@ -540,9 +540,13 @@ fn provider_json() -> Value {
     })
 }
 
-/// The addresses of the fixture's provider entry.
-pub const PROVIDER_ADDRESSES: [&str; 2] =
-    ["https://media.example", "https://backup.example/objects"];
+/// The addresses of the fixture's provider entry. Their line is longer
+/// than Biome's line width, so Biome keeps the array of the generated
+/// JSON on several lines, as `serde_json` writes it.
+pub const PROVIDER_ADDRESSES: [&str; 2] = [
+    "https://media.example/whitespace-objects",
+    "https://backup.example/objects/second-copy",
+];
 
 fn published(p: &Published) -> Value {
     let mut value = json!({
