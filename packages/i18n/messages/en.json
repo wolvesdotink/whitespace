@@ -264,10 +264,10 @@
   "image.failed.unreachable": "This image could not be loaded.",
   "image.failed.altered": "This image is not shown: the copy that arrived is not the one its creator published.",
   "image.failed.unlisted": "This image is not shown: Whitespace could not confirm where it is kept.",
-  "image.failed.format": "This image is in a format this version cannot show.",
+  "image.failed.format": "This image is in a format Whitespace does not show.",
   "image.failed.undecodable": "This image could not be opened.",
   "image.failed.tooLarge": "This image is not shown: it is larger than Whitespace allows.",
-  "image.failed.platform": "This browser cannot show images safely.",
+  "image.failed.platform": "This app can't show images here yet.",
   "image.previous": "Previous image",
   "image.next": "Next image",
   "image.position": "Image {position} of {last}"
