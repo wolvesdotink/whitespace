@@ -1,0 +1,158 @@
+name: iOS
+
+# Builds the iOS development app for the simulator, so a change that breaks
+# native code on iOS is caught before it merges, as android.yml does for
+# Android. It proves one thing: the Xcode project that expo prebuild makes
+# from app.json compiles and links with the app's dependencies. It signs
+# nothing, starts no simulator and runs no tests. It takes far longer than the
+# other checks, so it runs only when the app, its packages or this file change.
+on:
+  pull_request:
+    paths:
+      - apps/mobile/**
+      - packages/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .github/workflows/ios.yml
+  push:
+    branches: [main]
+    paths:
+      - apps/mobile/**
+      - packages/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .github/workflows/ios.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    # The versioned label, not macos-latest, so a move of the label to a new
+    # macOS cannot change the build without a change to this file. macos-26
+    # is the arm64 image, the one that carries Xcode 26. Rejected: the
+    # xcode-27 image, a major Xcode newer than the one Expo SDK 58 was
+    # released with, so a failure there would more likely be Expo's or React
+    # Native's than ours.
+    runs-on: macos-26
+    # A guess, not a measurement: the first run on a hosted runner will tell.
+    # A cold build should take about 20 to 25 minutes on the 3 cores of the
+    # standard runner, a warm one only a few minutes less, as the cache holds
+    # downloads, not compiled code. The limit leaves room for a slow cold run.
+    timeout-minutes: 60
+    env:
+      # Expo CLI sends anonymous usage data unless this is set.
+      EXPO_NO_TELEMETRY: "1"
+      # Expo SDK 58 needs Xcode 26.4 or later (the Xcode range in Expo's
+      # sdk-compatibility data); React Native 0.88 alone needs 16.1. 26.6 is
+      # the newest Xcode on the image. Naming it here means an image update
+      # that changes the default Xcode does not change the compiler. On an
+      # Expo upgrade, read the new SDK's Xcode range, and change this path
+      # and, if that Xcode is on another image, the runner label above
+      # together. The image keeps the path when a patch release replaces 26.6.
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      # Ruby and CocoaPods come with the image (Ruby 3.4, CocoaPods 1.17 on
+      # image 20261207). The log names them, so a failure after an image
+      # update can be traced to the version that changed.
+      - name: Show the tool versions
+        run: |
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            echo "::error::$DEVELOPER_DIR is not on this image. Pick an Xcode the image lists in actions/runner-images."
+            exit 1
+          fi
+          sw_vers
+          xcodebuild -version
+          ruby --version
+          pod --version
+          node --version
+      - run: pnpm install --frozen-lockfile
+      # The ios folder is not committed. Prebuild creates it from app.json:
+      # the project and the scheme are named after the app's name,
+      # "Whitespace". --no-install skips pod install, which the step after
+      # the cache runs.
+      - name: Generate the iOS project
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform ios --no-install
+      # Downloads only: the pod sources from CocoaPods' cache, and the
+      # prebuilt React Native core, its dependencies and Hermes, which React
+      # Native's Podfile scripts keep in ~/Library/Caches/ReactNative and check
+      # against their SHA-1 from Maven on every use. Both are keyed by version, so an
+      # old entry cannot stand in for a new one; the restore key only saves
+      # downloads. Rejected: caching the Pods folder or Xcode's derived data.
+      # Prebuild makes a new project on every run, and an incremental build
+      # from an old derived data folder could pass where a clean build fails.
+      - name: Cache the pod and React Native downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/Library/Caches/ReactNative
+          key: ios-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ios-downloads-${{ runner.os }}-${{ runner.arch }}-
+      # Pod versions: the pods of React Native, Expo and the other native
+      # packages come from node_modules, so pnpm-lock.yaml pins them. Their
+      # podspecs name a few pods from the CocoaPods trunk, such as SDWebImage
+      # for expo-image, often with a range like "~> 5.21.0"; pod install
+      # picks the newest release in that range on each run, as no Podfile.lock
+      # is committed. The step prints what it picked.
+      - name: Install the pods
+        working-directory: apps/mobile/ios
+        run: |
+          pod install
+          echo "::group::Podfile.lock"
+          cat Podfile.lock
+          echo "::endgroup::"
+      # One architecture is enough to prove the native code compiles: arm64,
+      # the simulator on Apple silicon. Debug skips the JavaScript bundle, so
+      # this builds native code only. CODE_SIGNING_ALLOWED=NO turns signing
+      # off, so the job needs no certificate and no Apple account. Warnings
+      # do not fail the job, as in the Android job. The full log goes to a
+      # file, as it runs to tens of thousands of lines; on a failure the step
+      # prints the errors and the job keeps the log.
+      - name: Build the development app for the simulator
+        working-directory: apps/mobile/ios
+        run: |
+          set +e
+          xcodebuild build \
+            -workspace Whitespace.xcworkspace \
+            -scheme Whitespace \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then
+            grep -E "error:|\*\* BUILD FAILED" "$RUNNER_TEMP/xcodebuild.log" | head -200
+            tail -50 "$RUNNER_TEMP/xcodebuild.log"
+            exit "$status"
+          fi
+          tail -5 "$RUNNER_TEMP/xcodebuild.log"
+      - name: Keep the build log of a failed build
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
