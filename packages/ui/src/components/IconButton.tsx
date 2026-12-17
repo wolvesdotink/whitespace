@@ -3,6 +3,7 @@ import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
+import { SURFACES } from "../tokens/colors";
 
 export type IconButtonProps = {
   icon: IconName;
@@ -20,6 +21,12 @@ export type IconButtonProps = {
   active?: boolean;
   /** Whether the content it controls is open, for a button that shows and hides it, such as a menu. */
   expanded?: boolean;
+  /**
+   * Turns the button off, for example while what it acts on is not known
+   * yet. Screen readers hear it as unavailable, and the icon takes the
+   * muted colour.
+   */
+  disabled?: boolean;
   testID?: string;
 };
 
@@ -27,7 +34,15 @@ export type IconButtonProps = {
  * A round button with one icon and a touch target of at least 44 by 44 pt. The
  * icon and the pressed state take the colours of the surface it sits on.
  */
-export function IconButton({ icon, label, onPress, active, expanded, testID }: IconButtonProps) {
+export function IconButton({
+  icon,
+  label,
+  onPress,
+  active,
+  expanded,
+  disabled = false,
+  testID,
+}: IconButtonProps) {
   const theme = useTheme();
   const surface = useSurface();
   if (label.trim() === "") {
@@ -49,6 +64,8 @@ export function IconButton({ icon, label, onPress, active, expanded, testID }: I
       aria-label={label}
       {...toggleState}
       {...(expanded !== undefined && { "aria-expanded": expanded })}
+      aria-disabled={disabled}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => ({
         minWidth: theme.touch.min,
@@ -59,7 +76,12 @@ export function IconButton({ icon, label, onPress, active, expanded, testID }: I
         backgroundColor: pressed ? surface.pressed : undefined,
       })}
     >
-      <Icon name={icon} active={active === true} decorative />
+      <Icon
+        name={icon}
+        active={active === true}
+        {...(disabled && { color: SURFACES[surface.surface].muted })}
+        decorative
+      />
     </Pressable>
   );
 }
