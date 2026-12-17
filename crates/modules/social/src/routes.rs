@@ -221,22 +221,16 @@ fn post_ids(value: Option<&[u8]>) -> Result<Vec<ContentId>, Failure> {
         malformed("post_ids is 1 to 50 post ids of 66 lowercase hex digits, separated by commas.")
     };
     let value = value.ok_or_else(refused)?;
-    // Bounded first: a value longer than 50 ids and their commas is
-    // refused unread.
-    if value.len() > MAX_LIKE_QUERY * 67 {
+    // Every id has 66 digits, so 50 ids and their commas take 50 * 67 - 1
+    // bytes and 51 take more. The length alone caps the count, and a
+    // longer value is refused unread.
+    if value.len() > MAX_LIKE_QUERY * 67 - 1 {
         return Err(refused());
     }
     value
         .split(|&byte| byte == b',')
         .map(|id| text::parse_post_id(id).ok_or_else(refused))
-        .collect::<Result<Vec<_>, _>>()
-        .and_then(|ids| {
-            if ids.len() > MAX_LIKE_QUERY {
-                Err(refused())
-            } else {
-                Ok(ids)
-            }
-        })
+        .collect()
 }
 
 /// The query of a request, checked to have no name but `allowed`, and
