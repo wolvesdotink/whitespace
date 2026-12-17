@@ -10,8 +10,10 @@
 //! `ws-api`. Hosted storage is on, as `ws-api` runs it: a grant key and a
 //! provider identity key, both generated, the grant key certified like the
 //! working keys, the objects in a fresh directory under the system's
-//! temporary directory that the hub removes when it stops, and the base
-//! URL `http://127.0.0.1:PORT/hosted-storage`. The directory answers for
+//! temporary directory, named after the database, and the base URL
+//! `http://127.0.0.1:PORT/hosted-storage`. Whatever drops the database
+//! removes that directory too: the hub when it stops, and `--drop` after
+//! a killed hub. The directory answers for
 //! that one provider. Every rate limit is off, since every
 //! client of the tests comes from 127.0.0.1, except the budgets that
 //! `WS_API_RATE_LIMIT_<CLASS>` settings give, as for `ws-api`: a test that
@@ -210,14 +212,19 @@ async fn create_locked(
 }
 
 /// Drops what `claim` owns under its advisory lock: the staging database,
-/// and the database if its comment is the token. A database of that name
-/// with another comment stays, and this fails.
+/// and the database if its comment is the token, and then the database's
+/// storage directory. A database of that name with another comment stays,
+/// with its directory, and this fails.
 async fn drop_database(admin: &mut PgConnection, claim: &Claim) -> Result<(), Error> {
     lock(admin, claim).await?;
     let dropped = drop_locked(admin, claim).await;
     let unlocked = unlock(admin, claim).await;
     dropped?;
-    unlocked
+    unlocked?;
+    match std::fs::remove_dir_all(storage_path(&claim.name)) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
+        _ => Ok(()),
+    }
 }
 
 async fn drop_locked(admin: &mut PgConnection, claim: &Claim) -> Result<(), Error> {
@@ -269,12 +276,18 @@ fn certificate(
     })
 }
 
-/// A directory under the system's temporary directory, removed on drop.
+/// Where the hub of `database` keeps its objects.
+fn storage_path(database: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("{database}_storage"))
+}
+
+/// The storage directory of a running hub, removed on drop. A killed hub
+/// never drops it: `drop_database` removes it then.
 struct StorageDir(std::path::PathBuf);
 
 impl StorageDir {
     fn new(database: &str) -> Result<Self, Error> {
-        let path = std::env::temp_dir().join(format!("{database}_storage"));
+        let path = storage_path(database);
         std::fs::create_dir_all(&path)?;
         Ok(Self(path))
     }
@@ -642,6 +655,25 @@ mod tests {
             task.abort();
             let _ = task.await;
         }
+    }
+
+    #[tokio::test]
+    async fn a_drop_removes_the_storage_a_killed_hub_left() {
+        let claim = new_claim();
+        let _cleanup = Cleanup {
+            claim: claim.clone(),
+            template: None,
+        };
+        let mut admin = connect().await.unwrap();
+        create_database(&mut admin, &claim).await.unwrap();
+        // A killed hub never runs the directory's drop.
+        let dir = StorageDir::new(&claim.name).unwrap();
+        std::fs::write(dir.0.join("object"), b"bytes").unwrap();
+        let path = dir.0.clone();
+        std::mem::forget(dir);
+        drop_database(&mut admin, &claim).await.unwrap();
+        assert!(!path.exists());
+        assert!(!exists(&mut admin, &claim.name).await.unwrap());
     }
 
     #[tokio::test]

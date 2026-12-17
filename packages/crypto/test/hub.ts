@@ -25,8 +25,9 @@ export interface HubLaunch {
   readonly command: string;
   readonly args: readonly string[];
   /**
-   * Drops the database with its owner token, after the hub has exited and
-   * its process group got SIGKILL.
+   * Drops the database with its owner token, and the hub's storage
+   * directory with it, after the hub has exited and its process group got
+   * SIGKILL.
    */
   readonly dropDatabase: (database: string, owner: string) => Promise<void>;
   /** How long the hub may take to print its address, once the deadline is armed. */
