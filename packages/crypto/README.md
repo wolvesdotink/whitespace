@@ -232,19 +232,19 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | upload | 422 `size_mismatch`, `hash_mismatch` | `retry`, `unexpected`: the bytes matched here, so the way changed them | fake |
 | upload | 403 `delisted`, 403 `account_not_served`, 413 `too_large`, 400 `unknown_media_type` | `refused` with the code, naming the original | fake |
 | upload | 400 format codes, 403 `wrong_provider`, `wrong_signer`, `bad_signature`, `not_yet_valid`, `expired`, any other | a new grant, once per original and run, then `refused`, `unexpected` | fake |
-| `PUT /media/manifests/{id}` | 200 or 201 | registered | fake; real |
-| `PUT /media/manifests/{id}` | 422 `objects_missing`, `size_mismatch`, `hash_mismatch` with `objects` | those originals again under new grants, once per run, then the same manifest | fake |
-| `PUT /media/manifests/{id}` | 422 scan refusals (`image_location_metadata` and the others of the media module) | `refused` with the code, naming the images | fake; real, one test per code |
-| `PUT /media/manifests/{id}` | 409 `manifest_deleted` | `abandoned`; nothing new is signed | fake |
-| `PUT /media/manifests/{id}` | 409 `storage_full`, 422 `media_type_not_supported` and every other code | `refused` with the code and its `objects` | fake |
-| `PUT /posts/{id}` | 200 or 201 | `published` | fake; real |
-| `PUT /posts/{id}` | 409 `manifest_mismatch`, 422 `media_not_scanned` | the same manifest registered again, at most twice per run, and the same post | fake |
-| `PUT /posts/{id}` | any other refusal | `refused` with the code; the post is kept or cleared by "Convergence" below | fake, one test per row |
-| `DELETE /media/manifests/{id}` | 204, 404 `manifest_not_found` | gone | fake; real |
-| `DELETE /media/manifests/{id}` | 409 `manifest_in_use`, by `abandonPost` | `published` | fake |
-| `GET /posts/{id}`, by `abandonPost` | 200 | `published` | fake; real |
-| `GET /posts/{id}`, by `abandonPost` | 404 `post_not_found` | the manifests are deleted | fake; real |
-| `GET /posts/{id}`, by `abandonPost` | anything else | `retry` | fake |
+| `PUT /media/manifests/{manifest_id}` | 200 or 201 | registered | fake; real |
+| `PUT /media/manifests/{manifest_id}` | 422 `objects_missing`, `size_mismatch`, `hash_mismatch` with `objects` | those originals again under new grants, once per run, then the same manifest | fake |
+| `PUT /media/manifests/{manifest_id}` | 422 scan refusals (`image_location_metadata` and the others of the media module) | `refused` with the code, naming the images | fake; real, one test per code |
+| `PUT /media/manifests/{manifest_id}` | 409 `manifest_deleted` | `abandoned`; nothing new is signed | fake |
+| `PUT /media/manifests/{manifest_id}` | 409 `storage_full`, 422 `media_type_not_supported` and every other code | `refused` with the code and its `objects` | fake |
+| `PUT /posts/{post_id}` | 200 or 201 | `published` | fake; real |
+| `PUT /posts/{post_id}` | 409 `manifest_mismatch`, 422 `media_not_scanned` | the same manifest registered again, at most twice per run, and the same post | fake |
+| `PUT /posts/{post_id}` | any other refusal | `refused` with the code; the post is kept or cleared by "Convergence" below | fake, one test per row |
+| `DELETE /media/manifests/{manifest_id}` | 204, 404 `manifest_not_found` | gone | fake; real |
+| `DELETE /media/manifests/{manifest_id}` | 409 `manifest_in_use`, by `abandonPost` | `published` | fake |
+| `GET /posts/{post_id}`, by `abandonPost` | 200 | `published` | fake; real |
+| `GET /posts/{post_id}`, by `abandonPost` | 404 `post_not_found` | the manifests are deleted | fake; real |
+| `GET /posts/{post_id}`, by `abandonPost` | anything else | `retry` | fake |
 
 The real hub reaches no answer the fake covers alone without a wait or a fault the test cannot cause: an expired grant at the provider needs 15 minutes, and `reservation_lost` and `provider_failure` need a failing store.
 
@@ -283,13 +283,13 @@ Each original: `needs_grant`, `granted` (with `sent` once an upload under it may
 
 | Request | Sent when | Answer | Lost answer |
 |---|---|---|---|
-| `DELETE /media/manifests/{id}` | at the start, for each retired manifest | 204 or `manifest_not_found`: removed from `retired` | `retry`, the manifest stays retired |
+| `DELETE /media/manifests/{manifest_id}` | at the start, for each retired manifest | 204 or `manifest_not_found`: removed from `retired` | `retry`, the manifest stays retired |
 | `POST /media/grants` | an original is `needs_grant` | `granted`, `sent` false. A grant that has already expired by the device clock: `device_clock` | `retry`; the next run asks again, and an unused grant expires |
 | `POST {base}/v1/uploads` | `granted`, after `sent` is stored | 204: `held`. See "Upload and download" for the other codes | `HEAD` at once: 200 is `held`, otherwise `retry` with `sent` kept |
 | `HEAD {base}/v1/objects/{id}` | `granted` with `sent` | 200: `held`. 404: upload | `retry` |
-| `PUT /media/manifests/{id}` | all `held`, the manifest signed and stored | 200 or 201: registered. `manifest_deleted`: `abandoned`, nothing new is signed | `retry`; the next run sends the same manifest |
-| `PUT /posts/{id}` | registered (or no images), the post signed and stored | 200 or 201: `published`. A refusal: by `postAnswers`, below | `retry`; the next run sends the same post |
-| `GET /posts/{id}` | by `abandonPost`, if a post is signed | 200: `published`. 404 `post_not_found`: go on | `retry` |
+| `PUT /media/manifests/{manifest_id}` | all `held`, the manifest signed and stored | 200 or 201: registered. `manifest_deleted`: `abandoned`, nothing new is signed | `retry`; the next run sends the same manifest |
+| `PUT /posts/{post_id}` | registered (or no images), the post signed and stored | 200 or 201: `published`. A refusal: by `postAnswers`, below | `retry`; the next run sends the same post |
+| `GET /posts/{post_id}` | by `abandonPost`, if a post is signed | 200: `published`. 404 `post_not_found`: go on | `retry` |
 
 A refusal of the post clears it only when the answer proves that the hub holds no copy and will take none. The first copy of a post, refused with a readable answer below 500 other than 429, proves that, as no other copy went out; `post_deleted` is the exception, as below. For a later copy, `postAnswers` in `src/publish.ts` holds the meaning of each code of the posts module, by the order of the hub's checks (posts module README, "Publishing"):
 
@@ -321,7 +321,7 @@ What may change after which step:
 |---|---|
 | Nothing signed | deletes the retired manifests: `abandoned` |
 | Manifest signed or registered, no post | deletes it and the retired ones: `abandoned` |
-| Post signed (sent or not) | `GET /posts/{id}`: 200 is `published`; 404 goes on to delete the manifests, where `manifest_in_use` is `published` |
+| Post signed (sent or not) | `GET /posts/{post_id}`: 200 is `published`; 404 goes on to delete the manifests, where `manifest_in_use` is `published` |
 | A run in flight | the run's next save fails, and it ends with `superseded`. A manifest registration or a post it has in flight: see below |
 | Already abandoned | the same steps again; deleted manifests count as gone |
 
