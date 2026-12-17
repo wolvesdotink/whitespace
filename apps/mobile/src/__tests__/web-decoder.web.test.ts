@@ -1,0 +1,62 @@
+// The web build's image decoder, in a DOM whose image element and object
+// addresses stand in for the browser's: the Blob carries the signed type,
+// an address that fails to decode is revoked at once, and a decoded one
+// lives until its owner releases it, once.
+
+import { webDecoder } from "../images/webDecoder";
+
+const made: Blob[] = [];
+const revoked: string[] = [];
+let decodes = true;
+
+beforeEach(() => {
+  made.length = 0;
+  revoked.length = 0;
+  decodes = true;
+  Object.assign(URL, {
+    createObjectURL: (blob: Blob) => {
+      made.push(blob);
+      return `blob:test/${made.length}`;
+    },
+    revokeObjectURL: (uri: string) => {
+      revoked.push(uri);
+    },
+  });
+  Object.defineProperty(HTMLImageElement.prototype, "decode", {
+    configurable: true,
+    value: async () => {
+      if (!decodes) throw new DOMException("cannot decode", "EncodingError");
+    },
+  });
+  Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", {
+    configurable: true,
+    get: () => 640,
+  });
+  Object.defineProperty(HTMLImageElement.prototype, "naturalHeight", {
+    configurable: true,
+    get: () => 800,
+  });
+});
+
+const BYTES = Uint8Array.of(1, 2, 3, 4, 5);
+
+it("puts the bytes in a Blob of the signed type and reports the decoded size", async () => {
+  const image = await webDecoder(BYTES, "image/webp");
+  expect(made[0]?.type).toBe("image/webp");
+  expect(made[0]?.size).toBe(5);
+  expect(image).toMatchObject({ uri: "blob:test/1", width: 640, height: 800, bytes: 5 });
+  expect(revoked).toEqual([]);
+});
+
+it("revokes the address of bytes the browser cannot decode and gives nothing", async () => {
+  decodes = false;
+  expect(await webDecoder(BYTES, "image/png")).toBeNull();
+  expect(revoked).toEqual(["blob:test/1"]);
+});
+
+it("revokes the address once on release, however often it is released", async () => {
+  const image = await webDecoder(BYTES, "image/png");
+  image?.release();
+  image?.release();
+  expect(revoked).toEqual(["blob:test/1"]);
+});
