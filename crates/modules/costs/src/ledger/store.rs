@@ -8,7 +8,9 @@
 //! 1. `LOCK TABLE ledger_entries IN SHARE ROW EXCLUSIVE MODE`, which a
 //!    second take-in waits for and a read does not. So two take-ins at once
 //!    run one after the other, and the second sees what the first stored.
-//! 2. The currency and every entry of the source, read under the lock.
+//! 2. The currency, the stored entries the source names (as an entry or
+//!    in `corrects`) and the sum of each cost it corrects, read under the
+//!    lock. No other entry is read.
 //! 3. [`plan`] decides what to store, or refuses the whole source.
 //! 4. The currency, if the ledger had none, and the new entries, costs
 //!    before corrections. Then the commit.
@@ -30,9 +32,11 @@ use sqlx::{PgPool, Postgres, Transaction};
 use time::Date;
 use ws_core::AccountCount;
 
-use super::plan::{Booked, Plan, plan};
+use super::plan::{Booked, Plan, Stored, plan};
 use super::totals::{Entered, EntryKind};
-use super::{Category, CostSource, Currency, EntryId, Month, Note, Refusal, Source};
+use super::{
+    Category, Change, CostSource, Currency, EntryId, Month, Note, Refusal, Source, Sourced,
+};
 use crate::error::Failure;
 
 /// What a take-in did.
@@ -162,6 +166,62 @@ async fn insert(
     Ok(())
 }
 
+/// What the rules look at of the ledger for `entries` of `source`: the
+/// stored entries whose ids the entries name, as an entry or in
+/// `corrects`, and for each id named in `corrects` the sum of that cost and
+/// all its stored corrections. A take-in reads no other entry, so its cost
+/// grows with the file, not with the ledger.
+async fn stored(
+    tx: &mut Transaction<'static, Postgres>,
+    source: Source,
+    entries: &[Sourced],
+) -> Result<Stored, Failure> {
+    let corrected: Vec<&str> = entries
+        .iter()
+        .filter_map(|s| match s.entry.change() {
+            Change::Correction { corrects, .. } => Some(corrects.as_str()),
+            Change::Cost { .. } => None,
+        })
+        .collect();
+    let named: Vec<&str> = entries
+        .iter()
+        .map(|s| s.entry.id().as_str())
+        .chain(corrected.iter().copied())
+        .collect();
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, month, category, amount, corrects, note, entered_on \
+         FROM costs.ledger_entries WHERE source = $1 AND id = ANY($2)",
+    )
+    .bind(source.as_str())
+    .bind(&named)
+    .fetch_all(&mut **tx)
+    .await?;
+    let sums: Vec<(String, String)> = sqlx::query_as(
+        "SELECT coalesce(corrects, id), sum(amount)::text FROM costs.ledger_entries \
+         WHERE source = $1 AND (id = ANY($2) OR corrects = ANY($2)) GROUP BY 1",
+    )
+    .bind(source.as_str())
+    .bind(&corrected)
+    .fetch_all(&mut **tx)
+    .await?;
+    let bad = || Failure::Internal("a ledger sum the code cannot read");
+    Ok(Stored {
+        entries: rows
+            .into_iter()
+            .map(booked)
+            .collect::<Result<Vec<_>, _>>()?,
+        sums: sums
+            .into_iter()
+            .map(|(id, sum)| {
+                Ok((
+                    EntryId::parse(&id).ok_or_else(bad)?,
+                    sum.parse().map_err(|_| bad())?,
+                ))
+            })
+            .collect::<Result<_, Failure>>()?,
+    })
+}
+
 /// Takes in the entries of `source` on the UTC day `today`: all of them or
 /// none. See the module docs.
 pub(crate) async fn take_in(
@@ -178,17 +238,7 @@ pub(crate) async fn take_in(
         .execute(&mut *tx)
         .await?;
     let ledger_currency = currency(&mut tx).await?;
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, month, category, amount, corrects, note, entered_on \
-         FROM costs.ledger_entries WHERE source = $1",
-    )
-    .bind(source.source().as_str())
-    .fetch_all(&mut *tx)
-    .await?;
-    let stored = rows
-        .into_iter()
-        .map(booked)
-        .collect::<Result<Vec<_>, _>>()?;
+    let stored = stored(&mut tx, source.source(), &entries).await?;
     let Plan {
         currency: planned,
         new,

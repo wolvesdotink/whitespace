@@ -34,6 +34,9 @@ CREATE TABLE ledger_entries (
     CHECK (corrects IS NOT NULL OR amount > 0)
 );
 CREATE INDEX ledger_entries_month ON ledger_entries (month);
+-- A take-in sums the corrections of each cost its file corrects.
+CREATE INDEX ledger_entries_corrects ON ledger_entries (source, corrects)
+    WHERE corrects IS NOT NULL;
 
 -- The ledger's rows stay as they were taken in: an entry, the currency and
 -- a month's count of accounts never change and never go. The triggers

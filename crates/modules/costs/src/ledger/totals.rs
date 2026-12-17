@@ -116,7 +116,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::ledger::plan::{Booked, plan};
+    use crate::ledger::plan::{Booked, Stored, plan};
     use crate::ledger::{Currency, Entry, EntryId, Note, Sourced};
 
     #[test]
@@ -279,7 +279,7 @@ mod tests {
             }
             let later = days.get(round % files.len()).copied().unwrap_or_default();
             let on = day(TODAY) + time::Duration::days(i64::from(later));
-            let plan = plan(&ledger, Some(Currency::Eur), file, on)
+            let plan = plan(&Stored::whole(&ledger), Some(Currency::Eur), file, on)
                 .unwrap_or_else(|err| panic!("file {round}: {err:?}"));
             if round >= files.len() {
                 assert!(plan.new.is_empty(), "a second take-in added {:?}", plan.new);

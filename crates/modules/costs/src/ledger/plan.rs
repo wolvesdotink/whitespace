@@ -78,11 +78,40 @@ fn refusal(place: &str, reason: String) -> Refusal {
     Refusal::new(place, reason)
 }
 
-/// Checks `entries` against `stored`, the entries of the same source in the
-/// ledger, and `currency`, the ledger's currency if it has one. `today` is
+/// What a take-in reads of the ledger for one source: not every entry, only
+/// what the rules look at.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Stored {
+    /// The stored entries whose ids the source names, as an entry or in
+    /// `corrects`.
+    pub(crate) entries: Vec<Booked>,
+    /// For each stored cost the source names in `corrects`, the sum of the
+    /// cost and all its stored corrections, in minor units.
+    pub(crate) sums: BTreeMap<EntryId, i128>,
+}
+
+impl Stored {
+    /// What a take-in would read from a ledger of `entries`: all of them,
+    /// and the sum of every cost with its corrections. For tests.
+    #[cfg(test)]
+    pub(crate) fn whole(entries: &[Booked]) -> Self {
+        let mut sums: BTreeMap<EntryId, i128> = BTreeMap::new();
+        for booked in entries {
+            let target = booked.corrects.as_ref().unwrap_or(&booked.id);
+            *sums.entry(target.clone()).or_default() += i128::from(booked.amount);
+        }
+        Self {
+            entries: entries.to_vec(),
+            sums,
+        }
+    }
+}
+
+/// Checks `entries` against `stored`, what the ledger holds of the same
+/// source, and `currency`, the ledger's currency if it has one. `today` is
 /// the UTC day of the take-in; its month is the latest a cost may be for.
 pub(crate) fn plan(
-    stored: &[Booked],
+    stored: &Stored,
     currency: Option<Currency>,
     entries: &[Sourced],
     today: Date,
@@ -92,8 +121,11 @@ pub(crate) fn plan(
         return Err(vec![Refusal::new("source", "it holds no entry")]);
     };
     let current = Month::of(today);
-    let stored_by_id: BTreeMap<&EntryId, &Booked> =
-        stored.iter().map(|booked| (&booked.id, booked)).collect();
+    let stored_by_id: BTreeMap<&EntryId, &Booked> = stored
+        .entries
+        .iter()
+        .map(|booked| (&booked.id, booked))
+        .collect();
 
     // The first entry of each id, by its place; a later one with the same
     // values is the same entry, with other values it is refused.
@@ -222,13 +254,11 @@ pub(crate) fn plan(
     }
 
     // A cost and its corrections never sum to less than zero.
-    let mut sums: BTreeMap<&EntryId, i128> = BTreeMap::new();
-    for booked in stored.iter().chain(new_costs.iter().map(|(_, b)| b)) {
-        if booked.corrects.is_none() {
-            *sums.entry(&booked.id).or_default() += i128::from(booked.amount);
-        }
+    let mut sums: BTreeMap<&EntryId, i128> = stored.sums.iter().map(|(id, n)| (id, *n)).collect();
+    for (_, booked) in &new_costs {
+        *sums.entry(&booked.id).or_default() += i128::from(booked.amount);
     }
-    for booked in stored.iter().chain(new_corrections.iter().map(|(_, b)| b)) {
+    for (_, booked) in &new_corrections {
         if let Some(target) = &booked.corrects {
             *sums.entry(target).or_default() += i128::from(booked.amount);
         }
@@ -336,7 +366,12 @@ mod tests {
     const TODAY: &str = "2026-12-17";
 
     fn run(stored: &[Booked], entries: &[Sourced]) -> Result<Plan, Vec<Refusal>> {
-        plan(stored, Some(Currency::Eur), entries, day(TODAY))
+        plan(
+            &Stored::whole(stored),
+            Some(Currency::Eur),
+            entries,
+            day(TODAY),
+        )
     }
 
     fn places(result: Result<Plan, Vec<Refusal>>) -> Vec<String> {
@@ -463,8 +498,12 @@ mod tests {
         let file = [cost("line 1", "a", "2026-11", 1), usd.clone()];
         assert_eq!(places(run(&[], &file)), ["line 2"]);
         // A ledger without a currency takes the first entry's.
-        let plan = plan(&[], None, &[usd], day(TODAY)).unwrap_or_else(|err| panic!("{err:?}"));
+        let plan = plan(&Stored::default(), None, &[usd], day(TODAY))
+            .unwrap_or_else(|err| panic!("{err:?}"));
         assert_eq!(plan.currency, Currency::Usd);
-        assert_eq!(places(super::plan(&[], None, &[], day(TODAY))), ["source"]);
+        assert_eq!(
+            places(super::plan(&Stored::default(), None, &[], day(TODAY))),
+            ["source"]
+        );
     }
 }

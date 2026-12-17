@@ -375,6 +375,36 @@ async fn a_late_cost_shows_in_entered_on_its_day(pool: PgPool) {
     assert_eq!(sum_to("2030-02-14").to_string(), month["total_cost_minor"]);
 }
 
+/// A take-in reads only the entries its file names, but a correction still
+/// counts every stored correction of its cost: two falls of 6.00 of a cost
+/// of 10.00, in two files, would sum to -2.00, and the second is refused.
+#[sqlx::test(migrations = false)]
+async fn a_correction_counts_the_stored_corrections_of_its_cost(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let first = file(&[
+        cost("c", "2029-11", "other", "10.00"),
+        cost("other", "2029-11", "other", "1.00"),
+    ]);
+    assert_eq!(taken(site.take_in(&first).await), (2, 0));
+    assert_eq!(
+        taken(site.take_in(&correction("fall-1", "c", "-6.00")).await),
+        (1, 0)
+    );
+    let refused = refusals(site.take_in(&correction("fall-2", "c", "-6.00")).await);
+    assert_eq!(
+        refused,
+        [
+            "line 1: with its corrections, c would sum to -2.00 EUR. A cost and its corrections \
+          never sum to less than zero"
+        ]
+    );
+    assert_eq!(
+        taken(site.take_in(&correction("fall-3", "c", "-4.00")).await),
+        (1, 0)
+    );
+    assert_eq!(site.ledger().await.len(), 4);
+}
+
 /// No statement of the hub can change or remove a row of the ledger's
 /// three tables: an entry, the currency or a month's number of accounts.
 #[sqlx::test(migrations = false)]
