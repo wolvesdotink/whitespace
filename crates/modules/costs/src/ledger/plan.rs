@@ -410,13 +410,22 @@ mod tests {
 
     #[test]
     fn a_correction_of_nothing_or_of_a_correction_is_refused() {
+        // Rises, so that no sum below zero refuses them for another reason.
         let file = [
             cost("line 1", "a", "2026-11", 100),
-            correction("line 2", "b", "a", -1),
-            correction("line 3", "c", "b", -1),
-            correction("line 4", "d", "nothing", -1),
+            correction("line 2", "b", "a", 1),
+            correction("line 3", "c", "b", 1),
+            correction("line 4", "d", "nothing", 1),
         ];
         assert_eq!(places(run(&[], &file)), ["line 3", "line 4"]);
+        // The same with the correction it names in the ledger already.
+        let stored = run(&[], &file[..2])
+            .unwrap_or_else(|err| panic!("{err:?}"))
+            .new;
+        assert_eq!(
+            places(run(&stored, &[correction("line 1", "c", "b", 1)])),
+            ["line 1"]
+        );
     }
 
     #[test]
