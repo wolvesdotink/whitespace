@@ -193,6 +193,12 @@ describe("the author's list of who likes a post", () => {
     expect(await api.readLikers(P1, null)).toEqual({ ok: true, value: null });
   });
 
+  it("takes a 404 with another code for a refusal, not for a post that is gone", async () => {
+    const { hub, api } = await signedIn();
+    hub.queue("GET /social/post-likes/{post_id}/likers", problem(404, "not_found"));
+    expect(await api.readLikers(P1, null)).toEqual({ ok: false, problem: { kind: "refused" } });
+  });
+
   it.each([
     ["another post's list", { post_id: P2, total: 1, accounts: [{ account: B }] }],
     ["a total that is not a whole number", { post_id: P1, total: 1.5, accounts: [] }],

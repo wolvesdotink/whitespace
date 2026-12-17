@@ -180,6 +180,15 @@ describe("reading the likes of shown posts", () => {
     ]);
   });
 
+  it("claims nothing for a post the hub's answer left out", async () => {
+    const { memory, store } = setup(2);
+    memory.queue("readLikes", { ok: true, value: new Map([["p0", true]]) });
+    store.show({}, ["p0", "p1"]);
+    await flush();
+    expect(shown(store, "p0")).toBe("on");
+    expect(store.get("p1")).toEqual({ kind: "unread", problem: { kind: "unexpected" } });
+  });
+
   it("takes a tap while the state loads for nothing", async () => {
     const { memory, store } = setup(1);
     memory.queue("readLikes", new Promise(() => {}));
