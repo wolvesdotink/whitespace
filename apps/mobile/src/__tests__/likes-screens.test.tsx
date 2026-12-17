@@ -371,6 +371,19 @@ describe("the author's list of who liked", () => {
     expect(memory.count(`GET /social/post-likes/${O1}/likers`)).toBe(2);
   });
 
+  it("shows the total of the page that arrived last", async () => {
+    const memory = memoryApi(likedWorld([C, B, D]));
+    memory.queue(
+      "readLikers",
+      { ok: true, value: { total: 5, accounts: [C, B], nextCursor: "n" } },
+      { ok: true, value: { total: 6, accounts: [D], nextCursor: "m" } },
+    );
+    await renderLikers(memory);
+    expect(await screen.findByText("5 people like this post.")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["people.loadMore"] }));
+    expect(await screen.findByText("6 people like this post.")).toBeOnTheScreen();
+  });
+
   it("leaves out an account deleted since its like, which the total still counts", async () => {
     const memory = memoryApi(likedWorld([C, B], { deleted: new Set([B]) }));
     await renderLikers(memory);

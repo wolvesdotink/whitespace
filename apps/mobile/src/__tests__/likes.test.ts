@@ -4,7 +4,7 @@
 // received.
 
 import type { Outcome } from "../session/controller";
-import type { Problem } from "../session/problems";
+import { messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import { Announcer } from "../state/announcer";
 import { LikeStore } from "../state/likes";
@@ -143,6 +143,43 @@ describe("reading the likes of shown posts", () => {
     ]);
   });
 
+  it("reads again only the posts whose read failed, not those the hub answered", async () => {
+    const { memory, store } = setup(2, ["p1"]);
+    memory.queue("readLikes", refused({ kind: "unreachable" }));
+    store.show({}, ["p0"]);
+    await flush();
+    store.show({}, ["p1"]);
+    await flush();
+    expect(shown(store, "p0")).toBe("unread");
+    expect(shown(store, "p1")).toBe("on");
+    store.toggle("p0");
+    await flush();
+    expect(shown(store, "p0")).toBe("off");
+    expect(likeRequests(memory)).toEqual([
+      "GET /social/post-likes?post_ids=p0",
+      "GET /social/post-likes?post_ids=p1",
+      "GET /social/post-likes?post_ids=p0",
+    ]);
+  });
+
+  it("lets go of a post a screen no longer lists, and reads it when the screen lists it again", async () => {
+    const { memory, store } = setup(2, ["p0"]);
+    const feed = {};
+    store.show(feed, ["p0", "p1"]);
+    await flush();
+    // A refresh or a removal: the screen lists only p1 now.
+    store.show(feed, ["p1"]);
+    expect(shown(store, "p0")).toBe("loading");
+    expect(shown(store, "p1")).toBe("off");
+    store.show(feed, ["p0", "p1"]);
+    await flush();
+    expect(shown(store, "p0")).toBe("on");
+    expect(likeRequests(memory)).toEqual([
+      "GET /social/post-likes?post_ids=p0,p1",
+      "GET /social/post-likes?post_ids=p0",
+    ]);
+  });
+
   it("takes a tap while the state loads for nothing", async () => {
     const { memory, store } = setup(1);
     memory.queue("readLikes", new Promise(() => {}));
@@ -255,6 +292,7 @@ describe("liking and taking back", () => {
   it.each([
     ["a lost answer", { kind: "unreachable" } as Problem],
     ["a hub error", { kind: "server" } as Problem],
+    ["an answer the app cannot read", { kind: "unexpected" } as Problem],
   ])("shows neither state after %s, and sends the choice again on a tap", async (_, problem) => {
     const { memory, store, said } = setup(1);
     store.show({}, ["p0"]);
@@ -265,7 +303,7 @@ describe("liking and taking back", () => {
     // The like may have arrived: a heart either way would be a claim.
     expect(shown(store, "p0")).toBe("unsure");
     expect(store.get("p0")).toMatchObject({ on: true, problem });
-    expect(said()).toBe(problem.kind === "unreachable" ? "problem.unreachable" : "problem.server");
+    expect(said()).toBe(messageOf(problem).id);
     expect(likeRequests(memory).slice(1)).toEqual(["PUT /social/post-likes/p0"]);
     store.toggle("p0");
     await flush();
