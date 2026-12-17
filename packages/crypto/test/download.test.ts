@@ -175,13 +175,11 @@ test("a network failure, a failing directory and an abort", async () => {
 class FakeTimers {
   readonly #pending = new Map<number, { callback: () => void; ms: number }>();
   #next = 0;
-  readonly setTimeout = (callback: () => void, ms: number): unknown => {
+  readonly after = (ms: number, callback: () => void): (() => void) => {
     this.#next += 1;
-    this.#pending.set(this.#next, { callback, ms });
-    return this.#next;
-  };
-  readonly clearTimeout = (handle: unknown): void => {
-    this.#pending.delete(Number(handle));
+    const id = this.#next;
+    this.#pending.set(id, { callback, ms });
+    return () => this.#pending.delete(id);
   };
   /** The delays of the timers that are set, in order. */
   delays(): number[] {
@@ -251,9 +249,10 @@ describe("time limits", () => {
       addresses: async () => ["https://one.test"],
       fetch: drip,
       timers: {
-        setTimeout: (callback, ms) => (ms === whole ? setImmediate(callback) : 0),
-        clearTimeout: (handle) => {
-          if (typeof handle === "object") clearImmediate(handle as NodeJS.Immediate);
+        after: (ms, callback) => {
+          if (ms !== whole) return () => undefined;
+          const handle = setImmediate(callback);
+          return () => clearImmediate(handle);
         },
       },
     });

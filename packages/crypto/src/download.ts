@@ -169,13 +169,15 @@ export const downloadLimits = Object.freeze({ firstByteMs: 30_000, bytesPerSecon
 
 /** The timers a download uses: the platform's by default, fakes in tests. */
 export interface Timers {
-  setTimeout(callback: () => void, ms: number): unknown;
-  clearTimeout(handle: unknown): void;
+  /** Calls `callback` after `ms` milliseconds, unless the returned function is called first. */
+  after(ms: number, callback: () => void): () => void;
 }
 
 const platformTimers: Timers = {
-  setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
-  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+  after: (ms, callback) => {
+    const handle = globalThis.setTimeout(callback, ms);
+    return () => globalThis.clearTimeout(handle);
+  },
 };
 
 /** What happened at one address. */
@@ -317,11 +319,11 @@ async function fetchChecked(
     expire(new TimedOut());
     controller.abort();
   };
-  const whole = timers.setTimeout(
-    stop,
+  const cancelWhole = timers.after(
     downloadLimits.firstByteMs + Math.ceil((size * 1000) / downloadLimits.bytesPerSecond),
+    stop,
   );
-  const firstByte = timers.setTimeout(stop, downloadLimits.firstByteMs);
+  const cancelFirstByte = timers.after(downloadLimits.firstByteMs, stop);
   const timed = <T>(wait: Promise<T>): Promise<T> => Promise.race([wait, expired]);
   const check = crypto.objectCheck(fromHex(original), size);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -330,7 +332,7 @@ async function fetchChecked(
     const response = await timed(
       fetchImpl(url, { ...providerRequest, method: "GET", signal: controller.signal }),
     );
-    timers.clearTimeout(firstByte);
+    cancelFirstByte();
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => undefined);
       return { ok: false, outcome: "status", status: response.status };
@@ -362,8 +364,8 @@ async function fetchChecked(
     }
     return { ok: false, outcome: "network", status: reader === undefined ? null : 200 };
   } finally {
-    timers.clearTimeout(firstByte);
-    timers.clearTimeout(whole);
+    cancelFirstByte();
+    cancelWhole();
     signal?.removeEventListener("abort", forward);
     check.dispose();
   }
