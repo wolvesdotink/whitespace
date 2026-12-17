@@ -25,6 +25,7 @@ import {
   systemClock,
   type WhitespaceCrypto,
 } from "../src/index.ts";
+import { Drafts } from "./drafts.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
 import { exifLocation, png } from "./png.ts";
 
@@ -127,6 +128,7 @@ function publisher(account: Account, image: Uint8Array, fetch: FetchFunction) {
     signer: account.session.signer(),
     fetch,
   });
+  const drafts = new Drafts();
   return (pending: PendingPost) =>
     publishPost({
       crypto,
@@ -134,10 +136,15 @@ function publisher(account: Account, image: Uint8Array, fetch: FetchFunction) {
       client,
       fetch,
       clock: systemClock,
-      pending,
+      pending: drafts.put(pending),
       bytes: async () => image,
-      save: async () => {},
+      save: drafts.save,
     });
+}
+
+function abandon(account: Account, pending: PendingPost) {
+  const drafts = new Drafts();
+  return abandonPost({ client: account.client, pending: drafts.put(pending), save: drafts.save });
 }
 
 function expectPublished(result: PublishResult): Extract<PublishResult, { kind: "published" }> {
@@ -268,7 +275,8 @@ test.each([
     expect(result.kind).toBe("published");
     expect(log).toContain(`HEAD /hosted-storage/v1/objects/${crypto.contentIdText(image)}`);
   } else {
-    expect(result).toMatchObject({ kind: "retry", reason: "network" });
+    if (result.kind !== "retry") throw new Error(`expected retry, got ${result.kind}`);
+    expect(result.reason).toBe("network");
     result = await run(result.pending);
   }
   const published = expectPublished(result);
@@ -295,7 +303,7 @@ test("an abandoned post leaves no manifest at the hub", async () => {
   if (result.kind !== "retry") throw new Error(`expected retry, got ${result.kind}`);
   expect(result.pending.manifest).not.toBeNull();
   // The hub published the post, so the manifest stays, and abandoning says so.
-  expect(await abandonPost(author.client, result.pending)).toEqual({
+  expect(await abandon(author, result.pending)).toEqual({
     kind: "published",
     postId: result.pending.post?.id ?? null,
   });
@@ -312,7 +320,7 @@ test("an abandoned post leaves no manifest at the hub", async () => {
   if (stopped.kind !== "retry") throw new Error(`expected retry, got ${stopped.kind}`);
   const id = stopped.pending.manifest?.id;
   if (id === undefined) throw new Error("no manifest was registered");
-  expect(await abandonPost(author.client, stopped.pending)).toEqual({ kind: "abandoned" });
+  expect(await abandon(author, stopped.pending)).toEqual({ kind: "abandoned" });
   const read = await author.client.get("/media/manifests/{manifest_id}", {
     path: { manifest_id: id },
   });

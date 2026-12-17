@@ -60,7 +60,14 @@ export class World {
   readonly manifests = new Map<string, string>();
   /** Posts the hub published, by id. */
   readonly posts = new Map<string, string>();
+  /** Manifests deleted, in order. A deleted id is never accepted again. */
   readonly deleted: string[] = [];
+  /**
+   * Manifests a published post names. The fake reads no envelope, so a
+   * post counts as naming every manifest the hub held when it took it: a
+   * test world holds the manifests of one draft.
+   */
+  readonly inUse = new Set<string>();
   /** The hub's clock, for grant expiry. */
   now: number;
   #grants = 0;
@@ -114,6 +121,8 @@ export class World {
       const body = JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as {
         content_id: string;
       };
+      // A real hub limits grants per account: a loop ends here, not in a hung test.
+      if (this.#grants >= 50) return problem(429, "rate_limited");
       this.#grants += 1;
       return json(200, {
         // The fake provider reads the content id from its grants.
@@ -143,6 +152,7 @@ export class World {
     if (manifest !== null) {
       const id = manifest[1] ?? "";
       if (method === "DELETE") {
+        if (this.inUse.has(id)) return problem(409, "manifest_in_use");
         if (!this.manifests.delete(id)) return problem(404, "manifest_not_found");
         this.deleted.push(id);
         return new Response(null, { status: 204 });
@@ -152,15 +162,22 @@ export class World {
           manifest: string;
         }
       ).manifest;
+      if (this.deleted.includes(id)) return problem(409, "manifest_deleted");
       const known = this.manifests.has(id);
       this.manifests.set(id, envelope);
       return json(known ? 200 : 201, { manifest_id: id, received_at: this.now, expires_at: null });
     }
     const post = url.match(/^\/posts\/([0-9a-f]{66})$/);
+    if (post !== null && method === "GET") {
+      const id = post[1] ?? "";
+      if (!this.posts.has(id)) return problem(404, "post_not_found");
+      return json(200, { post_id: id, post: "", publication: "", manifest: null });
+    }
     if (post !== null && method === "PUT") {
       const id = post[1] ?? "";
       const known = this.posts.has(id);
       this.posts.set(id, id);
+      for (const manifest of this.manifests.keys()) this.inUse.add(manifest);
       return json(known ? 200 : 201, {
         post_id: id,
         publication: toBase64Url(new Uint8Array([1, 2, 3])),

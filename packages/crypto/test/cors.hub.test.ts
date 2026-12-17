@@ -257,7 +257,7 @@ test("a page on another origin publishes an image, and another page verifies and
     clock: systemClock,
     pending: draft.pending,
     bytes: async () => image,
-    save: async () => {},
+    save: async () => true,
   });
   if (published.kind !== "published") throw new Error(JSON.stringify(published));
   // The grant, the upload with its grant header and type, the manifest and

@@ -4,18 +4,22 @@
 
 import { createApiClient } from "@whitespace/api-client";
 import {
+  type Abandoned,
   abandonPost,
   type Clock,
+  isSafeAddress,
   loadCrypto,
   type PendingPost,
   type PostDraft,
   type PublishResult,
+  postAnswers,
   preparePost,
   publishPost,
   revisePost,
   type Session,
   type WhitespaceCrypto,
 } from "../src/index.ts";
+import { Drafts } from "./drafts.ts";
 import { loadFixture } from "./helpers.ts";
 import { hubUrl, problem, World } from "./world.ts";
 
@@ -67,20 +71,27 @@ function prepared(draft: PostDraft = draftWith([first, second])): PendingPost {
 
 interface Harness {
   world: World;
+  drafts: Drafts;
+  /** Every value the store kept, in order. */
   saved: PendingPost[];
+  /** Puts `pending` in the store, as the app does with the value it runs, and publishes it. */
   run: (pending: PendingPost, signal?: AbortSignal) => Promise<PublishResult>;
+  /** Publishes what the store holds now, as a second tab or a second call does. */
+  again: () => Promise<PublishResult>;
+  /** Abandons what the store holds now, or `pending` once put in the store. */
+  abandon: (pending?: PendingPost) => Promise<Abandoned>;
 }
 
-function harness(images: readonly Uint8Array[] = [first, second]): Harness {
-  const world = new World(now);
-  const saved: PendingPost[] = [];
+function harness(images: readonly Uint8Array[] = [first, second], hubClock: number = now): Harness {
+  const world = new World(hubClock);
+  const drafts = new Drafts();
   const client = createApiClient({
     baseUrl: hubUrl,
     fetch: world.fetch,
     signer: session.signer(clock),
   });
   const byId = new Map(images.map((bytes) => [crypto.contentIdText(bytes), bytes]));
-  const run = (pending: PendingPost, signal?: AbortSignal) =>
+  const publish = (pending: PendingPost, signal?: AbortSignal) =>
     publishPost({
       crypto,
       session,
@@ -89,13 +100,22 @@ function harness(images: readonly Uint8Array[] = [first, second]): Harness {
       clock,
       pending,
       bytes: async (id) => byId.get(id) ?? new Uint8Array(),
-      save: async (value) => {
-        // What the app's draft store would write, read back.
-        saved.push(JSON.parse(JSON.stringify(value)) as PendingPost);
-      },
+      save: drafts.save,
       ...(signal !== undefined && { signal }),
     });
-  return { world, saved, run };
+  return {
+    world,
+    drafts,
+    saved: drafts.saved,
+    run: (pending, signal) => publish(drafts.put(pending), signal),
+    again: () => publish(drafts.current()),
+    abandon: (pending) =>
+      abandonPost({
+        client,
+        pending: pending === undefined ? drafts.current() : drafts.put(pending),
+        save: drafts.save,
+      }),
+  };
 }
 
 function expectPublished(result: PublishResult): Extract<PublishResult, { kind: "published" }> {
@@ -115,7 +135,8 @@ function expectConverged(world: World): void {
 
 test("a post with two images is uploaded, registered and published", async () => {
   const world = new World(now);
-  const saved: PendingPost[] = [];
+  const drafts = new Drafts();
+  const saved = drafts.saved;
   const progress: string[] = [];
   const result = expectPublished(
     await publishPost({
@@ -128,11 +149,9 @@ test("a post with two images is uploaded, registered and published", async () =>
       }),
       fetch: world.fetch,
       clock,
-      pending: prepared(),
+      pending: drafts.put(prepared()),
       bytes: async (id) => (id === crypto.contentIdText(first) ? first : second),
-      save: async (value) => {
-        saved.push(value);
-      },
+      save: drafts.save,
       onProgress: (p) =>
         progress.push(`${p.stage} ${p.held}/${p.total} ${p.heldBytes}/${p.totalBytes}`),
     }),
@@ -248,6 +267,30 @@ describe("the hub's grant answers", () => {
     });
   });
 
+  test.each([
+    ["the request's key", 401],
+    ["the key that signed", 403],
+  ])("a device the hub no longer accepts, by %s, is told so", async (_, status) => {
+    const { world, run } = harness();
+    world.once("POST /media/grants", () => problem(status, "wrong_signer"));
+    expect(await run(prepared())).toMatchObject({
+      kind: "refused",
+      refusal: { code: "device_not_accepted" },
+    });
+  });
+
+  test.each(["expired", "not_yet_valid"])(
+    "a request time outside the hub's window (%s) is the device clock",
+    async (code) => {
+      const { world, run } = harness();
+      world.once("POST /media/grants", () => problem(401, code));
+      expect(await run(prepared())).toMatchObject({
+        kind: "refused",
+        refusal: { code: "device_clock" },
+      });
+    },
+  );
+
   test("unavailable and hosted_storage_off", async () => {
     const { world, run } = harness();
     world.once("POST /media/grants", () => problem(503, "unavailable", {}, { "Retry-After": "2" }));
@@ -332,6 +375,18 @@ describe("the provider's upload answers", () => {
     expect(late.world.sent("POST provider:/v1/uploads")).toHaveLength(2);
   });
 
+  test("a device clock ahead of the hub's by more than a grant's life stops after one grant", async () => {
+    // The hub clock is 1000 seconds behind the device's: every grant it
+    // gives has expired by the device clock.
+    const { world, run } = harness([first], now - 1000);
+    expect(await run(prepared(draftWith([first])))).toMatchObject({
+      kind: "refused",
+      refusal: { code: "device_clock", objects: [crypto.contentIdText(first)] },
+    });
+    expect(world.sent("POST /media/grants")).toHaveLength(1);
+    expect(world.sent("POST provider:")).toHaveLength(0);
+  });
+
   test("a grant refused again under a new grant stops the run", async () => {
     const { world, run } = harness([first]);
     world.once("POST provider:/v1/uploads", () => problem(403, "grant_refused"));
@@ -410,7 +465,7 @@ describe("the provider's upload answers", () => {
       clock,
       pending: prepared(draftWith([first])),
       bytes: async () => given(),
-      save: async () => undefined,
+      save: async () => true,
     });
     expect(result).toMatchObject({
       kind: "refused",
@@ -490,14 +545,6 @@ describe("the hub's registration answers", () => {
       refusal: { code: "media_type_not_supported", objects: ["ab"] },
     });
   });
-
-  test("a manifest deleted elsewhere is signed again", async () => {
-    const { world, run } = harness();
-    world.once("PUT /media/manifests/", () => problem(409, "manifest_deleted"));
-    expectPublished(await run(prepared()));
-    expect(new Set(world.sent("PUT /media/manifests/").map((r) => r.url)).size).toBe(2);
-    expect(world.manifests.size).toBe(1);
-  });
 });
 
 describe("the hub's post answers", () => {
@@ -509,19 +556,95 @@ describe("the hub's post answers", () => {
     expectConverged(world);
   });
 
-  test("a refusal clears the signed post, so the draft can change", async () => {
-    const { world, saved, run } = harness();
-    world.once("PUT /posts/", () => problem(409, "post_deleted"));
-    expect(await run(prepared())).toMatchObject({
-      kind: "refused",
-      refusal: { code: "post_deleted" },
-    });
-    expect(saved.at(-1)?.post).toBeNull();
+  test("a refusal of the first copy clears the signed post, so the draft can change", async () => {
+    const { world, drafts, run } = harness();
     world.once("PUT /posts/", () => problem(422, "too_long", { block: 0 }));
     expect(await run(prepared())).toMatchObject({
       kind: "refused",
       refusal: { code: "too_long", block: 0 },
     });
+    expect(drafts.current().post).toBeNull();
+  });
+
+  test("a refusal after a lost answer keeps the post the hub took", async () => {
+    const { world, drafts, run, again } = harness();
+    world.lose("PUT /posts/");
+    await run(prepared());
+    // The device was signed out before the next run.
+    world.once("PUT /posts/", () => problem(403, "wrong_signer"));
+    expect(await again()).toMatchObject({
+      kind: "refused",
+      refusal: { code: "device_not_accepted" },
+    });
+    expect(drafts.current().post).not.toBeNull();
+    expect(revisePost(crypto, drafts.current(), draftWith([first, second], "Other."))).toEqual({
+      ok: false,
+      fault: { code: "post_signed" },
+    });
+    expect(world.posts.size).toBe(1);
+  });
+
+  // The status the posts module gives each code (its README, "Refusals").
+  const statuses: Record<string, number> = {
+    wrong_signer: 403,
+    bad_signature: 403,
+    wrong_account: 403,
+    manifest_mismatch: 409,
+    media_not_scanned: 409,
+    post_deleted: 409,
+    post_not_found: 404,
+    account_deleted: 410,
+    malformed: 400,
+    over_limit: 400,
+    unknown_version: 400,
+    unknown_critical_extension: 400,
+    unsupported_algorithm: 400,
+    wrong_structure_type: 400,
+    post_id_mismatch: 400,
+    invalid_cursor: 400,
+    invalid_limit: 400,
+  };
+
+  /** A text post whose first copy got no answer, then a later copy answered with `answer`. */
+  async function laterCopy(answer: () => Response) {
+    const { world, drafts, run, again } = harness([]);
+    world.once("PUT /posts/", () => {
+      throw new TypeError("the connection broke");
+    });
+    await run(prepared(draftWith([], "Words.")));
+    const signed = drafts.current().post;
+    world.once("PUT /posts/", answer);
+    const result = await again();
+    return { result, signed, kept: drafts.current().post };
+  }
+
+  test.each(Object.entries(postAnswers))(
+    "a later copy refused with %s leaves the post %s",
+    async (code, standing) => {
+      const { result, signed, kept } = await laterCopy(() => problem(statuses[code] ?? 422, code));
+      expect(result.kind).toBe("refused");
+      expect(kept).toEqual(standing === "not_published" ? null : signed);
+    },
+  );
+
+  test.each([
+    ["a refused request signature", 401, "bad_signature", "refused", true],
+    ["a body over the limit", 413, "over_limit", "refused", false],
+    ["a wait", 429, "rate_limited", "retry", true],
+    ["a server failure", 500, "internal", "retry", true],
+    ["a code this client does not know", 409, "newer_code", "refused", true],
+  ])("a later copy answered with %s: %s, post kept %s", async (_, status, code, kind, keep) => {
+    const { result, signed, kept } = await laterCopy(() => problem(status, code));
+    expect(result.kind).toBe(kind);
+    expect(kept).toEqual(keep ? signed : null);
+  });
+
+  test.each(Object.keys(postAnswers))("a refusal of the first copy with %s", async (code) => {
+    const { world, drafts, run } = harness([]);
+    world.once("PUT /posts/", () => problem(statuses[code] ?? 422, code));
+    expect((await run(prepared(draftWith([], "Words.")))).kind).toBe("refused");
+    // No other copy went out, so the hub holds none; post_deleted says it once did.
+    expect(drafts.current().post === null).toBe(code !== "post_deleted");
   });
 
   test("a lost post answer keeps the post, and the draft cannot change until it settles", async () => {
@@ -582,51 +705,181 @@ test("a draft fault comes back before anything is sent", () => {
 
 describe("abandoning", () => {
   test("deletes the manifest and every manifest given up", async () => {
-    const { world, saved, run } = harness();
+    const { world, drafts, run, abandon } = harness();
     world.once("PUT /posts/", () => problem(422, "invalid_format", { block: 0 }));
     await run(prepared());
-    const stopped = saved.at(-1) ?? prepared();
-    const client = createApiClient({
-      baseUrl: hubUrl,
-      fetch: world.fetch,
-      signer: session.signer(clock),
-    });
-    expect(await abandonPost(client, stopped)).toEqual({ kind: "abandoned" });
+    const stopped = drafts.current();
+    expect(stopped.post).toBeNull();
+    expect(await abandon()).toEqual({ kind: "abandoned" });
     expect(world.manifests.size).toBe(0);
     // Again, after a lost answer: the manifest is gone, which is the same.
-    expect(await abandonPost(client, stopped)).toEqual({ kind: "abandoned" });
+    expect(await abandon(stopped)).toEqual({ kind: "abandoned" });
+    // An abandoned value never publishes, and cannot be revised.
+    expect(await run(drafts.current())).toEqual({ kind: "abandoned" });
+    expect(revisePost(crypto, drafts.current(), draftWith([first, second]))).toEqual({
+      ok: false,
+      fault: { code: "abandoned" },
+    });
+    expect(world.posts.size).toBe(0);
   });
 
-  test("a published post keeps its manifest", async () => {
-    const { world, saved, run } = harness();
+  test("a post with images whose answer was lost is published, and its manifest stays", async () => {
+    const { world, drafts, run, abandon } = harness();
     world.lose("PUT /posts/");
     await run(prepared());
-    const stopped = saved.at(-1) ?? prepared();
-    const client = createApiClient({
-      baseUrl: hubUrl,
-      fetch: world.fetch,
-      signer: session.signer(clock),
+    const stopped = drafts.current();
+    expect(await abandon()).toEqual({ kind: "published", postId: stopped.post?.id });
+    expect(world.manifests.size).toBe(1);
+  });
+
+  test("a text post whose answer was lost is published, and abandoning says so", async () => {
+    const { world, drafts, run, abandon } = harness([]);
+    world.lose("PUT /posts/");
+    expect(await run(prepared(draftWith([], "Only words.")))).toMatchObject({
+      kind: "retry",
+      reason: "network",
     });
-    world.once("DELETE /media/manifests/", () => problem(409, "manifest_in_use"));
-    expect(await abandonPost(client, stopped)).toEqual({
-      kind: "published",
-      postId: stopped.post?.id,
+    const postId = drafts.current().post?.id;
+    expect(await abandon()).toEqual({ kind: "published", postId });
+    expect(world.posts.size).toBe(1);
+    // The question is the public read: it carries no signature.
+    const [read] = world.sent("GET /posts/");
+    expect(new Headers(read?.init.headers).has("whitespace-signature")).toBe(false);
+  });
+
+  test("a text post the hub never took is abandoned after the hub said so", async () => {
+    const { world, run, abandon } = harness([]);
+    world.once("PUT /posts/", () => {
+      throw new TypeError("offline");
     });
+    await run(prepared(draftWith([], "Only words.")));
+    expect(await abandon()).toEqual({ kind: "abandoned" });
+    expect(world.sent("GET /posts/")).toHaveLength(1);
   });
 
   test("an unreachable hub leaves the value to try again", async () => {
-    const { world, saved, run } = harness();
+    const { world, drafts, run, abandon } = harness();
     world.once("PUT /posts/", () => problem(422, "invalid_format", { block: 0 }));
     await run(prepared());
-    const stopped = saved.at(-1) ?? prepared();
-    const client = createApiClient({
-      baseUrl: hubUrl,
-      fetch: world.fetch,
-      signer: session.signer(clock),
-    });
     world.once("DELETE /media/manifests/", () => {
       throw new TypeError("offline");
     });
-    expect(await abandonPost(client, stopped)).toMatchObject({ kind: "retry", pending: stopped });
+    const result = await abandon();
+    expect(result).toMatchObject({ kind: "retry", pending: drafts.current() });
+    expect(world.manifests.size).toBe(1);
+    expect(await abandon()).toEqual({ kind: "abandoned" });
+    expect(world.manifests.size).toBe(0);
   });
+
+  test("a hub that cannot say whether it has the post leaves the manifest", async () => {
+    const { world, run, abandon } = harness();
+    world.once("PUT /posts/", () => {
+      throw new TypeError("offline");
+    });
+    await run(prepared());
+    world.once("GET /posts/", () => problem(503, "unavailable"));
+    expect(await abandon()).toMatchObject({ kind: "retry" });
+    expect(world.sent("DELETE /media/manifests/")).toHaveLength(0);
+  });
+
+  test("abandoning while a run sends the post: the hub had not taken it", async () => {
+    const { world, drafts, run, abandon } = harness();
+    let abandoned: Abandoned | undefined;
+    world.once("PUT /posts/", async () => {
+      // The abandon runs while the post is in flight, before the hub takes
+      // it. The hub then finds the manifest deleted, as its locks order it.
+      abandoned = await abandon();
+      return problem(409, "manifest_mismatch");
+    });
+    expect(await run(prepared())).toEqual({ kind: "superseded" });
+    expect(abandoned).toEqual({ kind: "abandoned" });
+    expect(world.posts.size).toBe(0);
+    expect(world.manifests.size).toBe(0);
+    expect(drafts.current().abandoned).toBe(true);
+  });
+
+  test("abandoning while a run sends the post: the hub took it first", async () => {
+    const { world, run, abandon } = harness();
+    let abandoned: Abandoned | undefined;
+    world.once("PUT /posts/", async (request) => {
+      const answer = world.answer(request);
+      abandoned = await abandon();
+      return answer;
+    });
+    expectPublished(await run(prepared()));
+    expect(abandoned).toMatchObject({ kind: "published" });
+    expect(world.posts.size).toBe(1);
+    expect(world.manifests.size).toBe(1);
+  });
+
+  test("a run that meets its manifest deleted signs nothing new", async () => {
+    const { world, run } = harness();
+    world.once("PUT /media/manifests/", (request) => {
+      // Deleted between the registration and its answer, by another device.
+      world.answer(request);
+      world.deleted.push(request.url.slice("/media/manifests/".length));
+      return problem(409, "manifest_deleted");
+    });
+    expect(await run(prepared())).toEqual({ kind: "abandoned" });
+    expect(new Set(world.sent("PUT /media/manifests/").map((r) => r.url)).size).toBe(1);
+    expect(world.sent("PUT /posts/")).toHaveLength(0);
+  });
+});
+
+describe("one run at a time", () => {
+  test("two runs of one value at once publish one manifest and one post", async () => {
+    const { world, drafts, again } = harness();
+    drafts.put(prepared());
+    const results = await Promise.all([again(), again()]);
+    expect(results.map((r) => r.kind).sort()).toEqual(["published", "superseded"]);
+    expectConverged(world);
+  });
+
+  test("a run that took the latest value from a running one stops the older", async () => {
+    const { world, run, again } = harness();
+    let second: PublishResult | undefined;
+    world.once("PUT /media/manifests/", async (request) => {
+      // Another tab reads the store while this run registers, and runs.
+      second = await again();
+      return world.answer(request);
+    });
+    expect(await run(prepared())).toEqual({ kind: "superseded" });
+    expectPublished(second ?? { kind: "superseded" });
+    expectConverged(world);
+  });
+
+  test("a stale value sends nothing", async () => {
+    const { world, drafts } = harness();
+    const stale = prepared();
+    drafts.put({ ...stale, revision: 3 });
+    expect(
+      await publishPost({
+        crypto,
+        session,
+        client: createApiClient({
+          baseUrl: hubUrl,
+          fetch: world.fetch,
+          signer: session.signer(clock),
+        }),
+        fetch: world.fetch,
+        clock,
+        pending: stale,
+        bytes: async () => first,
+        save: drafts.save,
+      }),
+    ).toEqual({ kind: "superseded" });
+    expect(world.requests).toHaveLength(0);
+  });
+});
+
+test("no request goes to an address that carries a user or a password", () => {
+  // Built from parts, so no file holds an address with credentials.
+  const at = (userinfo: string, origin: string) =>
+    origin.replace("://", `://${userinfo}${String.fromCharCode(64)}`);
+  for (const origin of ["https://provider.test", "http://127.0.0.1:9000"]) {
+    expect(isSafeAddress(origin)).toBe(true);
+    expect(isSafeAddress(at(["u", "p"].join(":"), origin))).toBe(false);
+    expect(isSafeAddress(at("u", origin))).toBe(false);
+    expect(isSafeAddress(at(":p", origin))).toBe(false);
+  }
 });

@@ -3,7 +3,10 @@
 // publish the post. One value, `PendingPost`, holds everything a retry
 // needs, and `publishPost` advances it from wherever it stopped, so running
 // it again, or after any lost answer, ends with one manifest, one post and
-// no upload of an object the provider holds.
+// no upload of an object the provider holds. Every new value is one
+// revision past the one before, and the store keeps it only if it still
+// holds that one, so one run, or one abandon, advances a value at a time.
+// The README ("The state machine") names every state and answer.
 
 import {
   type ApiClient,
@@ -84,6 +87,17 @@ export type UploadState =
  */
 export interface PendingPost {
   readonly format: 1;
+  /**
+   * The number of this value: 0 from `preparePost`, and one more for each
+   * value made from it. See `PublishOptions.save` for what a store does
+   * with it.
+   */
+  readonly revision: number;
+  /**
+   * True once `abandonPost` took the value. `publishPost` then sends
+   * nothing and answers `abandoned`, and `revisePost` refuses.
+   */
+  readonly abandoned: boolean;
   readonly blocks: readonly PendingBlock[];
   readonly language: string | null;
   /** The hosted provider the grants name, once the first grant arrived. */
@@ -99,7 +113,11 @@ export interface PendingPost {
     readonly id: string;
     readonly registered: boolean;
   } | null;
-  /** The signed post, once signed. The hub may have published it. */
+  /**
+   * The signed post, from its signing until an answer proves that the hub
+   * holds no copy of it and never will (`postAnswers`). While it is set the
+   * hub may have published it, so nothing else is signed in its place.
+   */
   readonly post: { readonly envelope: string; readonly id: string } | null;
   /** Manifests this value signed and gave up, for `abandonPost` to delete. */
   readonly retired: readonly string[];
@@ -108,7 +126,10 @@ export interface PendingPost {
 /** What `preparePost` and `revisePost` return. */
 export type Prepared =
   | { readonly ok: true; readonly pending: PendingPost }
-  | { readonly ok: false; readonly fault: DraftFault | { readonly code: "post_signed" } };
+  | {
+      readonly ok: false;
+      readonly fault: DraftFault | { readonly code: "post_signed" | "abandoned" };
+    };
 
 function draftOf(blocks: readonly PendingBlock[], language: string | null): PostDraft {
   const draft = blocks.map((block) =>
@@ -170,6 +191,8 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PostDraft): Prepare
     ok: true,
     pending: Object.freeze({
       format: 1,
+      revision: 0,
+      abandoned: false,
       blocks,
       language: draft.language ?? null,
       provider: null,
@@ -188,14 +211,17 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PostDraft): Prepare
  * signed: the manifest stays. A change of the images keeps the uploads of
  * the originals that stay, and gives up the manifest, which `abandonPost`
  * or the next `publishPost` deletes at the hub. Once the post is signed it
- * may be published, so a revision fails with `post_signed` until
- * `publishPost` has settled it.
+ * may be published, so a revision fails with `post_signed` until an answer
+ * of the hub proved that it holds no copy (`postAnswers`). An abandoned
+ * value fails with `abandoned`. The new value is one revision past
+ * `pending`, for the store's compare and set.
  */
 export function revisePost(
   crypto: WhitespaceCrypto,
   pending: PendingPost,
   draft: PostDraft,
 ): Prepared {
+  if (pending.abandoned) return { ok: false, fault: { code: "abandoned" } };
   if (pending.post !== null) return { ok: false, fault: { code: "post_signed" } };
   const prepared = preparePost(crypto, draft);
   if (!prepared.ok) return prepared;
@@ -205,6 +231,7 @@ export function revisePost(
       ok: true,
       pending: Object.freeze({
         ...pending,
+        revision: pending.revision + 1,
         blocks: next.blocks,
         language: next.language,
       }),
@@ -218,6 +245,7 @@ export function revisePost(
     ok: true,
     pending: Object.freeze({
       ...pending,
+      revision: pending.revision + 1,
       blocks: next.blocks,
       language: next.language,
       uploads: Object.freeze(uploads),
@@ -249,11 +277,9 @@ export type RetryReason =
 /** A refusal that needs the person or the app to change something. */
 export interface Refusal {
   /**
-   * The hub's or the provider's code. The media and posts codes of
+   * The hub's or the provider's code: the media and posts codes of
    * `@whitespace/api-client`, the provider codes of storage HTTP binding
-   * section 9, `bytes_changed` if the bytes given for an original are not
-   * the ones the draft names, `unsafe_address` for a provider address this
-   * module does not send to, or `unexpected`.
+   * section 9, or a code of this module (`LocalCode`).
    */
   readonly code: MediaProblemCode | PostProblemCode | ProviderCode | LocalCode;
   /** The content ids at fault, from the problem's `objects` or the upload. */
@@ -262,16 +288,31 @@ export interface Refusal {
   readonly block: number | null;
 }
 
-/** The codes of storage HTTP binding section 9 an upload can end with. */
-export type ProviderCode =
-  | "delisted"
-  | "account_not_served"
-  | "too_large"
-  | "unknown_media_type"
-  | "wrong_provider";
+/** The codes of storage HTTP binding section 9 that end an upload with a refusal. */
+export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "unknown_media_type";
 
-/** Codes of this module. */
-export type LocalCode = "bytes_changed" | "unsafe_address" | "unexpected";
+/**
+ * Codes of this module.
+ *
+ * - `bytes_changed`: the bytes given for an original are not the ones the
+ *   draft names.
+ * - `unsafe_address`: a provider address this module does not send to
+ *   (`isSafeAddress`).
+ * - `device_not_accepted`: the hub no longer accepts this device's key, for
+ *   the request or for what it signed (`wrong_signer`): it was signed out or
+ *   revoked. Only signing in again helps.
+ * - `device_clock`: the device clock and the hub's disagree: the hub found a
+ *   request or a signed time outside its window (`expired`,
+ *   `not_yet_valid`), or a grant the hub gave in this run had expired by the
+ *   device clock already.
+ * - `unexpected`: an answer no rule of the binding or the API gives.
+ */
+export type LocalCode =
+  | "bytes_changed"
+  | "unsafe_address"
+  | "device_not_accepted"
+  | "device_clock"
+  | "unexpected";
 
 export type PublishResult =
   /** The hub published the post. `publication` is the record it signed. */
@@ -291,10 +332,25 @@ export type PublishResult =
       readonly reason: RetryReason;
       readonly after: number | null;
     }
-  /** The person or the app must change something, see `Refusal`. */
+  /**
+   * The person or the app must change something, see `Refusal`. If
+   * `pending.post` is still set, the hub may hold the post: `revisePost`
+   * refuses, and `abandonPost` asks the hub before it gives anything up.
+   */
   | { readonly kind: "refused"; readonly pending: PendingPost; readonly refusal: Refusal }
   /** The signal aborted the run. `pending` is where it stopped. */
-  | { readonly kind: "aborted"; readonly pending: PendingPost };
+  | { readonly kind: "aborted"; readonly pending: PendingPost }
+  /**
+   * The store holds a newer value than this run's: another run or an
+   * abandon took the pending post. This run sent nothing after it learned
+   * that. Read the store for the current value.
+   */
+  | { readonly kind: "superseded" }
+  /**
+   * The pending post was abandoned: `abandonPost` took it, or the hub
+   * deleted its manifest (`manifest_deleted`). Nothing new was signed.
+   */
+  | { readonly kind: "abandoned" };
 
 /** How far a run got, for the composer. */
 export interface PublishProgress {
@@ -307,6 +363,16 @@ export interface PublishProgress {
   readonly totalBytes: number;
 }
 
+/**
+ * Keeps a new value of a pending post, if the store still holds the value
+ * it was made from: the one whose `revision` is one less. It answers true
+ * if it stored `pending`, false if the store holds another value (a newer
+ * one, or none because the draft was deleted). The check and the write are
+ * one step, so of two calls with the same revision at most one answers
+ * true. If it throws, the run stops and the error propagates.
+ */
+export type SavePending = (pending: PendingPost) => Promise<boolean>;
+
 export interface PublishOptions {
   readonly crypto: WhitespaceCrypto;
   /** The session of the account that publishes. It signs the manifest and the post. */
@@ -317,16 +383,18 @@ export interface PublishOptions {
   readonly fetch?: FetchFunction;
   /** The device clock, for signing and for grant expiry. */
   readonly clock: Clock;
+  /** The value as the store holds it now. */
   readonly pending: PendingPost;
   /** The bytes of the original with this content id, as the person picked them. */
   readonly bytes: (contentId: string) => Promise<Uint8Array | Blob>;
   /**
-   * Keeps `pending`. Awaited before every request that the new value
-   * describes, so a run that stops anywhere, also by a crash, finds the
-   * signed manifest and post it may have sent. If it throws, the run stops
-   * and the error propagates.
+   * Keeps each new value. The run calls it before its first request, to
+   * take the value, and before every request that a new value describes,
+   * so a run that stops anywhere, also by a crash, finds the signed
+   * manifest and post it may have sent. Once it answers false the run
+   * sends nothing more and ends with `superseded`.
    */
-  readonly save: (pending: PendingPost) => Promise<void>;
+  readonly save: SavePending;
   readonly signal?: AbortSignal;
   readonly onProgress?: (progress: PublishProgress) => void;
 }
@@ -340,12 +408,106 @@ class Stop {
   }
 }
 
-/** A result without its value, which `Run.stop` adds. */
+/** A result that carries the value, without it: `Run.stop` adds it. */
 type Outcome = PublishResult extends infer R
-  ? R extends PublishResult
+  ? R extends { readonly pending: PendingPost }
     ? Omit<R, "pending">
     : never
   : never;
+
+/**
+ * What an answer to `PUT /posts/{post_id}` proves about every copy of the
+ * post sent so far:
+ *
+ * - `published`: the hub published the post. `post_deleted` counts: the
+ *   post was published and deleted since, and its id never publishes again.
+ * - `not_published`: the hub holds no copy and will take none, so the post
+ *   may be cleared and signed anew.
+ * - `unknown`: the hub may hold a copy. The post is kept.
+ *
+ * A refusal of the first copy of a post proves that the hub holds none, as
+ * no other copy was sent. For a later copy it depends on the code, by the
+ * order of the hub's checks (posts module README, "Publishing"): a check
+ * that refuses every copy of these bytes the same way, or that comes after
+ * step 5 (a published post gets 200 there), proves it; a check that depends
+ * on what changed since the first copy (a key revoked or signed out, a
+ * manifest deleted, an expiry passed) does not.
+ */
+export type PostStanding = "published" | "not_published" | "unknown";
+
+/** `PostStanding` of a refusal of a later copy, for each code of the posts module. */
+export const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.freeze({
+  // Steps 1 to 3 and the parts of step 4 that read only the bytes: every
+  // copy gets the same answer.
+  malformed: "not_published",
+  over_limit: "not_published",
+  unknown_version: "not_published",
+  unknown_critical_extension: "not_published",
+  unsupported_algorithm: "not_published",
+  wrong_structure_type: "not_published",
+  post_id_mismatch: "not_published",
+  bad_signature: "not_published",
+  wrong_account: "not_published",
+  expiring_manifest: "not_published",
+  unknown_source: "not_published",
+  media_mismatch: "not_published",
+  // The hub clock never goes back, so a created at too far ahead now was
+  // too far ahead for every earlier copy.
+  not_yet_valid: "not_published",
+  // Step 4, but it depends on records that change: a key revoked or signed
+  // out after the first copy, a manifest deleted after the post was.
+  wrong_signer: "unknown",
+  manifest_mismatch: "unknown",
+  expired: "unknown",
+  // Step 5.
+  post_deleted: "published",
+  // Step 6 comes after step 5, where a published post gets 200.
+  unsupported_block: "not_published",
+  invalid_characters: "not_published",
+  not_normalized: "not_published",
+  invalid_format: "not_published",
+  cluster_too_long: "not_published",
+  too_long: "not_published",
+  unused_media: "not_published",
+  aspect_mismatch: "not_published",
+  media_not_scanned: "not_published",
+  // The route does not answer these. Should one come, it proves nothing.
+  post_not_found: "unknown",
+  invalid_cursor: "unknown",
+  invalid_limit: "unknown",
+  account_deleted: "unknown",
+});
+
+/**
+ * What `error`, the answer to a `PUT /posts/{post_id}`, proves about the
+ * post, `first` if no earlier copy of it was sent.
+ */
+export function postStanding(error: ApiError, first: boolean): PostStanding {
+  switch (error.kind) {
+    case "signature":
+    case "request":
+      // Nothing was sent.
+      return first ? "not_published" : "unknown";
+    case "network":
+    case "response":
+    case "redirect":
+      return "unknown";
+    case "problem": {
+      // A server failure may come after the commit; a wait comes before
+      // anything was checked.
+      if (error.status >= 500 || error.status === 429) return "unknown";
+      const code = knownCode(error, postProblemCodes);
+      if (code === "post_deleted") return "published";
+      if (first) return "not_published";
+      // A refused request signature (401) comes before every check.
+      // The body limit reads only the bytes. A refused request signature
+      // comes before every check.
+      if (error.status === 413) return "not_published";
+      if (error.status === 401 || code === null) return "unknown";
+      return postAnswers[code];
+    }
+  }
+}
 
 /** The request settings of every request to a provider (binding sections 3.4, 5.2, 8.1). */
 export const providerRequest = {
@@ -426,8 +588,12 @@ class Run {
   readonly #fetch: FetchFunction;
   /** Registration refusals that reset uploads in this run, to stop a loop. */
   #resets = 0;
-  /** Content ids for which this run fetched a new grant after a refusal. */
+  /** Content ids for which this run asked the hub for a grant. */
+  readonly #granted = new Set<string>();
+  /** Content ids for which this run replaced a grant it found spent. */
   readonly #regranted = new Set<string>();
+  /** Whether a copy of `pending.post` may have been sent before the next one. */
+  #postSent = true;
 
   constructor(options: PublishOptions) {
     this.#o = options;
@@ -435,9 +601,18 @@ class Run {
     this.#fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   }
 
+  /**
+   * Stores the next value, one revision on. If the store holds another
+   * value, the run ends with `superseded` before it sends anything more.
+   */
   async set(next: Partial<PendingPost>): Promise<void> {
-    this.pending = Object.freeze({ ...this.pending, ...next });
-    await this.#o.save(this.pending);
+    const value = Object.freeze({
+      ...this.pending,
+      ...next,
+      revision: this.pending.revision + 1,
+    });
+    if (!(await this.#o.save(value))) throw new Stop({ kind: "superseded" });
+    this.pending = value;
   }
 
   async setUpload(contentId: string, state: UploadState): Promise<void> {
@@ -474,17 +649,29 @@ class Run {
         this.retry("network");
         break;
       case "problem": {
-        const headers = error.read().headers;
-        if (error.is("rate_limited")) this.retry("rate_limited", retryAfter(headers));
+        const data = error.read();
+        if (error.is("rate_limited")) this.retry("rate_limited", retryAfter(data.headers));
         if (
           error.status >= 500 ||
           error.is("unavailable") ||
           error.is("busy") ||
           error.is("hub_key_unusable")
         ) {
-          this.retry("unavailable", retryAfter(headers));
+          this.retry("unavailable", retryAfter(data.headers));
         }
-        const data = error.read();
+        // The request's key (401) or the key that signed the manifest or
+        // the post (403): both are this device's.
+        if (error.is("wrong_signer") && (error.status === 401 || error.status === 403)) {
+          this.refuse("device_not_accepted");
+        }
+        // A request time (401) or a signed created at (422) outside the
+        // hub's window of 300 seconds.
+        if (
+          (error.status === 401 && (error.is("expired") || error.is("not_yet_valid"))) ||
+          (error.status === 422 && error.is("not_yet_valid"))
+        ) {
+          this.refuse("device_clock");
+        }
         const code =
           knownCode(error, mediaProblemCodes) ?? knownCode(error, postProblemCodes) ?? "unexpected";
         this.refuse(code, data.objects ?? [], data.block);
@@ -556,18 +743,23 @@ class Run {
 
   /** Brings one original to `held`. */
   async upload(image: PendingImage): Promise<void> {
+    const id = image.contentId;
     for (;;) {
       this.checkAbort();
-      const state = this.pending.uploads[image.contentId] ?? { step: "needs_grant" };
+      const state = this.pending.uploads[id] ?? { step: "needs_grant" };
       if (state.step === "held") return;
       if (state.step === "needs_grant") {
         await this.grant(image);
         continue;
       }
       if (state.expiresAt <= this.now()) {
+        // The grant's expiry is by the hub clock. A grant this run just got
+        // that looks expired means the device clock runs ahead of the hub's
+        // by more than the grant's lifetime: a new grant would look the same.
+        if (this.#granted.has(id)) this.refuse("device_clock", [id]);
         // The provider refuses an upload under an expired grant; a new one
         // costs one round trip to the hub (binding section 5.5).
-        await this.setUpload(image.contentId, { step: "needs_grant" });
+        await this.setUpload(id, { step: "needs_grant" });
         continue;
       }
       await this.send(image, state);
@@ -575,13 +767,22 @@ class Run {
   }
 
   async grant(image: PendingImage): Promise<void> {
+    const id = image.contentId;
+    // One grant per original and run, and one more to replace a grant that
+    // the provider refused or that expired (binding section 5.5, step 4).
+    if (this.#granted.has(id)) {
+      if (this.#regranted.has(id)) this.refuse("unexpected", [id]);
+      this.#regranted.add(id);
+    }
     const code = this.#o.crypto.mediaTypeCode(image.mediaType);
-    if (code === null) this.refuse("unknown_media_type", [image.contentId]);
+    if (code === null) this.refuse("unknown_media_type", [id]);
+    this.checkAbort();
     const answer = await this.#o.client.post("/media/grants", {
-      body: { content_id: image.contentId, size: image.size, media_type: code, role: ORIGINAL },
+      body: { content_id: id, size: image.size, media_type: code, role: ORIGINAL },
       ...(this.#o.signal !== undefined && { signal: this.#o.signal }),
     });
     if (!answer.ok) this.failed(answer.error);
+    this.#granted.add(id);
     const grant = answer.data;
     if (!isSafeAddress(grant.base_url)) this.refuse("unsafe_address");
     const provider = this.pending.provider;
@@ -598,7 +799,7 @@ class Run {
         ...(moved && { manifest: null, retired: retire(this.pending) }),
       });
     }
-    await this.setUpload(image.contentId, {
+    await this.setUpload(id, {
       step: "granted",
       grant: grant.grant,
       grantId: grant.grant_id,
@@ -700,10 +901,8 @@ class Run {
         break;
       default:
         // Expired, refused or unknown grants: binding section 5.5, step 4,
-        // asks the hub for a new grant. Once per original and run.
+        // asks the hub for a new grant, which `grant` bounds.
         if (response.status >= 500) this.retry("unavailable", retryAfter(response.headers));
-        if (this.#regranted.has(id)) this.refuse("unexpected", [id]);
-        this.#regranted.add(id);
         await this.setUpload(id, { step: "needs_grant" });
     }
   }
@@ -759,9 +958,10 @@ class Run {
           continue;
         }
         if (error.is("manifest_deleted")) {
-          // Deleted elsewhere, and never accepted again: sign a new one.
-          await this.set({ manifest: null });
-          continue;
+          // Only the account deletes its manifests: the draft was
+          // abandoned. Nothing new is signed for it.
+          await this.set({ abandoned: true });
+          throw new Stop({ kind: "abandoned" });
         }
       }
       this.failed(error);
@@ -785,9 +985,13 @@ class Run {
         await this.set({
           post: Object.freeze({ envelope: toBase64Url(signed.envelope), id: signed.postIdText }),
         });
+        // No copy of this post went out yet.
+        this.#postSent = false;
         continue;
       }
       this.progress("publishing");
+      const first = !this.#postSent;
+      this.#postSent = true;
       const answer = await this.#o.client.put("/posts/{post_id}", {
         path: { post_id: post.id },
         body: { post: post.envelope },
@@ -816,11 +1020,7 @@ class Run {
         await this.register();
         continue;
       }
-      if (error instanceof ApiProblem && error.status < 500 && !error.is("rate_limited")) {
-        // A refusal: the hub did not publish this post, so the person may
-        // change the draft and sign again.
-        await this.set({ post: null });
-      }
+      if (postStanding(error, first) === "not_published") await this.set({ post: null });
       this.failed(error);
     }
   }
@@ -829,13 +1029,16 @@ class Run {
 /**
  * Publishes `options.pending`, from wherever it stopped: uploads the
  * originals the provider does not hold, registers the manifest, publishes
- * the post. It never waits: a step that must wait ends the run with
- * `retry` and the seconds to wait. Each value `save` receives replaces the
- * one before.
+ * the post. It first stores the value one revision on, so a second run or
+ * an abandon of the same value ends with `superseded` at its next save. It
+ * never waits: a step that must wait ends the run with `retry` and the
+ * seconds to wait.
  */
 export async function publishPost(options: PublishOptions): Promise<PublishResult> {
   const run = new Run(options);
   try {
+    if (run.pending.abandoned) return { kind: "abandoned" };
+    await run.set({});
     await run.deleteRetired();
     const all = images(run.pending.blocks);
     run.progress("uploading");
@@ -858,31 +1061,76 @@ export async function publishPost(options: PublishOptions): Promise<PublishResul
 
 /** What `abandonPost` found. */
 export type Abandoned =
-  /** Nothing of the pending post stays at the hub. */
+  /**
+   * The hub holds no manifest of the pending post, and no post. One copy of
+   * a text post sent before the abandon may still reach the hub, see
+   * `abandonPost`.
+   */
   | { readonly kind: "abandoned" }
   /**
-   * The hub keeps the manifest for a published post: the pending post was
-   * published. `postId` is its id, if this value signed it.
+   * The hub serves the post, or keeps a manifest for a post it published:
+   * there is nothing to give up. `postId` is its id, if this value signed it.
    */
   | { readonly kind: "published"; readonly postId: string | null }
-  /** The hub could not be reached or asked to wait: try again. */
-  | { readonly kind: "retry"; readonly pending: PendingPost; readonly error: ApiError };
+  /** The hub could not be reached or asked to wait: call again with `pending`. */
+  | { readonly kind: "retry"; readonly pending: PendingPost; readonly error: ApiError }
+  /** The store holds a newer value: read it, and abandon that one. */
+  | { readonly kind: "superseded" };
+
+export interface AbandonOptions {
+  /** A client of the hub that signs with the session of the account. */
+  readonly client: ApiClient;
+  /** The value as the store holds it now. */
+  readonly pending: PendingPost;
+  /** The store's compare and set, as for `publishPost`. */
+  readonly save: SavePending;
+  readonly signal?: AbortSignal;
+}
 
 /**
- * Gives up a pending post: deletes its manifest and every manifest it gave
- * up at the hub, so their leases end and the provider can drop the bytes.
- * Uploads without a manifest need nothing: the provider drops them when
- * their upload hold of six hours ends (storage protocol section 10.3).
- * A manifest a published post names is kept by the hub; then the post is
- * published and this says so.
+ * Gives up a pending post. It takes the value first (`abandoned`, one
+ * revision on), so a run of `publishPost` on it sends nothing more and no
+ * later run publishes it. Then, if a post was signed, it asks the hub for
+ * it with the public `GET /posts/{post_id}`: a post the hub serves, or one
+ * it deleted, answers `published`; only `post_not_found` lets it go on.
+ * Then it deletes the manifest and every manifest the value gave up, so
+ * their leases end and the provider can drop the bytes. A manifest a
+ * published post names is kept by the hub (`manifest_in_use`), and this
+ * answers `published`.
+ *
+ * After `abandoned`, one thing remains possible: a copy of the post that a
+ * run sent before the abandon took the value, still in flight, reaches the
+ * hub later. A post with images then names a deleted manifest and is
+ * refused. A text post can be published: the hub accepts the request that
+ * carries it until 300 seconds after the request's signed time by the hub
+ * clock (identity protocol section 10.6), at most 600 seconds after it was
+ * sent while the device clock is within the hub's window. After that,
+ * `abandoned` is final.
  */
-export async function abandonPost(
-  client: ApiClient,
-  pending: PendingPost,
-  signal?: AbortSignal,
-): Promise<Abandoned> {
-  const ids = [...pending.retired, ...(pending.manifest === null ? [] : [pending.manifest.id])];
-  let left = pending;
+export async function abandonPost(options: AbandonOptions): Promise<Abandoned> {
+  const { client, signal } = options;
+  let left = options.pending;
+  const set = async (next: Partial<PendingPost>): Promise<boolean> => {
+    const value = Object.freeze({ ...left, ...next, revision: left.revision + 1 });
+    if (!(await options.save(value))) return false;
+    left = value;
+    return true;
+  };
+  if (!(await set({ abandoned: true }))) return { kind: "superseded" };
+  const post = left.post;
+  if (post !== null) {
+    const answer = await client.get("/posts/{post_id}", {
+      path: { post_id: post.id },
+      ...(signal !== undefined && { signal }),
+    });
+    if (answer.ok) return { kind: "published", postId: post.id };
+    // A deleted post is not served either: its manifest is no longer in use.
+    const error = answer.error;
+    if (!(error instanceof ApiProblem && error.status === 404 && error.is("post_not_found"))) {
+      return { kind: "retry", pending: left, error };
+    }
+  }
+  const ids = [...left.retired, ...(left.manifest === null ? [] : [left.manifest.id])];
   for (const id of ids) {
     const answer = await client.delete("/media/manifests/{manifest_id}", {
       path: { manifest_id: id },
@@ -891,17 +1139,17 @@ export async function abandonPost(
     if (!answer.ok) {
       const error = answer.error;
       if (error instanceof ApiProblem && error.is("manifest_in_use")) {
-        return { kind: "published", postId: pending.post?.id ?? null };
+        return { kind: "published", postId: post?.id ?? null };
       }
       if (!(error instanceof ApiProblem && error.is("manifest_not_found"))) {
         return { kind: "retry", pending: left, error };
       }
     }
-    left = Object.freeze({
-      ...left,
+    const next = {
       retired: Object.freeze(left.retired.filter((other) => other !== id)),
       ...(left.manifest?.id === id && { manifest: null }),
-    });
+    };
+    if (!(await set(next))) return { kind: "superseded" };
   }
   return { kind: "abandoned" };
 }
