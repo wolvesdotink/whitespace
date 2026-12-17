@@ -13,12 +13,14 @@ import type {
   Clock,
   CreateAccountResult,
   ExportRequest,
+  ProviderAddresses,
   RootKey,
   SecretStore,
   Session,
   ViewerState,
   WhitespaceCrypto,
 } from "@whitespace/crypto";
+import { type ImageRead, type PostImage, readImage } from "../images/read";
 import {
   checkBundle,
   EXPORT_MEDIA_TYPE,
@@ -48,8 +50,8 @@ export type PublicProfile = components["schemas"]["ProfileView"];
 /** One block of a verified post, as the app shows it. */
 export type PostPart =
   | { readonly kind: "text"; readonly text: string }
-  /** An image, which the app shows as a placeholder with its alt text, empty when it has none. */
-  | { readonly kind: "image"; readonly altText: string };
+  /** An image, with what the signed manifest says of it and the hub's hints apart. */
+  | { readonly kind: "image"; readonly image: PostImage };
 
 /** A post, after the client core verified it. `author` is the account id that signed it. */
 export type Post =
@@ -162,6 +164,13 @@ export interface AccountApi {
    * `signal` stops it.
    */
   exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary>>;
+  /**
+   * Downloads an image of a verified post from the providers its signed
+   * manifest names and decodes it on this platform, only once its bytes
+   * match the manifest. The image store is its one caller. `signal` stops
+   * it, also while it waits for a provider's address.
+   */
+  readImage(image: PostImage, signal: AbortSignal): Promise<ImageRead>;
 }
 
 type Busy = { readonly busy: boolean; readonly problem: Problem | null };
@@ -1187,6 +1196,8 @@ export class SessionController {
         return { ok: false, problem: problemOfThrown(error) };
       }
     };
+    /** Provider addresses, asked once per provider for as long as this API lives. */
+    let addresses: ProviderAddresses | undefined;
     const api: AccountApi = {
       account,
       readProfile: async () => {
@@ -1456,6 +1467,27 @@ export class SessionController {
           sealed?.fill(0);
           bundle?.fill(0);
         }
+      },
+      readImage: (image, signal) => {
+        // An image shows only in a post one of the two viewer states
+        // verified, and both hold the hub's key certificates by then. The
+        // API client sends the directory read unsigned, so the hub cannot
+        // tell which account asks where an image is kept (packages/crypto
+        // README, "What an observer sees").
+        const viewer = this.#othersPins ?? this.#viewer;
+        if (!live() || viewer === undefined) return Promise.resolve({ kind: "aborted" });
+        addresses ??= env.core.directoryAddresses(hub, viewer);
+        const lookup = addresses;
+        return readImage(
+          {
+            download: (shown, stop) =>
+              env.core.downloadImage({ crypto, image: shown, addresses: lookup, signal: stop }),
+            decode: env.decodeImage,
+            types: crypto.hubImageTypes(),
+          },
+          image,
+          signal,
+        );
       },
     };
     return api;
@@ -1779,10 +1811,27 @@ function verifyPage(
         ...(accountBytes !== undefined && { requestedAccount: accountBytes }),
         ...(postId !== undefined && { requestedPost: core.fromHex(postId) }),
       });
-      const parts = post.blocks.flatMap((block): PostPart[] => {
+      const images = core.imagesOf(post, view.display_hints);
+      const parts = post.blocks.flatMap((block, index): PostPart[] => {
         if (block.kind === "text" && block.text) return [{ kind: "text", text: block.text }];
-        if (block.kind === "image") return [{ kind: "image", altText: block.altText ?? "" }];
-        return [];
+        if (block.kind !== "image") return [];
+        const image = images.find((shown) => shown.block === index);
+        // An image block of a verified post names its original and ratio.
+        if (image === undefined) throw new Error("an image block without its manifest entry");
+        return [
+          {
+            kind: "image",
+            image: {
+              original: image.original,
+              size: image.size,
+              mediaType: image.mediaType,
+              locations: image.locations,
+              ratio: ratioOf(image.aspectRatio),
+              altText: image.altText ?? "",
+              hints: image.hub,
+            },
+          },
+        ];
       });
       const author = post.accountText;
       if (parts.length === 0) return { id: post.postIdText, kind: "unsupported", author };
@@ -1798,6 +1847,29 @@ function verifyPage(
       return { id: view.post_id, kind: "unverified" };
     }
   });
+}
+
+/**
+ * Width over height of an aspect ratio code (posts protocol section 8.4).
+ * A verified image block holds a known code, so any other is a fault.
+ */
+function ratioOf(code: number): number {
+  switch (code) {
+    case 1:
+      return 1;
+    case 2:
+      return 4 / 5;
+    case 3:
+      return 3 / 4;
+    case 4:
+      return 9 / 16;
+    case 5:
+      return 4 / 3;
+    case 6:
+      return 16 / 9;
+    default:
+      throw new Error("an aspect ratio code this version does not know");
+  }
 }
 
 /**

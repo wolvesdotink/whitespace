@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { endStores } from "../state/accountStores";
 import { type AccountApi, SessionController, type SessionState } from "./controller";
 import { defaultEnvironment } from "./environment";
 import type { SessionEnvironment } from "./environment-types";
@@ -29,6 +30,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [controller] = useState(() => new SessionController(makeEnvironment()));
   useEffect(() => {
     void controller.start();
+  }, [controller]);
+  // The account API of a session that ended, by a sign-out, a deletion or
+  // another account, takes its stores' images with it.
+  useEffect(() => {
+    let last: AccountApi | null = null;
+    const check = () => {
+      const state = controller.getState();
+      const api = state.status === "signed_in" ? state.api : null;
+      if (last !== null && last !== api) endStores(last);
+      last = api;
+    };
+    check();
+    return controller.subscribe(check);
   }, [controller]);
   return <ControllerContext value={controller}>{children}</ControllerContext>;
 }

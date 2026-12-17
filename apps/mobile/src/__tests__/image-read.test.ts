@@ -1,0 +1,144 @@
+// Every way a download of an image can end, and what the place of the
+// image says for each: the decoder sees only bytes that matched the
+// manifest, carry the header of the signed type and fit the hub's scan.
+
+import type { DownloadAttempt, DownloadResult } from "@whitespace/crypto";
+import { png } from "@whitespace/crypto/test-png";
+import {
+  type DecodedImage,
+  type ImageDecoder,
+  type ImageFailure,
+  type PostImage,
+  readImage,
+} from "../images/read";
+import { photo } from "../testing/memoryApi";
+
+const TYPES = ["image/jpeg", "image/png", "image/webp"];
+const PNG = png(16, 20, 3);
+
+function decoded(uri = "blob:one"): DecodedImage & { released: () => number } {
+  let released = 0;
+  return {
+    uri,
+    width: 16,
+    height: 20,
+    bytes: PNG.length,
+    release: () => {
+      released += 1;
+    },
+    released: () => released,
+  };
+}
+
+/** `decode` null stands for a platform without a decoder. */
+function setup(result: DownloadResult, decode: ImageDecoder | null = async () => decoded()) {
+  const download = jest.fn(async () => result);
+  const decoder = decode === null ? undefined : jest.fn(decode);
+  return {
+    download,
+    decoder,
+    run: (
+      image: PostImage = { ...photo("c1"), mediaType: "image/png" },
+      signal = new AbortController().signal,
+    ) => readImage({ download, decode: decoder, types: TYPES }, image, signal),
+  };
+}
+
+const notServed = (...attempts: DownloadAttempt["outcome"][]): DownloadResult => ({
+  ok: false,
+  reason: "not_served",
+  attempts: attempts.map((outcome) => ({ address: "https://p.test", outcome, status: null })),
+});
+
+it("hands the matched bytes to the decoder under the signed type and shows what it decoded", async () => {
+  const { run, decoder } = setup({ ok: true, bytes: PNG, mediaType: "image/png" });
+  expect(await run()).toEqual({
+    kind: "shown",
+    image: expect.objectContaining({ uri: "blob:one" }),
+  });
+  expect(decoder).toHaveBeenCalledWith(PNG, "image/png");
+});
+
+it.each<[string, string | null]>([
+  ["a type this version does not know", null],
+  ["a type the hub does not scan", "image/avif"],
+])("fetches nothing for %s and says so", async (_, mediaType) => {
+  const { run, download } = setup({ ok: true, bytes: PNG, mediaType: "image/png" });
+  expect(await run({ ...photo("c1"), mediaType })).toEqual({ kind: "failed", failure: "format" });
+  expect(download).not.toHaveBeenCalled();
+});
+
+it("fetches nothing on a platform without a decoder", async () => {
+  const { run, download } = setup({ ok: true, bytes: PNG, mediaType: "image/png" }, null);
+  expect(await run()).toEqual({ kind: "failed", failure: "platform" });
+  expect(download).not.toHaveBeenCalled();
+});
+
+it.each<[string, DownloadResult, ImageFailure | "aborted"]>([
+  ["no provider's addresses could be read", notServed(), "unreachable"],
+  ["no answer", notServed("network"), "unreachable"],
+  ["a time limit", notServed("timeout"), "unreachable"],
+  ["another status", notServed("status"), "unreachable"],
+  ["other bytes", notServed("hash_mismatch"), "altered"],
+  ["another size", notServed("size_mismatch"), "altered"],
+  [
+    "other bytes at one address and no answer at another",
+    notServed("hash_mismatch", "network"),
+    "unreachable",
+  ],
+  ["a directory entry that does not verify", notServed("unverified_entry"), "unlisted"],
+  ["an address in clear text", notServed("unsafe_address"), "unlisted"],
+  [
+    "other bytes behind a verified entry",
+    notServed("unverified_entry", "hash_mismatch"),
+    "altered",
+  ],
+  ["a signed size above the hub's", { ok: false, reason: "too_large", attempts: [] }, "too_large"],
+  [
+    "a fetch without streams",
+    { ok: false, reason: "unsupported_platform", attempts: [] },
+    "platform",
+  ],
+  ["the caller's abort", { ok: false, reason: "aborted", attempts: [] }, "aborted"],
+])("ends a download that ended in %s as %s", async (_, result, expected) => {
+  const { run, decoder } = setup(result);
+  expect(await run()).toEqual(
+    expected === "aborted" ? { kind: "aborted" } : { kind: "failed", failure: expected },
+  );
+  expect(decoder).not.toHaveBeenCalled();
+});
+
+it("does not decode matched bytes whose header is of another type than the signed one", async () => {
+  const { run, decoder } = setup({ ok: true, bytes: PNG, mediaType: "image/jpeg" });
+  expect(await run({ ...photo("c1"), mediaType: "image/jpeg" })).toEqual({
+    kind: "failed",
+    failure: "undecodable",
+  });
+  expect(decoder).not.toHaveBeenCalled();
+});
+
+it("does not decode matched bytes that state more pixels than the hub's scan accepts", async () => {
+  // The header of a PNG of 8193 by 8192 pixels, one more row of 8192 than the scan takes.
+  const huge = png(1, 1, 1);
+  new DataView(huge.buffer).setUint32(16, 8193);
+  new DataView(huge.buffer).setUint32(20, 8192);
+  const { run, decoder } = setup({ ok: true, bytes: huge, mediaType: "image/png" });
+  expect(await run()).toEqual({ kind: "failed", failure: "undecodable" });
+  expect(decoder).not.toHaveBeenCalled();
+});
+
+it("says that bytes the platform cannot decode could not be opened", async () => {
+  const { run } = setup({ ok: true, bytes: PNG, mediaType: "image/png" }, async () => null);
+  expect(await run()).toEqual({ kind: "failed", failure: "undecodable" });
+});
+
+it("releases an image decoded after the caller stopped waiting", async () => {
+  const stop = new AbortController();
+  const image = decoded();
+  const { run } = setup({ ok: true, bytes: PNG, mediaType: "image/png" }, async () => {
+    stop.abort();
+    return image;
+  });
+  expect(await run(undefined, stop.signal)).toEqual({ kind: "aborted" });
+  expect(image.released()).toBe(1);
+});

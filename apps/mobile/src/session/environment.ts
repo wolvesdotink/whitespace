@@ -1,6 +1,7 @@
 // The session environment of the web build: the WebAssembly client core,
 // IndexedDB for the keys and the hub named by the build.
 
+import { webDecoder } from "../images/webDecoder";
 import type { ExportFile } from "./accountExport";
 import { buildHubSettings, readHubConfig } from "./config";
 import type { SessionChannel, SessionEnvironment } from "./environment-types";
@@ -28,7 +29,7 @@ export function defaultEnvironment(): SessionEnvironment {
     fetch: timedFetch(),
     ...(typeof location !== "undefined" && { reload: () => location.reload() }),
     persist: () => askToPersist(typeof navigator === "undefined" ? undefined : navigator.storage),
-    ...(typeof document !== "undefined" && { saveFile: download }),
+    ...(typeof document !== "undefined" && { saveFile: download, decodeImage: webDecoder }),
     ...(channel !== undefined && { channel }),
   };
 }

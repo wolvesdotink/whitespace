@@ -5,6 +5,7 @@
 // or a refusal. Posts here are already "verified": the flow test against the
 // real hub covers signing and verification.
 
+import type { ImageRead, PostImage } from "../images/read";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
   type AccountApi,
@@ -40,6 +41,12 @@ export type World = {
   /** Accounts that follow the own account, newest first. */
   followers: string[];
   deleted: Set<string>;
+  /**
+   * What a download of an image answers, by content id: a read, or a
+   * function of the download's signal. Without an entry the image arrives
+   * at the size its hints state.
+   */
+  images: Map<string, ImageRead | ((signal: AbortSignal) => Promise<ImageRead>)>;
 };
 
 export function profileOf(
@@ -56,6 +63,48 @@ export function textPost(id: string, author: string, text: string, publishedAt: 
 }
 
 /**
+ * An image of a verified post, with hints of its size. `original` names it;
+ * two images with one content id are one image to the store.
+ */
+export function photo(original: string, ratio = 4 / 5, altText = "A photo."): PostImage {
+  const height = 1000;
+  return {
+    original,
+    size: 4096,
+    mediaType: "image/jpeg",
+    locations: ["b".repeat(64)],
+    ratio,
+    altText,
+    hints: {
+      width: Math.round(height * ratio),
+      height,
+      blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+      dominantColour: "#6b7a5e",
+      luminance: 420,
+    },
+  };
+}
+
+/** A post with text and images in this order. */
+export function imagePost(
+  id: string,
+  author: string,
+  parts: readonly (string | PostImage)[],
+  publishedAt: number,
+): Post {
+  return {
+    id,
+    kind: "text",
+    author,
+    parts: parts.map((part) =>
+      typeof part === "string" ? { kind: "text", text: part } : { kind: "image", image: part },
+    ),
+    language: "en",
+    publishedAt,
+  };
+}
+
+/**
  * The API over a world. `pageSize` is how many items each page holds, so a
  * test can walk pages with few items.
  */
@@ -66,7 +115,10 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
     following: world.following ?? [],
     followers: world.followers ?? [],
     deleted: world.deleted ?? new Set(),
+    images: world.images ?? new Map(),
   };
+  /** The addresses of decoded images the app released, in order. */
+  const released: string[] = [];
   /** Every request, as `METHOD /path`, in order. */
   const requests: string[] = [];
   /** The post ids of every publication the hub received, retries included. */
@@ -246,6 +298,23 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
         value: { name: exportFileName(OWN, exportedAt), records: 7, exportedAt },
       };
     },
+    readImage: async (image, signal) => {
+      requests.push(`GET /v1/objects/${image.original}`);
+      const answer = state.images.get(image.original);
+      if (typeof answer === "function") return answer(signal);
+      if (answer !== undefined) return answer;
+      const uri = `memory:${image.original}`;
+      return {
+        kind: "shown",
+        image: {
+          uri,
+          width: image.hints?.width ?? 1,
+          height: image.hints?.height ?? 1,
+          bytes: image.size,
+          release: () => released.push(uri),
+        },
+      };
+    },
   };
 
   return {
@@ -253,6 +322,7 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
     world: state,
     requests,
     publications,
+    released,
     /** Answers the next calls of `method` with these outcomes, in order. */
     queue(method: Method, ...answers: Queued[]) {
       queue[method] = [...(queue[method] ?? []), ...answers];

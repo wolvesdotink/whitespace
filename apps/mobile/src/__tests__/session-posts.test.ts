@@ -115,7 +115,15 @@ describe("posts of other accounts", () => {
             author: AUTHOR,
             parts: [
               { kind: "text", text: IMAGE_TEXT },
-              { kind: "image", altText: IMAGE_ALT },
+              {
+                kind: "image",
+                image: {
+                  altText: IMAGE_ALT,
+                  mediaType: expect.any(String),
+                  size: expect.any(Number),
+                  ratio: expect.any(Number),
+                },
+              },
             ],
           },
         ],
