@@ -1,0 +1,19 @@
+import { useLocalSearchParams } from "expo-router";
+import { AccountNeeded } from "../../components/AccountNeeded";
+import { PeopleList } from "../../people/PeopleList";
+import { useLeave } from "../../people/useLeave";
+import { useAccountApi } from "../../session/SessionProvider";
+
+/**
+ * Who likes one of the account's own posts, at `/likes/<post id>`, with how
+ * many do. Only the post on the own profile leads here, and the hub answers
+ * only the post's author.
+ */
+export default function LikersRoute() {
+  const api = useAccountApi();
+  const params = useLocalSearchParams<{ post: string }>();
+  const leave = useLeave();
+  if (api === null) return <AccountNeeded icon="heart" leave={leave} />;
+  const post = Array.isArray(params.post) ? (params.post[0] ?? "") : params.post;
+  return <PeopleList key={post} api={api} list="likers" post={post} />;
+}

@@ -8,6 +8,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
+import { likersHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -49,21 +50,30 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
       posts.items.map((post) =>
         postItem(post, intl, {
           menu: (
-            <PostMenu
-              onDelete={async () => {
-                const answer = await api.deletePost(post.id);
-                if (!answer.ok) return answer;
-                ownPosts.filter((item) => item.id !== post.id);
-                // The focused menu left with its post.
-                focus(start.current);
-                announcer.say("postMenu.deleted");
-                return { ok: true };
-              }}
-            />
+            <>
+              {post.kind === "text" && (
+                <PillButton
+                  role="link"
+                  label={intl.formatMessage({ id: "likers.open" })}
+                  onPress={() => router.push(likersHref(post.id))}
+                />
+              )}
+              <PostMenu
+                onDelete={async () => {
+                  const answer = await api.deletePost(post.id);
+                  if (!answer.ok) return answer;
+                  ownPosts.filter((item) => item.id !== post.id);
+                  // The focused menu left with its post.
+                  focus(start.current);
+                  announcer.say("postMenu.deleted");
+                  return { ok: true };
+                }}
+              />
+            </>
           ),
         }),
       ),
-    [posts.items, intl, api, ownPosts, announcer],
+    [posts.items, intl, api, ownPosts, announcer, router],
   );
 
   // The row shows in every state of the header, so the account screen, and

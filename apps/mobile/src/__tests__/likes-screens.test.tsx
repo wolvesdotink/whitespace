@@ -1,0 +1,330 @@
+// Likes through the screens: the like control on the feed and on another
+// account's page, the author's way to who liked, and the author's list. Each
+// test checks what a person sees and what the hub received.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { Stack } from "expo-router";
+import { fireEvent, screen, within } from "expo-router/testing-library";
+import { FeedScreen } from "../feed/FeedScreen";
+import { PeopleList } from "../people/PeopleList";
+import { OwnProfileScreen } from "../profile/OwnProfileScreen";
+import type { Outcome } from "../session/controller";
+import { storesFor } from "../state/accountStores";
+import { inSentence, LONG_HANDLE, LONG_NAME, RTL_NAME } from "../testing/fixtures";
+import {
+  deferred,
+  memoryApi,
+  OWN,
+  profileOf,
+  refused,
+  textPost,
+  type World,
+} from "../testing/memoryApi";
+import { type Look, renderScreens } from "../testing/screens";
+
+const en = MESSAGES.en;
+const de = MESSAGES.de;
+const B = "b".repeat(32);
+const C = "c".repeat(32);
+const D = "d".repeat(32);
+
+function world(): Partial<World> {
+  return {
+    profiles: new Map([
+      [OWN, profileOf(OWN, "quill", "Quill")],
+      [B, profileOf(B, LONG_HANDLE, LONG_NAME)],
+      [C, profileOf(C, "noa", RTL_NAME)],
+    ]),
+    posts: new Map([
+      [B, [textPost("b1", B, "Morning light on the harbour.", 1_800_000_300)]],
+      [C, [textPost("c1", C, "Low tide again.", 1_800_000_200)]],
+      [OWN, [textPost("o1", OWN, "My own post.", 1_800_000_100)]],
+    ]),
+    following: [B, C],
+    likes: new Map([["c1", [OWN]]]),
+  };
+}
+
+type Memory = ReturnType<typeof memoryApi>;
+
+async function renderFeed(memory: Memory, look: Look = {}) {
+  await renderScreens(
+    memory.api,
+    {
+      _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+      index: () => <FeedScreen api={memory.api} />,
+    },
+    "/",
+    look,
+  );
+}
+
+/** The like control of the post with this text. */
+function controlOf(text: string) {
+  const card = screen.getByText(text).parent?.parent;
+  if (card === null || card === undefined) throw new Error(`no card for ${text}`);
+  return within(card).getByTestId("like-control");
+}
+
+const selected = (element: ReturnType<typeof controlOf>) =>
+  (element.props as { accessibilityState?: { selected?: boolean } }).accessibilityState?.selected;
+
+const likeRequests = (memory: Memory) =>
+  memory.requests.filter((request) => request.includes("/social/post-likes"));
+
+describe("the like control", () => {
+  it("shows whether the account likes each post, as a toggle a screen reader hears", async () => {
+    const memory = memoryApi(world());
+    await renderFeed(memory);
+    await screen.findByText("Low tide again.");
+    const [first, second] = screen.getAllByRole("button", { name: en["like.toggle"] });
+    expect(first).toBe(controlOf("Morning light on the harbour."));
+    expect(selected(controlOf("Morning light on the harbour."))).toBe(false);
+    expect(selected(controlOf("Low tide again."))).toBe(true);
+    expect(second).toBeDefined();
+    // One read for the page's posts.
+    expect(likeRequests(memory)).toEqual(["GET /social/post-likes?post_ids=b1,c1"]);
+  });
+
+  it("claims no state and takes no tap until the hub answered", async () => {
+    const memory = memoryApi(world());
+    const answer = deferred<Outcome<ReadonlyMap<string, boolean>>>();
+    memory.queue("readLikes", answer.promise);
+    await renderFeed(memory);
+    await screen.findByText("Low tide again.");
+    const [checking] = screen.getAllByRole("button", { name: en["like.checking"] });
+    expect(checking).toBeDisabled();
+    expect(screen.queryByRole("button", { name: en["like.toggle"] })).toBeNull();
+    expect(selected(controlOf("Low tide again."))).toBeUndefined();
+    answer.resolve({
+      ok: true,
+      value: new Map([
+        ["b1", false],
+        ["c1", true],
+      ]),
+    });
+    expect(await screen.findAllByRole("button", { name: en["like.toggle"] })).toHaveLength(2);
+  });
+
+  it("likes at once, tells the hub, and says so", async () => {
+    const memory = memoryApi(world());
+    await renderFeed(memory);
+    await screen.findByText("Low tide again.");
+    await fireEvent.press(controlOf("Morning light on the harbour."));
+    expect(selected(controlOf("Morning light on the harbour."))).toBe(true);
+    expect(screen.getByTestId("announcements")).toHaveTextContent(en["like.added"]);
+    await fireEvent.press(controlOf("Low tide again."));
+    expect(selected(controlOf("Low tide again."))).toBe(false);
+    expect(screen.getByTestId("announcements")).toHaveTextContent(en["like.removed"]);
+    expect(likeRequests(memory).slice(1)).toEqual([
+      "PUT /social/post-likes/b1",
+      "DELETE /social/post-likes/c1",
+    ]);
+  });
+
+  it("says it could not check, and checks again on a tap", async () => {
+    const memory = memoryApi(world());
+    memory.queue("readLikes", refused({ kind: "unreachable" }));
+    await renderFeed(memory);
+    await screen.findByText("Low tide again.");
+    const [retry] = screen.getAllByRole("button", { name: en["like.unread"] });
+    await fireEvent.press(retry as never);
+    expect(await screen.findAllByRole("button", { name: en["like.toggle"] })).toHaveLength(2);
+    expect(likeRequests(memory)).toHaveLength(2);
+  });
+
+  it("says the hub's rate limit at the post and shows the like taken back", async () => {
+    const memory = memoryApi(world());
+    memory.queue("setLike", refused({ kind: "rate_limited" }));
+    await renderFeed(memory);
+    await screen.findByText("Low tide again.");
+    await fireEvent.press(controlOf("Morning light on the harbour."));
+    expect(selected(controlOf("Morning light on the harbour."))).toBe(false);
+    expect(screen.getByTestId("like-problem")).toHaveTextContent(en["problem.rateLimited"]);
+    expect(screen.getByTestId("announcements")).toHaveTextContent(en["problem.rateLimited"]);
+    expect(likeRequests(memory).slice(1)).toEqual(["PUT /social/post-likes/b1"]);
+  });
+
+  it("offers to send the like again after a lost answer, and shows no heart meanwhile", async () => {
+    const memory = memoryApi(world());
+    memory.queue("setLike", refused({ kind: "unreachable" }));
+    await renderFeed(memory);
+    await screen.findByText("Low tide again.");
+    await fireEvent.press(controlOf("Morning light on the harbour."));
+    const again = screen.getByRole("button", { name: en["like.unsureOn"] });
+    expect(selected(again)).toBeUndefined();
+    expect(screen.getByTestId("like-problem")).toHaveTextContent(en["problem.unreachable"]);
+    await fireEvent.press(again);
+    expect(selected(controlOf("Morning light on the harbour."))).toBe(true);
+    expect(likeRequests(memory).slice(1)).toEqual([
+      "PUT /social/post-likes/b1",
+      "PUT /social/post-likes/b1",
+    ]);
+  });
+
+  it("takes a post that is gone out of the feed and says so", async () => {
+    const memory = memoryApi(world());
+    await renderFeed(memory);
+    await screen.findByText("Low tide again.");
+    memory.world.posts.set(B, []);
+    await fireEvent.press(controlOf("Morning light on the harbour."));
+    expect(screen.queryByText("Morning light on the harbour.")).toBeNull();
+    expect(screen.getByText("Low tide again.")).toBeOnTheScreen();
+    expect(screen.getByTestId("announcements")).toHaveTextContent(en["like.gone"]);
+  });
+
+  it("shows a like given on an account's page in the feed, without a read", async () => {
+    const memory = memoryApi(world());
+    await renderFeed(memory);
+    await screen.findByText("Morning light on the harbour.");
+    await fireEvent.press(
+      screen.getByRole("link", {
+        name: `${inSentence(LONG_NAME)}, @${inSentence(LONG_HANDLE)}, open their page`,
+      }),
+    );
+    await fireEvent.press(await screen.findByRole("button", { name: en["like.toggle"] }));
+    await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
+    await screen.findByText("Morning light on the harbour.");
+    expect(selected(controlOf("Morning light on the harbour."))).toBe(true);
+    // The feed's read, the page's PUT, and no read for a post the feed shows.
+    expect(likeRequests(memory)).toEqual([
+      "GET /social/post-likes?post_ids=b1,c1",
+      "PUT /social/post-likes/b1",
+    ]);
+  });
+
+  it("names the toggle in German", async () => {
+    await renderFeed(memoryApi(world()), { locale: "de" });
+    expect(await screen.findAllByRole("button", { name: de["like.toggle"] })).toHaveLength(2);
+  });
+
+  it("shows no number and reads no author's list on the feed or another account's page", async () => {
+    const memory = memoryApi({
+      ...world(),
+      likes: new Map([
+        ["b1", [C, D, OWN]],
+        ["c1", [OWN]],
+      ]),
+    });
+    await renderFeed(memory);
+    await screen.findByText("Low tide again.");
+    await fireEvent.press(controlOf("Low tide again."));
+    expect(screen.queryByTestId("likers-total")).toBeNull();
+    expect(screen.queryByText(/3/)).toBeNull();
+    await fireEvent.press(
+      screen.getByRole("link", {
+        name: `${inSentence(LONG_NAME)}, @${inSentence(LONG_HANDLE)}, open their page`,
+      }),
+    );
+    await screen.findByRole("button", { name: en["like.toggle"] });
+    expect(screen.queryByText(/3/)).toBeNull();
+    expect(memory.requests.filter((request) => request.endsWith("/likers"))).toEqual([]);
+  });
+});
+
+describe("the author's way to who liked", () => {
+  it("offers the list on each own post, and no like control", async () => {
+    const memory = memoryApi(world());
+    await renderScreens(memory.api, {
+      _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+      index: () => <OwnProfileScreen api={memory.api} />,
+      "likes/[post]": () => <PeopleList api={memory.api} list="likers" post="o1" />,
+    });
+    await screen.findByText("My own post.");
+    expect(screen.queryByTestId("like-control")).toBeNull();
+    expect(likeRequests(memory)).toEqual([]);
+    await fireEvent.press(screen.getByRole("link", { name: en["likers.open"] }));
+    expect(screen).toHavePathname("/likes/o1");
+  });
+});
+
+describe("the author's list of who liked", () => {
+  function likedWorld(likers: string[], extra: Partial<World> = {}): Partial<World> {
+    return { ...world(), likes: new Map([["o1", likers]]), ...extra };
+  }
+
+  async function renderLikers(memory: Memory, look: Look = {}) {
+    await renderScreens(
+      memory.api,
+      {
+        _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+        index: () => <PeopleList api={memory.api} list="likers" post="o1" />,
+      },
+      "/",
+      look,
+    );
+  }
+
+  it("shows the total, that only the author sees it, and each account newest first", async () => {
+    const memory = memoryApi(likedWorld([C, B, D]));
+    await renderLikers(memory);
+    expect(await screen.findByText("3 people like this post.")).toBeOnTheScreen();
+    expect(screen.getByText(en["likers.private"])).toBeOnTheScreen();
+    const names = screen
+      .getAllByTestId("byline")
+      .map((row) => within(row).getAllByText(/.+/)[0]?.props["children"]);
+    expect(names).toEqual([RTL_NAME, LONG_NAME, en["people.noProfile"]]);
+    expect(memory.requests[0]).toBe("GET /social/post-likes/o1/likers");
+  });
+
+  it("leads from a row to that account's page", async () => {
+    await renderLikers(memoryApi(likedWorld([C])));
+    await fireEvent.press(
+      await screen.findByRole("link", {
+        name: `${inSentence(RTL_NAME)}, @${inSentence("noa")}, open their page`,
+      }),
+    );
+    expect(screen).toHavePathname("/u/noa");
+  });
+
+  it("pages as the followers list does", async () => {
+    const memory = memoryApi(likedWorld([C, B, D]), { pageSize: 2 });
+    await renderLikers(memory);
+    await screen.findByText(RTL_NAME);
+    expect(screen.queryByText(en["people.noProfile"])).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: en["people.loadMore"] }));
+    expect(await screen.findByText(en["people.noProfile"])).toBeOnTheScreen();
+    expect(memory.count("GET /social/post-likes/o1/likers")).toBe(2);
+  });
+
+  it("leaves out an account deleted since its like, which the total still counts", async () => {
+    const memory = memoryApi(likedWorld([C, B], { deleted: new Set([B]) }));
+    await renderLikers(memory);
+    expect(await screen.findByText("2 people like this post.")).toBeOnTheScreen();
+    expect(screen.getByText(RTL_NAME)).toBeOnTheScreen();
+    expect(screen.queryByText(LONG_NAME)).toBeNull();
+  });
+
+  it("says when no one likes the post yet", async () => {
+    await renderLikers(memoryApi(likedWorld([])));
+    expect(await screen.findByText("No one likes this post yet.")).toBeOnTheScreen();
+    expect(screen.getByText(en["likers.emptyBody"])).toBeOnTheScreen();
+  });
+
+  it("says that a deleted post is gone, offers no retry, and takes it off the profile", async () => {
+    const memory = memoryApi(likedWorld([C]));
+    const { ownPosts } = storesFor(memory.api);
+    await ownPosts.load();
+    expect(ownPosts.getSnapshot().items.map((post) => post.id)).toEqual(["o1"]);
+    memory.world.posts.set(OWN, []);
+    await renderLikers(memory);
+    expect(await screen.findByText(en["likers.gone"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+    expect(ownPosts.getSnapshot().items).toEqual([]);
+  });
+
+  it("says why the list did not load and tries again", async () => {
+    const memory = memoryApi(likedWorld([C]));
+    memory.queue("readLikers", refused({ kind: "unreachable" }));
+    await renderLikers(memory);
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+    expect(await screen.findByText(RTL_NAME)).toBeOnTheScreen();
+  });
+
+  it("speaks German", async () => {
+    await renderLikers(memoryApi(likedWorld([C])), { locale: "de" });
+    expect(await screen.findByText("1 Person gefällt dieser Beitrag.")).toBeOnTheScreen();
+    expect(screen.getByText(de["likers.private"])).toBeOnTheScreen();
+  });
+});
