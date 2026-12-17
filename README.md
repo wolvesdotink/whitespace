@@ -107,7 +107,9 @@ pnpm --filter @whitespace/mobile test:e2e
 
 CI runs these checks on every pull request. It also runs `cargo deny check` for advisories, licences and sources, a secret scan, and `cargo check` of `ws-crypto`, `ws-protocol` and `ws-mls` for the iOS, Android and WebAssembly targets.
 
-A second workflow builds the Android development app. It generates the Android project with `expo prebuild` and compiles it with Gradle for arm64, which proves that the native code of the app and its packages builds. It takes much longer than the other checks, so it runs on pull requests and on pushes to `main` only when one of these changes: `apps/mobile`, `packages`, the root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` or the workflow file itself. Nothing builds the iOS app in CI yet, because that needs a macOS runner.
+A second workflow builds the Android development app. It generates the Android project with `expo prebuild` and compiles it with Gradle for arm64, which proves that the native code of the app and its packages builds. It takes much longer than the other checks, so it runs on pull requests and on pushes to `main` only when one of these changes: `apps/mobile`, `packages`, the root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` or the workflow file itself.
+
+A third workflow builds the iOS development app on a hosted macOS runner, on the same changes. It generates the iOS project with `expo prebuild`, installs the pods and compiles the app with Xcode for the arm64 simulator without signing, which proves that the native code of the app and its packages builds for iOS. It needs no Apple account, and it starts no simulator. [CONTRIBUTING.md](CONTRIBUTING.md) says which Xcode it uses and why.
 
 ## Run the app
 
