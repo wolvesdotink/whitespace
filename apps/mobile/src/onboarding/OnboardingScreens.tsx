@@ -421,6 +421,11 @@ export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => v
       title={intl.formatMessage({ id: "profileSetup.title" })}
       intro={intl.formatMessage({ id: "profileSetup.body" })}
       submitLabel={intl.formatMessage({ id: "profileSetup.save" })}
+      // The account exists from here on, so its export and deletion are a tap away.
+      secondary={{
+        label: intl.formatMessage({ id: "account.title" }),
+        onPress: () => router.push("/account"),
+      }}
       problemAction={(problem) => (problem.kind === "device_not_accepted" ? signOut : undefined)}
       onSaved={onDone}
     />
