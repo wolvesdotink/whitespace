@@ -1861,9 +1861,10 @@ function verifyPage(
 
 /**
  * Width over height of an aspect ratio code (posts protocol section 8.4).
- * A verified image block holds a known code, so any other is a fault.
+ * A verified image block holds a known code, so any other is a fault. A
+ * test ties the table to `AspectRatio` in `crates/ws-protocol`.
  */
-function ratioOf(code: number): number {
+export function ratioOf(code: number): number {
   switch (code) {
     case 1:
       return 1;

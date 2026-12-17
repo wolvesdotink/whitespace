@@ -126,10 +126,14 @@ describe("posts of other accounts", () => {
               {
                 kind: "image",
                 image: {
+                  original: crypto.contentIdText(new TextEncoder().encode("the fixture's image")),
                   altText: IMAGE_ALT,
-                  mediaType: expect.any(String),
-                  size: expect.any(Number),
-                  ratio: expect.any(Number),
+                  mediaType: "image/jpeg",
+                  size: 1000,
+                  ratio: 1,
+                  // The fixture's manifest names no provider.
+                  locations: [],
+                  hints: null,
                 },
               },
             ],
