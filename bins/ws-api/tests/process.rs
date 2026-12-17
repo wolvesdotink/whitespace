@@ -503,11 +503,21 @@ fn enter_costs(database_url: &str, dir: &TempDir, text: &str) -> std::process::O
         .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"))
 }
 
-/// `ws-api --enter-costs FILE` migrates the database, takes the file in
-/// once, says what it did, and takes in nothing from a file with a bad
-/// line, which it names.
+/// Migrates the database to this version, as the hub does at start.
+async fn migrate(pool: &PgPool) {
+    ws_app::registry()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .migrate(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// `ws-api --enter-costs FILE` takes the file in once into a database at
+/// its version, says what it did, and takes in nothing from a file with a
+/// bad line, which it names.
 #[sqlx::test(migrations = false)]
 async fn enter_costs_takes_a_file_in_once_and_names_a_bad_line(pool: PgPool) {
+    migrate(&pool).await;
     let url = database_url(&pool);
     let dir = TempDir::new();
     let good = "\
@@ -555,6 +565,52 @@ async fn enter_costs_takes_a_file_in_once_and_names_a_bad_line(pool: PgPool) {
         .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
     assert_eq!(missing.status.code(), Some(1), "{missing:?}");
     assert!(String::from_utf8_lossy(&missing.stderr).contains("cannot read"));
+}
+
+/// `ws-api --enter-costs FILE` migrates nothing: on a database behind its
+/// version, or ahead of it, it says to start the hub of this version
+/// first, exits with 1, and takes in nothing.
+#[sqlx::test(migrations = false)]
+async fn enter_costs_refuses_a_database_not_at_its_version(pool: PgPool) {
+    let url = database_url(&pool);
+    let dir = TempDir::new();
+    let line = "{\"id\": \"a\", \"month\": \"2020-01\", \"category\": \"other\", \"amount\": \"1.00\", \"currency\": \"EUR\"}\n";
+    let refused = |output: &std::process::Output| {
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("took in nothing"), "{stderr}");
+        assert!(
+            stderr.contains("Start the hub of this version first"),
+            "{stderr}"
+        );
+        assert!(output.stdout.is_empty(), "{output:?}");
+    };
+
+    // Behind: a database no hub has migrated. The command creates nothing.
+    refused(&enter_costs(&url, &dir, line));
+    let schemas: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_namespace WHERE nspname IN ('ws_core', 'costs')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(schemas, 0);
+
+    // Ahead: a newer hub applied a migration this binary does not have.
+    migrate(&pool).await;
+    sqlx::query(
+        "INSERT INTO ws_core.schema_migrations (module, version, name, checksum) \
+         VALUES ('costs', 1000, 'from a later version', '\\x00')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    refused(&enter_costs(&url, &dir, line));
+    let entries: i64 = sqlx::query_scalar("SELECT count(*) FROM costs.ledger_entries")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(entries, 0);
 }
 
 /// The running hub closes the cost month that ended, at start: it stores

@@ -493,7 +493,7 @@ The module also keeps the cost ledger: what the platform paid, as entries with a
 cargo run -p ws-api -- --enter-costs costs-2026-11.jsonl
 ```
 
-The command needs only `DATABASE_URL` and the other shared settings. While the hub runs, it closes each month within a minute of its end: it stores the number of accounts it holds then, once, for the cost per account.
+The command needs only `DATABASE_URL` and the other shared settings, and a database at its own version: it migrates nothing, so run it from the version of the running hub. While the hub runs, it closes each month within a minute of its end: it stores the number of accounts it holds then, once, for the cost per account.
 
 | Route | Signed | Does |
 |---|---|---|

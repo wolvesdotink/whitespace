@@ -68,6 +68,15 @@ pub enum Error {
         version: i64,
     },
 
+    /// The code holds a migration that the database has not applied yet.
+    #[error("migration {version} of module {module:?} is not applied to the database yet")]
+    PendingMigration {
+        /// The module.
+        module: String,
+        /// The first version not applied.
+        version: i64,
+    },
+
     /// A pending migration has a lower version than one already applied.
     #[error(
         "migration {version} of module {module:?} is pending but version {applied} is already applied"

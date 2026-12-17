@@ -12,8 +12,10 @@
 //! `ws-api --enter-costs FILE` takes the operator's file of manual cost
 //! entries into the cost ledger, all of them or none, and exits. Taking
 //! the same file in again changes nothing. It needs only `DATABASE_URL`
-//! and the other shared settings, and migrates the database first. The
-//! format is in `crates/modules/costs/README.md`.
+//! and the other shared settings. It migrates nothing: it refuses a
+//! database that is not at the version of its own binary, so it never
+//! upgrades the schema under a running hub of an older version. The format
+//! is in `crates/modules/costs/README.md`.
 //!
 //! `ws-api --adopt-storage` adopts existing unbound hosted storage: it
 //! checks the backend directory's files against the provider state and
@@ -173,9 +175,15 @@ fn enter_costs(path: &str) -> ExitCode {
         let result = async {
             ws_app::registry()
                 .map_err(|err| err.to_string())?
-                .migrate(&pool)
+                .check_migrated(&pool)
                 .await
-                .map_err(|err| format!("cannot migrate the database: {err}"))?;
+                .map_err(|err| {
+                    format!(
+                        "the cost ledger took in nothing: the database is not at the version \
+                         of this ws-api ({err}). Start the hub of this version first, which \
+                         migrates the database, then run this command again"
+                    )
+                })?;
             let now = ws_costs::Clock::now(&ws_costs::SystemClock);
             ws_costs::take_in(&pool, &file, now)
                 .await
