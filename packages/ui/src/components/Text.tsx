@@ -17,6 +17,12 @@ export type TextProps = Omit<
   variant?: TextVariant;
   tone?: TextTone;
   align?: "auto" | "center";
+  /**
+   * Makes the text a heading of this level, 1 for the screen's title and 2
+   * for the title of a part of it. The web build renders `h1` to `h3`;
+   * iOS and Android know headings but no levels.
+   */
+  level?: 1 | 2 | 3;
 };
 
 /**
@@ -24,7 +30,13 @@ export type TextProps = Omit<
  * surface it sits on. It always follows the system font size: the props that
  * would stop it from growing are not accepted.
  */
-export function Text({ variant = "body", tone = "default", align = "auto", ...props }: TextProps) {
+export function Text({
+  variant = "body",
+  tone = "default",
+  align = "auto",
+  level,
+  ...props
+}: TextProps) {
   const theme = useTheme();
   const surface = useSurface();
   const scale = theme.typeScale[variant];
@@ -36,9 +48,14 @@ export function Text({ variant = "body", tone = "default", align = "auto", ...pr
         : tone === "muted"
           ? surface.muted
           : theme.colors[tone];
+  // React Native's types do not name `aria-level`, which react-native-web
+  // reads to choose the element.
+  const heading: Record<string, unknown> =
+    level === undefined ? {} : { role: "heading", "aria-level": level };
   return (
     <NativeText
       {...props}
+      {...heading}
       style={{
         ...scale,
         fontFamily: theme.fontFamily,

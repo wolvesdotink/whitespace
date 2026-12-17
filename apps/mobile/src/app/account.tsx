@@ -82,11 +82,11 @@ function SignedInDevice({
             : router.replace(needsOnboarding(state) ? "/welcome" : "/profile")
         }
       />
-      <Text variant="title" role="heading">
+      <Text variant="title" level={1}>
         {intl.formatMessage({ id: "account.title" })}
       </Text>
       <Panel gap="lg">
-        <Text variant="title" role="heading">
+        <Text variant="title" level={2}>
           {intl.formatMessage({ id: "account.dataTitle" })}
         </Text>
         <Text>{intl.formatMessage({ id: "account.dataBody" })}</Text>
@@ -102,7 +102,7 @@ function SignedInDevice({
         />
       </Panel>
       <Panel gap="lg">
-        <Text variant="title" role="heading">
+        <Text variant="title" level={2}>
           {intl.formatMessage({ id: "account.deviceTitle" })}
         </Text>
         <Text>{intl.formatMessage({ id: "account.body" })}</Text>

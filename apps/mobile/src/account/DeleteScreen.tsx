@@ -1,4 +1,4 @@
-import { IconButton, Panel, PillButton, Text, TextField } from "@whitespace/ui";
+import { IconButton, List, Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
@@ -9,6 +9,22 @@ import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { SessionState } from "../session/controller";
 
 type SignedIn = Extract<SessionState, { status: "signed_in" }>;
+
+/** What the deletion removes, in the order it happens. */
+const GOES = [
+  "deleteAccount.goesDevices",
+  "deleteAccount.goesShown",
+  "deleteAccount.goesData",
+  "deleteAccount.goesMedia",
+] as const;
+
+/** What the hub keeps after a deletion, and for how long. */
+const STAYS = [
+  "deleteAccount.staysAccount",
+  "deleteAccount.staysKeys",
+  "deleteAccount.staysHandle",
+  "deleteAccount.staysBackups",
+] as const;
 
 /**
  * What the person types to confirm: the account's handle, or, when the
@@ -122,12 +138,18 @@ export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: (
         onPress={() => (router.canGoBack() ? router.back() : router.replace("/account"))}
       />
       <Panel gap="lg">
-        <Text variant="title" role="heading">
+        <Text variant="title" level={1}>
           {intl.formatMessage({ id: "deleteAccount.title" })}
         </Text>
         <Text>{intl.formatMessage({ id: "deleteAccount.body" })}</Text>
-        <Text>{intl.formatMessage({ id: "deleteAccount.removed" })}</Text>
-        <Text>{intl.formatMessage({ id: "deleteAccount.stays" })}</Text>
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "deleteAccount.goesTitle" })}
+        </Text>
+        <List testID="delete-goes" items={GOES.map((id) => intl.formatMessage({ id }))} />
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "deleteAccount.staysTitle" })}
+        </Text>
+        <List testID="delete-stays" items={STAYS.map((id) => intl.formatMessage({ id }))} />
         <Text tone="muted">{intl.formatMessage({ id: "deleteAccount.key" })}</Text>
         {problem !== null && <ProblemNotice problem={problem} />}
         {problem !== null && (problem.kind === "unreachable" || problem.kind === "server") && (

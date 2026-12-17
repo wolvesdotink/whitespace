@@ -80,7 +80,7 @@ export function ExportScreen({ api }: { api: AccountApi }) {
         onPress={() => (router.canGoBack() ? router.back() : router.replace("/account"))}
       />
       <Panel gap="lg">
-        <Text variant="title" role="heading">
+        <Text variant="title" level={1}>
           {intl.formatMessage({ id: "exportData.title" })}
         </Text>
         <Text>{intl.formatMessage({ id: "exportData.body" })}</Text>

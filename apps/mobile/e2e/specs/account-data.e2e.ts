@@ -63,7 +63,12 @@ test("the export downloads one checked file and keeps nothing in the browser @de
   await writePost(page, "A post for the export.");
   await openProfile(page);
   await openDevice(page);
-  await expect(page.getByRole("heading", { name: text("account.dataTitle") })).toBeVisible();
+  // One title, and a heading of the next level for each part.
+  await expect(page.locator("h1")).toHaveText([text("account.title")]);
+  await expect(page.locator("h2")).toHaveText([
+    text("account.dataTitle"),
+    text("account.deviceTitle"),
+  ]);
   await check(page, shoot, "account");
   const before = await stored(page);
 
@@ -109,7 +114,25 @@ test("the deletion asks for the handle, then signs out every tab and keeps the r
 
   await openProfile(page);
   await openFromAccount(page, "account.delete");
-  await expect(page.getByText(text("deleteAccount.stays"))).toBeVisible();
+  await expect(page.locator("h1")).toHaveText([text("deleteAccount.title")]);
+  await expect(page.locator("h2")).toHaveText([
+    text("deleteAccount.goesTitle"),
+    text("deleteAccount.staysTitle"),
+  ]);
+  // Each list is a list for a screen reader, one fact per item, in order,
+  // and the bullets are not read.
+  await expect(page.getByTestId("delete-goes").getByRole("listitem")).toContainText([
+    text("deleteAccount.goesDevices"),
+    text("deleteAccount.goesShown"),
+    text("deleteAccount.goesData"),
+    text("deleteAccount.goesMedia"),
+  ]);
+  await expect(page.getByTestId("delete-stays").getByRole("listitem")).toContainText([
+    text("deleteAccount.staysAccount"),
+    text("deleteAccount.staysKeys"),
+    text("deleteAccount.staysHandle"),
+    text("deleteAccount.staysBackups"),
+  ]);
   await check(page, shoot, "delete");
 
   await page.getByRole("button", { name: text("deleteAccount.delete") }).click();
