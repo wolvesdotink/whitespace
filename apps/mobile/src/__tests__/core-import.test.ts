@@ -1,15 +1,22 @@
 // The client core is a chunk of its own that the app loads after it
 // starts (`loadCore` in session/environment.ts), so the first screen does
-// not wait for 1.28 MB of WebAssembly. A static import of a value from
-// `@whitespace/crypto` anywhere in the app puts the core into the bundle
-// every start loads; a type import costs nothing. Only the tests and their
-// helpers may import values.
+// not wait for 1.28 MB of WebAssembly. Any import of `@whitespace/crypto`,
+// or of a subpath of it, that is not a type import puts the core into the
+// bundle every start loads: a value import, a bare or side-effect import,
+// a `require`, or a dynamic `import(` anywhere but the session's loader.
+// That holds for the app's sources and for the design system's, which the
+// app bundles. Only the tests and their helpers may import values. A scan
+// of sources cannot see an import that reaches the core through another
+// package; the `slow-core` browser spec is the gate for that.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-const ROOT = join(__dirname, "..");
+const APP = join(__dirname, "..");
+const UI = join(__dirname, "../../../../packages/ui/src");
 const SKIPPED = new Set(["__tests__", "testing"]);
+/** The one file that may load the core, by a dynamic import. */
+const LOADER = "apps/mobile/src/session/environment.ts";
 
 function sources(directory: string): string[] {
   return readdirSync(directory).flatMap((name) => {
@@ -19,25 +26,53 @@ function sources(directory: string): string[] {
   });
 }
 
-/** The import and export statements of `text` that take values from the core's package. */
-function valueImportsOfCore(text: string): string[] {
-  const statements = text.match(/(?:import|export)\s[^;]*?from\s+"@whitespace\/crypto"/g) ?? [];
-  return statements.filter((statement) => !/^(?:import|export)\s+type\s/.test(statement));
+/** The package or a subpath of it, in either kind of quotes. */
+const CORE = String.raw`(["'])@whitespace\/crypto(?:\/[^"']*)?\1`;
+
+/**
+ * The imports of the core's package in `text` that bring it in at run time.
+ * `loader` says whether the file may import it dynamically.
+ */
+function coreImports(text: string, loader = false): string[] {
+  const found = (pattern: string) =>
+    [...text.matchAll(new RegExp(pattern, "g"))].map((match) => match[0]);
+  const statements = found(String.raw`\b(?:import|export)\s[^;]*?\sfrom\s*${CORE}`).filter(
+    (statement) => !/^(?:import|export)\s+type\s/.test(statement),
+  );
+  return [
+    ...statements,
+    ...found(String.raw`\bimport\s*${CORE}`),
+    ...found(String.raw`\brequire\s*\(\s*${CORE}`),
+    ...(loader ? [] : found(String.raw`\bimport\s*\(\s*${CORE}`)),
+  ];
 }
 
-it("takes only types from the client core's package, which the app loads on its own", () => {
-  const found = sources(ROOT).flatMap((path) =>
-    valueImportsOfCore(readFileSync(path, "utf8")).map(
-      (statement) => `${relative(ROOT, path)}: ${statement.replace(/\s+/g, " ")}`,
-    ),
-  );
+it("takes only types from the client core's package, in the app and in the design system", () => {
+  const root = join(APP, "../../..");
+  const found = [...sources(APP), ...sources(UI)].flatMap((path) => {
+    const file = relative(root, path);
+    return coreImports(readFileSync(path, "utf8"), file === LOADER).map(
+      (statement) => `${file}: ${statement.replace(/\s+/g, " ")}`,
+    );
+  });
   expect(found).toEqual([]);
 });
 
-it("tells a value import from a type import", () => {
-  expect(valueImportsOfCore('import type { Post } from "@whitespace/crypto";')).toEqual([]);
-  expect(
-    valueImportsOfCore('import {\n  type Post,\n  hintsFit,\n} from "@whitespace/crypto";'),
-  ).toHaveLength(1);
-  expect(valueImportsOfCore('import * as core from "@whitespace/crypto";')).toHaveLength(1);
+it("finds every form of import that brings the core in", () => {
+  expect(coreImports('import type { Post } from "@whitespace/crypto";')).toEqual([]);
+  expect(coreImports('import type * as Core from "@whitespace/crypto";')).toEqual([]);
+  expect(coreImports('export type { Post } from "@whitespace/crypto";')).toEqual([]);
+  for (const form of [
+    'import {\n  type Post,\n  hintsFit,\n} from "@whitespace/crypto";',
+    'import * as core from "@whitespace/crypto";',
+    'export { hintsFit } from "@whitespace/crypto";',
+    'import "@whitespace/crypto";',
+    "import '@whitespace/crypto';",
+    'import { png } from "@whitespace/crypto/test-png";',
+    'const core = require("@whitespace/crypto");',
+    'const core = await import("@whitespace/crypto");',
+  ]) {
+    expect([form, coreImports(form)]).toEqual([form, [expect.any(String)]]);
+  }
+  expect(coreImports('const core = () => import("@whitespace/crypto");', true)).toEqual([]);
 });
