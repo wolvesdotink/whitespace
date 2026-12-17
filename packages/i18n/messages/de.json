@@ -275,7 +275,7 @@
   "likers.open": "Wem dieser Beitrag gefällt",
   "likers.title": "Wem dein Beitrag gefällt",
   "likers.total": "{count, plural, one {# Person gefällt dieser Beitrag.} other {# Personen gefällt dieser Beitrag.}}",
-  "likers.private": "Nur du siehst, wem dein Beitrag gefällt und wie vielen.",
+  "likers.private": "Nur du siehst, wem und wie vielen dein Beitrag gefällt.",
   "likers.emptyTitle": "Noch niemandem gefällt dieser Beitrag.",
   "likers.emptyBody": "Konten, denen dieser Beitrag gefällt, erscheinen hier.",
   "likers.gone": "Dieser Beitrag ist nicht von dir, oder es gibt ihn auf Whitespace nicht mehr."
