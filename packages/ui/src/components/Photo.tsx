@@ -1,11 +1,12 @@
 import { Image } from "expo-image";
-import { useMemo } from "react";
-import { StyleSheet, View } from "react-native";
+import { type ComponentRef, useMemo, useRef } from "react";
+import { AccessibilityInfo, Platform, StyleSheet, View } from "react-native";
 import { bmpDataUri, decodeBlurhash } from "../blurhash";
 import { partID } from "../test-id";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import { PHOTO_PLACEHOLDER_SIDE } from "../tokens/media";
+import { webElement } from "../web";
 import { PillButton } from "./PillButton";
 import { Text } from "./Text";
 
@@ -38,7 +39,8 @@ export type PhotoProps = {
   /**
    * Words in place of the image, such as why it is not there, with an
    * optional way on. They are not announced when they appear: a list that
-   * scrolls past many would read each one out.
+   * scrolls past many would read each one out. A press of the way on moves
+   * focus to the frame, so focus stays on the photo when the words go.
    */
   message?: {
     readonly text: string;
@@ -81,6 +83,19 @@ export function Photo({
   const color = placeholder?.color;
   const fill = color !== undefined && HEX.test(color) ? color : surface.hairline;
   const showMessage = message !== undefined;
+  const frame = useRef<ComponentRef<typeof View>>(null);
+  const action = message?.action;
+  const onAction =
+    action === undefined
+      ? undefined
+      : () => {
+          const view = frame.current;
+          if (view !== null) {
+            if (Platform.OS === "web") webElement(view)?.focus();
+            else AccessibilityInfo.sendAccessibilityEvent(view, "focus");
+          }
+          action.onPress();
+        };
   return (
     <View
       {...(testID !== undefined && { testID })}
@@ -93,6 +108,9 @@ export function Photo({
     >
       <View
         {...partID(testID, "image")}
+        ref={frame}
+        // Out of the Tab order; focus comes here from the message's button.
+        tabIndex={-1}
         accessible
         role="img"
         aria-label={label}
@@ -146,7 +164,9 @@ export function Photo({
           <Text tone="muted" align="center">
             {message.text}
           </Text>
-          {message.action !== undefined && <PillButton {...message.action} />}
+          {action !== undefined && onAction !== undefined && (
+            <PillButton label={action.label} onPress={onAction} />
+          )}
         </View>
       )}
     </View>
