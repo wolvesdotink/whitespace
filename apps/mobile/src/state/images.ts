@@ -1,15 +1,17 @@
-// The one owner of downloaded images, by content id, for one signed-in
-// account. Every screen that shows an image asks here, so an image seen in
-// the feed is not fetched again on the author's page, and nothing else
-// holds a copy of the bytes or of their address.
+// The one owner of downloaded images for one signed-in account. Every
+// screen that shows an image asks here, so an image seen in the feed is not
+// fetched again on the author's page, and nothing else holds a copy of the
+// bytes or of their address.
 
+import type { ProviderGate } from "@whitespace/crypto";
 import type { DecodedImage, ImageFailure, ImageRead, PostImage } from "../images/read";
 import { canRetry } from "../images/read";
 
 /** What a screen shows in the place of one image. */
 export type ImageState =
-  /** Not fetched yet: no screen shows it, or it waits for a free download. */
+  /** Not fetched: no screen shows it, or it left the screen before it arrived. */
   | { readonly kind: "waiting" }
+  /** Wanted, and on its way or waiting for a free download. */
   | { readonly kind: "loading" }
   | {
       readonly kind: "shown";
@@ -22,26 +24,55 @@ export type ImageState =
     }
   | { readonly kind: "failed"; readonly failure: ImageFailure; readonly retry: boolean };
 
-export type ReadImage = (image: PostImage, signal: AbortSignal) => Promise<ImageRead>;
-
 /**
- * How many downloads run at once. A screen 360 pt wide shows one or two
- * photos, and a post either side of them is near enough to fetch, so about
- * four to six images are wanted at a time. Three at once lets the first of
- * them, which the list asks for first, finish before the others start, and
- * keeps the burst a provider sees small.
+ * Reads one image. `gate` is the store's leave to ask a provider, which the
+ * read hands to the download (`downloadImage` of `@whitespace/crypto`).
  */
-export const DOWNLOADS_AT_ONCE = 3;
+export type ReadImage = (
+  image: PostImage,
+  signal: AbortSignal,
+  gate: ProviderGate,
+) => Promise<ImageRead>;
 
 /**
- * The bytes the store keeps of images no screen shows, so scrolling back a
- * few posts shows them again without another request: 32 MiB, about eight
- * photos of 4 MiB or sixty of 512 KiB. Images on screen are never dropped,
- * whatever their size; the least recently shown are dropped first.
+ * How many downloads one provider serves at once. Most images of a feed lie
+ * at the hub's own storage, so one at a time would make each wait for the
+ * one before it; two keep that line moving while one provider that is slow,
+ * by fault or by intent, holds only its own images back.
+ */
+export const DOWNLOADS_PER_PROVIDER = 2;
+
+/**
+ * How many downloads run at once in all. A screen 360 pt wide shows one or
+ * two photos, and a post either side of them is near enough to fetch, with
+ * the neighbours of a set's image, so about four to six images are wanted
+ * at a time. Six at once keeps a phone's connection from being split many
+ * ways, so the first photo is not the last to finish.
+ */
+export const DOWNLOADS_AT_ONCE = 6;
+
+/**
+ * The encoded bytes the store keeps of images no screen shows, so scrolling
+ * back a few posts shows them again without another request: 32 MiB, about
+ * eight photos of 4 MiB or sixty of 512 KiB. Images on screen are never
+ * dropped, whatever their size; the least recently shown are dropped first.
+ * What the platform holds decoded is not counted: it decides itself when it
+ * keeps a decoded copy (README, "Known gaps").
  */
 export const IMAGE_BUDGET_BYTES = 32 * 1024 * 1024;
 
+/**
+ * Which entry an image belongs to: what its author signed of it, not its
+ * content id alone. A post that names someone else's content id with its
+ * own type, size or providers shares nothing with the post it copies,
+ * neither a failure nor an image decoded under the other post's type.
+ */
+function keyOf(image: PostImage): string {
+  return JSON.stringify([image.original, image.mediaType, image.size, image.locations]);
+}
+
 type Entry = {
+  readonly key: string;
   readonly image: PostImage;
   state: ImageState;
   /** How many places on screen show it now. */
@@ -58,8 +89,9 @@ const LOADING: ImageState = Object.freeze({ kind: "loading" });
 
 /**
  * Downloads an image only while a screen shows it or is about to (`want`),
- * at most `DOWNLOADS_AT_ONCE` at a time, and stops a download whose image
- * left every screen. It keeps what it decoded within `IMAGE_BUDGET_BYTES`
+ * at most `DOWNLOADS_PER_PROVIDER` at a time from one provider and
+ * `DOWNLOADS_AT_ONCE` in all, and stops a download whose image left every
+ * screen. It keeps what it decoded within `IMAGE_BUDGET_BYTES`
  * and releases an image only when no screen shows it, so an address is
  * never revoked under a drawn image. `end` releases everything, for a
  * sign-out. Nothing is kept across a reload: it lives in memory only.
@@ -67,11 +99,8 @@ const LOADING: ImageState = Object.freeze({ kind: "loading" });
 export class ImageStore {
   readonly #read: ReadImage;
   readonly #budget: number;
-  readonly #atOnce: number;
+  readonly #slots: ProviderSlots;
   readonly #entries = new Map<string, Entry>();
-  /** Wanted images that wait for a download, in the order they were wanted. */
-  #queue: Entry[] = [];
-  #running = 0;
   #clock = 0;
   #ended = false;
   readonly #listeners = new Set<() => void>();
@@ -80,12 +109,13 @@ export class ImageStore {
     read: ReadImage,
     {
       budget = IMAGE_BUDGET_BYTES,
+      perProvider = DOWNLOADS_PER_PROVIDER,
       atOnce = DOWNLOADS_AT_ONCE,
-    }: { budget?: number; atOnce?: number } = {},
+    }: { budget?: number; perProvider?: number; atOnce?: number } = {},
   ) {
     this.#read = read;
     this.#budget = budget;
-    this.#atOnce = atOnce;
+    this.#slots = new ProviderSlots(perProvider, atOnce);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -93,10 +123,10 @@ export class ImageStore {
     return () => this.#listeners.delete(listener);
   };
 
-  /** The state of the image with this content id. The same object until it changes. */
-  stateOf = (original: string): ImageState => this.#entries.get(original)?.state ?? WAITING;
+  /** The state of `image`. The same object until it changes. */
+  stateOf = (image: PostImage): ImageState => this.#entries.get(keyOf(image))?.state ?? WAITING;
 
-  /** The bytes held for decoded images, on screen or not. */
+  /** The encoded bytes held for decoded images, on screen or not. */
   get heldBytes(): number {
     let held = 0;
     for (const entry of this.#entries.values()) held += entry.decoded?.bytes ?? 0;
@@ -109,17 +139,23 @@ export class ImageStore {
    */
   want(image: PostImage): () => void {
     if (this.#ended) return () => undefined;
-    let entry = this.#entries.get(image.original);
+    const key = keyOf(image);
+    let entry = this.#entries.get(key);
     if (entry === undefined) {
-      entry = { image, state: WAITING, watchers: 0, stop: undefined, decoded: undefined, left: 0 };
-      this.#entries.set(image.original, entry);
+      entry = {
+        key,
+        image,
+        state: WAITING,
+        watchers: 0,
+        stop: undefined,
+        decoded: undefined,
+        left: 0,
+      };
+      this.#entries.set(key, entry);
     }
     const wanted = entry;
     wanted.watchers += 1;
-    if (wanted.state.kind === "waiting" && !this.#queue.includes(wanted)) {
-      this.#queue.push(wanted);
-      this.#pump();
-    }
+    if (wanted.state.kind === "waiting") void this.#load(wanted);
     let done = false;
     return () => {
       if (done) return;
@@ -129,14 +165,11 @@ export class ImageStore {
   }
 
   /** Fetches an image again after a failure that another try can change. */
-  retry(original: string): void {
-    const entry = this.#entries.get(original);
+  retry(image: PostImage): void {
+    const entry = this.#entries.get(keyOf(image));
     if (entry === undefined || entry.state.kind !== "failed" || !entry.state.retry) return;
     this.#set(entry, WAITING);
-    if (entry.watchers > 0) {
-      this.#queue.push(entry);
-      this.#pump();
-    }
+    if (entry.watchers > 0) void this.#load(entry);
   }
 
   /**
@@ -151,46 +184,34 @@ export class ImageStore {
       entry.decoded?.release();
     }
     this.#entries.clear();
-    this.#queue = [];
     this.#notify();
   }
 
   #unwant(entry: Entry): void {
-    if (this.#ended || this.#entries.get(entry.image.original) !== entry) return;
+    if (this.#ended || this.#entries.get(entry.key) !== entry) return;
     entry.watchers -= 1;
     if (entry.watchers > 0) return;
-    this.#queue = this.#queue.filter((queued) => queued !== entry);
-    // The download stops at once; its answer sets the state back to waiting.
+    // The download stops at once, and gives its provider's slot back; its
+    // answer sets the state back to waiting.
     entry.stop?.abort();
     this.#clock += 1;
     entry.left = this.#clock;
     this.#trim();
   }
 
-  #pump(): void {
-    while (this.#running < this.#atOnce) {
-      const entry = this.#queue.shift();
-      if (entry === undefined) return;
-      if (entry.watchers === 0 || entry.state.kind !== "waiting") continue;
-      void this.#load(entry);
-    }
-  }
-
   async #load(entry: Entry): Promise<void> {
     const stop = new AbortController();
     entry.stop = stop;
-    this.#running += 1;
     this.#set(entry, LOADING);
     let result: ImageRead;
     try {
-      result = await this.#read(entry.image, stop.signal);
+      result = await this.#read(entry.image, stop.signal, this.#slots.gate);
     } catch {
       result = { kind: "failed", failure: "unreachable" };
     } finally {
-      this.#running -= 1;
       entry.stop = undefined;
     }
-    if (this.#ended || this.#entries.get(entry.image.original) !== entry) {
+    if (this.#ended || this.#entries.get(entry.key) !== entry) {
       if (result.kind === "shown") result.image.release();
       return;
     }
@@ -210,11 +231,10 @@ export class ImageStore {
         break;
       case "aborted":
         this.#set(entry, WAITING);
-        // Wanted again while its download stopped: it goes back in line.
-        if (entry.watchers > 0) this.#queue.push(entry);
+        // Wanted again while its download stopped: it starts again.
+        if (entry.watchers > 0) void this.#load(entry);
         break;
     }
-    this.#pump();
     this.#trim();
   }
 
@@ -232,7 +252,7 @@ export class ImageStore {
       if (held <= this.#budget) break;
       held -= entry.decoded?.bytes ?? 0;
       entry.decoded?.release();
-      this.#entries.delete(entry.image.original);
+      this.#entries.delete(entry.key);
     }
     this.#notify();
   }
@@ -244,5 +264,73 @@ export class ImageStore {
 
   #notify(): void {
     for (const listener of this.#listeners) listener();
+  }
+}
+
+type Waiter = { readonly provider: string; readonly grant: () => void };
+
+/**
+ * The downloads that may run: at most `perProvider` from one provider and
+ * `atOnce` in all. A download waits at `gate` before it asks a provider;
+ * the first to wait whose provider has room goes first, so a provider at
+ * its limit holds back only its own.
+ */
+class ProviderSlots {
+  readonly #perProvider: number;
+  readonly #atOnce: number;
+  readonly #running = new Map<string, number>();
+  #total = 0;
+  #waiting: Waiter[] = [];
+
+  constructor(perProvider: number, atOnce: number) {
+    this.#perProvider = perProvider;
+    this.#atOnce = atOnce;
+  }
+
+  readonly gate: ProviderGate = (provider, signal) =>
+    new Promise((resolve) => {
+      if (signal?.aborted === true) {
+        resolve(() => undefined);
+        return;
+      }
+      const waiter: Waiter = {
+        provider,
+        grant: () => {
+          signal?.removeEventListener("abort", leave);
+          resolve(this.#take(provider));
+        },
+      };
+      // Left the screen while it waited: its place in line goes.
+      const leave = () => {
+        this.#waiting = this.#waiting.filter((other) => other !== waiter);
+        resolve(() => undefined);
+      };
+      signal?.addEventListener("abort", leave, { once: true });
+      this.#waiting.push(waiter);
+      this.#next();
+    });
+
+  #take(provider: string): () => void {
+    this.#total += 1;
+    this.#running.set(provider, (this.#running.get(provider) ?? 0) + 1);
+    let given = false;
+    return () => {
+      if (given) return;
+      given = true;
+      this.#total -= 1;
+      const left = (this.#running.get(provider) ?? 1) - 1;
+      if (left === 0) this.#running.delete(provider);
+      else this.#running.set(provider, left);
+      this.#next();
+    };
+  }
+
+  #next(): void {
+    for (const waiter of [...this.#waiting]) {
+      if (this.#total >= this.#atOnce) return;
+      if ((this.#running.get(waiter.provider) ?? 0) >= this.#perProvider) continue;
+      this.#waiting = this.#waiting.filter((other) => other !== waiter);
+      waiter.grant();
+    }
   }
 }

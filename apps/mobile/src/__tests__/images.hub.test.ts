@@ -101,7 +101,7 @@ function settled(api: AccountApi, image: PostImage): Promise<ImageState> {
   const { images } = storesFor(api);
   return new Promise((resolve) => {
     const check = () => {
-      const state = images.stateOf(image.original);
+      const state = images.stateOf(image);
       if (state.kind === "shown" || state.kind === "failed") {
         stop();
         resolve(state);

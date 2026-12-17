@@ -34,8 +34,8 @@ const FAILURES: Record<ImageFailure, MessageId> = {
  */
 const SWIPE_DISTANCE = 40;
 
-function useImageState(store: ImageStore, original: string): ImageState {
-  const get = () => store.stateOf(original);
+function useImageState(store: ImageStore, image: PostImage): ImageState {
+  const get = () => store.stateOf(image);
   return useSyncExternalStore(store.subscribe, get, get);
 }
 
@@ -68,7 +68,7 @@ type PhotoProps = {
  */
 export function PostPhoto({ store, image, maxHeight, testID }: PhotoProps) {
   const intl = useIntl();
-  const state = useImageState(store, image.original);
+  const state = useImageState(store, image);
   const label = useLabel(image);
   const hints = image.hints;
   const placeholder =
@@ -89,7 +89,7 @@ export function PostPhoto({ store, image, maxHeight, testID }: PhotoProps) {
           ...(state.retry && {
             action: {
               label: intl.formatMessage({ id: "common.tryAgain" }),
-              onPress: () => store.retry(image.original),
+              onPress: () => store.retry(image),
             },
           }),
         },

@@ -14,6 +14,7 @@ import type {
   CreateAccountResult,
   ExportRequest,
   ProviderAddresses,
+  ProviderGate,
   RootKey,
   SecretStore,
   Session,
@@ -168,9 +169,11 @@ export interface AccountApi {
    * Downloads an image of a verified post from the providers its signed
    * manifest names and decodes it on this platform, only once its bytes
    * match the manifest. The image store is its one caller. `signal` stops
-   * it, also while it waits for a provider's address.
+   * it, also while it waits for a provider's address. `gate` is waited for
+   * before each provider is asked, and given back when the download moves
+   * on from it (`ProviderGate` of `@whitespace/crypto`).
    */
-  readImage(image: PostImage, signal: AbortSignal): Promise<ImageRead>;
+  readImage(image: PostImage, signal: AbortSignal, gate: ProviderGate): Promise<ImageRead>;
 }
 
 type Busy = { readonly busy: boolean; readonly problem: Problem | null };
@@ -1468,7 +1471,7 @@ export class SessionController {
           bundle?.fill(0);
         }
       },
-      readImage: (image, signal) => {
+      readImage: (image, signal, gate) => {
         // An image shows only in a post one of the two viewer states
         // verified, and both hold the hub's key certificates by then. The
         // API client sends the directory read unsigned, so the hub cannot
@@ -1481,7 +1484,13 @@ export class SessionController {
         return readImage(
           {
             download: (shown, stop) =>
-              env.core.downloadImage({ crypto, image: shown, addresses: lookup, signal: stop }),
+              env.core.downloadImage({
+                crypto,
+                image: shown,
+                addresses: lookup,
+                signal: stop,
+                gate,
+              }),
             decode: env.decodeImage,
             types: crypto.hubImageTypes(),
             hintsFit: env.core.hintsFit,
