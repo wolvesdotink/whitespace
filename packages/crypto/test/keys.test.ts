@@ -6,6 +6,7 @@ import {
   fromBase64,
   loadCrypto,
   maxUnixSeconds,
+  type PostDraft,
   RootKey,
   type UnixSeconds,
   unixSeconds,
@@ -32,6 +33,12 @@ function codeOf(run: () => unknown): string {
     return (error as CryptoError).code;
   }
   throw new Error("expected a CryptoError");
+}
+
+/** A draft of one text block. */
+function textDraft(text: string, language?: string): PostDraft {
+  const blocks = [{ kind: "text", text }] as const;
+  return language === undefined ? { blocks } : { blocks, language };
 }
 
 /** Every way a logger, a crash reporter or JSON could show a value. */
@@ -166,7 +173,7 @@ test("times must be whole seconds up to the year 9999", () => {
     expect(codeOf(() => root.revokeDevice(account, session.deviceKeyId, cast))).toBe(
       "invalid_input",
     );
-    expect(codeOf(() => session.signTextPost("Hi.", { createdAt: cast }))).toBe("invalid_input");
+    expect(codeOf(() => session.signPost(textDraft("Hi."), { createdAt: cast }))).toBe("invalid_input");
     expect(codeOf(() => session.signOut(cast))).toBe("invalid_input");
     const certificate = root.certifyDevice(account, session.deviceKey, unixSeconds(1_800_000_000));
     expect(codeOf(() => session.createAccountBody(certificate, root.verifyingKey, cast))).toBe(
@@ -186,8 +193,8 @@ test("times must be whole seconds up to the year 9999", () => {
 test("text with a lone surrogate is refused before it is encoded", () => {
   const session = crypto.generateSession(account, hub);
   for (const bad of ["a\ud800", "\udc00b", "x\ud83dy", "\ude00\ud83d"]) {
-    expect(codeOf(() => session.signTextPost(bad, { createdAt: now }))).toBe("invalid_input");
-    expect(codeOf(() => session.signTextPost("Hi.", { createdAt: now, language: bad }))).toBe(
+    expect(codeOf(() => session.signPost(textDraft(bad), { createdAt: now }))).toBe("invalid_input");
+    expect(codeOf(() => session.signPost(textDraft("Hi.", bad), { createdAt: now }))).toBe(
       "invalid_input",
     );
     for (const field of ["method", "path", "rawQuery"] as const) {
@@ -198,7 +205,7 @@ test("text with a lone surrogate is refused before it is encoded", () => {
     }
   }
   // A valid surrogate pair is one code point and passes.
-  const post = session.signTextPost("Hello \ud83d\ude00", { createdAt: now });
+  const post = session.signPost(textDraft("Hello \ud83d\ude00"), { createdAt: now });
   const verified = new TextDecoder().decode(post.envelope);
   expect(verified).toContain("Hello \u{1f600}");
 });
@@ -232,19 +239,19 @@ test("signing out drops the device key", () => {
   expect(session.isSignedOut).toBe(true);
   const input = { method: "GET", path: "/profiles/me", rawQuery: "", body: new Uint8Array() };
   expect(codeOf(() => session.signRequest(input, now))).toBe("signed_out");
-  expect(codeOf(() => session.signTextPost("Hi.", { createdAt: now }))).toBe("signed_out");
+  expect(codeOf(() => session.signPost(textDraft("Hi."), { createdAt: now }))).toBe("signed_out");
   expect(codeOf(() => session.exportForDeviceStorage())).toBe("signed_out");
 });
 
 test("a text post gets its id from the envelope", () => {
   const session = crypto.generateSession(account, hub);
-  const post = session.signTextPost("Hello.", { language: "en", createdAt: now });
+  const post = session.signPost(textDraft("Hello.", "en"), { createdAt: now });
   expect(post.postIdText).toBe(crypto.postIdText(post.envelope));
   expect(post.postIdText).toBe(hexOf(post.postId));
   expect(hexOf(fromBase64(post.body.post))).toBe(hexOf(post.envelope));
   // The publish rule refuses text the hub would refuse.
-  expect(codeOf(() => session.signTextPost(" padded", { createdAt: now }))).toBe("invalid_format");
-  expect(codeOf(() => session.signTextPost("e\u0301", { createdAt: now }))).toBe("not_normalized");
+  expect(codeOf(() => session.signPost(textDraft(" padded"), { createdAt: now }))).toBe("invalid_format");
+  expect(codeOf(() => session.signPost(textDraft("e\u0301"), { createdAt: now }))).toBe("not_normalized");
 });
 
 test("a revocation names the device key", () => {
@@ -271,7 +278,7 @@ test("a disposed key signs nothing", () => {
   expect(codeOf(() => root.revokeDevice(account, new Uint8Array(32), now))).toBe("unexpected");
   const input = { method: "GET", path: "/profiles/me", rawQuery: "", body: new Uint8Array() };
   expect(codeOf(() => session.signRequest(input, now))).toBe("unexpected");
-  expect(codeOf(() => session.signTextPost("Hi.", { createdAt: now }))).toBe("unexpected");
+  expect(codeOf(() => session.signPost(textDraft("Hi."), { createdAt: now }))).toBe("unexpected");
 });
 
 test("errors carry no input: not in JSON, strings, inspection, the stack or a cause", () => {

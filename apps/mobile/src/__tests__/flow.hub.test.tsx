@@ -172,10 +172,10 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   // A post published by another copy of the session shows after a refresh,
   // verified against the account's own root key.
   const other = await copyOfSession(browser);
-  const post = other.session.signTextPost("Hello from the flow test.", {
-    language: "en",
-    createdAt: systemClock(),
-  });
+  const post = other.session.signPost(
+    { blocks: [{ kind: "text", text: "Hello from the flow test." }], language: "en" },
+    { createdAt: systemClock() },
+  );
   const published = await other.client.put("/posts/{post_id}", {
     path: { post_id: post.postIdText },
     body: post.body,

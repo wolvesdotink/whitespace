@@ -1,6 +1,116 @@
 /* @ts-self-types="./ws_ffi.d.ts" */
 
 /**
+ * Why a draft cannot be published.
+ */
+export class DraftFault {
+    static __wrap(ptr) {
+        const obj = Object.create(DraftFault.prototype);
+        obj.__wbg_ptr = ptr;
+        DraftFaultFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        DraftFaultFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_draftfault_free(ptr, 0);
+    }
+    /**
+     * The index of the block at fault, if one is.
+     * @returns {number | undefined}
+     */
+    get block() {
+        const ret = wasm.draftfault_block(this.__wbg_ptr);
+        return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+    }
+    /**
+     * The error code.
+     * @returns {string}
+     */
+    get code() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.draftfault_code(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) DraftFault.prototype[Symbol.dispose] = DraftFault.prototype.free;
+
+/**
+ * Checks downloaded bytes against a content id and size.
+ */
+export class ObjectCheck {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ObjectCheckFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_objectcheck_free(ptr, 0);
+    }
+    /**
+     * Checks the size and hash of everything fed.
+     */
+    finish() {
+        const ret = wasm.objectcheck_finish(this.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * A check for the object `content_id` of `size` bytes.
+     * @param {Uint8Array | number[]} content_id
+     * @param {number} size
+     */
+    constructor(content_id, size) {
+        const val2 = +size;
+        const ptr0 = passArray8ToWasm0(content_id, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.objectcheck_new(ptr0, len0, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0];
+        ObjectCheckFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Bytes accepted so far.
+     * @returns {number}
+     */
+    get received() {
+        const ret = wasm.objectcheck_received(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * Adds the next piece.
+     * @param {Uint8Array | number[]} data
+     */
+    update(data) {
+        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.objectcheck_update(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+}
+if (Symbol.dispose) ObjectCheck.prototype[Symbol.dispose] = ObjectCheck.prototype.free;
+
+/**
  * One block of a verified post.
  */
 export class PostBlock {
@@ -42,6 +152,24 @@ export class PostBlock {
         return ret === 0xFFFFFF ? undefined : ret;
     }
     /**
+     * The provider ids of an image's original, in hex.
+     * @returns {string[]}
+     */
+    get imageLocations() {
+        const ret = wasm.postblock_imageLocations(this.__wbg_ptr);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * The media type code of an image's original.
+     * @returns {number | undefined}
+     */
+    get imageMediaType() {
+        const ret = wasm.postblock_imageMediaType(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret;
+    }
+    /**
      * The content id of an image's original.
      * @returns {string | undefined}
      */
@@ -53,6 +181,14 @@ export class PostBlock {
             wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         }
         return v1;
+    }
+    /**
+     * The size in bytes of an image's original.
+     * @returns {number | undefined}
+     */
+    get imageSize() {
+        const ret = wasm.postblock_imageSize(this.__wbg_ptr);
+        return ret[0] === 0 ? undefined : ret[1];
     }
     /**
      * `"text"`, `"image"` or `"unsupported"`.
@@ -93,6 +229,76 @@ export class PostBlock {
     }
 }
 if (Symbol.dispose) PostBlock.prototype[Symbol.dispose] = PostBlock.prototype.free;
+
+/**
+ * What a person means to publish.
+ */
+export class PostDraft {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        PostDraftFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_postdraft_free(ptr, 0);
+    }
+    /**
+     * Adds an image block.
+     * @param {Uint8Array | number[]} content_id
+     * @param {number} size
+     * @param {number} media_type
+     * @param {number} width
+     * @param {number} height
+     * @param {number} aspect_ratio
+     * @param {string} alt_text
+     */
+    addImage(content_id, size, media_type, width, height, aspect_ratio, alt_text) {
+        const val3 = +size;
+        const val4 = +media_type;
+        const val5 = +width;
+        const val6 = +height;
+        const val7 = +aspect_ratio;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(content_id, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(alt_text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.postdraft_addImage(this.__wbg_ptr, ptr0, len0, val3, val4, val5, val6, val7, ptr1, len1);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Adds a text block.
+     * @param {string} text
+     */
+    addText(text) {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.postdraft_addText(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
+     * An empty draft with the language `language`.
+     * @param {string | null} [language]
+     */
+    constructor(language) {
+        var ptr0 = isLikeNone(language) ? 0 : passStringToWasm0(language, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.postdraft_new(ptr0, len0);
+        this.__wbg_ptr = ret;
+        PostDraftFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+}
+if (Symbol.dispose) PostDraft.prototype[Symbol.dispose] = PostDraft.prototype.free;
 
 /**
  * An account root key.
@@ -463,6 +669,24 @@ export class Session {
         return Session.__wrap(ret[0]);
     }
     /**
+     * Signs the media manifest of the draft's originals at `provider`.
+     * @param {PostDraft} draft
+     * @param {Uint8Array | number[]} provider
+     * @param {number} created_at
+     * @returns {SignedManifest}
+     */
+    signManifest(draft, provider, created_at) {
+        _assertClass(draft, PostDraft);
+        const val2 = +created_at;
+        const ptr0 = passArray8ToWasm0(provider, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.session_signManifest(this.__wbg_ptr, draft.__wbg_ptr, ptr0, len0, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SignedManifest.__wrap(ret[0]);
+    }
+    /**
      * Signs out and drops the device key.
      * @param {number} device_time
      * @returns {SignedStatement}
@@ -473,6 +697,24 @@ export class Session {
             throw takeFromExternrefTable0(ret[1]);
         }
         return SignedStatement.__wrap(ret[0]);
+    }
+    /**
+     * Signs the post of a draft, naming `manifest` if it has images.
+     * @param {PostDraft} draft
+     * @param {Uint8Array | number[] | null | undefined} manifest
+     * @param {number} created_at
+     * @returns {SignedPost}
+     */
+    signPost(draft, manifest, created_at) {
+        _assertClass(draft, PostDraft);
+        const val2 = +created_at;
+        var ptr0 = isLikeNone(manifest) ? 0 : passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.session_signPost(this.__wbg_ptr, draft.__wbg_ptr, ptr0, len0, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SignedPost.__wrap(ret[0]);
     }
     /**
      * The value of the `Whitespace-Signature` header for one request.
@@ -519,34 +761,83 @@ export class Session {
             wasm.__wbindgen_free(deferred7_0, deferred7_1, 1);
         }
     }
-    /**
-     * Signs a post of one text block.
-     * @param {string} text
-     * @param {string | null | undefined} language
-     * @param {number} created_at
-     * @returns {SignedPost}
-     */
-    signTextPost(text, language, created_at) {
-        const val3 = +created_at;
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = isLikeNone(language) ? 0 : passStringToWasm0(language, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.session_signTextPost(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
-        }
-        return SignedPost.__wrap(ret[0]);
-    }
 }
 if (Symbol.dispose) Session.prototype[Symbol.dispose] = Session.prototype.free;
+
+/**
+ * A signed media manifest.
+ */
+export class SignedManifest {
+    static __wrap(ptr) {
+        const obj = Object.create(SignedManifest.prototype);
+        obj.__wbg_ptr = ptr;
+        SignedManifestFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        SignedManifestFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_signedmanifest_free(ptr, 0);
+    }
+    /**
+     * The JSON body.
+     * @returns {string}
+     */
+    get body() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.signedmanifest_body(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The envelope.
+     * @returns {Uint8Array}
+     */
+    get envelope() {
+        const ret = wasm.signedmanifest_envelope(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The manifest id in hex.
+     * @returns {string}
+     */
+    get manifestIdText() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.signedmanifest_manifestIdText(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The manifest id, 33 bytes.
+     * @returns {Uint8Array}
+     */
+    get manifestId() {
+        const ret = wasm.signedmanifest_manifestId(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+}
+if (Symbol.dispose) SignedManifest.prototype[Symbol.dispose] = SignedManifest.prototype.free;
 
 /**
  * A signed post.
@@ -742,6 +1033,19 @@ export class VerifiedPost {
      */
     get language() {
         const ret = wasm.verifiedpost_language(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * The manifest id of a post with media, in hex.
+     * @returns {string | undefined}
+     */
+    get manifestIdText() {
+        const ret = wasm.verifiedpost_manifestIdText(this.__wbg_ptr);
         let v1;
         if (ret[0] !== 0) {
             v1 = getStringFromWasm0(ret[0], ret[1]);
@@ -1043,6 +1347,34 @@ export class ViewerState {
         return VerifiedPost.__wrap(ret[0]);
     }
     /**
+     * Verifies a provider entry and returns the provider's base URLs.
+     * @param {Uint8Array | number[]} provider
+     * @param {Uint8Array | number[]} envelope
+     * @param {number} system_time
+     * @returns {string[]}
+     */
+    verifyProviderEntry(provider, envelope, system_time) {
+        const val3 = +system_time;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(provider, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(envelope, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyProviderEntry(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v4 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v4;
+    }
+    /**
      * Verifies a key standing answer.
      * @param {Uint8Array | number[]} envelope
      * @param {number} system_time
@@ -1058,6 +1390,17 @@ export class ViewerState {
     }
 }
 if (Symbol.dispose) ViewerState.prototype[Symbol.dispose] = ViewerState.prototype.free;
+
+/**
+ * The first fault of a draft, or `undefined` if it can be signed.
+ * @param {PostDraft} draft
+ * @returns {DraftFault | undefined}
+ */
+export function checkPostDraft(draft) {
+    _assertClass(draft, PostDraft);
+    const ret = wasm.checkPostDraft(draft.__wbg_ptr);
+    return ret === 0 ? undefined : DraftFault.__wrap(ret);
+}
 
 /**
  * The content id of `data`, 33 bytes.
@@ -1119,6 +1462,44 @@ export function hubAudience(hub_root_key) {
     var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
     wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
     return v2;
+}
+
+/**
+ * The media type codes the hub accepts for originals.
+ * @returns {Uint16Array}
+ */
+export function hubImageTypes() {
+    const ret = wasm.hubImageTypes();
+    var v1 = getArrayU16FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 2, 2);
+    return v1;
+}
+
+/**
+ * The media type code of a MIME type, if the protocol names it.
+ * @param {string} mime
+ * @returns {number | undefined}
+ */
+export function mediaTypeCode(mime) {
+    const ptr0 = passStringToWasm0(mime, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.mediaTypeCode(ptr0, len0);
+    return ret === 0xFFFFFF ? undefined : ret;
+}
+
+/**
+ * The MIME type of a media type code, if this version knows it.
+ * @param {number} code
+ * @returns {string | undefined}
+ */
+export function mediaTypeMime(code) {
+    const ret = wasm.mediaTypeMime(code);
+    let v1;
+    if (ret[0] !== 0) {
+        v1 = getStringFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v1;
 }
 
 /**
@@ -1194,15 +1575,27 @@ function __wbg_get_imports() {
     };
 }
 
+const DraftFaultFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_draftfault_free(ptr, 1));
+const ObjectCheckFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_objectcheck_free(ptr, 1));
 const PostBlockFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_postblock_free(ptr, 1));
+const PostDraftFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_postdraft_free(ptr, 1));
 const RootKeyFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_rootkey_free(ptr, 1));
 const SessionFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_session_free(ptr, 1));
+const SignedManifestFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_signedmanifest_free(ptr, 1));
 const SignedPostFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_signedpost_free(ptr, 1));
@@ -1222,6 +1615,12 @@ function addToExternrefTable0(obj) {
     return idx;
 }
 
+function _assertClass(instance, klass) {
+    if (!(instance instanceof klass)) {
+        throw new Error(`expected instance of ${klass.name}`);
+    }
+}
+
 function getArrayJsValueFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     const mem = getDataViewMemory0();
@@ -1231,6 +1630,11 @@ function getArrayJsValueFromWasm0(ptr, len) {
     }
     wasm.__externref_drop_slice(ptr, len);
     return result;
+}
+
+function getArrayU16FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getUint16ArrayMemory0().subarray(ptr / 2, ptr / 2 + len);
 }
 
 function getArrayU8FromWasm0(ptr, len) {
@@ -1249,6 +1653,14 @@ function getDataViewMemory0() {
 function getStringFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return decodeText(getUint8ArrayMemory0().subarray(ptr, ptr + len));
+}
+
+let cachedUint16ArrayMemory0 = null;
+function getUint16ArrayMemory0() {
+    if (cachedUint16ArrayMemory0 === null || cachedUint16ArrayMemory0.byteLength === 0) {
+        cachedUint16ArrayMemory0 = new Uint16Array(wasm.memory.buffer);
+    }
+    return cachedUint16ArrayMemory0;
 }
 
 let cachedUint8ArrayMemory0 = null;
@@ -1367,6 +1779,7 @@ function __wbg_finalize_init(instance, module) {
     wasm = instance.exports;
     wasmModule = module;
     cachedDataViewMemory0 = null;
+    cachedUint16ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     wasm.__wbindgen_start();
     return wasm;

@@ -99,6 +99,9 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `contentId(data)`, `contentIdText(data)` | The content id of bytes. |
 | `postIdText(envelope)` | The post id of a post envelope. |
 | `hubAudience(hubRootKey)` | The audience of a hub. |
+| `checkPostDraft(draft)` | The first fault of a `PostDraft` with its block, or `null`: every check of `signManifest` and `signPost` that needs no key, so the app learns them before it uploads. |
+| `hubImageTypes()` | The MIME types the hub accepts for an original: JPEG, PNG and WebP. |
+| `objectCheck(contentId, size)` | An `ObjectCheck` for bytes that arrive in pieces: `update(piece)`, then `finish()`, which fails with `size_mismatch` or `hash_mismatch`. `update` fails as soon as more bytes arrived than `size`. |
 
 `RootKey`:
 
@@ -120,14 +123,15 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `signRequest(input, deviceTime)` | The `Whitespace-Signature` header for one request. |
 | `createAccountBody(certificate, rootKey, deviceTime)` | The body of `POST /identity/accounts`. It checks the certificate first. |
 | `addDeviceBody(certificate, rootKey, deviceTime)` | The body of `POST /identity/accounts/{account}/certificates`. |
-| `signTextPost(text, { language?, createdAt })` | A post of one text block, with its id and the body of `PUT /posts/{post_id}`. The helper applies the text construction and publish rules before signing and returns the applicable validation error. |
+| `signManifest(draft, provider, createdAt)` | The media manifest of the draft's originals at `provider` (the hosted provider of a grant), with its id and the body of `PUT /media/manifests/{manifest_id}`. |
+| `signPost(draft, { manifest?, createdAt })` | The post of a draft of text and image blocks, with its id and the body of `PUT /posts/{post_id}`. The one way to sign a post. A draft with images takes the manifest envelope `signManifest` returned; one of text alone takes none. It applies the draft's checks, the manifest's and the publish rules first. |
 | `signOut(deviceTime)` | The body of `POST /identity/accounts/{account}/sign-outs`. It drops this handle's device key; `markSignedOut` handles the stored copy (see "Creating an account safely"). |
 | `exportForDeviceStorage()` | The secret key with its account and hub, in its stored form. |
 | `dispose()` | Frees the key. |
 
 Every string that is signed (the text, the language, the method, path and query of a request) must be well-formed UTF-16. A lone surrogate fails with `invalid_input` before the module sees the string, because encoding it would replace it with U+FFFD and sign another text.
 
-`ViewerState` adds hub key certificates, pins root keys, checks key standing answers and verifies posts (posts protocol section 11). `verifyPost` returns a frozen `VerifiedPost` with the author, the times and the blocks.
+`ViewerState` adds hub key certificates, pins root keys, checks key standing answers and verifies posts (posts protocol section 11). `verifyPost` returns a frozen `VerifiedPost` with the author, the times and the blocks. An image block carries what the verified manifest says of its original: `imageSize`, `imageMediaType` and `imageLocations`, the provider ids to fetch it from. `verifyProviderEntry(provider, envelope)` checks a provider entry from `GET /directory/providers/{provider_id}` with the hub directory key and returns the provider's base URLs.
 
 The account helpers:
 

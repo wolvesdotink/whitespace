@@ -153,9 +153,9 @@ async fn create_an_account_add_a_device_publish_verify_and_sign_out(pool: PgPool
     assert!(following.is_object());
 
     // 5. Publish a text post, and read it back unsigned.
-    let signed = ok(first.sign_text_post(
-        "Hello from the client core.",
-        Some("en".into()),
+    let signed = ok(first.sign_post(
+        &ws_ffi::PostDraft::text("Hello from the client core.", Some("en".into())),
+        None,
         now().as_secs(),
     ));
     let reply = call(
@@ -308,4 +308,18 @@ async fn the_hub_refuses_a_request_signed_for_another_hub(pool: PgPool) {
     let body = ok(here.create_account_body(&certificate, &root.verifying_key(), now().as_secs()));
     let reply = call(&setup, Some(&here), "POST", "/identity/accounts", &body).await;
     assert_status(&reply, StatusCode::CREATED);
+}
+
+/// The client core refuses before an upload exactly the media types the
+/// hub's scan would refuse after it.
+#[test]
+fn the_client_core_knows_which_media_types_the_hub_scans() {
+    for code in (1..=64).chain([999, u16::MAX]) {
+        let media_type = ws_protocol::MediaType::from_code(code).unwrap();
+        assert_eq!(
+            ws_ffi::hub_accepts_media_type(code),
+            ws_media::scans(media_type),
+            "{code}"
+        );
+    }
 }

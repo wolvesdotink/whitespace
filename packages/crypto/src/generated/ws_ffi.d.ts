@@ -2,6 +2,47 @@
 /* eslint-disable */
 
 /**
+ * Why a draft cannot be published.
+ */
+export class DraftFault {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The index of the block at fault, if one is.
+     */
+    readonly block: number | undefined;
+    /**
+     * The error code.
+     */
+    readonly code: string;
+}
+
+/**
+ * Checks downloaded bytes against a content id and size.
+ */
+export class ObjectCheck {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Checks the size and hash of everything fed.
+     */
+    finish(): void;
+    /**
+     * A check for the object `content_id` of `size` bytes.
+     */
+    constructor(content_id: Uint8Array | number[], size: number);
+    /**
+     * Adds the next piece.
+     */
+    update(data: Uint8Array | number[]): void;
+    /**
+     * Bytes accepted so far.
+     */
+    readonly received: number;
+}
+
+/**
  * One block of a verified post.
  */
 export class PostBlock {
@@ -17,9 +58,21 @@ export class PostBlock {
      */
     readonly aspectRatio: number | undefined;
     /**
+     * The provider ids of an image's original, in hex.
+     */
+    readonly imageLocations: string[];
+    /**
+     * The media type code of an image's original.
+     */
+    readonly imageMediaType: number | undefined;
+    /**
      * The content id of an image's original.
      */
     readonly imageOriginal: string | undefined;
+    /**
+     * The size in bytes of an image's original.
+     */
+    readonly imageSize: number | undefined;
     /**
      * `"text"`, `"image"` or `"unsupported"`.
      */
@@ -32,6 +85,26 @@ export class PostBlock {
      * The block type code.
      */
     readonly typeCode: number;
+}
+
+/**
+ * What a person means to publish.
+ */
+export class PostDraft {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Adds an image block.
+     */
+    addImage(content_id: Uint8Array | number[], size: number, media_type: number, width: number, height: number, aspect_ratio: number, alt_text: string): void;
+    /**
+     * Adds a text block.
+     */
+    addText(text: string): void;
+    /**
+     * An empty draft with the language `language`.
+     */
+    constructor(language?: string | null);
 }
 
 /**
@@ -132,17 +205,46 @@ export class Session {
      */
     static restore(hub_root_key: Uint8Array | number[], stored: Uint8Array | number[]): Session;
     /**
+     * Signs the media manifest of the draft's originals at `provider`.
+     */
+    signManifest(draft: PostDraft, provider: Uint8Array | number[], created_at: number): SignedManifest;
+    /**
      * Signs out and drops the device key.
      */
     signOut(device_time: number): SignedStatement;
     /**
+     * Signs the post of a draft, naming `manifest` if it has images.
+     */
+    signPost(draft: PostDraft, manifest: Uint8Array | number[] | null | undefined, created_at: number): SignedPost;
+    /**
      * The value of the `Whitespace-Signature` header for one request.
      */
     signRequest(method: string, path: string, query: string, body: Uint8Array | number[], device_time: number): string;
+}
+
+/**
+ * A signed media manifest.
+ */
+export class SignedManifest {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
     /**
-     * Signs a post of one text block.
+     * The JSON body.
      */
-    signTextPost(text: string, language: string | null | undefined, created_at: number): SignedPost;
+    readonly body: string;
+    /**
+     * The envelope.
+     */
+    readonly envelope: Uint8Array;
+    /**
+     * The manifest id in hex.
+     */
+    readonly manifestIdText: string;
+    /**
+     * The manifest id, 33 bytes.
+     */
+    readonly manifestId: Uint8Array;
 }
 
 /**
@@ -214,6 +316,10 @@ export class VerifiedPost {
      * The language tag, if any.
      */
     readonly language: string | undefined;
+    /**
+     * The manifest id of a post with media, in hex.
+     */
+    readonly manifestIdText: string | undefined;
     /**
      * Whether the post carries the paid-partnership label.
      */
@@ -290,10 +396,19 @@ export class ViewerState {
      */
     verifyPost(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, standings: Uint8Array[], requested_post: Uint8Array | number[] | null | undefined, requested_account: Uint8Array | number[] | null | undefined, system_time: number): VerifiedPost;
     /**
+     * Verifies a provider entry and returns the provider's base URLs.
+     */
+    verifyProviderEntry(provider: Uint8Array | number[], envelope: Uint8Array | number[], system_time: number): string[];
+    /**
      * Verifies a key standing answer.
      */
     verifyStanding(envelope: Uint8Array | number[], system_time: number): void;
 }
+
+/**
+ * The first fault of a draft, or `undefined` if it can be signed.
+ */
+export function checkPostDraft(draft: PostDraft): DraftFault | undefined;
 
 /**
  * The content id of `data`, 33 bytes.
@@ -316,6 +431,21 @@ export function errorCodes(): string[];
 export function hubAudience(hub_root_key: Uint8Array | number[]): Uint8Array;
 
 /**
+ * The media type codes the hub accepts for originals.
+ */
+export function hubImageTypes(): Uint16Array;
+
+/**
+ * The media type code of a MIME type, if the protocol names it.
+ */
+export function mediaTypeCode(mime: string): number | undefined;
+
+/**
+ * The MIME type of a media type code, if this version knows it.
+ */
+export function mediaTypeMime(code: number): string | undefined;
+
+/**
  * The post id of a post envelope, 66 lowercase hex digits.
  */
 export function postIdText(envelope: Uint8Array | number[]): string;
@@ -324,24 +454,44 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_draftfault_free: (a: number, b: number) => void;
+    readonly __wbg_objectcheck_free: (a: number, b: number) => void;
     readonly __wbg_postblock_free: (a: number, b: number) => void;
+    readonly __wbg_postdraft_free: (a: number, b: number) => void;
     readonly __wbg_rootkey_free: (a: number, b: number) => void;
     readonly __wbg_session_free: (a: number, b: number) => void;
+    readonly __wbg_signedmanifest_free: (a: number, b: number) => void;
     readonly __wbg_signedpost_free: (a: number, b: number) => void;
     readonly __wbg_signedstatement_free: (a: number, b: number) => void;
     readonly __wbg_verifiedpost_free: (a: number, b: number) => void;
     readonly __wbg_viewerstate_free: (a: number, b: number) => void;
+    readonly checkPostDraft: (a: number) => number;
     readonly contentId: (a: number, b: number) => [number, number];
     readonly contentIdText: (a: number, b: number) => [number, number];
+    readonly draftfault_block: (a: number) => number;
+    readonly draftfault_code: (a: number) => [number, number];
     readonly errorCodes: () => [number, number];
     readonly hubAudience: (a: number, b: number) => [number, number, number, number];
+    readonly hubImageTypes: () => [number, number];
+    readonly mediaTypeCode: (a: number, b: number) => number;
+    readonly mediaTypeMime: (a: number) => [number, number];
+    readonly objectcheck_finish: (a: number) => [number, number];
+    readonly objectcheck_new: (a: number, b: number, c: number) => [number, number, number];
+    readonly objectcheck_received: (a: number) => number;
+    readonly objectcheck_update: (a: number, b: number, c: number) => [number, number];
     readonly postIdText: (a: number, b: number) => [number, number, number, number];
     readonly postblock_altText: (a: number) => [number, number];
     readonly postblock_aspectRatio: (a: number) => number;
+    readonly postblock_imageLocations: (a: number) => [number, number];
+    readonly postblock_imageMediaType: (a: number) => number;
     readonly postblock_imageOriginal: (a: number) => [number, number];
+    readonly postblock_imageSize: (a: number) => [number, number];
     readonly postblock_kind: (a: number) => [number, number];
     readonly postblock_text: (a: number) => [number, number];
     readonly postblock_typeCode: (a: number) => number;
+    readonly postdraft_addImage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
+    readonly postdraft_addText: (a: number, b: number, c: number) => void;
+    readonly postdraft_new: (a: number, b: number) => number;
     readonly rootkey_certifyDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly rootkey_exportForDeviceStorage: (a: number) => any;
     readonly rootkey_generate: () => [number, number, number];
@@ -361,9 +511,14 @@ export interface InitOutput {
     readonly session_generate: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_isSignedOut: (a: number) => number;
     readonly session_restore: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly session_signManifest: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly session_signOut: (a: number, b: number) => [number, number, number];
+    readonly session_signPost: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly session_signRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
-    readonly session_signTextPost: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly signedmanifest_body: (a: number) => [number, number];
+    readonly signedmanifest_envelope: (a: number) => [number, number];
+    readonly signedmanifest_manifestId: (a: number) => [number, number];
+    readonly signedmanifest_manifestIdText: (a: number) => [number, number];
     readonly signedpost_body: (a: number) => [number, number];
     readonly signedpost_envelope: (a: number) => [number, number];
     readonly signedpost_postId: (a: number) => [number, number];
@@ -375,6 +530,7 @@ export interface InitOutput {
     readonly verifiedpost_blocks: (a: number) => [number, number];
     readonly verifiedpost_createdAt: (a: number) => number;
     readonly verifiedpost_language: (a: number) => [number, number];
+    readonly verifiedpost_manifestIdText: (a: number) => [number, number];
     readonly verifiedpost_paidPartnership: (a: number) => number;
     readonly verifiedpost_postId: (a: number) => [number, number];
     readonly verifiedpost_postIdText: (a: number) => [number, number];
@@ -391,6 +547,7 @@ export interface InitOutput {
     readonly viewerstate_pinnedRootKey: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_restore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
+    readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number) => [number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;

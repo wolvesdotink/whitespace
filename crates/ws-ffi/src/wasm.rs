@@ -106,6 +106,154 @@ pub fn hub_audience(hub_root_key: &[u8]) -> JsResult<Vec<u8>> {
     wrap(crate::hub_audience(hub_root_key))
 }
 
+/// A count of bytes from JavaScript: a whole number from 0 to 2^53 - 1,
+/// the largest a JavaScript number holds exactly.
+fn byte_count(value: f64) -> JsResult<u64> {
+    const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+    if (0.0..=MAX_SAFE).contains(&value) && value.fract() == 0.0 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the checks above make the cast exact"
+        )]
+        Ok(value as u64)
+    } else {
+        Err(js_error(ErrorCode::InvalidInput.into()))
+    }
+}
+
+/// A byte count for JavaScript. Object sizes are at most 4 GiB, far below
+/// 2^53, so the conversion is exact.
+fn byte_number(value: u64) -> f64 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "object sizes are at most 2^32, exact in a double"
+    )]
+    let converted = value as f64;
+    converted
+}
+
+/// The media type code of a MIME type, if the protocol names it.
+#[wasm_bindgen(js_name = mediaTypeCode)]
+pub fn media_type_code(mime: &str) -> Option<u16> {
+    crate::media_type_code(mime)
+}
+
+/// The MIME type of a media type code, if this version knows it.
+#[wasm_bindgen(js_name = mediaTypeMime)]
+pub fn media_type_mime(code: u16) -> Option<String> {
+    crate::media_type_mime(code)
+}
+
+/// The media type codes the hub accepts for originals.
+#[wasm_bindgen(js_name = hubImageTypes)]
+pub fn hub_image_types() -> Vec<u16> {
+    crate::HUB_IMAGE_TYPES.to_vec()
+}
+
+/// The first fault of a draft, or `undefined` if it can be signed.
+#[wasm_bindgen(js_name = checkPostDraft)]
+pub fn check_post_draft(draft: &PostDraft) -> Option<DraftFault> {
+    crate::check_post_draft(&draft.0).map(DraftFault)
+}
+
+/// What a person means to publish.
+#[wasm_bindgen]
+pub struct PostDraft(crate::PostDraft);
+
+#[wasm_bindgen]
+impl PostDraft {
+    /// An empty draft with the language `language`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(language: Option<String>) -> PostDraft {
+        Self(crate::PostDraft {
+            blocks: Vec::new(),
+            language,
+        })
+    }
+
+    /// Adds a text block.
+    #[wasm_bindgen(js_name = addText)]
+    pub fn add_text(&mut self, text: String) {
+        self.0.blocks.push(crate::DraftBlock::Text { text });
+    }
+
+    /// Adds an image block.
+    #[wasm_bindgen(js_name = addImage)]
+    #[expect(clippy::too_many_arguments, reason = "the fields of one image")]
+    pub fn add_image(
+        &mut self,
+        content_id: Vec<u8>,
+        size: f64,
+        media_type: u16,
+        width: u32,
+        height: u32,
+        aspect_ratio: u8,
+        alt_text: String,
+    ) -> JsResult<()> {
+        self.0.blocks.push(crate::DraftBlock::Image {
+            image: crate::DraftImage {
+                content_id,
+                size: byte_count(size)?,
+                media_type,
+                width,
+                height,
+                aspect_ratio,
+                alt_text,
+            },
+        });
+        Ok(())
+    }
+}
+
+/// Why a draft cannot be published.
+#[wasm_bindgen]
+pub struct DraftFault(crate::DraftFault);
+
+#[wasm_bindgen]
+impl DraftFault {
+    /// The error code.
+    #[wasm_bindgen(getter)]
+    pub fn code(&self) -> String {
+        self.0.code.as_str().to_owned()
+    }
+
+    /// The index of the block at fault, if one is.
+    #[wasm_bindgen(getter)]
+    pub fn block(&self) -> Option<u32> {
+        self.0.block
+    }
+}
+
+/// Checks downloaded bytes against a content id and size.
+#[wasm_bindgen]
+pub struct ObjectCheck(crate::ObjectCheck);
+
+#[wasm_bindgen]
+impl ObjectCheck {
+    /// A check for the object `content_id` of `size` bytes.
+    #[wasm_bindgen(constructor)]
+    pub fn new(content_id: &[u8], size: f64) -> JsResult<ObjectCheck> {
+        wrap(crate::ObjectCheck::new(content_id, byte_count(size)?)).map(Self)
+    }
+
+    /// Adds the next piece.
+    pub fn update(&self, data: &[u8]) -> JsResult<()> {
+        wrap(self.0.update(data))
+    }
+
+    /// Bytes accepted so far.
+    #[wasm_bindgen(getter)]
+    pub fn received(&self) -> f64 {
+        byte_number(self.0.received())
+    }
+
+    /// Checks the size and hash of everything fed.
+    pub fn finish(&self) -> JsResult<()> {
+        wrap(self.0.finish())
+    }
+}
+
 /// Every error code, so the TypeScript side can check its list.
 #[wasm_bindgen(js_name = errorCodes)]
 pub fn error_codes() -> Vec<String> {
@@ -291,15 +439,30 @@ impl Session {
         )
     }
 
-    /// Signs a post of one text block.
-    #[wasm_bindgen(js_name = signTextPost)]
-    pub fn sign_text_post(
+    /// Signs the media manifest of the draft's originals at `provider`.
+    #[wasm_bindgen(js_name = signManifest)]
+    pub fn sign_manifest(
         &self,
-        text: &str,
-        language: Option<String>,
+        draft: &PostDraft,
+        provider: &[u8],
+        created_at: f64,
+    ) -> JsResult<SignedManifest> {
+        wrap(self.0.sign_manifest(&draft.0, provider, time(created_at)?)).map(SignedManifest)
+    }
+
+    /// Signs the post of a draft, naming `manifest` if it has images.
+    #[wasm_bindgen(js_name = signPost)]
+    pub fn sign_post(
+        &self,
+        draft: &PostDraft,
+        manifest: Option<Vec<u8>>,
         created_at: f64,
     ) -> JsResult<SignedPost> {
-        wrap(self.0.sign_text_post(text, language, time(created_at)?)).map(SignedPost::from)
+        wrap(
+            self.0
+                .sign_post(&draft.0, manifest.as_deref(), time(created_at)?),
+        )
+        .map(SignedPost::from)
     }
 
     /// Signs out and drops the device key.
@@ -383,6 +546,20 @@ impl ViewerState {
         wrap(self.0.knows_revocation(account, device_key_id))
     }
 
+    /// Verifies a provider entry and returns the provider's base URLs.
+    #[wasm_bindgen(js_name = verifyProviderEntry)]
+    pub fn verify_provider_entry(
+        &self,
+        provider: &[u8],
+        envelope: &[u8],
+        system_time: f64,
+    ) -> JsResult<Vec<String>> {
+        wrap(
+            self.0
+                .verify_provider_entry(provider, envelope, time(system_time)?),
+        )
+    }
+
     /// Verifies a published post.
     #[wasm_bindgen(js_name = verifyPost)]
     #[expect(clippy::too_many_arguments, reason = "the inputs of posts section 11")]
@@ -433,6 +610,37 @@ impl SignedStatement {
     #[wasm_bindgen(getter)]
     pub fn envelope(&self) -> Vec<u8> {
         self.0.envelope.clone()
+    }
+
+    /// The JSON body.
+    #[wasm_bindgen(getter)]
+    pub fn body(&self) -> String {
+        self.0.body.clone()
+    }
+}
+
+/// A signed media manifest.
+#[wasm_bindgen]
+pub struct SignedManifest(crate::SignedManifest);
+
+#[wasm_bindgen]
+impl SignedManifest {
+    /// The envelope.
+    #[wasm_bindgen(getter)]
+    pub fn envelope(&self) -> Vec<u8> {
+        self.0.envelope.clone()
+    }
+
+    /// The manifest id, 33 bytes.
+    #[wasm_bindgen(getter, js_name = manifestId)]
+    pub fn manifest_id(&self) -> Vec<u8> {
+        self.0.manifest_id.clone()
+    }
+
+    /// The manifest id in hex.
+    #[wasm_bindgen(getter, js_name = manifestIdText)]
+    pub fn manifest_id_text(&self) -> String {
+        self.0.manifest_id_text.clone()
     }
 
     /// The JSON body.
@@ -550,6 +758,12 @@ impl VerifiedPost {
         self.post.paid_partnership
     }
 
+    /// The manifest id of a post with media, in hex.
+    #[wasm_bindgen(getter, js_name = manifestIdText)]
+    pub fn manifest_id_text(&self) -> Option<String> {
+        self.post.manifest_id_text.clone()
+    }
+
     /// The blocks, in order.
     #[wasm_bindgen(getter)]
     pub fn blocks(&self) -> Vec<PostBlock> {
@@ -602,5 +816,23 @@ impl PostBlock {
     #[wasm_bindgen(getter, js_name = altText)]
     pub fn alt_text(&self) -> Option<String> {
         self.0.alt_text.clone()
+    }
+
+    /// The size in bytes of an image's original.
+    #[wasm_bindgen(getter, js_name = imageSize)]
+    pub fn image_size(&self) -> Option<f64> {
+        self.0.image_size.map(byte_number)
+    }
+
+    /// The media type code of an image's original.
+    #[wasm_bindgen(getter, js_name = imageMediaType)]
+    pub fn image_media_type(&self) -> Option<u16> {
+        self.0.image_media_type
+    }
+
+    /// The provider ids of an image's original, in hex.
+    #[wasm_bindgen(getter, js_name = imageLocations)]
+    pub fn image_locations(&self) -> Vec<String> {
+        self.0.image_locations.clone()
     }
 }
