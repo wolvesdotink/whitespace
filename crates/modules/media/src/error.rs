@@ -177,6 +177,21 @@ impl Code {
         Self::ImagePersonalMetadata,
     ];
 
+    /// Whether a refusal with this code is a finding about an object a
+    /// manifest lists: the provider does not serve it, serves it with
+    /// another size or other bytes, it is of a type the hub does not scan,
+    /// or the scanner refused it. Every other code, such as `unavailable`
+    /// for a provider that is not ready, says nothing about the objects.
+    pub(crate) fn is_about_an_object(self) -> bool {
+        matches!(
+            self,
+            Self::MediaTypeNotSupported
+                | Self::ObjectsMissing
+                | Self::SizeMismatch
+                | Self::HashMismatch
+        ) || Self::IMAGE.contains(&self)
+    }
+
     /// The code as it appears in the `code` member of a problem.
     pub const fn as_str(self) -> &'static str {
         match self {

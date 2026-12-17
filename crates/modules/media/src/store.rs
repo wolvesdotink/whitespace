@@ -881,9 +881,9 @@ pub(crate) async fn register(
                 // by the retry contract, whatever the scan finds out about
                 // the objects: the hub accepted this manifest, so an object
                 // that is gone by now or that this scanner refuses changes
-                // no answer. A scan that could not run (the provider is not
-                // ready, or anything that is no refusal) does go back to
-                // the caller, who sends the registration again. A deleted
+                // no answer. Everything else is a scan that could not run
+                // (the provider is not ready, or the hub failed) and goes
+                // back to the caller, who sends the registration again. A deleted
                 // manifest and a story are never published with, so they
                 // are not scanned again.
                 if earlier.envelope.is_some()
@@ -902,7 +902,7 @@ pub(crate) async fn register(
                     ) {
                         match scan_objects(pool, hosted, account, &manifest).await {
                             Ok(()) => {}
-                            Err(Failure::Refused { code, .. }) if code != Code::Unavailable => {}
+                            Err(Failure::Refused { code, .. }) if code.is_about_an_object() => {}
                             Err(failure) => return Err(failure),
                         }
                     }

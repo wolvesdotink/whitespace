@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use sqlx::PgPool;
 use ws_core::{ImageHints, ManifestRecords, Migration, Module, ObjectHints};
 use ws_imaging::{DeriveError, DisplayHints, ImageType, MediaProcessor, Refusal, RustProcessor};
@@ -351,7 +351,7 @@ async fn a_scan_whose_request_went_away_keeps_its_verdict_and_its_slot(pool: PgP
     assert_eq!(scanner.seen().calls, 2);
 }
 
-/// How the first scan of [`FailsOnce`] ends.
+/// How the failing scan of [`FailsOnce`] ends.
 #[derive(Clone, Copy)]
 enum FirstScan {
     /// It panics.
@@ -1469,9 +1469,9 @@ async fn registering_again_answers_unavailable_while_the_provider_is_not_ready(p
         .unwrap_or_else(|err| panic!("{err}"));
 
     site.storage.state().unavailable = true;
-    site.register(&quill, &envelope)
-        .await
-        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    let reply = site.register(&quill, &envelope).await;
+    reply.assert_refused(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    assert!(reply.headers.contains_key(header::RETRY_AFTER));
     assert_eq!(hints_of(&site.pool, &[id]).await, []);
 
     site.storage.state().unavailable = false;
@@ -1511,6 +1511,32 @@ async fn registering_again_answers_a_scanner_panic_as_an_internal_error(pool: Pg
     assert_eq!(again.body["received_at"], first.body["received_at"]);
     let hints = hints_of(&site.pool, &[ContentId::of(&envelope)]).await;
     assert_eq!(hints.len(), 1);
+}
+
+/// The same when the provider now serves an object with another size or
+/// with other bytes: a finding about the object, which changes no answer.
+#[sqlx::test(migrations = false)]
+async fn registering_again_answers_the_first_receipt_when_an_object_changed(pool: PgPool) {
+    let scanner = Scripted::refusing(&[]);
+    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    for (seed, served) in [(1, object(11, 90)), (2, object(12, 100))] {
+        let named = object(seed, 100);
+        let id = site.storage.put(&named);
+        let envelope = quill.manifest(&[&named]);
+        let first = site.register(&quill, &envelope).await;
+        first.assert_status(StatusCode::CREATED);
+        sqlx::query("DELETE FROM media.scanned_objects")
+            .execute(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        site.storage.put_as(id, &served);
+
+        let again = site.register(&quill, &envelope).await;
+        again.assert_status(StatusCode::OK);
+        assert_eq!(again.body["received_at"], first.body["received_at"]);
+        assert_eq!(hints_of(&site.pool, &[ContentId::of(&envelope)]).await, []);
+    }
 }
 
 /// The same when the scanner now refuses an object it once accepted: the
