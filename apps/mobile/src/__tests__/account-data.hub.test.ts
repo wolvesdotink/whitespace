@@ -86,12 +86,15 @@ async function account(handle: string) {
   const env = defaultEnvironment();
   if (env.kind !== "available") throw new Error(`the environment is ${env.reason}`);
   const files: ExportFile[] = [];
+  // The bytes the app handed over, which it wipes once the platform took them.
+  const handed: Uint8Array[] = [];
   const controller = new SessionController({
     ...env,
     loadCore: async () => core,
     // The web build downloads the file; here the test keeps a copy.
     saveFile: async (file) => {
       files.push({ ...file, bytes: file.bytes.slice() });
+      handed.push(file.bytes);
     },
   });
   await controller.start();
@@ -100,7 +103,7 @@ async function account(handle: string) {
   if (state.status !== "signed_in") throw new Error(state.status);
   const saved = await state.api.saveProfile({ handle, display_name: handle, bio: null });
   expect(saved).toMatchObject({ ok: true });
-  return { controller, state, files, store: new IndexedDbSecretStore(indexedDB) };
+  return { controller, state, files, handed, store: new IndexedDbSecretStore(indexedDB) };
 }
 
 async function publish(state: SignedIn, text: string): Promise<string> {
@@ -142,7 +145,7 @@ async function erased(account: string): Promise<void> {
 }
 
 it("exports an account with its profile and posts into one file the app checked", async () => {
-  const { controller, state, files } = await account("export.one");
+  const { controller, state, files, handed } = await account("export.one");
   const first = await publish(state, "The first post.");
   const second = await publish(state, "The second post.");
 
@@ -157,6 +160,9 @@ it("exports an account with its profile and posts into one file the app checked"
     new RegExp(`^whitespace-export-${state.account}-\\d{4}-\\d{2}-\\d{2}\\.jsonl$`),
   );
   expect(file.mediaType).toBe("application/jsonl");
+  // Nothing of the export stays in the app's memory.
+  expect(handed[0]?.length).toBe(file.bytes.length);
+  expect(handed[0]?.every((byte) => byte === 0)).toBe(true);
 
   const lines = linesOf(file);
   expect(lines[0]).toMatchObject({
