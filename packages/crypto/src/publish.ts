@@ -543,7 +543,11 @@ export interface PublishOptions {
   readonly client: ApiClient;
   /** The `fetch` for the provider. Defaults to `globalThis.fetch`. */
   readonly fetch?: FetchFunction;
-  /** The device clock, for signing and for grant expiry. */
+  /**
+   * The device clock, the one the client's signer reads: `sentAt` comes
+   * from it, and the abandon of a text post relies on the signed time being
+   * at most 10 seconds after it. Also for grant expiry.
+   */
   readonly clock: Clock;
   /** The value as the store holds it now. */
   readonly pending: PendingPost;
@@ -1468,7 +1472,9 @@ export type Abandoned =
    * may still reach the hub. Call again with `pending` after `after`
    * seconds: the post may be published by then, and if not, it never will.
    * For a text post `after` counts by the hub's clock, from the `Date` of
-   * its answer.
+   * its answer, and has no upper bound: a device clock a day ahead of the
+   * hub's gives a day, and a `Date` far in the past gives years. A caller
+   * caps its own timer.
    */
   | { readonly kind: "in_flight"; readonly pending: PendingPost; readonly after: number }
   /**

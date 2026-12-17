@@ -287,6 +287,40 @@ describe("a directory lookup the caller stops waiting for", () => {
   });
 });
 
+test("a failed lookup gives its waiting callers nothing, and the next caller asks again", async () => {
+  const answers: ((response: Response) => void)[] = [];
+  const fetch: FetchFunction = () =>
+    new Promise<Response>((resolve) => {
+      answers.push(resolve);
+    });
+  const lookup = directoryAddresses(
+    createApiClient({ baseUrl: "https://hub.test", fetch }),
+    ready(),
+  );
+  const first = lookup(f.provider.id);
+  const second = lookup(f.provider.id);
+  await settle();
+  expect(answers).toHaveLength(1);
+  answers[0]?.(
+    new Response(JSON.stringify({ type: "about:blank", title: "busy", status: 503 }), {
+      status: 503,
+      headers: { "Content-Type": "application/problem+json" },
+    }),
+  );
+  expect(await first).toEqual([]);
+  expect(await second).toEqual([]);
+  const next = lookup(f.provider.id);
+  await settle();
+  expect(answers).toHaveLength(2);
+  answers[1]?.(
+    new Response(JSON.stringify({ entry: toBase64Url(f.provider.entry) }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+  expect(await next).toEqual(f.provider.addresses);
+});
+
 describe("time limits", () => {
   const one = () => ({ ...imageOf(), locations: ["aa".repeat(32)] });
   const idle = downloadLimits.idleMs;

@@ -570,3 +570,23 @@ test("the guard fails on a failed status of the provider other than the 429 of a
     consoleErrors: [expect.stringMatching(/^Failed to load resource: .*404/)],
   });
 });
+
+test("the guard fails on a failed status of an upload other than 429", async ({
+  page,
+  guard,
+  stack,
+}) => {
+  await openApp(page);
+  const url = `${stack.hubUrl}/hosted-storage/v1/uploads`;
+  const logged = page.waitForEvent("console", (message) => message.type() === "error");
+  // An upload without a grant.
+  expect(
+    await page.evaluate((target) => fetch(target, { method: "POST" }).then((r) => r.status), url),
+  ).toBe(400);
+  await logged;
+  expect(await guard.settle()).toEqual({
+    foreign: [],
+    scriptErrors: [],
+    consoleErrors: [expect.stringMatching(/^Failed to load resource: .*400/)],
+  });
+});
