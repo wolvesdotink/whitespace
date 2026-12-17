@@ -90,13 +90,13 @@ jobs:
         run: npx expo prebuild --platform ios --no-install
       # Downloads only: the pod sources from CocoaPods' cache, and the
       # prebuilt React Native core, its dependencies and Hermes, which React
-      # Native's Podfile scripts keep in ~/Library/Caches/ReactNative and
-      # check against their SHA-1 from Maven on every use. Both are keyed by
-      # version, so an old entry cannot stand in for a new one; the restore
-      # key only saves downloads. Rejected: caching the Pods folder or
-      # Xcode's derived data.
-      # Prebuild makes a new project on every run, and an incremental build
-      # from an old derived data folder could pass where a clean build fails.
+      # Native's Podfile scripts keep in ~/Library/Caches/ReactNative. Both
+      # are keyed by version inside, so an entry cannot stand in for another
+      # version. No restore key: a changed lockfile downloads anew, so the
+      # cache does not grow with every version that was ever built. Rejected:
+      # caching the Pods folder or Xcode's derived data. Prebuild makes a new
+      # project on every run, and an incremental build from an old derived
+      # data folder could pass where a clean build fails.
       - name: Cache the pod and React Native downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -104,14 +104,17 @@ jobs:
             ~/Library/Caches/CocoaPods
             ~/Library/Caches/ReactNative
           key: ios-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ios-downloads-${{ runner.os }}-${{ runner.arch }}-
       # Pod versions: the pods of React Native, Expo and the other native
-      # packages come from node_modules, so pnpm-lock.yaml pins them. Their
-      # podspecs name a few pods from the CocoaPods trunk, such as SDWebImage
-      # for expo-image, often with a range like "~> 5.21.0"; pod install
-      # picks the newest release in that range on each run, as no Podfile.lock
-      # is committed. The step prints what it picked.
+      # packages come from node_modules, so pnpm-lock.yaml pins them. Expo's
+      # modules come precompiled in their npm packages (the Podfile sets
+      # EXPO_USE_PRECOMPILED_MODULES=1), with the Swift packages they bundle
+      # at exact versions. A pod that falls back to a source build takes its
+      # dependencies from the CocoaPods trunk, at the newest release in each
+      # range, as no Podfile.lock is committed. The prebuilt React Native
+      # core and Hermes come from repo.reactnative.dev, or from Maven Central
+      # if it has none, by React Native's version; the scripts compare each
+      # file with the SHA-1 the same server serves, which checks the transfer
+      # and pins nothing. The step prints the lockfile it made.
       - name: Install the pods
         working-directory: apps/mobile/ios
         run: |
