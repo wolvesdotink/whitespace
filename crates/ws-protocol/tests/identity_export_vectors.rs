@@ -29,6 +29,7 @@ use ws_protocol::identity::{
     Audience, ExpectedExport, ExportHeader, ExportOpenError, ExportSealer, open_sealed_export,
 };
 use ws_protocol::{AccountId, KeyId, UnixTime};
+use zeroize::Zeroizing;
 
 const VECTOR_FILE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -206,7 +207,7 @@ fn text_of(file: &Value) -> String {
 }
 
 /// The outcome of opening as JSON, as the cases name it.
-fn outcome(result: Result<Vec<u8>, ExportOpenError>) -> Value {
+fn outcome(result: Result<Zeroizing<Vec<u8>>, ExportOpenError>) -> Value {
     match result {
         Ok(plaintext) => json!({"result": "ok", "plaintext": hex(&plaintext)}),
         Err(ExportOpenError::Header(err)) => {

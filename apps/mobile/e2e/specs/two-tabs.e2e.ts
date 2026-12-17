@@ -5,8 +5,8 @@ import {
   createAccount,
   expectWelcome,
   newProfile,
+  openAccount,
   openApp,
-  openDevice,
   openProfile,
   signOut,
 } from "../support/app";
@@ -29,7 +29,7 @@ test("two tabs of one browser follow each other without a reload", async ({ cont
   await confirmRecovery(first);
   await chooseProfile(first, newProfile());
   await openProfile(first);
-  await openDevice(first);
+  await openAccount(first);
   await signOut(first);
   await expect(second.getByTestId("signed-out")).toBeVisible();
   await shoot(second, "second tab after sign-out");

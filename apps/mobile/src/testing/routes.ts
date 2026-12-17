@@ -9,7 +9,9 @@ import HomeScreen from "../app/(tabs)/index";
 import MessagesScreen from "../app/(tabs)/messages";
 import ProfileScreen from "../app/(tabs)/profile";
 import AccountScreen from "../app/account";
+import DeleteAccountScreen from "../app/delete-account";
 import EditProfileScreen from "../app/edit-profile";
+import ExportDataScreen from "../app/export-data";
 import FollowersScreen from "../app/followers";
 import FollowingScreen from "../app/following";
 import AccountPageScreen from "../app/u/[handle]";
@@ -28,6 +30,8 @@ export const ROUTES = {
   following: FollowingScreen,
   "u/[handle]": AccountPageScreen,
   account: AccountScreen,
+  "export-data": ExportDataScreen,
+  "delete-account": DeleteAccountScreen,
   welcome: WelcomeScreen,
   "+not-found": NotFoundScreen,
 };

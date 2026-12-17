@@ -4,8 +4,8 @@ import {
   createAccount,
   expectWelcome,
   newProfile,
+  openAccount,
   openApp,
-  openDevice,
   openEditProfile,
   openProfile,
   signOut,
@@ -38,11 +38,11 @@ test("every screen of the account flow passes axe in light and dark @desktop", a
   await openEditProfile(page);
   await check("edit profile");
   await page.getByRole("button", { name: text("common.cancel") }).click();
-  await openDevice(page);
-  await check("device");
+  await openAccount(page);
+  await check("account");
   await page.getByRole("button", { name: text("account.signOut") }).click();
   await expect(page.getByTestId("confirm-question")).toBeVisible();
-  await check("device confirm");
+  await check("account confirm");
   await page.getByRole("button", { name: text("common.cancel") }).click();
   await signOut(page);
   await check("signed out");

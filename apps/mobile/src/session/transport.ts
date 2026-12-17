@@ -14,11 +14,25 @@ export const REQUEST_TIMEOUT_MS = 20_000;
  */
 export const PUBLISH_TIMEOUT_MS = 35_000;
 
-/** The time limit of one request: longer for the publication of a post. */
+/**
+ * How long the account export, `POST /identity/accounts/{account}/export`,
+ * may take, its answer included. The hub's deadline covers 15 minutes from
+ * when it accepted the request, waiting for a database connection and
+ * writing the bundle included, and bytes it queued before the deadline can
+ * still arrive after it (identity module README, "Deadline and ending").
+ * The minute on top is room for those bytes, not a measured number.
+ */
+export const EXPORT_TIMEOUT_MS = 16 * 60_000;
+
+/** The time limit of one request: longer for the publication of a post and the account export. */
 export function timeoutOf(input: string, init: RequestInit): number {
   const path = input.split(/[?#]/, 1)[0] ?? "";
-  const publication = init.method?.toUpperCase() === "PUT" && /\/posts\/[^/]+$/.test(path);
-  return publication ? PUBLISH_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+  const method = init.method?.toUpperCase();
+  if (method === "PUT" && /\/posts\/[^/]+$/.test(path)) return PUBLISH_TIMEOUT_MS;
+  if (method === "POST" && /\/identity\/accounts\/[^/]+\/export$/.test(path)) {
+    return EXPORT_TIMEOUT_MS;
+  }
+  return REQUEST_TIMEOUT_MS;
 }
 
 /**

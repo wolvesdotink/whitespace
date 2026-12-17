@@ -12,7 +12,7 @@ import { expect, test } from "../fixtures";
 import {
   appReady,
   expectProfileHeader,
-  openDevice,
+  openAccount,
   openEditProfile,
   openProfile,
   secondAccount,
@@ -115,7 +115,7 @@ test("the app works against a hub on another origin: creation, a refusal, an edi
   await expectProfileHeader(page, edited);
   await expect(page.getByTestId("profile-header").getByText(bio)).toBeVisible();
 
-  await openDevice(page);
+  await openAccount(page);
   await signOut(page);
   await shoot(page, "signed out");
 

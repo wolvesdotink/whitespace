@@ -3,7 +3,9 @@
 use core::fmt;
 
 use ws_crypto::SigningKey;
-use ws_protocol::identity::{DeviceCertificate, DeviceRevocation, ROOT_KEY_ALGORITHM};
+use ws_protocol::identity::{
+    AccountDeletion, DeviceCertificate, DeviceRevocation, ROOT_KEY_ALGORITHM,
+};
 use ws_protocol::{KeyId, UnixTime};
 
 use crate::encoding::{self, base64url, hex};
@@ -13,8 +15,9 @@ use crate::{SignedStatement, identity_device_key};
 
 /// An account's root key: ML-DSA-87 (identity section 6).
 ///
-/// The root key is the account. It signs device certificates and device
-/// revocations, and nothing else: it has no method that signs a request,
+/// The root key is the account. It signs device certificates, device
+/// revocations and the deletion of the account, and nothing else: it has
+/// no method that signs a request,
 /// a post or a sign-out, so it cannot be used for one by mistake.
 ///
 /// The secret stays inside this handle. Only
@@ -141,6 +144,37 @@ impl RootKey {
             .sign(&self.key)?;
         let envelope = signed.as_bytes().to_vec();
         let body = format!("{{\"revocation\":\"{}\"}}", base64url(&envelope));
+        Ok(SignedStatement { envelope, body })
+    }
+
+    /// Signs an account deletion (identity section 9.5): this root key asks
+    /// the hub whose root key is `hub_root_key` to delete `account`.
+    /// Returns the envelope and the JSON body of `POST
+    /// /identity/accounts/{account}/deletion`, which is not signed.
+    ///
+    /// `signed_at` is the device's clock. The hub accepts the deletion only
+    /// while its clock is within 300 seconds of `signed_at`, so a retry
+    /// signs again. A deletion names its hub, so it cannot delete the
+    /// account at another hub that knows the same root key.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](crate::ErrorCode::InvalidInput) for an account
+    /// that is not 16 bytes or a hub root key that does not decode,
+    /// [`UnsupportedAlgorithm`](crate::ErrorCode::UnsupportedAlgorithm) for
+    /// a hub root key that is not ML-DSA-87, and the signing errors.
+    pub fn delete_account(
+        &self,
+        account: &[u8],
+        hub_root_key: &[u8],
+        signed_at: u64,
+    ) -> Result<SignedStatement> {
+        let account = encoding::account(account)?;
+        let audience = encoding::hub_audience(hub_root_key)?;
+        let signed = AccountDeletion::new(account, audience, UnixTime::from_secs(signed_at))
+            .sign(&self.key)?;
+        let envelope = signed.as_bytes().to_vec();
+        let body = format!("{{\"deletion\":\"{}\"}}", base64url(&envelope));
         Ok(SignedStatement { envelope, body })
     }
 }

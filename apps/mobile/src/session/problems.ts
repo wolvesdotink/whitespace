@@ -80,6 +80,22 @@ export type Problem =
    * published once and never is again.
    */
   | { readonly kind: "post_deleted" }
+  /**
+   * The hub runs another export of this account (409 `export_in_progress`)
+   * or as many exports as it allows at once (429 `export_busy`).
+   */
+  | { readonly kind: "export_busy" }
+  /**
+   * The export ended before its last chunk, or did not pass the checks of
+   * the client core or of the bundle's frame. Nothing was kept.
+   */
+  | { readonly kind: "export_failed" }
+  /**
+   * The hub could not lock the account for its deletion within its time
+   * limit, as while an export of it runs (409 `account_busy`). It recorded
+   * no deletion.
+   */
+  | { readonly kind: "account_busy" }
   /** The text of a post breaks a rule of the posts protocol. */
   | { readonly kind: "post_text"; readonly code: PostTextCode }
   /** Storage on this device failed. */
@@ -188,6 +204,36 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
   }
 }
 
+/** What a refusal of the account export, `POST /identity/accounts/{account}/export`, means. */
+export function problemOfExport(error: ApiError): Problem {
+  if (
+    error.kind === "problem" &&
+    ((error.status === 409 && error.is("export_in_progress")) ||
+      (error.status === 429 && error.is("export_busy")))
+  ) {
+    return { kind: "export_busy" };
+  }
+  if (
+    error.kind === "response" &&
+    (error.reason === "incomplete_export" || error.reason === "malformed_export")
+  ) {
+    return { kind: "export_failed" };
+  }
+  return problemOf(error, "signed");
+}
+
+/**
+ * What a refusal of the account deletion, `POST
+ * /identity/accounts/{account}/deletion`, means. The route is not signed:
+ * a 401 cannot come from it.
+ */
+export function problemOfDeletion(error: ApiError): Problem {
+  if (error.kind === "problem" && error.status === 409 && error.is("account_busy")) {
+    return { kind: "account_busy" };
+  }
+  return problemOf(error);
+}
+
 /** A `Retry-After` HTTP-date or delay in seconds, as seconds since the Unix epoch. */
 function retryAtOf(header: string | null, now: number = Date.now()): number | undefined {
   if (header === null) return undefined;
@@ -255,6 +301,12 @@ export function messageOf(problem: Problem): {
       return { id: "problem.followingLimit" };
     case "post_deleted":
       return { id: "problem.postDeleted" };
+    case "export_busy":
+      return { id: "problem.exportBusy" };
+    case "export_failed":
+      return { id: "problem.exportFailed" };
+    case "account_busy":
+      return { id: "problem.accountBusy" };
     case "post_text":
       return postTextMessage(problem.code);
     case "storage":

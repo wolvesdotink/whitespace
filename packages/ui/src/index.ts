@@ -4,6 +4,7 @@ export { Checkbox, type CheckboxProps } from "./components/Checkbox";
 export { EmptyState, type EmptyStateProps } from "./components/EmptyState";
 export { Glass, type GlassProps } from "./components/Glass";
 export { IconButton, type IconButtonProps } from "./components/IconButton";
+export { List, type ListProps } from "./components/List";
 export {
   MediaCard,
   type MediaCardProps,

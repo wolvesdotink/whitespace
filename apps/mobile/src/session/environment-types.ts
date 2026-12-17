@@ -5,6 +5,7 @@
 import type { FetchFunction } from "@whitespace/api-client";
 import type * as Core from "@whitespace/crypto";
 import type { SecretStore } from "@whitespace/crypto";
+import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
 import type { ProgressStore } from "./progress";
 
@@ -26,6 +27,7 @@ export type CryptoCore = Pick<
   | "unixSecondsFromMillis"
   | "fromBase64"
   | "fromHex"
+  | "toHex"
 >;
 
 /** Why this build cannot hold an account. */
@@ -91,6 +93,15 @@ export type SessionEnvironment =
        * hangs, so a second import would wait for the same one.
        */
       readonly reload?: () => void;
+      /**
+       * Hands a file to the person to keep, such as the account export.
+       * The web build downloads it from memory. It must not keep a copy
+       * where the app or the site could read it later, and it resolves once
+       * it holds what it needs of `file.bytes`, which the caller then wipes.
+       * Where it is missing, as in the native builds for now, the export
+       * sends nothing and ends on the `unexpected` problem.
+       */
+      readonly saveFile?: (file: ExportFile) => Promise<void>;
       /** The device clock in milliseconds. Defaults to `Date.now`. */
       readonly now?: () => number;
     };

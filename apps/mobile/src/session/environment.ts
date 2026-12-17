@@ -1,6 +1,7 @@
 // The session environment of the web build: the WebAssembly client core,
 // IndexedDB for the keys and the hub named by the build.
 
+import type { ExportFile } from "./accountExport";
 import { buildHubSettings, readHubConfig } from "./config";
 import type { SessionChannel, SessionEnvironment } from "./environment-types";
 import { IndexedDbSecretStore } from "./indexedDbStore";
@@ -27,6 +28,7 @@ export function defaultEnvironment(): SessionEnvironment {
     fetch: timedFetch(),
     ...(typeof location !== "undefined" && { reload: () => location.reload() }),
     persist: () => askToPersist(typeof navigator === "undefined" ? undefined : navigator.storage),
+    ...(typeof document !== "undefined" && { saveFile: download }),
     ...(channel !== undefined && { channel }),
   };
 }
@@ -62,4 +64,45 @@ export function broadcastChannel(): (SessionChannel & { close(): void }) | undef
     },
     close: () => channel.close(),
   };
+}
+
+/**
+ * How long the address of a downloaded file stays valid: one minute. No
+ * browser says when it has read the address, and one that asks where to
+ * save the file can read it only after the person answered, so the address
+ * stays for a time a person takes to answer. A minute is a margin, not a
+ * measured number: an answer after it gets a failed download, and the
+ * person exports again. The page keeps the file in memory until then, or
+ * until it closes. The browser suite checks that it is gone after it.
+ */
+const DOWNLOAD_URL_LIFETIME_MS = 60_000;
+
+/**
+ * Downloads `file` from memory through a link with `download`. The browser
+ * writes it where the person keeps downloads; nothing goes into the site's
+ * storage. The bytes are copied into a `Blob`, so the caller can wipe its
+ * array once this resolves.
+ */
+export async function download(file: ExportFile): Promise<void> {
+  // A `Blob` takes only arrays over an `ArrayBuffer`, so the bytes go
+  // through a copy of their own, which is wiped once the Blob holds them.
+  const copy = new Uint8Array(file.bytes);
+  let blob: Blob;
+  try {
+    blob = new Blob([copy], { type: file.mediaType });
+  } finally {
+    copy.fill(0);
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.name;
+  link.rel = "noopener";
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
+  }
 }

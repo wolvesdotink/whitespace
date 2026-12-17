@@ -63,10 +63,10 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("profile-header")).toBeVisible();
 
-  await tabTo(page, exact(text("ownProfile.device")));
+  await tabTo(page, exact(text("ownProfile.account")));
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("account")).toBeVisible();
-  await walkScreen(page, "device");
+  await walkScreen(page, "account");
 
   // The app README: the question takes the place of the button, focus moves
   // to it, and back to the button on "Cancel".
@@ -74,7 +74,7 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("confirm-question")).toBeFocused();
   await shoot(page, "confirm focus");
-  await walkScreen(page, "device confirm");
+  await walkScreen(page, "account confirm");
   await tabTo(page, exact(text("common.cancel")));
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: text("account.signOut") })).toBeFocused();

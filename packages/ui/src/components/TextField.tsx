@@ -9,6 +9,7 @@ export type TextFieldProps = Pick<
   TextInputProps,
   | "autoCapitalize"
   | "autoComplete"
+  | "blurOnSubmit"
   | "autoCorrect"
   | "inputMode"
   | "onSubmitEditing"

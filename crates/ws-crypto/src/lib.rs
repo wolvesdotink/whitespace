@@ -5,7 +5,8 @@
 //!
 //! - Key encapsulation with ML-KEM-768 and ML-KEM-1024 (FIPS 203):
 //!   [`DecapsulationKey`], [`EncapsulationKey`], [`KemCiphertext`],
-//!   [`SharedSecret`].
+//!   [`SharedSecret`]. ML-KEM-768 only with the default feature
+//!   `ml-kem-768`, see [`KemAlgorithm`].
 //! - Signatures with ML-DSA-65 and ML-DSA-87 (FIPS 204), pure mode, hedged,
 //!   with a mandatory context: [`SigningKey`], [`VerifyingKey`],
 //!   [`Signature`], [`SigningContext`].
@@ -55,6 +56,9 @@
 //! | `0x32` | ML-DSA-65 signature            | 1 + 3309        |
 //! | `0x41` | ML-DSA-87 verifying key        | 1 + 2592        |
 //! | `0x42` | ML-DSA-87 signature            | 1 + 4627        |
+//!
+//! Without the feature `ml-kem-768`, tags `0x11` and `0x12` are unknown and
+//! fail with [`Error::InvalidEncoding`].
 //!
 //! A sealed message from [`SymmetricKey::seal`] is the 24-byte nonce, the
 //! ciphertext and the 16-byte tag, with no type byte. A [`ContentHash`] is 32

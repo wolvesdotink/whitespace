@@ -13,7 +13,7 @@ openmls.workspace = true
 openmls_libcrux_crypto.workspace = true
 openmls_traits.workspace = true
 thiserror.workspace = true
-ws-crypto = { path = "../ws-crypto" }
+ws-crypto = { path = "../ws-crypto", default-features = false }
 
 # OpenMLS reads the clock and the random source through getrandom. On
 # wasm32-unknown-unknown both come from the JavaScript host, as in ws-crypto.

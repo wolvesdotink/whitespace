@@ -8,7 +8,9 @@
 
 use core::fmt;
 
-use libcrux_ml_kem::{mlkem768, mlkem1024};
+#[cfg(feature = "ml-kem-768")]
+use libcrux_ml_kem::mlkem768;
+use libcrux_ml_kem::mlkem1024;
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -25,10 +27,17 @@ pub const SHARED_SECRET_LEN: usize = 32;
 const ENCAPSULATION_RANDOMNESS_LEN: usize = 32;
 
 /// An ML-KEM parameter set.
+///
+/// ML-KEM-768 exists only with the feature `ml-kem-768`, which is on by
+/// default. No protocol of ours uses it yet, and builds that leave it out,
+/// such as the WebAssembly client core, carry no code for it: there its
+/// tags are unknown, so its keys and ciphertexts fail to parse with
+/// [`Error::InvalidEncoding`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum KemAlgorithm {
     /// ML-KEM-768, NIST security category 3.
+    #[cfg(feature = "ml-kem-768")]
     MlKem768,
     /// ML-KEM-1024, NIST security category 5.
     MlKem1024,
@@ -39,6 +48,7 @@ impl KemAlgorithm {
     pub const fn encapsulation_key_len(self) -> usize {
         // The tag byte, then the key.
         match self {
+            #[cfg(feature = "ml-kem-768")]
             Self::MlKem768 => 1 + 1184,
             Self::MlKem1024 => 1 + 1568,
         }
@@ -48,6 +58,7 @@ impl KemAlgorithm {
     pub const fn ciphertext_len(self) -> usize {
         // The tag byte, then the ciphertext.
         match self {
+            #[cfg(feature = "ml-kem-768")]
             Self::MlKem768 => 1 + 1088,
             Self::MlKem1024 => 1 + 1568,
         }
@@ -71,6 +82,7 @@ pub struct DecapsulationKey {
 
 // The backend private key types wipe themselves on drop.
 enum DecapsulationInner {
+    #[cfg(feature = "ml-kem-768")]
     MlKem768(Box<mlkem768::MlKem768PrivateKey>),
     MlKem1024(Box<mlkem1024::MlKem1024PrivateKey>),
 }
@@ -99,6 +111,7 @@ impl DecapsulationKey {
     pub fn from_random_seed(algorithm: KemAlgorithm, seed: &[u8; KEM_SEED_LEN]) -> Self {
         let seed = Zeroizing::new(*seed);
         match algorithm {
+            #[cfg(feature = "ml-kem-768")]
             KemAlgorithm::MlKem768 => {
                 let (sk, pk) = mlkem768::generate_key_pair(*seed).into_parts();
                 Self {
@@ -155,12 +168,15 @@ impl DecapsulationKey {
     /// parameter set.
     pub fn decapsulate(&self, ciphertext: &KemCiphertext) -> Result<SharedSecret, Error> {
         let mut secret = match (&self.inner, &ciphertext.inner) {
+            #[cfg(feature = "ml-kem-768")]
             (DecapsulationInner::MlKem768(sk), CiphertextInner::MlKem768(ct)) => {
                 mlkem768::decapsulate(sk, ct)
             }
             (DecapsulationInner::MlKem1024(sk), CiphertextInner::MlKem1024(ct)) => {
                 mlkem1024::decapsulate(sk, ct)
             }
+            // With one parameter set, a key and a ciphertext always match.
+            #[cfg(feature = "ml-kem-768")]
             _ => return Err(Error::AlgorithmMismatch),
         };
         let shared = SharedSecret(secret);
@@ -172,6 +188,7 @@ impl DecapsulationKey {
     #[cfg(test)]
     pub(crate) fn expanded_bytes(&self) -> &[u8] {
         match &self.inner {
+            #[cfg(feature = "ml-kem-768")]
             DecapsulationInner::MlKem768(sk) => sk.as_slice(),
             DecapsulationInner::MlKem1024(sk) => sk.as_slice(),
         }
@@ -199,6 +216,7 @@ pub struct EncapsulationKey {
 
 #[derive(Clone)]
 enum EncapsulationInner {
+    #[cfg(feature = "ml-kem-768")]
     MlKem768(Box<mlkem768::MlKem768PublicKey>),
     MlKem1024(Box<mlkem1024::MlKem1024PublicKey>),
 }
@@ -218,6 +236,7 @@ impl EncapsulationKey {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let (&tag, body) = bytes.split_first().ok_or(Error::InvalidEncoding)?;
         let inner = match tag {
+            #[cfg(feature = "ml-kem-768")]
             encoding::ML_KEM_768_ENCAPSULATION_KEY => {
                 let key = mlkem768::MlKem768PublicKey::try_from(body)
                     .map_err(|_| Error::InvalidEncoding)?;
@@ -247,6 +266,7 @@ impl EncapsulationKey {
     /// The parameter set of this key.
     pub fn algorithm(&self) -> KemAlgorithm {
         match self.inner {
+            #[cfg(feature = "ml-kem-768")]
             EncapsulationInner::MlKem768(_) => KemAlgorithm::MlKem768,
             EncapsulationInner::MlKem1024(_) => KemAlgorithm::MlKem1024,
         }
@@ -272,6 +292,7 @@ impl EncapsulationKey {
         randomness: &[u8; ENCAPSULATION_RANDOMNESS_LEN],
     ) -> (KemCiphertext, SharedSecret) {
         let (ciphertext, mut secret) = match &self.inner {
+            #[cfg(feature = "ml-kem-768")]
             EncapsulationInner::MlKem768(pk) => {
                 let (ct, ss) = mlkem768::encapsulate(pk, *randomness);
                 (
@@ -335,6 +356,7 @@ pub struct KemCiphertext {
 
 #[derive(Clone)]
 enum CiphertextInner {
+    #[cfg(feature = "ml-kem-768")]
     MlKem768(Box<mlkem768::MlKem768Ciphertext>),
     MlKem1024(Box<mlkem1024::MlKem1024Ciphertext>),
 }
@@ -349,6 +371,7 @@ impl KemCiphertext {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let (&tag, body) = bytes.split_first().ok_or(Error::InvalidEncoding)?;
         let inner = match tag {
+            #[cfg(feature = "ml-kem-768")]
             encoding::ML_KEM_768_CIPHERTEXT => CiphertextInner::MlKem768(Box::new(
                 mlkem768::MlKem768Ciphertext::try_from(body).map_err(|_| Error::InvalidEncoding)?,
             )),
@@ -372,6 +395,7 @@ impl KemCiphertext {
     /// The parameter set of this ciphertext.
     pub fn algorithm(&self) -> KemAlgorithm {
         match self.inner {
+            #[cfg(feature = "ml-kem-768")]
             CiphertextInner::MlKem768(_) => KemAlgorithm::MlKem768,
             CiphertextInner::MlKem1024(_) => KemAlgorithm::MlKem1024,
         }
@@ -445,6 +469,7 @@ pub(crate) mod testing {
         ciphertext: &KemCiphertext,
     ) -> Option<SharedSecret> {
         let secret = match &ciphertext.inner {
+            #[cfg(feature = "ml-kem-768")]
             CiphertextInner::MlKem768(ct) => {
                 let sk = mlkem768::MlKem768PrivateKey::try_from(expanded).ok()?;
                 mlkem768::decapsulate(&sk, ct)

@@ -66,7 +66,7 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
     [posts.items, intl, api, ownPosts, announcer],
   );
 
-  // The row shows in every state of the header, so the device screen, and
+  // The row shows in every state of the header, so the account screen, and
   // with it signing out, can always be reached: also when the hub no longer
   // accepts this device and every read fails.
   const toolbar = (withEdit: boolean) => (
@@ -88,7 +88,7 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
         />
         <IconButton
           icon="settings"
-          label={intl.formatMessage({ id: "ownProfile.device" })}
+          label={intl.formatMessage({ id: "ownProfile.account" })}
           onPress={() => router.push("/account")}
         />
       </View>
@@ -107,7 +107,7 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
     );
   } else if (own.profile.kind === "error") {
     // A device the hub no longer accepts gets nothing from trying again.
-    // Its way on is the device screen, which signs it out.
+    // Its way on is the account screen, which signs it out.
     const notAccepted = own.profile.problem.kind === "device_not_accepted";
     header = (
       <Panel gap="lg">

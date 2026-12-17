@@ -5,7 +5,12 @@
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
 import { messageOf, problemOf } from "../session/problems";
-import { PUBLISH_TIMEOUT_MS, REQUEST_TIMEOUT_MS, timedFetch } from "../session/transport";
+import {
+  EXPORT_TIMEOUT_MS,
+  PUBLISH_TIMEOUT_MS,
+  REQUEST_TIMEOUT_MS,
+  timedFetch,
+} from "../session/transport";
 
 /** A fetch that never answers, and rejects as browsers do when its signal aborts. */
 function hanging() {
@@ -48,6 +53,12 @@ describe("timedFetch", () => {
     ["DELETE", "https://hub.example/posts/abc", REQUEST_TIMEOUT_MS],
     ["PUT", "https://hub.example/profiles/me", REQUEST_TIMEOUT_MS],
     ["PUT", "https://hub.example/posts/abc", PUBLISH_TIMEOUT_MS],
+    ["POST", `https://hub.example/identity/accounts/${"a".repeat(32)}/export`, EXPORT_TIMEOUT_MS],
+    [
+      "POST",
+      `https://hub.example/identity/accounts/${"a".repeat(32)}/deletion`,
+      REQUEST_TIMEOUT_MS,
+    ],
   ])("gives %s %s its own limit by default", async (method, url, limit) => {
     const { fetch, signals } = hanging();
     const outcome = timedFetch(undefined, fetch)(url, { method }).catch((error: unknown) => error);
