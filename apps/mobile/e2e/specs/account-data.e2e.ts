@@ -27,6 +27,15 @@ import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
 import { stored } from "../support/storage";
 
+type Line = { type?: unknown; section?: unknown; kind?: unknown; records?: unknown };
+
+/** One line of the bundle, read as JSON. */
+function lineOf(text: string): Line {
+  const value: unknown = JSON.parse(text);
+  if (typeof value !== "object" || value === null) throw new Error(`not an object: ${text}`);
+  return value;
+}
+
 /** From the profile tab: the account screen, then the screen behind `button`. */
 async function openFromAccount(page: Page, button: "account.export" | "account.delete") {
   await openDevice(page);
@@ -69,20 +78,19 @@ test("the export downloads one checked file and keeps nothing in the browser @de
   const name = file.suggestedFilename();
   expect(name).toMatch(new RegExp(`^whitespace-export-${account}-\\d{4}-\\d{2}-\\d{2}\\.jsonl$`));
   const path = await file.path();
-  const lines = (await readFile(path, "utf8"))
-    .trimEnd()
-    .split("\n")
-    .map(
-      (line) =>
-        JSON.parse(line) as { type: string; section?: string; kind?: string; records?: number },
-    );
+  const lines = (await readFile(path, "utf8")).trimEnd().split("\n").map(lineOf);
   expect(lines[0]).toMatchObject({ type: "header", account });
   expect(lines.filter((l) => l.section === "posts" && l.kind === "post")).toHaveLength(1);
   const end = lines.at(-1);
   expect(end).toMatchObject({ type: "end" });
 
   const saved = page.getByTestId("export-saved");
-  await expect(saved).toHaveText(text("exportData.saved", { name, records: end?.records ?? -1 }));
+  await expect(saved).toHaveText(
+    text("exportData.saved", {
+      name,
+      records: typeof end?.records === "number" ? end.records : -1,
+    }),
+  );
   await expectAnnounced(page, "announcements", text("exportData.announced", { name }));
   await check(page, shoot, "export saved");
 

@@ -129,7 +129,9 @@ function linesOf(file: ExportFile): Line[] {
 async function erased(account: string): Promise<void> {
   const client = createApiClient({ baseUrl: running().url, fetch: nodeFetch });
   // The first run compiles the worker.
-  for (let attempt = 0; attempt < 6_000; attempt++) {
+  let attempt = 0;
+  while (attempt < 6_000) {
+    attempt += 1;
     const status = await client.get("/identity/accounts/{account}/deletion", {
       path: { account },
     });
