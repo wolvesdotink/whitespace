@@ -51,7 +51,8 @@ export type TimelineItem =
 export type TimelineStatus =
   | { readonly kind: "loading"; readonly label: string }
   | { readonly kind: "ready" }
-  | { readonly kind: "error"; readonly message: string; readonly retry: Action };
+  /** `retry` is left out where reading again cannot help, such as for a post that is gone. */
+  | { readonly kind: "error"; readonly message: string; readonly retry?: Action };
 
 /** Where loading the next page stands. */
 export type TimelineMore =
@@ -168,7 +169,10 @@ export function Timeline({
       </View>
       {/* A refresh that failed keeps the posts on screen and says why above them. */}
       {status.kind === "error" && items.length > 0 && (
-        <Notice text={status.message} action={status.retry} />
+        <Notice
+          text={status.message}
+          {...(status.retry !== undefined && { action: status.retry })}
+        />
       )}
     </View>,
   );
@@ -182,7 +186,10 @@ export function Timeline({
       </Panel>
     ) : status.kind === "error" ? (
       <Panel>
-        <Notice text={status.message} action={status.retry} />
+        <Notice
+          text={status.message}
+          {...(status.retry !== undefined && { action: status.retry })}
+        />
       </Panel>
     ) : (
       <Panel>
