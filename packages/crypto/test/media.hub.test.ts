@@ -262,9 +262,13 @@ test.each([
   const log: Log = [];
   const run = publisher(author, image, transport(log, cut));
   let result = await run(prepared(image));
-  // A lost upload answer is settled in the same run with a HEAD.
-  if (result.kind === "retry") {
-    expect(result.reason).toBe("network");
+  if (cut.includes("uploads")) {
+    // A lost upload answer is settled in the same run: the provider
+    // answers a HEAD that it holds the object.
+    expect(result.kind).toBe("published");
+    expect(log).toContain(`HEAD /hosted-storage/v1/objects/${crypto.contentIdText(image)}`);
+  } else {
+    expect(result).toMatchObject({ kind: "retry", reason: "network" });
     result = await run(result.pending);
   }
   const published = expectPublished(result);
