@@ -204,12 +204,14 @@ it("reads the first page again on the button and on pull to refresh, and nothing
     .refreshControl;
   await act(async () => control.props.onRefresh());
   expect(memory.count("GET /posts/feed")).toBe(3);
-  // Authors the feed already showed are read again on a first page: a name may have changed.
+  // Authors the feed already showed are read again on a first page: a name
+  // may have changed. Likes are read once per post while the feed shows it,
+  // so a refresh reads only those of the new post.
   expect(
     memory.requests.filter(
       (r) => !r.startsWith("GET /posts/feed") && !r.startsWith("GET /profiles/by-account/"),
     ),
-  ).toEqual([]);
+  ).toEqual(["GET /social/post-likes?post_ids=b1,c1,d1", "GET /social/post-likes?post_ids=b2"]);
 });
 
 it("keeps the posts when a refresh fails and says why above them", async () => {

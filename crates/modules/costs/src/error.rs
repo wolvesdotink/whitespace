@@ -13,18 +13,22 @@ pub enum Code {
     Malformed,
     /// `invalid_day`: `before` is not a day written as `YYYY-MM-DD`.
     InvalidDay,
-    /// `invalid_limit`: `limit` is not a whole number from 1 to 366.
+    /// `invalid_limit`: `limit` is not a whole number in the route's
+    /// range: 1 to 366 days, or 1 to 120 months.
     InvalidLimit,
+    /// `invalid_month`: `before` is not a month written as `YYYY-MM`.
+    InvalidMonth,
     /// `account_deleted`: the hub deleted the caller's account.
     AccountDeleted,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Malformed,
         Self::InvalidDay,
         Self::InvalidLimit,
+        Self::InvalidMonth,
         Self::AccountDeleted,
     ];
 
@@ -34,6 +38,7 @@ impl Code {
             Self::Malformed => "malformed",
             Self::InvalidDay => "invalid_day",
             Self::InvalidLimit => "invalid_limit",
+            Self::InvalidMonth => "invalid_month",
             Self::AccountDeleted => "account_deleted",
         }
     }
@@ -42,7 +47,9 @@ impl Code {
     /// does not parse, 410 for a deleted caller.
     pub const fn status(self) -> StatusCode {
         match self {
-            Self::Malformed | Self::InvalidDay | Self::InvalidLimit => StatusCode::BAD_REQUEST,
+            Self::Malformed | Self::InvalidDay | Self::InvalidLimit | Self::InvalidMonth => {
+                StatusCode::BAD_REQUEST
+            }
             Self::AccountDeleted => StatusCode::GONE,
         }
     }

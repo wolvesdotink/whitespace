@@ -24,6 +24,15 @@ describe("IconButton", () => {
     expect(button).toHaveStyle({ minWidth: touch.min, minHeight: touch.min });
   });
 
+  it("takes no press while disabled, and says it is unavailable", async () => {
+    const onPress = jest.fn();
+    await renderWithTheme(<IconButton icon="heart" label="Like" onPress={onPress} disabled />);
+    const button = screen.getByRole("button", { name: "Like" });
+    fireEvent.press(button);
+    expect(onPress).not.toHaveBeenCalled();
+    expect(button).toBeDisabled();
+  });
+
   // Pressable turns `aria-selected` into `accessibilityState.selected`.
   const stateOf = (name: string) => {
     const props = screen.getByRole("button", { name }).props as {

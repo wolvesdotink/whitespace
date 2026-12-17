@@ -1,10 +1,15 @@
 import { IconButton, PillButton, useTheme } from "@whitespace/ui";
-import { useState } from "react";
+import { type Href, useFocusEffect } from "expo-router";
+import { useCallback, useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { View } from "react-native";
+import { Platform, View, type ViewProps } from "react-native";
+import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { Problem } from "../session/problems";
+
+type KeyEvent = Parameters<NonNullable<ViewProps["onKeyDown"]>>[0];
 
 type MenuState =
   | { readonly kind: "closed" }
@@ -15,19 +20,48 @@ type MenuState =
 export type PostMenuProps = {
   /** Deletes the post at the hub. The caller takes it out of its lists once the hub did. */
   onDelete: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
+  /** Where the author sees who likes the post, for a post that can be liked. */
+  likers?: Href;
 };
 
 /**
- * The menu of one of the account's own posts. Its one item deletes the
- * post, after a question in place of the button, as `Confirm` asks: a
- * deleted post cannot come back, and its id is never published again.
+ * The menu of one of the account's own posts. Its first item, for a post
+ * that can be liked, is a link to who likes it. The last deletes the post,
+ * after a question in place of the button, as `Confirm` asks: a deleted
+ * post cannot come back, and its id is never published again. The link
+ * stands apart above it, so a tap meant for the one does not land on the
+ * other, and leaves while the deletion is asked, runs or failed.
+ *
+ * On the web, Escape closes the menu and puts focus on its button, except
+ * while the deletion runs. Following the link closes the menu too, and
+ * coming back to the screen puts focus on the button again.
  */
-export function PostMenu({ onDelete }: PostMenuProps) {
+export function PostMenu({ onDelete, likers }: PostMenuProps) {
   const intl = useIntl();
+  const linkTo = useLinkTo();
   const theme = useTheme();
   const [state, setState] = useState<MenuState>({ kind: "closed" });
   const { confirming, ask, cancel, trigger } = useConfirmation();
   const open = state.kind !== "closed";
+  const button = useRef<FocusTarget>(null);
+  const followed = useRef(false);
+  const close = () => {
+    cancel();
+    setState({ kind: "closed" });
+  };
+  useFocusEffect(
+    useCallback(() => {
+      if (!followed.current) return;
+      followed.current = false;
+      focus(button.current);
+    }, []),
+  );
+  const onKeyDown = (event: KeyEvent) => {
+    if (event.nativeEvent.key !== "Escape" || !open || state.kind === "deleting") return;
+    close();
+    focus(button.current);
+  };
+  const link = likers === undefined ? undefined : linkTo(likers);
 
   const remove = async () => {
     setState({ kind: "deleting" });
@@ -74,22 +108,43 @@ export function PostMenu({ onDelete }: PostMenuProps) {
       break;
   }
 
-  return (
+  const menu = (
     <>
       <IconButton
+        ref={button}
         icon="more"
         label={intl.formatMessage({ id: "postMenu.label" })}
         expanded={open}
-        onPress={() => {
-          if (open) cancel();
-          setState(open ? { kind: "closed" } : { kind: "open" });
-        }}
+        onPress={() => (open ? close() : setState({ kind: "open" }))}
       />
       {content !== null && (
-        <View style={{ width: "100%", gap: theme.space.sm }} testID="post-menu">
-          {content}
+        <View style={{ width: "100%", gap: theme.space.lg }} testID="post-menu">
+          {link !== undefined && !confirming && state.kind !== "deleting" && (
+            <View style={{ flexDirection: "row" }}>
+              <PillButton
+                {...link}
+                label={intl.formatMessage({ id: "likers.open" })}
+                onPress={() => {
+                  close();
+                  followed.current = true;
+                  link.onPress();
+                }}
+              />
+            </View>
+          )}
+          <View style={{ gap: theme.space.sm }}>{content}</View>
         </View>
       )}
     </>
+  );
+  // On the web one key handler serves the button and the open menu. The
+  // wrapper takes no box of its own, so the two stay where the card puts
+  // them.
+  return Platform.OS === "web" ? (
+    <View style={{ display: "contents" }} onKeyDown={onKeyDown}>
+      {menu}
+    </View>
+  ) : (
+    menu
   );
 }

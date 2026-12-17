@@ -13,8 +13,9 @@ import {
   secondAccount,
   signedInAccount,
   unfollow,
+  withoutPageLoad,
 } from "../support/app";
-import { walkScreen } from "../support/keyboard";
+import { tabTo, walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
 
@@ -40,9 +41,14 @@ test("the lists of followers and of followed accounts lead to each page, remove 
     page.getByText(text("ownProfile.numbers", { followedBy: 2, follows: 1 }), { exact: true }),
   ).toBeVisible();
 
-  await page.getByRole("link", { name: text("ownProfile.followersLink") }).click();
+  // A keyboard opens the list: Tab reaches the link, and Enter follows it
+  // inside the app.
+  await withoutPageLoad(page, async () => {
+    await tabTo(page, new RegExp(`^link "${text("ownProfile.followersLink")}"$`));
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: text("people.followersTitle") })).toBeVisible();
+  });
   const list = page.getByTestId("people-timeline");
-  await expect(page.getByRole("heading", { name: text("people.followersTitle") })).toBeVisible();
   await expect(list.getByText(text("people.private"))).toBeVisible();
   // Newest follow first.
   await expect(list.getByText(/^(Ada Author|Ben Writer)$/)).toHaveText([
@@ -94,8 +100,11 @@ test("the lists of followers and of followed accounts lead to each page, remove 
   await page.goBack();
 
   await page.getByRole("button", { name: text("common.back") }).click();
-  await page.getByRole("link", { name: text("ownProfile.followingLink") }).click();
-  await expect(page.getByRole("heading", { name: text("people.followingTitle") })).toBeVisible();
+  // A click follows the link inside the app too.
+  await withoutPageLoad(page, async () => {
+    await page.getByRole("link", { name: text("ownProfile.followingLink") }).click();
+    await expect(page.getByRole("heading", { name: text("people.followingTitle") })).toBeVisible();
+  });
   const following = page.getByTestId("people-timeline");
   await expect(following.getByText("Ada Author", { exact: true })).toBeVisible();
   await expect(following.getByRole("button", { name: text("people.remove") })).toHaveCount(0);

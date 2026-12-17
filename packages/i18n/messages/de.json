@@ -270,5 +270,22 @@
   "image.failed.platform": "Diese App kann hier noch keine Bilder zeigen.",
   "image.previous": "Vorheriges Bild",
   "image.next": "Nächstes Bild",
-  "image.position": "Bild {position} von {last}"
+  "image.position": "Bild {position} von {last}",
+  "problem.postGone": "Diesen Beitrag gibt es auf Whitespace nicht mehr.",
+  "like.toggle": "Gefällt mir",
+  "like.checking": "Wird geprüft, ob dir dieser Beitrag gefällt",
+  "like.unread": "Konnte nicht prüfen, ob dir dieser Beitrag gefällt. Nochmal versuchen",
+  "like.unsureOn": "Dein „Gefällt mir“ ist vielleicht nicht angekommen. Nochmal senden",
+  "like.unsureOff": "Dein „Gefällt mir“ ist vielleicht noch nicht zurückgenommen. Nochmal senden",
+  "like.added": "Dir gefällt dieser Beitrag.",
+  "like.removed": "Du hast dein „Gefällt mir“ zurückgenommen.",
+  "like.gone": "Diesen Beitrag gibt es auf Whitespace nicht mehr. Er ist aus der Liste verschwunden.",
+  "like.accountDeleted": "Whitespace hat geantwortet, dass dein Konto gelöscht wurde.",
+  "likers.open": "Wem dieser Beitrag gefällt",
+  "likers.title": "Wem dein Beitrag gefällt",
+  "likers.total": "{count, plural, one {# Person gefällt dieser Beitrag.} other {# Personen gefällt dieser Beitrag.}}",
+  "likers.private": "Nur du siehst, wem und wie vielen dein Beitrag gefällt.",
+  "likers.emptyTitle": "Noch niemandem gefällt dieser Beitrag.",
+  "likers.emptyBody": "Konten, denen dieser Beitrag gefällt, erscheinen hier.",
+  "likers.gone": "Dieser Beitrag ist nicht von dir, oder es gibt ihn auf Whitespace nicht mehr."
 }

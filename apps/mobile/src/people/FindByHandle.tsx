@@ -1,5 +1,5 @@
 import { Panel, PillButton, Text, TextField } from "@whitespace/ui";
-import { useRouter } from "expo-router";
+import { Link, useRouter } from "expo-router";
 import { useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
@@ -42,6 +42,7 @@ export function FindByHandle() {
         <PillButton
           variant="primary"
           role="link"
+          href={Link.resolveHref(pageHref(handle))}
           label={intl.formatMessage({ id: "find.open" })}
           onPress={open}
         />

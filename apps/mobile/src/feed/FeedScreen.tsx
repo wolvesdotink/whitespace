@@ -1,9 +1,11 @@
 import { IconButton, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
+import { type FocusTarget, focus } from "../components/focus";
 import { isolate } from "../i18n/isolate";
+import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { Timeline, type TimelineByline } from "../page/Timeline";
 import { pageHref } from "../people/routes";
@@ -20,9 +22,26 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const router = useRouter();
   const theme = useTheme();
-  const { feed, images } = storesFor(api);
+  const { feed, images, likes } = storesFor(api);
   const focused = useIsFocused();
   const snapshot = useSnapshot(feed);
+  const start = useRef<FocusTarget>(null);
+  // Only a verified post can be liked: its id is the post the person reads.
+  const likeable = useMemo(
+    () => snapshot.items.filter((entry) => entry.post.kind === "text").map((entry) => entry.id),
+    [snapshot.items],
+  );
+  useShownPosts(likes, likeable);
+  // The store takes a post that is gone out of the feed. On the screen in
+  // view, the focused control left with it.
+  const inView = useLatest(focused);
+  useEffect(
+    () =>
+      likes.onGone(() => {
+        if (inView.current) focus(start.current);
+      }),
+    [likes, inView],
+  );
 
   // The first page loads when the screen mounts. Coming back to the tab
   // reads again only when a follow made the list stale: `load` reads
@@ -44,15 +63,17 @@ export function FeedScreen({ api }: { api: AccountApi }) {
           byline: bylineOf(entry.byline, intl, (handle, account) =>
             router.push(pageHref(handle, account)),
           ),
+          menu: <LikeControl store={likes} postId={entry.id} />,
         }),
       ),
-    [snapshot.items, intl, router],
+    [snapshot.items, intl, router, likes],
   );
 
   return (
     <Timeline
       testID="home-feed"
       images={{ store: images, active: focused }}
+      startRef={start}
       header={
         <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
           <View style={{ flex: 1, minWidth: 0 }}>

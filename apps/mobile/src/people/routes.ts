@@ -11,3 +11,8 @@ export function pageHref(handle: string, account?: string): Href {
     params: { handle, ...(account !== undefined && { account }) },
   };
 }
+
+/** Who likes one of the account's own posts. */
+export function likersHref(postId: string): Href {
+  return { pathname: "/likes/[post]", params: { post: postId } };
+}

@@ -1,12 +1,15 @@
 import { IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useIsFocused, useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { BottomBar } from "../components/BottomBar";
+import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { useLinkTo } from "../navigation/useLinkTo";
+import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
@@ -37,6 +40,7 @@ export function AccountPage({
 }) {
   const intl = useIntl();
   const router = useRouter();
+  const linkTo = useLinkTo();
   const leave = useLeave();
   const [state, setState] = useState<PageState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -136,12 +140,11 @@ export function AccountPage({
       // Not the page's main action: the link's maker chose this account.
       other = (
         <PillButton
-          role="link"
+          {...linkTo(pageHref(linked.handle, linked.account), "replace")}
           label={intl.formatMessage(
             { id: "accountPage.openLinked" },
             { handle: isolate(linked.handle) },
           )}
-          onPress={() => router.replace(pageHref(linked.handle, linked.account))}
         />
       );
       break;
@@ -166,8 +169,9 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
-  const { followStore, images } = storesFor(api);
+  const { followStore, images, likes } = storesFor(api);
   const focused = useIsFocused();
+  const start = useRef<FocusTarget>(null);
   // The page's posts live as long as the page: nothing keeps them after it closes.
   const [list] = useState(
     () =>
@@ -182,9 +186,29 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   useEffect(() => {
     void list.load();
   }, [list]);
+  // Only a verified post can be liked: its id is the post the person reads.
+  const likeable = useMemo(
+    () => snapshot.items.filter((post) => post.kind === "text").map((post) => post.id),
+    [snapshot.items],
+  );
+  useShownPosts(likes, likeable);
+  // A post the hub no longer publishes leaves this page's list. On the
+  // screen in view, the focused control left with it.
+  const inView = useLatest(focused);
+  useEffect(
+    () =>
+      likes.onGone((postId) => {
+        list.filter((post) => post.id !== postId);
+        if (inView.current) focus(start.current);
+      }),
+    [likes, list, inView],
+  );
   const items = useMemo(
-    () => snapshot.items.map((post) => postItem(post, intl)),
-    [snapshot.items, intl],
+    () =>
+      snapshot.items.map((post) =>
+        postItem(post, intl, { menu: <LikeControl store={likes} postId={post.id} /> }),
+      ),
+    [snapshot.items, intl, likes],
   );
   const name = profile.display_name;
 
@@ -193,6 +217,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       <Timeline
         testID="account-timeline"
         images={{ store: images, active: focused }}
+        startRef={start}
         header={
           <PageHeader
             testID="account-header"

@@ -5,9 +5,11 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
+import { likersHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -22,6 +24,7 @@ import { useOwnProfile } from "./useOwnProfile";
 export function OwnProfileScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const router = useRouter();
+  const linkTo = useLinkTo();
   const theme = useTheme();
   const own = useOwnProfile(api);
   const { loadHeader } = own;
@@ -60,6 +63,9 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
                 announcer.say("postMenu.deleted");
                 return { ok: true };
               }}
+              {...(post.kind === "text" && {
+                likers: likersHref(post.id),
+              })}
             />
           ),
         }),
@@ -173,14 +179,12 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
               <PillButton
-                role="link"
+                {...linkTo("/followers")}
                 label={intl.formatMessage({ id: "ownProfile.followersLink" })}
-                onPress={() => router.push("/followers")}
               />
               <PillButton
-                role="link"
+                {...linkTo("/following")}
                 label={intl.formatMessage({ id: "ownProfile.followingLink" })}
-                onPress={() => router.push("/following")}
               />
             </View>
           </View>

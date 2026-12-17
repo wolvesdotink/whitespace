@@ -8,6 +8,7 @@ import { Announcer } from "./announcer";
 import { DraftStore } from "./draft";
 import { FollowStore } from "./follows";
 import { ImageStore } from "./images";
+import { LikeStore } from "./likes";
 import { type Page, PagedList } from "./pagedList";
 
 /** Who wrote a post of the feed, as far as the app could tell. */
@@ -30,6 +31,11 @@ export type AccountStores = {
   readonly ownPosts: PagedList<Post>;
   /** Whether this account follows the accounts whose pages are open. */
   readonly followStore: FollowStore;
+  /**
+   * Whether this account likes the posts its screens show: one entry per
+   * post, shared by the feed, the account pages and the own profile.
+   */
+  readonly likes: LikeStore;
   readonly draft: DraftStore;
   /** What the screens say after an action, which one region reads out. */
   readonly announcer: Announcer;
@@ -59,6 +65,13 @@ export function storesFor(api: AccountApi): AccountStores {
     else feed.filter((entry) => authorOf(entry.post) !== account);
   });
   const announcer = new Announcer();
+  const likes = new LikeStore(api, announcer);
+  // A post the hub no longer publishes leaves the lists this tab keeps, as
+  // a post deleted from the own profile does.
+  likes.onGone((postId) => {
+    feed.filter((entry) => entry.id !== postId);
+    ownPosts.filter((post) => post.id !== postId);
+  });
   const draft = new DraftStore(api, () => {
     announcer.say("compose.published");
     // The hub serves the new post first, so the own timeline reads its
@@ -77,7 +90,7 @@ export function storesFor(api: AccountApi): AccountStores {
     was = now;
   });
   const images = new ImageStore(api.readImage);
-  const made = { feed, ownPosts, followStore, draft, announcer, images };
+  const made = { feed, ownPosts, followStore, likes, draft, announcer, images };
   stores.set(api, made);
   return made;
 }

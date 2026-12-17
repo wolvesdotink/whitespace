@@ -81,6 +81,11 @@ export type Problem =
    */
   | { readonly kind: "post_deleted" }
   /**
+   * The hub no longer publishes the post a request named (404
+   * `post_not_found`): its author deleted it, or the author's account.
+   */
+  | { readonly kind: "post_gone" }
+  /**
    * The hub runs another export of this account (409 `export_in_progress`)
    * or as many exports as it allows at once (429 `export_busy`).
    */
@@ -194,6 +199,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         return { kind: "creation_refused" };
       }
       if (error.status === 404 && code === "unknown_account") return { kind: "unknown_account" };
+      if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
       const field = data.pointer === null ? undefined : FIELDS[data.pointer];
       if (field !== undefined && isFieldCode(code)) {
         const retryAt = retryAtOf(data.headers.get("Retry-After"));
@@ -301,6 +307,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.followingLimit" };
     case "post_deleted":
       return { id: "problem.postDeleted" };
+    case "post_gone":
+      return { id: "problem.postGone" };
     case "export_busy":
       return { id: "problem.exportBusy" };
     case "export_failed":

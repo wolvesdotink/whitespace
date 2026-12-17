@@ -28,12 +28,14 @@ export type TextCardProps = {
   header?: ReactNode;
   /**
    * The control under an article's excerpt. The label is already translated.
-   * Without `expanded` it is a link that opens the full text elsewhere. With
-   * `expanded` it is a button that shows the full text in place: the caller
-   * keeps the state, flips it in `onPress` and passes a label that fits it,
-   * such as "Read more" or "Show less".
+   * With `href` it is a link that opens the full text there, as
+   * `PillButton` describes. With `expanded` it is a button that shows the
+   * full text in place: the caller keeps the state, flips it in `onPress`
+   * and passes a label that fits it, such as "Read more" or "Show less".
    */
-  readMore?: { label: string; onPress: () => void; expanded?: boolean };
+  readMore?:
+    | { label: string; onPress: () => void; href: string }
+    | { label: string; onPress: () => void; expanded: boolean };
   testID?: string;
 };
 
@@ -44,7 +46,7 @@ export type TextCardProps = {
  */
 export function TextCard({ text, title, header, readMore, testID }: TextCardProps) {
   const layout = textPostLayout(text, title);
-  const full = readMore?.expanded === true;
+  const full = readMore !== undefined && "expanded" in readMore && readMore.expanded;
   return (
     <Panel gap="md" {...(testID !== undefined && { testID })}>
       {header}
@@ -62,10 +64,11 @@ export function TextCard({ text, title, header, readMore, testID }: TextCardProp
           </Text>
           {readMore !== undefined && (
             <View style={{ alignItems: "flex-start" }}>
-              <PillButton
-                {...readMore}
-                role={readMore.expanded === undefined ? "link" : "button"}
-              />
+              {"href" in readMore ? (
+                <PillButton role="link" {...readMore} />
+              ) : (
+                <PillButton {...readMore} />
+              )}
             </View>
           )}
         </>

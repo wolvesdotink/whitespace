@@ -270,5 +270,22 @@
   "image.failed.platform": "This app can't show images here yet.",
   "image.previous": "Previous image",
   "image.next": "Next image",
-  "image.position": "Image {position} of {last}"
+  "image.position": "Image {position} of {last}",
+  "problem.postGone": "This post is no longer on Whitespace.",
+  "like.toggle": "Like",
+  "like.checking": "Checking whether you like this post",
+  "like.unread": "Could not check whether you like this post. Try again",
+  "like.unsureOn": "Your like may not have arrived. Send it again",
+  "like.unsureOff": "Your like may not have been taken back. Send it again",
+  "like.added": "You like this post.",
+  "like.removed": "You took back your like.",
+  "like.gone": "This post is no longer on Whitespace, so it left the list.",
+  "like.accountDeleted": "Whitespace answered that your account was deleted.",
+  "likers.open": "Who likes this post",
+  "likers.title": "Who likes your post",
+  "likers.total": "{count, plural, one {# person likes this post.} other {# people like this post.}}",
+  "likers.private": "Only you see who likes your post, and how many.",
+  "likers.emptyTitle": "No one likes this post yet.",
+  "likers.emptyBody": "Accounts that like this post show here.",
+  "likers.gone": "This post is not one of yours, or it is no longer on Whitespace."
 }
