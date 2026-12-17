@@ -39,7 +39,8 @@ use crate::store::{self, KeyStanding};
 ///   [`KeyDirectory::hub_clock_at_least`] stores a reading no earlier than
 ///   a peeked one.
 ///
-/// It also implements [`ws_core::AccountStanding`]: its shared lock on an
+/// It also implements [`ws_core::AccountCount`], and
+/// [`ws_core::AccountStanding`]: its shared lock on an
 /// account row conflicts with the deletion of the account, which locks the
 /// row first.
 ///
@@ -173,6 +174,12 @@ impl ws_core::AccountStanding for IdentityDirectory {
                 .await
                 .map_err(lookup_error)
         })
+    }
+}
+
+impl ws_core::AccountCount for IdentityDirectory {
+    fn count_accounts<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, u64> {
+        Box::pin(async move { store::count_accounts(conn).await.map_err(lookup_error) })
     }
 }
 
