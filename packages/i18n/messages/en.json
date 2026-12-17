@@ -275,7 +275,7 @@
   "likers.open": "Who likes this post",
   "likers.title": "Who likes your post",
   "likers.total": "{count, plural, one {# person likes this post.} other {# people like this post.}}",
-  "likers.private": "Only you see this number and this list.",
+  "likers.private": "Only you see who likes your post, and how many.",
   "likers.emptyTitle": "No one likes this post yet.",
   "likers.emptyBody": "Accounts that like this post show here.",
   "likers.gone": "This post is not one of yours, or it is no longer on Whitespace."
