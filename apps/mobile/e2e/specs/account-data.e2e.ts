@@ -70,11 +70,11 @@ test("the export downloads one checked file and keeps nothing in the browser @de
     const revoke = URL.revokeObjectURL.bind(URL);
     URL.createObjectURL = (blob) => {
       const url = create(blob);
-      made.push({ url, at: Date.now() });
+      made.push({ url, at: Date.now() }); // check-allow(test-clock): the page clock the test installed.
       return url;
     };
     URL.revokeObjectURL = (url) => {
-      revoked.push({ url, at: Date.now() });
+      revoked.push({ url, at: Date.now() }); // check-allow(test-clock): the page clock the test installed.
       revoke(url);
     };
     Object.assign(window, { madeObjectUrls: made, revokedObjectUrls: revoked });
