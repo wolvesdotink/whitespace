@@ -41,11 +41,10 @@ jobs:
     # released with, so a failure there would more likely be Expo's or React
     # Native's than ours.
     runs-on: macos-26
-    # The first run, with an empty cache, took 18 minutes on the standard
-    # runner: 15 in xcodebuild and 1.5 in pod install. The cache holds
-    # downloads, not compiled code, and those took about 3 seconds of the
-    # run, so a warm run is no shorter. The limit is about twice the cold
-    # run, for a slow runner.
+    # Two runs on the standard runner took 18 and 20 minutes, the first
+    # with an empty cache: 15 and 18 minutes in xcodebuild, 84 and 62
+    # seconds in pod install. The cache holds downloads, not compiled code,
+    # so it does not shorten the build. The limit is twice the slower run.
     timeout-minutes: 40
     env:
       # Expo CLI sends anonymous usage data unless this is set.
@@ -68,7 +67,7 @@ jobs:
           node-version: 24
           cache: pnpm
       # Ruby and CocoaPods come with the image (Ruby 3.4, CocoaPods 1.17 on
-      # image 20261215.0569). The log names them, so a failure after an image
+      # images 20261207.0551 and 20261215.0569). The log names them, so a failure after an image
       # update can be traced to the version that changed.
       - name: Show the tool versions
         run: |
