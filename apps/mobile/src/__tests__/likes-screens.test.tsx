@@ -316,10 +316,12 @@ describe("the author's list of who liked", () => {
     await renderLikers(memory);
     expect(await screen.findByText("3 people like this post.")).toBeOnTheScreen();
     expect(screen.getByText(en["likers.private"])).toBeOnTheScreen();
-    const names = screen
-      .getAllByTestId("byline")
-      .map((row) => within(row).getAllByText(/.+/)[0]?.props["children"]);
-    expect(names).toEqual([RTL_NAME, LONG_NAME, en["people.noProfile"]]);
+    const rows = screen.getAllByTestId("byline");
+    expect(rows).toHaveLength(3);
+    [RTL_NAME, LONG_NAME, en["people.noProfile"]].forEach((name, index) => {
+      const row = rows[index];
+      expect(row && within(row).getByText(name)).toBeOnTheScreen();
+    });
     expect(memory.requests[0]).toBe("GET /social/post-likes/o1/likers");
   });
 
