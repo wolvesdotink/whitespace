@@ -100,14 +100,17 @@
 //! rows of `accounts` and of `liked_posts` are never held together, and
 //! no transaction holds a row of this module and then waits for a post id
 //! or a standing. No test fails when a like takes these in another order:
-//! every lock a like takes is shared, a deletion of a post takes the post
-//! id exclusively and the standing shared, and a deletion of an account
-//! takes the standing exclusively and no post id, so no cycle forms today.
-//! The order is for the writer that one day takes a standing exclusively
-//! and then a post id. So likes, follows, the handlers and the deletions of
-//! posts and accounts never wait for each other in a cycle: each waits
-//! only for a lock later in that order, or, in the batches of the
-//! handlers, for a row of a larger post id than any it holds.
+//! a like takes the post id and the standings shared, a deletion of a post
+//! takes the post id exclusively and the standing shared, and a deletion
+//! of an account takes the standing exclusively and no post id, so no
+//! cycle forms today. The order is for a writer that one day takes a post
+//! id exclusively and then a standing exclusively: a like that took its
+//! standing first would then wait for that writer's post id while the
+//! writer waits for the like's standing. So likes, follows, the handlers
+//! and the deletions of posts and accounts never wait for each other in a
+//! cycle: each waits only for a lock later in that order, or, in the
+//! batches of the handlers, for a row of a larger post id than any it
+//! holds.
 //!
 //! A like is only ever written by a transaction that holds its post's
 //! row, and so is the total, so two likes of one account never add two

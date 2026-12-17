@@ -71,6 +71,12 @@ async fn run_outbox(pool: &PgPool) {
         .run_until_idle()
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+    let open: Vec<(String, String)> =
+        sqlx::query_as("SELECT handler, status FROM ws_core.deliveries WHERE status <> 'done'")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert!(open.is_empty(), "deliveries that are not done: {open:?}");
 }
 
 async fn like_rows(pool: &PgPool) -> (i64, i64) {
