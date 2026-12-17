@@ -61,6 +61,15 @@ it("names the photo by its label and keeps the image out of the accessibility tr
   expect(screen.getByTestId("p-bytes", hidden).props["accessible"]).toBe(false);
 });
 
+it("swaps the placeholder for the image at once, with no fade for Reduce Motion to remove", async () => {
+  await renderWithTheme(
+    <Photo ratio={1} label="x" uri="blob:photo" placeholder={{ blurhash: BLUR }} testID="p" />,
+  );
+  // expo-image fades by its `transition`; null draws each layer at once.
+  expect(screen.getByTestId("p-bytes", hidden).props["transition"]).toBeNull();
+  expect(screen.getByTestId("p-placeholder", hidden).props["transition"]).toBeNull();
+});
+
 it("draws the blurhash over the dominant colour until the image is there, and keeps both behind it", async () => {
   const view = await renderWithTheme(
     <Photo
