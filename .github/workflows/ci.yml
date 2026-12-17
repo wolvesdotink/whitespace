@@ -308,6 +308,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Before the tests, so their wait for the hub does not include the
+      # build. The hub also runs the event handlers (`--handlers`), so the
+      # tests need no other binary.
       - name: Build the test hub
         run: cargo build --locked -p ws-api --example test_hub
       - run: pnpm --filter @whitespace/crypto test:hub

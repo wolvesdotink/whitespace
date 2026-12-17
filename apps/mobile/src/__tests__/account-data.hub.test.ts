@@ -1,16 +1,14 @@
 // The account export and the account deletion against the real hub, through
 // the session the app uses on the web build's own environment. The hub
 // seals the export and checks the deletion's signature; the client core
-// opens the export. The test hub serves the API only, so this file also
-// runs `ws-worker` on the hub's database: the worker delivers the deletion
-// to each module's handler, which erases the account. Run with
-// `pnpm test:hub`.
+// opens the export. The test hub runs with `--handlers`, so it also
+// delivers the deletion to each module's handler, which erases the
+// account, as `ws-worker` does in a deployment. Run with `pnpm test:hub`.
 
-import { type ChildProcess, spawn } from "node:child_process";
 import { createApiClient } from "@whitespace/api-client";
 import * as core from "@whitespace/crypto";
 import { loadRootKey, readAccountRecord } from "@whitespace/crypto";
-import { startHub, stopAllHubs, type TestHub } from "@whitespace/crypto/test-hub";
+import { startHub, stopAllHubs, type TestHub, withHandlers } from "@whitespace/crypto/test-hub";
 import { IDBFactory } from "fake-indexeddb";
 import type { ExportFile } from "../session/accountExport";
 import { SessionController, type SessionState } from "../session/controller";
@@ -30,47 +28,21 @@ jest.mock("../session/config", () => ({
 }));
 
 let hub: TestHub | undefined;
-let worker: ChildProcess | undefined;
 
 const globals = globalThis as { indexedDB?: unknown; fetch?: unknown; BroadcastChannel?: unknown };
 const original = { ...globals };
 
 beforeAll(async () => {
-  hub = await startHub();
+  hub = await startHub(withHandlers);
   mockSettings = { url: hub.url, rootKey: Buffer.from(hub.rootKey).toString("base64url") };
   globals.fetch = nodeFetch;
   globals.BroadcastChannel = undefined;
-  worker = startWorker(hub.database);
 });
 
 afterAll(async () => {
   Object.assign(globals, original);
-  // The hub drops its database at the end, which waits for no connection
-  // of the worker.
-  await stopWorker();
   await stopAllHubs();
 });
-
-/** `ws-worker` on `database`, in a process group of its own. */
-function startWorker(database: string): ChildProcess {
-  const { DATABASE_URL: server } = process.env;
-  if (server === undefined) throw new Error("DATABASE_URL is not set");
-  const url = new URL(server);
-  url.pathname = `/${database}`;
-  return spawn("cargo", ["run", "--quiet", "--locked", "-p", "ws-worker"], {
-    env: { ...process.env, DATABASE_URL: url.toString(), RUST_LOG: "warn" },
-    detached: true,
-    stdio: ["ignore", "ignore", "inherit"],
-  });
-}
-
-async function stopWorker(): Promise<void> {
-  const child = worker;
-  if (child?.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  process.kill(-child.pid, "SIGTERM");
-  await exited;
-}
 
 function running(): TestHub {
   if (hub === undefined) throw new Error("the hub did not start");
@@ -131,9 +103,10 @@ function linesOf(file: ExportFile): Line[] {
 /** Waits until the hub has erased everything of `account` that its handlers erase. */
 async function erased(account: string): Promise<void> {
   const client = createApiClient({ baseUrl: running().url, fetch: nodeFetch });
-  // The first run compiles the worker.
+  // The hub's dispatcher looks every second, and a handler that fails is
+  // tried again after one second, then two: a minute is ample.
   let attempt = 0;
-  while (attempt < 6_000) {
+  while (attempt < 1_200) {
     attempt += 1;
     const status = await client.get("/identity/accounts/{account}/deletion", {
       path: { account },
