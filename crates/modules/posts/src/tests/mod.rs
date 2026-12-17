@@ -8,6 +8,7 @@ mod common;
 mod concurrency;
 mod deletion;
 mod feed;
+mod media;
 mod plan;
 
 use std::collections::HashMap;

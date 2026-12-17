@@ -80,6 +80,10 @@ pub enum Code {
     /// `manifest_not_found`: the hub serves no manifest with this id, or,
     /// for a deletion, has none of the caller with this id.
     ManifestNotFound,
+    /// `manifest_in_use`: a post the hub published and the account has not
+    /// deleted names the manifest, so the hub keeps it. The caller deletes
+    /// the post first.
+    ManifestInUse,
     /// `hosted_storage_off`: this hub runs without hosted storage.
     HostedStorageOff,
     /// `unavailable`: the hosted provider is not ready yet, such as before
@@ -121,7 +125,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -143,6 +147,7 @@ impl Code {
         Self::StorageFull,
         Self::ManifestDeleted,
         Self::ManifestNotFound,
+        Self::ManifestInUse,
         Self::HostedStorageOff,
         Self::Unavailable,
         Self::AccountDeleted,
@@ -172,6 +177,21 @@ impl Code {
         Self::ImagePersonalMetadata,
     ];
 
+    /// Whether a refusal with this code is a finding about an object a
+    /// manifest lists: the provider does not serve it, serves it with
+    /// another size or other bytes, it is of a type the hub does not scan,
+    /// or the scanner refused it. Every other code, such as `unavailable`
+    /// for a provider that is not ready, says nothing about the objects.
+    pub(crate) fn is_about_an_object(self) -> bool {
+        matches!(
+            self,
+            Self::MediaTypeNotSupported
+                | Self::ObjectsMissing
+                | Self::SizeMismatch
+                | Self::HashMismatch
+        ) || Self::IMAGE.contains(&self)
+    }
+
     /// The code as it appears in the `code` member of a problem.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -196,6 +216,7 @@ impl Code {
             Self::StorageFull => "storage_full",
             Self::ManifestDeleted => "manifest_deleted",
             Self::ManifestNotFound => "manifest_not_found",
+            Self::ManifestInUse => "manifest_in_use",
             Self::HostedStorageOff => "hosted_storage_off",
             Self::Unavailable => "unavailable",
             Self::AccountDeleted => "account_deleted",
@@ -247,9 +268,10 @@ impl Code {
             | Self::ImageUnsupportedOrientation
             | Self::ImageLocationMetadata
             | Self::ImagePersonalMetadata => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::ObjectsMissing | Self::StorageFull | Self::ManifestDeleted => {
-                StatusCode::CONFLICT
-            }
+            Self::ObjectsMissing
+            | Self::StorageFull
+            | Self::ManifestDeleted
+            | Self::ManifestInUse => StatusCode::CONFLICT,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::ManifestNotFound => StatusCode::NOT_FOUND,
             Self::HostedStorageOff | Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,

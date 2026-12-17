@@ -22,6 +22,14 @@
 //! scanner whose [`Scanner::version`] differs finds no verdict and scans
 //! again.
 //!
+//! What a scan yields besides the verdict. The scan runs `ws-imaging`'s
+//! `derive`, which checks the image as `inspect` does in the same decode
+//! and derives the display hints of posts section 10.4 from it: the size
+//! as shown, the blurhash, the dominant colour and the luminance. The
+//! store keeps them with an accepted verdict, under the same four, for the
+//! posts module, which checks the aspect ratio of each image block against
+//! the size and serves the hints with the post.
+//!
 //! Where the work runs. A registration scans its objects one after the
 //! other. For an object without a kept verdict it waits, inside the
 //! request, for the turn of its account from the [`ScanGate`], of which
@@ -44,7 +52,10 @@ use std::time::Duration;
 use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 use tracing::warn;
-use ws_imaging::{ImageType, Limits as ImageLimits, MediaProcessor, Refusal, RustProcessor};
+use ws_imaging::{
+    DeriveError, DisplayHints, ImageType, Limits as ImageLimits, MediaProcessor, Refusal,
+    RustProcessor,
+};
 use ws_protocol::{AccountId, MediaType};
 
 use crate::error::{Code, Failure};
@@ -60,7 +71,10 @@ pub const SCAN_SLOTS: usize = 2;
 /// Raise this when a change to `ws-imaging` changes a verdict for any
 /// input, so that verdicts kept by the earlier version are not reused.
 /// [`ImageScanner::version`] carries it together with the limits.
-pub const SCANNER_REVISION: u32 = 2;
+///
+/// Revision 2 refuses every animation, also one of a single frame.
+/// Revision 3 keeps the display hints with every accepted verdict.
+pub const SCANNER_REVISION: u32 = 3;
 
 /// Scans the bytes of one object. The module runs it on a blocking thread.
 pub trait Scanner: Send + Sync + 'static {
@@ -74,17 +88,22 @@ pub trait Scanner: Send + Sync + 'static {
     /// bytes of an object.
     fn max_input_bytes(&self) -> u64;
 
-    /// Scans `bytes`, declared as `declared`. Synchronous and CPU-bound.
+    /// Scans `bytes`, declared as `declared`, and derives the display hints
+    /// of an image it accepts. Synchronous and CPU-bound.
     ///
     /// # Errors
     ///
-    /// The scanner's [`Refusal`].
-    fn scan(&self, bytes: &[u8], declared: ImageType) -> Result<(), Refusal>;
+    /// [`DeriveError::Refused`] with the scanner's [`Refusal`], or another
+    /// [`DeriveError`] for a defect of the scanner, of which the hub keeps
+    /// no verdict.
+    fn scan(&self, bytes: &[u8], declared: ImageType) -> Result<DisplayHints, DeriveError>;
 }
 
-/// The [`Scanner`] of the hub: [`RustProcessor::inspect`] with the default
+/// The [`Scanner`] of the hub: [`RustProcessor::derive`] with the default
 /// limits of `ws-imaging`, which refuse animation, location and personal
-/// metadata among others (see its README).
+/// metadata among others (see its README). It refuses what
+/// [`RustProcessor::inspect`] refuses, in the same decode, and keeps the
+/// display hints and drops the preview.
 pub struct ImageScanner {
     processor: RustProcessor,
     version: String,
@@ -122,8 +141,10 @@ impl Scanner for ImageScanner {
         u64::try_from(self.processor.limits().max_input_bytes).unwrap_or(u64::MAX)
     }
 
-    fn scan(&self, bytes: &[u8], declared: ImageType) -> Result<(), Refusal> {
-        self.processor.inspect(bytes, declared).map(|_| ())
+    fn scan(&self, bytes: &[u8], declared: ImageType) -> Result<DisplayHints, DeriveError> {
+        self.processor
+            .derive(bytes, declared)
+            .map(|derived| derived.hints)
     }
 }
 
@@ -163,14 +184,16 @@ pub(crate) enum Verdict {
 
 impl Verdict {
     /// The verdict for a scanner's answer, or `Err` with the scanner's
-    /// detail for [`Refusal::Defect`]: a defect of the scanner and no
-    /// verdict on the object, so the caller answers an internal error and
-    /// keeps nothing, as for a panic.
-    pub(crate) fn of(answer: &Result<(), Refusal>) -> Result<Self, &'static str> {
+    /// detail when the answer is no verdict on the object:
+    /// [`Refusal::Defect`], and a failure of `derive` that is no refusal,
+    /// are defects of the scanner. The caller answers an internal error
+    /// and keeps nothing, as for a panic.
+    pub(crate) fn of(answer: &Result<DisplayHints, DeriveError>) -> Result<Self, String> {
         match answer {
-            Ok(()) => Ok(Self::Accepted),
-            Err(Refusal::Defect(detail)) => Err(detail),
-            Err(refusal) => Ok(Self::Refused(refusal_code(refusal))),
+            Ok(_) => Ok(Self::Accepted),
+            Err(DeriveError::Refused(Refusal::Defect(detail))) => Err((*detail).to_owned()),
+            Err(DeriveError::Refused(refusal)) => Ok(Self::Refused(refusal_code(refusal))),
+            Err(failure) => Err(failure.to_string()),
         }
     }
 
@@ -537,8 +560,8 @@ mod tests {
         documented.retain(|code| code != "defect");
         assert_eq!(documented.len() + 1, returned.len());
         assert_eq!(
-            Verdict::of(&Err(Refusal::Defect("a detail"))),
-            Err("a detail")
+            Verdict::of(&Err(DeriveError::Refused(Refusal::Defect("a detail")))),
+            Err("a detail".to_owned())
         );
         let mut mapped: Vec<String> = REFUSAL_CODES
             .iter()
@@ -635,7 +658,7 @@ mod tests {
     #[test]
     fn the_version_names_the_limits() {
         let scanner = ImageScanner::new();
-        assert!(scanner.version().starts_with("ws-imaging r2 "));
+        assert!(scanner.version().starts_with("ws-imaging r3 "));
         assert_eq!(scanner.version(), version_of(&ImageLimits::DEFAULT));
         assert_eq!(scanner.max_input_bytes(), 64 << 20);
     }

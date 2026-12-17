@@ -49,6 +49,9 @@ tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
 ws-costs.workspace = true
 # The client core, tested against the real routes in tests/client_core.rs.
 ws-ffi.workspace = true
+# The display hints the scan derives, compared with what a post read
+# serves in tests/media.rs.
+ws-imaging.workspace = true
 ws-profiles.workspace = true
 
 [lints]

@@ -67,8 +67,13 @@
 //!   a transaction of its own, 1 (exclusive) and then 5. It then ends the
 //!   account at the hosted provider, see below, and removes its grant rows
 //!   (5) without a lock before them.
-//! - A caller of `lock_manifest`, such as the posts module later, takes 1
-//!   (shared) before 3 and 4, as the trait's docs require.
+//! - A caller of `lock_manifest`, the posts module's publication, takes 1
+//!   (shared) before 3 and 4, as the trait's docs require. Before 1 it
+//!   takes only its post id's lock and the directory module's
+//!   configuration row, shared, neither of which a transaction of this
+//!   module ever waits for.
+//! - A deletion asks [`ws_core::ManifestUsers::names_manifest`] under 1
+//!   (exclusive): a read of the posts module's rows that locks nothing.
 //!
 //! Every transaction takes the locks it needs in that order and holds each
 //! until it commits. So a transaction waits only for a lock later in the
@@ -307,10 +312,10 @@ use std::sync::Arc;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tracing::{error, warn};
 use ws_core::{
-    AccountStanding, Caller, DeviceKeyRecord, KeyDirectory, ManifestReceipt, Standing,
-    publish as publish_event,
+    AccountStanding, Caller, DeviceKeyRecord, ImageHints, KeyDirectory, ManifestReceipt,
+    ManifestUsers, ObjectHints, Standing, publish as publish_event,
 };
-use ws_imaging::ImageType;
+use ws_imaging::{DisplayHints, ImageType};
 use ws_protocol::limits::MAX_GRANT_LIFETIME_SECS;
 use ws_protocol::{
     AccountId, ContentId, GrantId, KeyId, Lease, LeaseAcknowledgement, Manifest, MediaType,
@@ -741,6 +746,10 @@ impl Row {
 }
 
 type DbRow = (Vec<u8>, Vec<u8>, i64, Option<i64>, Option<Vec<u8>>);
+/// A [`DbRow`] after its manifest id.
+type IdRow = (Vec<u8>, Vec<u8>, Vec<u8>, i64, Option<i64>, Option<Vec<u8>>);
+/// The manifest id, content id and display hints of an object.
+type HintRow = (Vec<u8>, Vec<u8>, i32, i32, String, Vec<u8>, i16);
 
 async fn row(conn: &mut PgConnection, manifest_id: &ContentId) -> Result<Option<Row>, Failure> {
     let row: Option<DbRow> = sqlx::query_as(
@@ -785,13 +794,32 @@ fn parse_row(row: Option<DbRow>) -> Result<Option<Row>, Failure> {
     .transpose()
 }
 
-/// The receipt of `manifest_id`, read on `conn` without a lock. For
-/// [`ws_core::ManifestRecords`].
-pub(crate) async fn receipt(
+/// The receipts of the manifests of `manifest_ids` the hub accepted, read
+/// on `conn` without a lock. For [`ws_core::ManifestRecords`].
+pub(crate) async fn receipts(
     conn: &mut PgConnection,
-    manifest_id: &ContentId,
-) -> Result<Option<ManifestReceipt>, Failure> {
-    Ok(row(conn, manifest_id).await?.map(|row| row.receipt()))
+    manifest_ids: &[ContentId],
+) -> Result<Vec<(ContentId, ManifestReceipt)>, Failure> {
+    let ids: Vec<Vec<u8>> = manifest_ids
+        .iter()
+        .map(|id| id.to_bytes().to_vec())
+        .collect();
+    let rows: Vec<IdRow> = sqlx::query_as(
+        "SELECT manifest_id, account, signer_key_id, received_at, expires_at, envelope
+             FROM media.manifests WHERE manifest_id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(id, account, signer, received_at, expires_at, envelope)| {
+            let id = ContentId::from_bytes(&id)
+                .map_err(|_| Failure::Internal("a manifest id that does not parse"))?;
+            let row = parse_row(Some((account, signer, received_at, expires_at, envelope)))?
+                .ok_or(Failure::Internal("a manifest row went missing"))?;
+            Ok((id, row.receipt()))
+        })
+        .collect()
 }
 
 /// The receipt of `manifest_id` under its shared lock. For
@@ -801,7 +829,7 @@ pub(crate) async fn lock_receipt(
     manifest_id: &ContentId,
 ) -> Result<Option<ManifestReceipt>, Failure> {
     lock_manifest_shared(conn, manifest_id).await?;
-    receipt(conn, manifest_id).await
+    Ok(row(conn, manifest_id).await?.map(|row| row.receipt()))
 }
 
 async fn standing(
@@ -845,7 +873,42 @@ pub(crate) async fn register(
     let precheck = {
         let mut conn = pool.acquire().await?;
         match own_row(&mut conn, &manifest_id, &account).await? {
-            Some(_) => None,
+            Some(earlier) => {
+                // A manifest the hub accepted before it kept display hints
+                // (migration 4) has objects without them, and posts refuse
+                // to publish with it. Registering it again scans those
+                // objects, as a first registration would, and then answers
+                // by the retry contract, whatever the scan finds out about
+                // the objects: the hub accepted this manifest, so an object
+                // that is gone by now or that this scanner refuses changes
+                // no answer. Everything else is a scan that could not run
+                // (the provider is not ready, or the hub failed) and goes
+                // back to the caller, who sends the registration again. A deleted
+                // manifest and a story are never published with, so they
+                // are not scanned again.
+                if earlier.envelope.is_some()
+                    && earlier.expires_at.is_none()
+                    && lacks_hints(&mut conn, &manifest_id).await?
+                {
+                    let standing = standing(&mut conn, directory, signer).await?;
+                    drop(conn);
+                    // A manifest that fails this is answered by the retry
+                    // below, which runs the same check under the lock.
+                    if let Ok(manifest) = check::verify_known(
+                        signed,
+                        standing.as_ref(),
+                        &account,
+                        earlier.received_at,
+                    ) {
+                        match scan_objects(pool, hosted, account, &manifest).await {
+                            Ok(()) => {}
+                            Err(Failure::Refused { code, .. }) if code.is_about_an_object() => {}
+                            Err(failure) => return Err(failure),
+                        }
+                    }
+                }
+                None
+            }
             None => {
                 let standing = standing(&mut conn, directory, signer).await?;
                 let now = directory.peek_hub_clock(&mut conn).await?;
@@ -1325,7 +1388,7 @@ async fn scan_in_turn(
         error!(detail, "media: the scanner met a defect of its own");
         Failure::Internal("the scanner met a defect")
     })?;
-    keep_verdict(&job.pool, &job.key, verdict).await?;
+    keep_verdict(&job.pool, &job.key, verdict, answer.as_ref().ok()).await?;
     Ok(Scanned::Verdict(verdict))
 }
 
@@ -1355,26 +1418,109 @@ pub(crate) async fn kept_verdict(
         .transpose()
 }
 
-/// Keeps `verdict`. The verdict is a function of the key, so a second
-/// writer of the same key writes the same verdict, and the first one
-/// stays.
+/// Keeps `verdict`, with the display hints `hints` of an accepted object.
+/// The verdict and the hints are a function of the key, so a second writer
+/// of the same key writes the same, and the first one stays. The table
+/// refuses an accepted verdict without hints and a refused one with them.
 pub(crate) async fn keep_verdict(
     pool: &PgPool,
     key: &VerdictKey,
     verdict: Verdict,
+    hints: Option<&DisplayHints>,
 ) -> Result<(), Failure> {
+    let size = |value: u32| {
+        i32::try_from(value).map_err(|_| Failure::Internal("an image side beyond the database"))
+    };
+    let (width, height) = match hints {
+        Some(hints) => (Some(size(hints.width)?), Some(size(hints.height)?)),
+        None => (None, None),
+    };
+    let luminance = hints
+        .map(|hints| {
+            i16::try_from(hints.luminance)
+                .map_err(|_| Failure::Internal("a luminance beyond the database"))
+        })
+        .transpose()?;
     sqlx::query(
-        "INSERT INTO media.scanned_objects (content_id, size, media_type, scanner, verdict)
-         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+        "INSERT INTO media.scanned_objects (content_id, size, media_type, scanner, verdict,
+                                            width, height, blurhash, dominant_colour, luminance)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING",
     )
     .bind(&key.id.to_bytes()[..])
     .bind(key.size)
     .bind(key.media_type)
     .bind(&key.scanner)
     .bind(verdict.as_str())
+    .bind(width)
+    .bind(height)
+    .bind(hints.map(|hints| hints.blurhash.as_str()))
+    .bind(hints.map(|hints| &hints.dominant_colour[..]))
+    .bind(luminance)
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Whether an object of `manifest_id` has no accepted verdict, and so no
+/// display hints. Locks nothing.
+async fn lacks_hints(conn: &mut PgConnection, manifest_id: &ContentId) -> Result<bool, Failure> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM media.manifest_objects o
+             WHERE o.manifest_id = $1 AND NOT EXISTS (
+                 SELECT 1 FROM media.scanned_objects s
+                 WHERE s.content_id = o.content_id AND s.size = o.size
+                   AND s.media_type = o.media_type AND s.verdict = 'accepted'))",
+    )
+    .bind(&manifest_id.to_bytes()[..])
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
+/// The display hints of the originals of the manifests `manifest_ids` that
+/// a scan accepted, for [`ws_core::ManifestRecords::image_hints`]. When
+/// scanners of several versions accepted an object, the hints of the one
+/// kept last. Locks nothing.
+pub(crate) async fn image_hints(
+    conn: &mut PgConnection,
+    manifest_ids: &[ContentId],
+) -> Result<Vec<ObjectHints>, Failure> {
+    let ids: Vec<Vec<u8>> = manifest_ids
+        .iter()
+        .map(|id| id.to_bytes().to_vec())
+        .collect();
+    let rows: Vec<HintRow> = sqlx::query_as(
+        "SELECT DISTINCT ON (o.manifest_id, o.position)
+                o.manifest_id, o.content_id, s.width, s.height, s.blurhash,
+                s.dominant_colour, s.luminance
+         FROM media.manifest_objects o
+         JOIN media.scanned_objects s
+           ON s.content_id = o.content_id AND s.size = o.size AND s.media_type = o.media_type
+         WHERE o.manifest_id = ANY($1) AND o.role = $2 AND s.verdict = 'accepted'
+         ORDER BY o.manifest_id, o.position, s.kept DESC",
+    )
+    .bind(&ids)
+    .bind(i16::from(ObjectRole::Original.code()))
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(
+            |(manifest_id, content_id, width, height, blurhash, colour, luminance)| {
+                let broken = || Failure::Internal("kept display hints do not parse");
+                Ok(ObjectHints {
+                    manifest_id: ContentId::from_bytes(&manifest_id).map_err(|_| broken())?,
+                    content_id: ContentId::from_bytes(&content_id).map_err(|_| broken())?,
+                    hints: ImageHints {
+                        width: u32::try_from(width).map_err(|_| broken())?,
+                        height: u32::try_from(height).map_err(|_| broken())?,
+                        blurhash,
+                        dominant_colour: <[u8; 3]>::try_from(colour).map_err(|_| broken())?,
+                        luminance: u16::try_from(luminance).map_err(|_| broken())?,
+                    },
+                })
+            },
+        )
+        .collect()
 }
 
 /// A lease the hub signed and delivered, to record.
@@ -1487,10 +1633,13 @@ async fn record(
 /// DELETE checks ownership before acquiring the manifest's advisory lock.
 /// A foreign or unknown manifest ID returns `manifest_not_found` without
 /// acquiring that lock. Under the lock the deletion reads the row again.
+/// `manifest_in_use` if a post the hub published and did not delete names
+/// the manifest, as `users` says under the lock.
 pub(crate) async fn delete(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     accounts: &dyn AccountStanding,
+    users: &dyn ManifestUsers,
     account: &AccountId,
     manifest_id: &ContentId,
     env: &Env,
@@ -1520,6 +1669,15 @@ pub(crate) async fn delete(
     };
     if existing.envelope.is_none() {
         return Ok(false);
+    }
+    // A post the hub serves keeps its media: the posts module publishes a
+    // post under the manifest id's lock, shared, so with the lock held
+    // here every such post has committed, and none comes after.
+    if users.names_manifest(&mut tx, manifest_id).await? {
+        return Err(Failure::refuse(
+            Code::ManifestInUse,
+            "A post names this manifest. Delete the post first.",
+        ));
     }
     let now = directory.hub_clock(&mut tx).await?;
     let id = &manifest_id.to_bytes()[..];
@@ -2097,4 +2255,67 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// How many manifests one page of the account export reads.
+pub(crate) const EXPORT_PAGE: i64 = 100;
+
+/// One manifest of the account export.
+pub(crate) struct ExportRow {
+    /// The manifest id.
+    pub(crate) manifest_id: ContentId,
+    /// The key that signed the manifest.
+    pub(crate) signer_key_id: KeyId,
+    /// When the hub received the manifest.
+    pub(crate) received_at: u64,
+    /// The story's expiry, if the manifest has one.
+    pub(crate) expires_at: Option<u64>,
+    /// The envelope as received, or `None` once the account deleted it.
+    pub(crate) envelope: Option<Vec<u8>>,
+    /// When the account deleted it.
+    pub(crate) deleted_at: Option<u64>,
+}
+
+type ExportDbRow = (
+    Vec<u8>,
+    Vec<u8>,
+    i64,
+    Option<i64>,
+    Option<Vec<u8>>,
+    Option<i64>,
+);
+
+/// Up to [`EXPORT_PAGE`] manifests of `account` with an id above `after`
+/// (all of them for `None`), by manifest id. A plain read: it takes no
+/// lock.
+pub(crate) async fn export_page(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: Option<&ContentId>,
+) -> Result<Vec<ExportRow>, Failure> {
+    let rows: Vec<ExportDbRow> = sqlx::query_as(
+        "SELECT manifest_id, signer_key_id, received_at, expires_at, envelope, deleted_at
+         FROM media.manifests
+         WHERE account = $1 AND ($2::bytea IS NULL OR manifest_id > $2)
+         ORDER BY manifest_id LIMIT $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(after.map(|id| id.to_bytes().to_vec()))
+    .bind(EXPORT_PAGE)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(
+            |(manifest_id, signer, received_at, expires_at, envelope, deleted_at)| {
+                Ok(ExportRow {
+                    manifest_id: text::content_id_from_db(&manifest_id)?,
+                    signer_key_id: text::key_id_from_db(&signer)?,
+                    received_at: text::u64_from_db(received_at)?,
+                    expires_at: expires_at.map(text::u64_from_db).transpose()?,
+                    envelope,
+                    deleted_at: deleted_at.map(text::u64_from_db).transpose()?,
+                })
+            },
+        )
+        .collect()
 }

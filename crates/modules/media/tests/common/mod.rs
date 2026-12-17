@@ -190,6 +190,8 @@ const TEST_SCHEMA: &str = "
     CREATE SCHEMA IF NOT EXISTS test_identity;
     CREATE TABLE IF NOT EXISTS test_identity.accounts (account bytea PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS test_identity.deleted (account bytea PRIMARY KEY);
+    CREATE SCHEMA IF NOT EXISTS test_posts;
+    CREATE TABLE IF NOT EXISTS test_posts.names (manifest_id bytea PRIMARY KEY);
 ";
 
 fn lookup(err: sqlx::Error) -> LookupError {
@@ -571,8 +573,46 @@ impl Scanner for PassScanner {
         u64::MAX
     }
 
-    fn scan(&self, _: &[u8], _: ws_imaging::ImageType) -> Result<(), ws_imaging::Refusal> {
-        Ok(())
+    fn scan(
+        &self,
+        _: &[u8],
+        _: ws_imaging::ImageType,
+    ) -> Result<ws_imaging::DisplayHints, ws_imaging::DeriveError> {
+        Ok(test_hints())
+    }
+}
+
+/// The display hints the test scanners give for every image they accept.
+pub fn test_hints() -> ws_imaging::DisplayHints {
+    ws_imaging::DisplayHints {
+        width: 4,
+        height: 3,
+        blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj".to_owned(),
+        dominant_colour: [0x40, 0x80, 0xc0],
+        luminance: 500,
+    }
+}
+
+/// The stand-in for the posts module's answer to "does a post name this
+/// manifest": the manifest ids in `test_posts.names`, which
+/// [`Site::name_manifest`] adds.
+pub struct TestPosts;
+
+impl ws_core::ManifestUsers for TestPosts {
+    fn names_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM test_posts.names WHERE manifest_id = $1)",
+            )
+            .bind(manifest_id.to_bytes().as_slice())
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(lookup)
+        })
     }
 }
 
@@ -760,7 +800,8 @@ impl Site {
             .with_request_verifier(TestVerifier)
             .with_key_directory(TestDirectory)
             .with_account_standing(TestStanding)
-            .with_manifest_records(MediaRecords);
+            .with_manifest_records(MediaRecords)
+            .with_manifest_users(TestPosts);
         if let Some(hosted) = hosted {
             state = state.with_extension(hosted);
         }
@@ -775,6 +816,21 @@ impl Site {
     }
 
     // The stand-ins.
+
+    /// Records that a post names `manifest_id`, or no longer does, as the
+    /// posts module would.
+    pub async fn name_manifest(&self, manifest_id: &ContentId, named: bool) {
+        let query = if named {
+            "INSERT INTO test_posts.names (manifest_id) VALUES ($1) ON CONFLICT DO NOTHING"
+        } else {
+            "DELETE FROM test_posts.names WHERE manifest_id = $1"
+        };
+        sqlx::query(query)
+            .bind(manifest_id.to_bytes().as_slice())
+            .execute(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
 
     /// A creator with a device key of seed `seed`, recorded in good
     /// standing for `account`.
@@ -1088,6 +1144,55 @@ impl Site {
         ws_media::renew_leases(&self.state)
             .await
             .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// The records of the module's section of `account`'s export, as
+    /// `{"kind", "data"}`, in bundle order.
+    pub async fn export(&self, account: AccountId) -> Vec<Value> {
+        use ws_core::Module;
+        let exports: Vec<_> = Media::new().account_export().into_iter().collect();
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let header = ws_core::BundleHeader {
+            account: hex(account.as_bytes()),
+            hub: String::new(),
+            exported_at: 0,
+        };
+        // Large enough for every test bundle, so the writer never waits
+        // for this reader.
+        let (mut sink, mut chunks) = ws_core::ExportSink::channel(16_384, 65_536);
+        ws_core::write_bundle(
+            &mut tx,
+            &TestStanding,
+            &exports,
+            &account,
+            &header,
+            &mut sink,
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{err:?}"));
+        drop(sink);
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        let mut bundle = Vec::new();
+        while let Some(chunk) = chunks.recv().await {
+            bundle.extend_from_slice(&chunk.bytes);
+        }
+        let mut records = Vec::new();
+        for line in bundle.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+            let value: Value = serde_json::from_slice(line).unwrap_or_else(|err| panic!("{err}"));
+            if value["type"] == "record" {
+                assert_eq!(value["section"], "media");
+                records.push(json!({"kind": value["kind"], "data": value["data"]}));
+            }
+        }
+        records
     }
 
     /// The number of rows in `media.manifests`.

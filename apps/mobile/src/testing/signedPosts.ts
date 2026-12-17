@@ -20,12 +20,19 @@ export const ROOT_KEY_STATEMENT = b64(fixture.root_key_statement);
 export const REVOKED_POST_ID = fixture.revoked.post_id;
 /** The text of the fixture's post. */
 export const TEXT = "Hello from the fixture.";
+/** The id of the fixture's post with an image. */
+export const IMAGE_POST_ID = fixture.image.post_id;
+/** The text of the fixture's post with an image, and the image's alt text. */
+export const IMAGE_TEXT = "A photo from the fixture.";
+export const IMAGE_ALT = "A grey square.";
 
 /**
  * The fixture's posts: `active` is signed by a device key in good
- * standing, `revoked` by one whose revocation the standing records.
+ * standing, `revoked` by one whose revocation the standing records, and
+ * `image`, with a text block and an image block, by the key in good
+ * standing, naming a manifest that key signed.
  */
-export type Entry = "active" | "revoked";
+export type Entry = "active" | "revoked" | "image";
 
 /** The post envelope, with the account it claims replaced by `account` if given. */
 function envelope(entry: Entry, account?: string): string {
@@ -36,26 +43,36 @@ function envelope(entry: Entry, account?: string): string {
   return toBase64Url(bytes);
 }
 
+/** The manifest the fixture's `entry` names, as the hub serves it, or null. */
+function manifestOf(entry: Entry): string | null {
+  return entry === "image" ? b64(fixture.image.manifest) : null;
+}
+
 /**
  * A page with the fixture's posts, as `GET /posts/feed` or
  * `GET /posts/by-account/{account}` serves it: by default the active one.
  * `claim` makes each envelope name another author; `standings` replaces
  * the key standings, which are otherwise those of the entries.
+ * `withoutManifests` serves each post without the manifest it names.
  */
 export function signedPage({
   claim,
   standings,
   entries = ["active"],
+  withoutManifests = false,
 }: {
   claim?: string;
   standings?: string[];
   entries?: readonly Entry[];
+  withoutManifests?: boolean;
 } = {}) {
   return {
     posts: entries.map((entry) => ({
       post: envelope(entry, claim),
       post_id: fixture[entry].post_id,
       publication: b64(fixture[entry].record),
+      manifest: withoutManifests ? null : manifestOf(entry),
+      display_hints: [],
     })),
     directory: {
       key_standings: standings ?? entries.map((entry) => b64(fixture[entry].standing)),

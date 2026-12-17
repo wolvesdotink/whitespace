@@ -418,7 +418,8 @@ async fn every_refusal_of_the_envelope_and_its_signer(pool: PgPool) {
         .await
         .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_yet_valid");
 
-    // media_not_supported: a post with an image and its manifest.
+    // manifest_mismatch: a post that names a manifest the hub never
+    // accepted. tests/images.rs has the other refusals of posts with media.
     let manifest = ContentId::of(b"a manifest");
     let image = Block::Image(
         ImageBlock::new(ContentId::of(b"a photo"), AspectRatio::Portrait4x5, "")
@@ -435,7 +436,7 @@ async fn every_refusal_of_the_envelope_and_its_signer(pool: PgPool) {
     );
     site.publish(&quill, &photo)
         .await
-        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "media_not_supported");
+        .assert_refused(StatusCode::CONFLICT, "manifest_mismatch");
 
     assert_eq!(site.rows().await, 1);
     assert_eq!(site.events("posts.post_published").await, 1);
@@ -590,8 +591,8 @@ async fn the_first_check_that_fails_decides(pool: PgPool) {
         .await
         .assert_refused(StatusCode::FORBIDDEN, "wrong_account");
 
-    // A post with media from the future: media first, as step 9 comes
-    // before step 10.
+    // A post from the future that names a manifest the hub never accepted:
+    // the time first, as step 10 comes before the media checks of step 11.
     let image = Block::Image(
         ImageBlock::new(ContentId::of(b"a photo"), AspectRatio::Square, "")
             .unwrap_or_else(|err| panic!("{err}")),
@@ -607,7 +608,7 @@ async fn the_first_check_that_fails_decides(pool: PgPool) {
     );
     site.publish(&quill, &photo)
         .await
-        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "media_not_supported");
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_yet_valid");
 
     // A key revoked at the receipt time, on a broken signature and on a
     // post that breaks the publish rule: the signer first, although the

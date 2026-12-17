@@ -337,11 +337,36 @@ async fn every_route_is_described_with_its_codes(pool: PgPool) {
             "{name} has keys"
         );
     }
-    for name in ["PostAnswer", "PostPage", "FeedPage"] {
+    for name in ["PostPage", "FeedPage"] {
         assert!(
             schemas[name]["properties"]["directory"].is_object(),
             "{name} has no directory answers"
         );
+        assert_eq!(
+            schemas[name]["properties"]["posts"]["items"]["$ref"], "#/components/schemas/PostView",
+            "{name}"
+        );
+    }
+    // One post is a PostView with the directory answers beside it: every
+    // route serves a post in one shape.
+    let answer = &schemas["PostAnswer"]["allOf"];
+    assert_eq!(
+        answer[0]["$ref"], "#/components/schemas/PostView",
+        "{answer:#}"
+    );
+    assert!(
+        answer[1]["properties"]["directory"].is_object(),
+        "{answer:#}"
+    );
+    let view = &schemas["PostView"]["properties"];
+    for field in [
+        "post_id",
+        "post",
+        "publication",
+        "manifest",
+        "display_hints",
+    ] {
+        assert!(view[field].is_object(), "PostView has no {field}");
     }
     let answers = &schemas["DirectoryAnswers"]["properties"];
     assert!(answers["key_standings"].is_object(), "{answers:#}");

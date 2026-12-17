@@ -32,7 +32,7 @@ fn verify(
     state.verify_post(
         &published.record,
         &published.post,
-        None,
+        published.manifest.clone(),
         vec![published.standing.clone()],
         Some(published.post_id.to_bytes().to_vec()),
         None,
@@ -374,4 +374,24 @@ fn the_boundary_answers_verify_with_their_times() {
     assert_eq!(at.clock_floor(), max);
     let past = ViewerState::restore(&f.hub_root_key, &b.floor_past_bound, 0).unwrap();
     assert_eq!(past.clock_floor(), max + 1);
+}
+
+#[test]
+fn a_post_with_an_image_verifies_with_its_manifest_only() {
+    let f = Fixture::build();
+    let state = ready(&f);
+    let post = verify(&state, &f.image, NOW).unwrap();
+    let kinds: Vec<BlockKind> = post.blocks.iter().map(|block| block.kind).collect();
+    assert_eq!(kinds, [BlockKind::Text, BlockKind::Image]);
+    assert_eq!(post.blocks[1].alt_text.as_deref(), Some("A grey square."));
+    let without = state.verify_post(
+        &f.image.record,
+        &f.image.post,
+        None,
+        vec![f.image.standing.clone()],
+        None,
+        None,
+        NOW,
+    );
+    assert!(without.is_err());
 }

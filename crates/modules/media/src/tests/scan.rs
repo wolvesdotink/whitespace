@@ -8,17 +8,19 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use sqlx::PgPool;
-use ws_imaging::{ImageType, Refusal};
-use ws_protocol::{AccountId, ContentId};
+use ws_core::{ImageHints, ManifestRecords, Migration, Module, ObjectHints};
+use ws_imaging::{DeriveError, DisplayHints, ImageType, MediaProcessor, Refusal, RustProcessor};
+use ws_protocol::{AccountId, ContentId, MediaType, ObjectRole};
 
 use super::common::{
-    BASE_URL, FakeStorage, GRANT_SEED, Site, TERM, WAIT_LIMIT, account, images, object,
+    BASE_URL, Creator, FakeStorage, GRANT_SEED, Item, START, Site, TERM, WAIT_LIMIT, account,
+    images, object, test_hints,
 };
 use crate::scan::Verdict;
 use crate::store::{VerdictKey, keep_verdict, kept_verdict};
-use crate::{GrantKey, HostedMedia, ImageScanner, Limits, Scanner};
+use crate::{GrantKey, HostedMedia, ImageScanner, Limits, Media, Scanner};
 
 /// What [`HeldScanner`] saw.
 #[derive(Default)]
@@ -71,7 +73,7 @@ impl Scanner for HeldScanner {
         u64::MAX
     }
 
-    fn scan(&self, bytes: &[u8], _: ImageType) -> Result<(), Refusal> {
+    fn scan(&self, bytes: &[u8], _: ImageType) -> Result<DisplayHints, DeriveError> {
         let mut seen = self.seen();
         seen.calls += 1;
         seen.running.push(bytes.to_vec());
@@ -84,7 +86,7 @@ impl Scanner for HeldScanner {
         if let Some(at) = seen.running.iter().position(|running| running == bytes) {
             seen.running.remove(at);
         }
-        Ok(())
+        Ok(test_hints())
     }
 }
 
@@ -349,19 +351,22 @@ async fn a_scan_whose_request_went_away_keeps_its_verdict_and_its_slot(pool: PgP
     assert_eq!(scanner.seen().calls, 2);
 }
 
-/// How the first scan of [`FailsOnce`] ends.
+/// How the failing scan of [`FailsOnce`] ends.
 #[derive(Clone, Copy)]
 enum FirstScan {
     /// It panics.
     Panics,
     /// It reports a defect of the scanner, which is no verdict.
     Defect,
+    /// It fails to derive the hints, which is no verdict either.
+    NoHints,
 }
 
-/// A scanner whose first scan fails without a verdict and which accepts
-/// every later one.
+/// A scanner of which one scan, the one numbered `fails_at` from 1, fails
+/// without a verdict as `first` says, and which accepts every other one.
 struct FailsOnce {
     first: FirstScan,
+    fails_at: usize,
     calls: Mutex<usize>,
 }
 
@@ -374,16 +379,21 @@ impl Scanner for FailsOnce {
         u64::MAX
     }
 
-    fn scan(&self, _: &[u8], _: ImageType) -> Result<(), Refusal> {
+    fn scan(&self, _: &[u8], _: ImageType) -> Result<DisplayHints, DeriveError> {
         let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         *calls += 1;
-        if *calls > 1 {
-            return Ok(());
+        if *calls != self.fails_at {
+            return Ok(test_hints());
         }
         drop(calls);
         match self.first {
             FirstScan::Panics => panic!("the test scanner panics on purpose"),
-            FirstScan::Defect => Err(Refusal::Defect("the test scanner reports a defect")),
+            FirstScan::Defect => Err(DeriveError::Refused(Refusal::Defect(
+                "the test scanner reports a defect",
+            ))),
+            FirstScan::NoHints => Err(DeriveError::Preview(
+                "the test scanner derives no hints".to_owned(),
+            )),
         }
     }
 }
@@ -393,6 +403,7 @@ impl Scanner for FailsOnce {
 async fn a_scan_without_a_verdict_keeps_nothing(pool: PgPool, first: FirstScan) {
     let scanner = Arc::new(FailsOnce {
         first,
+        fails_at: 1,
         calls: Mutex::new(0),
     });
     let storage = Arc::new(FakeStorage::new());
@@ -440,6 +451,11 @@ async fn a_scanner_defect_keeps_no_verdict_and_the_retry_scans_again(pool: PgPoo
     a_scan_without_a_verdict_keeps_nothing(pool, FirstScan::Defect).await;
 }
 
+#[sqlx::test(migrations = false)]
+async fn a_scan_that_derives_no_hints_keeps_no_verdict_and_the_retry_scans_again(pool: PgPool) {
+    a_scan_without_a_verdict_keeps_nothing(pool, FirstScan::NoHints).await;
+}
+
 /// A scanner that refuses the bytes it was told to with
 /// `image_location_metadata`, accepts all others, reads at most 1000
 /// bytes, and counts its scans.
@@ -471,13 +487,13 @@ impl Scanner for Scripted {
         1000
     }
 
-    fn scan(&self, bytes: &[u8], _: ImageType) -> Result<(), Refusal> {
+    fn scan(&self, bytes: &[u8], _: ImageType) -> Result<DisplayHints, DeriveError> {
         *self.calls.lock().unwrap_or_else(PoisonError::into_inner) += 1;
         let refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
         if refused.iter().any(|r| r == bytes) {
-            return Err(Refusal::LocationMetadata);
+            return Err(DeriveError::Refused(Refusal::LocationMetadata));
         }
-        Ok(())
+        Ok(test_hints())
     }
 }
 
@@ -778,8 +794,8 @@ impl Scanner for UnkeepableVersion {
         u64::MAX
     }
 
-    fn scan(&self, _: &[u8], _: ImageType) -> Result<(), Refusal> {
-        Ok(())
+    fn scan(&self, _: &[u8], _: ImageType) -> Result<DisplayHints, DeriveError> {
+        Ok(test_hints())
     }
 }
 
@@ -873,7 +889,7 @@ impl Scanner for StepScanner {
         u64::MAX
     }
 
-    fn scan(&self, _: &[u8], _: ImageType) -> Result<(), Refusal> {
+    fn scan(&self, _: &[u8], _: ImageType) -> Result<DisplayHints, DeriveError> {
         let mut steps = self.steps();
         steps.running += 1;
         let (mut steps, timeout) = self
@@ -886,7 +902,7 @@ impl Scanner for StepScanner {
         }
         steps.running -= 1;
         steps.done += 1;
-        Ok(())
+        Ok(test_hints())
     }
 }
 
@@ -1002,9 +1018,9 @@ impl Scanner for Versioned {
         u64::MAX
     }
 
-    fn scan(&self, _: &[u8], _: ImageType) -> Result<(), Refusal> {
+    fn scan(&self, _: &[u8], _: ImageType) -> Result<DisplayHints, DeriveError> {
         *self.calls.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        Ok(())
+        Ok(test_hints())
     }
 }
 
@@ -1151,7 +1167,8 @@ async fn the_table_keeps_every_verdict(pool: PgPool) {
             media_type: 1,
             scanner: "test: table".to_owned(),
         };
-        keep_verdict(&site.pool, &key, verdict)
+        let hints = (verdict == Verdict::Accepted).then(test_hints);
+        keep_verdict(&site.pool, &key, verdict, hints.as_ref())
             .await
             .unwrap_or_else(|err| panic!("{verdict:?}: {err:?}"));
         let kept = kept_verdict(&site.pool, &key)
@@ -1160,4 +1177,443 @@ async fn the_table_keeps_every_verdict(pool: PgPool) {
         assert_eq!(kept, Some(verdict));
     }
     assert_eq!(kept_verdicts(&site.pool).await, 9);
+}
+
+/// The hints of the objects of `manifest_ids`, as the posts module reads
+/// them.
+async fn hints_of(pool: &PgPool, manifest_ids: &[ContentId]) -> Vec<ObjectHints> {
+    let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
+    crate::MediaRecords
+        .image_hints(&mut conn, manifest_ids)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// What `ws-imaging` derives for `bytes` with the hub's limits.
+fn derived(bytes: &[u8], declared: ImageType) -> ImageHints {
+    let hints = RustProcessor::new(ws_imaging::Limits::DEFAULT)
+        .derive(bytes, declared)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .hints;
+    ImageHints {
+        width: hints.width,
+        height: hints.height,
+        blurhash: hints.blurhash,
+        dominant_colour: hints.dominant_colour,
+        luminance: hints.luminance,
+    }
+}
+
+/// A manifest of a PNG and of a JPEG whose EXIF orientation turns it, and
+/// the two images with their types.
+fn two_images(quill: &Creator) -> (Vec<u8>, [(Vec<u8>, ImageType); 2]) {
+    let png = images::png(1);
+    let turned = images::jpeg_with_orientation(6);
+    let items = [
+        Item {
+            media_type: MediaType::Png,
+            ..Item::of(&png)
+        },
+        Item::of(&turned),
+    ];
+    let envelope = quill.manifest_with(&items, START, None);
+    (envelope, [(png, ImageType::Png), (turned, ImageType::Jpeg)])
+}
+
+/// The hints of an accepted image are what `ws-imaging` derives, with the
+/// size as shown after the orientation, and read back by manifest.
+#[sqlx::test(migrations = false)]
+async fn the_hints_of_each_accepted_image_are_kept_and_read_back(pool: PgPool) {
+    let (site, _) = site_with(pool, Arc::new(ImageScanner::new()), 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let (envelope, images) = two_images(&quill);
+    for (bytes, _) in &images {
+        site.storage.put(bytes);
+    }
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let id = ContentId::of(&envelope);
+
+    let hints = hints_of(&site.pool, &[id, ContentId::of(b"none")]).await;
+    let expected: Vec<ObjectHints> = images
+        .iter()
+        .map(|(bytes, declared)| ObjectHints {
+            manifest_id: id,
+            content_id: ContentId::of(bytes),
+            hints: derived(bytes, *declared),
+        })
+        .collect();
+    assert_eq!(hints, expected);
+    // The JPEG is 16 by 12 pixels and turned a quarter.
+    assert_eq!((hints[1].hints.width, hints[1].hints.height), (12, 16));
+}
+
+/// A post names originals only, so a preview's hints are kept with its
+/// verdict but not read for the manifest.
+#[sqlx::test(migrations = false)]
+async fn only_the_hints_of_originals_are_read(pool: PgPool) {
+    let (site, _) = site_with(pool, Arc::new(ImageScanner::new()), 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let original = images::png(1);
+    let preview = images::jpeg(1);
+    let items = [
+        Item {
+            media_type: MediaType::Png,
+            ..Item::of(&original)
+        },
+        Item {
+            role: ObjectRole::Preview,
+            ..Item::of(&preview)
+        },
+    ];
+    let envelope = quill.manifest_with(&items, START, None);
+    site.storage.put(&original);
+    site.storage.put(&preview);
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let id = ContentId::of(&envelope);
+    let hints = hints_of(&site.pool, &[id]).await;
+    assert_eq!(
+        hints,
+        [ObjectHints {
+            manifest_id: id,
+            content_id: ContentId::of(&original),
+            hints: derived(&original, ImageType::Png),
+        }]
+    );
+}
+
+/// The posts module locks a manifest shared: two publications naming it
+/// hold the lock at once, while a deletion waits for both.
+#[sqlx::test(migrations = false)]
+async fn the_lock_posts_take_on_a_manifest_is_shared(pool: PgPool) {
+    let (site, _) = site_with(pool, Arc::new(ImageScanner::new()), 1).await;
+    let id = ContentId::of(b"a manifest");
+    let mut first = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    crate::MediaRecords
+        .lock_manifest(&mut first, &id)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut second = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    // An exclusive lock would make this wait, and fail at the timeout.
+    sqlx::query("SET LOCAL lock_timeout = '10s'")
+        .execute(&mut *second)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    crate::MediaRecords
+        .lock_manifest(&mut second, &id)
+        .await
+        .unwrap_or_else(|err| panic!("the second shared lock waited: {err}"));
+    // The deletion's exclusive lock does not get it while they hold it.
+    let mut deletion = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let taken: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1, $2)")
+        .bind(crate::store::MANIFEST_LOCK_CLASS)
+        .bind(crate::store::manifest_lock_key(&id))
+        .fetch_one(&mut *deletion)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(!taken);
+    for tx in [first, second, deletion] {
+        tx.rollback().await.unwrap_or_else(|err| panic!("{err}"));
+    }
+}
+
+/// Verdicts kept before migration 4 hold no hints. The migration removes
+/// them, and a registration of the same bytes scans again and keeps the
+/// hints.
+#[sqlx::test(migrations = false)]
+async fn verdicts_kept_before_the_hints_are_removed_and_scanned_again(pool: PgPool) {
+    let earlier: Vec<Migration> = Media::new()
+        .migrations()
+        .into_iter()
+        .filter(|m| m.version() < 4)
+        .collect();
+    ws_core::migrate_core_through(&pool, i64::MAX)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    ws_core::migrate(&pool, "media", &earlier)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let jpeg = images::jpeg(1);
+    for (scanner, verdict) in [
+        ("ws-imaging r1 earlier", "accepted"),
+        ("ws-imaging r1 earlier", "image_location_metadata"),
+        // What `main` kept between the two changes: revision 2, no hints.
+        ("ws-imaging r2 earlier", "accepted"),
+    ] {
+        sqlx::query(
+            "INSERT INTO media.scanned_objects (content_id, size, media_type, scanner, verdict)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(&ContentId::of(&jpeg).to_bytes()[..])
+        .bind(i64::try_from(jpeg.len()).unwrap_or(0) + i64::from(verdict != "accepted"))
+        .bind(i32::from(MediaType::Jpeg.code()))
+        .bind(scanner)
+        .bind(verdict)
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    let (site, _) = site_with(pool, Arc::new(ImageScanner::new()), 1).await;
+    assert_eq!(kept_verdicts(&site.pool).await, 0);
+    let quill = site.creator(account(1), 1).await;
+    site.storage.put(&jpeg);
+    let envelope = quill.manifest(&[&jpeg]);
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let hints = hints_of(&site.pool, &[ContentId::of(&envelope)]).await;
+    assert_eq!(hints.len(), 1);
+    assert_eq!(hints[0].hints, derived(&jpeg, ImageType::Jpeg));
+}
+
+/// A manifest the hub accepted before it kept hints gets them when its
+/// creator registers it again: the retry scans its objects and answers
+/// with the first receipt. A manifest whose objects have hints is not
+/// fetched again.
+#[sqlx::test(migrations = false)]
+async fn registering_a_manifest_without_hints_again_scans_its_objects(pool: PgPool) {
+    let (site, _) = site_with(pool, Arc::new(ImageScanner::new()), 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let (envelope, images) = two_images(&quill);
+    for (bytes, _) in &images {
+        site.storage.put(bytes);
+    }
+    let first = site.register(&quill, &envelope).await;
+    first.assert_status(StatusCode::CREATED);
+    let id = ContentId::of(&envelope);
+    let kept = hints_of(&site.pool, &[id]).await;
+    // The state migration 4 leaves.
+    sqlx::query("DELETE FROM media.scanned_objects")
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(hints_of(&site.pool, &[id]).await, []);
+    let fetches = site.storage.state().fetches;
+
+    let again = site.register(&quill, &envelope).await;
+    again.assert_status(StatusCode::OK);
+    assert_eq!(again.body["received_at"], first.body["received_at"]);
+    assert_eq!(hints_of(&site.pool, &[id]).await, kept);
+    assert_eq!(site.storage.state().fetches, fetches + 2);
+
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::OK);
+    assert_eq!(site.storage.state().fetches, fetches + 2);
+}
+
+/// An accepted manifest stays accepted when the scan for its hints finds
+/// an object gone: the registration answers with the first receipt, as
+/// every retry does, and not with the refusal of a first registration.
+#[sqlx::test(migrations = false)]
+async fn registering_again_answers_the_first_receipt_when_an_object_is_gone(pool: PgPool) {
+    let (site, _) = site_with(pool, Arc::new(ImageScanner::new()), 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let (envelope, images) = two_images(&quill);
+    let ids: Vec<ContentId> = images
+        .iter()
+        .map(|(bytes, _)| site.storage.put(bytes))
+        .collect();
+    let first = site.register(&quill, &envelope).await;
+    first.assert_status(StatusCode::CREATED);
+    // The state migration 4 leaves, and the provider lost an object since.
+    sqlx::query("DELETE FROM media.scanned_objects")
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    site.storage.lose(ids[0]);
+
+    for _ in 0..2 {
+        let again = site.register(&quill, &envelope).await;
+        again.assert_status(StatusCode::OK);
+        assert_eq!(again.body["received_at"], first.body["received_at"]);
+    }
+    // Nothing is scanned while an object is absent, so no hints are kept.
+    assert_eq!(hints_of(&site.pool, &[ContentId::of(&envelope)]).await, []);
+}
+
+/// A scan for the hints that could not run is no finding about the
+/// objects: a provider that is not ready goes back to the caller as on a
+/// first registration, and the next registration gets the hints.
+#[sqlx::test(migrations = false)]
+async fn registering_again_answers_unavailable_while_the_provider_is_not_ready(pool: PgPool) {
+    let (site, _) = site_with(pool, Arc::new(ImageScanner::new()), 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let (envelope, images) = two_images(&quill);
+    for (bytes, _) in &images {
+        site.storage.put(bytes);
+    }
+    let first = site.register(&quill, &envelope).await;
+    first.assert_status(StatusCode::CREATED);
+    let id = ContentId::of(&envelope);
+    let kept = hints_of(&site.pool, &[id]).await;
+    sqlx::query("DELETE FROM media.scanned_objects")
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    site.storage.state().unavailable = true;
+    let reply = site.register(&quill, &envelope).await;
+    reply.assert_refused(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    assert!(reply.headers.contains_key(header::RETRY_AFTER));
+    assert_eq!(hints_of(&site.pool, &[id]).await, []);
+
+    site.storage.state().unavailable = false;
+    let again = site.register(&quill, &envelope).await;
+    again.assert_status(StatusCode::OK);
+    assert_eq!(again.body["received_at"], first.body["received_at"]);
+    assert_eq!(hints_of(&site.pool, &[id]).await, kept);
+}
+
+/// A scanner panic during the scan for the hints answers 500, as on a
+/// first registration, and the next registration scans again.
+#[sqlx::test(migrations = false)]
+async fn registering_again_answers_a_scanner_panic_as_an_internal_error(pool: PgPool) {
+    let scanner = Arc::new(FailsOnce {
+        first: FirstScan::Panics,
+        fails_at: 2,
+        calls: Mutex::new(0),
+    });
+    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 100);
+    site.storage.put(&bytes);
+    let envelope = quill.manifest(&[&bytes]);
+    let first = site.register(&quill, &envelope).await;
+    first.assert_status(StatusCode::CREATED);
+    sqlx::query("DELETE FROM media.scanned_objects")
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    let reply = site.register(&quill, &envelope).await;
+    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(kept_verdicts(&site.pool).await, 0);
+
+    let again = site.register(&quill, &envelope).await;
+    again.assert_status(StatusCode::OK);
+    assert_eq!(again.body["received_at"], first.body["received_at"]);
+    let hints = hints_of(&site.pool, &[ContentId::of(&envelope)]).await;
+    assert_eq!(hints.len(), 1);
+}
+
+/// The same when the provider now serves an object with another size or
+/// with other bytes: a finding about the object, which changes no answer.
+#[sqlx::test(migrations = false)]
+async fn registering_again_answers_the_first_receipt_when_an_object_changed(pool: PgPool) {
+    let scanner = Scripted::refusing(&[]);
+    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    for (seed, served) in [(1, object(11, 90)), (2, object(12, 100))] {
+        let named = object(seed, 100);
+        let id = site.storage.put(&named);
+        let envelope = quill.manifest(&[&named]);
+        let first = site.register(&quill, &envelope).await;
+        first.assert_status(StatusCode::CREATED);
+        sqlx::query("DELETE FROM media.scanned_objects")
+            .execute(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        site.storage.put_as(id, &served);
+
+        let again = site.register(&quill, &envelope).await;
+        again.assert_status(StatusCode::OK);
+        assert_eq!(again.body["received_at"], first.body["received_at"]);
+        assert_eq!(hints_of(&site.pool, &[ContentId::of(&envelope)]).await, []);
+    }
+}
+
+/// The same when the scanner now refuses an object it once accepted: the
+/// refusal is kept as a verdict, the other object gets its hints, and the
+/// manifest stays accepted.
+#[sqlx::test(migrations = false)]
+async fn registering_again_answers_the_first_receipt_when_the_scan_refuses(pool: PgPool) {
+    let scanner = Scripted::refusing(&[]);
+    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let (stays, refused) = (object(1, 100), object(2, 100));
+    let stays_id = site.storage.put(&stays);
+    site.storage.put(&refused);
+    let envelope = quill.manifest(&[&stays, &refused]);
+    let first = site.register(&quill, &envelope).await;
+    first.assert_status(StatusCode::CREATED);
+    sqlx::query("DELETE FROM media.scanned_objects")
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    scanner
+        .refused
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(refused.clone());
+    let calls = scanner.calls();
+
+    let again = site.register(&quill, &envelope).await;
+    again.assert_status(StatusCode::OK);
+    assert_eq!(again.body["received_at"], first.body["received_at"]);
+    assert_eq!(scanner.calls(), calls + 2);
+    let kept = hints_of(&site.pool, &[ContentId::of(&envelope)]).await;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].content_id, stays_id);
+
+    // The refusal is a kept verdict: the next registration scans nothing.
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::OK);
+    assert_eq!(scanner.calls(), calls + 2);
+}
+
+/// The receipts of several manifests come back in one read, and an
+/// unknown id is left out.
+#[sqlx::test(migrations = false)]
+async fn receipts_are_read_for_several_manifests_at_once(pool: PgPool) {
+    let (site, _) = site_with(pool, Arc::new(ImageScanner::new()), 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let (first, second) = (images::jpeg(1), images::jpeg(2));
+    site.storage.put(&first);
+    site.storage.put(&second);
+    let a = quill.manifest(&[&first]);
+    let b = quill.manifest(&[&second]);
+    for envelope in [&a, &b] {
+        site.register(&quill, envelope)
+            .await
+            .assert_status(StatusCode::CREATED);
+    }
+    let mut conn = site
+        .pool
+        .acquire()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let ids = [ContentId::of(&a), ContentId::of(b"none"), ContentId::of(&b)];
+    let mut found: Vec<ContentId> = crate::MediaRecords
+        .manifests(&mut conn, &ids)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+        .into_iter()
+        .map(|(id, receipt)| {
+            assert_eq!(receipt.account, quill.account);
+            assert!(receipt.envelope.is_some());
+            id
+        })
+        .collect();
+    found.sort_unstable();
+    let mut expected = vec![ContentId::of(&a), ContentId::of(&b)];
+    expected.sort_unstable();
+    assert_eq!(found, expected);
 }

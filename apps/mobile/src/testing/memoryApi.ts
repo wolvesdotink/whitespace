@@ -50,7 +50,7 @@ export function profileOf(
 }
 
 export function textPost(id: string, author: string, text: string, publishedAt: number): Post {
-  return { id, kind: "text", author, text, language: "en", publishedAt };
+  return { id, kind: "text", author, parts: [{ kind: "text", text }], language: "en", publishedAt };
 }
 
 /**

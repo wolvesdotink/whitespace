@@ -681,7 +681,8 @@ async fn get_manifest(
 /// plus clock skew, including a lease whose acknowledgement the hub
 /// failed to record (section 10.4 of docs/protocol/storage.md). A
 /// manifest id the hub never accepted and a manifest of another account
-/// get the same 404.
+/// get the same 404. The hub keeps a manifest that a post it serves
+/// names: the caller deletes the post first.
 #[utoipa::path(
     delete,
     path = "/manifests/{manifest_id}",
@@ -707,6 +708,13 @@ async fn get_manifest(
         (
             status = 404,
             description = "`manifest_not_found`: no manifest of the caller has this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 409,
+            description = "`manifest_in_use`: a post the hub published and the account has not \
+                           deleted names this manifest. Delete the post first.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -745,6 +753,9 @@ async fn delete_manifest(
         state.pool(),
         directory(&state)?,
         standing(&state)?,
+        state
+            .manifest_users()
+            .ok_or(Failure::Internal("the app has no manifest users"))?,
         &signed.caller().account(),
         &manifest_id,
         &shared.env,

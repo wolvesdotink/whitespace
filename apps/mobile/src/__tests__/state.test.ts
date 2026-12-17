@@ -292,7 +292,9 @@ describe("DraftStore", () => {
     });
     draft.setText("  Hello\r\n\r\n\r\nthere  ");
     expect(await draft.send("de")).toBe(true);
-    expect(memory.world.posts.get(OWN)?.[0]).toMatchObject({ text: "Hello\n\nthere" });
+    expect(memory.world.posts.get(OWN)?.[0]).toMatchObject({
+      parts: [{ kind: "text", text: "Hello\n\nthere" }],
+    });
     expect(draft.getSnapshot()).toEqual({
       text: "",
       language: "de",
@@ -588,8 +590,8 @@ describe("the stores of one account", () => {
     draft.setText("Fresh");
     await draft.send(null);
     await flush();
-    expect(ownPosts.getSnapshot().items.map((post) => post.kind === "text" && post.text)).toEqual([
-      "Fresh",
+    expect(ownPosts.getSnapshot().items.map((post) => post.kind === "text" && post.parts)).toEqual([
+      [{ kind: "text", text: "Fresh" }],
     ]);
   });
 

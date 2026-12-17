@@ -131,6 +131,8 @@
   "timeline.emptyBody": "Your posts will show here, newest first.",
   "timeline.unverified": "This post could not be checked, so it is not shown.",
   "timeline.unsupported": "This post has content this version cannot show yet.",
+  "timeline.image": "Image: {alt}",
+  "timeline.imageWithoutAlt": "An image without a description.",
   "account.title": "This device",
   "account.body": "Signing out deletes this device's key and tells Whitespace to stop accepting it.",
   "account.rootKeyStays": "The key that proves the account is yours stays in this browser. Signing in again on this device is not in this version yet.",

@@ -17,7 +17,10 @@
 //! - [`AccountStanding`]: whether an account exists or was deleted, from
 //!   the identity module.
 //! - [`ManifestRecords`]: which media manifests the hub received, from
-//!   whom and when, from the media module.
+//!   whom and when, and the display hints of their images, from the media
+//!   module.
+//! - [`ManifestUsers`]: whether a published post names a manifest, from
+//!   the posts module.
 //! - [`HubDirectory`]: the signed answers of the key directory
 //!   (`docs/protocol/directory.md`), from the directory module. Unlike the
 //!   others it runs its own transactions, see its docs.
@@ -257,6 +260,40 @@ impl ManifestReceipt {
     }
 }
 
+/// The display hints the hub keeps for an image object (section 10.4 of
+/// `docs/protocol/posts.md`): hub data, outside every signature, which a
+/// viewer uses only to draw a placeholder until the verified image is
+/// there. The media module derives them when it scans the object, from its
+/// bytes alone, so they name no account and no manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageHints {
+    /// Width in pixels as a viewer shows the image, after the EXIF
+    /// orientation. The aspect ratio check of section 10.5 uses it.
+    pub width: u32,
+    /// Height in pixels as a viewer shows the image, after the EXIF
+    /// orientation.
+    pub height: u32,
+    /// The blurhash of the image.
+    pub blurhash: String,
+    /// The dominant colour in sRGB.
+    pub dominant_colour: [u8; 3],
+    /// The mean relative luminance in thousandths: 0 is black, 1000 is
+    /// white.
+    pub luminance: u16,
+}
+
+/// The hints of one object of one manifest, as
+/// [`ManifestRecords::image_hints`] answers them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectHints {
+    /// The manifest that lists the object.
+    pub manifest_id: ContentId,
+    /// The object's content id.
+    pub content_id: ContentId,
+    /// Its display hints.
+    pub hints: ImageHints,
+}
+
 /// The media manifests the hub accepted, for modules that name a manifest,
 /// as a post does (section 10 of `docs/protocol/posts.md`).
 ///
@@ -284,13 +321,54 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
         manifest_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<ManifestReceipt>>;
 
-    /// The receipt of `manifest_id`, or `None` if the hub never accepted
-    /// it, without locking anything.
-    fn manifest<'a>(
+    /// The receipts of the manifests of `manifest_ids` that the hub
+    /// accepted, in no particular order, without locking anything. A
+    /// manifest id the hub never accepted is left out.
+    fn manifests<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, ManifestReceipt)>>;
+
+    /// The display hints of every original (role original) of the
+    /// manifests of `manifest_ids`, in no particular order, without
+    /// locking anything: the objects image blocks name. An object has at
+    /// most one answer per manifest. An object without hints is left out:
+    /// the hub accepted the manifest before it kept hints, and holds none
+    /// for that object.
+    ///
+    /// The hints of an object are a function of its bytes. They change
+    /// only when a scanner of another version scans the object again and
+    /// derives them otherwise.
+    fn image_hints<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ObjectHints>>;
+}
+
+/// Whether a published post names a media manifest, for the module that
+/// deletes manifests: a post the hub serves must keep its media (section
+/// 10.3 of `docs/protocol/posts.md`), so the hub does not delete a
+/// manifest that one names.
+///
+/// The posts module implements it. It runs on the caller's connection,
+/// inside the caller's transaction.
+pub trait ManifestUsers: Any + Send + Sync + 'static {
+    /// Whether a post that the hub published and that was not deleted
+    /// names `manifest_id`. Locks nothing.
+    ///
+    /// A publication of such a post holds the manifest id's lock, shared,
+    /// through [`ManifestRecords::lock_manifest`], until it commits. So a
+    /// caller that holds that lock exclusively, in a transaction at `READ
+    /// COMMITTED`, sees every such post that will ever be published before
+    /// the caller commits: a publication either committed before the caller
+    /// took the lock, or waits for it and then finds what the caller did.
+    fn names_manifest<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         manifest_id: &'a ContentId,
-    ) -> LookupFuture<'a, Option<ManifestReceipt>>;
+    ) -> LookupFuture<'a, bool>;
 }
 
 /// A revocation or sign-out the hub recorded for a device key, exactly as

@@ -188,8 +188,8 @@ impl Viewer {
     /// Verifies the post of `body`, the JSON of `GET /posts/{post_id}`, at
     /// `now`, for a viewer that pinned the root key of the post's account:
     /// it learns the served certificates, then runs
-    /// `DirectoryState::verify_published_post` with the served standings.
-    /// Nothing else goes in.
+    /// `DirectoryState::verify_published_post` with the served standings
+    /// and the served manifest, if any. Nothing else goes in.
     ///
     /// # Errors
     ///
@@ -202,12 +202,13 @@ impl Viewer {
         let standings = list(&directory["key_standings"]);
         let post = unb64(&body["post"]);
         let record = unb64(&body["publication"]);
+        let manifest = body["manifest"].as_str().map(|_| unb64(&body["manifest"]));
         let requested = ContentId::from_text(body["post_id"].as_str().unwrap_or_default())
             .unwrap_or_else(|err| panic!("{err}"));
         self.state.verify_published_post(
             &record,
             &post,
-            None,
+            manifest.as_deref(),
             standings.iter().map(Vec::as_slice),
             Some(&requested),
             None,

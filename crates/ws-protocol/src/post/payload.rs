@@ -797,6 +797,25 @@ impl Signed<Post> {
     }
 }
 
+impl Signed<Post> {
+    /// The media manifest id the post's payload names, read without
+    /// checking the signature or the signer.
+    ///
+    /// For a hub that must lock the manifest before it locks the keys
+    /// that verification reads (section 12.1): it learns which manifest to
+    /// lock from this, then verifies with [`verify`](Self::verify), which
+    /// compares the verified post's manifest with the receipts it is
+    /// given. Nothing else may rest on this answer.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WrongStructureType`] and the payload errors of
+    /// [`verify`](Self::verify).
+    pub fn unverified_manifest(&self) -> Result<Option<ContentId>, Error> {
+        Ok(envelope::read_unverified(self)?.manifest)
+    }
+}
+
 impl Verified<Post> {
     /// The post id: the content id of the envelope bytes.
     pub fn id(&self) -> ContentId {
@@ -806,8 +825,10 @@ impl Verified<Post> {
 
 #[cfg(test)]
 mod tests {
+    use ws_crypto::SignatureAlgorithm;
+
     use super::*;
-    use crate::post::TextBlock;
+    use crate::post::{AspectRatio, ImageBlock, SignedPost, TextBlock};
 
     /// A post payload written by hand: version 1, no language, no label,
     /// a manifest if `manifest`, the `blocks` as raw bytes, and no
@@ -908,6 +929,44 @@ mod tests {
         // The same original twice: the second block is at fault.
         let blocks = [raw_text("One."), raw_image(b"a", 1), raw_image(b"a", 1)];
         assert_refused(&raw_payload(true, &blocks), Error::Malformed, Some(2));
+    }
+
+    #[test]
+    fn the_unverified_manifest_is_read_without_the_signature() {
+        let key =
+            SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+        let manifest = ContentId::of(b"manifest");
+        let blocks = vec![Block::Image(
+            ImageBlock::new(ContentId::of(b"a"), AspectRatio::Square, "")
+                .unwrap_or_else(|e| panic!("{e}")),
+        )];
+        let post = Post::new(
+            AccountId::from_bytes([1; 16]),
+            UnixTime::from_secs(1_800_000_000),
+            Some(manifest),
+            blocks,
+        )
+        .and_then(|post| post.sign(&key))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(post.unverified_manifest(), Ok(Some(manifest)));
+        // A changed signature byte changes nothing here.
+        let mut bytes = post.as_bytes().to_vec();
+        if let Some(last) = bytes.last_mut() {
+            *last ^= 1;
+        }
+        let changed = SignedPost::from_bytes(&bytes).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(changed.unverified_manifest(), Ok(Some(manifest)));
+        let text = Post::new(
+            AccountId::from_bytes([1; 16]),
+            UnixTime::from_secs(1_800_000_000),
+            None,
+            vec![Block::Text(
+                TextBlock::new("One.").unwrap_or_else(|e| panic!("{e}")),
+            )],
+        )
+        .and_then(|post| post.sign(&key))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(text.unverified_manifest(), Ok(None));
     }
 
     #[test]

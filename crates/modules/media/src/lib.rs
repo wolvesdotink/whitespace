@@ -75,6 +75,12 @@
 //! `store` say how, and why nothing outlasts the erasure. A provider the
 //! hub does not run keeps the objects until their leases end.
 //!
+//! # Account export
+//!
+//! The module adds the section `media` to the account export: every
+//! manifest of the account with its envelope as received, and the ids and
+//! times of the manifests it deleted. The crate README has the format.
+//!
 //! # Not done yet
 //!
 //! - Scanning of video and of AVIF and HEIC images, which the hub refuses
@@ -120,6 +126,7 @@ mod env;
 mod erasure;
 mod error;
 pub mod events;
+mod export;
 mod hooks;
 mod hosted;
 mod keys;
@@ -136,8 +143,10 @@ mod text;
 #[cfg(test)]
 extern crate self as ws_media;
 
+use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AppState, Migration, Module, Subscription};
+
+use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 use crate::env::Env;
 
@@ -209,6 +218,11 @@ impl Module for Media {
                 "scan verdicts",
                 include_str!("../migrations/0003_scanned_objects.sql"),
             ),
+            Migration::new(
+                4,
+                "display hints",
+                include_str!("../migrations/0004_display_hints.sql"),
+            ),
         ]
     }
 
@@ -218,6 +232,10 @@ impl Module for Media {
 
     fn subscriptions(&self) -> Vec<Subscription> {
         vec![erasure::erase_on_deletion()]
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(export::MediaExport))
     }
 }
 

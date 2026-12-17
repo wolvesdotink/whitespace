@@ -23,6 +23,13 @@
 //!   `FOR NO KEY UPDATE`, then reads the clock, and records that reading
 //!   as R.
 //! - The follow graph is one table of the same schema.
+//! - The manifest records of the media module, [`TestManifests`], are
+//!   tables of the schema `test_media`: a receipt and the display hints of
+//!   each original, which [`Site::accept_manifest`] records as the media
+//!   module would after its scan. A manifest's lock is a transaction-scoped
+//!   advisory lock, shared for [`ws_core::ManifestRecords::lock_manifest`]
+//!   and exclusive for [`Site::delete_manifest`], which refuses while a
+//!   post names the manifest, as the media module does.
 //! - The signing directory, [`TestHubDirectory`], signs nothing. It records
 //!   every call and answers each key with bytes that name it, so a test
 //!   sees which keys a route asked for, and how often.
@@ -44,17 +51,21 @@ use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use utoipa::openapi::OpenApi;
 use ws_core::{
-    AnsweredStanding, AppState, Caller, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory,
-    LookupError, LookupFuture, ModuleRegistry, Problem, RequestVerifier, SignedAnswers,
-    UnverifiedRequest, VerifyFuture,
+    AnsweredStanding, AppState, Caller, DeviceKeyRecord, FollowGraph, HubDirectory, ImageHints,
+    KeyDirectory, LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers,
+    ModuleRegistry, ObjectHints, Problem, RequestVerifier, SignedAnswers, UnverifiedRequest,
+    VerifyFuture,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
-use ws_posts::{HubMediaKey, Posts};
+use ws_posts::{HubMediaKey, Posts, PostsManifests};
 use ws_protocol::post::{
-    Block, DirectoryAnswers, KeyStatus, Post, PublishedPost, SignedPost, SignedPublication,
-    TextBlock,
+    AspectRatio, Block, DirectoryAnswers, ImageBlock, KeyStatus, Post, PublishedPost, SignedPost,
+    SignedPublication, TextBlock,
 };
-use ws_protocol::{AccountId, ContentId, KeyId, StructureType, UnixTime};
+use ws_protocol::{
+    AccountId, ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, SignedManifest,
+    StructureType, UnixTime,
+};
 
 /// Upper bound for any wait. Tests that pass never wait this long.
 pub const WAIT_LIMIT: Duration = Duration::from_secs(30);
@@ -209,7 +220,214 @@ const TEST_SCHEMA: &str = "
         followee bytea NOT NULL,
         PRIMARY KEY (follower, followee)
     );
+    CREATE SCHEMA IF NOT EXISTS test_media;
+    CREATE TABLE IF NOT EXISTS test_media.manifests (
+        manifest_id bytea PRIMARY KEY,
+        account bytea NOT NULL,
+        signer bytea NOT NULL,
+        received_at bigint NOT NULL,
+        expires_at bigint,
+        envelope bytea
+    );
+    CREATE TABLE IF NOT EXISTS test_media.hints (
+        manifest_id bytea NOT NULL,
+        position integer NOT NULL,
+        content_id bytea NOT NULL,
+        width integer NOT NULL,
+        height integer NOT NULL,
+        blurhash text NOT NULL,
+        colour bytea NOT NULL,
+        luminance smallint NOT NULL,
+        PRIMARY KEY (manifest_id, position)
+    );
 ";
+
+/// The first key of the advisory lock of a manifest in [`TestManifests`].
+pub const MANIFEST_LOCK_CLASS: i32 = 0x6d65_6469;
+
+/// The second key of the advisory lock of the manifest `id`.
+pub fn manifest_lock_key(id: &ContentId) -> i32 {
+    let bytes = id.to_bytes();
+    i32::from_be_bytes([bytes[1], bytes[2], bytes[3], bytes[4]])
+}
+
+type HintRow = (Vec<u8>, Vec<u8>, i32, i32, String, Vec<u8>, i16);
+
+type ReceiptRow = (Vec<u8>, Vec<u8>, Vec<u8>, i64, Option<i64>, Option<Vec<u8>>);
+
+fn receipt(row: ReceiptRow) -> (ContentId, ManifestReceipt) {
+    let (id, account, signer, received_at, expires_at, envelope) = row;
+    (
+        ContentId::from_bytes(&id).unwrap_or_else(|err| panic!("{err}")),
+        ManifestReceipt {
+            account: AccountId::from_bytes(account.try_into().unwrap_or([0; 16])),
+            signer: KeyId::from_bytes(signer.try_into().unwrap_or([0; 32])),
+            received_at: UnixTime::from_secs(received_at.unsigned_abs()),
+            expires_at: expires_at.map(|at| UnixTime::from_secs(at.unsigned_abs())),
+            envelope,
+        },
+    )
+}
+
+/// The stand-in manifest records of the media module, see the module docs.
+pub struct TestManifests;
+
+impl ManifestRecords for TestManifests {
+    fn lock_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<ManifestReceipt>> {
+        Box::pin(async move {
+            sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
+                .bind(MANIFEST_LOCK_CLASS)
+                .bind(manifest_lock_key(manifest_id))
+                .execute(&mut *conn)
+                .await
+                .map_err(lookup)?;
+            let row: Option<ReceiptRow> = sqlx::query_as(
+                "SELECT manifest_id, account, signer, received_at, expires_at, envelope
+                 FROM test_media.manifests WHERE manifest_id = $1",
+            )
+            .bind(&manifest_id.to_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(lookup)?;
+            Ok(row.map(|row| receipt(row).1))
+        })
+    }
+
+    fn manifests<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, ManifestReceipt)>> {
+        Box::pin(async move {
+            let ids: Vec<Vec<u8>> = manifest_ids
+                .iter()
+                .map(|id| id.to_bytes().to_vec())
+                .collect();
+            let rows: Vec<ReceiptRow> = sqlx::query_as(
+                "SELECT manifest_id, account, signer, received_at, expires_at, envelope
+                 FROM test_media.manifests WHERE manifest_id = ANY($1)",
+            )
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(lookup)?;
+            Ok(rows.into_iter().map(receipt).collect())
+        })
+    }
+
+    fn image_hints<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ObjectHints>> {
+        Box::pin(async move {
+            let ids: Vec<Vec<u8>> = manifest_ids
+                .iter()
+                .map(|id| id.to_bytes().to_vec())
+                .collect();
+            let rows: Vec<HintRow> = sqlx::query_as(
+                "SELECT manifest_id, content_id, width, height, blurhash, colour, luminance
+                 FROM test_media.hints WHERE manifest_id = ANY($1)
+                 ORDER BY manifest_id, position",
+            )
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(lookup)?;
+            Ok(rows
+                .into_iter()
+                .map(
+                    |(manifest_id, content_id, width, height, blurhash, colour, luminance)| {
+                        ObjectHints {
+                            manifest_id: ContentId::from_bytes(&manifest_id)
+                                .unwrap_or_else(|err| panic!("{err}")),
+                            content_id: ContentId::from_bytes(&content_id)
+                                .unwrap_or_else(|err| panic!("{err}")),
+                            hints: ImageHints {
+                                width: width.unsigned_abs(),
+                                height: height.unsigned_abs(),
+                                blurhash,
+                                dominant_colour: colour.try_into().unwrap_or([0; 3]),
+                                luminance: luminance.unsigned_abs(),
+                            },
+                        }
+                    },
+                )
+                .collect())
+        })
+    }
+}
+
+/// One object of a manifest for a post: an original JPEG by default, and
+/// the pixel size the hub's scan found, or none for an object the hub
+/// holds no hints for.
+#[derive(Debug, Clone)]
+pub struct Image {
+    pub id: ContentId,
+    pub media_type: MediaType,
+    pub role: ObjectRole,
+    pub size: Option<(u32, u32)>,
+}
+
+impl Image {
+    /// An original JPEG named by `seed`, of `width` by `height` pixels as
+    /// shown.
+    pub fn new(seed: u8, width: u32, height: u32) -> Self {
+        Self {
+            id: ContentId::of(&[b'i', seed]),
+            media_type: MediaType::Jpeg,
+            role: ObjectRole::Original,
+            size: Some((width, height)),
+        }
+    }
+
+    /// The same object with role `role`.
+    pub fn role(mut self, role: ObjectRole) -> Self {
+        self.role = role;
+        self
+    }
+
+    /// The same object of media type `media_type`.
+    pub fn media_type(mut self, media_type: MediaType) -> Self {
+        self.media_type = media_type;
+        self
+    }
+
+    /// The same object without hints, as the hub holds an object it
+    /// accepted before it kept them.
+    pub fn unscanned(mut self) -> Self {
+        self.size = None;
+        self
+    }
+
+    /// The image block for this object.
+    pub fn block(&self, ratio: AspectRatio, alt_text: &str) -> Block {
+        Block::Image(
+            ImageBlock::new(self.id, ratio, alt_text).unwrap_or_else(|err| panic!("{err}")),
+        )
+    }
+
+    fn entry(&self) -> ObjectEntry {
+        ObjectEntry::new(self.id, 1000, self.media_type, self.role, Vec::new())
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+}
+
+/// The display hints [`Site::accept_manifest`] records for an image of
+/// `width` by `height` pixels.
+pub fn hints_for(width: u32, height: u32) -> ImageHints {
+    ImageHints {
+        width,
+        height,
+        blurhash: "LEHV6nWB2yk8".to_owned(),
+        dominant_colour: [0x40, 0x80, 0xc0],
+        luminance: 420,
+    }
+}
 
 fn lookup(err: sqlx::Error) -> LookupError {
     LookupError::Database(err)
@@ -451,6 +669,56 @@ impl Creator {
     pub fn key_id(&self) -> KeyId {
         KeyId::of(self.key.verifying_key())
     }
+
+    /// A manifest of the creator listing `images`, created at `created_at`,
+    /// a story's ending at `expires_at` if given, as envelope bytes.
+    pub fn manifest_with(
+        &self,
+        images: &[Image],
+        created_at: u64,
+        expires_at: Option<u64>,
+    ) -> Vec<u8> {
+        let mut manifest = Manifest::new(
+            self.account,
+            UnixTime::from_secs(created_at),
+            images.iter().map(Image::entry).collect(),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+        if let Some(expires_at) = expires_at {
+            manifest = manifest
+                .with_expiry(UnixTime::from_secs(expires_at))
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        manifest
+            .sign(&self.key)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .as_bytes()
+            .to_vec()
+    }
+
+    /// A manifest of the creator listing `images`, created at [`START`].
+    pub fn manifest(&self, images: &[Image]) -> Vec<u8> {
+        self.manifest_with(images, START, None)
+    }
+
+    /// A post of the creator with `blocks`, naming the manifest `manifest`
+    /// (envelope bytes), created at [`START`].
+    pub fn image_post(&self, manifest: &[u8], blocks: Vec<Block>) -> Vec<u8> {
+        self.image_post_at(manifest, blocks, START)
+    }
+
+    /// As [`Creator::image_post`], created at `created_at`.
+    pub fn image_post_at(&self, manifest: &[u8], blocks: Vec<Block>, created_at: u64) -> Vec<u8> {
+        self.sign(
+            &Post::new(
+                self.account,
+                UnixTime::from_secs(created_at),
+                Some(ContentId::of(manifest)),
+                blocks,
+            )
+            .unwrap_or_else(|err| panic!("{err}")),
+        )
+    }
 }
 
 pub fn text_block(text: &str) -> Block {
@@ -672,7 +940,9 @@ impl Site {
             .with_follow_graph(TestGraph)
             .with_account_standing(TestStanding)
             .with_account_exports(registry.account_exports())
-            .with_hub_directory(hub.clone());
+            .with_hub_directory(hub.clone())
+            .with_manifest_records(TestManifests)
+            .with_manifest_users(PostsManifests);
         if let Some(key) = media_key {
             state = state.with_extension(key);
         }
@@ -785,6 +1055,102 @@ impl Site {
         .execute(&self.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Records `envelope`, a manifest of `images` that `creator` signed, as
+    /// the media module would once its gate accepted it: received at the
+    /// hub clock now, with the hints of each image the scan found. Returns
+    /// the manifest id.
+    pub async fn accept_manifest(
+        &self,
+        creator: &Creator,
+        envelope: &[u8],
+        images: &[Image],
+    ) -> ContentId {
+        let signed = SignedManifest::from_bytes(envelope).unwrap_or_else(|err| panic!("{err}"));
+        let id = ContentId::of(envelope);
+        let expires_at = signed
+            .verify_retained(creator.key.verifying_key(), UnixTime::NEVER)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .contents()
+            .expires_at()
+            .map(|at| at.as_secs());
+        let received_at: i64 = sqlx::query_scalar(
+            "SELECT GREATEST((SELECT value FROM test_directory.system_time), value)
+             FROM test_directory.clock",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query(
+            "INSERT INTO test_media.manifests
+                 (manifest_id, account, signer, received_at, expires_at, envelope)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(&id.to_bytes()[..])
+        .bind(&creator.account.as_bytes()[..])
+        .bind(&signed.signer_key_id().as_bytes()[..])
+        .bind(received_at)
+        .bind(expires_at.map(|at| i64::try_from(at).unwrap_or(i64::MAX)))
+        .bind(envelope)
+        .execute(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        for (position, image) in images.iter().enumerate() {
+            let Some((width, height)) = image.size.filter(|_| image.role == ObjectRole::Original)
+            else {
+                continue;
+            };
+            let hints = hints_for(width, height);
+            sqlx::query(
+                "INSERT INTO test_media.hints (manifest_id, position, content_id, width, height,
+                                               blurhash, colour, luminance)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(&id.to_bytes()[..])
+            .bind(i32::try_from(position).unwrap_or(0))
+            .bind(&image.id.to_bytes()[..])
+            .bind(i32::try_from(width).unwrap_or(i32::MAX))
+            .bind(i32::try_from(height).unwrap_or(i32::MAX))
+            .bind(&hints.blurhash)
+            .bind(&hints.dominant_colour[..])
+            .bind(i16::try_from(hints.luminance).unwrap_or(0))
+            .execute(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        }
+        id
+    }
+
+    /// Deletes the manifest `manifest_id` as the media module does: under
+    /// its lock, held exclusively, it refuses while a post names the
+    /// manifest, and otherwise drops the envelope. Returns whether it
+    /// deleted the manifest.
+    pub async fn delete_manifest(&self, manifest_id: &ContentId) -> bool {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+            .bind(MANIFEST_LOCK_CLASS)
+            .bind(manifest_lock_key(manifest_id))
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let named = PostsManifests
+            .names_manifest(&mut tx, manifest_id)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        if !named {
+            sqlx::query("UPDATE test_media.manifests SET envelope = NULL WHERE manifest_id = $1")
+                .bind(&manifest_id.to_bytes()[..])
+                .execute(&mut *tx)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        !named
     }
 
     /// Moves the system time to `at`, so the next reading of the hub clock
@@ -1007,16 +1373,28 @@ impl Site {
         assert!(body.get("keys").is_none(), "{body:#}");
         let post = unb64(body["post"].as_str().unwrap_or_default());
         let record = unb64(body["publication"].as_str().unwrap_or_default());
-        let signer = SignedPost::from_bytes(&post)
-            .unwrap_or_else(|err| panic!("{err}"))
-            .signer_key_id();
+        let manifest = body["manifest"].as_str().map(unb64);
+        let mut signers = vec![
+            SignedPost::from_bytes(&post)
+                .unwrap_or_else(|err| panic!("{err}"))
+                .signer_key_id(),
+        ];
+        if let Some(manifest) = &manifest {
+            signers.push(
+                SignedManifest::from_bytes(manifest)
+                    .unwrap_or_else(|err| panic!("{err}"))
+                    .signer_key_id(),
+            );
+        }
+        signers.sort_unstable();
+        signers.dedup();
         let mut conn = self
             .pool
             .acquire()
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let standings = TestDirectory
-            .device_keys(&mut conn, &[signer])
+            .device_keys(&mut conn, &signers)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let mut device_keys = Vec::new();
@@ -1039,7 +1417,7 @@ impl Site {
         PublishedPost::verify_bytes(
             &record,
             &post,
-            None,
+            manifest.as_deref(),
             &directory,
             Some(&requested),
             None,

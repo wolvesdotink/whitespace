@@ -27,8 +27,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AnsweredStanding, AppState, FollowGraph, HubDirectory, KeyDirectory,
-    LimitClass, Problem, SignedRequest, limited,
+    AccountStanding, AnsweredStanding, AppState, FollowGraph, HubDirectory, ImageHints,
+    KeyDirectory, LimitClass, ManifestRecords, Problem, SignedRequest, limited,
 };
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -111,7 +111,9 @@ pub struct PublishedView {
 }
 
 /// One post as a viewer verifies it: the envelope and the record, exactly
-/// as the hub stores them.
+/// as the hub stores them, and for a post with images the manifest
+/// envelope and the hub's display hints. Every route that serves posts
+/// serves them in this shape.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostView {
     /// The post id, 66 lowercase hex digits.
@@ -120,6 +122,42 @@ pub struct PostView {
     pub post: String,
     /// The publication record, in base64url without padding.
     pub publication: String,
+    /// The media manifest envelope the post names (structure type 16 of
+    /// docs/protocol/storage.md), exactly as the hub accepted it, in
+    /// base64url without padding, or null for a post without media. A
+    /// viewer verifies it with the post (section 11, step 11), at the
+    /// manifest receipt time of the publication record.
+    pub manifest: Option<String>,
+    /// Hub data, outside every signature (section 10.4): the display hints
+    /// of each original of the manifest, one for each image block, in the
+    /// manifest's order. A viewer finds a block's hints by its original,
+    /// uses them only to draw a placeholder until it has verified the
+    /// image, and never for what the post says or shows. Empty for a post
+    /// without media.
+    pub display_hints: Vec<DisplayHints>,
+}
+
+/// The hub's display hints for one image (section 10.4 of
+/// docs/protocol/posts.md). Hub data: the creator did not sign them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DisplayHints {
+    /// The content id of the original, 66 lowercase hex digits, as the
+    /// image block names it.
+    pub original: String,
+    /// Width in pixels as the image is shown, after its EXIF orientation.
+    #[schema(minimum = 1)]
+    pub width: u32,
+    /// Height in pixels as the image is shown, after its EXIF orientation.
+    #[schema(minimum = 1)]
+    pub height: u32,
+    /// The blurhash of the image, 4 components along the longer side and 3
+    /// along the shorter, 4 by 4 for a square.
+    pub blurhash: String,
+    /// The dominant colour, `#rrggbb` in lowercase hex.
+    pub dominant_colour: String,
+    /// The mean relative luminance in thousandths: 0 is black, 1000 white.
+    #[schema(minimum = 0, maximum = 1000)]
+    pub luminance: u16,
 }
 
 /// The key directory's answers a viewer needs to verify the posts of an
@@ -130,7 +168,8 @@ pub struct PostView {
 pub struct DirectoryAnswers {
     /// A key standing envelope (structure type 49 of
     /// docs/protocol/directory.md), signed by the hub directory key, for
-    /// each device key that signed one of the posts, in ascending order of
+    /// each device key that signed one of the posts or their manifests, in
+    /// ascending order of
     /// key id, each in base64url without padding. Each is at most 43200
     /// seconds old when the hub sends it.
     pub key_standings: Vec<String>,
@@ -144,14 +183,11 @@ pub struct DirectoryAnswers {
 /// One post with its record and the directory answers that verify it.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostAnswer {
-    /// The post id, 66 lowercase hex digits.
-    pub post_id: String,
-    /// The post envelope, in base64url without padding.
-    pub post: String,
-    /// The publication record, in base64url without padding.
-    pub publication: String,
-    /// The directory answers for the post's signing key and the record's
-    /// media key.
+    /// The post, as every route serves posts.
+    #[serde(flatten)]
+    pub view: PostView,
+    /// The directory answers for the post's and its manifest's signing
+    /// keys and the record's media key.
     pub directory: DirectoryAnswers,
 }
 
@@ -373,6 +409,18 @@ fn newness(since: u64, seqs: &[u64], following: Option<u64>) -> Newness {
 
 // Views.
 
+fn hints_view(original: &ContentId, hints: &ImageHints) -> DisplayHints {
+    let [r, g, b] = hints.dominant_colour;
+    DisplayHints {
+        original: original.to_text(),
+        width: hints.width,
+        height: hints.height,
+        blurhash: hints.blurhash.clone(),
+        dominant_colour: format!("#{r:02x}{g:02x}{b:02x}"),
+        luminance: hints.luminance,
+    }
+}
+
 fn post_views(served: &Served) -> Vec<PostView> {
     served
         .posts
@@ -381,6 +429,15 @@ fn post_views(served: &Served) -> Vec<PostView> {
             post_id: post.post_id.to_text(),
             post: text::base64(&post.envelope),
             publication: text::base64(&post.record),
+            manifest: post
+                .manifest
+                .as_ref()
+                .map(|manifest| text::base64(&manifest.envelope)),
+            display_hints: post
+                .hints
+                .iter()
+                .map(|(original, hints)| hints_view(original, hints))
+                .collect(),
         })
         .collect()
 }
@@ -393,15 +450,27 @@ const READ_ATTEMPTS: usize = 3;
 
 /// Whether the directory's `standings` let the hub serve the post
 /// `post`: its signing key acts for its account, and no revocation is
-/// recorded at or before its receipt time (section 15).
+/// recorded at or before its receipt time (section 15), and the same for
+/// the key that signed its manifest, at the manifest's receipt time.
 fn eligible(standings: &[AnsweredStanding], post: &Eligibility) -> bool {
-    standings
-        .iter()
-        .find(|standing| standing.key_id == post.signer_key_id)
-        .is_some_and(|standing| {
-            standing.account == post.account
-                && standing.revoked_at.is_none_or(|r| r > post.received_at)
-        })
+    let holds = |key: KeyId, received_at| {
+        standings
+            .iter()
+            .find(|standing| standing.key_id == key)
+            .is_some_and(|standing| {
+                standing.account == post.account
+                    && standing.revoked_at.is_none_or(|r| r > received_at)
+            })
+    };
+    holds(post.signer_key_id, post.received_at)
+        && post
+            .manifest
+            .is_none_or(|(key, received_at)| holds(key, received_at))
+}
+
+/// The device keys a viewer needs standings for to verify `post`.
+fn signers_of(post: &Eligibility) -> impl Iterator<Item = KeyId> {
+    std::iter::once(post.signer_key_id).chain(post.manifest.map(|(key, _)| key))
 }
 
 /// The directory answers for one read attempt: one batch covering the
@@ -428,20 +497,8 @@ async fn directory_answers(
         return Ok(Some(DirectoryAnswers::default()));
     }
     let hub = hub(state)?;
-    let posts: Vec<Eligibility> = served
-        .posts
-        .iter()
-        .map(|post| Eligibility {
-            account: post.account,
-            signer_key_id: post.signer_key_id,
-            received_at: post.received_at,
-        })
-        .collect();
-    let mut signers: Vec<KeyId> = posts
-        .iter()
-        .chain(extra)
-        .map(|post| post.signer_key_id)
-        .collect();
+    let posts: Vec<Eligibility> = served.posts.iter().map(|post| post.eligibility()).collect();
+    let mut signers: Vec<KeyId> = posts.iter().chain(extra).flat_map(signers_of).collect();
     signers.sort_unstable();
     signers.dedup();
     let mut media: Vec<KeyId> = served.posts.iter().map(|p| p.media_key_id).collect();
@@ -455,7 +512,7 @@ async fn directory_answers(
     {
         return Ok(None);
     }
-    let sent: Vec<KeyId> = posts.iter().map(|post| post.signer_key_id).collect();
+    let sent: Vec<KeyId> = posts.iter().flat_map(signers_of).collect();
     let key_standings = answers
         .standings
         .iter()
@@ -500,6 +557,12 @@ fn hub(state: &AppState) -> Result<&dyn HubDirectory, Failure> {
         .ok_or(Failure::Internal("the app has no key directory that signs"))
 }
 
+fn records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
+    state
+        .manifest_records()
+        .ok_or(Failure::Internal("the app has no manifest records"))
+}
+
 fn graph(state: &AppState) -> Result<&dyn FollowGraph, Failure> {
     state
         .follow_graph()
@@ -526,25 +589,30 @@ fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
 /// 2. The post id in the path against the content id of the envelope's
 ///    raw bytes: `post_id_mismatch`.
 /// 3. The envelope layout.
-/// 4. Steps 4 to 11 of section 11 with the hub's own receipt time, its
-///    record of the signing key's standing and the hub clock:
-///    `wrong_signer`, `wrong_structure_type`, `unsupported_algorithm`,
-///    `bad_signature`, the payload's parse errors, `wrong_account`, then
-///    `media_not_supported` for a post that names a media manifest, then
-///    `not_yet_valid`.
+/// 4. Steps 4 to 11 of section 11 with the hub's own receipt times for
+///    the post and its manifest, its record of each signing key's
+///    standing and the hub clock: `wrong_signer`, `wrong_structure_type`,
+///    `unsupported_algorithm`, `bad_signature`, the payload's parse
+///    errors, `wrong_account`, `not_yet_valid`, then the manifest the post
+///    names: `manifest_mismatch` if the hub holds none of that id, then
+///    the manifest's own signer, signature and account, `expired`,
+///    `expiring_manifest` for a story's manifest, `unknown_source` and
+///    `media_mismatch` for an image block.
 /// 5. A post id that was deleted: `post_deleted`. One that was published:
 ///    200 with the first record, whose times never change.
-/// 6. The publish rule for every text block, in block order, with the
-///    block's index in `block`, then `too_long` for all text together.
+/// 6. The publish rule, in block order, with the block's index in
+///    `block`: `unsupported_block` and the text rules for each block, then
+///    `too_long` for all text together, then `unused_media` for an
+///    original no image block names, then for each image block in order
+///    `media_not_scanned` if the hub holds no pixel size for it and
+///    `aspect_mismatch` if its pixel size does not match the block's
+///    ratio (section 10.5).
 ///
 /// The hub then records the receipt time, read when the checks before the
 /// publication counter passed, and the publication time, read under the
 /// counter, both from the hub clock, and signs the publication record with
-/// the hub media key in the same step.
-///
-/// Posts with images are refused with `media_not_supported` for now: the
-/// hub does not scan media yet, and the posts module does not read
-/// manifests yet.
+/// the hub media key in the same step. The record names the manifest with
+/// the time the hub received it.
 #[utoipa::path(
     put,
     path = "/{post_id}",
@@ -583,15 +651,21 @@ fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
             description = "`wrong_signer`: the hub has no record of the post's signing key, the \
                            key is not a device key of the request's account, its revocation is \
                            recorded at or before the receipt time, or a hub key certificate the \
-                           hub retained names the key. `bad_signature`: the post's \
-                           signature does not verify. `wrong_account`: the post names another \
-                           account than the request.",
+                           hub retained names the key; the same for the manifest's signing key, \
+                           against the time the hub received the manifest. `bad_signature`: the \
+                           post's or the manifest's signature does not verify. `wrong_account`: \
+                           the post names another account than the request, or the manifest \
+                           another account than the post.",
             body = Problem,
             content_type = "application/problem+json",
         ),
         (
             status = 409,
-            description = "`post_deleted`: the post id was deleted and is never published again.",
+            description = "`post_deleted`: the post id was deleted and is never published again. \
+                           `manifest_mismatch`: the hub holds no manifest of the id the post \
+                           names: it never accepted one, or its account deleted it. \
+                           `media_not_scanned`: the hub accepted the manifest before it kept \
+                           pixel sizes; registering the manifest again scans its objects.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -604,12 +678,18 @@ fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
         (
             status = 422,
             description = "`not_yet_valid`: created at is more than 300 seconds after the hub \
-                           clock. `media_not_supported`: the post names a media manifest, which \
-                           the hub does not publish yet. `unsupported_block`, \
+                           clock. `expired`: the manifest's expiry has passed. \
+                           `expiring_manifest`: the manifest is a story's, with an expiry. \
+                           `unknown_source`: an image block names no original of the manifest. \
+                           `media_mismatch`: an image block names an original that is not an \
+                           image. `unsupported_block`, \
                            `invalid_characters`, `not_normalized`, `invalid_format`, \
                            `cluster_too_long`: a text block breaks the publish rule, with the \
                            block's index from 0 in `block`. `too_long`: the text blocks together \
-                           have more than 5000 grapheme clusters.",
+                           have more than 5000 grapheme clusters, or an alt text more than 1500. \
+                           `unused_media`: no image block names an original of the manifest. \
+                           `aspect_mismatch`: an image's pixel size does not match its block's \
+                           aspect ratio, with the block's index in `block`.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -652,6 +732,7 @@ async fn put_post(
         state.pool(),
         directory(&state)?,
         hub(&state)?,
+        records(&state)?,
         media_key(&state)?,
         &signed.caller(),
         &signed.signed_parts(),
@@ -749,6 +830,7 @@ async fn get_post(
             state.pool(),
             directory(&state)?,
             hub(&state)?,
+            records(&state)?,
             standing(&state)?,
             &post_id,
         )
@@ -766,12 +848,7 @@ async fn get_post(
         .into_iter()
         .next()
         .ok_or(Failure::Internal("a read served no post"))?;
-    Ok(Json(PostAnswer {
-        post_id: view.post_id,
-        post: view.post,
-        publication: view.publication,
-        directory,
-    }))
+    Ok(Json(PostAnswer { view, directory }))
 }
 
 /// Refuses a body on a signed route that takes none.
@@ -933,6 +1010,7 @@ async fn list_account_posts(
             state.pool(),
             directory(&state)?,
             hub(&state)?,
+            records(&state)?,
             standing(&state)?,
             &account,
             before,
@@ -1065,6 +1143,7 @@ async fn get_feed(
             state.pool(),
             directory(&state)?,
             hub(&state)?,
+            records(&state)?,
             graph(&state)?,
             standing(&state)?,
             &signed.caller().account(),
@@ -1248,6 +1327,8 @@ mod tests {
                                 media_key_id: KeyId::from_bytes([0; 32]),
                                 account: AccountId::from_bytes([0; 16]),
                                 received_at: ws_protocol::UnixTime::from_secs(0),
+                                manifest: None,
+                                hints: Vec::new(),
                             })
                             .collect(),
                     },
