@@ -362,10 +362,11 @@ enum FirstScan {
     NoHints,
 }
 
-/// A scanner whose first scan fails without a verdict and which accepts
-/// every later one.
+/// A scanner of which one scan, the one numbered `fails_at` from 1, fails
+/// without a verdict as `first` says, and which accepts every other one.
 struct FailsOnce {
     first: FirstScan,
+    fails_at: usize,
     calls: Mutex<usize>,
 }
 
@@ -381,7 +382,7 @@ impl Scanner for FailsOnce {
     fn scan(&self, _: &[u8], _: ImageType) -> Result<DisplayHints, DeriveError> {
         let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         *calls += 1;
-        if *calls > 1 {
+        if *calls != self.fails_at {
             return Ok(test_hints());
         }
         drop(calls);
@@ -402,6 +403,7 @@ impl Scanner for FailsOnce {
 async fn a_scan_without_a_verdict_keeps_nothing(pool: PgPool, first: FirstScan) {
     let scanner = Arc::new(FailsOnce {
         first,
+        fails_at: 1,
         calls: Mutex::new(0),
     });
     let storage = Arc::new(FakeStorage::new());
@@ -1350,6 +1352,8 @@ async fn verdicts_kept_before_the_hints_are_removed_and_scanned_again(pool: PgPo
     for (scanner, verdict) in [
         ("ws-imaging r1 earlier", "accepted"),
         ("ws-imaging r1 earlier", "image_location_metadata"),
+        // What `main` kept between the two changes: revision 2, no hints.
+        ("ws-imaging r2 earlier", "accepted"),
     ] {
         sqlx::query(
             "INSERT INTO media.scanned_objects (content_id, size, media_type, scanner, verdict)
@@ -1442,6 +1446,71 @@ async fn registering_again_answers_the_first_receipt_when_an_object_is_gone(pool
     }
     // Nothing is scanned while an object is absent, so no hints are kept.
     assert_eq!(hints_of(&site.pool, &[ContentId::of(&envelope)]).await, []);
+}
+
+/// A scan for the hints that could not run is no finding about the
+/// objects: a provider that is not ready goes back to the caller as on a
+/// first registration, and the next registration gets the hints.
+#[sqlx::test(migrations = false)]
+async fn registering_again_answers_unavailable_while_the_provider_is_not_ready(pool: PgPool) {
+    let (site, _) = site_with(pool, Arc::new(ImageScanner::new()), 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let (envelope, images) = two_images(&quill);
+    for (bytes, _) in &images {
+        site.storage.put(bytes);
+    }
+    let first = site.register(&quill, &envelope).await;
+    first.assert_status(StatusCode::CREATED);
+    let id = ContentId::of(&envelope);
+    let kept = hints_of(&site.pool, &[id]).await;
+    sqlx::query("DELETE FROM media.scanned_objects")
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    site.storage.state().unavailable = true;
+    site.register(&quill, &envelope)
+        .await
+        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    assert_eq!(hints_of(&site.pool, &[id]).await, []);
+
+    site.storage.state().unavailable = false;
+    let again = site.register(&quill, &envelope).await;
+    again.assert_status(StatusCode::OK);
+    assert_eq!(again.body["received_at"], first.body["received_at"]);
+    assert_eq!(hints_of(&site.pool, &[id]).await, kept);
+}
+
+/// A scanner panic during the scan for the hints answers 500, as on a
+/// first registration, and the next registration scans again.
+#[sqlx::test(migrations = false)]
+async fn registering_again_answers_a_scanner_panic_as_an_internal_error(pool: PgPool) {
+    let scanner = Arc::new(FailsOnce {
+        first: FirstScan::Panics,
+        fails_at: 2,
+        calls: Mutex::new(0),
+    });
+    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
+    let quill = site.creator(account(1), 1).await;
+    let bytes = object(1, 100);
+    site.storage.put(&bytes);
+    let envelope = quill.manifest(&[&bytes]);
+    let first = site.register(&quill, &envelope).await;
+    first.assert_status(StatusCode::CREATED);
+    sqlx::query("DELETE FROM media.scanned_objects")
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+
+    let reply = site.register(&quill, &envelope).await;
+    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(kept_verdicts(&site.pool).await, 0);
+
+    let again = site.register(&quill, &envelope).await;
+    again.assert_status(StatusCode::OK);
+    assert_eq!(again.body["received_at"], first.body["received_at"]);
+    let hints = hints_of(&site.pool, &[ContentId::of(&envelope)]).await;
+    assert_eq!(hints.len(), 1);
 }
 
 /// The same when the scanner now refuses an object it once accepted: the
