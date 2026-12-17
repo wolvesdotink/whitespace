@@ -1,6 +1,6 @@
 # ws-posts
 
-The posts module: publishing, reading and deleting posts with text and images, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, the follow graph through the `FollowGraph`, which the social module implements, the manifests posts name and the display hints of their images through the `ManifestRecords`, which the media module implements, and the signed directory answers it serves next to posts through the `HubDirectory`, which the directory module implements.
+The posts module: publishing, reading and deleting posts with text and images, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, the follow graph through the `FollowGraph`, which the social module implements, the manifests posts name and the display hints of their images through the `ManifestRecords`, which the media module implements, and the signed directory answers it serves next to posts through the `HubDirectory`, which the directory module implements. It answers other modules through two interfaces of ws-core: `ManifestUsers`, whether a post names a manifest, for the media module, and `PublishedPosts`, whether a post id names a published post that is not deleted and whose it is, for the likes of the social module.
 
 The crate docs (`cargo doc -p ws-posts --open`) hold the full rules. This file is the short version.
 
@@ -193,6 +193,7 @@ These are the choices of the first version. The project owner may change any of 
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
 | Reading other modules' records | Interfaces in ws-core (`KeyDirectory`, `FollowGraph`) that identity and social implement, wired in by `ws-api` | Events: a revocation must be seen inside the publishing transaction, under a lock |
+| Telling the social module about posts | `PublishedPosts` of ws-core: a like takes the post id lock shared through `lock_post` and reads the post's account, so a deletion of the post waits for it. The social module removes the likes of a deleted post on `posts.post_deleted` | Events alone (`posts.post_published` into a copy of the post's account in the social module): the copy would lag behind the post, and a like could land after the deletion's event had been handled |
 | Reading manifests | Through `ManifestRecords` of ws-core, which the media module implements, in the publication transaction | Calling `ws-imaging` or the provider from this module: it would fetch and decode every image again, on the publication request |
 | Order of the media checks | Section 11 with the manifest, then section 12.1, all in `ws-protocol`, then the aspect ratio | A check of the manifest before `not_yet_valid` of the post: section 11 puts the manifest last |
 | A manifest the hub does not hold | `manifest_mismatch` (409), at step 11 | A code of its own: a viewer without the envelope fails the same step the same way |
@@ -237,7 +238,7 @@ These are the choices of the first version. The project owner may change any of 
 | `posts.post_published` | `{"post_id": "…", "account": "…"}` |
 | `posts.post_deleted` | `{"post_id": "…", "account": "…"}` |
 
-A retry, a second deletion, and a refused or failed request publish nothing. The module subscribes to one event, `identity.account_deleted`, and its handler publishes nothing.
+A retry, a second deletion, and a refused or failed request publish nothing. The module subscribes to one event, `identity.account_deleted`, and its handler publishes nothing. `PostDeleted` is defined in ws-core, so that the social module can subscribe to it and remove the post's likes without depending on this crate. An account deletion publishes no `posts.post_deleted` for the account's posts: the social module removes the likes of a deleted account's posts in its own handler of `identity.account_deleted`.
 
 ## Account deletion
 

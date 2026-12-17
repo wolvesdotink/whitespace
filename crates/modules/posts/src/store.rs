@@ -67,6 +67,12 @@
 //! - A deletion of a post takes the post id lock, then the shared lock on
 //!   its account's standing through [`AccountStanding::lock_standing`],
 //!   which an account deletion waits for.
+//! - A like of the social module takes the post id lock shared, through
+//!   [`ws_core::PublishedPosts::lock_post`] ([`lock_published`]), then the
+//!   shared locks on the standing of the liker and the post's account,
+//!   then rows of its own schema, which no transaction of this module
+//!   takes. Shared post id locks do not wait for each other, and a
+//!   publication or deletion of the post waits for them.
 //! - The media module takes a manifest's lock first, exclusive to register
 //!   or delete it, then account rows, device key rows and the clock row.
 //!   A deletion asks [`names_manifest`] under the lock, a plain read of
@@ -1393,6 +1399,53 @@ pub(crate) async fn names_manifest(
     .bind(&manifest_id.to_bytes()[..])
     .fetch_one(&mut *conn)
     .await
+}
+
+/// Takes the advisory lock of `post_id` shared for the rest of the
+/// transaction, see [`ws_core::PublishedPosts::lock_post`], and returns
+/// the post's account if the hub published the post and did not delete
+/// it. The publication and the deletion of a post take the same lock
+/// exclusively, so they wait for this one, and it waits for them.
+pub(crate) async fn lock_published(
+    conn: &mut PgConnection,
+    post_id: &ContentId,
+) -> Result<Option<AccountId>, Failure> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
+        .bind(POST_LOCK_CLASS)
+        .bind(post_lock_key(post_id))
+        .execute(&mut *conn)
+        .await?;
+    let account: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT account FROM posts.posts WHERE post_id = $1 AND NOT deleted")
+            .bind(&post_id.to_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+    account
+        .map(|bytes| text::account_from_db(&bytes))
+        .transpose()
+}
+
+/// The accounts of the posts of `post_ids` that the hub published and did
+/// not delete. Locks nothing.
+pub(crate) async fn published_accounts(
+    conn: &mut PgConnection,
+    post_ids: &[ContentId],
+) -> Result<Vec<(ContentId, AccountId)>, Failure> {
+    let ids: Vec<Vec<u8>> = post_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT post_id, account FROM posts.posts WHERE post_id = ANY($1) AND NOT deleted",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter()
+        .map(|(post_id, account)| {
+            Ok((
+                text::post_id_from_db(post_id)?,
+                text::account_from_db(account)?,
+            ))
+        })
+        .collect()
 }
 
 // Account deletion.
