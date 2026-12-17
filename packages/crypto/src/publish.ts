@@ -61,24 +61,49 @@ const MAX_WAIT = 300;
 const SIGNED_WITHIN = 10;
 
 /**
- * How long after `sentAt`, by the device clock, a signed request may still
- * change the hub's state:
- *
- * - The hub refuses a request with `expired` once its clock is more than
- *   300 seconds past the request's signed time (identity protocol sections
- *   10.6 and 11), and checks that when the request reaches the handler.
- * - The handler may commit until `WS_API_REQUEST_TIMEOUT_SECS` later, when
- *   the hub drops it. The default is 30 seconds; the client cannot read the
- *   operator's setting and assumes the default.
- * - The device clock may run up to 300 seconds ahead of the hub's, the
- *   window the hub allows. The client cannot measure that either, and
- *   assumes it.
- * - The signed time is at most `SIGNED_WITHIN` seconds after `sentAt`.
- *
- * So no copy changes anything later than 300 + 30 + 300 + 10 seconds after
- * `sentAt`, while the device clock does not jump forward in between.
+ * The hub's window for the signed time of a request, in seconds: it
+ * refuses one with `expired` once its clock reads more than this after the
+ * signed time, and with `not_yet_valid` while the signed time is more than
+ * this after its clock (identity protocol section 10.6).
  */
-export const LATE_REQUEST_SECS = 300 + 30 + 300 + SIGNED_WITHIN;
+const MAX_SKEW = 300;
+
+/**
+ * The hub's `WS_API_REQUEST_TIMEOUT_SECS` this module assumes: its
+ * default. A handler that accepted a request may commit until this long
+ * after it started, when the timeout layer drops it
+ * (`middleware::timeout` in `bins/ws-api`). The client cannot read the
+ * operator's setting. A test ties this to the default in the settings
+ * table of the root README.
+ */
+export const HUB_REQUEST_TIMEOUT_SECS = 30;
+
+/**
+ * How long after `sentAt` a copy of a signed request may still commit,
+ * in seconds by the hub's clock:
+ *
+ * - The signed time is at most `SIGNED_WITHIN` seconds after `sentAt`.
+ * - The hub checks the age when the request reaches the handler
+ *   (`check_fresh` in `crates/modules/identity/src/store.rs`), and takes
+ *   it while its clock, in whole seconds, reads at most `MAX_SKEW` after
+ *   the signed time: so until one second later than that.
+ * - The handler may commit until `HUB_REQUEST_TIMEOUT_SECS` after it
+ *   started, which was before the check.
+ *
+ * 10 + 300 + 1 + 30 = 341.
+ */
+const LAST_COMMIT_SECS = SIGNED_WITHIN + MAX_SKEW + 1 + HUB_REQUEST_TIMEOUT_SECS;
+
+/**
+ * How long after `sentAt`, by the device clock, a registration may still
+ * change the hub's state: `LAST_COMMIT_SECS`, plus `MAX_SKEW` because the
+ * device clock may run that far ahead of the hub's. The deletion that
+ * `giveUp` sends from then on is signed by the device clock, and the hub
+ * refuses it with `not_yet_valid` while the device clock runs further
+ * ahead, so a wrong device clock makes the answer late, not wrong.
+ * 341 + 300 = 641.
+ */
+export const LATE_REQUEST_SECS = LAST_COMMIT_SECS + MAX_SKEW;
 
 /** One image of a pending post: the original described, and how the post shows it. */
 export interface PendingImage {

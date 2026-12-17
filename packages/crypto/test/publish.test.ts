@@ -932,7 +932,7 @@ describe("abandoning", () => {
       throw new TypeError("offline");
     });
     await run(prepared(draftWith([], "Only words.")));
-    expect(LATE_REQUEST_SECS).toBe(640);
+    expect(LATE_REQUEST_SECS).toBe(641);
     expect(await abandon()).toEqual({
       kind: "in_flight",
       pending: drafts.current(),
@@ -1161,10 +1161,15 @@ describe("abandoning", () => {
       pending: drafts.current(),
       after: LATE_REQUEST_SECS - 40,
     });
-    advance(LATE_REQUEST_SECS - 40);
+    // 640 seconds after: a copy may still commit (10 + 300 + 1 + 30 by
+    // the hub's clock, which may be 300 seconds behind the device's).
+    advance(600);
+    world.once("PUT /media/manifests/", () => problem(409, "storage_full"));
+    expect(await abandon()).toEqual({ kind: "in_flight", pending: drafts.current(), after: 1 });
+    advance(1);
     expect(await abandon()).toEqual({ kind: "abandoned" });
     // No registration then: the deletion alone settles it.
-    expect(world.sent("PUT /media/manifests/")).toHaveLength(2);
+    expect(world.sent("PUT /media/manifests/")).toHaveLength(3);
     expect(world.sent("DELETE /media/manifests/")).toHaveLength(1);
   });
 
