@@ -100,3 +100,58 @@ export function exifLocation(): Uint8Array {
   view.setUint32(52, 0, true);
   return chunk("eXIf", block);
 }
+
+/** A TIFF block, little endian, whose first directory holds one SHORT `tag` of `value`. */
+function tiffShort(tag: number, value: number): Uint8Array {
+  const block = new Uint8Array(8 + 2 + 12 + 4);
+  const view = new DataView(block.buffer);
+  block.set([0x49, 0x49, 0x2a, 0x00]);
+  view.setUint32(4, 8, true);
+  view.setUint16(8, 1, true);
+  view.setUint16(10, tag, true);
+  view.setUint16(12, 3, true);
+  view.setUint32(14, 1, true);
+  view.setUint16(18, value, true);
+  view.setUint32(22, 0, true);
+  return block;
+}
+
+/** An `eXIf` chunk with an EXIF orientation, as `exif_orientation` in the ws-imaging tests. */
+export function exifOrientation(value: number): Uint8Array {
+  return chunk("eXIf", tiffShort(0x0112, value));
+}
+
+/** A PNG `tEXt` chunk. An `Author` names a person: personal metadata the hub refuses. */
+export function text(keyword: string, value: string): Uint8Array {
+  return chunk("tEXt", new TextEncoder().encode(`${keyword}\0${value}`));
+}
+
+/**
+ * `jpeg` with an APP1 segment holding an EXIF orientation right after its
+ * start-of-image marker, as `jpeg_with_exif` in the ws-imaging tests.
+ */
+export function jpegOriented(jpeg: Uint8Array, orientation: number): Uint8Array<ArrayBuffer> {
+  const body = concat([new TextEncoder().encode("Exif\0\0"), tiffShort(0x0112, orientation)]);
+  const segment = new Uint8Array(4);
+  segment.set([0xff, 0xe1]);
+  new DataView(segment.buffer).setUint16(2, body.length + 2);
+  return concat([jpeg.subarray(0, 2), segment, body, jpeg.subarray(2)]);
+}
+
+/**
+ * A PNG whose header claims `width` by `height` and whose image data is a
+ * few bytes: the hub refuses its size before it decodes anything.
+ */
+export function pngClaiming(width: number, height: number): Uint8Array<ArrayBuffer> {
+  const header = new Uint8Array(13);
+  const view = new DataView(header.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  header.set([8, 2, 0, 0, 0], 8);
+  return concat([
+    signature,
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(new Uint8Array(4))),
+    chunk("IEND", new Uint8Array()),
+  ]);
+}

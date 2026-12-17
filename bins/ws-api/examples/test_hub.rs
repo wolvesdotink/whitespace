@@ -14,7 +14,9 @@
 //! `http://127.0.0.1:PORT/hosted-storage`. Whatever drops the database
 //! removes that directory too: the hub when it stops, and `--drop` after
 //! a killed hub. The directory answers for
-//! that one provider. Every rate limit is off, since every
+//! that one provider. The account byte limit and the upload limit are the
+//! defaults of `ws-api`, or what `WS_STORAGE_MAX_ACCOUNT_BYTES` and
+//! `WS_STORAGE_MAX_UPLOADS` give, for a test of those limits. Every rate limit is off, since every
 //! client of the tests comes from 127.0.0.1, except the budgets that
 //! `WS_API_RATE_LIMIT_<CLASS>` settings give, as for `ws-api`: a test that
 //! wants to see a 429 sets one.
@@ -276,6 +278,19 @@ fn certificate(
     })
 }
 
+/// The storage limits: the defaults, or `WS_STORAGE_MAX_ACCOUNT_BYTES` and
+/// `WS_STORAGE_MAX_UPLOADS`.
+fn storage_limits() -> Result<ws_media::Limits, Error> {
+    let mut limits = ws_media::Limits::default();
+    if let Ok(bytes) = std::env::var("WS_STORAGE_MAX_ACCOUNT_BYTES") {
+        limits.max_stored_bytes = bytes.parse()?;
+    }
+    if let Ok(uploads) = std::env::var("WS_STORAGE_MAX_UPLOADS") {
+        limits.max_uploads = uploads.parse()?;
+    }
+    Ok(limits)
+}
+
 /// Where the hub of `database` keeps its objects.
 fn storage_path(database: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("{database}_storage"))
@@ -325,7 +340,7 @@ async fn serve(base: &str, database: &str) -> Result<(), Error> {
         base_url: format!("{address}{}", STORAGE_PATH),
         grant_key,
         retired_grant_key: None,
-        limits: ws_media::Limits::default(),
+        limits: storage_limits()?,
         sweep_interval: std::time::Duration::from_secs(300),
         meter_interval: std::time::Duration::from_secs(3600),
         meter_lock_timeout: ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
