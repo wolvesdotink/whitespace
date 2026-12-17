@@ -43,6 +43,35 @@ const DEFAULT_WAIT = 5;
 /** The longest wait this module passes on from a `Retry-After`. */
 const MAX_WAIT = 300;
 
+/**
+ * The most seconds between the device time stored as `sentAt` and the
+ * signed time of the request sent after it: the signer reads the clock
+ * right after the save that stores `sentAt` answers, and `stamp` stores
+ * again until a save answers within `SIGNED_WITHIN - 1` seconds, plus one
+ * for a second that turns in between.
+ */
+const SIGNED_WITHIN = 10;
+
+/**
+ * How long after `sentAt`, by the device clock, a signed request may still
+ * change the hub's state:
+ *
+ * - The hub refuses a request with `expired` once its clock is more than
+ *   300 seconds past the request's signed time (identity protocol sections
+ *   10.6 and 11), and checks that when the request reaches the handler.
+ * - The handler may commit until `WS_API_REQUEST_TIMEOUT_SECS` later, when
+ *   the hub drops it. The default is 30 seconds; the client cannot read the
+ *   operator's setting and assumes the default.
+ * - The device clock may run up to 300 seconds ahead of the hub's, the
+ *   window the hub allows. The client cannot measure that either, and
+ *   assumes it.
+ * - The signed time is at most `SIGNED_WITHIN` seconds after `sentAt`.
+ *
+ * So no copy changes anything later than 300 + 30 + 300 + 10 seconds after
+ * `sentAt`, while the device clock does not jump forward in between.
+ */
+export const LATE_REQUEST_SECS = 300 + 30 + 300 + SIGNED_WITHIN;
+
 /** One image of a pending post: the original described, and how the post shows it. */
 export interface PendingImage {
   /** The content id of the original, 66 lowercase hex digits. */
@@ -81,6 +110,35 @@ export type UploadState =
   | { readonly step: "held" };
 
 /**
+ * A signed manifest, and what the hub may know of it.
+ *
+ * - `registered`: the hub accepted it.
+ * - `sentAt`: the device time before the latest registration of it whose
+ *   answer did not come, or came as a server failure, or null if none
+ *   did. A copy of that request may still reach the hub until `sentAt`
+ *   plus `LATE_REQUEST_SECS`. While it is null and `registered` is false,
+ *   the hub has no copy and will get none.
+ */
+export interface PendingManifest {
+  readonly envelope: string;
+  readonly id: string;
+  readonly registered: boolean;
+  readonly sentAt: number | null;
+}
+
+/**
+ * The signed post. `sentAt` is the device time before the latest copy of
+ * it whose answer did not come, or came as a server failure, or null if
+ * none did: a copy may still reach the hub until `sentAt` plus
+ * `LATE_REQUEST_SECS`.
+ */
+export interface PendingSignedPost {
+  readonly envelope: string;
+  readonly id: string;
+  readonly sentAt: number | null;
+}
+
+/**
  * Everything a retry of a publication needs, as plain JSON: store it with
  * `JSON.stringify` and give it back to `publishPost` as it was. The image
  * bytes are not in it: `publishPost` asks for them by content id.
@@ -104,23 +162,20 @@ export interface PendingPost {
   readonly provider: { readonly id: string; readonly baseUrl: string } | null;
   /** By content id, one per original. */
   readonly uploads: Readonly<Record<string, UploadState>>;
-  /**
-   * The signed manifest, once signed. `registered` is true once the hub
-   * accepted it. Until then the hub may or may not have it.
-   */
-  readonly manifest: {
-    readonly envelope: string;
-    readonly id: string;
-    readonly registered: boolean;
-  } | null;
+  /** The signed manifest, once signed. */
+  readonly manifest: PendingManifest | null;
   /**
    * The signed post, from its signing until an answer proves that the hub
    * holds no copy of it and never will (`postAnswers`). While it is set the
    * hub may have published it, so nothing else is signed in its place.
    */
-  readonly post: { readonly envelope: string; readonly id: string } | null;
-  /** Manifests this value signed and gave up, for `abandonPost` to delete. */
-  readonly retired: readonly string[];
+  readonly post: PendingSignedPost | null;
+  /**
+   * Manifests this value signed, may have sent, and gave up: the next run
+   * or `abandonPost` deletes them at the hub. One never sent is dropped
+   * when it is given up.
+   */
+  readonly retired: readonly PendingManifest[];
 }
 
 /** What `preparePost` and `revisePost` return. */
@@ -255,10 +310,14 @@ export function revisePost(
   };
 }
 
-function retire(pending: PendingPost): readonly string[] {
-  return pending.manifest === null
-    ? pending.retired
-    : Object.freeze([...pending.retired, pending.manifest.id]);
+/** The retired manifests of `pending` with its manifest given up too. */
+function retire(pending: PendingPost): readonly PendingManifest[] {
+  const manifest = pending.manifest;
+  // A manifest the hub has no copy of, and will get none of, needs nothing.
+  if (manifest === null || (!manifest.registered && manifest.sentAt === null)) {
+    return pending.retired;
+  }
+  return Object.freeze([...pending.retired, manifest]);
 }
 
 /** Why a publication stopped and can go on unchanged later. */
@@ -272,7 +331,13 @@ export type RetryReason =
   /** An earlier upload under the same grant may still be running (binding section 5.5). */
   | "upload_running"
   /** An answer that should not come, such as an object missing again right after its upload. */
-  | "unexpected";
+  | "unexpected"
+  /**
+   * A registration of a manifest this value gave up may still reach the
+   * hub, and the hub would not refuse it now: wait until no copy can
+   * arrive (`LATE_REQUEST_SECS`), then the manifest can be deleted for good.
+   */
+  | "in_flight";
 
 /** A refusal that needs the person or the app to change something. */
 export interface Refusal {
@@ -581,6 +646,154 @@ function concat(chunks: readonly Uint8Array[], length: number): Uint8Array {
   return out;
 }
 
+/**
+ * Reads the device clock and stores the reading with `store`, before a
+ * request that `sentAt` describes. The signer reads the clock again when
+ * the request goes, right after this answers, so this stores again until a
+ * save answers within `SIGNED_WITHIN - 1` seconds of its reading: the
+ * signed time is then at most `SIGNED_WITHIN` seconds after `sentAt`.
+ * `taken` if the store holds another value, `slow` if three saves in a row
+ * were slower.
+ */
+async function stamp(
+  clock: Clock,
+  store: (sentAt: number) => Promise<boolean>,
+): Promise<"stored" | "taken" | "slow"> {
+  for (let tries = 0; tries < 3; tries += 1) {
+    const sentAt = clock();
+    if (!(await store(sentAt))) return "taken";
+    if (clock() < sentAt + SIGNED_WITHIN) return "stored";
+  }
+  return "slow";
+}
+
+/** Whether an answer came from the hub's handler or before it: no copy of that request is left. */
+function answered(error: ApiError): boolean {
+  return error instanceof ApiProblem && error.status < 500;
+}
+
+/**
+ * Whether the hub refused a registration in a way it refuses every copy
+ * of the same envelope, now and later: its checks of the bytes (400, 413,
+ * and the signature, key and account of the manifest, 403), its scan,
+ * whose verdict it keeps for the content id, a time already past (the hub
+ * clock never goes back), or an account it deleted (410). Media module
+ * README, "Registering a manifest".
+ */
+function neverRegisters(error: ApiProblem): boolean {
+  if ([400, 403, 410, 413].includes(error.status)) return true;
+  if (error.status !== 422) return false;
+  const code = knownCode(error, mediaProblemCodes);
+  return (
+    code === "expired" ||
+    code === "unsupported_location" ||
+    code === "media_type_not_supported" ||
+    (code?.startsWith("image_") ?? false)
+  );
+}
+
+/** What giving up one manifest came to. */
+type GivenUp =
+  /** The hub holds no live copy, and a late copy of a registration is refused. */
+  | { readonly kind: "gone" }
+  /** A post the hub published names it, so it stays. */
+  | { readonly kind: "in_use" }
+  /** A registration may still arrive, and the hub would take it now: try again in `after` seconds. */
+  | { readonly kind: "wait"; readonly after: number }
+  /** A request failed, see `error`. */
+  | { readonly kind: "failed"; readonly error: ApiError }
+  /** The store was too slow to bound a request's signed time (`stamp`): nothing was sent. */
+  | { readonly kind: "slow" }
+  /** The store holds another value. */
+  | { readonly kind: "superseded" };
+
+interface GiveUpOptions {
+  readonly client: ApiClient;
+  readonly clock: Clock;
+  readonly signal: AbortSignal | undefined;
+  /** Stores `manifest` in place of the retired manifest with its id: false if the store took another value. */
+  readonly update: (manifest: PendingManifest) => Promise<boolean>;
+}
+
+/**
+ * Gives up one retired manifest, so that the hub keeps no live copy and
+ * no copy still in flight registers it later.
+ *
+ * A deletion of an id the hub never registered answers
+ * `manifest_not_found` and leaves no record, so it proves nothing while a
+ * registration may be in flight. Such a manifest is first registered here,
+ * with the same envelope, and then deleted: the hub keeps the deleted id,
+ * and answers every later copy with `manifest_deleted`. Once no copy can
+ * arrive (`LATE_REQUEST_SECS` after `sentAt`) the deletion alone settles
+ * it, and a manifest never sent needs nothing.
+ */
+async function giveUp(options: GiveUpOptions, given: PendingManifest): Promise<GivenUp> {
+  const { client, clock, signal } = options;
+  let manifest = given;
+  const store = async (next: PendingManifest) => {
+    if (!(await options.update(next))) return false;
+    manifest = next;
+    return true;
+  };
+  if (
+    !manifest.registered &&
+    manifest.sentAt !== null &&
+    clock() < manifest.sentAt + LATE_REQUEST_SECS
+  ) {
+    const before = manifest.sentAt;
+    const stamped = await stamp(clock, (sentAt) => store({ ...manifest, sentAt }));
+    if (stamped === "taken") return { kind: "superseded" };
+    if (stamped === "slow") return { kind: "slow" };
+    const answer = await client.put("/media/manifests/{manifest_id}", {
+      path: { manifest_id: manifest.id },
+      body: { manifest: manifest.envelope },
+      ...(signal !== undefined && { signal }),
+    });
+    if (answer.ok) {
+      if (!(await store({ ...manifest, registered: true, sentAt: null }))) {
+        return { kind: "superseded" };
+      }
+    } else {
+      const error = answer.error;
+      // This copy is settled: only the earlier ones may still arrive.
+      if (answered(error) && !(await store({ ...manifest, sentAt: before }))) {
+        return { kind: "superseded" };
+      }
+      if (!(error instanceof ApiProblem)) return { kind: "failed", error };
+      if (error.is("manifest_deleted") || neverRegisters(error)) return { kind: "gone" };
+      if (error.status === 401 || error.status === 429 || error.status >= 500) {
+        return { kind: "failed", error };
+      }
+      // `objects_missing`, `storage_full`, `size_mismatch`, `hash_mismatch`,
+      // `not_yet_valid` and codes this client does not know: the hub may
+      // take a later copy.
+      return { kind: "wait", after: Math.max(1, before + LATE_REQUEST_SECS - clock()) };
+    }
+  }
+  if (!manifest.registered && manifest.sentAt === null) return { kind: "gone" };
+  const answer = await client.delete("/media/manifests/{manifest_id}", {
+    path: { manifest_id: manifest.id },
+    ...(signal !== undefined && { signal }),
+  });
+  if (answer.ok) return { kind: "gone" };
+  const error = answer.error;
+  if (error instanceof ApiProblem && error.is("manifest_in_use")) return { kind: "in_use" };
+  // Registered and then not found: the account's rows were erased. Not
+  // registered: no copy can arrive any more.
+  if (error instanceof ApiProblem && error.is("manifest_not_found")) return { kind: "gone" };
+  return { kind: "failed", error };
+}
+
+/** `list` with `manifest` in place of the entry with its id. */
+function replaced(
+  list: readonly PendingManifest[],
+  manifest: PendingManifest,
+): readonly PendingManifest[] {
+  return Object.freeze(
+    list.map((other) => (other.id === manifest.id ? Object.freeze(manifest) : other)),
+  );
+}
+
 /** A run of `publishPost`, with the value it advances. */
 class Run {
   pending: PendingPost;
@@ -592,8 +805,6 @@ class Run {
   readonly #granted = new Set<string>();
   /** Content ids for which this run replaced a grant it found spent. */
   readonly #regranted = new Set<string>();
-  /** Whether a copy of `pending.post` may have been sent before the next one. */
-  #postSent = true;
 
   constructor(options: PublishOptions) {
     this.#o = options;
@@ -721,23 +932,56 @@ class Run {
     }
   }
 
-  /** Deletes the manifests this value gave up. A deleted or unknown one is gone. */
+  /**
+   * Stores `sentAt` with `next` before a request that may then leave the
+   * device (`stamp`), or ends the run with `superseded`.
+   */
+  async sending(next: (sentAt: number) => Partial<PendingPost>): Promise<void> {
+    const stamped = await stamp(this.#o.clock, async (sentAt) => {
+      await this.set(next(sentAt));
+      return true;
+    });
+    // The saves were too slow to bound the signed time by `sentAt`.
+    if (stamped !== "stored") this.retry("unexpected");
+  }
+
+  /** Gives up the manifests this value retired (`giveUp`), before anything else is sent. */
   async deleteRetired(): Promise<void> {
-    for (const id of this.pending.retired) {
+    for (const given of this.pending.retired) {
       this.checkAbort();
-      const answer = await this.#o.client.delete("/media/manifests/{manifest_id}", {
-        path: { manifest_id: id },
-        ...(this.#o.signal !== undefined && { signal: this.#o.signal }),
-      });
-      if (
-        !answer.ok &&
-        !(answer.error instanceof ApiProblem && answer.error.is("manifest_not_found"))
-      ) {
-        this.failed(answer.error);
+      const result = await giveUp(
+        {
+          client: this.#o.client,
+          clock: this.#o.clock,
+          signal: this.#o.signal,
+          update: async (manifest) => {
+            await this.set({ retired: replaced(this.pending.retired, manifest) });
+            return true;
+          },
+        },
+        given,
+      );
+      switch (result.kind) {
+        case "gone":
+          await this.set({
+            retired: Object.freeze(this.pending.retired.filter((other) => other.id !== given.id)),
+          });
+          break;
+        case "in_use":
+          this.refuse("manifest_in_use");
+          break;
+        case "wait":
+          this.retry("in_flight", result.after);
+          break;
+        case "failed":
+          this.failed(result.error);
+          break;
+        case "slow":
+          this.retry("unexpected");
+          break;
+        case "superseded":
+          throw new Stop({ kind: "superseded" });
       }
-      await this.set({
-        retired: Object.freeze(this.pending.retired.filter((other) => other !== id)),
-      });
     }
   }
 
@@ -926,21 +1170,27 @@ class Run {
             envelope: toBase64Url(signed.envelope),
             id: signed.manifestIdText,
             registered: false,
+            sentAt: null,
           }),
         });
         continue;
       }
       this.progress("registering");
+      await this.sending((sentAt) => ({ manifest: Object.freeze({ ...manifest, sentAt }) }));
       const answer = await this.#o.client.put("/media/manifests/{manifest_id}", {
         path: { manifest_id: manifest.id },
         body: { manifest: manifest.envelope },
         ...(this.#o.signal !== undefined && { signal: this.#o.signal }),
       });
       if (answer.ok) {
-        await this.set({ manifest: Object.freeze({ ...manifest, registered: true }) });
+        await this.set({
+          manifest: Object.freeze({ ...manifest, registered: true, sentAt: null }),
+        });
         return;
       }
       const error = answer.error;
+      // This copy is settled: only an earlier one may still arrive.
+      if (answered(error)) await this.set({ manifest: manifest });
       if (error instanceof ApiProblem) {
         const objects = error.read().objects ?? [];
         if (
@@ -983,15 +1233,18 @@ class Run {
           },
         );
         await this.set({
-          post: Object.freeze({ envelope: toBase64Url(signed.envelope), id: signed.postIdText }),
+          post: Object.freeze({
+            envelope: toBase64Url(signed.envelope),
+            id: signed.postIdText,
+            sentAt: null,
+          }),
         });
-        // No copy of this post went out yet.
-        this.#postSent = false;
         continue;
       }
       this.progress("publishing");
-      const first = !this.#postSent;
-      this.#postSent = true;
+      // No other copy may be at the hub or on its way.
+      const first = post.sentAt === null;
+      await this.sending((sentAt) => ({ post: Object.freeze({ ...post, sentAt }) }));
       const answer = await this.#o.client.put("/posts/{post_id}", {
         path: { post_id: post.id },
         body: { post: post.envelope },
@@ -1021,6 +1274,8 @@ class Run {
         continue;
       }
       if (postStanding(error, first) === "not_published") await this.set({ post: null });
+      // This copy is settled: only an earlier one may still arrive.
+      else if (answered(error)) await this.set({ post });
       this.failed(error);
     }
   }
@@ -1062,9 +1317,9 @@ export async function publishPost(options: PublishOptions): Promise<PublishResul
 /** What `abandonPost` found. */
 export type Abandoned =
   /**
-   * The hub holds no manifest of the pending post, and no post. One copy of
-   * a text post sent before the abandon may still reach the hub, see
-   * `abandonPost`.
+   * The hub holds no live manifest of the pending post and no post, and no
+   * request sent before can change that: a late registration finds its
+   * manifest deleted, and a late text post can no longer arrive.
    */
   | { readonly kind: "abandoned" }
   /**
@@ -1072,14 +1327,26 @@ export type Abandoned =
    * there is nothing to give up. `postId` is its id, if this value signed it.
    */
   | { readonly kind: "published"; readonly postId: string | null }
-  /** The hub could not be reached or asked to wait: call again with `pending`. */
-  | { readonly kind: "retry"; readonly pending: PendingPost; readonly error: ApiError }
+  /**
+   * A copy of the text post, or of a registration the hub would take now,
+   * may still reach the hub. Call again with `pending` after `after`
+   * seconds: the post may be published by then, and if not, it never will.
+   */
+  | { readonly kind: "in_flight"; readonly pending: PendingPost; readonly after: number }
+  /**
+   * The hub could not be reached or asked to wait, or the store was too
+   * slow: call again with `pending`. `error` is the hub's answer, if one
+   * came.
+   */
+  | { readonly kind: "retry"; readonly pending: PendingPost; readonly error: ApiError | null }
   /** The store holds a newer value: read it, and abandon that one. */
   | { readonly kind: "superseded" };
 
 export interface AbandonOptions {
-  /** A client of the hub that signs with the session of the account. */
+  /** A client of the hub that signs with the session of the account, reading `clock`. */
   readonly client: ApiClient;
+  /** The device clock, the one the client's signer reads. */
+  readonly clock: Clock;
   /** The value as the store holds it now. */
   readonly pending: PendingPost;
   /** The store's compare and set, as for `publishPost`. */
@@ -1091,24 +1358,21 @@ export interface AbandonOptions {
  * Gives up a pending post. It takes the value first (`abandoned`, one
  * revision on), so a run of `publishPost` on it sends nothing more and no
  * later run publishes it. Then, if a post was signed, it asks the hub for
- * it with the public `GET /posts/{post_id}`: a post the hub serves, or one
- * it deleted, answers `published`; only `post_not_found` lets it go on.
- * Then it deletes the manifest and every manifest the value gave up, so
- * their leases end and the provider can drop the bytes. A manifest a
+ * it with the public `GET /posts/{post_id}`. A post the hub serves answers
+ * `published`. A post it deleted is not served, so the abandon goes on and
+ * deletes the manifests. A text post that may still be on its way answers
+ * `in_flight` until no copy can arrive (`LATE_REQUEST_SECS` after it was
+ * sent), and the next call asks the hub again. A post with images does not
+ * wait: a copy that arrives after its manifest's deletion is refused.
+ *
+ * Then it gives up the manifest and every manifest the value retired, so
+ * their leases end and the provider can drop the bytes, and no
+ * registration still in flight brings one back (`giveUp`). A manifest a
  * published post names is kept by the hub (`manifest_in_use`), and this
  * answers `published`.
- *
- * After `abandoned`, one thing remains possible: a copy of the post that a
- * run sent before the abandon took the value, still in flight, reaches the
- * hub later. A post with images then names a deleted manifest and is
- * refused. A text post can be published: the hub accepts the request that
- * carries it until 300 seconds after the request's signed time by the hub
- * clock (identity protocol section 10.6), at most 600 seconds after it was
- * sent while the device clock is within the hub's window. After that,
- * `abandoned` is final.
  */
 export async function abandonPost(options: AbandonOptions): Promise<Abandoned> {
-  const { client, signal } = options;
+  const { client, clock, signal } = options;
   let left = options.pending;
   const set = async (next: Partial<PendingPost>): Promise<boolean> => {
     const value = Object.freeze({ ...left, ...next, revision: left.revision + 1 });
@@ -1116,40 +1380,62 @@ export async function abandonPost(options: AbandonOptions): Promise<Abandoned> {
     left = value;
     return true;
   };
+  const failed = (error: ApiError): Abandoned => ({ kind: "retry", pending: left, error });
   if (!(await set({ abandoned: true }))) return { kind: "superseded" };
   const post = left.post;
   if (post !== null) {
+    // Read before the question: a copy that committed by then is served.
+    const asked = clock();
     const answer = await client.get("/posts/{post_id}", {
       path: { post_id: post.id },
       ...(signal !== undefined && { signal }),
     });
     if (answer.ok) return { kind: "published", postId: post.id };
-    // A deleted post is not served either: its manifest is no longer in use.
     const error = answer.error;
     if (!(error instanceof ApiProblem && error.status === 404 && error.is("post_not_found"))) {
       return { kind: "retry", pending: left, error };
     }
-  }
-  const ids = [...left.retired, ...(left.manifest === null ? [] : [left.manifest.id])];
-  for (const id of ids) {
-    const answer = await client.delete("/media/manifests/{manifest_id}", {
-      path: { manifest_id: id },
-      ...(signal !== undefined && { signal }),
-    });
-    if (!answer.ok) {
-      const error = answer.error;
-      if (error instanceof ApiProblem && error.is("manifest_in_use")) {
-        return { kind: "published", postId: post?.id ?? null };
-      }
-      if (!(error instanceof ApiProblem && error.is("manifest_not_found"))) {
-        return { kind: "retry", pending: left, error };
-      }
+    // A text post names no manifest whose deletion would stop a late copy:
+    // only time does.
+    const due = post.sentAt === null ? null : post.sentAt + LATE_REQUEST_SECS;
+    if (left.manifest === null && due !== null && asked < due) {
+      return { kind: "in_flight", pending: left, after: due - asked };
     }
-    const next = {
-      retired: Object.freeze(left.retired.filter((other) => other !== id)),
-      ...(left.manifest?.id === id && { manifest: null }),
-    };
-    if (!(await set(next))) return { kind: "superseded" };
+  }
+  if (left.manifest !== null && !(await set({ manifest: null, retired: retire(left) }))) {
+    return { kind: "superseded" };
+  }
+  for (const given of left.retired) {
+    const result = await giveUp(
+      {
+        client,
+        clock,
+        signal,
+        update: (manifest) => set({ retired: replaced(left.retired, manifest) }),
+      },
+      given,
+    );
+    switch (result.kind) {
+      case "gone":
+        if (
+          !(await set({
+            retired: Object.freeze(left.retired.filter((other) => other.id !== given.id)),
+          }))
+        ) {
+          return { kind: "superseded" };
+        }
+        break;
+      case "in_use":
+        return { kind: "published", postId: post?.id ?? null };
+      case "wait":
+        return { kind: "in_flight", pending: left, after: result.after };
+      case "failed":
+        return failed(result.error);
+      case "slow":
+        return { kind: "retry", pending: left, error: null };
+      case "superseded":
+        return { kind: "superseded" };
+    }
   }
   return { kind: "abandoned" };
 }

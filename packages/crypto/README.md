@@ -186,7 +186,7 @@ This package holds the client side of media below the app's screens: signing man
 | `preparePost(crypto, draft)` | Checks a `PostDraft` with `checkPostDraft` and returns a `PendingPost`, or the first fault with its block. |
 | `revisePost(crypto, pending, draft)` | A changed draft as a new `PendingPost`. A change of text keeps the manifest; a change of images gives it up. Refused while a signed post may be at the hub, and after an abandon. |
 | `publishPost(options)` | Advances a `PendingPost` from wherever it stopped. Returns `published`, `retry` with a reason and the seconds to wait, `refused` with a code, its objects and its block, `aborted`, `superseded` when another run or an abandon took the value, or `abandoned`. |
-| `abandonPost({ client, pending, save })` | Takes the value, asks the hub for a signed post, and deletes the manifests of the pending post. Says `published` if the hub has the post or keeps a manifest for it. |
+| `abandonPost({ client, clock, pending, save })` | Takes the value, asks the hub for a signed post, and gives up the manifests of the pending post. Says `published` if the hub has the post or keeps a manifest for it, and `in_flight` while a copy sent before may still arrive. |
 | `imagesOf(post, displayHints)` | The image blocks of a `VerifiedPost` with what the signed manifest says of each, and the hub's hints as `hub`. |
 | `hintsFit(hints, width, height)` | Whether the hub's hints agree with the decoded image. |
 | `directoryAddresses(client, viewer)` | The base URLs of a provider from `GET /directory/providers/{provider_id}`, verified with the hub directory key. |
@@ -240,10 +240,16 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | `PUT /posts/{post_id}` | 200 or 201 | `published` | fake; real |
 | `PUT /posts/{post_id}` | 409 `manifest_mismatch`, 422 `media_not_scanned` | the same manifest registered again, at most twice per run, and the same post | fake |
 | `PUT /posts/{post_id}` | any other refusal | `refused` with the code; the post is kept or cleared by "Convergence" below | fake, one test per row |
-| `DELETE /media/manifests/{manifest_id}` | 204, 404 `manifest_not_found` | gone | fake; real |
+| `PUT /media/manifests/{manifest_id}`, giving up a manifest a registration may still reach (below) | 200 or 201 | registered, then deleted | fake; real |
+| the same | 409 `manifest_deleted`; 400, 403 and 413 with any code; 410 `account_deleted`; 422 `expired`, `unsupported_location`, `media_type_not_supported` and the scan refusals: the hub refuses every copy of this envelope, now and later | gone, no deletion needed | fake, one test per code |
+| the same | 409 `objects_missing`, `storage_full`; 422 `size_mismatch`, `hash_mismatch`, `not_yet_valid`; a code this client does not know: the hub may take a later copy | a run: `retry`, `in_flight`; `abandonPost`: `in_flight`; both with the seconds until no copy can arrive | fake |
+| the same | 401 `wrong_signer` | a run: `refused`, `device_not_accepted`; `abandonPost`: `retry` | fake |
+| the same | 429, 5xx, another 401, no answer | `retry` | fake |
+| `DELETE /media/manifests/{manifest_id}` | 204 | gone | fake; real |
+| `DELETE /media/manifests/{manifest_id}` | 404 `manifest_not_found` | gone: the manifest was registered, so the account's rows were erased, or no registration of it can still arrive | fake; real |
 | `DELETE /media/manifests/{manifest_id}` | 409 `manifest_in_use`, by `abandonPost` | `published` | fake |
 | `GET /posts/{post_id}`, by `abandonPost` | 200 | `published` | fake; real |
-| `GET /posts/{post_id}`, by `abandonPost` | 404 `post_not_found` | the manifests are deleted | fake; real |
+| `GET /posts/{post_id}`, by `abandonPost` | 404 `post_not_found` | a text post that may still arrive: `in_flight`; otherwise the manifests are given up | fake; real |
 | `GET /posts/{post_id}`, by `abandonPost` | anything else | `retry` | fake |
 
 The real hub reaches no answer the fake covers alone without a wait or a fault the test cannot cause: an expired grant at the provider needs 15 minutes, and `reservation_lost` and `provider_failure` need a failing store.
@@ -273,11 +279,11 @@ Decision: this module sends to `https:` addresses only, and `http:` only on loop
 
 ### Convergence
 
-`PendingPost` holds everything a retry needs and is plain JSON: its revision, whether it was abandoned, the blocks, the provider of the grants, each upload's state, the signed manifest and whether the hub accepted it, the signed post, and the manifests it gave up. The app's draft store owns it. `publishPost` stores each new value before any request that value describes, so a run that stops anywhere, a crash included, finds the manifest and post it may have sent and sends the same ones again. The manifest and the post are signed once; a second run sends the same envelopes and the hub answers 200. An object the provider holds is never uploaded again.
+`PendingPost` holds everything a retry needs and is plain JSON: its revision, whether it was abandoned, the blocks, the provider of the grants, each upload's state, the signed manifest with whether the hub accepted it and when its registration was last sent, the signed post with when it was last sent, and the manifests it gave up. The app's draft store owns it. `publishPost` stores each new value before any request that value describes, so a run that stops anywhere, a crash included, finds the manifest and post it may have sent and sends the same ones again. The manifest and the post are signed once; a second run sends the same envelopes and the hub answers 200. An object the provider holds is never uploaded again.
 
 #### One run at a time
 
-Each value is one revision past the value it was made from, and `save` is a compare and set: the store keeps a value only if it still holds the revision before it, and answers whether it did (`SavePending`). `publishPost` and `abandonPost` take the value by storing it one revision on before their first request. A run or an abandon whose `save` answers false sends nothing more and ends with `superseded`. So of two runs on one value, the second stops at once; a run that read a newer value takes over, and the older stops at its next save. A run stores a value before every request that sends something new (a grant used, a manifest or a post signed), so a request the older run still has in flight repeats something the newer run's value holds, and the hub and the provider take a repeat as one.
+Each value is one revision past the value it was made from, and `save` is a compare and set: the store keeps a value only if it still holds the revision before it, and answers whether it did (`SavePending`). `publishPost` and `abandonPost` take the value by storing it one revision on before their first request. A run or an abandon whose `save` answers false sends nothing more and ends with `superseded`. So of two runs on one value, the second stops at once; a run that read a newer value takes over, and the older stops at its next save. A run stores a value before every request (a grant used, a manifest or a post sent), so a request the older run still has in flight is one the newer value knows of: an upload or a registration of the same bytes, which the provider and the hub take as one, or a request whose subject the newer value gives up, which "Requests still in flight" below settles.
 
 What the contract asks of a store:
 
@@ -286,21 +292,51 @@ What the contract asks of a store:
 
 Decision: the claim is a revision in the value and a compare and set in the store. Rejected: a Web Lock per draft, which React Native and Node do not have, and which says nothing to a run in a tab that never asked for it.
 
+#### Requests still in flight
+
+A request that left the device can reach the hub after the run that sent it stopped, after an abandon, and after a revision. The rule: once a request may have left the device, giving up its subject is final only when the hub's own state makes a late copy harmless, or when a late copy can no longer arrive.
+
+So the manifest and the post carry `sentAt`, the device time stored before each registration or post request, and put back to the time before it once an answer below 500 shows that this copy is settled. While `sentAt` is null, no copy is at the hub or on its way.
+
+How long a copy can still change the hub (`LATE_REQUEST_SECS`, 640 seconds after `sentAt` by the device clock):
+
+- The hub checks a request's signed time when its handler verifies it, and refuses it with `expired` from 300 seconds after that time by the hub clock (identity protocol sections 10.6 and 11, `check_fresh` in `crates/modules/identity/src/store.rs`). The hub clock never goes back.
+- A request it accepted can still commit until `WS_API_REQUEST_TIMEOUT_SECS` after the request reached the handler, when the timeout layer drops the handler (`middleware::timeout` in `bins/ws-api/src/middleware.rs`; 30 seconds by default). The client cannot read the operator's setting and assumes the default. A commit already sent to the database when the handler is dropped can land a moment later.
+- The device clock may run up to 300 seconds ahead of the hub's, the window the hub allows for a request. The client cannot measure the difference and assumes it is within that window.
+- The signer reads the clock right after the save of `sentAt` answers. `publishPost` and `abandonPost` store `sentAt` again until a save answers within 9 seconds of its reading, so the signed time is at most 10 seconds after `sentAt`. A store slower than that three times in a row stops the request: `retry`.
+
+So while the device clock is within 300 seconds of the hub's and does not jump forward, and the hub runs with the default timeout, no copy changes anything later than 300 + 30 + 300 + 10 = 640 seconds after `sentAt`.
+
+What each subject needs:
+
+| Subject | A late copy | What makes giving it up final |
+|---|---|---|
+| A manifest never sent (`sentAt` null, not registered) | none | nothing: it is dropped |
+| A registered manifest | a repeat of the registration answers `manifest_deleted` once the manifest is deleted | its deletion, 204 |
+| A manifest sent and not known to be registered | registers it, if it arrives before a deletion: a deletion of an id the hub never registered answers 404 `manifest_not_found` and leaves no record | registering it with the same envelope, then deleting it, so the hub keeps the deleted id and refuses the late copy with `manifest_deleted`; or a refusal of that registration that the hub gives every copy; or, from `sentAt` + 640 on, the deletion alone |
+| A post with images | is refused once its manifest is deleted: the hub publishes a post under the manifest's lock and deletes the manifest under the same lock, so either the deletion sees the post (`manifest_in_use`) or the publication finds no manifest | the deletion of its manifest |
+| A text post | is published, as nothing else at the hub refers to it | `GET /posts/{post_id}` answering 404 at `sentAt` + 640 or later, by a clock read before the request |
+
+`giveUp` in `src/publish.ts` does the third row for the abandon and for a run that meets a retired manifest. A post the hub took but withholds, because the key that signed it was revoked at its receipt time, is not served either, so `abandonPost` finds it absent; for a post with images the manifest's `manifest_in_use` still says `published`.
+
+Decision: a manifest that may be in flight is registered and then deleted. Rejected: a deletion of an id the hub has not seen that leaves a record refusing a later registration. That is a change to the media module and the storage protocol, and every such deletion would keep a row for good, made by any request of the account. The cost of the choice here: the registration applies a lease, so the objects stay charged until it ends (`WS_MEDIA_LEASE_DAYS`, 7 days by default) although the manifest is deleted. Also rejected: waiting 640 seconds after `sentAt` and deleting then, which applies no lease but makes every abandon or revision of a value whose registration got no answer wait up to that long.
+
 #### The state machine
 
-Each original: `needs_grant`, `granted` (with `sent` once an upload under it may have reached the provider, and the rounds of `grant_in_use`), `held`. The manifest: none, signed, registered. The post: none, signed. Beside them, the retired manifests and `abandoned`.
+Each original: `needs_grant`, `granted` (with `sent` once an upload under it may have reached the provider, and the rounds of `grant_in_use`), `held`. The manifest: none, signed (with `sentAt`), registered. The post: none, signed (with `sentAt`). Beside them, the retired manifests, each with its envelope, `registered` and `sentAt`, and `abandoned`.
 
 | Request | Sent when | Answer | Lost answer |
 |---|---|---|---|
-| `DELETE /media/manifests/{manifest_id}` | at the start, for each retired manifest | 204 or `manifest_not_found`: removed from `retired` | `retry`, the manifest stays retired |
+| `PUT /media/manifests/{manifest_id}` | at the start, for each retired manifest sent and not registered, until `sentAt` + 640, after `sentAt` is stored | 200 or 201: registered, then the deletion below. A refusal the hub gives every copy: removed from `retired`. A refusal a later copy may not get: `retry`, `in_flight` | `retry`, `sentAt` kept |
+| `DELETE /media/manifests/{manifest_id}` | then, for each retired manifest registered, or sent more than 640 seconds before | 204 or `manifest_not_found`: removed from `retired` | `retry`, the manifest stays retired |
 | `POST /media/grants` | an original is `needs_grant` | `granted`, `sent` false. A grant that has already expired by the device clock: `device_clock` | `retry`; the next run asks again, and an unused grant expires |
 | `POST {base}/v1/uploads` | `granted`, after `sent` is stored | 204: `held`. See "Upload and download" for the other codes | `HEAD` at once: 200 is `held`, otherwise `retry` with `sent` kept |
 | `HEAD {base}/v1/objects/{id}` | `granted` with `sent` | 200: `held`. 404: upload | `retry` |
-| `PUT /media/manifests/{manifest_id}` | all `held`, the manifest signed and stored | 200 or 201: registered. `manifest_deleted`: `abandoned`, nothing new is signed | `retry`; the next run sends the same manifest |
-| `PUT /posts/{post_id}` | registered (or no images), the post signed and stored | 200 or 201: `published`. A refusal: by `postAnswers`, below | `retry`; the next run sends the same post |
-| `GET /posts/{post_id}` | by `abandonPost`, if a post is signed | 200: `published`. 404 `post_not_found`: go on | `retry` |
+| `PUT /media/manifests/{manifest_id}` | all `held`, the manifest signed and stored, after `sentAt` is stored | 200 or 201: registered, `sentAt` null. `manifest_deleted`: `abandoned`, nothing new is signed. Any answer below 500: `sentAt` put back | `retry`, `sentAt` kept; the next run sends the same manifest |
+| `PUT /posts/{post_id}` | registered (or no images), the post signed and stored, after `sentAt` is stored | 200 or 201: `published`. A refusal: by `postAnswers`, below; any answer below 500 puts `sentAt` back | `retry`, `sentAt` kept; the next run sends the same post |
+| `GET /posts/{post_id}` | by `abandonPost`, if a post is signed | 200: `published`. 404 `post_not_found`: a text post with `sentAt` less than 640 seconds before the clock read before the request is `in_flight`; otherwise go on | `retry` |
 
-A refusal of the post clears it only when the answer proves that the hub holds no copy and will take none. The first copy of a post, refused with a readable answer below 500 other than 429, proves that, as no other copy went out; `post_deleted` is the exception, as below. For a later copy, `postAnswers` in `src/publish.ts` holds the meaning of each code of the posts module, by the order of the hub's checks (posts module README, "Publishing"):
+A refusal of the post clears it only when the answer proves that the hub holds no copy and will take none. The first copy of a post, refused with a readable answer below 500 other than 429, proves that, as no other copy went out or may arrive (`sentAt` was null before it); `post_deleted` is the exception, as below. For a later copy, `postAnswers` in `src/publish.ts` holds the meaning of each code of the posts module, by the order of the hub's checks (posts module README, "Publishing"):
 
 | Code | A later copy refused with it means |
 |---|---|
@@ -318,23 +354,27 @@ While the post is kept, `revisePost` refuses with `post_signed`, and a `refused`
 What may change after which step:
 
 - Before a manifest is signed, anything.
-- After the manifest is signed, the text and the language (`revisePost` keeps the manifest). A change of images gives the manifest up: it goes to `retired`, and the next run deletes it at the hub before it registers a new one. Uploads the provider holds stay `held`.
+- After the manifest is signed, the text and the language (`revisePost` keeps the manifest). A change of images gives the manifest up: one never sent is dropped, any other goes to `retired`, and the next run gives it up at the hub, as "Requests still in flight" says, before it sends anything else. Uploads the provider holds stay `held`.
 - While a signed post is kept, nothing: the hub may have published it.
 - After an abandon, nothing: `publishPost` answers `abandoned` and sends nothing, and `revisePost` refuses with `abandoned`.
 
 #### Abandoning
 
-`abandonPost` takes the value (`abandoned`, one revision on), so no run publishes it from then on. If a post is signed, it asks the hub for it with the public `GET /posts/{post_id}`, which a device that was signed out can still send: a post the hub serves answers `published`, and only 404 `post_not_found` lets it go on. Then it deletes the manifest and every retired one. The provider drops the bytes when their leases end. Uploads that no manifest names need nothing: their upload hold ends after six hours (storage protocol section 10.3). If the hub refuses a delete with `manifest_in_use`, a post names the manifest, and `abandonPost` answers `published`. Any other failure answers `retry` with the value to abandon again.
+`abandonPost` takes the value (`abandoned`, one revision on), so no run publishes it from then on. If a post is signed, it asks the hub for it with the public `GET /posts/{post_id}`, which a device that was signed out can still send: a post the hub serves answers `published`, and only 404 `post_not_found` lets it go on. A post the hub deleted is not served, so the abandon goes on too. A text post that may still arrive answers `in_flight` with the seconds to wait, and the next call asks the hub again. Then it gives up the manifest and every retired one, as "Requests still in flight" says. The provider drops the bytes when their leases end. Uploads that no manifest names need nothing: their upload hold ends after six hours (storage protocol section 10.3). If the hub refuses a deletion with `manifest_in_use`, a post names the manifest, and `abandonPost` answers `published`. Any other failure answers `retry` with the value to abandon again.
+
+Every row follows from the rule of "Requests still in flight":
 
 | State when abandoned | What `abandonPost` does |
 |---|---|
-| Nothing signed | deletes the retired manifests: `abandoned` |
-| Manifest signed or registered, no post | deletes it and the retired ones: `abandoned` |
-| Post signed (sent or not) | `GET /posts/{post_id}`: 200 is `published`; 404 goes on to delete the manifests, where `manifest_in_use` is `published` |
-| A run in flight | the run's next save fails, and it ends with `superseded`. A manifest registration or a post it has in flight: see below |
+| Nothing signed | gives up the retired manifests: `abandoned` |
+| Manifest signed, never sent | drops it, gives up the retired ones: `abandoned` |
+| Manifest sent, not known to be registered | registers it, then deletes it, so a registration still in flight gets `manifest_deleted`; from `sentAt` + 640 on, deletes it only: `abandoned`. A refusal of the registration that a later copy may not get: `in_flight` |
+| Manifest registered, no post | deletes it and gives up the retired ones: `abandoned` |
+| Text post signed, never sent or every copy answered | `GET /posts/{post_id}`: 200 is `published`; 404 is `abandoned` |
+| Text post sent, an answer missing | `GET /posts/{post_id}`: 200 is `published`; 404 before `sentAt` + 640 is `in_flight`, and from then on `abandoned` |
+| Post with images signed (sent or not) | `GET /posts/{post_id}`: 200 is `published`; 404 goes on to delete the manifest, where `manifest_in_use` is `published`. A copy that arrives after the deletion is refused, so no wait |
+| A run in flight | the run's next save fails, and it ends with `superseded`. What it has in flight: the rows above, by the `sentAt` it stored before it sent |
 | Already abandoned | the same steps again; deleted manifests count as gone |
-
-What remains possible after `abandoned`: a copy of the post that a run sent before the abandon took the value, still in flight, reaches the hub later. A post with images then finds its manifest deleted and is refused (`manifest_mismatch`): the hub orders a deletion and a publication of a post that names the manifest by the manifest's lock, so either the deletion sees the post (`manifest_in_use`, and the abandon answers `published`) or the publication sees no manifest. A text post can be published. The hub accepts the request that carries it until 300 seconds after the request's signed time by the hub clock, and refuses it with `expired` after that (identity protocol section 10.6). While the device clock is within the hub's window of 300 seconds, that is at most 600 seconds after the device sent it. A post the hub took but withholds, because the key that signed it was revoked at its receipt time, is not served either, so `abandonPost` finds it absent; for a post with images the manifest's `manifest_in_use` still says `published`.
 
 Decision: the abandon asks the hub before it gives anything up, as the app's "Edit the post" does for a text post. Rejected: answering from the value alone, which called a published text post abandoned.
 

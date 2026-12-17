@@ -326,9 +326,14 @@ test("Chromium sends every media request of the client to a hub on another origi
     save: drafts.save,
   });
   expect(stopped).toMatchObject({ kind: "retry", reason: "network" });
-  expect(await abandonPost({ client, pending: drafts.current(), save: drafts.save })).toEqual({
-    kind: "abandoned",
-  });
+  expect(
+    await abandonPost({
+      client,
+      clock: systemClock,
+      pending: drafts.current(),
+      save: drafts.save,
+    }),
+  ).toEqual({ kind: "abandoned" });
 
   // The third grant in ten minutes: 429, and the wait comes from Retry-After.
   const third = png(16, 16, 43);

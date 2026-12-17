@@ -21,10 +21,12 @@ import {
   type PublishResult,
   preparePost,
   publishPost,
+  revisePost,
   type Session,
   systemClock,
   type WhitespaceCrypto,
 } from "../src/index.ts";
+import { LATE_REQUEST_SECS } from "../src/publish.ts";
 import { Drafts } from "./drafts.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
 import { exifLocation, png } from "./png.ts";
@@ -121,30 +123,82 @@ function transport(log: Log, cut?: string): FetchFunction {
   };
 }
 
-function publisher(account: Account, image: Uint8Array, fetch: FetchFunction) {
+/**
+ * Publishes a value: `pending`, put in `drafts`, or with none what `drafts`
+ * holds. `images` are the bytes the person picked, one or several.
+ */
+function publisher(
+  account: Account,
+  images: Uint8Array | readonly Uint8Array[],
+  fetch: FetchFunction,
+  drafts = new Drafts(),
+) {
   const client = createApiClient({
     baseUrl: running().url,
     allowCleartextSigning: true,
     signer: account.session.signer(),
     fetch,
   });
-  const drafts = new Drafts();
-  return (pending: PendingPost) =>
+  const byId = new Map(
+    (images instanceof Uint8Array ? [images] : images).map((b) => [crypto.contentIdText(b), b]),
+  );
+  return (pending?: PendingPost) =>
     publishPost({
       crypto,
       session: account.session,
       client,
       fetch,
       clock: systemClock,
-      pending: drafts.put(pending),
-      bytes: async () => image,
+      pending: pending === undefined ? drafts.current() : drafts.put(pending),
+      bytes: async (id) => byId.get(id) ?? new Uint8Array(),
       save: drafts.save,
     });
 }
 
-function abandon(account: Account, pending: PendingPost) {
-  const drafts = new Drafts();
-  return abandonPost({ client: account.client, pending: drafts.put(pending), save: drafts.save });
+function abandon(account: Account, pending: PendingPost, drafts = new Drafts()) {
+  return abandonPost({
+    client: account.client,
+    clock: systemClock,
+    pending: drafts.put(pending),
+    save: drafts.save,
+  });
+}
+
+/**
+ * A transport that holds the first request whose `METHOD path` starts with
+ * `held` until `release` is called, as a slow network does, and then sends
+ * it as signed. `arrived` resolves when the request is held.
+ */
+function holding(held: string) {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reached: () => void = () => undefined;
+  const arrived = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  let waiting = true;
+  const fetch: FetchFunction = async (input, init) => {
+    const url = new URL(String(input));
+    if (waiting && `${init.method ?? "GET"} ${url.pathname}`.startsWith(held)) {
+      waiting = false;
+      reached();
+      await gate;
+    }
+    return globalThis.fetch(url, init);
+  };
+  return { fetch, arrived, release: () => release() };
+}
+
+/** Whether the hub serves the manifest `id` to its account. */
+async function served(account: Account, id: string): Promise<boolean> {
+  const read = await account.client.get("/media/manifests/{manifest_id}", {
+    path: { manifest_id: id },
+  });
+  if (read.ok) return true;
+  if (read.error.kind === "problem" && read.error.is("manifest_not_found")) return false;
+  throw new Error(read.error.message);
 }
 
 function expectPublished(result: PublishResult): Extract<PublishResult, { kind: "published" }> {
@@ -327,4 +381,76 @@ test("an abandoned post leaves no manifest at the hub", async () => {
   expect(!read.ok && read.error.kind === "problem" && read.error.is("manifest_not_found")).toBe(
     true,
   );
+});
+
+describe("a request still on its way when the post is given up", () => {
+  test("an abandon during the registration leaves no manifest, and the late copy is refused", async () => {
+    const author = await newAccount();
+    const image = png(16, 16, 21);
+    const drafts = new Drafts();
+    const hold = holding("PUT /media/manifests/");
+    const run = publisher(author, image, hold.fetch, drafts)(prepared(image));
+    await hold.arrived;
+    const id = drafts.current().manifest?.id;
+    if (id === undefined) throw new Error("no manifest was signed");
+    expect(await abandon(author, drafts.current(), drafts)).toEqual({ kind: "abandoned" });
+    hold.release();
+    // The held registration arrives after the deletion: manifest_deleted.
+    expect(await run).toEqual({ kind: "superseded" });
+    expect(await served(author, id)).toBe(false);
+  });
+
+  test("a revision during the registration leaves only the new manifest", async () => {
+    const author = await newAccount();
+    const [image, replacement] = [png(16, 16, 22), png(16, 16, 23)];
+    const drafts = new Drafts();
+    const hold = holding("PUT /media/manifests/");
+    const first = publisher(author, image, hold.fetch, drafts)(prepared(image));
+    await hold.arrived;
+    const given = drafts.current().manifest?.id;
+    if (given === undefined) throw new Error("no manifest was signed");
+    const revised = revisePost(crypto, drafts.current(), draftOf(replacement));
+    if (!revised.ok || !(await drafts.save(revised.pending))) throw new Error("not revised");
+    const second = expectPublished(await publisher(author, [image, replacement], fetch, drafts)());
+    hold.release();
+    expect(await first).toEqual({ kind: "superseded" });
+    expect(await served(author, given)).toBe(false);
+    expect(await served(author, second.pending.manifest?.id ?? "")).toBe(true);
+  });
+
+  test("a text post on its way is not called abandoned, and is published once it lands", async () => {
+    const author = await newAccount();
+    const drafts = new Drafts();
+    const hold = holding("PUT /posts/");
+    const text = preparePost(crypto, { blocks: [{ kind: "text", text: "Still on its way." }] });
+    if (!text.ok) throw new Error(text.fault.code);
+    const run = publisher(author, [], hold.fetch, drafts)(text.pending);
+    await hold.arrived;
+    const during = await abandon(author, drafts.current(), drafts);
+    if (during.kind !== "in_flight") throw new Error(`expected in_flight, got ${during.kind}`);
+    expect(during.after).toBeGreaterThan(LATE_REQUEST_SECS - 10);
+    hold.release();
+    const published = expectPublished(await run);
+    expect(await abandon(author, drafts.current(), drafts)).toEqual({
+      kind: "published",
+      postId: published.postId,
+    });
+  });
+
+  test("a post with images that lands after its manifest was deleted is refused", async () => {
+    const author = await newAccount();
+    const image = png(16, 16, 24);
+    const drafts = new Drafts();
+    const hold = holding("PUT /posts/");
+    const run = publisher(author, image, hold.fetch, drafts)(prepared(image));
+    await hold.arrived;
+    const postId = drafts.current().post?.id;
+    if (postId === undefined) throw new Error("no post was signed");
+    // No wait: the manifest's deletion stops the late copy.
+    expect(await abandon(author, drafts.current(), drafts)).toEqual({ kind: "abandoned" });
+    hold.release();
+    expect(await run).toEqual({ kind: "superseded" });
+    const read = await author.client.get("/posts/{post_id}", { path: { post_id: postId } });
+    expect(!read.ok && read.error.kind === "problem" && read.error.is("post_not_found")).toBe(true);
+  });
 });
