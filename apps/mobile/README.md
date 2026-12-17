@@ -164,6 +164,7 @@ The viewer state, which the client core keeps to verify the account's own posts,
 | Who signs the deletion | The root key this device holds, as section 9.5 asks. So a device the hub no longer accepts can still delete | The device key: the protocol does not allow it |
 | This device after a deletion | The same end as a sign-out the hub answered with 410 `account_deleted`: the record is marked signed out (the device key goes, the root key stays), the reason is kept, and the other tabs read the record when the channel tells them. A 404 `unknown_account` ends the same way with its own reason | Deleting the record at once: nothing would show afterwards that the deletion happened, and a lost answer before that would leave no key to try again with. A state of its own for a deleted account: the signed-out state with its reason already says it |
 | A deletion that fails | The device stays signed in with the problem, the screen keeps what it shows, and nothing is sent again by itself. For a lost answer or a hub error the screen adds that the deletion may have arrived and that deleting again is safe: the hub answers a second deletion with the first one | Retrying by itself: a rate limit or a busy account would get more requests |
+| What a screen says while a signed-in action runs | The signed-in state names the action that runs (`busy`: `sign_out` or `delete`, else `null`), and every screen that shows a busy control names that action: during a deletion the account screen's button says "Deleting your account…" | One flag for both actions: going back to the account screen during a deletion showed "Signing out…" |
 
 ## Not here yet
 
@@ -182,7 +183,6 @@ The viewer state, which the client core keeps to verify the account's own posts,
 - `StoryRow` in `packages/ui` is a list whose stories are not list items, so screen readers would announce a list with no items. No screen shows it since the home tab became the following feed, so the browser suite no longer checks it.
 - When the hub does not answer, the profile tab shows the same sentence twice, in the header and in the timeline, with three controls that retry: a "Try again" in each and "Refresh" in the header.
 - The back chevron of the account, export and deletion screens sits at the top centre, not at the start of the row.
-- The account screen shows the session's busy state and last problem, which a deletion also sets: going back to it while a deletion runs shows "Signing out…" on its button.
 - The native builds cannot export yet: they have no `saveFile`, see Decisions.
 - In the device screen's confirmation, and in the questions before deleting a post and removing a follower, "Cancel" and the action are both outlined, so neither reads as the main action. In the device screen's, at 360 wide the row of buttons ends about 27 px short of the panel's right edge.
 - The focus outline of the confirmation question (`confirm-question`, which takes focus when the question opens) hugs its text with no padding.

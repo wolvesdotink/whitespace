@@ -182,6 +182,34 @@ describe("deleting the account", () => {
     expect(screen.queryByText(en["problem.unreachable"])).toBeNull();
   });
 
+  it.each([
+    ["en-US", en],
+    ["de-DE", de],
+  ])(
+    "names the deletion, not a sign-out, on the account screen while it runs (%s)",
+    async (tag, m) => {
+      const { hub } = await accountScreen("quill", { tag });
+      const held = deferred<void>();
+      hub.queue("POST /identity/accounts/{account}/deletion", { wait: held.promise });
+      await openDeletion(m);
+      await fireEvent.changeText(
+        await screen.findByLabelText(
+          m["deleteAccount.typeHandle"].replace("{handle}", "\u2068@quill\u2069"),
+        ),
+        "quill",
+      );
+      await fireEvent.press(screen.getByRole("button", { name: m["deleteAccount.confirmDelete"] }));
+      expect(await button(m["deleteAccount.deleting"])).toBeDisabled();
+      await fireEvent.press(screen.getByRole("button", { name: m["common.back"] }));
+      await heading(m["account.title"]);
+      expect(await button(m["account.deleting"])).toBeDisabled();
+      expect(screen.queryByText(m["account.signingOut"])).toBeNull();
+      expect(screen.queryByText(m["account.signOut"])).toBeNull();
+      await act(async () => held.resolve());
+      expect(hub.deleted.size).toBe(1);
+    },
+  );
+
   it("offers the export first", async () => {
     await accountScreen("quill");
     await fireEvent.press(await button(en["account.delete"]));

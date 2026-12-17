@@ -125,7 +125,7 @@ describe("deleting the account", () => {
     await controller.deleteAccount();
     expect(controller.getState()).toMatchObject({
       status: "signed_in",
-      busy: false,
+      busy: null,
       problem: { kind: "unreachable" },
     });
     expect(hub.deleted.has(state.account)).toBe(true);
@@ -163,7 +163,7 @@ describe("deleting the account", () => {
     const { device, hub, controller, state } = await signedInDevice();
     hub.queue(DELETION, answer);
     await controller.deleteAccount();
-    expect(controller.getState()).toEqual({ ...state, busy: false, problem: expected });
+    expect(controller.getState()).toEqual({ ...state, busy: null, problem: expected });
     expect((await readAccountRecord(device.store))?.state).toBe("finalized");
     // The screens keep their account API, so what they show stays.
     expect(signedIn(controller.getState()).api).toBe(state.api);

@@ -35,7 +35,8 @@ function SignedInDevice({
   const { kind } = useSnapshot(storesFor(state.api).draft).sending;
   const atStake = kind !== "idle" && kind !== "published";
   const { confirming, ask, cancel, trigger } = useConfirmation(atStake);
-  const busy = state.busy;
+  const running = state.busy;
+  const busy = running !== null;
   return (
     <ActionScreen
       testID="account"
@@ -58,7 +59,14 @@ function SignedInDevice({
           <PillButton
             ref={trigger}
             variant="primary"
-            label={intl.formatMessage({ id: busy ? "account.signingOut" : "account.signOut" })}
+            label={intl.formatMessage({
+              id:
+                running === "delete"
+                  ? "account.deleting"
+                  : running === "sign_out"
+                    ? "account.signingOut"
+                    : "account.signOut",
+            })}
             onPress={ask}
             disabled={busy}
           />

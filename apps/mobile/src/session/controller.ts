@@ -166,6 +166,13 @@ export interface AccountApi {
 
 type Busy = { readonly busy: boolean; readonly problem: Problem | null };
 
+/**
+ * The action a signed-in device runs: a sign-out or the account's
+ * deletion. Both disable every other action, and each screen names the
+ * one that runs.
+ */
+export type SignedInAction = "sign_out" | "delete";
+
 export type SessionState =
   | { readonly status: "loading" }
   | { readonly status: "unavailable"; readonly reason: Unavailable }
@@ -211,7 +218,10 @@ export type SessionState =
        * it answers, or where it cannot say.
        */
       readonly storageKept: boolean | null;
-    } & Busy)
+      /** The action that runs, or `null`. */
+      readonly busy: SignedInAction | null;
+      readonly problem: Problem | null;
+    })
   /**
    * This device signed out. The root key stays; the device key is gone.
    * `gone` says why the sign-out ended on this device alone: the hub
@@ -567,12 +577,12 @@ export class SessionController {
       const state = this.#state;
       const session = this.#session;
       if (state.status !== "signed_in" || session === undefined) return;
-      this.#set({ ...state, busy: true, problem: null });
+      this.#set({ ...state, busy: "sign_out", problem: null });
       let record: AccountRecord | null;
       try {
         record = await env.core.readAccountRecord(env.store);
       } catch (error: unknown) {
-        this.#set({ ...state, busy: false, problem: problemOfThrown(error) });
+        this.#set({ ...state, busy: null, problem: problemOfThrown(error) });
         return;
       }
       // Another tab can have signed this account out and made another one
@@ -712,11 +722,11 @@ export class SessionController {
     return this.#action("signed_in", async (env, crypto) => {
       const state = this.#state;
       if (state.status !== "signed_in") return;
-      this.#set({ ...state, busy: true, problem: null });
+      this.#set({ ...state, busy: "delete", problem: null });
       const stay = (problem: Problem) => {
         const now = this.#state;
         if (now.status === "signed_in" && now.record === state.record) {
-          this.#set({ ...now, busy: false, problem });
+          this.#set({ ...now, busy: null, problem });
         }
       };
       let record: AccountRecord | null;
@@ -833,7 +843,9 @@ export class SessionController {
 
   #markBusy(): void {
     const state = this.#state;
-    if ("busy" in state) this.#set({ ...state, busy: true, problem: null });
+    if ("busy" in state && state.status !== "signed_in") {
+      this.#set({ ...state, busy: true, problem: null });
+    }
   }
 
   #advance(from: OnboardingStep, to: OnboardingStep): void {
@@ -1076,7 +1088,7 @@ export class SessionController {
       step,
       api: this.#accountApi(env, crypto, client, record),
       storageKept: kept,
-      busy: false,
+      busy: null,
       problem,
     });
     if (this.#kept?.record !== record.id) void this.#askToKeep(env, record.id);

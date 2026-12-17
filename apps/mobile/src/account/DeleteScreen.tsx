@@ -57,7 +57,7 @@ export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: (
   const ready =
     phrase !== null &&
     typedMatches(typed, phrase.kind === "handle" ? phrase.handle : word, phrase.kind === "handle");
-  const busy = state.busy;
+  const busy = state.busy !== null;
   const problem = sent ? state.problem : null;
 
   return (
@@ -68,7 +68,8 @@ export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: (
           <Confirm
             question={intl.formatMessage({ id: "deleteAccount.confirm" })}
             confirmLabel={intl.formatMessage({
-              id: busy ? "deleteAccount.deleting" : "deleteAccount.confirmDelete",
+              id:
+                state.busy === "delete" ? "deleteAccount.deleting" : "deleteAccount.confirmDelete",
             })}
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
             onConfirm={() => {
