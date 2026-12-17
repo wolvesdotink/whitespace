@@ -5,12 +5,17 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_costs::{Closing, TakeInError};
 
 use common::{Site, TestStanding, account};
+
+/// Upper bound for any wait. Tests that pass never wait this long.
+const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
 /// 2029-12-03T00:00:00Z.
 const DEC_3: u64 = 1_890_950_400;
@@ -110,6 +115,55 @@ async fn two_take_ins_at_once_store_each_entry_once(pool: PgPool) {
     both.sort_unstable();
     assert_eq!(both, [(0, 2), (2, 0)]);
     assert_eq!(site.ledger().await.len(), 2);
+}
+
+/// Another take-in that holds the ledger's lock and has stored the same
+/// entry without committing: this one waits, then finds the entry, and
+/// neither fails.
+#[sqlx::test(migrations = false)]
+async fn a_take_in_waits_for_one_in_progress_and_finds_its_entries(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let mut other = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    for sql in [
+        "LOCK TABLE costs.ledger_entries IN SHARE ROW EXCLUSIVE MODE",
+        "INSERT INTO costs.ledger_currency (currency) VALUES ('EUR')",
+        "INSERT INTO costs.ledger_entries (source, id, month, category, amount, note, entered_on) \
+         VALUES ('manual', 'a', '2029-11-01', 'infrastructure', 100, '', '2030-01-01')",
+    ] {
+        sqlx::query(sql)
+            .execute(&mut *other)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    let waiting = tokio::spawn({
+        let site = site.clone();
+        async move {
+            site.take_in(&cost("a", "2029-11", "infrastructure", "1.00"))
+                .await
+        }
+    });
+    let deadline = Instant::now() + WAIT_LIMIT;
+    loop {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
+             WHERE a.datname = current_database() AND NOT l.granted",
+        )
+        .fetch_one(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        if blocked > 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the take-in never waited");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    other.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    let result = waiting.await.unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(taken(result), (0, 1));
 }
 
 #[sqlx::test(migrations = false)]
