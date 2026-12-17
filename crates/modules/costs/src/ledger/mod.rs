@@ -5,7 +5,8 @@
 //! # Owners
 //!
 //! The table `costs.ledger_entries` owns every entry. An entry never
-//! changes and never goes: a trigger refuses both, and a mistake is
+//! changes and never goes: triggers refuse both to every statement of the
+//! hub, and a mistake is
 //! corrected by a later entry that names it in `corrects` and carries the
 //! difference. A correction takes the month and the category of the entry
 //! it corrects; a foreign key over the four columns holds the copy equal,

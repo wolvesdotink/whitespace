@@ -216,7 +216,7 @@ async fn an_entry_cannot_change_and_a_correction_shows_in_the_public_read(pool: 
             .await,
     );
     assert!(changed[0].contains("cannot change"), "{changed:?}");
-    // The database refuses it too, whoever asks.
+    // The database refuses it too, for every statement of the hub.
     let update = sqlx::query("UPDATE costs.ledger_entries SET amount = 1 WHERE id = 'servers'")
         .execute(&site.pool)
         .await;
@@ -259,6 +259,45 @@ async fn an_entry_cannot_change_and_a_correction_shows_in_the_public_read(pool: 
         json!([{"category": "infrastructure", "amount_minor": "-1000", "entered_on": "2030-02-14"}])
     );
     assert_eq!(month["last_entered_on"], "2030-02-14");
+}
+
+/// No statement of the hub can change or remove a row of the ledger's
+/// three tables: an entry, the currency or a month's number of accounts.
+#[sqlx::test(migrations = false)]
+async fn the_ledger_tables_refuse_every_update_delete_and_truncate(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.clock.set(DEC_3);
+    assert_eq!(
+        taken(
+            site.take_in(&cost("servers", "2029-11", "infrastructure", "1.00"))
+                .await
+        ),
+        (1, 0)
+    );
+    ws_costs::close_month(
+        &site.pool,
+        &TestStanding,
+        ws_protocol::UnixTime::from_secs(DEC_3),
+    )
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let before = site.ledger_tables().await;
+    for sql in [
+        "UPDATE costs.ledger_entries SET note = 'x'",
+        "DELETE FROM costs.ledger_entries",
+        "TRUNCATE costs.ledger_entries CASCADE",
+        "UPDATE costs.ledger_currency SET currency = 'USD'",
+        "DELETE FROM costs.ledger_currency",
+        "TRUNCATE costs.ledger_currency",
+        "UPDATE costs.month_accounts SET accounts = accounts + 1",
+        "DELETE FROM costs.month_accounts",
+        "TRUNCATE costs.month_accounts",
+    ] {
+        let refused = sqlx::query(sql).execute(&site.pool).await;
+        let message = refused.err().map(|err| err.to_string()).unwrap_or_default();
+        assert!(message.contains("cannot change or go"), "{sql}: {message}");
+    }
+    assert_eq!(site.ledger_tables().await, before);
 }
 
 #[sqlx::test(migrations = false)]

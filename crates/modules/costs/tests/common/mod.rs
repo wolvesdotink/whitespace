@@ -310,6 +310,18 @@ impl Site {
         .unwrap_or_else(|err| panic!("{err}"))
     }
 
+    /// Every row of the ledger's three tables, as text.
+    pub async fn ledger_tables(&self) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT t::text FROM costs.ledger_entries t \
+             UNION ALL SELECT t::text FROM costs.ledger_currency t \
+             UNION ALL SELECT t::text FROM costs.month_accounts t ORDER BY 1",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+    }
+
     /// Every row of `costs.account_days` of `account`, as `(day, kind,
     /// amount)` text.
     pub async fn rows(&self, account: AccountId) -> Vec<(String, String, String)> {

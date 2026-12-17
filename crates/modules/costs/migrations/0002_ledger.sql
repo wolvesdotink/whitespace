@@ -35,14 +35,22 @@ CREATE TABLE ledger_entries (
 );
 CREATE INDEX ledger_entries_month ON ledger_entries (month);
 
-CREATE FUNCTION ledger_entries_stay() RETURNS trigger LANGUAGE plpgsql AS $$
+-- The ledger's rows stay as they were taken in: an entry, the currency and
+-- a month's count of accounts never change and never go. The triggers
+-- below refuse UPDATE, DELETE and TRUNCATE on all three tables, for every
+-- statement of the hub. They do not bind the database owner, who can
+-- disable a trigger or set session_replication_role to replica.
+CREATE FUNCTION ledger_stays() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    RAISE EXCEPTION 'a ledger entry cannot change or go; write a correction';
+    RAISE EXCEPTION 'a row of costs.% cannot change or go; a ledger entry is fixed by a correction',
+        TG_TABLE_NAME;
 END
 $$;
 
 CREATE TRIGGER ledger_entries_stay BEFORE UPDATE OR DELETE ON ledger_entries
-    FOR EACH ROW EXECUTE FUNCTION ledger_entries_stay();
+    FOR EACH ROW EXECUTE FUNCTION ledger_stays();
+CREATE TRIGGER ledger_entries_stay_whole BEFORE TRUNCATE ON ledger_entries
+    FOR EACH STATEMENT EXECUTE FUNCTION ledger_stays();
 
 -- How many accounts the hub held when it closed each month: counted once,
 -- on counted_on, in the month after, and never changed.
@@ -51,3 +59,12 @@ CREATE TABLE month_accounts (
     accounts bigint NOT NULL CHECK (accounts >= 0),
     counted_on date NOT NULL CHECK (counted_on >= month + interval '1 month')
 );
+
+CREATE TRIGGER ledger_currency_stays BEFORE UPDATE OR DELETE ON ledger_currency
+    FOR EACH ROW EXECUTE FUNCTION ledger_stays();
+CREATE TRIGGER ledger_currency_stays_whole BEFORE TRUNCATE ON ledger_currency
+    FOR EACH STATEMENT EXECUTE FUNCTION ledger_stays();
+CREATE TRIGGER month_accounts_stay BEFORE UPDATE OR DELETE ON month_accounts
+    FOR EACH ROW EXECUTE FUNCTION ledger_stays();
+CREATE TRIGGER month_accounts_stay_whole BEFORE TRUNCATE ON month_accounts
+    FOR EACH STATEMENT EXECUTE FUNCTION ledger_stays();
