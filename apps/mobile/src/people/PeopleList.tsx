@@ -148,14 +148,21 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
             <Text variant="title" role="heading">
               {intl.formatMessage({ id: title })}
             </Text>
-            {kind === "likers" && stated !== null && stated > 0 && (
-              <Text variant="caption" testID="likers-total">
-                {intl.formatMessage({ id: "likers.total" }, { count: stated })}
-              </Text>
+            {kind === "likers" ? (
+              // As the profile's header: the number, then whom it is for.
+              <>
+                {stated !== null && stated > 0 && (
+                  <Text variant="label" testID="likers-total">
+                    {intl.formatMessage({ id: "likers.total" }, { count: stated })}
+                  </Text>
+                )}
+                <Text variant="caption" tone="muted">
+                  {intl.formatMessage({ id: "likers.private" })}
+                </Text>
+              </>
+            ) : (
+              <Text tone="muted">{intl.formatMessage({ id: "people.private" })}</Text>
             )}
-            <Text tone="muted">
-              {intl.formatMessage({ id: kind === "likers" ? "likers.private" : "people.private" })}
-            </Text>
           </View>
         }
         items={items}

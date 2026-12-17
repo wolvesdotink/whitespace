@@ -235,5 +235,18 @@ test.describe("likes in German", () => {
     await expect(authorPage).toHaveTitle(text("likers.title", undefined, de));
     await expectNoHorizontalOverflow(authorPage, "who likes the post");
     await shoot(authorPage, "who likes the post");
+
+    // Taken back, the list holds no one, and the line on whom it is for
+    // stands alone under the title.
+    await like.click();
+    await expect(like).toHaveAttribute("aria-pressed", "false");
+    await openApp(authorPage, new URL(authorPage.url()).pathname);
+    await expect(
+      list.getByText(text("likers.emptyTitle", undefined, de), { exact: true }),
+    ).toBeVisible();
+    await expect(list.getByTestId("likers-total")).toHaveCount(0);
+    await expect(list.getByText(text("likers.private", undefined, de))).toBeVisible();
+    await expectNoHorizontalOverflow(authorPage, "who likes the post, no one");
+    await shoot(authorPage, "who likes the post, no one");
   });
 });

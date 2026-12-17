@@ -3,6 +3,7 @@
 // test checks what a person sees and what the hub received.
 
 import { MESSAGES } from "@whitespace/i18n";
+import { typeScale } from "@whitespace/ui";
 import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { AccessibilityInfo } from "react-native";
@@ -364,6 +365,17 @@ describe("the author's list of who liked", () => {
       expect(row && within(row).getByText(name)).toBeOnTheScreen();
     });
     expect(memory.requests[0]).toBe(`GET /social/post-likes/${O1}/likers`);
+  });
+
+  it("sets the total and the line on whom it is for as the profile sets its numbers", async () => {
+    await renderLikers(memoryApi(likedWorld([C])));
+    const total = await screen.findByText("1 person likes this post.");
+    const own = screen.getByText(en["likers.private"]);
+    expect(total).toHaveStyle({
+      fontSize: typeScale.label.fontSize,
+      fontWeight: typeScale.label.fontWeight,
+    });
+    expect(own).toHaveStyle({ fontSize: typeScale.caption.fontSize });
   });
 
   it("leads from a row to that account's page", async () => {
