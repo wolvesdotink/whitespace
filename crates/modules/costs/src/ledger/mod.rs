@@ -13,9 +13,10 @@
 //! so it cannot drift. The table `costs.ledger_currency` owns the
 //! currency: the first entry taken in sets it, and it never changes.
 //!
-//! The month totals are not stored. [`totals`] sums the entries each time
-//! they are read, so a correction shows in the next read and nothing can
-//! disagree with the entries.
+//! The month totals are not stored. Each read has the database sum the
+//! entries per month, category, kind and day, and [`totals`] adds those
+//! sums up, so a new entry shows in the next read and nothing can disagree
+//! with the entries.
 //!
 //! Sources hand in entries through [`CostSource`]. The first one is the
 //! operator's file of manual entries, [`ManualFile`].
