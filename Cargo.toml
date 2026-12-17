@@ -53,7 +53,8 @@ image-webp = { version = "0.2.5", default-features = false }
 # getrandom's wasm_js backend.
 js-sys = "0.3.107"
 libcrux-ml-dsa = { version = "0.0.13", default-features = false, features = ["mldsa65", "mldsa87"] }
-libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768", "mlkem1024"] }
+# ML-KEM-768 comes in through the feature `ml-kem-768` of ws-crypto.
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem1024"] }
 # OpenMLS and its libcrux provider are release candidates, so they are pinned
 # exactly. The post-quantum suites sit behind a feature flag. See
 # docs/decisions/0002-mls.md.
@@ -103,7 +104,9 @@ wasm-bindgen = "=0.2.130"
 ws-app = { path = "crates/ws-app" }
 ws-core = { path = "crates/ws-core" }
 ws-costs = { path = "crates/modules/costs" }
-ws-crypto = { path = "crates/ws-crypto" }
+# Without default features, so no crate turns on ML-KEM-768 (see
+# crates/ws-crypto/Cargo.toml).
+ws-crypto = { path = "crates/ws-crypto", default-features = false }
 ws-ffi = { path = "crates/ws-ffi" }
 ws-identity = { path = "crates/modules/identity" }
 ws-imaging = { path = "crates/ws-imaging" }

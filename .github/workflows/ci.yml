@@ -223,6 +223,10 @@ jobs:
           echo "CARGO_TARGET_WASM32_WASIP1_RUNNER=$RUNNER_TEMP/${name}/wasmtime" >> "$GITHUB_ENV"
       - name: Test ws-crypto on wasm32-wasip1
         run: cargo test -p ws-crypto --locked --target wasm32-wasip1
+      # The client core leaves ML-KEM-768 out (crates/ws-crypto/Cargo.toml),
+      # and so do the tests of ws-ffi below, which do not select ws-crypto.
+      - name: Test ws-crypto without ML-KEM-768 on wasm32-wasip1
+        run: cargo test -p ws-crypto --no-default-features --test api --locked --target wasm32-wasip1
       - name: Test ws-ffi on wasm32-wasip1
         run: cargo test -p ws-ffi --locked --target wasm32-wasip1
 
