@@ -110,7 +110,7 @@ export function fakeHub(
   let reservations = 0;
 
   const fetch: FetchFunction = async (url, init) => {
-    const { pathname } = new URL(url);
+    const { pathname, searchParams } = new URL(url);
     const method = (init.method ?? "GET").toUpperCase();
     const body = init.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
     const signature = new Headers(init.headers).get("Whitespace-Signature");
@@ -260,6 +260,24 @@ export function fakeHub(
         return answer(200, { accounts: [], next_cursor: null });
       case "GET /posts/feed":
         return answer(200, pages.get("feed") ?? EMPTY_PAGE);
+      // Nobody likes anything here, and no post has likers.
+      case "GET /social/post-likes":
+        return answer(200, {
+          likes: (searchParams.get("post_ids") ?? "")
+            .split(",")
+            .map((post_id) => ({ post_id, liked: false })),
+        });
+      case "PUT /social/post-likes/{post_id}":
+        return answer(200, { post_id: pathname.split("/")[3], liked: true });
+      case "DELETE /social/post-likes/{post_id}":
+        return next === undefined ? new Response(null, { status: 204 }) : answer(0, null);
+      case "GET /social/post-likes/{post_id}/likers":
+        return answer(200, {
+          post_id: pathname.split("/")[3],
+          total: 0,
+          accounts: [],
+          next_cursor: null,
+        });
       case "POST /identity/accounts/{account}/export":
         if (next !== undefined) return answer(0, null);
         return new Response(sealed.slice(), {
