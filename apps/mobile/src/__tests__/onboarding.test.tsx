@@ -255,7 +255,7 @@ it("signs out from the profile step when the hub no longer accepts the device", 
   hub.queue("PUT /profiles/me", problem(401, "wrong_signer"));
   await fillProfile("quill", "Quill");
   expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
-  // The notice itself leads to the device screen, which signs out.
+  // The notice itself leads to the account screen, which signs out.
   await fireEvent.press(await button(en["account.signOut"]));
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));

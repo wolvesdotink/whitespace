@@ -347,7 +347,7 @@ export function Recovery({
  * again, never the form.
  *
  * If the hub no longer accepts this device's key, nothing here can work,
- * so the notice offers the device screen, which signs out.
+ * so the notice offers the account screen, which signs out.
  */
 export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => void }) {
   const intl = useIntl();
@@ -433,13 +433,6 @@ export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => v
   );
 }
 
-/**
- * This device signed out. If the hub answered that it deleted the account,
- * or has none with this id, the screen says only that: the answer is
- * unsigned, so it does not promise that nobody can use the key, and its
- * question before the removal keeps the warning for the case that the hub
- * does have the account.
- */
 /** The person's own deletion is named as such; every other reason follows a sign-out. */
 function signedOutTitle(gone: GoneReason | null): MessageId {
   switch (gone) {
@@ -468,6 +461,13 @@ function signedOutBody(gone: GoneReason | null): MessageId {
   }
 }
 
+/**
+ * This device signed out. If the hub answered that it deleted the account,
+ * or has none with this id, the screen says only that: the answer is
+ * unsigned, so it does not promise that nobody can use the key, and its
+ * question before the removal keeps the warning for the case that the hub
+ * does have the account.
+ */
 export function SignedOut({
   gone,
   busy,

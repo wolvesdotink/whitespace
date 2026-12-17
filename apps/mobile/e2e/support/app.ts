@@ -157,7 +157,7 @@ export async function expectProfileHeader(page: Page, profile: Profile): Promise
   await expect(header.getByText(`@${profile.handle}`, { exact: true })).toBeVisible();
 }
 
-/** From the profile tab: opens the device screen with the gear. */
+/** From the profile tab: opens the account screen with the gear. */
 export async function openDevice(page: Page): Promise<void> {
   await page.getByRole("button", { name: text("ownProfile.device") }).click();
   await expect(page.getByTestId("account")).toBeVisible();
@@ -195,7 +195,7 @@ export async function hubSignOut(page: Page): Promise<HubSignOut> {
 }
 
 /**
- * On the device screen: signs out, confirming the question, and checks that
+ * On the account screen: signs out, confirming the question, and checks that
  * the hub took the sign-out. Ends on the signed-out screen.
  */
 export async function signOut(page: Page): Promise<HubSignOut> {

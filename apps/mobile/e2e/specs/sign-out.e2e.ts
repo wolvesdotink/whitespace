@@ -3,7 +3,7 @@ import { appReady, hubSignOut, openDevice, openProfile, signedInAccount } from "
 import { text } from "../support/messages";
 import { stored } from "../support/storage";
 
-test("signing out on the device screen ends on the signed-out screen, also after a reload @desktop", async ({
+test("signing out on the account screen ends on the signed-out screen, also after a reload @desktop", async ({
   page,
   shoot,
 }) => {

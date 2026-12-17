@@ -252,17 +252,20 @@ describe("localStorageProgress", () => {
     expect(localStorageProgress(backing).get("a1")).toBeNull();
   });
 
-  it("keeps why a sign-out ended on this device, in place of the step", () => {
-    const backing = storage();
-    localStorageProgress(backing).set("a1", "done");
-    localStorageProgress(backing).setGone("a1", "account_deleted");
-    const reloaded = localStorageProgress(backing);
-    expect(reloaded.gone("a1")).toBe("account_deleted");
-    expect(reloaded.get("a1")).toBeNull();
-    expect(reloaded.gone("a2")).toBeNull();
-    reloaded.clear("a1");
-    expect(localStorageProgress(backing).gone("a1")).toBeNull();
-  });
+  it.each(["account_deleted", "unknown_account", "deletion_accepted", "deletion_unknown"] as const)(
+    "keeps why the device is signed out (%s) across a reload, in place of the step",
+    (reason) => {
+      const backing = storage();
+      localStorageProgress(backing).set("a1", "done");
+      localStorageProgress(backing).setGone("a1", reason);
+      const reloaded = localStorageProgress(backing);
+      expect(reloaded.gone("a1")).toBe(reason);
+      expect(reloaded.get("a1")).toBeNull();
+      expect(reloaded.gone("a2")).toBeNull();
+      reloaded.clear("a1");
+      expect(localStorageProgress(backing).gone("a1")).toBeNull();
+    },
+  );
 
   it("ignores a stored value it does not understand", () => {
     const backing = storage();

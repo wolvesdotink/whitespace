@@ -231,7 +231,7 @@ describe("the header", () => {
       [{ ok: false, problem: { kind: "server" } }] as Outcome<OwnProfile | null>[],
       false,
     ],
-  ])("reaches the device screen %s", async (_, answers, pending) => {
+  ])("reaches the account screen %s", async (_, answers, pending) => {
     const base = fakeApi({ profile: answers }).api;
     const api: AccountApi = pending ? { ...base, readProfile: () => new Promise(() => {}) } : base;
     await renderProfile(api);
@@ -251,7 +251,7 @@ describe("the header", () => {
     expect(await screen.findByText("account screen")).toBeOnTheScreen();
   });
 
-  it("opens the edit screen and the device screen", async () => {
+  it("opens the edit screen and the account screen", async () => {
     const { api } = fakeApi({});
     await renderProfile(api);
     await fireEvent.press(await screen.findByRole("button", { name: en["ownProfile.device"] }));
