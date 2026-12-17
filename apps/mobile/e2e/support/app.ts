@@ -158,8 +158,8 @@ export async function expectProfileHeader(page: Page, profile: Profile): Promise
 }
 
 /** From the profile tab: opens the account screen with the gear. */
-export async function openDevice(page: Page): Promise<void> {
-  await page.getByRole("button", { name: text("ownProfile.device") }).click();
+export async function openAccount(page: Page): Promise<void> {
+  await page.getByRole("button", { name: text("ownProfile.account") }).click();
   await expect(page.getByTestId("account")).toBeVisible();
 }
 

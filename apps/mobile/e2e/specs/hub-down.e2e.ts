@@ -44,7 +44,7 @@ test("the profile tab says the hub did not answer, and Try again works once it i
   const notices = screen.getByRole("alert").filter({ hasText: text("problem.unreachable") });
   await expect(notices).toHaveCount(2);
   // The gear stays, so the device can still sign out.
-  await expect(page.getByRole("button", { name: text("ownProfile.device") })).toBeVisible();
+  await expect(page.getByRole("button", { name: text("ownProfile.account") })).toBeVisible();
   await shoot(page, "profile hub did not answer");
   await walkScreen(page, "profile, hub did not answer");
 

@@ -4,8 +4,8 @@ import { expect, test } from "../fixtures";
 import {
   appReady,
   expectWelcome,
+  openAccount,
   openApp,
-  openDevice,
   openEditProfile,
   openProfile,
   openTab,
@@ -49,7 +49,7 @@ test("the browser tab names the screen on screen, on every screen", async ({
   await expectTitle(page, "editProfile.title");
   await page.goBack();
   await expectTitle(page, "tabs.profile");
-  await openDevice(page);
+  await openAccount(page);
   await expectTitle(page, "account.title");
   await page.goBack();
   await page.getByRole("link", { name: text("ownProfile.followersLink") }).click();

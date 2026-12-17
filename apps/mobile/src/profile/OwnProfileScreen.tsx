@@ -88,7 +88,7 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
         />
         <IconButton
           icon="settings"
-          label={intl.formatMessage({ id: "ownProfile.device" })}
+          label={intl.formatMessage({ id: "ownProfile.account" })}
           onPress={() => router.push("/account")}
         />
       </View>

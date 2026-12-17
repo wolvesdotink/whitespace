@@ -79,7 +79,7 @@ async function accountScreen(
     await fireEvent.changeText(await screen.findByLabelText(m["profileForm.name"]), "Quill");
     await fireEvent.press(await button(m["profileSetup.save"]));
     await fireEvent.press(await screen.findByRole("button", { name: /^(Profile|Profil), Tab/i }));
-    await fireEvent.press(await button(m["ownProfile.device"]));
+    await fireEvent.press(await button(m["ownProfile.account"]));
   }
   await heading(m["account.title"]);
   return { device, hub };

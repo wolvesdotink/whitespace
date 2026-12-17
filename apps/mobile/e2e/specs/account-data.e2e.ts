@@ -14,8 +14,8 @@ import {
   expectTabs,
   isolated,
   newProfile,
+  openAccount,
   openApp,
-  openDevice,
   openProfile,
   signedInAccount,
   writePost,
@@ -38,7 +38,7 @@ function lineOf(text: string): Line {
 
 /** From the profile tab: the account screen, then the screen behind `button`. */
 async function openFromAccount(page: Page, button: "account.export" | "account.delete") {
-  await openDevice(page);
+  await openAccount(page);
   await page.getByRole("button", { name: text(button) }).click();
   await expect(
     page.getByTestId(button === "account.export" ? "export-data" : "delete-account"),
@@ -83,7 +83,7 @@ test("the export downloads one checked file and keeps nothing in the browser @de
   const account = await hubAccountOf(stack.hubUrl, profile.handle);
   await writePost(page, "A post for the export.");
   await openProfile(page);
-  await openDevice(page);
+  await openAccount(page);
   // One title, and a heading of the next level for each part.
   const accountScreen = page.getByTestId("account");
   await expect(accountScreen.locator("h1")).toHaveText([text("account.title")]);
@@ -247,7 +247,7 @@ test.describe("in German", () => {
     await page.getByRole("button", { name: text("common.back", undefined, de) }).click();
     await chooseProfile(page, profile, de);
     await openProfile(page, de);
-    await page.getByRole("button", { name: text("ownProfile.device", undefined, de) }).click();
+    await page.getByRole("button", { name: text("ownProfile.account", undefined, de) }).click();
 
     await page.getByRole("button", { name: text("account.export", undefined, de) }).click();
     await expect(page.getByTestId("export-data")).toBeVisible();

@@ -235,7 +235,7 @@ describe("the header", () => {
     const base = fakeApi({ profile: answers }).api;
     const api: AccountApi = pending ? { ...base, readProfile: () => new Promise(() => {}) } : base;
     await renderProfile(api);
-    await fireEvent.press(await screen.findByRole("button", { name: en["ownProfile.device"] }));
+    await fireEvent.press(await screen.findByRole("button", { name: en["ownProfile.account"] }));
     expect(await screen.findByText("account screen")).toBeOnTheScreen();
   });
 
@@ -254,7 +254,7 @@ describe("the header", () => {
   it("opens the edit screen and the account screen", async () => {
     const { api } = fakeApi({});
     await renderProfile(api);
-    await fireEvent.press(await screen.findByRole("button", { name: en["ownProfile.device"] }));
+    await fireEvent.press(await screen.findByRole("button", { name: en["ownProfile.account"] }));
     expect(await screen.findByText("account screen")).toBeOnTheScreen();
   });
 });
