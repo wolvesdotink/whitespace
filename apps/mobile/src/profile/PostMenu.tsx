@@ -27,7 +27,7 @@ export type PostMenuProps = {
  * after a question in place of the button, as `Confirm` asks: a deleted
  * post cannot come back, and its id is never published again. The link
  * stands apart above it, so a tap meant for the one does not land on the
- * other.
+ * other, and leaves while the deletion is asked, runs or failed.
  */
 export function PostMenu({ onDelete, likers }: PostMenuProps) {
   const intl = useIntl();
@@ -95,7 +95,7 @@ export function PostMenu({ onDelete, likers }: PostMenuProps) {
       />
       {content !== null && (
         <View style={{ width: "100%", gap: theme.space.lg }} testID="post-menu">
-          {likers !== undefined && (
+          {likers !== undefined && !confirming && state.kind !== "deleting" && (
             <View style={{ flexDirection: "row" }}>
               <PillButton {...linkTo(likers)} label={intl.formatMessage({ id: "likers.open" })} />
             </View>

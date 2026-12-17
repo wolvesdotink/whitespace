@@ -319,6 +319,44 @@ describe("the author's way to who liked", () => {
     expect(screen).toHavePathname(`/likes/${O1}`);
   });
 
+  it("hides the way to the list while a deletion is asked, runs or failed", async () => {
+    const memory = memoryApi(world());
+    let finish: (answer: Outcome<null>) => void = () => {};
+    const api = {
+      ...memory.api,
+      deletePost: () =>
+        new Promise<Outcome<null>>((resolve) => {
+          finish = resolve;
+        }),
+    };
+    await renderScreens(api, {
+      _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+      index: () => <OwnProfileScreen api={api} />,
+    });
+    await screen.findByText("My own post.");
+    const link = () => screen.queryByRole("link", { name: en["likers.open"] });
+    await fireEvent.press(screen.getByRole("button", { name: en["postMenu.label"] }));
+    expect(link()).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["postMenu.delete"] }));
+    expect(screen.getByText(en["postMenu.confirm"])).toBeOnTheScreen();
+    expect(link()).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: en["common.cancel"] }));
+    expect(link()).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["postMenu.delete"] }));
+    await fireEvent.press(
+      within(screen.getByTestId("confirm")).getByRole("button", { name: en["postMenu.delete"] }),
+    );
+    expect(link()).toBeNull();
+    await act(async () => finish({ ok: false, problem: { kind: "unreachable" } }));
+    // A failed deletion is still asked: its notice offers to try again.
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    expect(link()).toBeNull();
+    // Closed and opened again, the menu starts over.
+    await fireEvent.press(screen.getByRole("button", { name: en["postMenu.label"] }));
+    await fireEvent.press(screen.getByRole("button", { name: en["postMenu.label"] }));
+    expect(link()).toBeOnTheScreen();
+  });
+
   it("names the way in German", async () => {
     const memory = memoryApi(world());
     await renderScreens(
