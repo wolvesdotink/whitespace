@@ -153,7 +153,7 @@ export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: (
         <Text tone="muted">{intl.formatMessage({ id: "deleteAccount.key" })}</Text>
         {problem !== null && <ProblemNotice problem={problem} />}
         {problem !== null && (problem.kind === "unreachable" || problem.kind === "server") && (
-          <Text>{intl.formatMessage({ id: "deleteAccount.unknown" })}</Text>
+          <Text role="alert">{intl.formatMessage({ id: "deleteAccount.unknown" })}</Text>
         )}
       </Panel>
       <Panel gap="md">
