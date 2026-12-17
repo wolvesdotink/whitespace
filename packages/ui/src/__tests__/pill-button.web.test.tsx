@@ -54,7 +54,7 @@ async function click(target: HTMLElement, init: MouseEventInit = {}): Promise<bo
 }
 
 describe("PillButton on the web", () => {
-  it("is an anchor with its address when it is a link, so Enter opens it", async () => {
+  it("is an anchor with its address when it is a link", async () => {
     const pill = await show(
       <PillButton
         testID="pill"
