@@ -52,7 +52,8 @@ $$;
 -- a month's count of accounts never change and never go. The triggers
 -- below refuse UPDATE, DELETE and TRUNCATE on all three tables, for every
 -- statement of the hub. They do not bind the database owner, who can
--- disable a trigger or set session_replication_role to replica.
+-- disable or drop a trigger, drop a table, or set session_replication_role
+-- to replica.
 CREATE FUNCTION ledger_stays() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     RAISE EXCEPTION 'a row of costs.% cannot change or go; a ledger entry is fixed by a correction',
