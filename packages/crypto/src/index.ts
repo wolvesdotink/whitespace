@@ -21,9 +21,12 @@ export {
 export { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 export {
   type Clock,
+  ExportRequest,
   maxUnixSeconds,
   type NewAccountBody,
+  type NewAccountDeletionBody,
   type NewCertificateBody,
+  type NewExportBody,
   type NewPostBody,
   type NewRevocationBody,
   type NewSignOutBody,

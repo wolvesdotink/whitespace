@@ -182,6 +182,49 @@ impl RootKey {
         )
         .map(SignedStatement::from)
     }
+
+    /// Signs an account deletion.
+    #[wasm_bindgen(js_name = deleteAccount)]
+    pub fn delete_account(
+        &self,
+        account: &[u8],
+        hub_root_key: &[u8],
+        signed_at: f64,
+    ) -> JsResult<SignedStatement> {
+        wrap(
+            self.0
+                .delete_account(account, hub_root_key, time(signed_at)?),
+        )
+        .map(SignedStatement::from)
+    }
+}
+
+/// The key pair of one account export.
+#[wasm_bindgen]
+pub struct ExportRequest(crate::ExportRequest);
+
+#[wasm_bindgen]
+impl ExportRequest {
+    /// A new key pair for the export of `account` from the hub
+    /// `hub_root_key`.
+    pub fn generate(account: &[u8], hub_root_key: &[u8]) -> JsResult<ExportRequest> {
+        wrap(crate::ExportRequest::generate(account, hub_root_key)).map(Self)
+    }
+
+    /// The body of `POST /identity/accounts/{account}/export`.
+    pub fn body(&self) -> String {
+        self.0.body()
+    }
+
+    /// Opens the hub's whole answer once and returns the bundle.
+    pub fn open(
+        &self,
+        signature: &str,
+        sealed: &[u8],
+        verification_time: f64,
+    ) -> JsResult<Vec<u8>> {
+        wrap(self.0.open(signature, sealed, time(verification_time)?))
+    }
 }
 
 /// A device key fixed to one account and hub.

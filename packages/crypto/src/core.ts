@@ -19,6 +19,8 @@ export type NewCertificateBody = Schemas["NewCertificate"];
 export type NewPostBody = Schemas["NewPost"];
 export type NewRevocationBody = Schemas["NewRevocation"];
 export type NewSignOutBody = Schemas["NewSignOut"];
+export type NewAccountDeletionBody = Schemas["NewAccountDeletion"];
+export type NewExportBody = Schemas["NewExport"];
 
 /** The module's exports that this file uses. */
 export type Module = typeof wasm;
@@ -316,6 +318,22 @@ export class RootKey {
     return statement<NewRevocationBody>(made, ["revocation"]);
   }
 
+  /**
+   * Asks the hub whose root key is `hubRootKey` to delete `account`. The
+   * result is the body of `POST /identity/accounts/{account}/deletion`. The
+   * hub takes it only within 300 seconds of `signedAt`, so sign anew for
+   * each attempt.
+   */
+  deleteAccount(
+    account: Uint8Array,
+    hubRootKey: Uint8Array,
+    signedAt: UnixSeconds,
+  ): SignedStatement<NewAccountDeletionBody> {
+    const time = unixSeconds(signedAt);
+    const made = call(() => this.#key.deleteAccount(account, hubRootKey, time));
+    return statement<NewAccountDeletionBody>(made, ["deletion"]);
+  }
+
   /** Disposal frees the underlying handle, after which operations that require it fail. */
   dispose(): void {
     this.#key.free();
@@ -564,6 +582,56 @@ export class ViewerState {
   }
 }
 
+/**
+ * The key pair of one account export (identity protocol section 10.9). Its
+ * public half goes into the request body; its private half stays in
+ * WebAssembly memory and opens the hub's answer once.
+ */
+export class ExportRequest {
+  #request: wasm.ExportRequest;
+
+  /** @internal */
+  constructor(given: symbol, request: wasm.ExportRequest) {
+    check(given);
+    this.#request = request;
+  }
+
+  /** The body of `POST /identity/accounts/{account}/export`. */
+  body(): NewExportBody {
+    return parse<NewExportBody>(
+      call(() => this.#request.body()),
+      ["recipient_key"],
+    );
+  }
+
+  /**
+   * Opens the hub's whole answer and returns the bundle. `signature` is the
+   * `Whitespace-Signature` header of the request that sent `body()`, and
+   * `verificationTime` the device clock when the answer began to arrive.
+   * The first call drops the private key, so a second one fails with
+   * `invalid_input` whatever the first did. The bundle's own end line and
+   * record count are the caller's to check.
+   */
+  open(signature: string, sealed: Uint8Array, verificationTime: UnixSeconds): Uint8Array {
+    const header = wellFormed(signature);
+    const time = unixSeconds(verificationTime);
+    return call(() => this.#request.open(header, sealed, time));
+  }
+
+  /** Disposal frees the key pair, after which `open` fails. */
+  dispose(): void {
+    this.#request.free();
+  }
+
+  toJSON(): { readonly type: "ExportRequest" } {
+    return { type: "ExportRequest" };
+  }
+
+  [inspect](): string {
+    return "ExportRequest {}";
+  }
+}
+
 /** The loaded client core. Get it from `loadCrypto()`. */
 export class WhitespaceCrypto {
   #module: Module;
@@ -650,6 +718,17 @@ export class WhitespaceCrypto {
       token,
       call(() => this.#module.ViewerState.restore(hubRootKey, stored, now)),
       clock,
+    );
+  }
+
+  /**
+   * A new key pair for one export of `account` from the hub whose root key
+   * is `hubRootKey`. Make one for every export request.
+   */
+  createExportRequest(account: Uint8Array, hubRootKey: Uint8Array): ExportRequest {
+    return new ExportRequest(
+      token,
+      call(() => this.#module.ExportRequest.generate(account, hubRootKey)),
     );
   }
 
