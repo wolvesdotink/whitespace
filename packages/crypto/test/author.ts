@@ -67,17 +67,30 @@ export async function imageAuthor(
     fetch,
   });
   if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
-  const { session } = created;
+  const author = authorOf(crypto, hub.url, created.session, fetch);
+  const saved = await author.client.put("/profiles/me", {
+    body: { handle: profile.handle, display_name: profile.name, bio: null },
+  });
+  if (!saved.ok) throw new Error("the hub refused the profile");
+  return author;
+}
+
+/**
+ * The account of `session` as an author at the hub at `url`, such as an
+ * account a browser created, whose stored record the test read.
+ */
+export function authorOf(
+  crypto: WhitespaceCrypto,
+  url: string,
+  session: Session,
+  fetch: FetchFunction = (input, init) => globalThis.fetch(input, init),
+): Author {
   const client = createApiClient({
-    baseUrl: hub.url,
+    baseUrl: url,
     allowCleartextSigning: true,
     signer: session.signer(),
     fetch,
   });
-  const saved = await client.put("/profiles/me", {
-    body: { handle: profile.handle, display_name: profile.name, bio: null },
-  });
-  if (!saved.ok) throw new Error("the hub refused the profile");
   return {
     account: session.accountText,
     session,

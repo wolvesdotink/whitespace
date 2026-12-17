@@ -4,12 +4,21 @@
 // in its signed frame, named by its alt text, downloaded once from the
 // hub's hosted provider and verified before it shows.
 //
+// A post with images is a post: the reader likes one and takes the like
+// back with the control in its header, and the reader's own post with
+// images offers who likes it in its menu.
+//
 // The hosted provider answers on the hub's own origin, so the app calls the
 // hub there too and the guard lets exactly those two origins through.
 
-import type { Page, Request } from "@playwright/test";
-import { loadCrypto } from "@whitespace/crypto";
-import { imageAuthor } from "@whitespace/crypto/test-author";
+import type { Locator, Page, Request } from "@playwright/test";
+import {
+  loadCrypto,
+  loadSession,
+  MemorySecretStore,
+  type WhitespaceCrypto,
+} from "@whitespace/crypto";
+import { type Author, authorOf, imageAuthor } from "@whitespace/crypto/test-author";
 import { scene } from "@whitespace/crypto/test-png";
 import { expect, test } from "../fixtures";
 import {
@@ -17,11 +26,14 @@ import {
   findByHandle,
   follow,
   newProfile,
+  openApp,
   openFeed,
+  openProfile,
   signedInAccount,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
+import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
 
 test.use({ hubOrigin: "other" });
@@ -55,6 +67,49 @@ async function expectDrawn(page: Page, list: string, names: readonly string[]): 
       )
       .toBe(true);
   }
+}
+
+/** The card of the post whose text block is `body`: the innermost element that holds it and a control. */
+function cardOf(list: Locator, body: string, control: Locator): Locator {
+  return list
+    .locator("div")
+    .filter({ has: list.page().getByText(body, { exact: true }) })
+    .filter({ has: control })
+    .last();
+}
+
+/**
+ * The account this page's app signed in, as an author in the test's
+ * process: the test reads the account record the app stored in IndexedDB,
+ * so it can publish a post with images that the app shows as its own.
+ */
+async function ownAuthor(
+  page: Page,
+  crypto: WhitespaceCrypto,
+  hub: { readonly hubUrl: string; readonly hubRootKey: string },
+): Promise<Author> {
+  const record = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("whitespace");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const value = await new Promise<unknown>((resolve, reject) => {
+      const request = db.transaction("secrets").objectStore("secrets").get("account");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    if (value instanceof Uint8Array) return [...value];
+    if (value instanceof ArrayBuffer) return [...new Uint8Array(value)];
+    return null;
+  });
+  if (record === null) throw new Error("the app stored no account record");
+  const store = new MemorySecretStore();
+  await store.set("account", new Uint8Array(record));
+  const session = await loadSession(crypto, store, Buffer.from(hub.hubRootKey, "base64url"));
+  if (session === null) throw new Error("the app's account record holds no session");
+  return authorOf(crypto, hub.hubUrl, session);
 }
 
 test("another account's posts show their images on its page and in the feed, each fetched once @desktop", async ({
@@ -135,9 +190,57 @@ test("another account's posts show their images on its page and in the feed, eac
   await expectAccessible(page, "feed with images");
   await expectNoHorizontalOverflow(page, "feed with images");
 
+  // The post with one image is liked and taken back with the control in
+  // its header, above its text and image.
+  const like = cardOf(feed, ONE, page.getByTestId("like-control")).getByRole("button", {
+    name: text("like.toggle"),
+    exact: true,
+  });
+  await expect(like).toHaveAttribute("aria-pressed", "false");
+  const photo = feed.getByRole("img", { name: "Green hills under a pale sun.", exact: true });
+  const likeBox = await like.boundingBox();
+  const photoBox = await photo.boundingBox();
+  if (likeBox === null || photoBox === null)
+    throw new Error("the post's control or image is not laid out");
+  expect(likeBox.y + likeBox.height).toBeLessThanOrEqual(photoBox.y);
+  await like.click();
+  await expect(like).toHaveAttribute("aria-pressed", "true");
+  await expectAnnounced(page, "announcements", text("like.added"));
+  await shoot(page, "feed with a liked image post");
+  await walkScreen(page, "feed with a liked image post");
+  await expectAccessible(page, "feed with a liked image post");
+  await like.click();
+  await expect(like).toHaveAttribute("aria-pressed", "false");
+  await expectAnnounced(page, "announcements", text("like.removed"));
+
   // The store shared by both screens fetched each image at most once.
   expect(reads.length).toBeGreaterThanOrEqual(4);
   expect(new Set(reads).size, `objects read twice: ${reads.join(", ")}`).toBe(reads.length);
+
+  // The reader's own post with images has no like control: its menu leads
+  // to who likes it, above the deletion.
+  const mine = "My own view of the ridge.";
+  const own = await (await ownAuthor(page, crypto, stack)).publish(mine, [
+    { bytes: scene(800, 1000, 6), width: 800, height: 1000, altText: "A ridge in evening light." },
+  ]);
+  expect(own.kind).toBe("published");
+  // A new start reads the own posts with the one published meanwhile.
+  await openApp(page);
+  await openProfile(page);
+  const profileTimeline = page.getByTestId("own-timeline");
+  await expect(profileTimeline.getByText(mine, { exact: true })).toBeVisible();
+  await expectDrawn(page, "own-timeline", ["A ridge in evening light."]);
+  await expect(profileTimeline.getByTestId("like-control")).toHaveCount(0);
+  await profileTimeline.getByRole("button", { name: text("postMenu.label") }).click();
+  const menu = profileTimeline.getByTestId("post-menu");
+  await expect(menu.getByRole("link").or(menu.getByRole("button"))).toHaveText([
+    text("likers.open"),
+    text("postMenu.delete"),
+  ]);
+  await shoot(page, "own image post with its menu open");
+  await walkScreen(page, "own image post with its menu open");
+  await expectAccessible(page, "own image post with its menu open");
+  await expectNoHorizontalOverflow(page, "own image post with its menu open");
 });
 
 test("an image keeps its frame and blur until its bytes arrive, an altered copy says so, and the post below never moves", async ({
@@ -205,11 +308,17 @@ test("an image keeps its frame and blur until its bytes arrive, an altered copy 
   await expect(timeline.getByText(text("image.failed.altered"))).toBeVisible();
   await expect(timeline.getByRole("button", { name: text("common.tryAgain") })).toHaveCount(0);
   const before = await timeline.getByText(below, { exact: true }).boundingBox();
+  const like = cardOf(timeline, waiting, page.getByTestId("like-control")).getByTestId(
+    "like-control",
+  );
+  await expect(like).toHaveAccessibleName(text("like.toggle"));
+  const likeBefore = await like.boundingBox();
   await shoot(page, "an image on its way and an altered one");
   await expectAccessible(page, "an image on its way and an altered one");
 
   release();
   await expectDrawn(page, "account-timeline", ["A wide view of the hills."]);
   expect(await timeline.getByText(below, { exact: true }).boundingBox()).toEqual(before);
+  expect(await like.boundingBox()).toEqual(likeBefore);
   await shoot(page, "the image arrived");
 });
