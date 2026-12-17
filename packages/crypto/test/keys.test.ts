@@ -173,7 +173,9 @@ test("times must be whole seconds up to the year 9999", () => {
     expect(codeOf(() => root.revokeDevice(account, session.deviceKeyId, cast))).toBe(
       "invalid_input",
     );
-    expect(codeOf(() => session.signPost(textDraft("Hi."), { createdAt: cast }))).toBe("invalid_input");
+    expect(codeOf(() => session.signPost(textDraft("Hi."), { createdAt: cast }))).toBe(
+      "invalid_input",
+    );
     expect(codeOf(() => session.signOut(cast))).toBe("invalid_input");
     const certificate = root.certifyDevice(account, session.deviceKey, unixSeconds(1_800_000_000));
     expect(codeOf(() => session.createAccountBody(certificate, root.verifyingKey, cast))).toBe(
@@ -193,7 +195,9 @@ test("times must be whole seconds up to the year 9999", () => {
 test("text with a lone surrogate is refused before it is encoded", () => {
   const session = crypto.generateSession(account, hub);
   for (const bad of ["a\ud800", "\udc00b", "x\ud83dy", "\ude00\ud83d"]) {
-    expect(codeOf(() => session.signPost(textDraft(bad), { createdAt: now }))).toBe("invalid_input");
+    expect(codeOf(() => session.signPost(textDraft(bad), { createdAt: now }))).toBe(
+      "invalid_input",
+    );
     expect(codeOf(() => session.signPost(textDraft("Hi.", bad), { createdAt: now }))).toBe(
       "invalid_input",
     );
@@ -250,8 +254,12 @@ test("a text post gets its id from the envelope", () => {
   expect(post.postIdText).toBe(hexOf(post.postId));
   expect(hexOf(fromBase64(post.body.post))).toBe(hexOf(post.envelope));
   // The publish rule refuses text the hub would refuse.
-  expect(codeOf(() => session.signPost(textDraft(" padded"), { createdAt: now }))).toBe("invalid_format");
-  expect(codeOf(() => session.signPost(textDraft("e\u0301"), { createdAt: now }))).toBe("not_normalized");
+  expect(codeOf(() => session.signPost(textDraft(" padded"), { createdAt: now }))).toBe(
+    "invalid_format",
+  );
+  expect(codeOf(() => session.signPost(textDraft("e\u0301"), { createdAt: now }))).toBe(
+    "not_normalized",
+  );
 });
 
 test("a revocation names the device key", () => {

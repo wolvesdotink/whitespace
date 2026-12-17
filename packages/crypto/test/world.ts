@@ -1,0 +1,171 @@
+// A hub and its hosted provider played by one fake `fetch`, for the unit
+// tests of publishing and downloading. It keeps what a real pair keeps
+// (grants, stored objects, manifests, posts) and answers as the API
+// description and the storage HTTP binding say. A test changes one answer
+// with `once`, or cuts the answer of a request after the fake applied it
+// with `lose`, as a dropped connection does.
+
+import type { FetchFunction } from "@whitespace/api-client";
+import { toBase64Url } from "../src/index.ts";
+
+export const hubUrl = "https://hub.test";
+export const providerUrl = "https://provider.test/storage";
+export const providerId = "9e".repeat(32);
+
+export interface Request {
+  readonly method: string;
+  /** The URL without the origin of the hub or the provider. */
+  readonly url: string;
+  readonly init: RequestInit;
+  readonly body: Uint8Array | null;
+}
+
+/** An answer to give instead of the fake's own. */
+type Answer = (request: Request) => Response | Promise<Response>;
+
+export function problem(
+  status: number,
+  code: string,
+  extra: object = {},
+  headers: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify({ type: "about:blank", title: "x", status, code, ...extra }), {
+    status,
+    headers: { "Content-Type": "application/problem+json", ...headers },
+  });
+}
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+async function bodyOf(init: RequestInit): Promise<Uint8Array | null> {
+  const body = init.body;
+  if (body === undefined || body === null) return null;
+  if (body instanceof Uint8Array) return new Uint8Array(body);
+  if (typeof body === "string") return new TextEncoder().encode(body);
+  if (body instanceof Blob) return new Uint8Array(await body.arrayBuffer());
+  throw new TypeError("a body the fake does not read");
+}
+
+export class World {
+  /** Every request, in order. */
+  readonly requests: Request[] = [];
+  /** The objects the provider holds, by content id. */
+  readonly objects = new Map<string, Uint8Array>();
+  /** Manifest envelopes (base64url) the hub accepted, by id. */
+  readonly manifests = new Map<string, string>();
+  /** Posts the hub published, by id. */
+  readonly posts = new Map<string, string>();
+  readonly deleted: string[] = [];
+  /** The hub's clock, for grant expiry. */
+  now: number;
+  #grants = 0;
+  #once: { match: string; answer: Answer }[] = [];
+  #lose: string[] = [];
+
+  constructor(now: number) {
+    this.now = now;
+  }
+
+  /** The next request whose `METHOD url` starts with `match` gets `answer`. */
+  once(match: string, answer: Answer): void {
+    this.#once.push({ match, answer });
+  }
+
+  /** The next request whose `METHOD url` starts with `match` is applied, then its answer is lost. */
+  lose(match: string): void {
+    this.#lose.push(match);
+  }
+
+  /** The requests whose `METHOD url` starts with `match`. */
+  sent(match: string): Request[] {
+    return this.requests.filter((r) => `${r.method} ${r.url}`.startsWith(match));
+  }
+
+  readonly fetch: FetchFunction = async (input, init) => {
+    const full = String(input);
+    const url = full.startsWith(providerUrl)
+      ? `provider:${full.slice(providerUrl.length)}`
+      : full.slice(hubUrl.length);
+    const method = init.method ?? "GET";
+    const request = { method, url, init, body: await bodyOf(init) };
+    this.requests.push(request);
+    if (init.signal?.aborted === true) throw new DOMException("aborted", "AbortError");
+    const key = `${method} ${url}`;
+    const special = this.#once.findIndex((o) => key.startsWith(o.match));
+    const [given] = special >= 0 ? this.#once.splice(special, 1) : [];
+    if (given !== undefined) return given.answer(request);
+    const response = this.answer(request);
+    const lost = this.#lose.findIndex((match) => key.startsWith(match));
+    if (lost >= 0) {
+      this.#lose.splice(lost, 1);
+      throw new TypeError("the connection broke");
+    }
+    return response;
+  };
+
+  answer(request: Request): Response {
+    const { method, url, init } = request;
+    if (method === "POST" && url === "/media/grants") {
+      const body = JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as {
+        content_id: string;
+      };
+      this.#grants += 1;
+      return json(200, {
+        // The fake provider reads the content id from its grants.
+        grant: toBase64Url(new TextEncoder().encode(`grant-${this.#grants}-${body.content_id}`)),
+        grant_id: this.#grants.toString(16).padStart(32, "0"),
+        provider_id: providerId,
+        base_url: providerUrl,
+        expires_at: this.now + 900,
+      });
+    }
+    if (method === "POST" && url === "provider:/v1/uploads") {
+      const grant = new Headers(init.headers).get("Whitespace-Grant") ?? "";
+      const text = new TextDecoder().decode(
+        Uint8Array.from(atob(grant.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)),
+      );
+      const id = text.split("-")[2] ?? "";
+      this.objects.set(id, request.body ?? new Uint8Array());
+      return new Response(null, { status: 204 });
+    }
+    const object = url.match(/^provider:\/v1\/objects\/([0-9a-f]{66})$/);
+    if (object !== null) {
+      const held = this.objects.get(object[1] ?? "");
+      if (held === undefined) return problem(404, "not_found");
+      return new Response(method === "HEAD" ? null : new Uint8Array(held), { status: 200 });
+    }
+    const manifest = url.match(/^\/media\/manifests\/([0-9a-f]{66})$/);
+    if (manifest !== null) {
+      const id = manifest[1] ?? "";
+      if (method === "DELETE") {
+        if (!this.manifests.delete(id)) return problem(404, "manifest_not_found");
+        this.deleted.push(id);
+        return new Response(null, { status: 204 });
+      }
+      const envelope = (
+        JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as {
+          manifest: string;
+        }
+      ).manifest;
+      const known = this.manifests.has(id);
+      this.manifests.set(id, envelope);
+      return json(known ? 200 : 201, { manifest_id: id, received_at: this.now, expires_at: null });
+    }
+    const post = url.match(/^\/posts\/([0-9a-f]{66})$/);
+    if (post !== null && method === "PUT") {
+      const id = post[1] ?? "";
+      const known = this.posts.has(id);
+      this.posts.set(id, id);
+      return json(known ? 200 : 201, {
+        post_id: id,
+        publication: toBase64Url(new Uint8Array([1, 2, 3])),
+      });
+    }
+    return problem(404, "not_found");
+  }
+}

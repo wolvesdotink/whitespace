@@ -21,6 +21,7 @@ interface FixtureJson {
   active: PublishedJson;
   revoked: PublishedJson;
   image: PublishedJson;
+  provider: { id: string; entry: string; addresses: string[] };
   boundary: BoundaryJson;
 }
 
@@ -73,6 +74,8 @@ export interface Fixture {
   revoked: Published;
   /** A post with text and one image, with its manifest. */
   image: Published;
+  /** A provider entry the hub directory key signed, and the addresses it states. */
+  provider: { id: string; entry: Uint8Array; addresses: string[] };
   boundary: Boundary;
 }
 
@@ -106,6 +109,11 @@ export function loadFixture(): Fixture {
     active: published(json.active),
     revoked: published(json.revoked),
     image: published(json.image),
+    provider: {
+      id: json.provider.id,
+      entry: fromHex(json.provider.entry),
+      addresses: json.provider.addresses,
+    },
     boundary: {
       now: unixSeconds(json.boundary.now),
       hubKeyCertificates: json.boundary.hub_key_certificates.map(fromHex),

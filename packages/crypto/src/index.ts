@@ -50,8 +50,41 @@ export {
   ViewerState,
   WhitespaceCrypto,
 } from "./core.ts";
+export {
+  type DownloadAttempt,
+  type DownloadOptions,
+  type DownloadResult,
+  directoryAddresses,
+  downloadImage,
+  type HubHints,
+  hintsFit,
+  imagesOf,
+  type ProviderAddresses,
+  type VerifiedImage,
+} from "./download.ts";
 export { CryptoError, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
 export { loadCrypto } from "./load.ts";
+export {
+  type Abandoned,
+  abandonPost,
+  isSafeAddress,
+  type LocalCode,
+  type PendingBlock,
+  type PendingImage,
+  type PendingPost,
+  type Prepared,
+  type ProviderCode,
+  type PublishOptions,
+  type PublishProgress,
+  type PublishResult,
+  preparePost,
+  providerRequest,
+  publishPost,
+  type Refusal,
+  type RetryReason,
+  revisePost,
+  type UploadState,
+} from "./publish.ts";
 export {
   loadViewerState,
   MemorySecretStore,

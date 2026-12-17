@@ -1,0 +1,238 @@
+// Downloading an image: bytes come out only after size and content id
+// match, the request names nobody, and every failure moves on to the next
+// address. And what a verified post says of its images.
+
+import { createApiClient, type FetchFunction } from "@whitespace/api-client";
+import {
+  type Clock,
+  directoryAddresses,
+  downloadImage,
+  hintsFit,
+  imagesOf,
+  loadCrypto,
+  toBase64Url,
+  type ViewerState,
+  type WhitespaceCrypto,
+} from "../src/index.ts";
+import { loadFixture } from "./helpers.ts";
+
+const f = loadFixture();
+const fixed: Clock = () => f.now;
+
+let crypto: WhitespaceCrypto;
+beforeAll(async () => {
+  crypto = await loadCrypto();
+});
+
+function ready(): ViewerState {
+  const state = crypto.createViewerState(f.hubRootKey, fixed);
+  for (const certificate of f.hubKeyCertificates) state.addHubKeyCertificate(certificate);
+  state.pinRootKey(f.account, f.rootKeyStatement);
+  return state;
+}
+
+const bytes = Uint8Array.from({ length: 1000 }, (_, i) => (i * 7) % 256);
+
+function imageOf(data: Uint8Array = bytes) {
+  return {
+    original: crypto.contentIdText(data),
+    size: data.length,
+    mediaType: "image/jpeg",
+    locations: ["aa".repeat(32), "bb".repeat(32)],
+  };
+}
+
+interface Seen {
+  url: string;
+  init: RequestInit;
+}
+
+/** A provider per address prefix, each answering with `answer`. */
+function providers(answers: Record<string, () => Response>): {
+  fetch: FetchFunction;
+  seen: Seen[];
+} {
+  const seen: Seen[] = [];
+  const fetch: FetchFunction = async (url, init) => {
+    seen.push({ url, init });
+    for (const [prefix, answer] of Object.entries(answers)) {
+      if (url.startsWith(prefix)) return answer();
+    }
+    throw new TypeError("no route");
+  };
+  return { fetch, seen };
+}
+
+const addresses = async (provider: string) =>
+  provider === "aa".repeat(32)
+    ? ["https://one.test", "https://two.test/base"]
+    : ["https://three.test"];
+
+test("the bytes come out once they check out, from a request that names nobody", async () => {
+  const { fetch, seen } = providers({ "https://one.test": () => new Response(bytes) });
+  const result = await downloadImage({ crypto, image: imageOf(), addresses, fetch });
+  expect(result).toEqual({ ok: true, bytes, mediaType: "image/jpeg" });
+  expect(seen).toHaveLength(1);
+  const [{ url, init }] = seen as [Seen];
+  expect(url).toBe(`https://one.test/v1/objects/${crypto.contentIdText(bytes)}`);
+  expect(init.method).toBe("GET");
+  expect(init.credentials).toBe("omit");
+  expect(init.referrerPolicy).toBe("no-referrer");
+  expect(init.redirect).toBe("error");
+  expect(init.cache).toBe("no-store");
+  expect(init.headers).toBeUndefined();
+  expect(init.body).toBeUndefined();
+});
+
+test("wrong, short and missing bytes hand out nothing and the next address is tried", async () => {
+  const changed = bytes.slice();
+  changed[0] = (changed[0] ?? 0) ^ 1;
+  const { fetch } = providers({
+    "https://one.test": () => new Response(changed),
+    "https://two.test": () => new Response(bytes.slice(1)),
+    "https://three.test": () => new Response("not here", { status: 404 }),
+  });
+  const result = await downloadImage({ crypto, image: imageOf(), addresses, fetch });
+  expect(result).toEqual({
+    ok: false,
+    aborted: false,
+    attempts: [
+      { address: "https://one.test", outcome: "hash_mismatch", status: 200 },
+      { address: "https://two.test/base", outcome: "size_mismatch", status: 200 },
+      { address: "https://three.test", outcome: "status", status: 404 },
+    ],
+  });
+});
+
+test("an answer longer than the signed size is cut off at once", async () => {
+  let pulled = 0;
+  const endless = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += 1;
+          controller.enqueue(new Uint8Array(400));
+        },
+      }),
+    );
+  const { fetch } = providers({ "https://one.test": endless, "https://two.test": endless });
+  const result = await downloadImage({
+    crypto,
+    image: { ...imageOf(), locations: ["aa".repeat(32)] },
+    addresses,
+    fetch,
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    attempts: [{ outcome: "size_mismatch" }, { outcome: "size_mismatch" }],
+  });
+  // 1000 bytes take three pieces of 400; the third is past the size.
+  expect(pulled).toBeLessThanOrEqual(10);
+});
+
+test("an address in clear text gets no request", async () => {
+  const { fetch, seen } = providers({ "http://": () => new Response(bytes) });
+  const result = await downloadImage({
+    crypto,
+    image: { ...imageOf(), locations: ["aa".repeat(32)] },
+    addresses: async () => ["http://media.test", "http://127.0.0.1:9000"],
+    fetch,
+  });
+  expect(result).toEqual({ ok: true, bytes, mediaType: "image/jpeg" });
+  expect(seen.map((s) => s.url.split("/v1/")[0])).toEqual(["http://127.0.0.1:9000"]);
+});
+
+test("a network failure, a failing directory and an abort", async () => {
+  const { fetch } = providers({});
+  const failing = await downloadImage({
+    crypto,
+    image: imageOf(),
+    addresses: async (provider) => {
+      if (provider === "bb".repeat(32)) throw new Error("directory down");
+      return ["https://one.test"];
+    },
+    fetch,
+  });
+  expect(failing).toEqual({
+    ok: false,
+    aborted: false,
+    attempts: [{ address: "https://one.test", outcome: "network", status: null }],
+  });
+  const controller = new AbortController();
+  controller.abort();
+  const aborted = await downloadImage({
+    crypto,
+    image: imageOf(),
+    addresses,
+    fetch,
+    signal: controller.signal,
+  });
+  expect(aborted).toEqual({ ok: false, aborted: true, attempts: [] });
+});
+
+test("provider addresses come from a verified directory entry", async () => {
+  const seen: string[] = [];
+  const fetch: FetchFunction = async (url) => {
+    seen.push(url);
+    return new Response(JSON.stringify({ entry: toBase64Url(f.provider.entry) }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const client = createApiClient({ baseUrl: "https://hub.test", fetch });
+  const lookup = directoryAddresses(client, ready());
+  expect(await lookup(f.provider.id)).toEqual(f.provider.addresses);
+  expect(await lookup(f.provider.id)).toEqual(f.provider.addresses);
+  expect(seen).toEqual([`https://hub.test/directory/providers/${f.provider.id}`]);
+  // The entry of another provider gives nothing.
+  expect(await lookup("cc".repeat(32))).toEqual([]);
+});
+
+test("an image block carries the signed facts and the hub's hints apart", () => {
+  const manifest = f.image.manifest;
+  if (manifest === undefined) throw new Error("no manifest");
+  const post = ready().verifyPost({
+    record: f.image.record,
+    post: f.image.post,
+    manifest,
+    standings: [f.image.standing],
+  });
+  const original = post.blocks[1]?.imageOriginal ?? "";
+  const hints = {
+    original,
+    width: 640,
+    height: 640,
+    blurhash: "UBMOZfK1GG%LBBNG,;Rj2skq=eE1s9n4S5Na",
+    dominant_colour: "#808080",
+    luminance: 500,
+  };
+  const [image] = imagesOf(post, [{ ...hints, original: "00".repeat(33) }, hints]);
+  expect(image).toEqual({
+    block: 1,
+    original,
+    size: 1000,
+    mediaType: "image/jpeg",
+    locations: [],
+    altText: "A grey square.",
+    aspectRatio: 1,
+    hub: {
+      width: 640,
+      height: 640,
+      blurhash: hints.blurhash,
+      dominantColour: "#808080",
+      luminance: 500,
+    },
+  });
+  expect(imagesOf(post)[0]?.hub).toBeNull();
+  for (const broken of [
+    { dominant_colour: "grey" },
+    { width: 0 },
+    { luminance: 1001 },
+    { blurhash: "<script>" },
+  ]) {
+    expect(imagesOf(post, [{ ...hints, ...broken }])[0]?.hub).toBeNull();
+  }
+  if (image?.hub === null || image === undefined) throw new Error("no hints");
+  expect(hintsFit(image.hub, 640, 640)).toBe(true);
+  expect(hintsFit(image.hub, 640, 641)).toBe(false);
+});

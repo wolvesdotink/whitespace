@@ -378,7 +378,8 @@ function verifiedPost(module: Module, made: wasm.VerifiedPost): VerifiedPost {
           aspectRatio: block.aspectRatio ?? null,
           altText: block.altText ?? null,
           imageSize: block.imageSize ?? null,
-          imageMediaType: mediaType === undefined ? null : (module.mediaTypeMime(mediaType) ?? null),
+          imageMediaType:
+            mediaType === undefined ? null : (module.mediaTypeMime(mediaType) ?? null),
           imageLocations: Object.freeze([...block.imageLocations]),
         });
       } finally {
@@ -915,6 +916,11 @@ export class WhitespaceCrypto {
         fault.free();
       }
     });
+  }
+
+  /** The media type code of storage protocol section 7.1 for a MIME type, or null. */
+  mediaTypeCode(mime: string): number | null {
+    return this.#module.mediaTypeCode(wellFormed(mime)) ?? null;
   }
 
   /** The MIME types the hub accepts for an original. */

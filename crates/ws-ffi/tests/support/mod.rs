@@ -523,10 +523,26 @@ impl Fixture {
             "active": published(&self.active),
             "revoked": published(&self.revoked),
             "image": published(&self.image),
+            "provider": provider_json(),
             "boundary": boundary.to_json(),
         })
     }
 }
+
+/// A provider entry for the provider [`PROVIDER_ADDRESSES`] names, answered
+/// 60 seconds before [`NOW`].
+fn provider_json() -> Value {
+    let (id, entry) = Fixture::provider_entry(0x51, &PROVIDER_ADDRESSES, 60, false);
+    json!({
+        "id": hex(&id),
+        "entry": hex(&entry),
+        "addresses": PROVIDER_ADDRESSES,
+    })
+}
+
+/// The addresses of the fixture's provider entry.
+pub const PROVIDER_ADDRESSES: [&str; 2] =
+    ["https://media.example", "https://backup.example/objects"];
 
 fn published(p: &Published) -> Value {
     let mut value = json!({
