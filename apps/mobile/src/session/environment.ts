@@ -67,10 +67,13 @@ export function broadcastChannel(): (SessionChannel & { close(): void }) | undef
 }
 
 /**
- * How long the address of a downloaded file stays valid. A browser may read
- * it after the click returned, so it is not revoked at once; the delay is a
- * margin, not a measured number. The page keeps the file in memory only
- * until then, or until it closes.
+ * How long the address of a downloaded file stays valid: one minute. No
+ * browser says when it has read the address, and one that asks where to
+ * save the file can read it only after the person answered, so the address
+ * stays for a time a person takes to answer. A minute is a margin, not a
+ * measured number: an answer after it gets a failed download, and the
+ * person exports again. The page keeps the file in memory until then, or
+ * until it closes. The browser suite checks that it is gone after it.
  */
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
 

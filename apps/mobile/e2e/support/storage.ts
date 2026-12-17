@@ -7,11 +7,15 @@ export interface Stored {
   readonly keys: string[];
   /** The `step` of the onboarding entry in local storage (`whitespace.onboarding`), or `null`. */
   readonly onboardingStep: string | null;
+  /** Every entry of local and session storage, as `local/key=value` and `session/key=value`. */
+  readonly entries: string[];
+  /** Every request the Cache API holds, as `cache/url`. */
+  readonly cached: string[];
 }
 
-/** Reads the origin's IndexedDB keys and the onboarding entry. */
+/** Reads what the origin keeps: IndexedDB keys, web storage entries and the Cache API. */
 export async function stored(page: Page): Promise<Stored> {
-  const { keys, onboarding } = await page.evaluate(async () => {
+  const { keys, onboarding, entries, cached } = await page.evaluate(async () => {
     const keys: string[] = [];
     for (const info of await indexedDB.databases()) {
       const name = info.name ?? "";
@@ -30,12 +34,33 @@ export async function stored(page: Page): Promise<Stored> {
       }
       db.close();
     }
-    return { keys: keys.sort(), onboarding: localStorage.getItem("whitespace.onboarding") };
+    const entries: string[] = [];
+    for (const [area, storage] of [
+      ["local", localStorage],
+      ["session", sessionStorage],
+    ] as const) {
+      for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index) ?? "";
+        entries.push(`${area}/${key}=${storage.getItem(key) ?? ""}`);
+      }
+    }
+    const cached: string[] = [];
+    for (const name of await caches.keys()) {
+      for (const request of await (await caches.open(name)).keys()) {
+        cached.push(`${name}/${request.url}`);
+      }
+    }
+    return {
+      keys: keys.sort(),
+      onboarding: localStorage.getItem("whitespace.onboarding"),
+      entries: entries.sort(),
+      cached: cached.sort(),
+    };
   });
   const entry: unknown = onboarding === null ? null : JSON.parse(onboarding);
   const step =
     typeof entry === "object" && entry !== null && "step" in entry && typeof entry.step === "string"
       ? entry.step
       : null;
-  return { keys, onboardingStep: step };
+  return { keys, onboardingStep: step, entries, cached };
 }

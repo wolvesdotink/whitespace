@@ -58,14 +58,36 @@ test("the export downloads one checked file and keeps nothing in the browser @de
   stack,
   shoot,
 }) => {
+  // The page's timers wait for the test, so it can see when the download's
+  // address ends.
+  await page.clock.install();
+  // Each address the page makes for a download, and when it revokes it,
+  // by the page's clock.
+  await page.addInitScript(() => {
+    const made: { url: string; at: number }[] = [];
+    const revoked: { url: string; at: number }[] = [];
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (blob) => {
+      const url = create(blob);
+      made.push({ url, at: Date.now() });
+      return url;
+    };
+    URL.revokeObjectURL = (url) => {
+      revoked.push({ url, at: Date.now() });
+      revoke(url);
+    };
+    Object.assign(window, { madeObjectUrls: made, revokedObjectUrls: revoked });
+  });
   const profile = await signedInAccount(page);
   const account = await hubAccountOf(stack.hubUrl, profile.handle);
   await writePost(page, "A post for the export.");
   await openProfile(page);
   await openDevice(page);
   // One title, and a heading of the next level for each part.
-  await expect(page.locator("h1")).toHaveText([text("account.title")]);
-  await expect(page.locator("h2")).toHaveText([
+  const accountScreen = page.getByTestId("account");
+  await expect(accountScreen.locator("h1")).toHaveText([text("account.title")]);
+  await expect(accountScreen.locator("h2")).toHaveText([
     text("account.dataTitle"),
     text("account.deviceTitle"),
   ]);
@@ -99,8 +121,28 @@ test("the export downloads one checked file and keeps nothing in the browser @de
   await expectAnnounced(page, "announcements", text("exportData.announced", { name }));
   await check(page, shoot, "export saved");
 
-  // The export went to the download and nowhere the site can read it again.
-  expect(await stored(page)).toEqual(before);
+  // The export went to the download and nowhere the site can read it again:
+  // not IndexedDB, web storage or the Cache API.
+  const after = await stored(page);
+  expect(after).toEqual(before);
+  expect(JSON.stringify(after)).not.toContain("A post for the export.");
+  // The download's address holds the file for a minute (DOWNLOAD_URL_LIFETIME_MS
+  // in src/session/environment.ts), and is revoked then.
+  await page.clock.runFor(60_000);
+  const lifetimes = await page.evaluate(() => {
+    const list = (name: string): { url: string; at: number }[] => {
+      const value: unknown = Reflect.get(window, name);
+      return Array.isArray(value) ? value : [];
+    };
+    const revoked = list("revokedObjectUrls");
+    return list("madeObjectUrls").map(({ url, at }) => {
+      const end = revoked.find((entry) => entry.url === url);
+      return end === undefined ? null : end.at - at;
+    });
+  });
+  expect(lifetimes).toHaveLength(1);
+  expect(lifetimes[0]).toBeGreaterThanOrEqual(60_000);
+  expect(lifetimes[0]).toBeLessThan(61_000);
 });
 
 test("the deletion asks for the handle, then signs out every tab and keeps the root key @desktop", async ({
@@ -114,8 +156,9 @@ test("the deletion asks for the handle, then signs out every tab and keeps the r
 
   await openProfile(page);
   await openFromAccount(page, "account.delete");
-  await expect(page.locator("h1")).toHaveText([text("deleteAccount.title")]);
-  await expect(page.locator("h2")).toHaveText([
+  const deletion = page.getByTestId("delete-account");
+  await expect(deletion.locator("h1")).toHaveText([text("deleteAccount.title")]);
+  await expect(deletion.locator("h2")).toHaveText([
     text("deleteAccount.goesTitle"),
     text("deleteAccount.staysTitle"),
   ]);
@@ -144,8 +187,19 @@ test("the deletion asks for the handle, then signs out every tab and keeps the r
   await expect(confirm).toBeDisabled();
   await check(page, shoot, "delete confirm");
 
+  const deletions: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/deletion")) {
+      deletions.push(request.url());
+    }
+  });
   await field.fill(`@${profile.handle.toUpperCase()}`);
   await expect(confirm).toBeEnabled();
+  // Enter in the field does not delete: only the button does.
+  await field.press("Enter");
+  await expect(field).toBeFocused();
+  await expect(confirm).toBeEnabled();
+  expect(deletions).toEqual([]);
   const atHub = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
@@ -156,6 +210,7 @@ test("the deletion asks for the handle, then signs out every tab and keeps the r
   expect(answer.status(), "a first deletion of the account").toBe(202);
   // The route takes the root key's signature in its body, not a device's.
   expect(await answer.request().headerValue("whitespace-signature")).toBeNull();
+  expect(deletions).toHaveLength(1);
 
   await expect(page.getByTestId("signed-out")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("heading", { name: text("signedOut.deletionTitle") })).toBeVisible();

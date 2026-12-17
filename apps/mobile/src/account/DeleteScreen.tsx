@@ -117,6 +117,10 @@ export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: (
                   autoComplete="off"
                   autoCorrect={false}
                   spellCheck={false}
+                  // Enter deletes nothing: only the button, which says
+                  // "for good", does. The field keeps the focus, so the
+                  // next Tab reaches that button.
+                  blurOnSubmit={false}
                   disabled={busy || phrase === null}
                 />
               ),
