@@ -26,7 +26,7 @@ export type ImageState =
 
 /**
  * Reads one image. `gate` is the store's leave to ask a provider, which the
- * read hands to the download (`downloadImage` of `@whitespace/crypto`).
+ * read hands to the client core's download.
  */
 export type ReadImage = (
   image: PostImage,
