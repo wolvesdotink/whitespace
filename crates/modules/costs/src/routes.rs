@@ -337,9 +337,9 @@ pub(crate) struct CostMonth {
     /// then costs before corrections, then in the order of `categories`.
     /// The day of a take-in is never before an earlier take-in, so the rows
     /// up to a day are the month as it stood at the end of that day. A cost
-    /// entered late shows as a row of its day, and a
-    /// second take-in on a listed day changes that row's sum and number of
-    /// entries.
+    /// entered late shows as a row of its day, and a second take-in on a
+    /// day already listed shows as a changed sum and number of entries of
+    /// that day's rows, or as a new row of that day.
     pub entered: Vec<CostEntered>,
     /// The UTC day of the take-in of the month's latest entry, `YYYY-MM-DD`:
     /// the `entered_on` of the last row of `entered`. It never goes back.

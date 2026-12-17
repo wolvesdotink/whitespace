@@ -13,7 +13,7 @@ export interface paths {
          * The platform's costs.
          * @description What the platform paid per finished month, from its cost ledger: the
          *     total, each category, every entry summed per category, kind and the
-         *     day the hub took it in, the number
+         *     day of its take-in, the number
          *     of accounts when the month closed, and the cost per account. The same
          *     for every caller, without a signature. Amounts are whole minor units of
          *     `currency`, as decimal digits that can pass 2^53: parse them as big
@@ -1241,7 +1241,7 @@ export interface components {
             category: components["schemas"]["Category"];
         };
         /**
-         * @description The entries of one category and kind in a month that the hub took in on
+         * @description The entries of one category and kind in a month that take-ins entered on
          *     one UTC day, summed.
          */
         CostEntered: {
@@ -1254,7 +1254,8 @@ export interface components {
             /** @description The category of the entries. */
             category: components["schemas"]["Category"];
             /**
-             * @description The UTC day the hub took them in, `YYYY-MM-DD`.
+             * @description The UTC day of their take-in, `YYYY-MM-DD`, by the database's clock,
+             *     and never a day before an earlier take-in.
              * @example 2026-12-03
              */
             entered_on: string;
@@ -1302,17 +1303,18 @@ export interface components {
             cost_per_account_minor?: string | null;
             /**
              * @description Every entry of the month, costs and corrections, summed per
-             *     category, kind and the UTC day the hub took it in, oldest day first,
+             *     category, kind and the UTC day of the take-in, oldest day first,
              *     then costs before corrections, then in the order of `categories`.
-             *     The month's state at the end of any day is the sum of the rows up to
-             *     that day: a cost entered late shows as a row of its day, and a
-             *     second take-in on a listed day changes that row's sum and number of
-             *     entries.
+             *     The day of a take-in is never before an earlier take-in, so the rows
+             *     up to a day are the month as it stood at the end of that day. A cost
+             *     entered late shows as a row of its day, and a second take-in on a
+             *     day already listed shows as a changed sum and number of entries of
+             *     that day's rows, or as a new row of that day.
              */
             entered: components["schemas"]["CostEntered"][];
             /**
-             * @description The UTC day the hub took in the month's latest entry, `YYYY-MM-DD`:
-             *     the `entered_on` of the last row of `entered`.
+             * @description The UTC day of the take-in of the month's latest entry, `YYYY-MM-DD`:
+             *     the `entered_on` of the last row of `entered`. It never goes back.
              * @example 2026-12-03
              */
             last_entered_on: string;
