@@ -2,6 +2,40 @@
 // Run `pnpm --filter @whitespace/api-client generate` after the spec changes.
 
 export interface paths {
+    "/costs/months": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The platform's costs.
+         * @description What the platform paid per finished month, from its cost ledger: the
+         *     total, each category, the corrections made after the fact, the number
+         *     of accounts when the month closed, and the cost per account. The same
+         *     for every caller, without a signature. Amounts are whole minor units of
+         *     `currency`, as decimal digits. Single entries and their notes are not
+         *     served.
+         *
+         *     Only months that are over, by the hub's UTC clock, and that have at
+         *     least one entry are served, newest first. A page holds `limit` months,
+         *     12 by default and 120 at most. Pass `next_before` as `before` for the
+         *     next page.
+         *
+         *     Revenue from commissions, support given to the platform, the difference
+         *     and the share of media served from self-hosted nodes are not served
+         *     yet: the costs module README says why.
+         */
+        get: operations["get_months"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/costs/usage": {
         parameters: {
             query?: never;
@@ -1105,6 +1139,117 @@ export interface components {
              */
             next_cursor?: string | null;
         };
+        /**
+         * @description What a cost was for. A closed set: the plan names salaries and the
+         *     comment review server as their own lines.
+         * @enum {string}
+         */
+        Category: "infrastructure" | "comment_review" | "payment_fees" | "app_store_fees" | "salaries" | "other";
+        /** @description What a category cost in a month. */
+        CategoryCost: {
+            /**
+             * @description The sum of the category's entries in the month, corrections
+             *     included, in minor units of `currency`, as decimal digits.
+             * @example 18240
+             */
+            amount_minor: string;
+            /** @description The category. */
+            category: components["schemas"]["Category"];
+        };
+        /**
+         * @description The corrections of one category in a month that the operator took in
+         *     on one day.
+         */
+        CostCorrection: {
+            /**
+             * @description Their sum in minor units, as decimal digits with a `-` for a fall.
+             *     It is part of the category's `amount_minor` already.
+             * @example -2000
+             */
+            amount_minor: string;
+            /** @description The category the corrections changed. */
+            category: components["schemas"]["Category"];
+            /**
+             * @description The UTC day the hub took them in, `YYYY-MM-DD`.
+             * @example 2026-12-03
+             */
+            entered_on: string;
+        };
+        /** @description What the platform cost in one finished month. */
+        CostMonth: {
+            /**
+             * Format: int64
+             * @description How many accounts the hub held, created and not deleted, when it
+             *     closed the month: counted once on `accounts_counted_on`, and never
+             *     changed. Null if the hub did not close the month while it ran in
+             *     the month after.
+             * @example 1200
+             */
+            accounts_at_close?: number | null;
+            /**
+             * @description The UTC day the hub counted `accounts_at_close`, `YYYY-MM-DD`, in
+             *     the month after; null with it.
+             * @example 2026-12-01
+             */
+            accounts_counted_on?: string | null;
+            /**
+             * @description Each category with at least one entry in the month, in a fixed
+             *     order. A category that is not listed has no entry; that does not
+             *     say it cost nothing.
+             */
+            categories: components["schemas"]["CategoryCost"][];
+            /**
+             * @description The corrections of the month's entries, per category and the day
+             *     they were taken in, oldest first. Empty when nothing was corrected.
+             */
+            corrections: components["schemas"]["CostCorrection"][];
+            /**
+             * @description `total_cost_minor` divided by `accounts_at_close`, rounded to the
+             *     nearest minor unit, a half up. Null without accounts.
+             * @example 265
+             */
+            cost_per_account_minor?: string | null;
+            /**
+             * @description The UTC day the hub took in the month's latest entry,
+             *     `YYYY-MM-DD`. A later day than a reader saw before means the
+             *     month's numbers changed.
+             * @example 2026-12-03
+             */
+            last_entered_on: string;
+            /**
+             * @description The month, `YYYY-MM`.
+             * @example 2026-11
+             */
+            month: string;
+            /**
+             * @description The sum of every entry of the month, corrections included, in minor
+             *     units of `currency`, as decimal digits. It is the sum of
+             *     `categories`.
+             * @example 318240
+             */
+            total_cost_minor: string;
+        };
+        /** @description A page of the platform's costs per finished month, newest first. */
+        CostMonths: {
+            /**
+             * @description The ISO 4217 code of every amount of the ledger. Null while the
+             *     ledger holds no entry.
+             * @example EUR
+             */
+            currency?: string | null;
+            /**
+             * Format: int32
+             * @description How many digits of an amount follow the point: a unit of
+             *     `currency` is 10^`currency_digits` minor units. Null with
+             *     `currency`.
+             * @example 2
+             */
+            currency_digits?: number | null;
+            /** @description The finished months with at least one ledger entry, newest first. */
+            months: components["schemas"]["CostMonth"][];
+            /** @description The `before` of the next page, or null on the last page. */
+            next_before?: string | null;
+        };
         /** @description The caller's own counts. Nobody else can read them. */
         CountsView: {
             /**
@@ -1937,6 +2082,58 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_months: {
+        parameters: {
+            query?: {
+                /** @description Only months before this one, `YYYY-MM`. The current month and later ones are never served. */
+                before?: string;
+                /** @description How many months a page holds, 1 to 120. 12 by default. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The platform's costs per finished month, newest first. `Cache-Control: public, max-age=3600`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostMonths"];
+                };
+            };
+            /** @description `malformed`: the query does not parse, has another parameter or one twice. `invalid_month`: `before` is not a month. `invalid_limit`: `limit` is not a whole number from 1 to 120. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `cost_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_usage: {
         parameters: {
             query?: {

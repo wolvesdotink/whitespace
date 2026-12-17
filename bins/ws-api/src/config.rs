@@ -284,6 +284,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::KeyDirectory => "WS_API_RATE_LIMIT_KEY_DIRECTORY",
         LimitClass::MediaGrant => "WS_API_RATE_LIMIT_MEDIA_GRANT",
         LimitClass::MediaManifest => "WS_API_RATE_LIMIT_MEDIA_MANIFEST",
+        LimitClass::CostRead => "WS_API_RATE_LIMIT_COST_READ",
     }
 }
 
@@ -311,6 +312,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::KeyDirectory => (Some(Quota::of(6000, 60)), None),
         LimitClass::MediaGrant => (SIGNED, Some(Quota::of(120, 600))),
         LimitClass::MediaManifest => (SIGNED, Some(Quota::of(30, 600))),
+        LimitClass::CostRead => (Some(Quota::of(600, 60)), None),
     };
     ClassLimits { client, account }
 }

@@ -1,35 +1,51 @@
-//! The HTTP route of the costs module, mounted under `/costs`.
+//! The HTTP routes of the costs module, mounted under `/costs`.
 //!
-//! One signed route: the caller's own usage per finished UTC day. It
-//! takes no account from the path or the query, so no caller can name
-//! another account.
+//! A signed route, the caller's own usage per finished UTC day, which takes
+//! no account from the path or the query, so no caller can name another
+//! account; and an unsigned one, the platform's costs per finished month,
+//! the same for everyone.
 
 use axum::Json;
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, RawQuery, State};
 use axum::http::{HeaderValue, header};
 use axum::middleware::map_response;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use time::Date;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{AccountStanding, AppState, LimitClass, Problem, SignedRequest, limited};
+use ws_protocol::identity::CanonicalQuery;
 
 use crate::clock::Clock;
 use crate::error::{Code, Failure};
-use crate::store;
+use crate::ledger::totals::{cost_per_account, month_totals};
+use crate::ledger::{Category, Month};
+use crate::{ledger, store};
 
 /// The largest body the module reads: none. A body of one byte or more
 /// gets 413 before the signature is checked.
 pub const BODY_LIMIT_BYTES: usize = 0;
 
-/// `Cache-Control` of every answer of the module. Every answer is about
-/// the caller's own usage, so no cache may keep it.
+/// `Cache-Control` of every answer of the usage route. Every answer is
+/// about the caller's own usage, so no cache may keep it.
 pub const NO_STORE: &str = "no-store";
+
+/// `Cache-Control` of an answer of the cost months: the same for everyone,
+/// and it changes only when the operator takes entries in or a month ends,
+/// so a cache may keep it for an hour.
+pub const MONTHS_CACHE: &str = "public, max-age=3600";
+
+/// How many months a page of the cost months holds when the request names
+/// no `limit`: a year.
+pub const DEFAULT_MONTHS: u32 = 12;
+
+/// How many months a page of the cost months holds at most: ten years.
+pub const MAX_MONTHS: u32 = 120;
 
 /// How many days a page holds when the request names no `limit`.
 pub const DEFAULT_DAYS: u32 = 31;
@@ -44,11 +60,12 @@ struct RouteClock(Arc<dyn Clock>);
 /// The routes, with the clock the handlers read.
 pub(crate) fn router(clock: Arc<dyn Clock>) -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
-        // The rate limit class, see the README.
+        // The rate limit classes, see the README.
         .routes(limited(LimitClass::AccountRead, routes!(get_usage)))
+        .layer(map_response(no_store))
+        .routes(limited(LimitClass::CostRead, routes!(get_months)))
         .layer(Extension(RouteClock(clock)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
-        .layer(map_response(no_store))
 }
 
 async fn no_store(mut response: Response) -> Response {
@@ -106,7 +123,7 @@ fn malformed() -> Failure {
     )
 }
 
-/// The raw values of the route's query parameters.
+/// The raw values of a route's query parameters.
 struct Query<'a> {
     before: Option<&'a [u8]>,
     limit: Option<&'a [u8]>,
@@ -114,8 +131,7 @@ struct Query<'a> {
 
 /// The values of `before` and `limit`. Any other parameter, or one of
 /// them twice, is refused.
-fn query(signed: &SignedRequest) -> Result<Query<'_>, Failure> {
-    let pairs = signed.query_pairs();
+fn query(pairs: &[(Vec<u8>, Vec<u8>)]) -> Result<Query<'_>, Failure> {
     if pairs.len() > 2 {
         return Err(malformed());
     }
@@ -148,17 +164,33 @@ fn parse_before(value: Option<&[u8]>) -> Result<Option<Date>, Failure> {
 }
 
 fn parse_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
+    page_limit(
+        value,
+        DEFAULT_DAYS,
+        MAX_DAYS,
+        "limit is a whole number from 1 to 366.",
+    )
+}
+
+/// A page limit: a whole number from 1 to `max` in decimal digits, or
+/// `default` without one.
+fn page_limit(
+    value: Option<&[u8]>,
+    default: u32,
+    max: u32,
+    detail: &'static str,
+) -> Result<u32, Failure> {
     let Some(value) = value else {
-        return Ok(DEFAULT_DAYS);
+        return Ok(default);
     };
-    let refused = || Failure::refuse(Code::InvalidLimit, "limit is a whole number from 1 to 366.");
+    let refused = || Failure::refuse(Code::InvalidLimit, detail);
     if value.is_empty() || value.len() > 3 || !value.iter().all(u8::is_ascii_digit) {
         return Err(refused());
     }
     let limit = value
         .iter()
         .fold(0u32, |limit, digit| limit * 10 + u32::from(digit - b'0'));
-    if (1..=MAX_DAYS).contains(&limit) {
+    if (1..=max).contains(&limit) {
         Ok(limit)
     } else {
         Err(refused())
@@ -226,7 +258,7 @@ async fn get_usage(
     Extension(RouteClock(clock)): Extension<RouteClock>,
     signed: SignedRequest,
 ) -> Result<Json<UsagePage>, Failure> {
-    let Query { before, limit } = query(&signed)?;
+    let Query { before, limit } = query(signed.query_pairs())?;
     let before = parse_before(before)?;
     let limit = parse_limit(limit)?;
     // Only finished days: the current UTC day and any later one stay out.
@@ -249,9 +281,248 @@ async fn get_usage(
     }))
 }
 
+/// What a category cost in a month.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CategoryCost {
+    /// The category.
+    pub category: Category,
+    /// The sum of the category's entries in the month, corrections
+    /// included, in minor units of `currency`, as decimal digits.
+    #[schema(example = "18240")]
+    pub amount_minor: String,
+}
+
+/// The corrections of one category in a month that the operator took in
+/// on one day.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CostCorrection {
+    /// The category the corrections changed.
+    pub category: Category,
+    /// Their sum in minor units, as decimal digits with a `-` for a fall.
+    /// It is part of the category's `amount_minor` already.
+    #[schema(example = "-2000")]
+    pub amount_minor: String,
+    /// The UTC day the hub took them in, `YYYY-MM-DD`.
+    #[schema(example = "2026-12-03")]
+    pub entered_on: String,
+}
+
+/// What the platform cost in one finished month.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CostMonth {
+    /// The month, `YYYY-MM`.
+    #[schema(example = "2026-11")]
+    pub month: String,
+    /// The sum of every entry of the month, corrections included, in minor
+    /// units of `currency`, as decimal digits. It is the sum of
+    /// `categories`.
+    #[schema(example = "318240")]
+    pub total_cost_minor: String,
+    /// Each category with at least one entry in the month, in a fixed
+    /// order. A category that is not listed has no entry; that does not
+    /// say it cost nothing.
+    pub categories: Vec<CategoryCost>,
+    /// The corrections of the month's entries, per category and the day
+    /// they were taken in, oldest first. Empty when nothing was corrected.
+    pub corrections: Vec<CostCorrection>,
+    /// The UTC day the hub took in the month's latest entry,
+    /// `YYYY-MM-DD`. A later day than a reader saw before means the
+    /// month's numbers changed.
+    #[schema(example = "2026-12-03")]
+    pub last_entered_on: String,
+    /// How many accounts the hub held, created and not deleted, when it
+    /// closed the month: counted once on `accounts_counted_on`, and never
+    /// changed. Null if the hub did not close the month while it ran in
+    /// the month after.
+    #[schema(example = 1200)]
+    pub accounts_at_close: Option<u64>,
+    /// The UTC day the hub counted `accounts_at_close`, `YYYY-MM-DD`, in
+    /// the month after; null with it.
+    #[schema(example = "2026-12-01")]
+    pub accounts_counted_on: Option<String>,
+    /// `total_cost_minor` divided by `accounts_at_close`, rounded to the
+    /// nearest minor unit, a half up. Null without accounts.
+    #[schema(example = "265")]
+    pub cost_per_account_minor: Option<String>,
+}
+
+/// A page of the platform's costs per finished month, newest first.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CostMonths {
+    /// The ISO 4217 code of every amount of the ledger. Null while the
+    /// ledger holds no entry.
+    #[schema(example = "EUR")]
+    pub currency: Option<String>,
+    /// How many digits of an amount follow the point: a unit of
+    /// `currency` is 10^`currency_digits` minor units. Null with
+    /// `currency`.
+    #[schema(example = 2)]
+    pub currency_digits: Option<u32>,
+    /// The finished months with at least one ledger entry, newest first.
+    pub months: Vec<CostMonth>,
+    /// The `before` of the next page, or null on the last page.
+    pub next_before: Option<String>,
+}
+
+fn parse_month(value: Option<&[u8]>) -> Result<Option<Month>, Failure> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    std::str::from_utf8(value)
+        .ok()
+        .and_then(Month::parse)
+        .map(Some)
+        .ok_or(Failure::refuse(
+            Code::InvalidMonth,
+            "before is a month written as YYYY-MM.",
+        ))
+}
+
+/// The platform's costs.
+///
+/// What the platform paid per finished month, from its cost ledger: the
+/// total, each category, the corrections made after the fact, the number
+/// of accounts when the month closed, and the cost per account. The same
+/// for every caller, without a signature. Amounts are whole minor units of
+/// `currency`, as decimal digits. Single entries and their notes are not
+/// served.
+///
+/// Only months that are over, by the hub's UTC clock, and that have at
+/// least one entry are served, newest first. A page holds `limit` months,
+/// 12 by default and 120 at most. Pass `next_before` as `before` for the
+/// next page.
+///
+/// Revenue from commissions, support given to the platform, the difference
+/// and the share of media served from self-hosted nodes are not served
+/// yet: the costs module README says why.
+#[utoipa::path(
+    get,
+    path = "/months",
+    tag = "costs",
+    params(
+        ("before" = Option<String>, Query, description = "Only months before this one, `YYYY-MM`. The current month and later ones are never served."),
+        ("limit" = Option<u32>, Query, description = "How many months a page holds, 1 to 120. 12 by default."),
+    ),
+    responses(
+        (status = 200, description = "The platform's costs per finished month, newest first. `Cache-Control: public, max-age=3600`.", body = CostMonths),
+        (
+            status = 400,
+            description = "`malformed`: the query does not parse, has another parameter or one \
+                           twice. `invalid_month`: `before` is not a month. `invalid_limit`: \
+                           `limit` is not a whole number from 1 to 120.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The request has a body. No route of this module takes one.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn get_months(
+    State(state): State<AppState>,
+    Extension(RouteClock(clock)): Extension<RouteClock>,
+    raw: RawQuery,
+) -> Result<Response, Failure> {
+    let pairs =
+        CanonicalQuery::parse(raw.0.as_deref().unwrap_or_default()).map_err(|_| malformed())?;
+    let Query { before, limit } = query(pairs.pairs())?;
+    let before = parse_month(before)?;
+    let limit = page_limit(
+        limit,
+        DEFAULT_MONTHS,
+        MAX_MONTHS,
+        "limit is a whole number from 1 to 120.",
+    )?;
+    // Only finished months: the current one and any later one stay out.
+    let current = Month::of(ws_core::day_of(clock.now()));
+    let before = before.map_or(current, |before| before.min(current));
+    let page = ledger::store::months(state.pool(), before, limit).await?;
+    let mut months = Vec::with_capacity(page.months.len());
+    for ledger::store::LedgerMonth {
+        month,
+        entries,
+        accounts: count,
+    } in &page.months
+    {
+        let totals = month_totals(entries)
+            .remove(month)
+            .ok_or(Failure::Internal("a ledger month without entries"))?;
+        let total = totals.total();
+        let last_entered_on = totals
+            .last_entered_on
+            .ok_or(Failure::Internal("a ledger month without entries"))?;
+        months.push(CostMonth {
+            month: month.to_string(),
+            total_cost_minor: total.to_string(),
+            categories: totals
+                .categories
+                .iter()
+                .map(|(category, amount)| CategoryCost {
+                    category: *category,
+                    amount_minor: amount.to_string(),
+                })
+                .collect(),
+            corrections: totals
+                .corrections
+                .iter()
+                .map(|((category, on), amount)| (on, category, amount))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .map(|(on, category, amount)| CostCorrection {
+                    category: *category,
+                    amount_minor: amount.to_string(),
+                    entered_on: ws_core::format_day(*on),
+                })
+                .collect(),
+            last_entered_on: ws_core::format_day(last_entered_on),
+            accounts_at_close: count.map(|(accounts, _)| accounts),
+            accounts_counted_on: count.map(|(_, on)| ws_core::format_day(on)),
+            cost_per_account_minor: count
+                .and_then(|(accounts, _)| cost_per_account(total, accounts))
+                .map(|cost| cost.to_string()),
+        });
+    }
+    let body = CostMonths {
+        currency: page.currency.map(|c| c.code().to_owned()),
+        currency_digits: page.currency.map(ledger::Currency::digits),
+        months,
+        next_before: page.next.map(|month| month.to_string()),
+    };
+    Ok((
+        [(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static(MONTHS_CACHE),
+        )],
+        Json(body),
+    )
+        .into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn before_is_a_month() {
+        assert!(matches!(parse_month(Some(b"2026-11")), Ok(Some(_))));
+        for bad in ["2026-13", "2026-11-01", "", "202611"] {
+            assert!(parse_month(Some(bad.as_bytes())).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_months_limit_is_a_number_from_1_to_120() {
+        let limit = |value: Option<&[u8]>| page_limit(value, DEFAULT_MONTHS, MAX_MONTHS, "");
+        assert_eq!(limit(None).ok(), Some(12));
+        assert_eq!(limit(Some(b"120")).ok(), Some(120));
+        assert_eq!(limit(Some(b"1")).ok(), Some(1));
+        for bad in ["0", "121", "", "1.5"] {
+            assert!(limit(Some(bad.as_bytes())).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn a_limit_is_a_number_from_1_to_366() {

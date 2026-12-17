@@ -238,7 +238,9 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
             description = "Usage metering: what an account used of the hub per finished UTC \
                            day, bytes stored in byte-seconds, bytes served of the objects it \
                            uploaded and transcoding time. Only the account itself can read its \
-                           usage. The plan's \"Cost transparency\" describes the module.",
+                           usage. And the cost ledger: what the platform paid per finished \
+                           month, for everyone. The plan's \"Cost transparency\" describes the \
+                           module.",
         ),
         (
             name = "media",

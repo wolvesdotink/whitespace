@@ -1,6 +1,11 @@
 # ws-costs
 
-The costs module: usage metering, the first part of the plan's "Cost transparency". It adds up what each account used of the hub per UTC day, and what the platform used as a whole, in the Postgres schema `costs`. Usage reaches it only through the outbox, as `usage.recorded` events. It depends on no other module crate and reads no other module's tables.
+The costs module: the two parts of the plan's "Cost transparency", in the Postgres schema `costs`.
+
+- **Metering** adds up what each account used of the hub per UTC day, and what the platform used as a whole. Usage reaches it only through the outbox, as `usage.recorded` events.
+- **The ledger** holds what the platform paid, as entries with a month, a category, an amount and the source they came from, and serves the platform's costs per finished month to everyone. The operator enters costs from a file (see "Entering costs"). The number of accounts for the cost per account comes from the identity module through `ws_core::AccountCount`.
+
+It depends on no other module crate and reads no other module's tables.
 
 The crate docs (`cargo doc -p ws-costs --open`) hold the full rules. This file is the short version.
 
@@ -9,10 +14,13 @@ The crate docs (`cargo doc -p ws-costs --open`) hold the full rules. This file i
 | Route | Does | Answers |
 |---|---|---|
 | `GET /costs/usage` | The caller's own usage per finished UTC day, newest day first | 200, 400, 401, 410, 413 |
+| `GET /costs/months` | The platform's costs per finished month, the same for everyone, newest month first | 200, 400, 413 |
 
-The route is signed and takes no account id, so the only usage an account can read is its own. Every answer carries `Cache-Control: no-store`. No route takes a body: a body of one byte or more gets 413.
+No route takes a body: a body of one byte or more gets 413. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers of each class and the reasons.
 
-Rate limit class of `ws-api`: the route is `account_read`, limited per client and per account. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+### Usage
+
+The route is signed and takes no account id, so the only usage an account can read is its own. Every answer carries `Cache-Control: no-store`. Rate limit class of `ws-api`: `account_read`, limited per client and per account.
 
 Query: `before=YYYY-MM-DD` gives the days before that day, and `limit` the number of days per page, 1 to 366, 31 by default. A day without usage is left out. The current UTC day, by the hub's system time, and any later day are never served: a `before` after today counts as today. A finished day can still grow: usage metered for it arrives with the next metering step and its delivery, later after a failed step or a downtime.
 
@@ -27,6 +35,129 @@ Refusals are problem details with a `code`:
 | `invalid_limit` | 400 | `limit` is not a whole number from 1 to 366 |
 | `account_deleted` | 410 | The hub deleted the caller's account |
 
+### The platform's costs
+
+`GET /costs/months` is unsigned and the same for every caller. Rate limit class of `ws-api`: `cost_read`, limited per client only. A 200 carries `Cache-Control: public, max-age=3600`: the answer changes only when the operator takes entries in or a month ends, so a cache may keep it for an hour. A refusal gets the hub's `no-store`.
+
+Query: `before=YYYY-MM` gives the months before that month, and `limit` the number of months per page, 1 to 120, 12 by default. Pass `next_before` as `before` for the next page.
+
+Which months it serves:
+
+- Only months that are over, by the hub's UTC system time. The current month and later ones are never served, also when `before` names a later month. The operator may enter a cost of the current month; it shows once the month is over.
+- Only months with at least one ledger entry. A month without one is left out, not served as zero: nobody entered its costs, which does not mean it cost nothing.
+- Newest first, in pages, so the list can grow for years.
+
+Body of `GET /costs/months?limit=1` on a hub with two months of entries:
+
+```json
+{"currency": "EUR", "currency_digits": 2,
+ "months": [
+   {"month": "2026-11", "total_cost_minor": "538240",
+    "categories": [{"category": "infrastructure", "amount_minor": "16240"},
+                   {"category": "comment_review", "amount_minor": "22000"},
+                   {"category": "salaries", "amount_minor": "500000"}],
+    "corrections": [{"category": "infrastructure", "amount_minor": "-2000", "entered_on": "2026-12-03"}],
+    "last_entered_on": "2026-12-03",
+    "accounts_at_close": 1200, "accounts_counted_on": "2026-12-01",
+    "cost_per_account_minor": "449"}],
+ "next_before": "2026-11"}
+```
+
+Where each number comes from:
+
+| Field | Source |
+|---|---|
+| `currency`, `currency_digits` | `ledger_currency`: the currency the first entry set, and its minor digits. Null while the ledger is empty |
+| `month` | `month` of `ledger_entries` |
+| `categories` | Per category of the month with at least one entry, the sum of `amount` of its entries, corrections included, in the order of the table under "Categories". A category that is not listed has no entry |
+| `total_cost_minor` | The sum of `amount` of every entry of the month: the sum of `categories` |
+| `corrections` | The entries of the month with `corrects` set, summed per category and `entered_on`, oldest day first. They are part of `categories` already |
+| `last_entered_on` | The latest `entered_on` of the month's entries. A later day than a reader saw before means the month's numbers changed |
+| `accounts_at_close`, `accounts_counted_on` | `month_accounts`: the accounts the hub held when it closed the month, and the day it counted them. Null if it did not close the month |
+| `cost_per_account_minor` | `total_cost_minor` divided by `accounts_at_close`, rounded to the nearest minor unit, a half up. Null without accounts |
+
+Every amount is a whole number of minor units, as decimal digits in a string with a `-` for a fall; divide by 10^`currency_digits` for units. The sums are exact. The one division, the cost per account, is rounded once, from the exact total; nothing is rounded twice. `src/ledger/totals.rs` tests the rounding.
+
+What it does not serve, and why:
+
+- **Revenue from commissions, support given to the platform, and the difference.** The payments module, their only source, does not exist. The fields are left out, not served as null or zero, so no client can show "we earned nothing" for a number nobody measured. They come with the payments module; adding a field breaks no client.
+- **The share of media served from self-hosted nodes.** No node reports to the hub, and a viewer's app fetches from a node directly, so the hub has no number for it, and a share of 0 would claim a measurement. The bytes the hub's own storage served per month, which metering totals (`ws_costs::platform_totals`), are not served either: on a small hub they come close to one creator's reads in a month, which the rule "Counts only for their owner" keeps with that creator.
+- **Single entries and their notes.** See "Decisions".
+
+`accounts_at_close` is a count, and the plan's rule "Counts only for their owner" allows it: it is a platform total that belongs to no account and names none. It records nothing about what accounts did: an account counts from its creation to its deletion, used or not, so no table holds who was active when (principle 3).
+
+Refusals:
+
+| Code | Status | When |
+|---|---|---|
+| `malformed` | 400 | The query does not parse, has a parameter the route does not take, or one twice |
+| `invalid_month` | 400 | `before` is not a month written as `YYYY-MM` |
+| `invalid_limit` | 400 | `limit` is not a whole number from 1 to 120 |
+
+## Entering costs
+
+The operator hands the hub its costs in a file of JSON lines, one entry per line, and takes it in with a command of `ws-api`:
+
+```sh
+cargo run -p ws-api -- --enter-costs costs-2026-11.jsonl
+```
+
+The command needs only `DATABASE_URL` and the other shared settings, migrates the database first, and runs beside a running hub. It takes in every entry of the file or none:
+
+```text
+ws-api: 4 entries added to the cost ledger, 0 were in it already
+```
+
+A worked example, `costs-2026-11.jsonl`, for November 2026:
+
+```json
+{"id": "2026-11-servers", "month": "2026-11", "category": "infrastructure", "amount": "182.40", "currency": "EUR", "note": "invoice R-4711"}
+{"id": "2026-11-review-gpu", "month": "2026-11", "category": "comment_review", "amount": "220.00", "currency": "EUR"}
+{"id": "2026-11-salaries", "month": "2026-11", "category": "salaries", "amount": "5000.00", "currency": "EUR", "note": "with employer contributions"}
+{"id": "2026-11-servers-credit", "corrects": "2026-11-servers", "amount": "-20.00", "currency": "EUR", "note": "credit note G-12"}
+```
+
+Members:
+
+| Member | Holds |
+|---|---|
+| `id` | 1 to 64 letters, digits, `.`, `_`, `:` or `-`. It names the entry for good: give each entry its own |
+| `month` | `YYYY-MM`, not after the current month. A cost only |
+| `category` | One of the categories below. A cost only |
+| `amount` | A decimal with exactly the currency's digits after the point, such as `182.40`. A cost is more than zero; a correction is not zero and may be negative. At most 10,000,000,000.00 either way |
+| `currency` | `EUR`, `USD`, `GBP` or `CHF`, and the ledger's currency once it has one |
+| `corrects` | The id of the cost this entry corrects. A correction only: it takes that cost's month and category, so it names neither |
+| `note` | Optional, at most 500 characters on one line. Private: no route serves it |
+
+Any other member is refused. Blank lines are skipped. A file holds at most 10,000 entries and 4 MiB.
+
+Categories, in the order the public read lists them:
+
+| Category | For |
+|---|---|
+| `infrastructure` | Servers, storage, bandwidth and the other running costs of the hub, apart from the comment review server |
+| `comment_review` | The server that runs the comment reviewer, its own line by the plan |
+| `payment_fees` | Fees of payment processing |
+| `app_store_fees` | Fees of the app stores |
+| `salaries` | Salaries, with what the employer pays on top |
+| `other` | Everything else, such as legal and tax advice or domains |
+
+The rules, which `src/ledger/plan.rs` checks before anything is stored:
+
+- Taking the same file in again changes nothing: an entry whose id the ledger holds with the same values counts as "in it already". So a take-in whose answer was lost can run again, and two at once store each entry once.
+- An entry cannot change. An id the ledger holds with other values, a note included, refuses the file. To fix a cost, add a correction that names it and carries the difference. To move a cost to another category, correct it to zero and enter a new cost.
+- A correction names a cost of the ledger or of the same file, never another correction. A cost and its corrections never sum to less than zero.
+- The first entry ever taken in sets the ledger's currency, and every later entry must be in it. Convert an invoice in another currency at the rate of the payment, and write the original amount in the note.
+- One wrong entry refuses the whole file, and the command lists every wrong line, at most 50, then exits with status 1. For a file whose line 2 names no category of the list and whose line 4 changes a cost taken in before:
+
+```text
+ws-api: the cost ledger took in nothing from costs-2026-11.jsonl:
+line 2: category is one of infrastructure, comment_review, payment_fees, app_store_fees, salaries, other
+line 4: the ledger holds an entry 2026-11-servers with other values. An entry cannot change: write a correction that names it in corrects
+```
+
+Entries arrive through the trait `CostSource`: a source reads its entries, each with its place for messages, and `ws_costs::take_in` checks them against the ledger and stores all or none. The file is the first source, `ManualFile`. An adapter for cloud invoices, Stripe or an app store implements the same trait, async so it can fetch, adds a variant to `Source` and to the migration's check, and keeps the ids of its service, so that fetching the same invoice again changes nothing.
+
 ## What it stores
 
 | Table | Holds |
@@ -34,6 +165,11 @@ Refusals are problem details with a `code`:
 | `account_days` | One amount per account, UTC day and kind |
 | `platform_days` | One amount per UTC day and kind, for the platform as a whole. It names no account |
 | `applied_events` | The ids of the `usage.recorded` events already added |
+| `ledger_currency` | One row: the ledger's currency, set by the first entry taken in |
+| `ledger_entries` | Every ledger entry: source, id, month, category, amount in minor units, the cost it corrects, the private note and the UTC day it was taken in. A trigger refuses every update and delete |
+| `month_accounts` | One row per closed month: the number of accounts and the day the hub counted them |
+
+The ledger tables hold no account id and nothing about a person. The month totals are not stored: each read sums the entries, so nothing can disagree with them.
 
 Kinds and their units:
 
@@ -65,6 +201,8 @@ The rules live in `crates/ws-storage/src/meter.rs`. In short:
 
 These are the rules and defaults of the first version. The project owner may change any of them.
 
+### Metering
+
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
 | An object several accounts hold | Each holder is charged its full stored bytes. The platform total counts each object with a live hold with a size, and each served byte, once. Objects from before per-account accounting have no holds, so the platform's stored totals miss their bytes | Splitting the cost between holders: one account's usage would change when another account starts or stops holding the same bytes, which tells it that someone else holds them. The quota already charges each holder in full |
@@ -89,9 +227,36 @@ These are the rules and defaults of the first version. The project owner may cha
 | Paging | By day, with `before` and a limit, newest first | An opaque cursor: a day is already a stable, public position in the caller's own list |
 | The worker's handler state | `ws_app::handler_state` adds the identity module's account standing, so the handler can lock it | Building the state in each binary: the worker had a bare pool, where the lock is unavailable |
 
+### Ledger
+
+| Decision | Chosen | Rejected, and why |
+|---|---|---|
+| Money | Whole minor units: `bigint` per entry, at most 10^12 either way, sums in `i128`, served as decimal strings with the currency and its digits | Floats: they lose cents. Decimal strings in units in the API: every client would parse them again, and minor units are what payment services use |
+| The hub's currency | Set by the first entry taken in, stored once in `ledger_currency`, never changed. Four currencies with two digits: `EUR`, `USD`, `GBP`, `CHF` | A setting: it can change while stored amounts cannot, and every past amount would then be served under the new code. Any ISO code: each needs its digits, and a list nobody uses is untested |
+| An entry in another currency | Refused; the operator converts at the rate of the payment and writes the original in the note | Storing each entry's currency and converting when read: the total would depend on a rate source and a day, a number nobody can trace to an invoice |
+| Changing an entry | Never: an entry is corrected by a later entry that names it and carries the difference. A trigger refuses every update and delete, whoever asks | Editing with a history table: a second record of the same entry that can disagree with the first. Deleting: a public number would change without a trace |
+| A correction's month and category | Those of the cost it corrects, copied into its row; a foreign key over source, id, month and category holds the copy equal | A correction that names its own month or category: it could move a cost between lines unnoticed. A move is a correction to zero and a new cost, both visible |
+| How the operator enters costs | A file of JSON lines that `ws-api --enter-costs` takes in, all or none | An admin route: the hub has no operator roles, and adding them is a new way in. SQL by hand: no checks, no line numbers, and a typo is public. A folder the worker watches: it runs unattended, and its errors go to a log nobody reads at that moment. CSV: notes with commas need quoting rules; the hub parses JSON already, and one line is one entry |
+| The same file twice, or a split over files | The operator's ids decide: the same id with the same values is the entry already there, with other values the file is refused | A hash of the line as the id: a fixed typo would become a second entry. A digest of the file: the same entries split over other files would count twice |
+| A file with one bad entry | Refused whole, with every wrong line named | Taking the good lines: the ledger would hold half a file, and the next run of the fixed file would have to tell which half |
+| Which months a cost may name | The current month and earlier | Later months: no invoice comes from the future, and an early salary entry for next month is a typo more often than a plan |
+| Categories | A closed set: the plan's lines (salaries, the comment review server, payment and app store fees, infrastructure) and `other` | Free text: two spellings of one category would split a line of the public page |
+| What the public sees (owner decision) | Months and categories: the totals, the sums per category, and the corrections per category and day. Single entries, their ids and their notes stay in the database | Serving each entry with its note: a note can name a supplier, and in a small team an entry can show one person's salary. The category `salaries` of a team of one is that person's salary anyway; the plan asks for that line, so the owner should know it |
+| How a correction shows | Per month, the corrections summed per category and the day they were taken in, and the day of the month's latest entry | Only the corrected total: a reader could not tell that a number changed. Every corrected entry: see the line above |
+| The number of accounts | The accounts the hub held, created and not deleted, when it closed the month, called `accounts_at_close`. Stored once and never changed | "Active" accounts by sign-ins or requests: a record of who was active when, which principle 3 and the plan's "Counts" forbid. Counting later from the identity module's tables: a deleted account keeps no creation time, on purpose, so a past month's number would change with each deletion |
+| When a month is closed | Within a minute of its end while the hub runs: the hub tries every minute, and the first try in the month after stores the count, with the day it counted | A count exactly at the end: it needs each deleted account's creation time. Closing a month later than the month after: a count of another month shown as this one's; such a month has no count, and its cost per account is null |
+| How the module learns the count | `ws_core::AccountCount`, which the identity module implements with the rows of `identity.accounts`, read in the closing transaction | Events of creation and deletion summed in this module: a second count beside the accounts table that can drift, and a late delivery would change a closed month. The identity module publishes no creation event either |
+| Revenue, support and the difference | Left out of the read until the payments module exists | Null or zero: a client that shows null as zero would claim the platform earned nothing |
+| The share of media from self-hosted nodes | Left out | 0 percent: not measured is not zero. The hub's served bytes per month: on a small hub, about one creator's reads, which stay with that creator |
+| A month without entries | Left out of the read | Served with zero: nobody entered its costs, which is not a cost of zero |
+| Paging | By month, with `before`, 12 a page by default, 120 at most, newest first | An opaque cursor: a month is a stable, public position |
+| Caching | `public, max-age=3600` | `no-store`: each open of the cost page reads the database for numbers that change a few times a month. A day: a correction would stay hidden that long |
+| Rate limit | `cost_read`, 600 a minute per client, no account budget | `post_read`, 6000 a minute: a page that sums up to ten years of entries is not a scroll read. Another class's budget would also tie this route to reads it has nothing to do with |
+| Bounds | An entry at most 10^12 minor units either way, an id at most 64 bytes, a note at most 500 characters, a file at most 4 MiB and 10,000 entries | No bounds: an operator file is trusted input, but a wrong file of any size should fail fast, and sums must stay far inside `i64` |
+
 ## Events
 
-The module publishes nothing. It subscribes to two events:
+The module publishes nothing. It subscribes to two events; the ledger uses none:
 
 | Topic | Handler | Does |
 |---|---|---|
@@ -112,7 +277,9 @@ The event names its accounts for the outbox's account index, so an erasure waits
 
 ## Account deletion
 
-The handler removes every row of the account in `account_days` in one statement. It is idempotent. Usage that arrives after the deletion is dropped, so no row comes back. The platform totals stay. From the moment the hub accepts the deletion, the route answers 401 to the account's former devices, or 410 `account_deleted` to a request already authenticated.
+The handler removes every row of the account in `account_days` in one statement. It is idempotent. Usage that arrives after the deletion is dropped, so no row comes back. The platform totals stay. From the moment the hub accepts the deletion, the usage route answers 401 to the account's former devices, or 410 `account_deleted` to a request already authenticated.
+
+The ledger holds no account id and nothing about a person: `ledger_currency`, `ledger_entries` and `month_accounts` name no account, and a deletion changes none of them. A deletion lowers the number of accounts of the next month the hub closes, never that of a closed month. The database search of `bins/ws-api/tests/deletion.rs` covers these tables with rows in them.
 
 ## Account export
 
@@ -124,6 +291,8 @@ The module adds the section `costs` to the account export of the identity module
 
 The section holds every finished UTC day; the current day appears in exports from the next day on.
 
+The ledger adds nothing to the export: none of its rows is about an account.
+
 ## Tests
 
 - `src/totals.rs`: proptest of the aggregation against a model ledger, with any order and any redelivery.
@@ -133,16 +302,26 @@ The section holds every finished UTC day; the current day appears in exports fro
 - `crates/ws-storage/tests/metering.rs`: byte-seconds per holder, the midnight split, a hold that ends inside an interval, a restart after ten days in which one hold ended and one was renewed, served bytes for a sole uploader and for nobody of an object two accounts hold, an uploader whose hold ended, a deleted uploader, a copy uploaded by a second account whose reads the first uploader never sees (also after it names the object again), a second hold that ended inside an interval and still switches the charge off for it, an unmetered read, a restart, a failed sink, two steps at once, and a read of the holds past its limit.
 - `bins/ws-api/src/metering.rs`: a shutdown with a step in flight, a raced last step, the retries of the first step, the message of a step that ran out of time, the errors that still stop the start, and an error logged for each failed try and each failed interval step.
 - `bins/ws-api/tests/metering.rs`: a download at the hub's provider through the outbox to the owner's route, then a search of every table for the reader's account id, device key id and address; an object that two accounts hold, whose reads neither of them sees; a restart whose first step charges the downtime before recovery attaches a pending upload; a restart whose first step fails every try, which logs the error, starts, serves, and charges the downtime from the old cursor at the next step; a step that holds the standings too long, which commits nothing and keeps its served bytes; a step idle between two statements, which the server ends at the limit; a step for 10,000 charged accounts with four entries each, across a fixed midnight, under the default limit; the sink with more than 500 entries and accounts that are deleted or unknown; and the last step of a clean shutdown.
-- `bins/ws-api/tests/deletion.rs`: the costs rows before and after a deletion, a metering step between the deletion and its handlers that must not name the account, and the `costs` section of the export.
+- `bins/ws-api/tests/deletion.rs`: the costs rows before and after a deletion, a metering step between the deletion and its handlers that must not name the account, and the `costs` section of the export. The search runs with rows in the ledger and a closed month, and the ledger is unchanged after the deletion. A closed month keeps its number of accounts from the identity module when accounts are created and deleted afterwards, and the public read serves it through the production middleware with its cache header.
+- `src/ledger/mod.rs`, `src/ledger/manual.rs`, `src/ledger/plan.rs`: months, amounts, ids and notes; the file's format and a name for every wrong line; and the ledger's rules, each refusing at its line.
+- `src/ledger/totals.rs`: proptest of the month totals against a plain sum, for any split of entries with corrections over files, any order within a file, every file taken in a second time, and any order of the entries read; the corrections per month; and the rounding of the cost per account.
+- `tests/ledger.rs`: a file taken in twice, two take-ins at once, a bad file that takes in nothing and names its line, an entry the database refuses to change or delete, a correction that shows in the public read, the public read as a stranger without a signature (an empty ledger, the order, paging, the current month, a month without entries, nothing private served), every refusal of the query, and the number of accounts of a closed month with accounts created and deleted afterwards and a month the hub never closed.
+- `bins/ws-api/tests/process.rs`: `ws-api --enter-costs` on a file twice and on a file with a bad line, and the running hub closing the month that ended.
 
 Every test runs on a manual or a fixed clock, or on Tokio's paused clock, and none reads the wall time where a UTC midnight could change its result. None waits a fixed time to let something happen; the restart whose first step fails waits the pauses between its tries, shortened to 150 milliseconds in all. The tests of the time limits let the database server's own timer end a step, and wait for that.
 
 ## Not here yet
 
-- Prices, bills and the cost page of the plan: this module only measures.
+- The commission rate and its calculation, the reserve, and founder funding (the plan's "Commission at cost").
+- Revenue from commissions, support given to the platform, and the difference, which need the payments module.
+- The share of media served from self-hosted nodes: no node reports to the hub.
+- "Your footprint", with an estimated cost per account, and prices and bills of any kind.
+- The app's cost page. The route serves its numbers.
+- Adapters of `CostSource` other than manual entries: cloud invoices, Stripe fees, app store fees.
+- Changing the ledger's currency, and currencies with other than two minor digits.
 - Transcoding usage, which comes with the video pipeline.
 - Storage providers the hub does not run: they report nothing to the hub.
-- A platform read route. `ws_costs::platform_totals` reads the totals for the cost page later.
+- A read of the platform's usage totals. `ws_costs::platform_totals` reads them; see "The platform's costs" for why the public read does not serve them.
 - Exact stored bytes for holds that start, change or are removed inside an interval. It needs the time of every hold change, a second accounting beside the provider's.
 - Telling reads of the uploader's own posts apart from other requests for its bytes. Anyone who knows a content id can raise its uploader's served bytes by requesting the object, and a post on another hub that names this provider counts for the uploader. That must be solved before any bill uses served bytes.
 - Charging a long gap in parts, a day at a time. After a downtime or failed steps whose gap touches N UTC days, one step writes N stored entries per account, and a step that does not fit its limit never fits again.

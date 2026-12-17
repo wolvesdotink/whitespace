@@ -281,6 +281,35 @@ impl Site {
             .await
     }
 
+    /// `GET /costs/months` with `query`, unsigned.
+    pub async fn months(&self, query: &str) -> Reply {
+        let path = if query.is_empty() {
+            "/costs/months".to_owned()
+        } else {
+            format!("/costs/months?{query}")
+        };
+        self.send(request("GET", &path, None, Body::empty())).await
+    }
+
+    /// Takes in the manual file `text` at the site's clock.
+    pub async fn take_in(&self, text: &str) -> Result<ws_costs::TakenIn, ws_costs::TakeInError> {
+        let file = ws_costs::ManualFile::new(text.as_bytes().to_vec());
+        ws_costs::take_in(&self.pool, &file, ws_costs::Clock::now(&*self.clock)).await
+    }
+
+    /// Every row of `costs.ledger_entries`, as text, in source and id
+    /// order.
+    pub async fn ledger(&self) -> Vec<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT ARRAY[source, id, month::text, category, amount::text, \
+                          coalesce(corrects, ''), note, entered_on::text] \
+             FROM costs.ledger_entries ORDER BY source, id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+    }
+
     /// Every row of `costs.account_days` of `account`, as `(day, kind,
     /// amount)` text.
     pub async fn rows(&self, account: AccountId) -> Vec<(String, String, String)> {
@@ -369,6 +398,20 @@ impl TestStanding {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    }
+}
+
+impl ws_core::AccountCount for TestStanding {
+    fn count_accounts<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+    ) -> ws_core::LookupFuture<'a, u64> {
+        Box::pin(async move {
+            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM test_identity.accounts")
+                .fetch_one(&mut *conn)
+                .await?;
+            Ok(u64::try_from(count).unwrap_or_default())
+        })
     }
 }
 

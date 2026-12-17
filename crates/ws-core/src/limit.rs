@@ -130,6 +130,8 @@ classes! {
     MediaGrant = "media_grant",
     /// Registering and deleting media manifests.
     MediaManifest = "media_manifest",
+    /// The platform's public cost numbers.
+    CostRead = "cost_read",
 }
 
 impl LimitClass {
@@ -166,7 +168,8 @@ impl LimitClass {
             | LimitClass::AccountDeletion
             | LimitClass::HandleLookup
             | LimitClass::PostRead
-            | LimitClass::KeyDirectory => false,
+            | LimitClass::KeyDirectory
+            | LimitClass::CostRead => false,
         }
     }
 }

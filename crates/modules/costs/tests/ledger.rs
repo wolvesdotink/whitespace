@@ -1,0 +1,389 @@
+//! The cost ledger against a real Postgres: taking the operator's file in
+//! (twice, two at once, a bad file, a correction), the public read as a
+//! stranger without a signature, and the number of accounts when a month
+//! closes.
+
+mod common;
+
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use ws_costs::{Closing, TakeInError};
+
+use common::{Site, TestStanding, account};
+
+/// 2029-12-03T00:00:00Z.
+const DEC_3: u64 = 1_890_950_400;
+/// 2030-01-01T00:00:00Z, the first second of January 2030.
+const JAN_1: u64 = 1_893_456_000;
+/// 2030-02-01T00:00:00Z.
+const FEB_1: u64 = 1_896_134_400;
+/// 2030-02-14T00:00:00Z.
+const FEB_14: u64 = 1_897_257_600;
+
+/// A cost line of the operator's file.
+fn cost(id: &str, month: &str, category: &str, amount: &str) -> String {
+    json!({"id": id, "month": month, "category": category, "amount": amount, "currency": "EUR"})
+        .to_string()
+}
+
+/// A correction line of the operator's file.
+fn correction(id: &str, corrects: &str, amount: &str) -> String {
+    json!({"id": id, "corrects": corrects, "amount": amount, "currency": "EUR"}).to_string()
+}
+
+fn file(lines: &[String]) -> String {
+    lines.join("\n") + "\n"
+}
+
+fn refusals(result: Result<ws_costs::TakenIn, TakeInError>) -> Vec<String> {
+    match result {
+        Err(TakeInError::Refused(refusals)) => refusals.iter().map(ToString::to_string).collect(),
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+fn taken(result: Result<ws_costs::TakenIn, TakeInError>) -> (usize, usize) {
+    let taken = result.unwrap_or_else(|err| panic!("{err}"));
+    (taken.added, taken.already)
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_file_taken_in_twice_changes_the_ledger_once(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let text = file(&[
+        cost("nov-servers", "2029-11", "infrastructure", "182.40"),
+        cost("nov-pay", "2029-11", "salaries", "3000.00"),
+        correction("nov-servers-credit", "nov-servers", "-20.00"),
+    ]);
+    assert_eq!(taken(site.take_in(&text).await), (3, 0));
+    let after_first = site.ledger().await;
+    assert_eq!(taken(site.take_in(&text).await), (0, 3));
+    assert_eq!(site.ledger().await, after_first);
+    // The correction took its cost's month and category.
+    assert_eq!(
+        after_first,
+        [
+            [
+                "manual",
+                "nov-pay",
+                "2029-11-01",
+                "salaries",
+                "300000",
+                "",
+                "",
+                "2030-01-01"
+            ],
+            [
+                "manual",
+                "nov-servers",
+                "2029-11-01",
+                "infrastructure",
+                "18240",
+                "",
+                "",
+                "2030-01-01"
+            ],
+            [
+                "manual",
+                "nov-servers-credit",
+                "2029-11-01",
+                "infrastructure",
+                "-2000",
+                "nov-servers",
+                "",
+                "2030-01-01"
+            ],
+        ]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_take_ins_at_once_store_each_entry_once(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let text = file(&[
+        cost("a", "2029-11", "infrastructure", "1.00"),
+        cost("b", "2029-12", "other", "2.00"),
+    ]);
+    let (first, second) = tokio::join!(site.take_in(&text), site.take_in(&text));
+    let mut both = [taken(first), taken(second)];
+    both.sort_unstable();
+    assert_eq!(both, [(0, 2), (2, 0)]);
+    assert_eq!(site.ledger().await.len(), 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_file_with_one_bad_entry_takes_in_nothing_and_names_the_line(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let text = file(&[
+        cost("a", "2029-11", "infrastructure", "1.00"),
+        cost("b", "2029-11", "rent", "1.00"),
+        cost("c", "2029-11", "other", "1.00"),
+    ]);
+    let refused = refusals(site.take_in(&text).await);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].starts_with("line 2: category is one of"),
+        "{refused:?}"
+    );
+    assert!(site.ledger().await.is_empty());
+
+    // A file whose lines parse but break a ledger rule takes in nothing
+    // either: here a month that has not begun and a currency that is not
+    // the ledger's.
+    assert_eq!(
+        taken(site.take_in(&cost("a", "2029-11", "other", "1.00")).await),
+        (1, 0)
+    );
+    let text = file(&[
+        cost("d", "2029-12", "other", "1.00"),
+        cost("e", "2030-02", "other", "1.00"),
+        json!({"id": "f", "month": "2029-12", "category": "other", "amount": "1.00", "currency": "USD"})
+            .to_string(),
+    ]);
+    let refused = refusals(site.take_in(&text).await);
+    let lines: Vec<&str> = refused.iter().map(|r| &r[..6]).collect();
+    assert_eq!(lines, ["line 2", "line 3"], "{refused:?}");
+    assert_eq!(site.ledger().await.len(), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_entry_cannot_change_and_a_correction_shows_in_the_public_read(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.clock.set(DEC_3);
+    let first = file(&[
+        cost("servers", "2029-11", "infrastructure", "100.00"),
+        cost("review", "2029-11", "comment_review", "40.00"),
+    ]);
+    assert_eq!(taken(site.take_in(&first).await), (2, 0));
+    // The same id with another amount is refused: an entry cannot change.
+    let changed = refusals(
+        site.take_in(&cost("servers", "2029-11", "infrastructure", "90.00"))
+            .await,
+    );
+    assert!(changed[0].contains("cannot change"), "{changed:?}");
+    // The database refuses it too, whoever asks.
+    let update = sqlx::query("UPDATE costs.ledger_entries SET amount = 1 WHERE id = 'servers'")
+        .execute(&site.pool)
+        .await;
+    assert!(update.is_err());
+    let delete = sqlx::query("DELETE FROM costs.ledger_entries WHERE id = 'servers'")
+        .execute(&site.pool)
+        .await;
+    assert!(delete.is_err());
+
+    site.clock.set(JAN_1);
+    let before = site.months("").await;
+    let body = before.assert_status(StatusCode::OK);
+    assert_eq!(body["months"][0]["total_cost_minor"], "14000");
+    assert_eq!(body["months"][0]["corrections"], json!([]));
+    assert_eq!(body["months"][0]["last_entered_on"], "2029-12-03");
+
+    // A correction a month later: the month's numbers change, and the
+    // public read says when and by how much.
+    site.clock.set(FEB_14);
+    assert_eq!(
+        taken(
+            site.take_in(&correction("servers-credit", "servers", "-10.00"))
+                .await
+        ),
+        (1, 0)
+    );
+    let after = site.months("").await;
+    let month = &after.assert_status(StatusCode::OK)["months"][0];
+    assert_eq!(month["month"], "2029-11");
+    assert_eq!(month["total_cost_minor"], "13000");
+    assert_eq!(
+        month["categories"],
+        json!([
+            {"category": "infrastructure", "amount_minor": "9000"},
+            {"category": "comment_review", "amount_minor": "4000"},
+        ])
+    );
+    assert_eq!(
+        month["corrections"],
+        json!([{"category": "infrastructure", "amount_minor": "-1000", "entered_on": "2030-02-14"}])
+    );
+    assert_eq!(month["last_entered_on"], "2030-02-14");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_stranger_reads_finished_months_newest_first_in_pages(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let empty = site.months("").await;
+    assert_eq!(empty.header("cache-control"), Some("public, max-age=3600"));
+    assert_eq!(
+        *empty.assert_status(StatusCode::OK),
+        json!({"currency": null, "currency_digits": null, "months": [], "next_before": null})
+    );
+
+    site.clock.set(FEB_14);
+    let text = file(&[
+        cost("sep", "2029-09", "other", "1.00"),
+        cost("nov", "2029-11", "other", "2.00"),
+        cost("dec-a", "2029-12", "infrastructure", "3.00"),
+        cost("dec-b", "2029-12", "salaries", "4.00"),
+        cost("feb", "2030-02", "other", "5.00"),
+    ]);
+    assert_eq!(taken(site.take_in(&text).await), (5, 0));
+
+    // February is not over: it stays out, also when `before` names a later
+    // month. October has no entry and is left out, not served as zero.
+    let page = site.months("limit=2&before=2031-01").await;
+    let body = page.assert_status(StatusCode::OK);
+    assert_eq!(body["currency"], "EUR");
+    assert_eq!(body["currency_digits"], 2);
+    let months: Vec<&Value> = body["months"].as_array().into_iter().flatten().collect();
+    assert_eq!(
+        months
+            .iter()
+            .map(|m| m["month"].clone())
+            .collect::<Vec<_>>(),
+        ["2029-12", "2029-11"]
+    );
+    assert_eq!(months[0]["total_cost_minor"], "700");
+    assert_eq!(body["next_before"], "2029-11");
+    let rest = site.months("limit=2&before=2029-11").await;
+    let body = rest.assert_status(StatusCode::OK);
+    assert_eq!(body["months"][0]["month"], "2029-09");
+    assert_eq!(body["months"].as_array().map(Vec::len), Some(1));
+    assert_eq!(body["next_before"], Value::Null);
+
+    // Once February is over, it is served.
+    site.clock.set(1_898_553_600); // 2030-03-01T00:00:00Z
+    let march = site.months("limit=1").await;
+    assert_eq!(
+        march.assert_status(StatusCode::OK)["months"][0]["month"],
+        "2030-02"
+    );
+
+    // No single entry, id or note is served.
+    let text = page.body.to_string();
+    for private in ["dec-a", "dec-b", "\"id\"", "note", "manual"] {
+        assert!(!text.contains(private), "{private} in {text}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_query_that_does_not_parse_is_refused(pool: PgPool) {
+    let site = Site::start(pool).await;
+    for (query, code) in [
+        ("before=2029-13", "invalid_month"),
+        ("before=2029-11-01", "invalid_month"),
+        ("limit=0", "invalid_limit"),
+        ("limit=121", "invalid_limit"),
+        ("limit=1&limit=2", "malformed"),
+        ("account=00", "malformed"),
+        ("before=%zz", "malformed"),
+    ] {
+        site.months(query)
+            .await
+            .assert_refused(StatusCode::BAD_REQUEST, code);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_closed_month_keeps_its_number_of_accounts(pool: PgPool) {
+    let site = Site::start(pool).await;
+    for seed in [1, 2, 3] {
+        TestStanding::add(&site.pool, account(seed)).await;
+    }
+    TestStanding::delete(&site.pool, account(3)).await;
+    site.clock.set(DEC_3);
+    assert_eq!(
+        taken(
+            site.take_in(&file(&[
+                cost("nov", "2029-11", "other", "10.00"),
+                cost("dec", "2029-12", "other", "10.01"),
+            ]))
+            .await
+        ),
+        (2, 0)
+    );
+
+    // On 3 December the hub closes November with the two accounts that
+    // exist then; a second call changes nothing.
+    let close = |at: u64| {
+        ws_costs::close_month(
+            &site.pool,
+            &TestStanding,
+            ws_protocol::UnixTime::from_secs(at),
+        )
+    };
+    let closed = close(DEC_3).await.unwrap_or_else(|err| panic!("{err}"));
+    assert!(
+        matches!(closed, Closing::Closed { accounts: 2, .. }),
+        "{closed:?}"
+    );
+
+    // An account created and one deleted afterwards do not change it.
+    TestStanding::add(&site.pool, account(4)).await;
+    TestStanding::add(&site.pool, account(5)).await;
+    TestStanding::delete(&site.pool, account(1)).await;
+    assert_eq!(close(DEC_3).await.ok(), Some(Closing::Already));
+    // December closes on the first of January with three accounts.
+    assert!(matches!(
+        close(JAN_1).await,
+        Ok(Closing::Closed { accounts: 3, .. })
+    ));
+    TestStanding::delete(&site.pool, account(2)).await;
+    assert_eq!(close(JAN_1 + 60).await.ok(), Some(Closing::Already));
+
+    site.clock.set(FEB_1);
+    let reply = site.months("").await;
+    let body = reply.assert_status(StatusCode::OK);
+    let picked: Vec<Value> = body["months"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            json!([
+                m["month"],
+                m["accounts_at_close"],
+                m["accounts_counted_on"],
+                m["cost_per_account_minor"]
+            ])
+        })
+        .collect();
+    // 1001 / 3 = 333.67, rounded to 334; 1000 / 2 = 500.
+    assert_eq!(
+        picked,
+        [
+            json!(["2029-12", 3, "2030-01-01", "334"]),
+            json!(["2029-11", 2, "2029-12-03", "500"]),
+        ]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_month_the_hub_did_not_close_has_no_number_of_accounts(pool: PgPool) {
+    let site = Site::start(pool).await;
+    TestStanding::add(&site.pool, account(1)).await;
+    site.clock.set(FEB_14);
+    assert_eq!(
+        taken(
+            site.take_in(&file(&[cost("nov", "2029-11", "other", "1.00")]))
+                .await
+        ),
+        (1, 0)
+    );
+    // The hub ran for the first time in February: it closes January, and
+    // never November, whose number it can no longer know.
+    let closed = ws_costs::close_month(
+        &site.pool,
+        &TestStanding,
+        ws_protocol::UnixTime::from_secs(FEB_14),
+    )
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert!(
+        matches!(closed, Closing::Closed { accounts: 1, .. }),
+        "{closed:?}"
+    );
+    let reply = site.months("").await;
+    let month = &reply.assert_status(StatusCode::OK)["months"][0];
+    assert_eq!(month["month"], "2029-11");
+    assert_eq!(month["accounts_at_close"], Value::Null);
+    assert_eq!(month["accounts_counted_on"], Value::Null);
+    assert_eq!(month["cost_per_account_minor"], Value::Null);
+}
