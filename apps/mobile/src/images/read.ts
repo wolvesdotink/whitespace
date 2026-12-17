@@ -56,9 +56,9 @@ export type ImageFailure =
   | "unlisted"
   /** A media type the hub does not scan, or one this version does not know. */
   | "format"
-  /** Bytes that matched but whose header or decoding failed, or that hold more pixels than the hub's scan accepts. */
+  /** Bytes that matched but whose header or decoding failed. */
   | "undecodable"
-  /** A signed size above what the hub accepts for an image. */
+  /** A signed size, or a header's pixel count, above what the hub accepts for an image. */
   | "too_large"
   /** This platform cannot download within the signed size, or has no decoder. */
   | "platform";
@@ -111,7 +111,8 @@ export async function readImage(
   }
   if (signal.aborted) return { kind: "aborted" };
   const size = headerSize(result.bytes, mediaType);
-  if (size === null || !withinScanLimit(size)) return failed("undecodable");
+  if (size === null) return failed("undecodable");
+  if (!withinScanLimit(size)) return failed("too_large");
   const decoded = await deps.decode(result.bytes, mediaType);
   if (decoded === null) return failed("undecodable");
   if (signal.aborted) {

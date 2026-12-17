@@ -117,13 +117,13 @@ it("does not decode matched bytes whose header is of another type than the signe
   expect(decoder).not.toHaveBeenCalled();
 });
 
-it("does not decode matched bytes that state more pixels than the hub's scan accepts", async () => {
+it("does not decode matched bytes that state more pixels than the hub's scan accepts, and says they are too large", async () => {
   // The header of a PNG of 8193 by 8192 pixels, one more row of 8192 than the scan takes.
   const huge = png(1, 1, 1);
   new DataView(huge.buffer).setUint32(16, 8193);
   new DataView(huge.buffer).setUint32(20, 8192);
   const { run, decoder } = setup({ ok: true, bytes: huge, mediaType: "image/png" });
-  expect(await run()).toEqual({ kind: "failed", failure: "undecodable" });
+  expect(await run()).toEqual({ kind: "failed", failure: "too_large" });
   expect(decoder).not.toHaveBeenCalled();
 });
 
