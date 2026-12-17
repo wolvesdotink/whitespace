@@ -135,7 +135,7 @@ Members:
 | `corrects` | The id of the cost this entry corrects. A correction only: it takes that cost's month and category, so it names neither |
 | `note` | Optional, at most 500 characters on one line. Private: no route serves it |
 
-Any other member is refused. Blank lines are skipped. A file holds at most 10,000 entries and 4 MiB.
+Any other member is refused. Blank lines are skipped. The file is UTF-8 without a byte order mark: a file that starts with one is refused with a message that names it. A file holds at most 10,000 entries and 4 MiB.
 
 Categories, in the order the public read lists them:
 

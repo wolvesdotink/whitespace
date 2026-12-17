@@ -1,6 +1,7 @@
 //! The first [`CostSource`]: the operator's file of manual entries.
 //!
-//! The file is JSON Lines, UTF-8: one entry per line, as a JSON object.
+//! The file is JSON Lines, UTF-8 without a byte order mark: one entry per
+//! line, as a JSON object.
 //! Blank lines are skipped. A cost:
 //!
 //! ```json
@@ -32,6 +33,11 @@ pub const MAX_FILE_BYTES: usize = 4 << 20;
 /// The most entries one file holds.
 pub(crate) const MAX_LINES: usize = 10_000;
 
+/// The byte order mark of UTF-8, which some editors write at the start of
+/// a file. JSON does not allow it, so the file is refused with a message
+/// that names it, not with a parse error at line 1.
+const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
+
 /// The most refusals one take-in lists. The rest of the file is still
 /// checked, but an operator who sees 50 needs to look at the file anyway.
 const MAX_REFUSALS: usize = 50;
@@ -59,6 +65,13 @@ impl ManualFile {
             return Err(vec![Refusal::new(
                 "file",
                 format!("it is larger than {MAX_FILE_BYTES} bytes"),
+            )]);
+        }
+        if self.bytes.starts_with(BYTE_ORDER_MARK) {
+            return Err(vec![Refusal::new(
+                "file",
+                "it starts with a byte order mark (the bytes EF BB BF). Save it as UTF-8 \
+                 without one",
             )]);
         }
         let mut entries = Vec::new();
@@ -235,6 +248,18 @@ mod tests {
         assert_eq!(refused("\n \n"), ["file: it holds no entry"]);
         let big = ManualFile::new(vec![b' '; MAX_FILE_BYTES + 1]).parse();
         assert!(big.is_err());
+    }
+
+    #[test]
+    fn a_file_with_a_byte_order_mark_is_refused_by_name() {
+        let line = r#"{"id": "a", "month": "2026-11", "category": "other", "amount": "1.00", "currency": "EUR"}"#;
+        let refusals = refused(&format!("\u{feff}{line}\n"));
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert!(
+            refusals[0].starts_with("file: it starts with a byte order mark"),
+            "{refusals:?}"
+        );
+        assert!(parse(line).is_ok());
     }
 
     #[test]
