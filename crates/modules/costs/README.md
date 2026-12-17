@@ -47,7 +47,7 @@ Which months it serves:
 - Only months with at least one ledger entry. A month without one is left out, not served as zero: nobody entered its costs, which does not mean it cost nothing.
 - Newest first, in pages, so the list can grow for years.
 
-Body of `GET /costs/months?limit=1` on a hub with two months of entries:
+Body of `GET /costs/months?limit=1` on a hub with two months of entries, whose operator took in the three costs of November on 1 December and the credit note of the worked example under "Entering costs" on 3 December:
 
 ```json
 {"currency": "EUR", "currency_digits": 2,
@@ -56,7 +56,11 @@ Body of `GET /costs/months?limit=1` on a hub with two months of entries:
     "categories": [{"category": "infrastructure", "amount_minor": "16240"},
                    {"category": "comment_review", "amount_minor": "22000"},
                    {"category": "salaries", "amount_minor": "500000"}],
-    "corrections": [{"category": "infrastructure", "amount_minor": "-2000", "entered_on": "2026-12-03"}],
+    "entered": [
+      {"category": "infrastructure", "kind": "cost", "entered_on": "2026-12-01", "amount_minor": "18240", "entries": 1},
+      {"category": "comment_review", "kind": "cost", "entered_on": "2026-12-01", "amount_minor": "22000", "entries": 1},
+      {"category": "salaries", "kind": "cost", "entered_on": "2026-12-01", "amount_minor": "500000", "entries": 1},
+      {"category": "infrastructure", "kind": "correction", "entered_on": "2026-12-03", "amount_minor": "-2000", "entries": 1}],
     "last_entered_on": "2026-12-03",
     "accounts_at_close": 1200, "accounts_counted_on": "2026-12-01",
     "cost_per_account_minor": "449"}],
@@ -69,10 +73,10 @@ Where each number comes from:
 |---|---|
 | `currency`, `currency_digits` | `ledger_currency`: the currency the first entry set, and its minor digits. Null while the ledger is empty |
 | `month` | `month` of `ledger_entries` |
-| `categories` | Per category of the month with at least one entry, the sum of `amount` of its entries, corrections included, in the order of the table under "Categories". A category that is not listed has no entry |
-| `total_cost_minor` | The sum of `amount` of every entry of the month: the sum of `categories` |
-| `corrections` | The entries of the month with `corrects` set, summed per category and `entered_on`, oldest day first. They are part of `categories` already |
-| `last_entered_on` | The latest `entered_on` of the month's entries. A later day than a reader saw before means the month's numbers changed |
+| `categories` | Per category of the month with at least one entry, the sum of `amount` of its entries, corrections included, in the order of the table under "Categories": the sum of the category's rows of `entered`. A category that is not listed has no entry |
+| `total_cost_minor` | The sum of `amount` of every entry of the month: the sum of `categories`, and the sum of `entered` |
+| `entered` | Every entry of the month, costs and corrections, summed per category, kind (`cost`, or `correction` for an entry with `corrects` set) and `entered_on`, the UTC day the hub took it in; oldest day first, then costs before corrections, then in the order of the categories. `amount_minor` is the sum of `amount`, `entries` the number of entries it sums. The month's state at the end of any day is the sum of the rows up to that day: a cost entered late shows as a row of its day, and a second take-in on a day already listed shows as a changed sum and a changed number of entries of that day's row |
+| `last_entered_on` | The latest `entered_on` of the month's entries: the day of the last row of `entered` |
 | `accounts_at_close`, `accounts_counted_on` | `month_accounts`: the accounts the hub held when it closed the month, and the day it counted them. Null if it did not close the month |
 | `cost_per_account_minor` | `total_cost_minor` divided by `accounts_at_close`, rounded to the nearest minor unit, a half up. Null without accounts |
 
@@ -241,17 +245,17 @@ These are the rules and defaults of the first version. The project owner may cha
 | A file with one bad entry | Refused whole, with every wrong line named | Taking the good lines: the ledger would hold half a file, and the next run of the fixed file would have to tell which half |
 | Which months a cost may name | The current month and earlier | Later months: no invoice comes from the future, and an early salary entry for next month is a typo more often than a plan |
 | Categories | A closed set: the plan's lines (salaries, the comment review server, payment and app store fees, infrastructure) and `other` | Free text: two spellings of one category would split a line of the public page |
-| What the public sees (owner decision) | Months and categories: the totals, the sums per category, and the corrections per category and day. Single entries, their ids and their notes stay in the database | Serving each entry with its note: a note can name a supplier, and in a small team an entry can show one person's salary. The category `salaries` of a team of one is that person's salary anyway; the plan asks for that line, so the owner should know it |
-| How a correction shows | Per month, the corrections summed per category and the day they were taken in, and the day of the month's latest entry | Only the corrected total: a reader could not tell that a number changed. Every corrected entry: see the line above |
+| What the public sees (owner decision) | Months and categories: the totals, the sums per category, and every entry summed per category, kind and day it was taken in. Single entries, their ids and their notes stay in the database. A row of `entered` with `entries` 1 shows that one entry's amount, though not its id or note: on a day the operator took in a single entry of a category, the public sees that entry's amount | Serving each entry with its note: a note can name a supplier, and in a small team an entry can show one person's salary. The category `salaries` of a team of one is that person's salary anyway; the plan asks for that line, so the owner should know it |
+| How a change after the fact shows (owner decision) | Per month, every entry, costs and corrections, summed per category, kind and the UTC day the hub took it in (`entered`), with the number of entries of each row. The trace is per day: a reader can rebuild the month as it stood at the end of each day, and a second take-in on the same day shows as a changed row | Only the corrections per day: a cost entered late for a finished month, the normal case for a late invoice, changed the total with no trace. A time to the second or a revision number per take-in: a reader could rebuild states within a day, at the price of a second piece of state or of publishing when the operator works. Only the corrected total: a reader could not tell that a number changed. Every single entry: see the line above |
 | The number of accounts | The accounts the hub held, created and not deleted, when it closed the month, called `accounts_at_close`. Stored once and never changed | "Active" accounts by sign-ins or requests: a record of who was active when, which principle 3 and the plan's "Counts" forbid. Counting later from the identity module's tables: a deleted account keeps no creation time, on purpose, so a past month's number would change with each deletion |
 | When a month is closed | Within a minute of its end while the hub runs: the hub tries every minute, and the first try in the month after stores the count, with the day it counted | A count exactly at the end: it needs each deleted account's creation time. Closing a month later than the month after: a count of another month shown as this one's; such a month has no count, and its cost per account is null |
 | How the module learns the count | `ws_core::AccountCount`, which the identity module implements with the rows of `identity.accounts`, read in the closing transaction | Events of creation and deletion summed in this module: a second count beside the accounts table that can drift, and a late delivery would change a closed month. The identity module publishes no creation event either |
 | Revenue, support and the difference | Left out of the read until the payments module exists | Null or zero: a client that shows null as zero would claim the platform earned nothing |
 | The share of media from self-hosted nodes | Left out | 0 percent: not measured is not zero. The hub's served bytes per month: on a small hub, about one creator's reads, which stay with that creator |
 | A month without entries | Left out of the read | Served with zero: nobody entered its costs, which is not a cost of zero |
-| Paging | By month, with `before`, 12 a page by default, 120 at most, newest first | An opaque cursor: a month is a stable, public position |
+| Paging | By month, with `before`, 12 a page by default, 120 at most, newest first. The database sums the entries of at most 120 months and hands the hub one row per month, category, day and kind, so the memory of a read does not grow with the number of entries or their notes | An opaque cursor: a month is a stable, public position. Reading the entries and summing them in the hub: a read of a large ledger held every entry, notes included, in memory |
 | Caching | `public, max-age=3600` | `no-store`: each open of the cost page reads the database for numbers that change a few times a month. A day: a correction would stay hidden that long |
-| Rate limit | `cost_read`, 600 a minute per client, no account budget | `post_read`, 6000 a minute: a page that sums up to ten years of entries is not a scroll read. Another class's budget would also tie this route to reads it has nothing to do with |
+| Rate limit | `cost_read`, 600 a minute per client, no account budget | `post_read`, 6000 a minute: a page that sums the entries of up to ten years in the database is not a scroll read. Another class's budget would also tie this route to reads it has nothing to do with |
 | Bounds | An entry at most 10^12 minor units either way, an id at most 64 bytes, a note at most 500 characters, a file at most 4 MiB and 10,000 entries | No bounds: an operator file is trusted input, but a wrong file of any size should fail fast, and sums must stay far inside `i64` |
 
 ## Events

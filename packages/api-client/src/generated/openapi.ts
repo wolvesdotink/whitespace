@@ -12,7 +12,8 @@ export interface paths {
         /**
          * The platform's costs.
          * @description What the platform paid per finished month, from its cost ledger: the
-         *     total, each category, the corrections made after the fact, the number
+         *     total, each category, every entry summed per category, kind and the
+         *     day the hub took it in, the number
          *     of accounts when the month closed, and the cost per account. The same
          *     for every caller, without a signature. Amounts are whole minor units of
          *     `currency`, as decimal digits. Single entries and their notes are not
@@ -1157,23 +1158,32 @@ export interface components {
             category: components["schemas"]["Category"];
         };
         /**
-         * @description The corrections of one category in a month that the operator took in
-         *     on one day.
+         * @description The entries of one category and kind in a month that the hub took in on
+         *     one UTC day, summed.
          */
-        CostCorrection: {
+        CostEntered: {
             /**
-             * @description Their sum in minor units, as decimal digits with a `-` for a fall.
-             *     It is part of the category's `amount_minor` already.
+             * @description Their sum in minor units of `currency`, as decimal digits with a
+             *     `-` for a fall. It is part of the category's `amount_minor`.
              * @example -2000
              */
             amount_minor: string;
-            /** @description The category the corrections changed. */
+            /** @description The category of the entries. */
             category: components["schemas"]["Category"];
             /**
              * @description The UTC day the hub took them in, `YYYY-MM-DD`.
              * @example 2026-12-03
              */
             entered_on: string;
+            /**
+             * Format: int64
+             * @description How many entries the sum holds. With 1, `amount_minor` is that one
+             *     entry's amount.
+             * @example 1
+             */
+            entries: number;
+            /** @description Whether they are costs or corrections of costs. */
+            kind: components["schemas"]["EntryKind"];
         };
         /** @description What the platform cost in one finished month. */
         CostMonth: {
@@ -1199,20 +1209,24 @@ export interface components {
              */
             categories: components["schemas"]["CategoryCost"][];
             /**
-             * @description The corrections of the month's entries, per category and the day
-             *     they were taken in, oldest first. Empty when nothing was corrected.
-             */
-            corrections: components["schemas"]["CostCorrection"][];
-            /**
              * @description `total_cost_minor` divided by `accounts_at_close`, rounded to the
              *     nearest minor unit, a half up. Null without accounts.
              * @example 265
              */
             cost_per_account_minor?: string | null;
             /**
-             * @description The UTC day the hub took in the month's latest entry,
-             *     `YYYY-MM-DD`. A later day than a reader saw before means the
-             *     month's numbers changed.
+             * @description Every entry of the month, costs and corrections, summed per
+             *     category, kind and the UTC day the hub took it in, oldest day first,
+             *     then costs before corrections, then in the order of `categories`.
+             *     The month's state at the end of any day is the sum of the rows up to
+             *     that day: a cost entered late shows as a row of its day, and a
+             *     second take-in on a listed day changes that row's sum and number of
+             *     entries.
+             */
+            entered: components["schemas"]["CostEntered"][];
+            /**
+             * @description The UTC day the hub took in the month's latest entry, `YYYY-MM-DD`:
+             *     the `entered_on` of the last row of `entered`.
              * @example 2026-12-03
              */
             last_entered_on: string;
@@ -1377,6 +1391,11 @@ export interface components {
              */
             width: number;
         };
+        /**
+         * @description What an entry is: a cost, or a correction of one.
+         * @enum {string}
+         */
+        EntryKind: "cost" | "correction";
         /** @description One page of the following feed. */
         FeedPage: {
             /**

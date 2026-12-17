@@ -93,7 +93,7 @@ pub use ledger::{
     SourceFuture, Sourced,
 };
 pub use routes::{
-    BODY_LIMIT_BYTES, CategoryCost, CostCorrection, CostMonth, CostMonths, DEFAULT_DAYS,
+    BODY_LIMIT_BYTES, CategoryCost, CostEntered, CostMonth, CostMonths, DEFAULT_DAYS,
     DEFAULT_MONTHS, MAX_DAYS, MAX_MONTHS, MONTHS_CACHE, NO_STORE, UsageDay, UsagePage,
 };
 

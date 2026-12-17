@@ -230,7 +230,15 @@ async fn an_entry_cannot_change_and_a_correction_shows_in_the_public_read(pool: 
     let before = site.months("").await;
     let body = before.assert_status(StatusCode::OK);
     assert_eq!(body["months"][0]["total_cost_minor"], "14000");
-    assert_eq!(body["months"][0]["corrections"], json!([]));
+    assert_eq!(
+        body["months"][0]["entered"],
+        json!([
+            {"category": "infrastructure", "kind": "cost", "entered_on": "2029-12-03",
+             "amount_minor": "10000", "entries": 1},
+            {"category": "comment_review", "kind": "cost", "entered_on": "2029-12-03",
+             "amount_minor": "4000", "entries": 1},
+        ])
+    );
     assert_eq!(body["months"][0]["last_entered_on"], "2029-12-03");
 
     // A correction a month later: the month's numbers change, and the
@@ -255,10 +263,106 @@ async fn an_entry_cannot_change_and_a_correction_shows_in_the_public_read(pool: 
         ])
     );
     assert_eq!(
-        month["corrections"],
-        json!([{"category": "infrastructure", "amount_minor": "-1000", "entered_on": "2030-02-14"}])
+        month["entered"],
+        json!([
+            {"category": "infrastructure", "kind": "cost", "entered_on": "2029-12-03",
+             "amount_minor": "10000", "entries": 1},
+            {"category": "comment_review", "kind": "cost", "entered_on": "2029-12-03",
+             "amount_minor": "4000", "entries": 1},
+            {"category": "infrastructure", "kind": "correction", "entered_on": "2030-02-14",
+             "amount_minor": "-1000", "entries": 1},
+        ])
     );
     assert_eq!(month["last_entered_on"], "2030-02-14");
+}
+
+/// A cost entered after its month was served changes the month's total,
+/// and `entered` shows it on the day the hub took it in. A second take-in
+/// on a day already listed changes that day's row. The rows up to a day
+/// sum to the month as it stood at the end of that day.
+#[sqlx::test(migrations = false)]
+async fn a_late_cost_shows_in_entered_on_its_day(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.clock.set(DEC_3);
+    assert_eq!(
+        taken(
+            site.take_in(&file(&[
+                cost("servers", "2029-11", "infrastructure", "100.00"),
+                cost("fees", "2029-11", "payment_fees", "5.00"),
+            ]))
+            .await
+        ),
+        (2, 0)
+    );
+    site.clock.set(FEB_1);
+    let served = site.months("").await;
+    let before = served.assert_status(StatusCode::OK)["months"][0].clone();
+    assert_eq!(before["total_cost_minor"], "10500");
+    assert_eq!(before["last_entered_on"], "2029-12-03");
+
+    // A correction on the day of that read, then two late invoices for
+    // November, taken in on 14 February in two files.
+    assert_eq!(
+        taken(
+            site.take_in(&correction("fees-credit", "fees", "-1.00"))
+                .await
+        ),
+        (1, 0)
+    );
+    site.clock.set(FEB_14);
+    let row = |amount: &str, entries: u64| {
+        json!({"category": "infrastructure", "kind": "cost", "entered_on": "2030-02-14",
+               "amount_minor": amount, "entries": entries})
+    };
+    assert_eq!(
+        taken(
+            site.take_in(&cost("late-a", "2029-11", "infrastructure", "900.00"))
+                .await
+        ),
+        (1, 0)
+    );
+    let first = site.months("").await;
+    let month = &first.assert_status(StatusCode::OK)["months"][0];
+    assert_eq!(month["total_cost_minor"], "100400");
+    assert_eq!(month["entered"][3], row("90000", 1));
+    // The second take-in of the day changes that day's row.
+    assert_eq!(
+        taken(
+            site.take_in(&cost("late-b", "2029-11", "infrastructure", "50.00"))
+                .await
+        ),
+        (1, 0)
+    );
+    let reply = site.months("").await;
+    let month = &reply.assert_status(StatusCode::OK)["months"][0];
+    assert_eq!(month["total_cost_minor"], "105400");
+    assert_eq!(month["last_entered_on"], "2030-02-14");
+    let entered = json!([
+        {"category": "infrastructure", "kind": "cost", "entered_on": "2029-12-03",
+         "amount_minor": "10000", "entries": 1},
+        {"category": "payment_fees", "kind": "cost", "entered_on": "2029-12-03",
+         "amount_minor": "500", "entries": 1},
+        {"category": "payment_fees", "kind": "correction", "entered_on": "2030-02-01",
+         "amount_minor": "-100", "entries": 1},
+        row("95000", 2),
+    ]);
+    assert_eq!(month["entered"], entered);
+    // The rows up to 3 December sum to the total that was served then.
+    let rows: Vec<&Value> = month["entered"].as_array().into_iter().flatten().collect();
+    let sum_to = |day: &str| -> i64 {
+        rows.iter()
+            .filter(|row| row["entered_on"].as_str().is_some_and(|on| on <= day))
+            .map(|row| {
+                row["amount_minor"]
+                    .as_str()
+                    .and_then(|n| n.parse::<i64>().ok())
+                    .unwrap_or_else(|| panic!("{row}"))
+            })
+            .sum()
+    };
+    assert_eq!(sum_to("2029-12-03").to_string(), before["total_cost_minor"]);
+    assert_eq!(sum_to("2030-02-01"), 10400);
+    assert_eq!(sum_to("2030-02-14").to_string(), month["total_cost_minor"]);
 }
 
 /// No statement of the hub can change or remove a row of the ledger's

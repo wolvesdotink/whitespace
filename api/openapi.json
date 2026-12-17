@@ -16,7 +16,7 @@
           "costs"
         ],
         "summary": "The platform's costs.",
-        "description": "What the platform paid per finished month, from its cost ledger: the\ntotal, each category, the corrections made after the fact, the number\nof accounts when the month closed, and the cost per account. The same\nfor every caller, without a signature. Amounts are whole minor units of\n`currency`, as decimal digits. Single entries and their notes are not\nserved.\n\nOnly months that are over, by the hub's UTC clock, and that have at\nleast one entry are served, newest first. A page holds `limit` months,\n12 by default and 120 at most. Pass `next_before` as `before` for the\nnext page.\n\nRevenue from commissions, support given to the platform, the difference\nand the share of media served from self-hosted nodes are not served\nyet: the costs module README says why.",
+        "description": "What the platform paid per finished month, from its cost ledger: the\ntotal, each category, every entry summed per category, kind and the\nday the hub took it in, the number\nof accounts when the month closed, and the cost per account. The same\nfor every caller, without a signature. Amounts are whole minor units of\n`currency`, as decimal digits. Single entries and their notes are not\nserved.\n\nOnly months that are over, by the hub's UTC clock, and that have at\nleast one entry are served, newest first. A page holds `limit` months,\n12 by default and 120 at most. Pass `next_before` as `before` for the\nnext page.\n\nRevenue from commissions, support given to the platform, the difference\nand the share of media served from self-hosted nodes are not served\nyet: the costs module README says why.",
         "operationId": "get_months",
         "parameters": [
           {
@@ -3897,28 +3897,41 @@
           }
         }
       },
-      "CostCorrection": {
+      "CostEntered": {
         "type": "object",
-        "description": "The corrections of one category in a month that the operator took in\non one day.",
+        "description": "The entries of one category and kind in a month that the hub took in on\none UTC day, summed.",
         "required": [
           "category",
+          "kind",
+          "entered_on",
           "amount_minor",
-          "entered_on"
+          "entries"
         ],
         "properties": {
           "amount_minor": {
             "type": "string",
-            "description": "Their sum in minor units, as decimal digits with a `-` for a fall.\nIt is part of the category's `amount_minor` already.",
+            "description": "Their sum in minor units of `currency`, as decimal digits with a\n`-` for a fall. It is part of the category's `amount_minor`.",
             "example": "-2000"
           },
           "category": {
             "$ref": "#/components/schemas/Category",
-            "description": "The category the corrections changed."
+            "description": "The category of the entries."
           },
           "entered_on": {
             "type": "string",
             "description": "The UTC day the hub took them in, `YYYY-MM-DD`.",
             "example": "2026-12-03"
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many entries the sum holds. With 1, `amount_minor` is that one\nentry's amount.",
+            "example": 1,
+            "minimum": 0
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EntryKind",
+            "description": "Whether they are costs or corrections of costs."
           }
         }
       },
@@ -3929,7 +3942,7 @@
           "month",
           "total_cost_minor",
           "categories",
-          "corrections",
+          "entered",
           "last_entered_on"
         ],
         "properties": {
@@ -3958,13 +3971,6 @@
             },
             "description": "Each category with at least one entry in the month, in a fixed\norder. A category that is not listed has no entry; that does not\nsay it cost nothing."
           },
-          "corrections": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CostCorrection"
-            },
-            "description": "The corrections of the month's entries, per category and the day\nthey were taken in, oldest first. Empty when nothing was corrected."
-          },
           "cost_per_account_minor": {
             "type": [
               "string",
@@ -3973,9 +3979,16 @@
             "description": "`total_cost_minor` divided by `accounts_at_close`, rounded to the\nnearest minor unit, a half up. Null without accounts.",
             "example": "265"
           },
+          "entered": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostEntered"
+            },
+            "description": "Every entry of the month, costs and corrections, summed per\ncategory, kind and the UTC day the hub took it in, oldest day first,\nthen costs before corrections, then in the order of `categories`.\nThe month's state at the end of any day is the sum of the rows up to\nthat day: a cost entered late shows as a row of its day, and a\nsecond take-in on a listed day changes that row's sum and number of\nentries."
+          },
           "last_entered_on": {
             "type": "string",
-            "description": "The UTC day the hub took in the month's latest entry,\n`YYYY-MM-DD`. A later day than a reader saw before means the\nmonth's numbers changed.",
+            "description": "The UTC day the hub took in the month's latest entry, `YYYY-MM-DD`:\nthe `entered_on` of the last row of `entered`.",
             "example": "2026-12-03"
           },
           "month": {
@@ -4189,6 +4202,14 @@
             "minimum": 1
           }
         }
+      },
+      "EntryKind": {
+        "type": "string",
+        "description": "What an entry is: a cost, or a correction of one.",
+        "enum": [
+          "cost",
+          "correction"
+        ]
       },
       "FeedPage": {
         "type": "object",

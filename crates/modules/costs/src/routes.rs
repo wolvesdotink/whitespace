@@ -23,7 +23,7 @@ use ws_protocol::identity::CanonicalQuery;
 
 use crate::clock::Clock;
 use crate::error::{Code, Failure};
-use crate::ledger::totals::{cost_per_account, month_totals};
+use crate::ledger::totals::{EntryKind, cost_per_account, month_totals};
 use crate::ledger::{Category, Month};
 use crate::{ledger, store};
 
@@ -292,19 +292,25 @@ pub struct CategoryCost {
     pub amount_minor: String,
 }
 
-/// The corrections of one category in a month that the operator took in
-/// on one day.
+/// The entries of one category and kind in a month that the hub took in on
+/// one UTC day, summed.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CostCorrection {
-    /// The category the corrections changed.
+pub struct CostEntered {
+    /// The category of the entries.
     pub category: Category,
-    /// Their sum in minor units, as decimal digits with a `-` for a fall.
-    /// It is part of the category's `amount_minor` already.
-    #[schema(example = "-2000")]
-    pub amount_minor: String,
+    /// Whether they are costs or corrections of costs.
+    pub kind: EntryKind,
     /// The UTC day the hub took them in, `YYYY-MM-DD`.
     #[schema(example = "2026-12-03")]
     pub entered_on: String,
+    /// Their sum in minor units of `currency`, as decimal digits with a
+    /// `-` for a fall. It is part of the category's `amount_minor`.
+    #[schema(example = "-2000")]
+    pub amount_minor: String,
+    /// How many entries the sum holds. With 1, `amount_minor` is that one
+    /// entry's amount.
+    #[schema(example = 1)]
+    pub entries: u64,
 }
 
 /// What the platform cost in one finished month.
@@ -322,12 +328,16 @@ pub struct CostMonth {
     /// order. A category that is not listed has no entry; that does not
     /// say it cost nothing.
     pub categories: Vec<CategoryCost>,
-    /// The corrections of the month's entries, per category and the day
-    /// they were taken in, oldest first. Empty when nothing was corrected.
-    pub corrections: Vec<CostCorrection>,
-    /// The UTC day the hub took in the month's latest entry,
-    /// `YYYY-MM-DD`. A later day than a reader saw before means the
-    /// month's numbers changed.
+    /// Every entry of the month, costs and corrections, summed per
+    /// category, kind and the UTC day the hub took it in, oldest day first,
+    /// then costs before corrections, then in the order of `categories`.
+    /// The month's state at the end of any day is the sum of the rows up to
+    /// that day: a cost entered late shows as a row of its day, and a
+    /// second take-in on a listed day changes that row's sum and number of
+    /// entries.
+    pub entered: Vec<CostEntered>,
+    /// The UTC day the hub took in the month's latest entry, `YYYY-MM-DD`:
+    /// the `entered_on` of the last row of `entered`.
     #[schema(example = "2026-12-03")]
     pub last_entered_on: String,
     /// How many accounts the hub held, created and not deleted, when it
@@ -381,7 +391,8 @@ fn parse_month(value: Option<&[u8]>) -> Result<Option<Month>, Failure> {
 /// The platform's costs.
 ///
 /// What the platform paid per finished month, from its cost ledger: the
-/// total, each category, the corrections made after the fact, the number
+/// total, each category, every entry summed per category, kind and the
+/// day the hub took it in, the number
 /// of accounts when the month closed, and the cost per account. The same
 /// for every caller, without a signature. Amounts are whole minor units of
 /// `currency`, as decimal digits. Single entries and their notes are not
@@ -443,16 +454,16 @@ async fn get_months(
     let mut months = Vec::with_capacity(page.months.len());
     for ledger::store::LedgerMonth {
         month,
-        entries,
+        entered,
         accounts: count,
     } in &page.months
     {
-        let totals = month_totals(entries)
+        let totals = month_totals(entered)
             .remove(month)
             .ok_or(Failure::Internal("a ledger month without entries"))?;
         let total = totals.total();
         let last_entered_on = totals
-            .last_entered_on
+            .last_entered_on()
             .ok_or(Failure::Internal("a ledger month without entries"))?;
         months.push(CostMonth {
             month: month.to_string(),
@@ -465,16 +476,15 @@ async fn get_months(
                     amount_minor: amount.to_string(),
                 })
                 .collect(),
-            corrections: totals
-                .corrections
+            entered: totals
+                .entered
                 .iter()
-                .map(|((category, on), amount)| (on, category, amount))
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .map(|(on, category, amount)| CostCorrection {
+                .map(|((on, kind, category), (amount, entries))| CostEntered {
                     category: *category,
-                    amount_minor: amount.to_string(),
+                    kind: *kind,
                     entered_on: ws_core::format_day(*on),
+                    amount_minor: amount.to_string(),
+                    entries: *entries,
                 })
                 .collect(),
             last_entered_on: ws_core::format_day(last_entered_on),

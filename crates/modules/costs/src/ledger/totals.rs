@@ -1,11 +1,13 @@
 //! The month totals of the ledger, summed from the entries each time they
 //! are read, and the cost per account.
 //!
-//! Sums are commutative, so the totals do not depend on the order of the
-//! entries, nor on how they were split over take-ins. The property tests
-//! below check that, with corrections, against a plain sum; they also run
-//! [`plan`](super::plan::plan) over every split of a set of entries into
-//! files and check that the ledger ends the same.
+//! The database sums the entries of a month per category, kind and the UTC
+//! day the hub took them in ([`Entered`]); this file adds those sums up to
+//! the categories and the month. Sums are commutative, so the totals do not
+//! depend on the order of the entries, nor on how they were split over
+//! take-ins. The property tests below check that, with corrections, against
+//! a plain sum; they also run [`plan`](super::plan::plan) over every split
+//! of a set of entries into files and check that the ledger ends the same.
 
 use std::collections::BTreeMap;
 
@@ -13,7 +15,42 @@ use time::Date;
 
 use super::Category;
 use super::Month;
-use super::plan::Booked;
+
+/// What an entry is: a cost, or a correction of one.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    /// A cost.
+    Cost,
+    /// A correction of a cost.
+    Correction,
+}
+
+/// The entries of one month, category and kind that the hub took in on
+/// one UTC day, summed: one row of the public read's `entered`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Entered {
+    pub(crate) month: Month,
+    pub(crate) category: Category,
+    pub(crate) kind: EntryKind,
+    pub(crate) entered_on: Date,
+    /// The sum of their amounts, in minor units.
+    pub(crate) amount: i128,
+    /// How many entries the sum holds.
+    pub(crate) entries: u64,
+}
 
 /// The totals of one month.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21,11 +58,10 @@ pub(crate) struct MonthTotals {
     /// Each category with at least one entry in the month, with the sum of
     /// its entries, corrections included, in minor units.
     pub(crate) categories: BTreeMap<Category, i128>,
-    /// The corrections of the month, summed per category and the UTC day
-    /// they were taken in.
-    pub(crate) corrections: BTreeMap<(Category, Date), i128>,
-    /// The latest UTC day an entry of the month was taken in.
-    pub(crate) last_entered_on: Option<Date>,
+    /// Every entry of the month, summed per UTC day it was taken in, kind
+    /// and category, in that order: oldest day first. Each value is the
+    /// sum in minor units and the number of entries.
+    pub(crate) entered: BTreeMap<(Date, EntryKind, Category), (i128, u64)>,
 }
 
 impl MonthTotals {
@@ -33,24 +69,28 @@ impl MonthTotals {
     pub(crate) fn total(&self) -> i128 {
         self.categories.values().sum()
     }
+
+    /// The latest UTC day an entry of the month was taken in.
+    pub(crate) fn last_entered_on(&self) -> Option<Date> {
+        self.entered.keys().next_back().map(|(day, _, _)| *day)
+    }
 }
 
-/// The totals of every month that has an entry in `entries`.
+/// The totals of every month that has a row in `rows`. Two rows with the
+/// same month, category, kind and day add up.
 pub(crate) fn month_totals<'a>(
-    entries: impl IntoIterator<Item = &'a Booked>,
+    rows: impl IntoIterator<Item = &'a Entered>,
 ) -> BTreeMap<Month, MonthTotals> {
     let mut months: BTreeMap<Month, MonthTotals> = BTreeMap::new();
-    for booked in entries {
-        let totals = months.entry(booked.month).or_default();
-        let amount = i128::from(booked.amount);
-        *totals.categories.entry(booked.category).or_default() += amount;
-        if booked.corrects.is_some() {
-            *totals
-                .corrections
-                .entry((booked.category, booked.entered_on))
-                .or_default() += amount;
-        }
-        totals.last_entered_on = totals.last_entered_on.max(Some(booked.entered_on));
+    for row in rows {
+        let totals = months.entry(row.month).or_default();
+        *totals.categories.entry(row.category).or_default() += row.amount;
+        let (amount, entries) = totals
+            .entered
+            .entry((row.entered_on, row.kind, row.category))
+            .or_default();
+        *amount += row.amount;
+        *entries = entries.saturating_add(row.entries);
     }
     months
 }
@@ -77,7 +117,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::ledger::plan::plan;
+    use crate::ledger::plan::{Booked, plan};
     use crate::ledger::{Currency, Entry, EntryId, Note, Sourced};
 
     #[test]
@@ -226,15 +266,18 @@ mod tests {
             .collect()
     }
 
-    /// Takes in each file in turn, as the store does, and every file a
+    /// Takes in each file in turn, as the store does, file `n` on day
+    /// `days[n]` after [`TODAY`] (files may share a day), and every file a
     /// second time at the end, which must add nothing.
-    fn take_in_all(files: &[Vec<Sourced>]) -> Vec<Booked> {
+    fn take_in_all(files: &[Vec<Sourced>], days: &[u8]) -> Vec<Booked> {
         let mut ledger: Vec<Booked> = Vec::new();
         for (round, file) in files.iter().chain(files).enumerate() {
             if file.is_empty() {
                 continue;
             }
-            let plan = plan(&ledger, Some(Currency::Eur), file, day(TODAY))
+            let later = days.get(round % files.len()).copied().unwrap_or_default();
+            let on = day(TODAY) + time::Duration::days(i64::from(later));
+            let plan = plan(&ledger, Some(Currency::Eur), file, on)
                 .unwrap_or_else(|err| panic!("file {round}: {err:?}"));
             if round >= files.len() {
                 assert!(plan.new.is_empty(), "a second take-in added {:?}", plan.new);
@@ -244,63 +287,153 @@ mod tests {
         ledger
     }
 
+    fn kind(booked: &Booked) -> EntryKind {
+        if booked.corrects.is_some() {
+            EntryKind::Correction
+        } else {
+            EntryKind::Cost
+        }
+    }
+
+    /// The rows the database reads: the entries summed per month,
+    /// category, kind and day.
+    fn grouped(ledger: &[Booked]) -> Vec<Entered> {
+        let mut sums: BTreeMap<(Month, Category, EntryKind, Date), (i128, u64)> = BTreeMap::new();
+        for booked in ledger {
+            let (amount, entries) = sums
+                .entry((
+                    booked.month,
+                    booked.category,
+                    kind(booked),
+                    booked.entered_on,
+                ))
+                .or_default();
+            *amount += i128::from(booked.amount);
+            *entries += 1;
+        }
+        sums.into_iter()
+            .map(
+                |((month, category, kind, entered_on), (amount, entries))| Entered {
+                    month,
+                    category,
+                    kind,
+                    entered_on,
+                    amount,
+                    entries,
+                },
+            )
+            .collect()
+    }
+
+    /// Each entry as a row of its own.
+    fn single_rows(ledger: &[Booked]) -> Vec<Entered> {
+        ledger
+            .iter()
+            .map(|booked| Entered {
+                month: booked.month,
+                category: booked.category,
+                kind: kind(booked),
+                entered_on: booked.entered_on,
+                amount: i128::from(booked.amount),
+                entries: 1,
+            })
+            .collect()
+    }
+
+    /// A deterministic shuffle of `items` by `seed`.
+    fn shuffle<T>(items: &mut [T], seed: u64) {
+        let mut state = seed | 1;
+        for n in (1..items.len()).rev() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let bound = u64::try_from(n + 1).unwrap_or(u64::MAX);
+            let k = usize::try_from(state % bound).unwrap_or_default();
+            items.swap(n, k);
+        }
+    }
+
     proptest! {
         #[test]
-        fn the_totals_are_the_sums_for_any_split_and_order(files in files()) {
-            let ledger = take_in_all(&files);
-            let totals = month_totals(&ledger);
+        fn the_totals_are_the_sums_of_entered_for_any_split_and_order(
+            files in files(),
+            days in prop::collection::vec(0u8..3, 3),
+        ) {
+            let ledger = take_in_all(&files, &days);
+            let totals = month_totals(&grouped(&ledger));
             prop_assert_eq!(flat(&totals), model(&files));
-            // The total is the sum of the categories, and never negative.
-            for month in totals.values() {
-                prop_assert_eq!(month.total(), month.categories.values().sum::<i128>());
-                prop_assert!(month.categories.values().all(|n| *n >= 0));
+            for (month, t) in &totals {
+                // The total is the sum of the categories, and never negative.
+                prop_assert_eq!(t.total(), t.categories.values().sum::<i128>());
+                prop_assert!(t.categories.values().all(|n| *n >= 0));
+                // The total and each category are the sums of `entered`.
+                prop_assert_eq!(t.total(), t.entered.values().map(|(n, _)| n).sum::<i128>());
+                for (category, sum) in &t.categories {
+                    let of_category: i128 = t
+                        .entered
+                        .iter()
+                        .filter(|((_, _, c), _)| c == category)
+                        .map(|(_, (n, _))| n)
+                        .sum();
+                    prop_assert_eq!(*sum, of_category);
+                }
+                // `entered` counts every entry of the month once.
+                let count = ledger.iter().filter(|b| b.month == *month).count();
+                prop_assert_eq!(
+                    t.entered.values().map(|(_, n)| *n).sum::<u64>(),
+                    u64::try_from(count).unwrap_or_default()
+                );
             }
-            // All in one file, in reverse order, ends the same.
+            // All in one file, in reverse order, ends with the same sums.
             let mut one: Vec<Sourced> = files.iter().flatten().cloned().collect();
             one.reverse();
-            let single = take_in_all(&[one]);
-            prop_assert_eq!(month_totals(&single), totals);
+            let single = take_in_all(&[one], &[0]);
+            prop_assert_eq!(flat(&month_totals(&grouped(&single))), flat(&totals));
         }
 
         #[test]
-        fn the_totals_do_not_depend_on_the_order_of_the_entries(
+        fn the_totals_do_not_depend_on_the_order_or_split_of_the_rows(
             files in files(),
+            days in prop::collection::vec(0u8..3, 3),
             seed in any::<u64>(),
         ) {
-            let ledger = take_in_all(&files);
-            let mut shuffled = ledger.clone();
-            // A deterministic shuffle by the seed.
-            shuffled.sort_by_key(|b| {
-                let mut h = seed;
-                for byte in b.id.as_str().bytes() {
-                    h = h.wrapping_mul(31).wrapping_add(u64::from(byte));
-                }
-                h
-            });
-            prop_assert_eq!(month_totals(&shuffled), month_totals(&ledger));
+            let ledger = take_in_all(&files, &days);
+            let totals = month_totals(&grouped(&ledger));
+            let mut rows = grouped(&ledger);
+            shuffle(&mut rows, seed);
+            prop_assert_eq!(&month_totals(&rows), &totals);
+            // One row per entry, in any order, sums to the same rows.
+            let mut singles = single_rows(&ledger);
+            shuffle(&mut singles, seed);
+            prop_assert_eq!(&month_totals(&singles), &totals);
         }
 
         #[test]
-        fn corrections_show_in_their_month_and_category(files in files()) {
-            let ledger = take_in_all(&files);
-            let totals = month_totals(&ledger);
-            let corrected: BTreeSet<(Month, Category)> = ledger
-                .iter()
-                .filter(|b| b.corrects.is_some())
-                .map(|b| (b.month, b.category))
-                .collect();
-            let shown: BTreeSet<(Month, Category)> = totals
-                .iter()
-                .flat_map(|(m, t)| t.corrections.keys().map(|(c, _)| (*m, *c)))
-                .collect();
-            prop_assert_eq!(shown, corrected);
+        fn every_entry_shows_in_entered_on_its_day(
+            files in files(),
+            days in prop::collection::vec(0u8..3, 3),
+        ) {
+            let ledger = take_in_all(&files, &days);
+            let totals = month_totals(&grouped(&ledger));
             for (month, t) in &totals {
-                let sum: i128 = ledger
+                let of_month: Vec<&Booked> = ledger.iter().filter(|b| b.month == *month).collect();
+                let keys: BTreeSet<(Date, EntryKind, Category)> = of_month
                     .iter()
-                    .filter(|b| b.month == *month && b.corrects.is_some())
-                    .map(|b| i128::from(b.amount))
-                    .sum();
-                prop_assert_eq!(t.corrections.values().sum::<i128>(), sum);
+                    .map(|b| (b.entered_on, kind(b), b.category))
+                    .collect();
+                prop_assert_eq!(t.entered.keys().copied().collect::<BTreeSet<_>>(), keys);
+                for ((on, k, category), (sum, entries)) in &t.entered {
+                    let these: Vec<&&Booked> = of_month
+                        .iter()
+                        .filter(|b| b.entered_on == *on && kind(b) == *k && b.category == *category)
+                        .collect();
+                    prop_assert_eq!(*sum, these.iter().map(|b| i128::from(b.amount)).sum::<i128>());
+                    prop_assert_eq!(*entries, u64::try_from(these.len()).unwrap_or_default());
+                }
+                prop_assert_eq!(
+                    t.last_entered_on(),
+                    of_month.iter().map(|b| b.entered_on).max()
+                );
             }
         }
     }

@@ -324,7 +324,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `key_directory` | every `GET /directory/...` | 6000/60 | | A viewer checks the keys of every author it shows, so a shared address needs many. The directory also caps the lookups that run at once (503 `busy`) and caches signed answers; this budget caps one address on top |
 | `media_grant` | `POST /media/grants` | 6000/60 | 120/600 | The media module allows an account at most 64 unexpired grants, each at least 900 seconds long, but counts only the grants it issues. The account budget also bounds the requests it refuses, each a signature check and a database read: 120, then one every 5 seconds |
 | `media_manifest` | `PUT` and `DELETE /media/manifests/{manifest_id}` | 6000/60 | 30/600 | A registration verifies the manifest signature, fetches every object without a kept verdict and scans it with ws-imaging |
-| `cost_read` | `GET /costs/months` | 600/60 | | The cost page reads one page as it opens, and its answer may be cached for an hour, so 10 a second per address is plenty for a shared address. Each read sums at most 120 months of ledger entries |
+| `cost_read` | `GET /costs/months` | 600/60 | | The cost page reads one page as it opens, and its answer may be cached for an hour, so 10 a second per address is plenty for a shared address. Each read sums the entries of at most 120 months in the database and reads one row per month, category, day and kind |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
 
@@ -487,7 +487,7 @@ The hub checks a post in the order of section 12.1, with its own receipt time an
 
 The costs module in `crates/modules/costs` meters what each account uses of the hub, per UTC day, in the Postgres schema `costs`. Today the hub's storage provider reports bytes stored, in byte-seconds, charged to each account that keeps an object, and bytes served, charged to the account that uploaded the object while it is the only account that holds it. Neither is ever charged to the reader, and no table, event or log line links a reader to what it read. Usage comes through the outbox, so the module depends on no other module.
 
-The module also keeps the cost ledger: what the platform paid, as entries with a month, a category, an amount in whole minor units of one currency, and a source. An entry never changes; a later entry corrects it, and the public read shows the correction. The operator takes costs in from a file of JSON lines, all or none, and taking the same file in again changes nothing:
+The module also keeps the cost ledger: what the platform paid, as entries with a month, a category, an amount in whole minor units of one currency, and a source. An entry never changes; a later entry corrects it. The public read shows every entry summed per category, kind and the day the hub took it in, so a cost or a correction entered after the fact leaves a trace. The operator takes costs in from a file of JSON lines, all or none, and taking the same file in again changes nothing:
 
 ```sh
 cargo run -p ws-api -- --enter-costs costs-2026-11.jsonl

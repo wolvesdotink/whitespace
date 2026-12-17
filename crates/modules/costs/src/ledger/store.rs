@@ -27,6 +27,7 @@ use time::Date;
 use ws_core::AccountCount;
 
 use super::plan::{Booked, Plan, plan};
+use super::totals::{Entered, EntryKind};
 use super::{Category, CostSource, Currency, EntryId, Month, Note, Refusal, Source};
 use crate::error::Failure;
 
@@ -206,12 +207,13 @@ pub(crate) async fn take_in(
     })
 }
 
-/// One month of the public read: its entries, and the number of accounts
-/// with the day it was counted, if the hub closed the month.
+/// One month of the public read: its entries summed per category, kind and
+/// day, and the number of accounts with the day it was counted, if the hub
+/// closed the month.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LedgerMonth {
     pub(crate) month: Month,
-    pub(crate) entries: Vec<Booked>,
+    pub(crate) entered: Vec<Entered>,
     pub(crate) accounts: Option<(u64, Date)>,
 }
 
@@ -220,15 +222,42 @@ pub(crate) struct LedgerMonth {
 pub(crate) struct MonthsPage {
     /// The ledger's currency, or `None` while it holds no entry.
     pub(crate) currency: Option<Currency>,
-    /// The months with entries, newest first, each with its entries and
-    /// the number of accounts if the hub closed it.
+    /// The months with entries, newest first.
     pub(crate) months: Vec<LedgerMonth>,
     /// The `before` of the next page, or `None` on the last one.
     pub(crate) next: Option<Month>,
 }
 
+/// A row of the public read's sums: month, category, UTC day, whether the
+/// entries are corrections, the sum as decimal digits and the number of
+/// entries.
+type SumRow = (Date, String, Date, bool, String, i64);
+
+fn entered(
+    (month, category, entered_on, correction, sum, entries): SumRow,
+) -> Result<Entered, Failure> {
+    Ok(Entered {
+        month: Month::of(month),
+        category: Category::parse(&category)
+            .ok_or(Failure::Internal("a ledger category the code cannot read"))?,
+        kind: if correction {
+            EntryKind::Correction
+        } else {
+            EntryKind::Cost
+        },
+        entered_on,
+        amount: sum
+            .parse()
+            .map_err(|_| Failure::Internal("a ledger sum the code cannot read"))?,
+        entries: u64::try_from(entries)
+            .map_err(|_| Failure::Internal("a negative number of ledger entries"))?,
+    })
+}
+
 /// At most `limit` months with at least one entry, before `before`, newest
-/// first, read in one snapshot.
+/// first, read in one snapshot. The database sums the entries: the read
+/// selects no id and no note, and gets one row per month, category, day and
+/// kind.
 pub(crate) async fn months(
     pool: &PgPool,
     before: Month,
@@ -249,9 +278,11 @@ pub(crate) async fn months(
     let found: Vec<Date> = found.into_iter().take(take).collect();
     let mut months = Vec::new();
     if let (Some(newest), Some(oldest)) = (found.first(), found.last()) {
-        let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id, month, category, amount, corrects, note, entered_on \
-             FROM costs.ledger_entries WHERE month BETWEEN $1 AND $2",
+        let rows: Vec<SumRow> = sqlx::query_as(
+            "SELECT month, category, entered_on, corrects IS NOT NULL, sum(amount)::text, \
+                    count(*) \
+             FROM costs.ledger_entries WHERE month BETWEEN $1 AND $2 \
+             GROUP BY 1, 2, 3, 4",
         )
         .bind(oldest)
         .bind(newest)
@@ -265,17 +296,12 @@ pub(crate) async fn months(
         .bind(newest)
         .fetch_all(&mut *tx)
         .await?;
-        let entries = rows
+        let rows = rows
             .into_iter()
-            .map(booked)
+            .map(entered)
             .collect::<Result<Vec<_>, _>>()?;
         for day in &found {
             let month = Month::of(*day);
-            let of_month: Vec<Booked> = entries
-                .iter()
-                .filter(|b| b.month == month)
-                .cloned()
-                .collect();
             let count = counts
                 .iter()
                 .find(|(counted, _, _)| counted == day)
@@ -287,7 +313,11 @@ pub(crate) async fn months(
                 .transpose()?;
             months.push(LedgerMonth {
                 month,
-                entries: of_month,
+                entered: rows
+                    .iter()
+                    .filter(|row| row.month == month)
+                    .cloned()
+                    .collect(),
                 accounts: count,
             });
         }
