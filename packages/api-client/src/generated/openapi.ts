@@ -1065,6 +1065,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/social/post-likes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether you like posts.
+         * @description For each post id of `post_ids`, whether the caller likes it: one
+         *     request for a page of the feed or of a creator's posts. The answer
+         *     tells nothing about anyone else's likes, and nothing about whether a
+         *     post exists: a post the hub does not publish is not liked.
+         */
+        get: operations["get_likes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/social/post-likes/{post_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Like a post.
+         * @description The caller likes the post in the path. Idempotent: 200 whether the like
+         *     is new or the caller liked the post before, so a retry after a lost
+         *     answer gets the same answer. Any account may like a post the hub
+         *     publishes, its author too. A like is a statement to the post's author:
+         *     only the author sees who liked, and only the liker sees its own like.
+         *     It publishes no event.
+         */
+        put: operations["put_like"];
+        post?: never;
+        /**
+         * Take back a like.
+         * @description Idempotent: 204 whether or not the caller liked the post, and whether
+         *     or not the post exists.
+         */
+        delete: operations["delete_like"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/social/post-likes/{post_id}/likers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who likes your post.
+         * @description The total and one page of the accounts that like a post the caller
+         *     wrote. Nobody else can read them: for any other post the answer is the
+         *     same 404 as for a post that does not exist. The order: newest like
+         *     first. A like that is taken back and given again counts as new.
+         *     Nothing else decides the order.
+         *
+         *     Pages are read with `cursor` as in the caller's lists of follows: a
+         *     walk shows each account at most once, and shows every like that existed
+         *     when the walk began and still exists when the walk reaches its place.
+         *     A cursor of another list, or a malformed one, gets `invalid_cursor`.
+         */
+        get: operations["list_likers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1548,6 +1630,48 @@ export interface components {
              *     ascending order of key id, in base64url without padding.
              */
             answers: string[];
+        };
+        /** @description Whether the caller likes a post. */
+        LikeView: {
+            /** @description Whether the caller likes it. */
+            liked: boolean;
+            /**
+             * @description The post id, 66 lowercase hex digits.
+             * @example 01a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9
+             */
+            post_id: string;
+        };
+        /**
+         * @description The likes of one of the caller's posts: the total and one page of the
+         *     accounts that like it. Nobody but the post's author can read it.
+         */
+        LikersPage: {
+            /** @description The accounts of this page, newest like first. */
+            accounts: components["schemas"]["AccountEntry"][];
+            /**
+             * @description The cursor of the next page, or null on the last page. Pass it as
+             *     `cursor` to read on. It is a position in the post's list of likes,
+             *     so it leads only through the likes of a post the caller wrote.
+             *     Treat it as opaque: its format may change.
+             */
+            next_cursor?: string | null;
+            /**
+             * @description The post id, 66 lowercase hex digits.
+             * @example 01a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9
+             */
+            post_id: string;
+            /**
+             * Format: int64
+             * @description How many accounts like the post. Until the hub has removed the
+             *     likes of a deleted account, it still counts them, and the list
+             *     leaves them out.
+             */
+            total: number;
+        };
+        /** @description Whether the caller likes each post it asked about. */
+        LikesView: {
+            /** @description One entry per post id of the request, in the request's order. */
+            likes: components["schemas"]["LikeView"][];
         };
         /** @description A provider that serves an object. */
         LocationView: {
@@ -4910,6 +5034,299 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_likes: {
+        parameters: {
+            query: {
+                /** @description 1 to 50 post ids, each 66 lowercase hex digits, separated by commas. */
+                post_ids: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the caller likes each post, in the order of the request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LikesView"];
+                };
+            };
+            /** @description `malformed`: `post_ids` is missing, holds no post id, more than 50, or one that is not 66 lowercase hex digits, or the query has another parameter, or one twice. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_like: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post to like, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller likes the post. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LikeView"];
+                };
+            };
+            /** @description `malformed`: the post id is not 66 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: the hub never published the post, deleted it, or deleted its account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `like`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_like: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller does not like the post. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the post id is not 66 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `like`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_likers: {
+        parameters: {
+            query?: {
+                /** @description A position in the post's list of likes, as the `next_cursor` of the page before gives it. Without it, the first page. */
+                cursor?: string;
+                /** @description How many accounts a page holds at most: 1 to 100, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description A post of the caller, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The total and one page of the accounts that like the post, newest like first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LikersPage"];
+                };
+            };
+            /** @description `invalid_cursor`: the cursor is malformed, or it is a cursor of another list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the post id is not 66 lowercase hex digits, or the query has another parameter, or one twice. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: the hub never published the post, deleted it, or published it for another account than the caller. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

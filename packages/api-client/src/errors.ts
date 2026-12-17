@@ -376,6 +376,99 @@ export class ApiRequestError extends ApiErrorBase {
 }
 named(ApiRequestError, "ApiRequestError");
 
+/**
+ * Every `code` the hub's media module sends, in the order of
+ * `crates/modules/media/src/error.rs`. A test checks the list against that
+ * file, so a code that changes there changes here in the same commit.
+ */
+export const mediaProblemCodes = [
+  "malformed",
+  "over_limit",
+  "unknown_version",
+  "unknown_critical_extension",
+  "unsupported_algorithm",
+  "wrong_structure_type",
+  "unknown_media_type",
+  "wrong_signer",
+  "bad_signature",
+  "wrong_account",
+  "not_yet_valid",
+  "expired",
+  "size_mismatch",
+  "hash_mismatch",
+  "rate_limited",
+  "manifest_id_mismatch",
+  "unsupported_location",
+  "objects_missing",
+  "storage_full",
+  "manifest_deleted",
+  "manifest_not_found",
+  "manifest_in_use",
+  "hosted_storage_off",
+  "unavailable",
+  "account_deleted",
+  "media_type_not_supported",
+  "image_type_mismatch",
+  "image_over_limit",
+  "image_truncated",
+  "image_trailing_data",
+  "image_malformed",
+  "image_unsupported_orientation",
+  "image_location_metadata",
+  "image_personal_metadata",
+] as const;
+
+/** A `code` of the media module, for `POST /media/grants` and `/media/manifests/...`. */
+export type MediaProblemCode = (typeof mediaProblemCodes)[number];
+
+/**
+ * Every `code` the hub's posts module sends, in the order of
+ * `crates/modules/posts/src/error.rs`, checked against it by a test.
+ */
+export const postProblemCodes = [
+  "malformed",
+  "over_limit",
+  "unknown_version",
+  "unknown_critical_extension",
+  "unsupported_algorithm",
+  "wrong_structure_type",
+  "wrong_signer",
+  "bad_signature",
+  "not_yet_valid",
+  "wrong_account",
+  "manifest_mismatch",
+  "expired",
+  "expiring_manifest",
+  "unknown_source",
+  "media_mismatch",
+  "unsupported_block",
+  "invalid_characters",
+  "not_normalized",
+  "invalid_format",
+  "cluster_too_long",
+  "too_long",
+  "unused_media",
+  "aspect_mismatch",
+  "media_not_scanned",
+  "post_id_mismatch",
+  "post_deleted",
+  "post_not_found",
+  "invalid_cursor",
+  "invalid_limit",
+  "account_deleted",
+] as const;
+
+/** A `code` of the posts module, for `/posts/...`. */
+export type PostProblemCode = (typeof postProblemCodes)[number];
+
+/**
+ * The code of `problem` if it is one of `codes`, otherwise null: a code
+ * this client does not know, such as one a newer hub sends, or none.
+ */
+export function knownCode<C extends string>(problem: ApiProblem, codes: readonly C[]): C | null {
+  return codes.find((code) => problem.is(code)) ?? null;
+}
+
 /** Every way a call can fail. Switch on `kind`. */
 export type ApiError =
   | ApiProblem

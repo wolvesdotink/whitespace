@@ -162,7 +162,7 @@ pub use routes::{
     BODY_LIMIT_BYTES, GrantBody, GrantView, LocationView, ManifestView, NO_STORE, NewManifest,
     ObjectView, ReceiptView,
 };
-pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner};
+pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, scans};
 pub use store::{
     GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
     RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime,

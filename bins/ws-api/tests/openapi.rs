@@ -212,6 +212,26 @@ fn documents_the_social_routes() {
             "get",
             &["200", "400", "401", "410", "413", "429"][..],
         ),
+        (
+            "/social/post-likes/{post_id}",
+            "put",
+            &["200", "400", "401", "404", "410", "413", "429"][..],
+        ),
+        (
+            "/social/post-likes/{post_id}",
+            "delete",
+            &["204", "400", "401", "410", "413", "429"][..],
+        ),
+        (
+            "/social/post-likes",
+            "get",
+            &["200", "400", "401", "410", "413", "429"][..],
+        ),
+        (
+            "/social/post-likes/{post_id}/likers",
+            "get",
+            &["200", "400", "401", "404", "410", "413", "429"][..],
+        ),
     ];
     // Every route of the module is signed and listed here.
     let social: usize = paths
@@ -244,6 +264,22 @@ fn documents_the_social_routes() {
         documented.sort_unstable();
         assert_eq!(documented, statuses, "{method} {path}");
     }
+    // The likers list states its order and pages like the follow lists.
+    let likers = &paths["/social/post-likes/{post_id}/likers"]["get"];
+    assert!(
+        likers["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("newest"),
+        "{likers:#}"
+    );
+    let names: Vec<&str> = likers["parameters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|parameter| parameter["name"].as_str())
+        .collect();
+    assert_eq!(names, ["post_id", "cursor", "limit"]);
     // Both lists state their order.
     for path in ["/social/following", "/social/followers"] {
         let description = paths[path]["get"]["description"]

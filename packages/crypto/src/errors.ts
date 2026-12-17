@@ -43,6 +43,7 @@ export const errorCodes = [
   "too_long",
   "missing_partnership_label",
   "aspect_mismatch",
+  "media_type_not_supported",
   "invalid_input",
   "wrong_key_kind",
   "wrong_hub",

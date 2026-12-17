@@ -130,10 +130,10 @@ test("publish a post, keep the session across a restart and sign out", async () 
   const created = await newAccount(store);
   if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
 
-  const post = created.session.signTextPost("Hello from the crypto package.", {
-    language: "en",
-    createdAt: systemClock(),
-  });
+  const post = created.session.signPost(
+    { blocks: [{ kind: "text", text: "Hello from the crypto package." }], language: "en" },
+    { createdAt: systemClock() },
+  );
   const published = await created.client.put("/posts/{post_id}", {
     path: { post_id: post.postIdText },
     body: post.body,

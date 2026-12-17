@@ -21,6 +21,8 @@
 //!   module.
 //! - [`ManifestUsers`]: whether a published post names a manifest, from
 //!   the posts module.
+//! - [`PublishedPosts`]: whether a post id names a published post that was
+//!   not deleted, and whose it is, from the posts module.
 //! - [`HubDirectory`]: the signed answers of the key directory
 //!   (`docs/protocol/directory.md`), from the directory module. Unlike the
 //!   others it runs its own transactions, see its docs.
@@ -381,6 +383,47 @@ pub trait ManifestUsers: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         manifest_id: &'a ContentId,
     ) -> LookupFuture<'a, bool>;
+}
+
+/// The posts the hub published, for modules that keep records about a
+/// post, such as the likes of the social module: whether a post id names
+/// a post the hub published and did not delete, and whose post it is.
+///
+/// The posts module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction. The answer says nothing
+/// about whether the hub serves the post now: a post whose signing key was
+/// revoked at or before its receipt is still published and not deleted.
+/// Whether the post's account was deleted is a question for
+/// [`AccountStanding`]: the posts module removes a deleted account's posts
+/// in its own handler, later.
+pub trait PublishedPosts: Any + Send + Sync + 'static {
+    /// The account of `post_id`, if the hub published it and did not
+    /// delete it, or `None`.
+    ///
+    /// Locks the post id against its publication and its deletion until
+    /// the caller's transaction ends, and waits for one that is in
+    /// progress. Locks of several callers on the same post id do not wait
+    /// for each other. Run it in a transaction at `READ COMMITTED`, before
+    /// [`AccountStanding::lock_standing`] and before any lock of the
+    /// caller's own schema: the posts module takes a post id's lock first,
+    /// then the account's standing. A deletion of the post then either
+    /// committed before, and the caller gets `None`, or starts after the
+    /// caller commits, and the handlers of its
+    /// [`PostDeleted`](crate::PostDeleted) see what the caller wrote.
+    fn lock_post<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<AccountId>>;
+
+    /// The accounts of the posts of `post_ids` that the hub published and
+    /// did not delete, in no particular order, without locking anything.
+    /// Any other post id is left out.
+    fn post_accounts<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>>;
 }
 
 /// A revocation or sign-out the hub recorded for a device key, exactly as

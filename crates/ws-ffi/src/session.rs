@@ -7,13 +7,13 @@ use ws_crypto::SigningKey;
 use ws_protocol::identity::{
     Audience, DEVICE_KEY_ALGORITHM, HttpRequest, RequestSignature, SignOut, SignedDeviceCertificate,
 };
-use ws_protocol::post::{Block, LanguageTag, Post, TextBlock};
-use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
+use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ProviderId, UnixTime, VerifiedManifest};
 
 use crate::encoding::{self, base64url, hex};
 use crate::error::{ErrorCode, Result};
+use crate::media::{self, PostDraft};
 use crate::stored::{self, Kind};
-use crate::{SignedPost, SignedStatement};
+use crate::{SignedManifest, SignedPost, SignedStatement};
 
 /// A device key and the one account and hub it acts for.
 ///
@@ -316,39 +316,104 @@ impl Session {
         ))
     }
 
-    /// Builds and signs a post of one text block (posts protocol, section
-    /// 6) and returns the envelope, the post id and the JSON body of
-    /// `PUT /posts/{post_id}`.
+    /// Signs the media manifest of the originals of `draft` (storage
+    /// section 7), each at the provider `provider`, 32 bytes: the hub's
+    /// hosted provider, from the grant the hub issued for it. It returns
+    /// the envelope, the manifest id and the JSON body of
+    /// `PUT /media/manifests/{manifest_id}`.
     ///
-    /// The text must already be what the user means to publish, in NFC and
-    /// trimmed. The helper applies the text construction and publish rules
-    /// before signing and returns the applicable validation error.
-    /// `language` is a BCP 47 tag in lowercase, or `None`. `created_at` is
-    /// the device's clock.
+    /// The manifest lists each original of the draft's image blocks once,
+    /// in block order, and does not expire. Sign it once per draft and
+    /// keep the envelope: a resent registration must carry the same bytes,
+    /// and [`sign_post`](Self::sign_post) takes them.
     ///
     /// # Errors
     ///
-    /// [`SignedOut`](ErrorCode::SignedOut), the text errors
-    /// ([`Malformed`](ErrorCode::Malformed) for an empty text or a refused
-    /// code point, [`OverLimit`](ErrorCode::OverLimit)), the language
-    /// errors, the publish codes of posts section 18, and the signing
+    /// [`SignedOut`](ErrorCode::SignedOut), the first fault of
+    /// [`check_post_draft`](crate::check_post_draft),
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for a draft without
+    /// images or a provider id that is not 32 bytes, and the signing
     /// errors.
-    pub fn sign_text_post(
+    pub fn sign_manifest(
         &self,
-        text: &str,
-        language: Option<String>,
+        draft: &PostDraft,
+        provider: &[u8],
+        created_at: u64,
+    ) -> Result<SignedManifest> {
+        let provider = ProviderId::from_bytes(encoding::array(provider)?);
+        let created_at = UnixTime::from_secs(created_at);
+        let built = media::build(draft, self.account, created_at, None)?;
+        if built.originals.is_empty() {
+            return Err(ErrorCode::InvalidInput.into());
+        }
+        let manifest = Manifest::new(
+            self.account,
+            created_at,
+            media::at_provider(built.originals, provider)?,
+        )?;
+        let signed = self.with_key(|key| Ok(manifest.sign(key)?))?;
+        let envelope = signed.as_bytes().to_vec();
+        let id = signed.content_id();
+        Ok(SignedManifest {
+            manifest_id: id.to_bytes().to_vec(),
+            manifest_id_text: id.to_text(),
+            body: format!("{{\"manifest\":\"{}\"}}", base64url(&envelope)),
+            envelope,
+        })
+    }
+
+    /// Builds and signs the post of `draft` (posts protocol, section 6)
+    /// and returns the envelope, the post id and the JSON body of
+    /// `PUT /posts/{post_id}`. This is the one way to sign a post.
+    ///
+    /// A draft with image blocks needs `manifest`: the envelope
+    /// [`sign_manifest`](Self::sign_manifest) of this session returned for
+    /// the same originals. The post names it. A draft of text alone takes
+    /// `None`. `created_at` is the device's clock.
+    ///
+    /// The checks of [`check_post_draft`](crate::check_post_draft) run
+    /// first, then those of the manifest, then the publish rules against
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// [`SignedOut`](ErrorCode::SignedOut), the first fault of
+    /// [`check_post_draft`](crate::check_post_draft),
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for a manifest given or
+    /// missing against the draft, the envelope and verification errors of
+    /// the manifest with this session's device key (another signer fails
+    /// with [`WrongSigner`](ErrorCode::WrongSigner)),
+    /// [`ManifestMismatch`](ErrorCode::ManifestMismatch) for a manifest
+    /// that does not list exactly the draft's originals, and the signing
+    /// errors.
+    pub fn sign_post(
+        &self,
+        draft: &PostDraft,
+        manifest: Option<&[u8]>,
         created_at: u64,
     ) -> Result<SignedPost> {
-        let language = language.as_deref().map(LanguageTag::parse).transpose()?;
-        let block = TextBlock::new(text)?;
-        let post = Post::new(
-            self.account,
-            UnixTime::from_secs(created_at),
-            None,
-            vec![Block::Text(block)],
-        )?
-        .with_language(language);
-        post.check_publishable(None)?;
+        let created_at = UnixTime::from_secs(created_at);
+        let checked = media::build(draft, self.account, created_at, None)?;
+        let manifest = match (manifest, checked.originals.is_empty()) {
+            (None, true) => None,
+            (Some(bytes), false) => Some(self.own_manifest(bytes, created_at)?),
+            _ => return Err(ErrorCode::InvalidInput.into()),
+        };
+        let post = match &manifest {
+            None => checked.post,
+            Some(verified) => {
+                if !media::lists_exactly(verified.contents(), &checked.originals) {
+                    return Err(ErrorCode::ManifestMismatch.into());
+                }
+                media::build(
+                    draft,
+                    self.account,
+                    created_at,
+                    Some((verified.id(), verified.contents())),
+                )?
+                .post
+            }
+        };
         let signed = self.with_key(|key| Ok(post.sign(key)?))?;
         let envelope = signed.as_bytes().to_vec();
         let id = signed.content_id();
@@ -358,6 +423,13 @@ impl Session {
             body: format!("{{\"post\":\"{}\"}}", base64url(&envelope)),
             envelope,
         })
+    }
+
+    /// Verifies `bytes` as a manifest this session signed. A device key
+    /// acts for one account, so the manifest is this account's.
+    fn own_manifest(&self, bytes: &[u8], now: UnixTime) -> Result<VerifiedManifest> {
+        let key = encoding::verifying_key(&self.verifying_key, DEVICE_KEY_ALGORITHM)?;
+        Ok(ws_protocol::SignedManifest::from_bytes(bytes)?.verify(&key, now)?)
     }
 
     /// Signs out (identity section 9.2): signs a sign-out with the device

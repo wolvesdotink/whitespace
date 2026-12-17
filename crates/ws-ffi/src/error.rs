@@ -11,8 +11,9 @@ macro_rules! codes {
         /// The codes of the protocol documents keep their names: a code that
         /// `docs/protocol/identity.md`, `posts.md` or `directory.md` defines
         /// means what the document says. The publish codes are those of
-        /// section 18 of `docs/protocol/posts.md`. The rest are this
-        /// crate's own.
+        /// section 18 of `docs/protocol/posts.md`, and
+        /// `media_type_not_supported` is that of the hub's media module.
+        /// The rest are this crate's own.
         ///
         /// The set is closed on purpose: a binding generator maps it to one
         /// enum in Swift, Kotlin or TypeScript, and a caller can branch on
@@ -122,6 +123,11 @@ codes! {
     MissingPartnershipLabel => "missing_partnership_label",
     /// An image does not have its block's aspect ratio.
     AspectMismatch => "aspect_mismatch",
+
+    // Codes of the hub's media module.
+    /// An original has a media type the hub does not scan. The hub
+    /// answers a manifest with it `media_type_not_supported`.
+    MediaTypeNotSupported => "media_type_not_supported",
 
     // Codes of this crate.
     /// An argument has the wrong length or form, such as an account id

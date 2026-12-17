@@ -3747,6 +3747,394 @@
         ],
         "x-whitespace-limit-class": "account_read"
       }
+    },
+    "/social/post-likes": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Whether you like posts.",
+        "description": "For each post id of `post_ids`, whether the caller likes it: one\nrequest for a page of the feed or of a creator's posts. The answer\ntells nothing about anyone else's likes, and nothing about whether a\npost exists: a post the hub does not publish is not liked.",
+        "operationId": "get_likes",
+        "parameters": [
+          {
+            "name": "post_ids",
+            "in": "query",
+            "description": "1 to 50 post ids, each 66 lowercase hex digits, separated by commas.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether the caller likes each post, in the order of the request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LikesView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: `post_ids` is missing, holds no post id, more than 50, or one that is not 66 lowercase hex digits, or the query has another parameter, or one twice. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/social/post-likes/{post_id}": {
+      "put": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Like a post.",
+        "description": "The caller likes the post in the path. Idempotent: 200 whether the like\nis new or the caller liked the post before, so a retry after a lost\nanswer gets the same answer. Any account may like a post the hub\npublishes, its author too. A like is a statement to the post's author:\nonly the author sees who liked, and only the liker sees its own like.\nIt publishes no event.",
+        "operationId": "put_like",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post to like, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller likes the post.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LikeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the post id is not 66 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the hub never published the post, deleted it, or deleted its account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `like`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "like"
+      },
+      "delete": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Take back a like.",
+        "description": "Idempotent: 204 whether or not the caller liked the post, and whether\nor not the post exists.",
+        "operationId": "delete_like",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The caller does not like the post."
+          },
+          "400": {
+            "description": "`malformed`: the post id is not 66 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `like`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "like"
+      }
+    },
+    "/social/post-likes/{post_id}/likers": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Who likes your post.",
+        "description": "The total and one page of the accounts that like a post the caller\nwrote. Nobody else can read them: for any other post the answer is the\nsame 404 as for a post that does not exist. The order: newest like\nfirst. A like that is taken back and given again counts as new.\nNothing else decides the order.\n\nPages are read with `cursor` as in the caller's lists of follows: a\nwalk shows each account at most once, and shows every like that existed\nwhen the walk began and still exists when the walk reaches its place.\nA cursor of another list, or a malformed one, gets `invalid_cursor`.",
+        "operationId": "list_likers",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "A post of the caller, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A position in the post's list of likes, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many accounts a page holds at most: 1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The total and one page of the accounts that like the post, newest like first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LikersPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`: the cursor is malformed, or it is a cursor of another list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the post id is not 66 lowercase hex digits, or the query has another parameter, or one twice. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the hub never published the post, deleted it, or published it for another account than the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
     }
   },
   "components": {
@@ -4425,6 +4813,77 @@
               "type": "string"
             },
             "description": "One key standing envelope (structure type 49) for each device key\nthe hub recorded for the account, revoked ones included, in\nascending order of key id, in base64url without padding."
+          }
+        }
+      },
+      "LikeView": {
+        "type": "object",
+        "description": "Whether the caller likes a post.",
+        "required": [
+          "post_id",
+          "liked"
+        ],
+        "properties": {
+          "liked": {
+            "type": "boolean",
+            "description": "Whether the caller likes it."
+          },
+          "post_id": {
+            "type": "string",
+            "description": "The post id, 66 lowercase hex digits.",
+            "example": "01a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9"
+          }
+        }
+      },
+      "LikersPage": {
+        "type": "object",
+        "description": "The likes of one of the caller's posts: the total and one page of the\naccounts that like it. Nobody but the post's author can read it.",
+        "required": [
+          "post_id",
+          "total",
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountEntry"
+            },
+            "description": "The accounts of this page, newest like first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. Pass it as\n`cursor` to read on. It is a position in the post's list of likes,\nso it leads only through the likes of a post the caller wrote.\nTreat it as opaque: its format may change."
+          },
+          "post_id": {
+            "type": "string",
+            "description": "The post id, 66 lowercase hex digits.",
+            "example": "01a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many accounts like the post. Until the hub has removed the\nlikes of a deleted account, it still counts them, and the list\nleaves them out.",
+            "minimum": 0
+          }
+        }
+      },
+      "LikesView": {
+        "type": "object",
+        "description": "Whether the caller likes each post it asked about.",
+        "required": [
+          "likes"
+        ],
+        "properties": {
+          "likes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LikeView"
+            },
+            "description": "One entry per post id of the request, in the request's order."
           }
         }
       },

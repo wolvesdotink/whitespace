@@ -1,6 +1,6 @@
 # @whitespace/crypto
 
-The client core for the web and for Node: account keys, signed requests, posts and post verification. It is `crates/ws-ffi` built to WebAssembly, with a typed TypeScript API over it. The client and hub share protocol and signature primitives from `ws-protocol` and `ws-crypto`.
+The client core for the web and for Node: account keys, signed requests, posts and post verification, and the HTTP code that publishes posts with images and downloads them (see "Images"). The cryptography is `crates/ws-ffi` built to WebAssembly, with a typed TypeScript API over it; the media requests are TypeScript over `fetch` and `@whitespace/api-client`. The client and hub share protocol and signature primitives from `ws-protocol` and `ws-crypto`.
 
 The package is TypeScript source with no build step, like `@whitespace/api-client`, and its WebAssembly module is in `src/generated`. The committed WebAssembly module lets the app and JavaScript unit tests run without Rust.
 
@@ -99,6 +99,9 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `contentId(data)`, `contentIdText(data)` | The content id of bytes. |
 | `postIdText(envelope)` | The post id of a post envelope. |
 | `hubAudience(hubRootKey)` | The audience of a hub. |
+| `checkPostDraft(draft)` | The first fault of a `PostDraft` with its block, or `null`: every check of `signManifest` and `signPost` that needs no key, so the app learns them before it uploads. |
+| `hubImageTypes()` | The MIME types the hub accepts for an original: JPEG, PNG and WebP. |
+| `objectCheck(contentId, size)` | An `ObjectCheck` for bytes that arrive in pieces: `update(piece)`, then `finish()`, which fails with `size_mismatch` or `hash_mismatch`. `update` fails as soon as more bytes arrived than `size`. |
 | `createExportRequest(account, hubRootKey)` | A new ML-KEM-1024 key pair for one account export (identity protocol section 10.9): `body()` is the body of `POST /identity/accounts/{account}/export`, and `open(signature, sealed, verificationTime)` checks and decrypts the hub's whole answer with the header and certificates of section 10.9 and returns the bundle. `signature` is the `Whitespace-Signature` header the request carried, whose hash is the request id. The first `open` drops the private key, so the device accepts at most one result per request; a second call fails with `invalid_input`. The bundle comes back as a new array. Rust wipes the answer it received and every buffer that held plaintext before it frees them, also when the opening fails, so after the caller wipes `sealed` and the bundle no copy of the records stays in WebAssembly memory. The bundle's own end line and count are the caller's to check. |
 
 `RootKey`:
@@ -122,14 +125,15 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `signRequest(input, deviceTime)` | The `Whitespace-Signature` header for one request. |
 | `createAccountBody(certificate, rootKey, deviceTime)` | The body of `POST /identity/accounts`. It checks the certificate first. |
 | `addDeviceBody(certificate, rootKey, deviceTime)` | The body of `POST /identity/accounts/{account}/certificates`. |
-| `signTextPost(text, { language?, createdAt })` | A post of one text block, with its id and the body of `PUT /posts/{post_id}`. The helper applies the text construction and publish rules before signing and returns the applicable validation error. |
+| `signManifest(draft, provider, createdAt)` | The media manifest of the draft's originals at `provider` (the hosted provider of a grant), with its id and the body of `PUT /media/manifests/{manifest_id}`. |
+| `signPost(draft, { manifest?, createdAt })` | The post of a draft of text and image blocks, with its id and the body of `PUT /posts/{post_id}`. The one way to sign a post. A draft with images takes the manifest envelope `signManifest` returned; one of text alone takes none. It applies the draft's checks, the manifest's and the publish rules first. |
 | `signOut(deviceTime)` | The body of `POST /identity/accounts/{account}/sign-outs`. It drops this handle's device key; `markSignedOut` handles the stored copy (see "Creating an account safely"). |
 | `exportForDeviceStorage()` | The secret key with its account and hub, in its stored form. |
 | `dispose()` | Frees the key. |
 
 Every string that is signed (the text, the language, the method, path and query of a request) must be well-formed UTF-16. A lone surrogate fails with `invalid_input` before the module sees the string, because encoding it would replace it with U+FFFD and sign another text.
 
-`ViewerState` adds hub key certificates, pins root keys, checks key standing answers and verifies posts (posts protocol section 11). `verifyPost` returns a frozen `VerifiedPost` with the author, the times and the blocks.
+`ViewerState` adds hub key certificates, pins root keys, checks key standing answers and verifies posts (posts protocol section 11). `verifyPost` returns a frozen `VerifiedPost` with the author, the times and the blocks. An image block carries what the verified manifest says of its original: `imageSize`, `imageMediaType` and `imageLocations`, the provider ids to fetch it from. `verifyProviderEntry(provider, envelope)` checks a provider entry from `GET /directory/providers/{provider_id}` with the hub directory key and returns the provider's base URLs.
 
 The account helpers:
 
@@ -174,6 +178,235 @@ Times that come out are checked against the same range before they get the brand
 The account helpers and viewer-state storage helpers wipe their temporary storage buffers when they finish using them. The caller retains responsibility for wiping its damaged-record snapshot.
 
 `MemorySecretStore` keeps copies of the bytes in JavaScript memory, also of a Node `Buffer`, whose `slice` would share memory. Each call completes in one step of the event loop, which makes it atomic within one realm only. It is for tests and for sessions that should end with the page, and it protects nothing.
+
+## Images
+
+This package holds the client side of media below the app's screens: signing manifests and posts with images, uploading over the storage HTTP binding, registering and publishing, and the verified download. Each step uses `fetch` and nothing else, so the same code runs on the web and in React Native.
+
+| Function | What it does |
+|---|---|
+| `preparePost(crypto, draft)` | Checks a `PostDraft` with `checkPostDraft` and returns a `PendingPost`, or the first fault with its block. |
+| `revisePost(crypto, pending, draft)` | A changed draft as a new `PendingPost`. A change of text keeps the manifest; a change of images gives it up. Refused while a signed post may be at the hub, and after an abandon. |
+| `publishPost(options)` | Advances a `PendingPost` from wherever it stopped. Returns `published`, `retry` with a reason and the seconds to wait, `refused` with a code, its objects and its block, `aborted`, `superseded` when another run or an abandon took the value, or `abandoned`. |
+| `abandonPost({ client, clock, pending, save })` | Takes the value, asks the hub for a signed post, and gives up the manifests of the pending post. Says `published` if the hub has the post or keeps a manifest for it, `in_flight` while a copy sent before may still arrive, and `device_not_accepted` once the device was signed out. |
+| `imagesOf(post, displayHints)` | The image blocks of a `VerifiedPost` with what the signed manifest says of each, and the hub's hints as `hub`. |
+| `hintsFit(hints, width, height)` | Whether the hub's hints agree with the decoded image. |
+| `directoryAddresses(client, viewer)` | The base URLs of a provider from `GET /directory/providers/{provider_id}`, verified with the hub directory key. |
+| `MemoryPendingStore` | Holds one `PendingPost` in memory: `put` and `clear` set it, `value` reads it, and `save` is the compare and set `publishPost` and `abandonPost` take. For one tab. |
+| `downloadImage({ crypto, image, addresses })` | The bytes of an original, only after their size and content id match, or every attempt and how it failed. A size above what the hub accepts for an image is refused before anything is fetched. Each attempt has time limits (`downloadLimits` in `src/download.ts`). |
+
+### Signing
+
+The client core signs. `Session.signManifest` signs a manifest of the draft's originals at the provider of the grant, and `Session.signPost` signs the post that names it. `signPost` verifies the manifest with the session's own device key, so a manifest of another key or account is refused, and checks that it lists exactly the post's originals (`manifest_mismatch`). `checkPostDraft` runs every check of both that needs no key, so the composer shows a fault, such as an aspect ratio that does not fit the pixels, a type the hub does not scan, or an image the hub's scan would find too large (over 64 MiB or 2^26 pixels: `over_limit`), before anything is uploaded. The size and pixel count are the ones the app gives; a file whose own header says more is still refused by the hub, with `image_over_limit`. The content id comes from the core too (`contentId`), so the hash that names an upload is the one the manifest signs.
+
+Decision: the manifest and the post are signed in Rust, and TypeScript holds no rule of either. Rejected: building the manifest in TypeScript and passing bytes to a generic signer, which would put a second copy of the format and its limits where it can drift from `ws-protocol`.
+
+Decision: the list of types the hub scans (`hubImageTypes`) lives in `ws-ffi`, tied to the hub's scanner by the test `the_client_core_knows_which_media_types_the_hub_scans`. Rejected: moving it into `ws-protocol`, which states what the protocol allows, not what one hub scans.
+
+### Verifying and display hints
+
+`ViewerState.verifyPost` verifies the manifest with the post (posts protocol section 11, step 11). An image block then carries the size, type and locations of the verified manifest. `imagesOf` joins the hub's display hints by original and puts them under `hub`, checked for their form and nothing more: the creator did not sign them. The app may draw a placeholder from them, and drops them when `hintsFit` says the decoded image disagrees.
+
+Decision: the hints stay apart from the signed facts, named as the hub's. Rejected: merging them into the block, which would let the hub's word pass for the creator's.
+
+### Upload and download
+
+`publishPost` uploads each original under a grant of `POST /media/grants` to the base URL the grant names, with the headers `Whitespace-Grant` and `Content-Type: application/octet-stream`. The bytes come from the app through `bytes(contentId)` and are hashed again before they go, so a file changed on disk ends in `bytes_changed`, not in a manifest that names other bytes.
+
+Each answer and the result it gives. "Fake" names a test of `test/publish.test.ts` against the fake hub of `test/world.ts`, "real" one of `test/limits.hub.test.ts` or `test/media.hub.test.ts` against `ws-api`'s test hub and its hosted provider. Codes the hub answers come back typed: `mediaProblemCodes` and `postProblemCodes` of `@whitespace/api-client`.
+
+| Request | Answer | Result | Tests |
+|---|---|---|---|
+| any hub request | 401 or 403 `wrong_signer`: the request's key, or the key that signed the manifest or post | `refused`, `device_not_accepted`: the device was signed out or revoked | fake |
+| any hub request | 401 `expired` or `not_yet_valid`, 422 `not_yet_valid`: a time outside the hub's window of 300 seconds | `refused`, `device_clock` | fake |
+| any hub request | 429 `rate_limited` | `retry`, `rate_limited`, with the `Retry-After` seconds | fake; real (grants) |
+| any hub request | 5xx, `unavailable`, `busy`, `hub_key_unusable` | `retry`, `unavailable` | fake |
+| any hub request | no answer | `retry`, `network` (the upload asks first, below) | fake |
+| `POST /media/grants` | 200 with an `https:` base URL, or `http:` on loopback | upload | fake; real |
+| `POST /media/grants` | 200 with any other base URL | `refused`, `unsafe_address` | fake |
+| `POST /media/grants` | 409 `storage_full` | `refused`, no objects | fake; real |
+| `POST /media/grants` | 503 `hosted_storage_off` | `retry`, `unavailable` | fake |
+| `POST /media/grants` | a grant that has already expired by the device clock | `refused`, `device_clock`, naming the original. At most one more grant per original and run, so a clock far ahead of the hub's never loops | fake |
+| upload | 204 | held | fake; real |
+| upload | no answer | `HEAD`: 200 is held, otherwise `retry`, `network` (binding section 5.5) | fake; real (a body cut in half) |
+| upload | 409 `grant_in_use` | `HEAD`: 200 is held; 404 counts a round and gives `retry`, `upload_running`; the third round asks for a new grant | fake; real (a grant used twice) |
+| upload | 429 `rate_limited`, 503 `unavailable` | `retry` with `Retry-After`, at most until the grant expires and at most 300 | fake; real (uploads at once, also from a page in Chromium) |
+| upload | 409 `reservation_lost`, 408 `request_timeout`, 500 `provider_failure`, other 5xx | `retry`, `unavailable` | fake |
+| upload | 422 `size_mismatch`, `hash_mismatch` | `retry`, `unexpected`: the bytes matched here, so the way changed them. Counted per original across grants and runs (`altered`); the third gives `refused`, `bytes_altered` | fake |
+| upload | 403 `delisted`, 403 `account_not_served`, 413 `too_large`, 400 `unknown_media_type` | `refused` with the code, naming the original | fake |
+| upload | 400 format codes, 403 `wrong_provider`, `wrong_signer`, `bad_signature`, `not_yet_valid`, `expired`, any other | a new grant, once per original and run, then `refused`, `unexpected` | fake |
+| `PUT /media/manifests/{manifest_id}` | 200 or 201 | registered | fake; real |
+| `PUT /media/manifests/{manifest_id}` | 422 `objects_missing`, `size_mismatch`, `hash_mismatch` with `objects` | those originals again under new grants, once per run, then the same manifest | fake |
+| `PUT /media/manifests/{manifest_id}` | 422 scan refusals (`image_location_metadata` and the others of the media module) | `refused` with the code, naming the images | fake; real, one test per code |
+| `PUT /media/manifests/{manifest_id}` | 409 `manifest_deleted` | `abandoned`; nothing new is signed | fake |
+| `PUT /media/manifests/{manifest_id}` | 409 `storage_full`, 422 `media_type_not_supported` and every other code | `refused` with the code and its `objects` | fake |
+| `PUT /posts/{post_id}` | 200 or 201 | `published` | fake; real |
+| `PUT /posts/{post_id}` | 409 `manifest_mismatch`, 422 `media_not_scanned` | the same manifest registered again, at most twice per run, and the same post | fake |
+| `PUT /posts/{post_id}` | any other refusal | `refused` with the code; the post is kept or cleared by "Convergence" below | fake, one test per row |
+| `PUT /media/manifests/{manifest_id}`, giving up a manifest a registration may still reach (below) | 200 or 201 | registered, then deleted | fake; real |
+| the same | 409 `manifest_deleted`; 400, 403 and 413 with any code; 410 `account_deleted`; 422 `expired`, `unsupported_location`, `media_type_not_supported` and the scan refusals: the hub refuses every copy of this envelope, now and later | gone, no deletion needed | fake, one test per code |
+| the same | 409 `objects_missing`, `storage_full`; 422 `size_mismatch`, `hash_mismatch`, `not_yet_valid`; a code this client does not know: the hub may take a later copy | a run: `retry`, `in_flight`; `abandonPost`: `in_flight`; both with the seconds until no copy can arrive | fake |
+| the same | 401 `wrong_signer` | a run: `refused`, `device_not_accepted`; `abandonPost`: `device_not_accepted` | fake |
+| the same | 429, 5xx, another 401, no answer | `retry` | fake |
+| `DELETE /media/manifests/{manifest_id}` | 204 | gone | fake; real |
+| `DELETE /media/manifests/{manifest_id}` | 404 `manifest_not_found` | gone: the manifest was registered, so the account's rows were erased, or no registration of it can still arrive | fake; real |
+| `DELETE /media/manifests/{manifest_id}` | 409 `manifest_in_use`, by `abandonPost` | `published` | fake |
+| `DELETE /media/manifests/{manifest_id}` | 401 `wrong_signer`, by `abandonPost` | `device_not_accepted`, with the value | fake |
+| `GET /posts/{post_id}`, by `abandonPost` | 200 | `published` | fake; real |
+| `GET /posts/{post_id}`, by `abandonPost` | 404 `post_not_found` | a text post that may still arrive by the answer's `Date`: `in_flight`; no `Date` to read: `retry`; otherwise the manifests are given up | fake; real |
+| `GET /posts/{post_id}`, by `abandonPost` | anything else | `retry` | fake |
+
+The real hub reaches no answer the fake covers alone without a wait or a fault the test cannot cause: an expired grant at the provider needs 15 minutes, and `reservation_lost` and `provider_failure` need a failing store.
+
+`signal` aborts any step and ends the run with `aborted` and the value where it stopped. `onProgress` reports the stage and how many originals and bytes the provider holds.
+
+`downloadImage` fetches `{base}/v1/objects/{content id}` from each address of each location in order. It streams the body into an `ObjectCheck`, stops reading as soon as more bytes arrive than the manifest states, and hands out bytes only after `finish` passed. An unsafe address, no answer, another status, a wrong size or hash, or an attempt past its time limit moves on to the next address; the result lists every attempt.
+
+Before it fetches anything, `downloadImage` refuses a signed size above `hubImageMaxBytes` (64 MiB, the constant `HUB_IMAGE_MAX_BYTES` of `ws-ffi` that the draft check uses too) with `too_large`: the protocol allows 4 GiB, and a hostile account can sign any size, but no post the hub published names a larger image. Each attempt reads into one buffer of the signed size, allocated once the status is 200, and `ObjectCheck.update` refuses a part past that size before it is copied in. So a download of the largest image holds at most 64 MiB plus the part the stream hands over and its copy in WebAssembly memory for hashing.
+
+Each attempt ends after 30 seconds without a byte (the status and headers count), and in any case after 30 seconds plus the object's size at 8 KiB/s (`downloadLimits`). 8 KiB/s is 64 kbit/s: eight downloads at once on a link of 1 Mbit/s get about 15.6 KiB/s each, nearly twice that. The arithmetic:
+
+| Image | Size at 8 KiB/s | Limit of one attempt |
+|---|---|---|
+| a photo of 4 MiB | 4,194,304 / 8,192 = 512 s | 542 s, about 9 minutes |
+| the largest the hub accepts, 64 MiB | 67,108,864 / 8,192 = 8,192 s | 8,222 s, about 2 hours 17 minutes |
+
+A provider that sends a byte every 29 seconds holds one attempt that long at most. A manifest entry names at most 4 locations and a provider entry at most 4 addresses (directory protocol section 9.1), so one download makes at most 16 attempts: a hostile creator who names 4 providers that all drip holds it for at most 16 times 8,222 seconds, about 36.5 hours. The caller's `signal` ends it at once, while it waits for a provider's addresses too, and the app aborts a download whose image left the screen. `directoryAddresses` asks the directory once per provider and keeps the answer; a lookup whose callers all aborted is stopped and dropped, as a failed one is, so the next download asks again. An attempt that fails part way starts the next one from the first byte; resuming with `Range` is not here yet (see "Next steps for the app"). A minimum rate, rather than one fixed limit for every size, keeps a small image from waiting as long as the largest. The timers are injected (`timers`), so the tests read no clock.
+
+`downloadImage` needs a `fetch` whose responses have a readable `body`; without one it fetches nothing and returns `unsupported_platform`. A body read whole could be as large as a hostile provider likes, which binding section 8.6 forbids. The web build and Node have response streams. Expo's runtime installs a streaming `fetch` as the global one, which `downloadImage` needs. React Native's own `fetch` (`EXPO_PUBLIC_USE_RN_FETCH`) reads the whole body before it resolves, so the size cannot be held to the signed one, and the app must not use it for downloads.
+
+Decision: this package owns the HTTP code of media: the grant, the upload, the registration, the publication, the abandon and the download. Each request is a step of `PendingPost` or of a download check, and the envelopes, content ids and checks it sends and verifies are this package's. Rejected: a package of its own over `@whitespace/crypto` and `@whitespace/api-client`, which would split one state machine and its tests across two packages and export the internals each step needs.
+
+Decision: progress is counted per original, not per byte. Rejected: byte progress of the upload body, which `fetch` does not report.
+
+Decision: a run never sleeps. `retry` says how long to wait and the app schedules the next run. Rejected: waiting inside `publishPost`, which would hold a promise across app suspension and hide the wait from the screen.
+
+Decision: this module sends to `https:` addresses only, and `http:` only on loopback (`isSafeAddress`). Rejected: trusting whatever base URL the hub or the directory names, which could send a grant or what a viewer looks at across a network in clear text.
+
+### Convergence
+
+`PendingPost` holds everything a retry needs and is plain JSON: its revision, whether it was abandoned, the blocks, the provider of the grants, each upload's state, the signed manifest with whether the hub accepted it and when its registration was last sent, the signed post with when it was last sent, and the manifests it gave up. The app's draft store owns it. `publishPost` stores each new value before any request that value describes, so a run that stops anywhere, a crash included, finds the manifest and post it may have sent and sends the same ones again. The manifest and the post are signed once; a second run sends the same envelopes and the hub answers 200. An object the provider holds is never uploaded again.
+
+#### One run at a time
+
+Each value is one revision past the value it was made from, and `save` is a compare and set: the store keeps a value only if it still holds the revision before it, and answers whether it did (`SavePending`). `publishPost` and `abandonPost` take the value by storing it one revision on before their first request. A run or an abandon whose `save` answers false sends nothing more and ends with `superseded`. So of two runs on one value, the second stops at once; a run that read a newer value takes over, and the older stops at its next save. A run stores a value before every request (a grant used, a manifest or a post sent), so a request the older run still has in flight is one the newer value knows of: an upload or a registration of the same bytes, which the provider and the hub take as one, or a request whose subject the newer value gives up, which "Requests still in flight" below settles.
+
+What the contract asks of a store:
+
+- One tab: the check and the write happen with no `await` between them, so two calls at once are ordered. The app's draft store lives in memory per tab, and this is all it needs. The tests prove this case: two runs at once, a run that takes over from a running one, and an abandon during a run, all on one `MemoryPendingStore`, which the package exports for that case: it holds one value and its `save` compares and writes in one step.
+- A store shared between tabs, should one come: the compare and the write must be one transaction of the shared storage, such as one IndexedDB `readwrite` transaction, which the browser runs alone against every other tab. No test here proves that; the tests of that store must. A conformance test that any store could run is not here yet.
+
+Decision: the claim is a revision in the value and a compare and set in the store. Rejected: a Web Lock per draft, which React Native and Node do not have, and which says nothing to a run in a tab that never asked for it.
+
+#### Requests still in flight
+
+A request that left the device can reach the hub after the run that sent it stopped, after an abandon, and after a revision. The rule: once a request may have left the device, giving up its subject is final only when the hub's own state makes a late copy harmless, or when a late copy can no longer arrive.
+
+So the manifest and the post carry `sentAt`, the device time stored before each registration or post request, and put back to the time before it once an answer below 500 shows that this copy is settled. While `sentAt` is null, no copy is at the hub or on its way.
+
+How long a copy can still change the hub, by the hub's clock:
+
+- The signer reads the clock right after the save of `sentAt` answers. `publishPost` and `abandonPost` store `sentAt` again until a save answers within 9 seconds of its reading, so the signed time is at most 10 seconds after `sentAt`. A store slower than that three times in a row stops the request: `retry`.
+- The hub checks a request's signed time when its handler verifies it, and refuses it with `expired` once the hub clock, in whole seconds, reads more than 300 seconds after that time (identity protocol sections 10.6 and 11, `check_fresh` in `crates/modules/identity/src/store.rs`): so it takes a request until 301 seconds after its signed time. The hub clock never goes back.
+- A request it accepted can still commit until `WS_API_REQUEST_TIMEOUT_SECS` after the handler started, when the timeout layer drops it (`middleware::timeout` in `bins/ws-api/src/middleware.rs`; 30 seconds by default). The client cannot read the operator's setting and assumes the default (`HUB_REQUEST_TIMEOUT_SECS`). A commit already sent to the database when the handler is dropped can land a moment later. A registration that waits for a scan slot waits inside its request, so the timeout ends that wait too; the scan task that goes on after it keeps a verdict, never a manifest (media module README, "Where the work runs and what it costs").
+
+So no copy commits later than 10 + 300 + 1 + 30 = 341 seconds after `sentAt` by the hub's clock, while the hub runs with the default timeout, apart from a commit the database had already received when the timeout dropped the handler. The offset between the device clock and the hub's when the request was signed cancels out: the hub compares the signed time with its own clock. Two rules use the bound:
+
+- A text post: `abandonPost` asks with the public `GET /posts/{post_id}`, and a 404 is final only when the `Date` of that answer is at least `sentAt` + 371 (`POST_SETTLED_SECS`): the 341 seconds, and 30 more, because the handler of the read may have looked for the post up to the request timeout before the answer got its `Date`. Before then the abandon answers `in_flight` with the seconds left by the hub's clock. A 404 without a `Date` in the form HTTP sends answers `retry`, since nothing then shows the hub's time. The device clock decides nothing for a text post. The hub sends `Date` on every answer and lets a page of another origin read it (root README, "Cross-origin requests"); `test/cors.hub.test.ts` and the Chromium spec `apps/mobile/e2e/specs/media.e2e.ts` check both.
+- A manifest: `giveUp` counts by the device clock, which may run up to 300 seconds ahead of the hub's, so it waits 341 + 300 = 641 seconds after `sentAt` (`LATE_REQUEST_SECS`) before a deletion alone settles a registration. A device clock further ahead makes that answer late, not wrong: the deletion is signed, and the hub refuses it with `not_yet_valid` until its own clock is within 300 seconds of the signed time.
+
+The rule for a text post takes `Date` for the clock of the hub process that checked the request. A reverse proxy that writes its own `Date`, as nginx does unless `proxy_pass_header Date` is set, or hub processes whose clocks differ, move the decision by the difference between the clocks; the 30 seconds of the read absorb that only while the read itself is fast.
+
+A hub, or a network, that lies about `Date` can make the abandon of a text post answer `abandoned` while a copy may still be published, or `in_flight` for as long as it likes. That is no more than it can do without `Date`: the 404 is the hub's unsigned word either way, and whoever can change `Date` can answer 404 for a post the hub serves. The same holds for a hub whose clock jumps forward.
+
+What each subject needs:
+
+| Subject | A late copy | What makes giving it up final |
+|---|---|---|
+| A manifest never sent (`sentAt` null, not registered) | none | nothing: it is dropped |
+| A registered manifest | a repeat of the registration answers `manifest_deleted` once the manifest is deleted | its deletion, 204 |
+| A manifest sent and not known to be registered | registers it, if it arrives before a deletion: a deletion of an id the hub never registered answers 404 `manifest_not_found` and leaves no record | registering it with the same envelope, then deleting it, so the hub keeps the deleted id and refuses the late copy with `manifest_deleted`; or a refusal of that registration that the hub gives every copy while it runs the same scanner version and body limit; or, from `sentAt` + 641 on, the deletion alone |
+| A post with images | is refused once its manifest is deleted: the hub publishes a post under the manifest's lock and deletes the manifest under the same lock, so either the deletion sees the post (`manifest_in_use`) or the publication finds no manifest | the deletion of its manifest |
+| A text post | is published, as nothing else at the hub refers to it | `GET /posts/{post_id}` answering 404 with a `Date` of `sentAt` + 371 or later |
+
+`giveUp` in `src/publish.ts` does the third row for the abandon and for a run that meets a retired manifest. A post the hub took but withholds, because the key that signed it was revoked at its receipt time, is not served either, so `abandonPost` finds it absent; for a post with images the manifest's `manifest_in_use` still says `published`.
+
+Decision: a manifest that may be in flight is registered and then deleted. Rejected: a deletion of an id the hub has not seen that leaves a record refusing a later registration. That is a change to the media module and the storage protocol, and every such deletion would keep a row for good, made by any request of the account. The cost of the choice here: the registration applies a lease, so the objects stay charged until it ends (`WS_MEDIA_LEASE_DAYS`, 7 days by default) although the manifest is deleted. Also rejected: waiting 641 seconds after `sentAt` and deleting then, which applies no lease but makes every abandon or revision of a value whose registration got no answer wait up to that long.
+
+Decision: the client assumes that the hub runs with the default request timeout, 30 seconds (`HUB_REQUEST_TIMEOUT_SECS`), and a test fails when that default changes in the settings table of the root README, which a test of `ws-api` ties to the code. An operator who raises `WS_API_REQUEST_TIMEOUT_SECS` lets a copy commit after the client gave its subject up; the settings table says so. Rejected: the hub refusing a value above 30, which would take away an operator's room for slow registrations on a busy hub. Also rejected: the hub telling clients its timeout, a header or a route that every client would read and trust before it gives anything up; worth building if operators need longer timeouts.
+
+#### The state machine
+
+Each original: `needs_grant`, `granted` (with `sent` once an upload under it may have reached the provider, and the rounds of `grant_in_use`), `held`; before `held`, `altered` counts the uploads the provider found changed. The manifest: none, signed (with `sentAt`), registered. The post: none, signed (with `sentAt`). Beside them, the retired manifests, each with its envelope, `registered` and `sentAt`, and `abandoned`.
+
+| Request | Sent when | Answer | Lost answer |
+|---|---|---|---|
+| `PUT /media/manifests/{manifest_id}` | at the start, for each retired manifest sent and not registered, until `sentAt` + 641, after `sentAt` is stored | 200 or 201: registered, then the deletion below. A refusal the hub gives every copy: removed from `retired`. A refusal a later copy may not get: `retry`, `in_flight` | `retry`, `sentAt` kept |
+| `DELETE /media/manifests/{manifest_id}` | then, for each retired manifest registered, or sent 641 seconds or more before | 204 or `manifest_not_found`: removed from `retired` | `retry`, the manifest stays retired |
+| `POST /media/grants` | an original is `needs_grant` | `granted`, `sent` false. A grant that has already expired by the device clock: `device_clock` | `retry`; the next run asks again, and an unused grant expires |
+| `POST {base}/v1/uploads` | `granted`, after `sent` is stored | 204: `held`. See "Upload and download" for the other codes | `HEAD` at once: 200 is `held`, otherwise `retry` with `sent` kept |
+| `HEAD {base}/v1/objects/{id}` | `granted` with `sent` | 200: `held`. 404: upload. 429 and 503: `retry` with the `Retry-After` seconds | `retry` |
+| `PUT /media/manifests/{manifest_id}` | all `held`, the manifest signed and stored, after `sentAt` is stored | 200 or 201: registered, `sentAt` null. `manifest_deleted`: `abandoned`, nothing new is signed. Any answer below 500: `sentAt` put back | `retry`, `sentAt` kept; the next run sends the same manifest |
+| `PUT /posts/{post_id}` | registered (or no images), the post signed and stored, after `sentAt` is stored | 200 or 201: `published`. A refusal: by `postAnswers`, below; any answer below 500 puts `sentAt` back | `retry`, `sentAt` kept; the next run sends the same post |
+| `GET /posts/{post_id}` | by `abandonPost`, if a post is signed | 200: `published`. 404 `post_not_found`: a text post sent without an answer is `in_flight` while the answer's `Date` is before `sentAt` + 371, and `retry` if the answer has no `Date` to read; otherwise go on | `retry` |
+
+A refusal of the post clears it only when the answer proves that the hub holds no copy and will take none. The first copy of a post, refused with a readable answer below 500 other than 429, proves that, as no other copy went out or may arrive (`sentAt` was null before it); `post_deleted` is the exception, as below. For a later copy, `postAnswers` in `src/publish.ts` holds the meaning of each code of the posts module, by the order of the hub's checks (posts module README, "Publishing"):
+
+| Code | A later copy refused with it means |
+|---|---|
+| `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`, `post_id_mismatch`, `bad_signature`, `wrong_account`, `expiring_manifest`, `unknown_source`, `media_mismatch` | not published: the check reads only the bytes, so every copy got the same answer |
+| `not_yet_valid` | not published: the hub clock never goes back |
+| `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long`, `unused_media`, `aspect_mismatch`, `media_not_scanned` | not published: step 6 comes after step 5, where a published post gets 200 |
+| `post_deleted` | published, and deleted since: the id never publishes again |
+| `wrong_signer`, `manifest_mismatch`, `expired` | unknown: they depend on records that change after the first copy (a key revoked or signed out, a manifest deleted, an expiry passed) |
+| `post_not_found`, `invalid_cursor`, `invalid_limit`, `account_deleted` | unknown: the route does not send them |
+| 401 with any code, 429, 5xx, a code this client does not know, no answer | unknown |
+| 413 | not published: the body limit reads only the bytes |
+
+While the post is kept, `revisePost` refuses with `post_signed`, and a `refused` result says so by its `pending.post`. `manifest_mismatch` and `media_not_scanned` register the same manifest again, at most twice per run, and send the same post.
+
+What may change after which step:
+
+- Before a manifest is signed, anything.
+- After the manifest is signed, the text and the language (`revisePost` keeps the manifest). A change of images gives the manifest up: one never sent is dropped, any other goes to `retired`, and the next run gives it up at the hub, as "Requests still in flight" says, before it sends anything else. Uploads the provider holds stay `held`.
+- While a signed post is kept, nothing: the hub may have published it.
+- After an abandon, nothing: `publishPost` answers `abandoned` and sends nothing, and `revisePost` refuses with `abandoned`.
+
+#### Abandoning
+
+`abandonPost` takes the value (`abandoned`, one revision on), so no run publishes it from then on. If a post is signed, it asks the hub for it with the public `GET /posts/{post_id}`, which a device that was signed out can still send: a post the hub serves answers `published`, and only 404 `post_not_found` lets it go on. A post the hub deleted is not served, so the abandon goes on too. A text post that may still arrive answers `in_flight` with the seconds to wait, and the next call asks the hub again. Then it gives up the manifest and every retired one, as "Requests still in flight" says. The provider drops the bytes when their leases end. Uploads that no manifest names need nothing: their upload hold ends after six hours (storage protocol section 10.3). If the hub refuses a deletion with `manifest_in_use`, a post names the manifest, and `abandonPost` answers `published`. If it refuses a request with `wrong_signer`, the device was signed out or revoked: `device_not_accepted`, with the value. Any other failure answers `retry` with the value to abandon again.
+
+Every row follows from the rule of "Requests still in flight":
+
+| State when abandoned | What `abandonPost` does |
+|---|---|
+| Nothing signed | gives up the retired manifests: `abandoned` |
+| Manifest signed, never sent | drops it, gives up the retired ones: `abandoned` |
+| Manifest sent, not known to be registered | registers it, then deletes it, so a registration still in flight gets `manifest_deleted`; from `sentAt` + 641 on, deletes it only: `abandoned`. A refusal of the registration that a later copy may not get: `in_flight` |
+| Manifest registered, no post | deletes it and gives up the retired ones: `abandoned` |
+| Text post signed, never sent or every copy answered | `GET /posts/{post_id}`: 200 is `published`; 404 is `abandoned` |
+| Text post sent, an answer missing | `GET /posts/{post_id}`: 200 is `published`; 404 with a `Date` before `sentAt` + 371 is `in_flight`, from then on `abandoned`; 404 without a `Date` to read is `retry` |
+| Post with images signed (sent or not) | `GET /posts/{post_id}`: 200 is `published`; 404 goes on to delete the manifest, where `manifest_in_use` is `published`. A copy that arrives after the deletion is refused, so no wait |
+| A run in flight | the run's next save fails, and it ends with `superseded`. What it has in flight: the rows above, by the `sentAt` it stored before it sent |
+| Already abandoned | the same steps again; deleted manifests count as gone |
+| Device signed out or revoked | `device_not_accepted` at the first deletion or registration the hub refuses with `wrong_signer` |
+
+After a sign-out or a revocation, the hub keeps what the device registered: a manifest deleted by nobody stays live, and its lease is renewed, because a revocation after its receipt time does not end it. No route lists an account's manifests, but the value names them, and the hub lets any device of the account delete them: this device after it signs in again to the same account, or another device of the account, which can also find them in the account export (media module README, "Account export"). The account's deletion removes them all. So the app abandons every pending post before it signs a device out.
+
+Decision: the abandon asks the hub before it gives anything up, as the app's "Edit the post" does for a text post. Rejected: answering from the value alone, which called a published text post abandoned.
+
+Decision: the app's draft store owns `PendingPost`, and the bytes stay with the app, read through `bytes(contentId)`. Rejected: a store of this package, which would be a second owner of the draft, and keeping the bytes in the value, which would copy every image into the draft store. `MemoryPendingStore` is a store the app can hold, not one this package keeps.
+
+Decision: once the composer sends through `publishPost`, `PendingPost` replaces the send states of the app's `Draft` (`sending`, `unknown`, `resending` and `checking` in `apps/mobile/README.md`) for the signed post, and "Edit the post" becomes `abandonPost`. So one owner holds the signed post and whether it may be at the hub. Rejected: keeping both, two copies of one signed post that can drift, such as a `Draft` that says `idle` while `PendingPost` holds a post sent without an answer. That change belongs to the composer, which does not use `publishPost` yet.
+
+Decision: abandoning deletes the manifest. Rejected: leaving it, which keeps the objects leased and charged to the account until someone deletes it.
+
+### What an observer sees
+
+- The hub sees what it already must: the grant request (content id, size, type, role), the manifest and the post, each signed by the device key. A reader's `GET /directory/providers/{provider_id}` names a provider, not an image, and is sent like every read of a viewer: unsigned and without credentials (a test fails if it carries a signature), so the hub cannot tell which account asks.
+- The provider sees the upload with its grant, which names the account's device key, and the bytes. It never sees the account's request signature.
+- A download is a plain `GET` of a content id with `credentials: "omit"`, `referrerPolicy: "no-referrer"`, `cache: "no-store"` and `redirect: "error"` (`providerRequest`). It carries no account, no signature, no cookie and no referrer. What the platform adds stays: in Chromium, measured by `apps/mobile/e2e/specs/media.e2e.ts`, the page's `Origin` (the web app's origin, the same for every viewer of that app), `User-Agent`, `Accept-Language`, the client hints `Sec-CH-UA`, `Sec-CH-UA-Mobile` and `Sec-CH-UA-Platform`, `Sec-Fetch-*`, and `Cache-Control: no-cache` and `Pragma: no-cache` for `no-store`. So the provider learns that some address, with some browser and language, fetched an object from a page of some app, and nothing that names a reader or an account. The `Origin` cannot be left out: a browser puts it on every `fetch` to another origin in `cors` mode, and the one mode that might leave it out, `no-cors`, hands the page an opaque answer whose bytes it cannot read, so they could not be checked against the content id. The hub does not see downloads at all. A cookie the page's host holds is not sent, and the spec checks that too.
+- Nothing relies on TLS for integrity: the bytes are checked against the signed content id, and the provider entry against the hub directory key.
 
 ## Keys and what each platform protects
 
@@ -233,15 +466,17 @@ The `wasm-bindgen` crate in `Cargo.toml` is pinned to exactly the same version, 
 - The account tests run the account helpers against a fake transport and `MemorySecretStore`: matching and mismatched acknowledgements (negative, fractional and unsafe `recorded_at` included), finalizing, signing out, lost answers and refusals that keep the record, a request that was never sent (also while a resume of the same record waits for the hub), discarding by record version, a discard that stops a create or a resume before it sends, concurrent creates, resumes, finalizes and discards ordered with promises, a store that rejects before or after the claim, attempt and acknowledgement writes, before finalize and discard writes, and before or after the sign-out and damaged-record removal writes, damaged records with and without a valid checksum, removing a damaged record (also against a store that compares late), module failures that leave an intact record in place (`expired`, and decoder or parser errors of another kind, included), a `not_yet_valid` error injected into the stored-certificate check that uses the latest time, a root key export that is wiped when the session export fails, finalizing an already finalized record with keys that fail their checks, the revision limit, the 32-write limit, and an invalid hub key.
 - The launcher tests run `test/hub.ts` with small Node scripts in place of the hub and short injected limits: a command that cannot be spawned, an early exit, readiness lines with unusable fields, the startup deadline armed by a handshake from the script, a deadline hook that throws or fails with a value that has no string form, the owner token, a failed drop, a hub that ignores the closing of stdin and has started a child of its own, and a teardown during startup. An `afterEach` hook calls `stopAllHubs`, signals any separately tracked grandchildren, and closes the handshake servers, including when a test assertion fails. The cases that use process groups are skipped on Windows, and a separate case checks that the launcher refuses Windows.
 - The key tests check that no secret shows in JSON, strings, Node's inspection (with and without the classes' own) or errors, in hex, base64, JSON number arrays or Buffer form, with a positive control for each form. They also check that a failed argument conversion copies no secret into WebAssembly memory.
+- The publish tests run `publishPost`, `revisePost` and `abandonPost` against the fake hub and provider of `test/world.ts` on `MemoryPendingStore`, with a device clock the test moves: each answer of the tables under "Images" with its result, a lost answer at each step, a run that stopped before it saved an answer, an abort, two runs and an abandon at once, revising or abandoning while a registration or a post is still on its way, the bounds of 641 seconds by the device clock and 371 by the hub's `Date`, the verdict of every post problem code as a literal list, and a store too slow to save. `test/drafts.ts` wraps the store with a log of its saves.
+- The download tests run `downloadImage` and `directoryAddresses` against fake providers with injected timers: every refusal of an attempt, a size above what the hub accepts refused before a fetch, a body that stops or drips past the time limits and the arithmetic of those limits, and a body larger or smaller than the signed size.
 - A test imports the package in a plain Node process without Jest or Babel.
 
-`pnpm --filter @whitespace/crypto test:hub` runs the end-to-end tests. They start the hub of `bins/ws-api/examples/test_hub.rs`, which needs Rust and `DATABASE_URL` naming a Postgres server where it may create and drop a database. The launcher names the database and an owner token and starts the hub in its own process group. After the launcher observes the leader's exit and signals the process group, it attempts database cleanup and reports the database name if cleanup fails. The drop command waits for in-flight creation, removes the staging database named by the claim, and drops the final database only if its comment matches the owner token. The tests of `test_hub.rs` cover a creation whose hub was killed and a name that was already taken. `startHub(withHandlers)` starts the hub with `--handlers`: it then also delivers outbox events to every module's handlers, as `ws-worker` does in a deployment, and stops them when its stdin closes, so a killed test run leaves no process behind. The tests use real routes to create accounts, update a profile, publish and read a post, submit a sign-out statement, export an account and open the sealed answer with its own key pair (and not with another request's), and find no copy of a record left in WebAssembly memory after the caller wiped its own, whether the opening succeeded or failed after its chunks opened, and delete an account with its root key, again with a newly signed deletion, and not with one for another hub. They also restore a stored session and mark the account record signed out locally. They recover an account whose creation answer was lost or replaced with a 404 `unknown_account`, a 400 problem or a `null` body after the hub created it. They sign a percent-encoded query, an empty body and a JSON body, and check that changing the query, the body or the path after signing fails with `bad_signature`. They also check that the hub refuses a clock an hour behind and a session made for another hub. The test hub turns every rate limit off, since all its clients come from 127.0.0.1, except the `WS_API_RATE_LIMIT_<CLASS>` settings a test passes through the `env` option of `startHub`. The launcher drops every `WS_API_RATE_LIMIT_` variable of the shell, so a setting there cannot change a test; one test sets a handle lookup budget and checks that the typed client hands the app a 429 `rate_limited` problem with `Retry-After`. CI runs them in the `client-e2e` job.
+`pnpm --filter @whitespace/crypto test:hub` runs the end-to-end tests. They start the hub of `bins/ws-api/examples/test_hub.rs`, which needs Rust and `DATABASE_URL` naming a Postgres server where it may create and drop a database. The launcher names the database and an owner token and starts the hub in its own process group. After the launcher observes the leader's exit and signals the process group, it attempts database cleanup and reports the database name if cleanup fails. The drop command waits for in-flight creation, removes the staging database named by the claim, and drops the final database only if its comment matches the owner token. The tests of `test_hub.rs` cover a creation whose hub was killed and a name that was already taken. `startHub(withHandlers)` starts the hub with `--handlers`: it then also delivers outbox events to every module's handlers, as `ws-worker` does in a deployment, and stops them when its stdin closes, so a killed test run leaves no process behind. The tests use real routes to create accounts, update a profile, publish and read a post, submit a sign-out statement, export an account and open the sealed answer with its own key pair (and not with another request's), and find no copy of a record left in WebAssembly memory after the caller wiped its own, whether the opening succeeded or failed after its chunks opened, and delete an account with its root key, again with a newly signed deletion, and not with one for another hub. They also restore a stored session and mark the account record signed out locally. They recover an account whose creation answer was lost or replaced with a 404 `unknown_account`, a 400 problem or a `null` body after the hub created it. They sign a percent-encoded query, an empty body and a JSON body, and check that changing the query, the body or the path after signing fails with `bad_signature`. They also check that the hub refuses a clock an hour behind and a session made for another hub. The media tests (`test/media.hub.test.ts`) publish a PNG built in code, read it from a follower's feed, verify it, download it and compare the bytes; lose the answer to the grant, the upload, the registration and the publication in turn and check that the hub keeps one manifest and one post and the provider one object; get `image_location_metadata` for a PNG with a GPS directory; abandon a post; send a deleted post again; and revise or abandon a post while its manifest registration is held on its way, checking that the hub ends with no live manifest. The limit tests (`test/limits.hub.test.ts`) take each answer of the hub and its provider at their limits, and each image refusal of the scan with an image built for it, to the typed result of the client. The CORS tests send every request of publishing and downloading from another origin, with the preflights a browser sends. The test hub turns every rate limit off, since all its clients come from 127.0.0.1, except the `WS_API_RATE_LIMIT_<CLASS>` settings a test passes through the `env` option of `startHub`. The launcher drops every `WS_API_RATE_LIMIT_` variable of the shell, so a setting there cannot change a test; one test sets a handle lookup budget and checks that the typed client hands the app a 429 `rate_limited` problem with `Retry-After`. CI runs them in the `client-e2e` job.
 
 The Rust side is tested in `crates/ws-ffi`: against the protocol's test vectors with the reference verifiers of `ws-protocol`, on the host and on `wasm32-wasip1`, and against the real hub routes in `bins/ws-api/tests/client_core.rs`.
 
 ## The interface of ws-ffi
 
-`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey` is immutable, `Session`, `ViewerState` and `ExportRequest` protect mutable state with a `Mutex`, and all four are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock and the storage.
+`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey` is immutable, `Session`, `ViewerState`, `ObjectCheck` and `ExportRequest` protect mutable state with a `Mutex`, and all five are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock and the storage.
 
 The crate refuses the unsafe-by-accident cases itself:
 
@@ -269,6 +504,9 @@ The change that adds it must:
 ## Next steps for the app
 
 - Store keys on the device: the native binding above, and on the web a decision on whether a session may outlive the page at all. Persisting a key in IndexedDB gives it to any script on the origin.
+- Use `publishPost`, `imagesOf` and `downloadImage` in the composer and the feed. The screens do not use them yet, and the app has no image picker.
+- Resume a download that failed part way with `Range` from the byte it reached, so a slow link does not fetch a large image again from the start. The provider serves ranges; `downloadImage` does not ask for them yet.
+- A conformance test that any `SavePending` store can run, for a store shared between tabs (see "One run at a time").
 - Correct the clock: read the hub's `Date` header after an `expired` problem and pass the corrected clock to `signer`.
 - Fetch the key directory once the hub serves signed answers, so the app can verify posts from others. The viewer state is ready for it; the hub tests play the directory role for now.
 - Back up the root key. Without it the account cannot add devices or revoke a lost one.

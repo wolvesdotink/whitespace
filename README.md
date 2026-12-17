@@ -31,7 +31,7 @@ crates/       Rust library crates
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
     profiles  The public face of an account: handle, display name and bio
-    social    The follow graph: who follows whom, and each account's own counts
+    social    The follow graph and likes of posts: who follows whom, who likes what, and each account's own counts
     posts     Text posts: publishing, reading, deleting, a creator's posts and the following feed
     directory The key directory: hub key certificates and signed key standings, root key statements and provider entries
     costs     Usage metering per account and day, and the cost ledger: what the platform paid per month, for everyone
@@ -260,7 +260,7 @@ Both processes read their settings from environment variables:
 | `WS_API_AUDIENCE` | the root key's key id | ws-api | Optional. If set, it must be the key id of the hub root key, 64 lowercase hex digits, or the server does not start |
 | `WS_API_ADDR` | `127.0.0.1:8080` | ws-api | Address to listen on. Use `0.0.0.0:8080` in a container |
 | `WS_API_BODY_LIMIT_BYTES` | `1048576` | ws-api | Largest request body. A larger `Content-Length` gets 413 at once. Without `Content-Length`, reading past the limit fails: handlers that buffer the body answer 413, and a handler that streams the body itself gets the error and chooses the response. A handler that never reads its body is not stopped, because the limit only bounds what the server buffers |
-| `WS_API_REQUEST_TIMEOUT_SECS` | `30` | ws-api | Time limit per request. Slower ones get 503 |
+| `WS_API_REQUEST_TIMEOUT_SECS` | `30` | ws-api | Time limit per request. Slower ones get 503. Clients assume at most 30 seconds when they give up a request that got no answer (`HUB_REQUEST_TIMEOUT_SECS` in `packages/crypto/src/publish.ts`). A larger value lets such a request still land afterwards |
 | `WS_API_SHUTDOWN_TIMEOUT_SECS` | `20` | ws-api | Time in-flight requests get to finish on shutdown |
 | `WS_API_TRUSTED_PROXY_HOPS` | `0` | ws-api | How many proxies in front of the hub append the address they got the connection from to `X-Forwarded-For`, 0 to 16. With 0 the header is ignored and the rate limit counts by the peer address. See "Rate limits" below before you change it |
 | `WS_API_RATE_LIMIT_MAX_KEYS` | `100000` | ws-api | Most keys each of the two rate limit tables (clients, accounts) holds, 1000 to 10000000, split over up to 32 shards as "A full table" below says. A key is one class for one client address, IPv6 prefix or account |
@@ -270,7 +270,7 @@ Both processes read their settings from environment variables:
 
 A web page on any origin may call the hub's API. Every answer of the API carries `Access-Control-Allow-Origin: *` and `Access-Control-Expose-Headers: Date, Location, Retry-After, WWW-Authenticate, Allow, X-Request-Id`, whatever the request's `Origin`, and none carries `Access-Control-Allow-Credentials`. That covers the routes' answers and every answer the API's own layers build: problems, the rate limiter's 429, the body limit's 413, the timeout's 503, the 404 for an unknown path, the 405 for a method a path does not have, the probes and `/openapi.json`. `bins/ws-api/src/cors.rs` holds the two layers.
 
-A page reads the headers the Fetch standard always lets it read, such as `Content-Type`, and the exposed ones: `Date`, against which a client can correct its clock before it signs (section 13 of [the identity protocol](docs/protocol/identity.md)), `Location` of a created record, `Retry-After` of a 429 or a refusal that says when to try again, `WWW-Authenticate` of a refused signature, `Allow` of a 405, and `X-Request-Id`. The app does not correct its clock against `Date` yet.
+A page reads the headers the Fetch standard always lets it read, such as `Content-Type`, and the exposed ones: `Date`, against which a client can correct its clock before it signs (section 13 of [the identity protocol](docs/protocol/identity.md)), `Location` of a created record, `Retry-After` of a 429 or a refusal that says when to try again, `WWW-Authenticate` of a refused signature, `Allow` of a 405, and `X-Request-Id`. The app does not correct its clock against `Date` yet; `abandonPost` of `packages/crypto` reads it to tell whether a text post sent without an answer can still be published.
 
 A CORS preflight, `OPTIONS` with `Access-Control-Request-Method`, is answered by the API:
 
@@ -318,6 +318,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `profile_write` | `PUT` and `DELETE /profiles/me` | 6000/60 | 10/600 | A 409 tells whether a handle is taken or held, so writes are probes. 10 tries per account, then one a minute, is enough to pick a handle. Many accounts can still probe together |
 | `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
 | `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}` | 6000/60 | 60/600 | Follows send events to other accounts. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
+| `like` | `PUT` and `DELETE /social/post-likes/{post_id}` | 6000/60 | 120/600 | A like writes two rows and sends no event. 120, then one every 5 seconds, covers liking while scrolling a feed, whose pages come at most one a second, and bounds the rows one account adds |
 | `post_write` | `PUT` and `DELETE /posts/{post_id}` | 6000/60 | 30/600 | Each publication verifies a signature and is signed by the hub media key. 30, then one every 20 seconds per account |
 | `post_read` | `GET /posts/{post_id}`, `GET /posts/by-account/{account}` | 6000/60 | | Public reads that a scrolling viewer makes many of, without signing in. 100 a second per address serves many viewers of one carrier address |
 | `feed` | `GET /posts/feed` | 6000/60 | 60/60 | One page a second per account, with a burst for fast scrolling |
@@ -455,7 +456,7 @@ A handle is ASCII: `a` to `z`, digits, `_` and `.`, 3 to 30 characters. When an 
 
 ## Social
 
-The social module in `crates/modules/social` keeps the follow graph in the Postgres schema `social`. Every route is signed, and the account that acts or reads is always the signer.
+The social module in `crates/modules/social` keeps the follow graph and the likes of posts in the Postgres schema `social`. Every route is signed, and the account that acts or reads is always the signer.
 
 | Route | Does |
 |---|---|
@@ -466,8 +467,12 @@ The social module in `crates/modules/social` keeps the follow graph in the Postg
 | `GET /social/followers` | The accounts that follow the caller, newest follow first, in pages |
 | `DELETE /social/followers/{account}` | The caller removes one of its followers. Idempotent |
 | `GET /social/me` | The caller's following and follower counts |
+| `PUT /social/post-likes/{post_id}` | The caller likes the post. Idempotent |
+| `DELETE /social/post-likes/{post_id}` | The caller takes back its like. Idempotent |
+| `GET /social/post-likes` | Whether the caller likes each of up to 50 posts |
+| `GET /social/post-likes/{post_id}/likers` | For the post's author only: the total and the accounts that like it, newest like first, in pages |
 
-Counts and lists are visible to their own account and to nobody else. An account follows at most 5,000 accounts and cannot follow itself. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. The module cannot check that a followed account exists, so a follow of an id that no account has is inert. Removing a follower does not stop it from following again. `crates/modules/social/README.md` lists each decision and why.
+Counts and lists are visible to their own account and to nobody else. An account follows at most 5,000 accounts and cannot follow itself. Pages take an opaque `cursor` and a `limit` of 1 to 100, 50 by default. The module cannot check that a followed account exists, so a follow of an id that no account has is inert. Removing a follower does not stop it from following again. A like is a statement to the post's author: the liker sees its own like, the author sees the total and who liked, and nobody else sees either. A like publishes no event, and the likes of a post go when the post or its author goes. `crates/modules/social/README.md` lists each decision and why.
 
 ## Posts
 

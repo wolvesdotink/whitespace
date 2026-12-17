@@ -9,6 +9,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./test-hub": "./test/hub.ts",
+    "./test-png": "./test/png.ts",
     "./test-viewer-fixture": "./test/fixtures/viewer.json"
   },
   "scripts": {

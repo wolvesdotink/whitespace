@@ -12,9 +12,12 @@
 
 use axum::http::StatusCode;
 use sqlx::PgPool;
+use ws_core::PublishedPosts;
+use ws_protocol::{AccountId, ContentId};
 
 use super::common::*;
 use super::gated_site;
+use crate::PostsRecords;
 use crate::hooks::Point;
 
 /// A publication that holds its signing key commits before the account
@@ -157,4 +160,90 @@ async fn writes_that_wait_for_the_account_deletion_are_refused(pool: PgPool) {
     assert_eq!(site.events("posts.post_deleted").await, 0);
     site.run_outbox().await;
     assert_eq!(site.rows_of(quill.account).await, 0);
+}
+
+/// The social module asks for a post through [`crate::PostsRecords`]
+/// before it records a like. A lookup that arrives while the post's
+/// deletion holds the post id waits, and then finds the post gone, so no
+/// like of a deleted post is recorded after its event.
+#[sqlx::test(migrations = false)]
+async fn a_post_lookup_that_waits_for_the_post_s_deletion_finds_it_gone(pool: PgPool) {
+    let (site, gates) = gated_site(pool.clone()).await;
+    let quill = site.creator(account(1), 1).await;
+    TestStanding::add(&pool, quill.account).await;
+    let envelope = quill.post("Liked while deleted.");
+    site.publish(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let id = post_id(&envelope);
+    assert_eq!(lookup(&pool, &id).await, Some(quill.account));
+    let gate = gates.arm(Point::DeleteLocked);
+    let delete = {
+        let site = site.clone();
+        let account = quill.account;
+        let id = id.clone();
+        tokio::spawn(async move { site.delete(account, &id).await })
+    };
+    gate.reached().await;
+    let looked_up = {
+        let pool = pool.clone();
+        let id = id.clone();
+        tokio::spawn(async move { lookup(&pool, &id).await })
+    };
+    site.wait_for_lock_waiters(1).await;
+    gate.release();
+    delete
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(looked_up.await.unwrap_or_else(|err| panic!("{err}")), None);
+}
+
+/// A deletion of a post waits for a like that holds the post id, so the
+/// like commits first and the deletion's event comes after it.
+#[sqlx::test(migrations = false)]
+async fn a_post_deletion_waits_for_a_lookup_that_holds_the_post(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let quill = site.creator(account(1), 1).await;
+    TestStanding::add(&pool, quill.account).await;
+    let envelope = quill.post("Liked first.");
+    site.publish(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let id = post_id(&envelope);
+    let mut like = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    let found = PostsRecords
+        .lock_post(&mut like, &content_id(&id))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(found, Some(quill.account));
+    let delete = {
+        let site = site.clone();
+        let account = quill.account;
+        let id = id.clone();
+        tokio::spawn(async move { site.delete(account, &id).await })
+    };
+    site.wait_for_lock_waiters(1).await;
+    assert_eq!(site.events("posts.post_deleted").await, 0);
+    like.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    delete
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(site.events("posts.post_deleted").await, 1);
+}
+
+fn content_id(text: &str) -> ContentId {
+    ContentId::from_text(text).unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// [`PublishedPosts::lock_post`] in a transaction of its own.
+async fn lookup(pool: &PgPool, id: &str) -> Option<AccountId> {
+    let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    let found = PostsRecords
+        .lock_post(&mut tx, &content_id(id))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    tx.rollback().await.unwrap_or_else(|err| panic!("{err}"));
+    found
 }

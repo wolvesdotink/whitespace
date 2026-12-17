@@ -9,13 +9,14 @@
 //!   signed by a device key by taking a `SignedRequest`. The identity
 //!   module implements the verifier, so no module depends on it.
 //! - [`KeyDirectory`], [`KeyRecords`], [`FollowGraph`],
-//!   [`ManifestRecords`], [`ManifestUsers`] and [`AccountStanding`]: how a
-//!   module reads the device keys and envelopes the identity module
-//!   records, the follow graph of the social module, the media manifests
-//!   of the media module, the manifests the posts of the posts module
-//!   name, and whether an account was deleted, inside its own transaction,
-//!   without depending on them. [`AccountCount`] gives the costs module
-//!   the number of accounts for the platform's public numbers.
+//!   [`ManifestRecords`], [`ManifestUsers`], [`PublishedPosts`] and
+//!   [`AccountStanding`]: how a module reads the device keys and envelopes
+//!   the identity module records, the follow graph of the social module,
+//!   the media manifests of the media module, the posts of the posts
+//!   module and the manifests they name, and whether an account was
+//!   deleted, inside its own transaction, without depending on them.
+//!   [`AccountCount`] gives the costs module the number of accounts for
+//!   the platform's public numbers.
 //! - [`LimitClass`] and [`limited`]: the rate limit class a module
 //!   declares for each route, which the API server limits by, and
 //!   [`RateLimited`], the refusal of every rate limit.
@@ -23,7 +24,8 @@
 //!   directory module for what it serves.
 //! - [`erase_account`] and [`AccountDeleted`]: account deletion through
 //!   the outbox. Every module removes its data about a deleted account in
-//!   a handler.
+//!   a handler. [`PostDeleted`] tells the modules that keep records about
+//!   a post that its account deleted it.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
 //!   each module contributes its section. [`ExportHeaderSigner`] signs its
 //!   header with the hub directory key that the directory module holds.
@@ -108,6 +110,7 @@ mod limit;
 mod migrate;
 mod module;
 mod name;
+mod posts;
 mod problem;
 mod records;
 mod usage;
@@ -133,12 +136,13 @@ pub use limit::{
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
+pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
 pub use records::{
     AccountCount, AccountStanding, AnsweredStanding, BUSY, DeviceKeyRecord, FollowGraph,
     HUB_KEY_UNUSABLE, HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError,
-    LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, ObjectHints, RecordedDevice,
-    RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
+    LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, ObjectHints, PublishedPosts,
+    RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
 };
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,
