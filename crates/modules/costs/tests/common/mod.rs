@@ -135,6 +135,9 @@ pub struct Site {
     pub registry: Arc<ModuleRegistry>,
     /// The system time the route reads, at [`LATER`] until a test sets it.
     pub clock: Arc<ManualClock>,
+    /// The day the database's `costs.ledger_today()` answers, once a
+    /// take-in of the test has set it.
+    ledger_day: Arc<tokio::sync::Mutex<Option<Date>>>,
 }
 
 impl Site {
@@ -155,6 +158,7 @@ impl Site {
             pool,
             registry: Arc::new(registry),
             clock,
+            ledger_day: Arc::default(),
         }
     }
 
@@ -281,6 +285,79 @@ impl Site {
             .await
     }
 
+    /// `GET /costs/months` with `query`, unsigned.
+    pub async fn months(&self, query: &str) -> Reply {
+        let path = if query.is_empty() {
+            "/costs/months".to_owned()
+        } else {
+            format!("/costs/months?{query}")
+        };
+        self.send(request("GET", &path, None, Body::empty())).await
+    }
+
+    /// Takes in the manual file `text` with the database's clock on the
+    /// UTC day of the site's clock.
+    pub async fn take_in(&self, text: &str) -> Result<ws_costs::TakenIn, ws_costs::TakeInError> {
+        let today = ws_core::day_of(ws_costs::Clock::now(&*self.clock));
+        self.take_in_on(today, text).await
+    }
+
+    /// Takes in the manual file `text` with the database's clock on `today`.
+    pub async fn take_in_on(
+        &self,
+        today: Date,
+        text: &str,
+    ) -> Result<ws_costs::TakenIn, ws_costs::TakeInError> {
+        self.set_ledger_day(today).await;
+        let file = ws_costs::ManualFile::new(text.as_bytes().to_vec());
+        ws_costs::take_in(&self.pool, &file).await
+    }
+
+    /// Sets the database's clock, as the ledger reads it, to `today`: the
+    /// test replaces `costs.ledger_today()`, as only the database owner
+    /// can. Two take-ins at once on the same day replace it once.
+    pub async fn set_ledger_day(&self, today: Date) {
+        let mut set = self.ledger_day.lock().await;
+        if *set == Some(today) {
+            return;
+        }
+        // The day is digits and dashes from `format_day`.
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE OR REPLACE FUNCTION costs.ledger_today() RETURNS date LANGUAGE sql \
+             VOLATILE AS $$ SELECT DATE '{}' $$",
+            ws_core::format_day(today)
+        )))
+        .execute(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        *set = Some(today);
+    }
+
+    /// Every row of `costs.ledger_entries`, as text, in source and id
+    /// order.
+    pub async fn ledger(&self) -> Vec<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT ARRAY[source, id, month::text, category, amount::text, \
+                          coalesce(corrects, ''), note, entered_on::text] \
+             FROM costs.ledger_entries ORDER BY source, id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// Every row of the ledger's three tables, as text.
+    pub async fn ledger_tables(&self) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT t::text FROM costs.ledger_entries t \
+             UNION ALL SELECT t::text FROM costs.ledger_currency t \
+             UNION ALL SELECT t::text FROM costs.month_accounts t ORDER BY 1",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+    }
+
     /// Every row of `costs.account_days` of `account`, as `(day, kind,
     /// amount)` text.
     pub async fn rows(&self, account: AccountId) -> Vec<(String, String, String)> {
@@ -369,6 +446,20 @@ impl TestStanding {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    }
+}
+
+impl ws_core::AccountCount for TestStanding {
+    fn count_accounts<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+    ) -> ws_core::LookupFuture<'a, u64> {
+        Box::pin(async move {
+            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM test_identity.accounts")
+                .fetch_one(&mut *conn)
+                .await?;
+            Ok(u64::try_from(count).unwrap_or_default())
+        })
     }
 }
 

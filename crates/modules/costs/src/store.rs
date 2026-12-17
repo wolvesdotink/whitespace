@@ -63,7 +63,7 @@ async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure>
     Ok(tx)
 }
 
-async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+pub(crate) async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)

@@ -21,7 +21,7 @@ use axum::http::{Request, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, Setup, hex, now, request};
-use common::scan::{places, scan};
+use common::scan::{every_column, places, scan};
 use common::{Reply, get};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -295,6 +295,112 @@ async fn fill(setup: &Setup) -> Filled {
     }
 }
 
+/// Takes the operator's file `text` into the cost ledger.
+async fn take_in(pool: &PgPool, text: &str) -> (usize, usize) {
+    let file = ws_costs::ManualFile::new(text.as_bytes().to_vec());
+    let taken = ws_costs::take_in(pool, &file)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    (taken.added, taken.already)
+}
+
+/// Closes the cost month before the one of `at`, counting the accounts
+/// through the identity module.
+async fn close_month(pool: &PgPool, at: u64) -> ws_costs::Closing {
+    ws_costs::close_month(
+        pool,
+        &ws_identity::IdentityDirectory::new(),
+        ws_protocol::UnixTime::from_secs(at),
+    )
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// Every row of the ledger's tables, as text.
+async fn ledger_rows(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT t::text FROM costs.ledger_entries t \
+         UNION ALL SELECT t::text FROM costs.month_accounts t \
+         UNION ALL SELECT t::text FROM costs.ledger_currency t ORDER BY 1",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// 2020-02-10T00:00:00Z: a time in February 2020, whose month before is
+/// January.
+const FEB_2020: u64 = 1_581_292_800;
+/// 2020-03-05T00:00:00Z.
+const MAR_2020: u64 = 1_583_366_400;
+
+/// The number of accounts of a closed month stays when an account is
+/// created or deleted afterwards, with the identity module's own count,
+/// and the public read serves it to a stranger through the production
+/// middleware.
+#[sqlx::test(migrations = false)]
+async fn a_closed_month_keeps_its_number_of_accounts_after_a_deletion(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let first = setup.device().await;
+    let _second = setup.device().await;
+    let lines = [
+        r#"{"id": "jan", "month": "2020-01", "category": "infrastructure", "amount": "10.01", "currency": "EUR"}"#,
+        r#"{"id": "feb", "month": "2020-02", "category": "salaries", "amount": "9.00", "currency": "EUR"}"#,
+    ];
+    assert_eq!(take_in(&pool, &lines.join("\n")).await, (2, 0));
+    assert!(matches!(
+        close_month(&pool, FEB_2020).await,
+        ws_costs::Closing::Closed { accounts: 2, .. }
+    ));
+
+    // Two accounts more, and the first one deleted: three now.
+    let _third = setup.device().await;
+    let _fourth = setup.device().await;
+    let reply = setup
+        .send(request(
+            "POST",
+            &deletion_path(&first),
+            deletion_body(&setup, &first),
+            None,
+        ))
+        .await;
+    assert_status(&reply, StatusCode::ACCEPTED);
+    run_outbox(&pool).await;
+    assert_eq!(
+        close_month(&pool, FEB_2020).await,
+        ws_costs::Closing::Already
+    );
+    assert!(matches!(
+        close_month(&pool, MAR_2020).await,
+        ws_costs::Closing::Closed { accounts: 3, .. }
+    ));
+
+    let reply = setup.send(get("/costs/months?before=2020-03")).await;
+    assert_status(&reply, StatusCode::OK);
+    assert_eq!(reply.header("cache-control"), "public, max-age=3600");
+    let picked: Vec<Value> = reply.json()["months"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            json!([
+                m["month"],
+                m["accounts_at_close"],
+                m["cost_per_account_minor"]
+            ])
+        })
+        .collect();
+    // 900 / 3 = 300; 1001 / 2 = 500.5, rounded to 501.
+    assert_eq!(
+        picked,
+        [json!(["2020-02", 3, "300"]), json!(["2020-01", 2, "501"])]
+    );
+    // A refusal is not kept by any cache.
+    let refused = setup.send(get("/costs/months?before=2020")).await;
+    assert_status(&refused, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.header("cache-control"), "no-store");
+}
+
 fn deletion_body(setup: &Setup, device: &Device) -> String {
     let envelope = AccountDeletion::new(device.account, setup.audience, now())
         .sign(&device.root)
@@ -401,6 +507,27 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     assert_eq!(metered.served_bytes, photo_bytes().len() as u128);
     run_outbox(&pool).await;
     assert_eq!(costs_rows(&pool).await, (1, 1));
+    // The cost ledger and a closed month hold rows, so the scan below
+    // searches them too.
+    let entry = r#"{"id": "servers", "month": "2020-01", "category": "infrastructure", "amount": "10.00", "currency": "EUR", "note": "invoice"}"#;
+    assert_eq!(take_in(&pool, entry).await, (1, 0));
+    assert!(matches!(
+        close_month(&pool, FEB_2020).await,
+        ws_costs::Closing::Closed { accounts: 2, .. }
+    ));
+    let ledger_before = ledger_rows(&pool).await;
+    assert_eq!(ledger_before.len(), 3, "{ledger_before:?}");
+    let columns = every_column(&pool).await;
+    for table in [
+        "costs.ledger_currency",
+        "costs.ledger_entries",
+        "costs.month_accounts",
+    ] {
+        assert!(
+            columns.iter().any(|(name, _, _)| name == table),
+            "the scan does not search {table}"
+        );
+    }
     // The scan finds the data before the deletion: it is not blind.
     let before = scan(&pool, needles).await;
     assert!(
@@ -532,8 +659,10 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         ("storage.revoked_grants.grant_id", grants),
     ]);
     assert_eq!(scan(&pool, needles).await, kept);
-    // The costs module keeps the platform's total, which names nobody.
+    // The costs module keeps the platform's total, which names nobody, and
+    // the ledger and the closed month as they were.
     assert_eq!(costs_rows(&pool).await, (0, 1));
+    assert_eq!(ledger_rows(&pool).await, ledger_before);
     let usage = hosted
         .media
         .storage()

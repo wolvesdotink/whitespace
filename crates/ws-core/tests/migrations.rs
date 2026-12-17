@@ -298,3 +298,69 @@ async fn registry_migrates_core_and_modules_and_records_subscriptions(pool: PgPo
         )]
     );
 }
+
+/// `check_migrated` passes only on a database at the code's version, and
+/// changes nothing: one behind, one ahead and one with a changed migration
+/// each fail.
+#[sqlx::test(migrations = false)]
+async fn check_migrated_passes_only_at_the_codes_version(pool: PgPool) {
+    let at = |migrations: Vec<Migration>| {
+        let mut blog = TestModule::new("blog");
+        blog.migrations = migrations;
+        registry([blog])
+    };
+    // An empty database is behind, and the check creates nothing in it.
+    let err = at(vec![CREATE_POSTS])
+        .check_migrated(&pool)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::PendingMigration { module, version: 1 } if module == "ws_core"),
+        "{err}"
+    );
+    assert!(!table_exists(&pool, "ws_core.schema_migrations").await);
+
+    at(vec![CREATE_POSTS]).migrate(&pool).await.unwrap();
+    at(vec![CREATE_POSTS]).check_migrated(&pool).await.unwrap();
+
+    // Behind: the code has a migration the database lacks.
+    let err = at(vec![CREATE_POSTS, SEED_POSTS])
+        .check_migrated(&pool)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::PendingMigration { module, version: 2 } if module == "blog"),
+        "{err}"
+    );
+    assert_eq!(applied(&pool, "blog").await.len(), 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM blog.posts").await, 0);
+
+    // Ahead: the database has a migration the code lacks.
+    at(vec![CREATE_POSTS, SEED_POSTS])
+        .migrate(&pool)
+        .await
+        .unwrap();
+    let err = at(vec![CREATE_POSTS])
+        .check_migrated(&pool)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::MissingMigration { version: 2, .. }),
+        "{err}"
+    );
+
+    // Changed: an applied migration's SQL differs from the code's.
+    let edited = Migration::new(2, "seed_posts", "INSERT INTO posts VALUES (3);");
+    let err = at(vec![CREATE_POSTS, edited])
+        .check_migrated(&pool)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::ChecksumMismatch { version: 2, .. }),
+        "{err}"
+    );
+    at(vec![CREATE_POSTS, SEED_POSTS])
+        .check_migrated(&pool)
+        .await
+        .unwrap();
+}

@@ -1,5 +1,7 @@
-//! The costs module: usage metering, the first part of the plan's "Cost
-//! transparency".
+//! The costs module: usage metering and the cost ledger, the two parts of
+//! the plan's "Cost transparency".
+//!
+//! # Metering
 //!
 //! Sources of cost publish [`ws_core::UsageRecorded`] through the outbox:
 //! today the hub's storage provider, with the bytes it stores and serves,
@@ -9,13 +11,25 @@
 //! and never who viewed what. It depends on no other module crate and
 //! reads no other module's tables.
 //!
-//! # Route
+//! # Ledger
+//!
+//! What the platform paid, as entries with a month, a [`Category`], an
+//! amount in minor units of the ledger's one [`Currency`] and a [`Source`].
+//! Entries arrive through a [`CostSource`]; the first is the operator's
+//! file of manual entries, [`ManualFile`], which `ws-api --enter-costs`
+//! takes in with [`take_in`]. An entry never changes: a later entry
+//! corrects it. The hub calls [`close_month`] every minute, which stores
+//! the number of accounts once for the month that just ended. The module
+//! docs of `ledger` hold the rules.
+//!
+//! # Routes
 //!
 //! | Route | What it does |
 //! |---|---|
 //! | `GET /costs/usage` | The caller's own usage per day, newest first |
+//! | `GET /costs/months` | The platform's costs per finished month, for everyone |
 //!
-//! The route is signed and answers about the caller only: it takes no
+//! The usage route is signed and answers about the caller only: it takes no
 //! account id, so no account can read another's usage. Every answer
 //! carries `Cache-Control: no-store`. It serves only finished UTC days,
 //! by the hub's system time ([`Clock`]): the totals of a day that is not
@@ -49,6 +63,7 @@
 mod clock;
 mod error;
 mod handlers;
+mod ledger;
 mod routes;
 mod store;
 #[cfg(test)]
@@ -66,10 +81,16 @@ use std::sync::Arc;
 use sqlx::PgPool;
 use time::Date;
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountExport, AppState, Migration, Module, Subscription, UsageKind};
+use ws_core::{AccountCount, AccountExport, AppState, Migration, Module, Subscription, UsageKind};
+use ws_protocol::UnixTime;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use error::Code;
+pub use ledger::store::{Closing, TakeInError, TakenIn};
+pub use ledger::{
+    Category, Change, CostSource, Currency, Entry, EntryId, MAX_FILE_BYTES, ManualFile, Month,
+    Note, Refusal, Source, SourceFuture, Sourced,
+};
 pub use routes::{BODY_LIMIT_BYTES, DEFAULT_DAYS, MAX_DAYS, NO_STORE, UsageDay, UsagePage};
 
 /// The costs module.
@@ -107,11 +128,18 @@ impl Module for Costs {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "usage totals",
-            include_str!("../migrations/0001_usage.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "usage totals",
+                include_str!("../migrations/0001_usage.sql"),
+            ),
+            Migration::new(
+                2,
+                "cost ledger",
+                include_str!("../migrations/0002_ledger.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
@@ -142,6 +170,42 @@ pub async fn platform_totals(
     to: Date,
 ) -> Result<Vec<(Date, UsageKind, u128)>, sqlx::Error> {
     store::platform_days(pool, from, to)
+        .await
+        .map_err(|failure| match failure {
+            error::Failure::Database(err) => err,
+            error::Failure::Internal(what) => sqlx::Error::Protocol(what.to_owned()),
+            error::Failure::Refused { detail, .. } => sqlx::Error::Protocol(detail.to_owned()),
+        })
+}
+
+/// Takes in the entries of `source`, all of them or none: the ledger keeps
+/// an entry it holds already with the same values, and refuses the whole
+/// source if one entry breaks a rule. Two take-ins at once run one after
+/// the other. The new entries are entered on the UTC day by the database's
+/// clock, or on the latest day the ledger holds if that is later; the
+/// caller's clock plays no part.
+///
+/// # Errors
+///
+/// [`TakeInError::Refused`] with every entry the ledger refuses and why,
+/// each naming its place in the source; or the database error.
+pub async fn take_in(pool: &PgPool, source: &dyn CostSource) -> Result<TakenIn, TakeInError> {
+    ledger::store::take_in(pool, source).await
+}
+
+/// Stores the number of accounts, as `counter` reads it now, for the month
+/// before the month of `now`, unless that month has one. The hub calls it
+/// every minute; the first call after a month ends closes it.
+///
+/// # Errors
+///
+/// The database error, if the count or the write fails.
+pub async fn close_month(
+    pool: &PgPool,
+    counter: &dyn AccountCount,
+    now: UnixTime,
+) -> Result<Closing, sqlx::Error> {
+    ledger::store::close_month(pool, counter, ws_core::day_of(now))
         .await
         .map_err(|failure| match failure {
             error::Failure::Database(err) => err,
