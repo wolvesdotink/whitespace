@@ -2,6 +2,8 @@
 // answer the binding and the API describe ends in a typed result, and every
 // run that stopped, for whatever reason, converges when run again.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createApiClient, postProblemCodes } from "@whitespace/api-client";
 import {
   type Abandoned,
@@ -20,7 +22,12 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { isSafeAddress, LATE_REQUEST_SECS, POST_SETTLED_SECS } from "../src/publish.ts";
+import {
+  HUB_REQUEST_TIMEOUT_SECS,
+  isSafeAddress,
+  LATE_REQUEST_SECS,
+  POST_SETTLED_SECS,
+} from "../src/publish.ts";
 import { Drafts } from "./drafts.ts";
 import { loadFixture } from "./helpers.ts";
 import { hubUrl, problem, World } from "./world.ts";
@@ -1311,6 +1318,20 @@ describe("one run at a time", () => {
     ).toEqual({ kind: "superseded" });
     expect(world.requests).toHaveLength(0);
   });
+});
+
+test("the request timeout the client assumes is the hub's default", () => {
+  // The settings table of the root README, which a test of ws-api ties to
+  // the default in the code (`the_defaults_in_the_readme_are_the_defaults`).
+  const readme = readFileSync(join(__dirname, "..", "..", "..", "README.md"), "utf8");
+  const row = readme
+    .split("\n")
+    .find((line) => line.startsWith("| `WS_API_REQUEST_TIMEOUT_SECS` |"));
+  const hubDefault = row
+    ?.split("|")[2]
+    ?.trim()
+    .match(/^`(\d+)`$/)?.[1];
+  expect(Number(hubDefault)).toBe(HUB_REQUEST_TIMEOUT_SECS);
 });
 
 test("no request goes to an address that carries a user or a password", () => {
