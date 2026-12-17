@@ -504,7 +504,7 @@ The change that adds it must:
 ## Next steps for the app
 
 - Store keys on the device: the native binding above, and on the web a decision on whether a session may outlive the page at all. Persisting a key in IndexedDB gives it to any script on the origin.
-- Use `publishPost`, `imagesOf` and `downloadImage` in the composer and the feed. The screens do not use them yet, and the app has no image picker.
+- Use `publishPost` in the composer. The feed, account pages and the own profile show images through `imagesOf` and `downloadImage` (`apps/mobile/README.md`); the app has no image picker yet.
 - Resume a download that failed part way with `Range` from the byte it reached, so a slow link does not fetch a large image again from the start. The provider serves ranges; `downloadImage` does not ask for them yet.
 - A conformance test that any `SavePending` store can run, for a store shared between tabs (see "One run at a time").
 - Correct the clock: read the hub's `Date` header after an `expired` problem and pass the corrected clock to `signer`.
