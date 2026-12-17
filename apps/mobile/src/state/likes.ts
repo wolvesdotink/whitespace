@@ -31,6 +31,16 @@ export type LikeState =
 const LOADING: LikeState = { kind: "loading" };
 
 /**
+ * The sentence for why a like failed, under the post and announced. The
+ * likes routes answer 410 `account_deleted` only about the signer, never
+ * about the post's author, whose deletion is a 404: so under another
+ * account's post the sentence names the person's own account.
+ */
+export function likeMessageOf(problem: Problem): ReturnType<typeof messageOf> {
+  return problem.kind === "account_deleted" ? { id: "like.accountDeleted" } : messageOf(problem);
+}
+
+/**
  * Problems after which the hub did not change the like: it refused the
  * request before acting on it. After any other, such as a lost answer, the
  * request may have arrived.
@@ -237,7 +247,7 @@ export class LikeStore {
           ? { ...now, on: now.held ?? now.on, sending: null, problem }
           : { ...now, held: null, sending: null, problem },
       );
-      const { id, values } = messageOf(problem);
+      const { id, values } = likeMessageOf(problem);
       this.#announcer.say(id, values);
     }
     if (!this.#watchers.has(postId)) this.#forget(postId);

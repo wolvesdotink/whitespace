@@ -1,4 +1,4 @@
-import { IconButton } from "@whitespace/ui";
+import { IconButton, Notice } from "@whitespace/ui";
 import {
   type RefObject,
   useCallback,
@@ -9,8 +9,7 @@ import {
 } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
-import { ProblemNotice } from "../components/ProblemNotice";
-import type { LikeStore } from "../state/likes";
+import { type LikeStore, likeMessageOf } from "../state/likes";
 
 /**
  * Likes another account's post, or takes the like back: a toggle with a
@@ -51,6 +50,7 @@ export function LikeControl({ store, postId }: { store: LikeStore; postId: strin
       );
     case "ready": {
       const unsure = state.held === null && state.sending === null;
+      const problem = state.problem === null ? null : likeMessageOf(state.problem);
       return (
         <>
           {unsure ? (
@@ -69,9 +69,9 @@ export function LikeControl({ store, postId }: { store: LikeStore; postId: strin
               onPress={toggle}
             />
           )}
-          {state.problem !== null && (
+          {problem !== null && (
             <View style={{ width: "100%" }} testID="like-problem">
-              <ProblemNotice problem={state.problem} />
+              <Notice text={intl.formatMessage({ id: problem.id }, problem.values)} />
             </View>
           )}
         </>

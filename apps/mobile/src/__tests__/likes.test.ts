@@ -289,7 +289,9 @@ describe("liking and taking back", () => {
         sending: null,
         problem,
       });
-      expect(announcer.getSnapshot()?.message).toMatch(/^problem\./);
+      expect(announcer.getSnapshot()?.message).toBe(
+        problem.kind === "account_deleted" ? "like.accountDeleted" : messageOf(problem).id,
+      );
       expect(likeRequests(memory).slice(1)).toEqual(["PUT /social/post-likes/p0"]);
       // The next tap clears the sentence and tries again.
       store.toggle("p0");

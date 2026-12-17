@@ -148,6 +148,17 @@ describe("the like control", () => {
     expect(likeRequests(memory).slice(1)).toEqual(["PUT /social/post-likes/b1"]);
   });
 
+  it("says that the person's own account was deleted, not the author's", async () => {
+    const memory = memoryApi(world());
+    memory.queue("setLike", refused({ kind: "account_deleted" }));
+    await renderFeed(memory);
+    await screen.findByText("Low tide again.");
+    await fireEvent.press(controlOf("Morning light on the harbour."));
+    expect(selected(controlOf("Morning light on the harbour."))).toBe(false);
+    expect(screen.getByTestId("like-problem")).toHaveTextContent("Your account was deleted.");
+    expect(screen.getByTestId("announcements")).toHaveTextContent("Your account was deleted.");
+  });
+
   it("offers to send the like again after a lost answer, and shows no heart meanwhile", async () => {
     const memory = memoryApi(world());
     memory.queue("setLike", refused({ kind: "unreachable" }));
