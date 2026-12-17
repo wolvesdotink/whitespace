@@ -68,7 +68,7 @@ export class World {
    * test world holds the manifests of one draft.
    */
   readonly inUse = new Set<string>();
-  /** The hub's clock, for grant expiry. */
+  /** The hub's clock, for grant expiry and the `Date` of its own answers. */
   now: number;
   #grants = 0;
   #once: { match: string; answer: Answer }[] = [];
@@ -107,6 +107,11 @@ export class World {
     const [given] = special >= 0 ? this.#once.splice(special, 1) : [];
     if (given !== undefined) return given.answer(request);
     const response = this.answer(request);
+    // The hub's own answers carry its time, as a real hub's do; one a test
+    // gives with `once` carries what the test gives it.
+    if (!url.startsWith("provider:")) {
+      response.headers.set("Date", new Date(this.now * 1000).toUTCString());
+    }
     const lost = this.#lose.findIndex((match) => key.startsWith(match));
     if (lost >= 0) {
       this.#lose.splice(lost, 1);

@@ -58,10 +58,11 @@ const SAFELISTED_RESPONSE: [&str; 7] = [
 /// Kept by hand: add a header here when the app starts to read it.
 ///
 /// - `content-type`: `mediaType` in `packages/api-client/src/client.ts`;
-/// - `date`: a caller can correct its clock against it before it signs
-///   (`Clock` in `packages/crypto/src/core.ts`, section 13 of the identity
-///   protocol), and the client hands the headers on for that; the app
-///   does not do so yet;
+/// - `date`: `abandonPost` in `packages/crypto/src/publish.ts` reads it
+///   on the 404 of a post's read, to tell whether a text post can still
+///   arrive; a caller can also correct its clock against it before it
+///   signs (`Clock` in `packages/crypto/src/core.ts`, section 13 of the
+///   identity protocol), which the app does not do yet;
 /// - `retry-after`: the app's notice of when a refused request may be sent
 ///   again, after a 429 or a refused handle change;
 /// - `location`: the record a write created.

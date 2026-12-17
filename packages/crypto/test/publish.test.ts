@@ -20,7 +20,7 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { isSafeAddress, LATE_REQUEST_SECS } from "../src/publish.ts";
+import { isSafeAddress, LATE_REQUEST_SECS, POST_SETTLED_SECS } from "../src/publish.ts";
 import { Drafts } from "./drafts.ts";
 import { loadFixture } from "./helpers.ts";
 import { hubUrl, problem, World } from "./world.ts";
@@ -926,24 +926,49 @@ describe("abandoning", () => {
     expect(new Headers(read?.init.headers).has("whitespace-signature")).toBe(false);
   });
 
-  test("a text post sent without an answer is abandoned only once no copy can arrive", async () => {
+  test("a text post sent without an answer is abandoned only once the hub's clock shows no copy can arrive", async () => {
     const { world, drafts, run, abandon, advance } = harness([]);
     world.once("PUT /posts/", () => {
       throw new TypeError("offline");
     });
     await run(prepared(draftWith([], "Only words.")));
-    expect(LATE_REQUEST_SECS).toBe(641);
+    // A copy commits by 10 + 300 + 1 + 30 seconds after it was sent, and
+    // the hub's read may have looked 30 seconds before its answer's Date.
+    expect(POST_SETTLED_SECS).toBe(371);
     expect(await abandon()).toEqual({
       kind: "in_flight",
       pending: drafts.current(),
-      after: LATE_REQUEST_SECS,
+      after: POST_SETTLED_SECS,
     });
-    advance(LATE_REQUEST_SECS - 1);
+    // The device clock decides nothing, far ahead or far behind.
+    advance(100_000);
+    expect(await abandon()).toMatchObject({ kind: "in_flight", after: POST_SETTLED_SECS });
+    advance(-200_000);
+    expect(await abandon()).toMatchObject({ kind: "in_flight", after: POST_SETTLED_SECS });
+    world.now += POST_SETTLED_SECS - 1;
     expect(await abandon()).toMatchObject({ kind: "in_flight", after: 1 });
-    advance(1);
+    world.now += 1;
     expect(await abandon()).toEqual({ kind: "abandoned" });
     // Each call asked the hub again.
-    expect(world.sent("GET /posts/")).toHaveLength(3);
+    expect(world.sent("GET /posts/")).toHaveLength(5);
+  });
+
+  test("a 404 for a text post without a Date the client can read is not final", async () => {
+    const { world, drafts, run, abandon } = harness([]);
+    world.once("PUT /posts/", () => {
+      throw new TypeError("offline");
+    });
+    await run(prepared(draftWith([], "Only words.")));
+    world.now += POST_SETTLED_SECS;
+    for (const date of [null, "yesterday", "1797590000", "Thu, 17 Dec 2026 10:00:00 +0000"]) {
+      world.once("GET /posts/", () =>
+        problem(404, "post_not_found", {}, date === null ? {} : { Date: date }),
+      );
+      const result = await abandon();
+      expect(result).toMatchObject({ kind: "retry", pending: drafts.current() });
+      expect(result.kind === "retry" && result.error?.kind === "problem").toBe(true);
+    }
+    expect(await abandon()).toEqual({ kind: "abandoned" });
   });
 
   test("a text post that arrives after an abandon began is published, not abandoned", async () => {
@@ -956,7 +981,7 @@ describe("abandoning", () => {
       return world.answer(request);
     });
     expectPublished(await run(prepared(draftWith([], "Only words."))));
-    expect(during).toMatchObject({ kind: "in_flight", after: LATE_REQUEST_SECS });
+    expect(during).toMatchObject({ kind: "in_flight", after: POST_SETTLED_SECS });
     expect(await abandon()).toMatchObject({ kind: "published" });
     expect(world.posts.size).toBe(1);
   });
@@ -969,7 +994,8 @@ describe("abandoning", () => {
       throw new TypeError("offline");
     });
     await run(prepared(draftWith([], "Only words.")));
-    advance(LATE_REQUEST_SECS);
+    advance(POST_SETTLED_SECS);
+    world.now += POST_SETTLED_SECS;
     world.once("PUT /posts/", () => problem(429, "rate_limited", {}, { "Retry-After": "9" }));
     expect(await again()).toMatchObject({ kind: "retry", reason: "rate_limited" });
     expect(await abandon()).toEqual({ kind: "abandoned" });

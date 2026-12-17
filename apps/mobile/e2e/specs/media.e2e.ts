@@ -45,6 +45,8 @@ test.use({
 
 /** The response headers the client reads: the API client's and the publisher's. */
 const READ_HEADERS = ["content-type", "retry-after"];
+/** And of the hub's own answers, `Date`, by which the abandon of a text post decides. */
+const HUB_READ_HEADERS = [...READ_HEADERS, "date"];
 
 interface Sent {
   readonly method: string;
@@ -339,15 +341,16 @@ test("Chromium sends every media request of the client to a hub on another origi
     init.method === "PUT" && new URL(String(input)).pathname.startsWith("/posts/")
       ? Promise.reject(new TypeError("offline"))
       : fetch(input, init);
+  const offlineClient = createApiClient({
+    baseUrl: stack.hubUrl,
+    signer: session.signer(),
+    fetch: offline,
+    allowCleartextSigning: true,
+  });
   const stopped = await publishPost({
     crypto,
     session,
-    client: createApiClient({
-      baseUrl: stack.hubUrl,
-      signer: session.signer(),
-      fetch: offline,
-      allowCleartextSigning: true,
-    }),
+    client: offlineClient,
     fetch: offline,
     clock: systemClock,
     pending: drafts.put(draft(crypto, second)),
@@ -360,6 +363,29 @@ test("Chromium sends every media request of the client to a hub on another origi
   expect(
     await abandonPost({ client, clock: systemClock, pending: held, save: drafts.save }),
   ).toEqual({ kind: "abandoned" });
+
+  // A text post sent without an answer: the abandon reads the Date of the
+  // hub's 404, so it waits for a copy that may still arrive. Without a
+  // Date it could read, it would answer retry.
+  const words = preparePost(crypto, { blocks: [{ kind: "text", text: "Words from a page." }] });
+  if (!words.ok) throw new Error(`the draft is refused: ${words.fault.code}`);
+  const wordDrafts = new MemoryPendingStore();
+  const unanswered = await publishPost({
+    crypto,
+    session,
+    client: offlineClient,
+    fetch: offline,
+    clock: systemClock,
+    pending: wordDrafts.put(words.pending),
+    bytes: async () => new Uint8Array(),
+    save: wordDrafts.save,
+  });
+  expect(unanswered).toMatchObject({ kind: "retry", reason: "network" });
+  const sentWords = wordDrafts.value;
+  if (sentWords === null) throw new Error("the store holds no value");
+  expect(
+    await abandonPost({ client, clock: systemClock, pending: sentWords, save: wordDrafts.save }),
+  ).toMatchObject({ kind: "in_flight" });
 
   // An upload while another of the account runs: the provider answers
   // 429, and the wait comes from its Retry-After, which the page can read
@@ -441,6 +467,7 @@ test("Chromium sends every media request of the client to a hub on another origi
     "PUT /media/manifests/{id} 201",
     "GET /posts/{id} 404",
     "DELETE /media/manifests/{id} 204",
+    "GET /posts/{id} 404",
     "POST /media/grants 200",
     "POST /hosted-storage/v1/uploads 429",
     "POST /media/grants 429",
@@ -451,7 +478,9 @@ test("Chromium sends every media request of the client to a hub on another origi
     const onWire = sent.find(
       (s) => s.url === call.url && s.method === call.method && s.status === call.status,
     );
-    for (const name of READ_HEADERS) {
+    const url = new URL(call.url);
+    const fromHub = url.origin === hub && !url.pathname.startsWith("/hosted-storage/");
+    for (const name of fromHub ? HUB_READ_HEADERS : READ_HEADERS) {
       if (onWire?.answer[name] !== undefined) {
         expect(call.readable, `${name} of ${call.method} ${call.url}`).toContain(name);
       }

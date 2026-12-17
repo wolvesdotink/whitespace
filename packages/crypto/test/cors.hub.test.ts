@@ -213,6 +213,19 @@ test("a page on another origin reads a problem and the Retry-After of a 429", as
   expect(retryAfter).toBeLessThanOrEqual(3600);
 });
 
+test("a page on another origin reads the Date of the hub's 404 for a post", async () => {
+  // The abandon of a text post decides by this Date (publish.ts, `abandonPost`).
+  const client = createApiClient({ baseUrl: running().url, fetch: browser([]) });
+  const read = await client.get("/posts/{post_id}", { path: { post_id: `01${"ab".repeat(32)}` } });
+  if (read.ok) throw new Error("an unknown post was found");
+  const missing = read.error;
+  if (!(missing instanceof ApiProblem)) throw new Error(`not a problem: ${missing.kind}`);
+  expect(missing.status).toBe(404);
+  expect(missing.is("post_not_found")).toBe(true);
+  const date = missing.read().headers.get("Date") ?? "";
+  expect(date).toMatch(/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/);
+});
+
 test("a preflight for a method the path does not have fails as in a browser", async () => {
   const transport = browser([]);
   await expect(

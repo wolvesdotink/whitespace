@@ -95,6 +95,15 @@ export const HUB_REQUEST_TIMEOUT_SECS = 30;
 const LAST_COMMIT_SECS = SIGNED_WITHIN + MAX_SKEW + 1 + HUB_REQUEST_TIMEOUT_SECS;
 
 /**
+ * The hub's time, by the `Date` of its answer to `GET /posts/{post_id}`,
+ * from which a 404 shows that no copy of a text post sent at `sentAt` can
+ * still be published: `LAST_COMMIT_SECS`, and `HUB_REQUEST_TIMEOUT_SECS`
+ * once more, since the handler of the read may look for the post up to
+ * that long before the answer gets its `Date`. 341 + 30 = 371.
+ */
+export const POST_SETTLED_SECS = LAST_COMMIT_SECS + HUB_REQUEST_TIMEOUT_SECS;
+
+/**
  * How long after `sentAt`, by the device clock, a registration may still
  * change the hub's state: `LAST_COMMIT_SECS`, plus `MAX_SKEW` because the
  * device clock may run that far ahead of the hub's. The deletion that
@@ -167,8 +176,8 @@ export interface PendingManifest {
 /**
  * The signed post. `sentAt` is the device time before the latest copy of
  * it whose answer did not come, or came as a server failure, or null if
- * none did: a copy may still reach the hub until `sentAt` plus
- * `LATE_REQUEST_SECS`.
+ * none did: a copy may still be published until the hub's clock reads
+ * `sentAt` plus `POST_SETTLED_SECS`.
  */
 export interface PendingSignedPost {
   readonly envelope: string;
@@ -689,6 +698,22 @@ export function isSafeAddress(address: string): boolean {
     url.protocol === "http:" &&
     (url.hostname === "127.0.0.1" || url.hostname === "[::1]" || url.hostname === "localhost")
   );
+}
+
+/**
+ * The hub's time in whole seconds from the `Date` of an answer, or null
+ * if it carries none in the form HTTP sends (RFC 9110 section 5.6.7).
+ */
+function hubTime(headers: Headers): number | null {
+  const value = headers.get("date");
+  if (
+    value === null ||
+    !/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)
+  ) {
+    return null;
+  }
+  const millis = Date.parse(value);
+  return Number.isFinite(millis) ? Math.floor(millis / 1000) : null;
 }
 
 /** Seconds from `Retry-After`, bounded, or `DEFAULT_WAIT`. */
@@ -1442,11 +1467,15 @@ export type Abandoned =
    * A copy of the text post, or of a registration the hub would take now,
    * may still reach the hub. Call again with `pending` after `after`
    * seconds: the post may be published by then, and if not, it never will.
+   * For a text post `after` counts by the hub's clock, from the `Date` of
+   * its answer.
    */
   | { readonly kind: "in_flight"; readonly pending: PendingPost; readonly after: number }
   /**
-   * The hub could not be reached or asked to wait, or the store was too
-   * slow: call again with `pending`. `error` is the hub's answer, if one
+   * The hub could not be reached or asked to wait, the store was too slow,
+   * or the hub's 404 for a text post sent without an answer carried no
+   * `Date` this module can read, so nothing shows that no copy can still
+   * come: call again with `pending`. `error` is the hub's answer, if one
    * came.
    */
   | { readonly kind: "retry"; readonly pending: PendingPost; readonly error: ApiError | null }
@@ -1479,9 +1508,10 @@ export interface AbandonOptions {
  * it with the public `GET /posts/{post_id}`. A post the hub serves answers
  * `published`. A post it deleted is not served, so the abandon goes on and
  * deletes the manifests. A text post that may still be on its way answers
- * `in_flight` until no copy can arrive (`LATE_REQUEST_SECS` after it was
- * sent), and the next call asks the hub again. A post with images does not
- * wait: a copy that arrives after its manifest's deletion is refused.
+ * `in_flight` until the `Date` of the hub's 404 is `POST_SETTLED_SECS`
+ * after it was sent, and the next call asks the hub again; a 404 without a
+ * readable `Date` answers `retry`. A post with images does not wait: a
+ * copy that arrives after its manifest's deletion is refused.
  *
  * Then it gives up the manifest and every manifest the value retired, so
  * their leases end and the provider can drop the bytes, and no
@@ -1507,8 +1537,6 @@ export async function abandonPost(options: AbandonOptions): Promise<Abandoned> {
   if (!(await set({ abandoned: true }))) return { kind: "superseded" };
   const post = left.post;
   if (post !== null) {
-    // Read before the question: a copy that committed by then is served.
-    const asked = clock();
     const answer = await client.get("/posts/{post_id}", {
       path: { post_id: post.id },
       ...(signal !== undefined && { signal }),
@@ -1519,10 +1547,12 @@ export async function abandonPost(options: AbandonOptions): Promise<Abandoned> {
       return { kind: "retry", pending: left, error };
     }
     // A text post names no manifest whose deletion would stop a late copy:
-    // only time does.
-    const due = post.sentAt === null ? null : post.sentAt + LATE_REQUEST_SECS;
-    if (left.manifest === null && due !== null && asked < due) {
-      return { kind: "in_flight", pending: left, after: due - asked };
+    // only the hub's clock shows that none can come.
+    if (left.manifest === null && post.sentAt !== null) {
+      const now = hubTime(error.read().headers);
+      if (now === null) return { kind: "retry", pending: left, error };
+      const due = post.sentAt + POST_SETTLED_SECS;
+      if (now < due) return { kind: "in_flight", pending: left, after: due - now };
     }
   }
   if (left.manifest !== null && !(await set({ manifest: null, retired: retire(left) }))) {

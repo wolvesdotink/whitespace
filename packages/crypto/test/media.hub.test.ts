@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   abandonPost,
+  type Clock,
   createAccount,
   directoryAddresses,
   downloadImage,
@@ -24,9 +25,10 @@ import {
   revisePost,
   type Session,
   systemClock,
+  unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { LATE_REQUEST_SECS } from "../src/publish.ts";
+import { POST_SETTLED_SECS } from "../src/publish.ts";
 import { Drafts } from "./drafts.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
 import { exifLocation, png } from "./png.ts";
@@ -155,10 +157,15 @@ function publisher(
     });
 }
 
-function abandon(account: Account, pending: PendingPost, drafts = new Drafts()) {
+function abandon(
+  account: Account,
+  pending: PendingPost,
+  drafts = new Drafts(),
+  clock: Clock = systemClock,
+) {
   return abandonPost({
     client: account.client,
-    clock: systemClock,
+    clock,
     pending: drafts.put(pending),
     save: drafts.save,
   });
@@ -418,24 +425,36 @@ describe("a request still on its way when the post is given up", () => {
     expect(await served(author, second.pending.manifest?.id ?? "")).toBe(true);
   });
 
-  test("a text post on its way is not called abandoned, and is published once it lands", async () => {
-    const author = await newAccount();
-    const drafts = new Drafts();
-    const hold = holding("PUT /posts/");
-    const text = preparePost(crypto, { blocks: [{ kind: "text", text: "Still on its way." }] });
-    if (!text.ok) throw new Error(text.fault.code);
-    const run = publisher(author, [], hold.fetch, drafts)(text.pending);
-    await hold.arrived;
-    const during = await abandon(author, drafts.current(), drafts);
-    if (during.kind !== "in_flight") throw new Error(`expected in_flight, got ${during.kind}`);
-    expect(during.after).toBeGreaterThan(LATE_REQUEST_SECS - 10);
-    hold.release();
-    const published = expectPublished(await run);
-    expect(await abandon(author, drafts.current(), drafts)).toEqual({
-      kind: "published",
-      postId: published.postId,
-    });
-  });
+  // The device clock at the abandon: right, 641 seconds ahead (past every
+  // bound the device clock could set), and a day behind. The hub's clock
+  // decides, so each waits about POST_SETTLED_SECS and then finds the post.
+  test.each([
+    ["right", 0],
+    ["641 seconds ahead", 641],
+    ["a day behind", -86_400],
+  ])(
+    "a text post on its way is not called abandoned with the device clock %s, and is published once it lands",
+    async (_, skew) => {
+      const author = await newAccount();
+      const drafts = new Drafts();
+      const hold = holding("PUT /posts/");
+      const text = preparePost(crypto, { blocks: [{ kind: "text", text: "Still on its way." }] });
+      if (!text.ok) throw new Error(text.fault.code);
+      const run = publisher(author, [], hold.fetch, drafts)(text.pending);
+      await hold.arrived;
+      const skewed: Clock = () => unixSeconds(systemClock() + skew);
+      const during = await abandon(author, drafts.current(), drafts, skewed);
+      if (during.kind !== "in_flight") throw new Error(`expected in_flight, got ${during.kind}`);
+      expect(during.after).toBeGreaterThan(POST_SETTLED_SECS - 10);
+      expect(during.after).toBeLessThanOrEqual(POST_SETTLED_SECS + 1);
+      hold.release();
+      const published = expectPublished(await run);
+      expect(await abandon(author, drafts.current(), drafts, skewed)).toEqual({
+        kind: "published",
+        postId: published.postId,
+      });
+    },
+  );
 
   test("a post with images that lands after its manifest was deleted is refused", async () => {
     const author = await newAccount();
