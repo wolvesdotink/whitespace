@@ -9,9 +9,10 @@ import { needsOnboarding, useSession } from "../session/SessionProvider";
 import { storesFor, useSnapshot } from "../state/accountStores";
 
 /**
- * This device and its sign-in. Signing out follows the identity protocol:
- * the hub records the sign-out, then the device deletes its key. The
- * account's root key stays in this browser.
+ * The account: the way to its export and its deletion, and this device's
+ * sign-in. Signing out follows the identity protocol: the hub records the
+ * sign-out, then the device deletes its key. The account's root key stays
+ * in this browser.
  */
 export default function AccountScreen() {
   const { state, actions } = useSession();
@@ -73,9 +74,28 @@ function SignedInDevice({
             : router.replace(needsOnboarding(state) ? "/welcome" : "/profile")
         }
       />
+      <Text variant="title" role="heading">
+        {intl.formatMessage({ id: "account.title" })}
+      </Text>
       <Panel gap="lg">
         <Text variant="title" role="heading">
-          {intl.formatMessage({ id: "account.title" })}
+          {intl.formatMessage({ id: "account.dataTitle" })}
+        </Text>
+        <Text>{intl.formatMessage({ id: "account.dataBody" })}</Text>
+        <PillButton
+          label={intl.formatMessage({ id: "account.export" })}
+          onPress={() => router.push("/export-data")}
+          disabled={busy}
+        />
+        <PillButton
+          label={intl.formatMessage({ id: "account.delete" })}
+          onPress={() => router.push("/delete-account")}
+          disabled={busy}
+        />
+      </Panel>
+      <Panel gap="lg">
+        <Text variant="title" role="heading">
+          {intl.formatMessage({ id: "account.deviceTitle" })}
         </Text>
         <Text>{intl.formatMessage({ id: "account.body" })}</Text>
         <Text tone="muted">{intl.formatMessage({ id: "account.rootKeyStays" })}</Text>

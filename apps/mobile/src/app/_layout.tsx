@@ -305,11 +305,20 @@ function Routes({
         />
       </Stack.Protected>
       {/* Any signed-in device can sign out, also during onboarding: a hub
-          that no longer accepts the device's key stops the profile step. */}
+          that no longer accepts the device's key stops the profile step.
+          The export and the deletion open from the same screen. */}
       <Stack.Protected guard={withAccount}>
         <Stack.Screen
           name="account"
           options={{ title: intl.formatMessage({ id: "account.title" }) }}
+        />
+        <Stack.Screen
+          name="export-data"
+          options={{ title: intl.formatMessage({ id: "exportData.title" }) }}
+        />
+        <Stack.Screen
+          name="delete-account"
+          options={{ title: intl.formatMessage({ id: "deleteAccount.title" }) }}
         />
       </Stack.Protected>
     </Stack>

@@ -1,5 +1,5 @@
 import { PillButton, Text, useTheme } from "@whitespace/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 
@@ -11,6 +11,12 @@ export type ConfirmProps = {
   onConfirm: () => void;
   onCancel: () => void;
   busy?: boolean;
+  /**
+   * What the person must do before the action is offered, such as typing
+   * a word, between the question and the buttons. `ready` says whether
+   * they did; until then the action is disabled.
+   */
+  gate?: { readonly field: ReactNode; readonly ready: boolean };
 };
 
 type Handle = FocusTarget;
@@ -28,6 +34,7 @@ export function Confirm({
   onConfirm,
   onCancel,
   busy = false,
+  gate,
 }: ConfirmProps) {
   const theme = useTheme();
   const asked = useRef<Handle>(null);
@@ -39,9 +46,14 @@ export function Confirm({
       <View ref={asked} tabIndex={-1} testID="confirm-question">
         <Text role="alert">{question}</Text>
       </View>
+      {gate?.field}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
         <PillButton label={cancelLabel} onPress={onCancel} disabled={busy} />
-        <PillButton label={confirmLabel} onPress={onConfirm} disabled={busy} />
+        <PillButton
+          label={confirmLabel}
+          onPress={onConfirm}
+          disabled={busy || gate?.ready === false}
+        />
       </View>
     </View>
   );
