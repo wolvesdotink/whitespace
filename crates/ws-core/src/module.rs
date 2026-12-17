@@ -15,7 +15,7 @@ use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
 use crate::records::{
     AccountStanding, FollowGraph, HubDirectory, KeyDirectory, KeyRecords, ManifestRecords,
-    ManifestUsers,
+    ManifestUsers, PublishedPosts,
 };
 use crate::{Error, dispatch};
 
@@ -27,7 +27,7 @@ use crate::{Error, dispatch};
 /// [`SignedRequest`](crate::SignedRequest) extractor. A module that needs
 /// another module's records takes the [`KeyDirectory`], the
 /// [`KeyRecords`], the [`FollowGraph`], the [`HubDirectory`], the
-/// [`ManifestRecords`] or the [`ManifestUsers`] from here, and a module's own settings, such as a key,
+/// [`ManifestRecords`], the [`ManifestUsers`] or the [`PublishedPosts`] from here, and a module's own settings, such as a key,
 /// travel as an extension of their own type ([`AppState::with_extension`]).
 #[derive(Clone)]
 pub struct AppState {
@@ -41,6 +41,7 @@ pub struct AppState {
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
     manifest_records: Option<Arc<dyn ManifestRecords>>,
     manifest_users: Option<Arc<dyn ManifestUsers>>,
+    published_posts: Option<Arc<dyn PublishedPosts>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
     extensions: Arc<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
 }
@@ -60,6 +61,7 @@ impl AppState {
             export_signer: None,
             manifest_records: None,
             manifest_users: None,
+            published_posts: None,
             hub_directory: None,
             extensions: Arc::default(),
         }
@@ -118,6 +120,12 @@ impl AppState {
     /// Sets the source of which manifests published posts name.
     pub fn with_manifest_users(mut self, users: impl ManifestUsers) -> Self {
         self.manifest_users = Some(Arc::new(users));
+        self
+    }
+
+    /// Sets the source of published posts and their accounts.
+    pub fn with_published_posts(mut self, posts: impl PublishedPosts) -> Self {
+        self.published_posts = Some(Arc::new(posts));
         self
     }
 
@@ -185,6 +193,11 @@ impl AppState {
         self.manifest_users.as_deref()
     }
 
+    /// The source of published posts and their accounts, if one is set.
+    pub fn published_posts(&self) -> Option<&dyn PublishedPosts> {
+        self.published_posts.as_deref()
+    }
+
     /// The key directory that signs answers, if one is set.
     pub fn hub_directory(&self) -> Option<&dyn HubDirectory> {
         self.hub_directory.as_deref()
@@ -210,6 +223,7 @@ impl fmt::Debug for AppState {
             .field("account_exports", &self.account_exports.len())
             .field("manifest_records", &self.manifest_records.is_some())
             .field("manifest_users", &self.manifest_users.is_some())
+            .field("published_posts", &self.published_posts.is_some())
             .field("hub_directory", &self.hub_directory.is_some())
             .field("extensions", &self.extensions.len())
             .finish()
@@ -572,6 +586,7 @@ mod tests {
         assert!(state.follow_graph().is_none());
         assert!(state.manifest_records().is_none());
         assert!(state.manifest_users().is_none());
+        assert!(state.published_posts().is_none());
         assert!(state.key_records().is_none());
         assert!(state.hub_directory().is_none());
         Ok(())

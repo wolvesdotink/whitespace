@@ -1,11 +1,11 @@
-//! The social section of the account export, and the handler of an
-//! account deletion.
+//! The social section of the account export, the handler of an account
+//! deletion, and the handler of a post deletion.
 
 use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
-    ExportSink, HandlerError, Subscription,
+    ExportSink, HandlerError, PostDeleted, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -23,8 +23,9 @@ fn export_error(failure: Failure) -> ExportError {
 }
 
 /// Writes the accounts the account follows and the accounts that follow
-/// it, each list newest follow first, without deleted accounts. The format
-/// is in the crate README.
+/// it, each list newest follow first, without deleted accounts, then the
+/// posts it likes and the likes of its posts. The format is in the crate
+/// README.
 pub(crate) struct SocialExport;
 
 async fn write(
@@ -50,6 +51,34 @@ async fn write(
                 Some(position) => before = Some(position),
                 None => break,
             }
+        }
+    }
+    let mut after = None;
+    loop {
+        let (posts, next) = store::export_likes_given(conn, account, after)
+            .await
+            .map_err(export_error)?;
+        for post in &posts {
+            sink.record("post_like", &json!({ "post_id": post.to_text() }))
+                .await?;
+        }
+        match next {
+            Some(post) => after = Some(post),
+            None => break,
+        }
+    }
+    let mut after = None;
+    loop {
+        let (likes, next) = store::export_likes_received(conn, standing, account, after)
+            .await
+            .map_err(export_error)?;
+        for (post, liker) in &likes {
+            let data = json!({ "post_id": post.to_text(), "account": text::hex(liker.as_bytes()) });
+            sink.record("like_received", &data).await?;
+        }
+        match next {
+            Some(place) => after = Some(place),
+            None => break,
         }
     }
     Ok(())
@@ -83,7 +112,9 @@ fn handler_error(failure: Failure) -> HandlerError {
     }
 }
 
-/// The handler of `identity.account_deleted`: [`store::erase`].
+/// The handler of `identity.account_deleted`: [`store::erase`] for the
+/// follows, then [`store::erase_likes`] for the likes the account gave and
+/// the likes of its posts.
 pub(crate) fn erase_on_deletion(env: Env) -> Subscription {
     Subscription::new(
         "erase_account",
@@ -95,6 +126,31 @@ pub(crate) fn erase_on_deletion(env: Env) -> Subscription {
                     .account_id()
                     .ok_or("the deletion event names no account")?;
                 store::erase(state.pool(), &account, &env)
+                    .await
+                    .map_err(handler_error)?;
+                store::erase_likes(state.pool(), &account, &env)
+                    .await
+                    .map_err(handler_error)
+            }
+        },
+    )
+}
+
+/// The handler of `posts.post_deleted`: [`store::remove_post_likes`]. The
+/// posts module publishes the event in the transaction that deletes the
+/// post, and no like of the post can be added after that, so every like
+/// the handler leaves out is one it removed before.
+pub(crate) fn remove_likes_on_post_deletion(env: Env) -> Subscription {
+    Subscription::new(
+        "remove_post_likes",
+        move |state: AppState, delivery: Delivery<PostDeleted>| {
+            let env = env.clone();
+            async move {
+                let post = delivery
+                    .event
+                    .post()
+                    .ok_or("the post deletion event names no post")?;
+                store::remove_post_likes(state.pool(), &post, &env)
                     .await
                     .map_err(handler_error)
             }

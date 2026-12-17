@@ -118,6 +118,8 @@ classes! {
     AccountRead = "account_read",
     /// Following, unfollowing and removing followers.
     Follow = "follow",
+    /// Liking a post and taking a like back.
+    Like = "like",
     /// Publishing and deleting posts.
     PostWrite = "post_write",
     /// Public post reads.
@@ -155,6 +157,7 @@ impl LimitClass {
             | LimitClass::ProfileWrite
             | LimitClass::AccountRead
             | LimitClass::Follow
+            | LimitClass::Like
             | LimitClass::PostWrite
             | LimitClass::Feed
             | LimitClass::MediaGrant

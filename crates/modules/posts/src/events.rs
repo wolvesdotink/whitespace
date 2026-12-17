@@ -14,6 +14,9 @@
 //! |---|---|
 //! | `posts.post_published` | `post_id`, `account` |
 //! | `posts.post_deleted` | `post_id`, `account` |
+//!
+//! The social module subscribes to `posts.post_deleted` and removes the
+//! likes of the post.
 
 use serde::{Deserialize, Serialize};
 use ws_core::Event;
@@ -39,22 +42,10 @@ impl Event for PostPublished {
 }
 
 /// `posts.post_deleted`: `account` deleted its post. The post id is
-/// never published again.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PostDeleted {
-    /// The post id.
-    pub post_id: String,
-    /// The account of the post.
-    pub account: String,
-}
-
-impl Event for PostDeleted {
-    const TOPIC: &'static str = "posts.post_deleted";
-
-    fn accounts(&self) -> Vec<AccountId> {
-        parse_account(&self.account).into_iter().collect()
-    }
-}
+/// never published again. It lives in ws-core, so that the modules that
+/// keep records about a post can subscribe to it without depending on this
+/// one.
+pub use ws_core::PostDeleted;
 
 #[cfg(test)]
 mod tests {

@@ -1,10 +1,12 @@
-//! How account ids and cursors appear in JSON, in paths and in the
-//! database.
+//! How account ids, post ids and cursors appear in JSON, in paths and in
+//! the database.
 //!
 //! Account ids are lowercase hex with 32 digits, as the identity module
-//! prints them and as the protocol documents write them.
+//! prints them and as the protocol documents write them. Post ids are the
+//! text form of a content id, 66 lowercase hex digits, as the posts module
+//! prints them.
 
-use ws_protocol::AccountId;
+use ws_protocol::{AccountId, ContentId};
 
 use crate::error::Failure;
 
@@ -50,6 +52,20 @@ pub(crate) fn account_from_db(bytes: &[u8]) -> Result<AccountId, Failure> {
     <[u8; 16]>::try_from(bytes)
         .map(AccountId::from_bytes)
         .map_err(|_| Failure::Internal("an account id of the wrong length in the database"))
+}
+
+/// Parses a post id: the text form of a content id, 66 lowercase hex
+/// digits with a known hash algorithm.
+pub(crate) fn parse_post_id(text: &[u8]) -> Option<ContentId> {
+    std::str::from_utf8(text)
+        .ok()
+        .and_then(|text| ContentId::from_text(text).ok())
+}
+
+/// A post id as stored in a `bytea` column.
+pub(crate) fn post_id_from_db(bytes: &[u8]) -> Result<ContentId, Failure> {
+    ContentId::from_bytes(bytes)
+        .map_err(|_| Failure::Internal("a post id that does not parse in the database"))
 }
 
 #[cfg(test)]

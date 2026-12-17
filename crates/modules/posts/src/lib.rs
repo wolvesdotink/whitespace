@@ -203,9 +203,9 @@ use utoipa_axum::router::OpenApiRouter;
 use sqlx::PgConnection;
 use ws_core::{
     AccountExport, AppState, LookupError, LookupFuture, ManifestUsers, Migration, Module,
-    Subscription,
+    PublishedPosts, Subscription,
 };
-use ws_protocol::ContentId;
+use ws_protocol::{AccountId, ContentId};
 
 use crate::env::Env;
 
@@ -291,6 +291,52 @@ impl ManifestUsers for PostsManifests {
             store::names_manifest(conn, manifest_id)
                 .await
                 .map_err(LookupError::Database)
+        })
+    }
+}
+
+/// The module's answer to modules that keep records about a post, such as
+/// the likes of the social module: whether a post id names a post the hub
+/// published and did not delete, and whose it is. The app puts it into
+/// the [`AppState`] with [`AppState::with_published_posts`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PostsRecords;
+
+fn lookup_error(failure: error::Failure) -> LookupError {
+    match failure {
+        error::Failure::Database(err) => LookupError::Database(err),
+        error::Failure::Internal(what) => LookupError::Internal(what),
+        // The two lookups read rows and sign nothing.
+        error::Failure::Refused { .. }
+        | error::Failure::HubKeyUnusable(_)
+        | error::Failure::Busy => {
+            LookupError::Internal("a lookup of published posts failed otherwise")
+        }
+    }
+}
+
+impl PublishedPosts for PostsRecords {
+    fn lock_post<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<AccountId>> {
+        Box::pin(async move {
+            store::lock_published(conn, post_id)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn post_accounts<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>> {
+        Box::pin(async move {
+            store::published_accounts(conn, post_ids)
+                .await
+                .map_err(lookup_error)
         })
     }
 }

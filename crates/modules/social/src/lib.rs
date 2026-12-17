@@ -1,7 +1,8 @@
-//! The social module: the follow graph.
+//! The social module: the follow graph and the likes of posts.
 //!
-//! An account follows other accounts. The module keeps who follows whom
-//! and the two counts of each account, and nothing about who reads what.
+//! An account follows other accounts and likes posts. The module keeps who
+//! follows whom and the two counts of each account, who likes which post
+//! and the total of each post, and nothing about who reads what.
 //! It knows an account only by the [`AccountId`] of a signed request or of
 //! a path. It reads no other module's tables and depends on no other
 //! module crate.
@@ -22,6 +23,10 @@
 //! | `GET /social/followers` | The accounts that follow the caller, in pages |
 //! | `DELETE /social/followers/{account}` | The caller removes a follower |
 //! | `GET /social/me` | The caller's two counts |
+//! | `PUT /social/post-likes/{post_id}` | The caller likes the post |
+//! | `DELETE /social/post-likes/{post_id}` | The caller takes back its like |
+//! | `GET /social/post-likes` | Whether the caller likes each of up to 50 posts |
+//! | `GET /social/post-likes/{post_id}/likers` | For the post's author: the total and who likes it, in pages |
 //!
 //! # Who sees what
 //!
@@ -32,6 +37,13 @@
 //! learns exactly two facts: whether the caller follows X, and, through
 //! its own followers list, whether X follows the caller. Every answer is
 //! the same whether or not an account has the id X, apart from timing.
+//!
+//! A like is a statement the liker makes to the post's author. The liker
+//! sees its own like, and the author sees the total and who liked. For any
+//! post but the caller's own, the list of likes answers exactly as for a
+//! post that does not exist, so nobody else learns a total or a liker. A
+//! like publishes no event, so the pair of liker and post is in the
+//! module's tables and nowhere else.
 //!
 //! # Lists
 //!
@@ -58,6 +70,7 @@
 //! | Code | Status |
 //! |---|---|
 //! | `malformed`, `invalid_cursor`, `invalid_limit` | 400 |
+//! | `post_not_found` | 404 |
 //! | `cannot_follow_self` | 422 |
 //! | `following_limit_reached` | 409 |
 //! | `account_deleted` | 410 |
@@ -78,8 +91,19 @@
 //! read leaves deleted accounts out. The handler of
 //! `identity.account_deleted` removes every follow of the deleted account
 //! and to it, in batches, and the section `social` of the account export
-//! lists both of an account's lists. The store's module docs give the
-//! lock order.
+//! lists both of an account's lists. The same handler removes the likes
+//! the account gave and the likes of its posts, and the export lists both.
+//! The store's module docs give the lock order.
+//!
+//! # Posts
+//!
+//! The module asks [`ws_core::PublishedPosts`] whether a post exists and
+//! whose it is. A like locks the post id through it, so a deletion of the
+//! post waits for a like in flight, and a like that waits for a deletion
+//! finds the post gone. The handler of `posts.post_deleted`
+//! ([`ws_core::PostDeleted`]) removes the likes of a deleted post. Every
+//! read asks the posts module too, so the likes of a deleted post are
+//! gone from every answer before the handler has run.
 //!
 //! # The graph for other modules
 //!
@@ -95,14 +119,17 @@
 //! transaction: `social.followed`, `social.unfollowed` and
 //! `social.follower_removed`, see [`events`]. Each names the two accounts
 //! and nothing else. A request that changes nothing publishes nothing, and
-//! neither does a refused or failed one.
+//! neither does a refused or failed one. A like and an unlike publish
+//! nothing at all.
 //!
 //! # Concurrency
 //!
 //! Every write runs at `READ COMMITTED`, locks the standing of its two
 //! accounts, then the rows of its two accounts in the order of their ids, then changes the edge and both
-//! counts in the same transaction. The store's module docs give the
-//! reasons.
+//! counts in the same transaction. A like locks the post id, then the
+//! standing of the liker and of the post's account, then the post's row,
+//! and changes the like and the total under it. The store's module docs
+//! give the reasons.
 //!
 //! # Tests
 //!
@@ -142,7 +169,7 @@ pub use error::Code;
 pub use graph::SocialGraph;
 pub use routes::{
     AccountEntry, AccountPage, BODY_LIMIT_BYTES, CountsView, DEFAULT_PAGE_LIMIT, FollowView,
-    MAX_PAGE_LIMIT, NO_STORE,
+    LikeView, LikersPage, LikesView, MAX_LIKE_QUERY, MAX_PAGE_LIMIT, NO_STORE,
 };
 pub use store::FOLLOWING_LIMIT;
 
@@ -184,6 +211,11 @@ impl Module for Social {
                 "deletion: accounts of earlier events, inbound follow index",
                 include_str!("../migrations/0002_deletion.sql"),
             ),
+            Migration::new(
+                3,
+                "likes of posts",
+                include_str!("../migrations/0003_post_likes.sql"),
+            ),
         ]
     }
 
@@ -192,7 +224,10 @@ impl Module for Social {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![export::erase_on_deletion(self.env.clone())]
+        vec![
+            export::erase_on_deletion(self.env.clone()),
+            export::remove_likes_on_post_deletion(self.env.clone()),
+        ]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {

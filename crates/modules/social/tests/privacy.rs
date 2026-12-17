@@ -1,19 +1,25 @@
-//! Nobody learns anything about another account's graph beyond what the
-//! plan allows: whether the caller follows X, and whether X follows the
-//! caller.
+//! Nobody learns anything about another account's graph or likes beyond
+//! what the plan allows: whether the caller follows X, whether X follows
+//! the caller, whether the caller likes a post, and who likes the caller's
+//! own posts.
 //!
 //! The test builds two worlds that are the same from moss's side and
 //! differ everywhere else in quill's graph: whom quill follows, who
 //! follows quill, both of quill's counts, and whether quill is at the
-//! follow limit. In both worlds quill follows moss, so moss is entitled to
-//! see quill in its followers list. Moss's own graph, the order of its
-//! lists and their positions are the same in both. The test asserts all of
+//! follow limit. They differ in the likes of quill's post too: its total
+//! and who likes it, though moss likes it in both, and in the likes quill
+//! gives. In both worlds quill follows moss and likes moss's post, so moss
+//! is entitled to see quill in its followers list and in the likes of its
+//! post. Moss's own graph, its own likes, the likes of its post, the order
+//! of its lists and their positions are the same in both. The test asserts all of
 //! that before it compares, so an edit of the worlds cannot make them the
 //! same where they must differ. Then moss, and a caller without a
 //! signature, go through every route of the module with the same
 //! requests, writes included. Every answer must be exactly the same in
 //! both worlds: status, headers and body. An answer that told moss
-//! anything about quill's graph would differ.
+//! anything about quill's graph or the likes of quill's post would
+//! differ. So no answer of a likes route, to a liker who is not the author
+//! or to a stranger, holds a count or another account's like.
 //!
 //! The routes come from the module's API description. The test fails if
 //! the module has a route that the script below does not call.
@@ -28,8 +34,9 @@ use std::collections::BTreeSet;
 
 use axum::http::StatusCode;
 use common::*;
+use serde_json::json;
 use sqlx::PgPool;
-use ws_protocol::AccountId;
+use ws_protocol::{AccountId, ContentId};
 
 const QUILL: u8 = 1;
 const MOSS: u8 = 2;
@@ -43,15 +50,58 @@ const ROOK: u8 = 5;
 /// An id that no account in either world uses.
 const NOBODY: u8 = 0x99;
 
+/// Quill's post, which moss likes in both worlds.
+fn quills_post() -> ContentId {
+    post(1)
+}
+
+/// Moss's post, which quill likes in both worlds.
+fn mosss_post() -> ContentId {
+    post(2)
+}
+
+/// Wren's post, which quill likes in the second world only.
+fn wrens_post() -> ContentId {
+    post(3)
+}
+
+/// A post quill deleted, which moss liked.
+fn deleted_post() -> ContentId {
+    post(4)
+}
+
+/// A post id the hub never published.
+fn unknown_post() -> ContentId {
+    post(0x99)
+}
+
 /// Quill's graph in the world `which`. Moss's side is the same in both:
 /// quill and fern follow moss, and moss follows nobody.
 async fn build(site: &Site, which: u8) {
     let (quill, moss, wren, fern) = (account(QUILL), account(MOSS), account(WREN), account(FERN));
+    for (post, author) in [
+        (quills_post(), quill),
+        (mosss_post(), moss),
+        (wrens_post(), wren),
+        (deleted_post(), quill),
+    ] {
+        TestPosts::publish(&site.pool, post, author).await;
+    }
     site.follow(fern, moss)
         .await
         .assert_status(StatusCode::CREATED);
+    site.like(moss, deleted_post())
+        .await
+        .assert_status(StatusCode::OK);
+    TestPosts::delete(&site.pool, deleted_post()).await;
     match which {
         1 => {
+            site.like(moss, quills_post())
+                .await
+                .assert_status(StatusCode::OK);
+            site.like(quill, mosss_post())
+                .await
+                .assert_status(StatusCode::OK);
             site.follow(quill, wren)
                 .await
                 .assert_status(StatusCode::CREATED);
@@ -63,6 +113,26 @@ async fn build(site: &Site, which: u8) {
                 .assert_status(StatusCode::CREATED);
         }
         _ => {
+            // Quill's post has three more likes, before and after moss's,
+            // and quill likes wren's post too.
+            site.like(wren, quills_post())
+                .await
+                .assert_status(StatusCode::OK);
+            site.like(moss, quills_post())
+                .await
+                .assert_status(StatusCode::OK);
+            site.like(account(ROOK), quills_post())
+                .await
+                .assert_status(StatusCode::OK);
+            site.like(quill, quills_post())
+                .await
+                .assert_status(StatusCode::OK);
+            site.like(quill, wrens_post())
+                .await
+                .assert_status(StatusCode::OK);
+            site.like(quill, mosss_post())
+                .await
+                .assert_status(StatusCode::OK);
             // Quill is at the follow limit, followed by wren and rook, and
             // follows moss last.
             site.fill_following(quill, ws_social::FOLLOWING_LIMIT - 1)
@@ -113,7 +183,36 @@ fn requests(template: &str, method: &str) -> Option<Vec<String>> {
             .map(|other| format!("{prefix}/{other}"))
             .collect()
     };
+    let posts = [
+        quills_post().to_text(),
+        mosss_post().to_text(),
+        wrens_post().to_text(),
+        deleted_post().to_text(),
+        unknown_post().to_text(),
+        "not-a-post".to_owned(),
+    ];
+    let with_post = |prefix: &str, suffix: &str| {
+        posts
+            .iter()
+            .map(|post| format!("{prefix}/{post}{suffix}"))
+            .collect::<Vec<_>>()
+    };
     match (method, template) {
+        ("put" | "delete", "/social/post-likes/{post_id}") => {
+            Some(with_post("/social/post-likes", ""))
+        }
+        ("get", "/social/post-likes") => Some(vec![
+            format!("/social/post-likes?post_ids={}", posts[..5].join(",")),
+            format!("/social/post-likes?post_ids={}", posts[0]),
+            "/social/post-likes".to_owned(),
+            "/social/post-likes?post_ids=nope".to_owned(),
+        ]),
+        ("get", "/social/post-likes/{post_id}/likers") => Some(
+            with_post("/social/post-likes", "/likers")
+                .iter()
+                .flat_map(|path| lists(path))
+                .collect(),
+        ),
         ("get" | "put" | "delete", "/social/following/{account}") => {
             Some(with_account("/social/following"))
         }
@@ -158,6 +257,12 @@ async fn script(
     caller: Option<AccountId>,
 ) -> Vec<(String, Reply)> {
     let mut out = Vec::new();
+    // Before any `PUT`: taking back a like the caller never gave answers
+    // the same whether or not somebody else likes the post. Nobody likes
+    // wren's post in the first world, and quill does in the second.
+    let never_liked = format!("/social/post-likes/{}", wrens_post().to_text());
+    let reply = site.call("DELETE", &never_liked, caller).await;
+    out.push((format!("delete {never_liked} before any put"), reply));
     for method in ORDER {
         for (template, route_method) in routes {
             if route_method != method {
@@ -195,29 +300,42 @@ async fn script(
     out
 }
 
-/// What an account's own routes show of its graph: its counts, its
-/// following list and its followers list, each walked to the end.
+/// What an account's own routes show of its graph and its likes: its
+/// counts, its following list and its followers list, each walked to the
+/// end, the likes of its post, and which posts it likes.
 #[derive(Debug, PartialEq)]
 struct Graph {
     following_count: u64,
     follower_count: u64,
     following: Vec<String>,
     followers: Vec<String>,
+    likes_of_own_post: (u64, Vec<String>),
+    likes: Vec<bool>,
 }
 
-async fn graph(site: &Site, account: AccountId) -> Graph {
+async fn graph(site: &Site, account: AccountId, own_post: ContentId) -> Graph {
     let (following_count, follower_count) = site.counts(account).await;
     Graph {
         following_count,
         follower_count,
         following: site.walk(account, false, 100).await,
         followers: site.walk(account, true, 100).await,
+        likes_of_own_post: site.walk_likers(account, own_post, 100).await,
+        likes: site
+            .liked(
+                account,
+                &[quills_post(), mosss_post(), wrens_post(), deleted_post()],
+            )
+            .await,
     }
 }
 
 /// The rows of `account` as stored: its account row, and every follow from
 /// or to it with the position that orders its own list.
-async fn stored(site: &Site, account: AccountId) -> (Vec<(i32, i64, i64, i64)>, Vec<Vec<u8>>) {
+async fn stored(
+    site: &Site,
+    account: AccountId,
+) -> (Vec<(i32, i64, i64, i64)>, Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let row = sqlx::query_as(
         "SELECT following_count, follower_count, following_issued, follower_issued
          FROM social.accounts WHERE account = $1",
@@ -259,16 +377,42 @@ async fn stored(site: &Site, account: AccountId) -> (Vec<(i32, i64, i64, i64)>, 
             },
         )
         .collect();
-    (row, own)
+    // The likes of moss's post with their positions, and the posts moss
+    // likes. The position of moss's like in another post's list is not
+    // moss's to see.
+    let likes: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT l.post_id, l.liker, l.position
+         FROM social.post_likes l JOIN social.liked_posts p ON p.post_id = l.post_id
+         WHERE p.author = $1 OR l.liker = $1
+         ORDER BY l.post_id, l.liker",
+    )
+    .bind(account.as_bytes().to_vec())
+    .fetch_all(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let likes = likes
+        .into_iter()
+        .map(|(post, liker, position)| {
+            if post == mosss_post().to_bytes() {
+                [post, liker, position.to_be_bytes().to_vec()].concat()
+            } else {
+                [post, liker].concat()
+            }
+        })
+        .collect();
+    (row, own, likes)
 }
 
 /// Empties the module's tables and the outbox, so the next world starts
 /// from nothing.
 async fn reset(site: &Site) {
-    sqlx::query("TRUNCATE social.follows, social.accounts, ws_core.events CASCADE")
-        .execute(&site.pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query(
+        "TRUNCATE social.follows, social.accounts, social.post_likes, social.liked_posts,
+                  test_posts.posts, ws_core.events CASCADE",
+    )
+    .execute(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
 }
 
 #[sqlx::test(migrations = false)]
@@ -282,7 +426,7 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
             "{method} {template} is not in the privacy script"
         );
     }
-    assert_eq!(routes.len(), 7, "{routes:?}");
+    assert_eq!(routes.len(), 11, "{routes:?}");
 
     let mut worlds = Vec::new();
     let mut quill_has = Vec::new();
@@ -290,9 +434,9 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
     for which in [1, 2] {
         reset(&site).await;
         build(&site, which).await;
-        quill_has.push(graph(&site, account(QUILL)).await);
+        quill_has.push(graph(&site, account(QUILL), quills_post()).await);
         moss_has.push((
-            graph(&site, account(MOSS)).await,
+            graph(&site, account(MOSS), mosss_post()).await,
             stored(&site, account(MOSS)).await,
         ));
         let moss = script(&site, &routes, Some(account(MOSS))).await;
@@ -307,7 +451,15 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
     assert_ne!(a.follower_count, b.follower_count);
     assert_ne!(a.following, b.following);
     assert_ne!(a.followers, b.followers);
+    assert_ne!(a.likes_of_own_post.0, b.likes_of_own_post.0);
+    assert_ne!(a.likes_of_own_post.1, b.likes_of_own_post.1);
+    assert_ne!(a.likes, b.likes);
     assert_eq!(moss_has[0], moss_has[1]);
+    assert_eq!(
+        moss_has[0].0.likes_of_own_post,
+        (1, vec![id(account(QUILL))])
+    );
+    assert_eq!(moss_has[0].0.likes, [true, false, false, false]);
     assert_eq!(
         moss_has[0].0.followers,
         [id(account(QUILL)), id(account(FERN))]
@@ -373,7 +525,7 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
         heads += 1;
     }
     // Every path of the script, and the page that a cursor leads to.
-    assert!(heads > 2 * (7 + 6 + 6 + 1), "{heads}");
+    assert!(heads > 2 * (7 + 6 + 6 + 1 + 4 + 6 * 6), "{heads}");
     assert!(
         one.0
             .iter()
@@ -388,6 +540,52 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
         .find(|(request, _)| *request == format!("put /social/following/{}", id(account(QUILL))))
         .map(|(_, reply)| reply.status);
     assert_eq!(follow, Some(StatusCode::CREATED));
+
+    // The likes routes showed moss its own likes and the likes of its own
+    // post, and no other account's like and no other total.
+    let others = [WREN, FERN, ROOK].map(|seed| id(account(seed)));
+    let mut totals = 0;
+    for (request, reply) in &one.0 {
+        if !request.contains("/social/post-likes") || request.starts_with("head ") {
+            continue;
+        }
+        let body = reply.body.to_string();
+        for other in &others {
+            assert!(!body.contains(other.as_str()), "{request}: {body}");
+        }
+        if !reply.body["total"].is_null() {
+            assert!(
+                request.contains(&format!(
+                    "/social/post-likes/{}/likers",
+                    mosss_post().to_text()
+                )),
+                "{request}: {body}"
+            );
+            totals += 1;
+        } else if request.contains("/likers") && reply.status != StatusCode::BAD_REQUEST {
+            reply.assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+        }
+    }
+    assert!(totals > 0, "moss never read the likes of its own post");
+    let liked = one
+        .0
+        .iter()
+        .find(|(request, _)| request.starts_with("get /social/post-likes?post_ids="))
+        .map(|(_, reply)| reply.body["likes"].clone())
+        .unwrap_or_else(|| panic!("no request of moss's likes"));
+    assert_eq!(
+        liked.as_array().map(|likes| likes
+            .iter()
+            .map(|like| like["liked"].clone())
+            .collect::<Vec<_>>()),
+        Some(vec![
+            json!(true),
+            json!(false),
+            json!(false),
+            json!(false),
+            json!(false)
+        ])
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -397,6 +595,10 @@ async fn the_module_stores_nothing_about_reads(pool: PgPool) {
     site.follow(quill, moss)
         .await
         .assert_status(StatusCode::CREATED);
+    TestPosts::publish(&site.pool, quills_post(), quill).await;
+    site.like(moss, quills_post())
+        .await
+        .assert_status(StatusCode::OK);
     let snapshot = |site: Site| async move {
         let rows: Vec<(Vec<u8>, i32, i64, i64, i64)> = sqlx::query_as(
             "SELECT account, following_count, follower_count, following_issued, follower_issued
@@ -412,7 +614,20 @@ async fn the_module_stores_nothing_about_reads(pool: PgPool) {
         .fetch_all(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-        (rows, edges, site.all_events().await)
+        let likes: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT liker, post_id, position FROM social.post_likes ORDER BY liker, post_id",
+        )
+        .fetch_all(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        let posts: Vec<(Vec<u8>, Vec<u8>, i64, i64)> = sqlx::query_as(
+            "SELECT post_id, author, like_total, likes_issued FROM social.liked_posts
+             ORDER BY post_id",
+        )
+        .fetch_all(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        (rows, edges, likes, posts, site.all_events().await)
     };
     let before = snapshot(site.clone()).await;
     // Every read, by every kind of caller, about every kind of account.
@@ -423,6 +638,13 @@ async fn the_module_stores_nothing_about_reads(pool: PgPool) {
             "/social/following".to_owned(),
             "/social/followers".to_owned(),
             "/social/me".to_owned(),
+            format!(
+                "/social/post-likes?post_ids={},{}",
+                quills_post().to_text(),
+                unknown_post().to_text()
+            ),
+            format!("/social/post-likes/{}/likers", quills_post().to_text()),
+            format!("/social/post-likes/{}/likers", unknown_post().to_text()),
         ] {
             site.call("GET", &path, caller).await;
         }

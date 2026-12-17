@@ -362,6 +362,7 @@ pub fn state(
         .with_export_signer(export_signer)
         .with_manifest_records(MediaRecords)
         .with_manifest_users(ws_posts::PostsManifests)
+        .with_published_posts(ws_posts::PostsRecords)
         .with_extension(media_key)
 }
 
