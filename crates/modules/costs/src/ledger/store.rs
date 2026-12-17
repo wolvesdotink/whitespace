@@ -305,7 +305,7 @@ pub(crate) async fn months(
     })
 }
 
-/// What [`close_month`] did.
+/// What [`close_month`](crate::close_month) did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Closing {
     /// It stored `accounts` for `month`.
