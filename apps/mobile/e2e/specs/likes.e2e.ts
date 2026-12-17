@@ -146,7 +146,8 @@ test("a reader likes and takes back a post in the feed, and only its author sees
 
   // The author's list, opened again by its address, holds no one.
   await openApp(ada.page, `/likes/${postId}`);
-  await expect(list.getByText(text("likers.total", { count: 0 }), { exact: true })).toBeVisible();
+  await expect(list.getByText(text("likers.emptyTitle"), { exact: true })).toBeVisible();
+  await expect(list.getByTestId("likers-total")).toHaveCount(0);
   await expect(list.getByText(reader.name, { exact: true })).toHaveCount(0);
   await expect(list.getByText(text("likers.emptyBody"))).toBeVisible();
   await shoot(ada.page, "who likes the post, no one");

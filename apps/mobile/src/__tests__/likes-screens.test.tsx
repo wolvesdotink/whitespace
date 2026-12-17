@@ -384,18 +384,27 @@ describe("the author's list of who liked", () => {
     expect(await screen.findByText("6 people like this post.")).toBeOnTheScreen();
   });
 
-  it("leaves out an account deleted since its like, which the total still counts", async () => {
+  it("leaves out an account deleted since its like, and once all arrived counts no more than the rows", async () => {
     const memory = memoryApi(likedWorld([C, B], { deleted: new Set([B]) }));
     await renderLikers(memory);
-    expect(await screen.findByText("2 people like this post.")).toBeOnTheScreen();
+    expect(await screen.findByText("1 person likes this post.")).toBeOnTheScreen();
     expect(screen.getByText(RTL_NAME)).toBeOnTheScreen();
     expect(screen.queryByText(LONG_NAME)).toBeNull();
   });
 
-  it("says when no one likes the post yet", async () => {
+  it("says once that no one likes the post yet", async () => {
     await renderLikers(memoryApi(likedWorld([])));
     expect(await screen.findByText("No one likes this post yet.")).toBeOnTheScreen();
     expect(screen.getByText(en["likers.emptyBody"])).toBeOnTheScreen();
+    expect(screen.queryByTestId("likers-total")).toBeNull();
+  });
+
+  it("says no one likes the post when the hub still counts a deleted liker it no longer lists", async () => {
+    const memory = memoryApi(likedWorld([B], { deleted: new Set([B]) }));
+    await renderLikers(memory);
+    expect(await screen.findByText("No one likes this post yet.")).toBeOnTheScreen();
+    expect(screen.queryByTestId("likers-total")).toBeNull();
+    expect(screen.queryByText("1 person likes this post.")).toBeNull();
   });
 
   it("says that a deleted post is gone, offers no retry, and takes it off the profile", async () => {

@@ -273,8 +273,9 @@
   "like.gone": "Diesen Beitrag gibt es auf Whitespace nicht mehr. Er ist aus der Liste verschwunden.",
   "likers.open": "Wem dieser Beitrag gefällt",
   "likers.title": "Wem dein Beitrag gefällt",
-  "likers.total": "{count, plural, =0 {Noch niemandem gefällt dieser Beitrag.} one {# Person gefällt dieser Beitrag.} other {# Personen gefällt dieser Beitrag.}}",
+  "likers.total": "{count, plural, one {# Person gefällt dieser Beitrag.} other {# Personen gefällt dieser Beitrag.}}",
   "likers.private": "Nur du siehst diese Zahl und diese Liste.",
+  "likers.emptyTitle": "Noch niemandem gefällt dieser Beitrag.",
   "likers.emptyBody": "Konten, denen dieser Beitrag gefällt, erscheinen hier.",
   "likers.gone": "Dieser Beitrag ist nicht von dir, oder es gibt ihn auf Whitespace nicht mehr."
 }

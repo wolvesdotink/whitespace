@@ -49,7 +49,9 @@ export type PeopleSource = { list: ListKind } | { list: "likers"; post: string }
  * The list of a post's likers shows how many accounts like it, which only
  * the author sees, from the page that arrived last. The hub still counts a
  * deleted account's like until its erasure ran, and leaves the account out
- * of the list, so the number can be larger than the rows for a while.
+ * of the list, so its number can be larger than the rows for a while. Once
+ * the last page arrived, the line says no more than the rows show, and at
+ * none it gives way to the empty list, which says it once.
  */
 export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSource) {
   const intl = useIntl();
@@ -135,6 +137,10 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
         ? "people.followingTitle"
         : "likers.title";
   const first = snapshot.first;
+  const stated =
+    total !== null && first.kind === "ready" && snapshot.more.kind === "end"
+      ? Math.min(total, snapshot.items.length)
+      : total;
   // Reading again cannot make a post the account's, or bring it back, so
   // its notice offers no retry.
   const status: TimelineStatus =
@@ -151,9 +157,9 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
             <Text variant="title" role="heading">
               {intl.formatMessage({ id: title })}
             </Text>
-            {kind === "likers" && total !== null && (
-              <Text variant="label" testID="likers-total">
-                {intl.formatMessage({ id: "likers.total" }, { count: total })}
+            {kind === "likers" && stated !== null && stated > 0 && (
+              <Text variant="caption" testID="likers-total">
+                {intl.formatMessage({ id: "likers.total" }, { count: stated })}
               </Text>
             )}
             <Text tone="muted">
@@ -168,7 +174,9 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
         showLess={intl.formatMessage({ id: "feed.showLess" })}
         empty={{
           icon: "users",
-          title: intl.formatMessage({ id: "people.emptyTitle" }),
+          title: intl.formatMessage({
+            id: kind === "likers" ? "likers.emptyTitle" : "people.emptyTitle",
+          }),
           body: intl.formatMessage({
             id:
               kind === "followers"
