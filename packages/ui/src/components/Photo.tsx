@@ -110,6 +110,9 @@ export function Photo({
             {...partID(testID, "placeholder")}
             source={{ uri: blur }}
             accessible={false}
+            // The frame carries the name; on the web the drawn pictures
+            // inside it are decoration, with an empty alt.
+            accessibilityLabel=""
             contentFit="fill"
             transition={null}
             style={StyleSheet.absoluteFill}
@@ -120,6 +123,7 @@ export function Photo({
             {...partID(testID, "bytes")}
             source={{ uri }}
             accessible={false}
+            accessibilityLabel=""
             contentFit={fit}
             transition={null}
             style={StyleSheet.absoluteFill}

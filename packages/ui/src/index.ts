@@ -71,6 +71,7 @@ export {
   MEDIA_OVERLAY_LINES,
   type MediaAspect,
   nearestAspect,
+  PHOTO_MAX_HEIGHT,
   PHOTO_MAX_SCREEN_SHARE,
   PHOTO_PLACEHOLDER_SIDE,
   TEXT_POST_LAYOUT,
