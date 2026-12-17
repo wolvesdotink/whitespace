@@ -24,6 +24,7 @@ utoipa-axum.workspace = true
 uuid.workspace = true
 ws-app.workspace = true
 ws-core.workspace = true
+ws-costs.workspace = true
 ws-crypto.workspace = true
 ws-directory.workspace = true
 ws-identity.workspace = true
@@ -45,8 +46,6 @@ tokio = { workspace = true, features = ["io-util", "test-util"] }
 tower = { workspace = true, features = ["util"] }
 # Log lines read back in tests/metering.rs and tests/rate_limit.rs.
 tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
-# The usage totals, read in tests/metering.rs.
-ws-costs.workspace = true
 # The client core, tested against the real routes in tests/client_core.rs.
 ws-ffi.workspace = true
 # The display hints the scan derives, compared with what a post read

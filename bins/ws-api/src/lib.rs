@@ -100,6 +100,12 @@
 //! periodically removes grants that have expired by the hub clock plus the
 //! allowed skew, including while hosted storage is disabled.
 //!
+//! A third task closes the cost months: once a minute, the first time at
+//! once, it asks the costs module to store the number of accounts for the
+//! month that ended, which it does once per month (see
+//! [`ws_costs::close_month`]). So while the hub runs, a month's number of
+//! accounts is counted within a minute of the month's end.
+//!
 //! A lost claim stops new provider state steps, and the API shuts down so
 //! a replacement can acquire the backend root. [`serve_until`] watches the
 //! claim: once it is lost, the server stops accepting connections, drains
@@ -933,6 +939,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     // In both configurations: with hosted storage off it still removes
     // expired grants.
     let renewal = tokio::spawn(renew_leases(state));
+    let closing = tokio::spawn(close_cost_months(pool.clone()));
 
     let claim_lost = hosted
         .as_ref()
@@ -948,6 +955,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     .await;
 
     renewal.abort();
+    closing.abort();
     if let Some(hosted) = hosted {
         hosted.shut_down(POOL_CLOSE_TIMEOUT).await;
     }
@@ -973,6 +981,34 @@ async fn renew_leases(state: AppState) {
             Ok(report) if report == ws_media::RenewReport::default() => {}
             Ok(report) => info!(?report, "media leases renewed"),
             Err(error) => warn!(%error, "renewing media leases failed"),
+        }
+    }
+}
+
+/// How often the hub tries to close the cost month that ended. Each try
+/// is one indexed read once the month is closed, and a minute is the most
+/// a month's number of accounts can be counted late while the hub runs.
+const CLOSE_MONTH_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Closes the cost month that ended, every [`CLOSE_MONTH_INTERVAL`], the
+/// first time at once. Runs until aborted; an abort rolls back a close
+/// that was not committed, and the next try makes it.
+async fn close_cost_months(pool: PgPool) {
+    let counter = IdentityDirectory::new();
+    let mut interval = tokio::time::interval(CLOSE_MONTH_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        let now = ws_costs::Clock::now(&ws_costs::SystemClock);
+        match ws_costs::close_month(&pool, &counter, now).await {
+            Ok(ws_costs::Closing::Closed { month, accounts }) => {
+                info!(%month, accounts, "cost month closed");
+            }
+            Ok(ws_costs::Closing::Already) => {}
+            Err(err) => warn!(
+                error = %ws_core::loggable_database_error(&err),
+                "closing the cost month failed"
+            ),
         }
     }
 }

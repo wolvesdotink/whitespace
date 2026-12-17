@@ -9,6 +9,12 @@
 //! takes, and exits without starting the server or reading any other
 //! setting.
 //!
+//! `ws-api --enter-costs FILE` takes the operator's file of manual cost
+//! entries into the cost ledger, all of them or none, and exits. Taking
+//! the same file in again changes nothing. It needs only `DATABASE_URL`
+//! and the other shared settings, and migrates the database first. The
+//! format is in `crates/modules/costs/README.md`.
+//!
 //! `ws-api --adopt-storage` adopts existing unbound hosted storage: it
 //! checks the backend directory's files against the provider state and
 //! binds them only if they match (see [`ws_api::hosted::adopt`]), then
@@ -24,9 +30,10 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use ws_api::config::Config;
-use ws_app::config::Vars;
+use ws_app::config::{CommonConfig, Vars};
 
-const USAGE: &str = "usage: ws-api [--print-openapi | --print-grant-key | --adopt-storage]";
+const USAGE: &str =
+    "usage: ws-api [--print-openapi | --print-grant-key | --adopt-storage | --enter-costs FILE]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -40,6 +47,7 @@ fn main() -> ExitCode {
         ["--print-openapi"] => print_openapi(),
         ["--print-grant-key"] => print_grant_key(),
         ["--adopt-storage"] => adopt_storage(),
+        ["--enter-costs", path] => enter_costs(path),
         ["--help" | "-h"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS
@@ -119,6 +127,81 @@ fn adopt_storage() -> ExitCode {
         }
         Err(err) => {
             eprintln!("ws-api: adopting hosted storage failed: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Reads at most one byte more than the ledger takes, so a wrong file of
+/// any size costs no more memory than that.
+fn read_cost_file(path: &str) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let limit = u64::try_from(ws_costs::MAX_FILE_BYTES).unwrap_or(u64::MAX);
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn enter_costs(path: &str) -> ExitCode {
+    let config = match CommonConfig::from_vars(&Vars::from_process()) {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("ws-api: invalid configuration: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let file = match read_cost_file(path) {
+        Ok(bytes) => ws_costs::ManualFile::new(bytes),
+        Err(err) => {
+            eprintln!("ws-api: cannot read {path}: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("ws-api: cannot start the async runtime: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let entered = runtime.block_on(async {
+        let pool = ws_app::connect(&config, "ws-api-costs")
+            .await
+            .map_err(|err| format!("cannot connect to the database: {err}"))?;
+        let result = async {
+            ws_app::registry()
+                .map_err(|err| err.to_string())?
+                .migrate(&pool)
+                .await
+                .map_err(|err| format!("cannot migrate the database: {err}"))?;
+            let now = ws_costs::Clock::now(&ws_costs::SystemClock);
+            ws_costs::take_in(&pool, &file, now)
+                .await
+                .map_err(|err| match err {
+                    ws_costs::TakeInError::Refused(_) => {
+                        format!("the cost ledger took in nothing from {path}:\n{err}")
+                    }
+                    ws_costs::TakeInError::Database(_) | ws_costs::TakeInError::Internal(_) => {
+                        format!("the cost ledger took in nothing: {err}")
+                    }
+                })
+        }
+        .await;
+        pool.close().await;
+        result
+    });
+    match entered {
+        Ok(taken) => {
+            println!(
+                "ws-api: {} entries added to the cost ledger, {} were in it already",
+                taken.added, taken.already
+            );
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("ws-api: {err}");
             ExitCode::FAILURE
         }
     }

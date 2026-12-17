@@ -490,6 +490,90 @@ fn rejects_unknown_arguments() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
 }
 
+/// Runs `ws-api --enter-costs` on the file `text`, with only the database
+/// setting.
+fn enter_costs(database_url: &str, dir: &TempDir, text: &str) -> std::process::Output {
+    dir.write("costs.jsonl", text.as_bytes());
+    Command::new(env!("CARGO_BIN_EXE_ws-api"))
+        .arg("--enter-costs")
+        .arg(dir.path().join("costs.jsonl"))
+        .env_clear()
+        .env("DATABASE_URL", database_url)
+        .output()
+        .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"))
+}
+
+/// `ws-api --enter-costs FILE` migrates the database, takes the file in
+/// once, says what it did, and takes in nothing from a file with a bad
+/// line, which it names.
+#[sqlx::test(migrations = false)]
+async fn enter_costs_takes_a_file_in_once_and_names_a_bad_line(pool: PgPool) {
+    let url = database_url(&pool);
+    let dir = TempDir::new();
+    let good = "\
+{\"id\": \"servers\", \"month\": \"2020-01\", \"category\": \"infrastructure\", \"amount\": \"182.40\", \"currency\": \"EUR\"}
+{\"id\": \"credit\", \"corrects\": \"servers\", \"amount\": \"-2.40\", \"currency\": \"EUR\"}
+";
+    let first = enter_costs(&url, &dir, good);
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&first.stdout),
+        "ws-api: 2 entries added to the cost ledger, 0 were in it already\n"
+    );
+    let again = enter_costs(&url, &dir, good);
+    assert!(again.status.success(), "{again:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&again.stdout),
+        "ws-api: 0 entries added to the cost ledger, 2 were in it already\n"
+    );
+
+    let bad = "\
+{\"id\": \"fees\", \"month\": \"2020-01\", \"category\": \"payment_fees\", \"amount\": \"1.00\", \"currency\": \"EUR\"}
+{\"id\": \"servers\", \"month\": \"2020-01\", \"category\": \"infrastructure\", \"amount\": \"100.00\", \"currency\": \"EUR\"}
+";
+    let refused = enter_costs(&url, &dir, bad);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("took in nothing"), "{stderr}");
+    assert!(
+        stderr.contains("line 2: the ledger holds an entry servers with other values"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("line 1"), "{stderr}");
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM costs.ledger_entries ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(ids, ["credit", "servers"]);
+
+    let missing = Command::new(env!("CARGO_BIN_EXE_ws-api"))
+        .arg("--enter-costs")
+        .arg(dir.path().join("missing.jsonl"))
+        .env_clear()
+        .env("DATABASE_URL", &url)
+        .output()
+        .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("cannot read"));
+}
+
+/// The running hub closes the cost month that ended, at start: it stores
+/// the number of accounts once.
+#[sqlx::test(migrations = false)]
+async fn the_hub_closes_the_cost_month_that_ended(pool: PgPool) {
+    let mut server = Server::start(&database_url(&pool));
+    let closed = server.wait_for_log("cost month closed");
+    assert_eq!(closed["fields"]["accounts"], 0, "{closed}");
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM costs.month_accounts")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(rows, 1);
+    server.terminate();
+    let status = server.wait_for_exit();
+    assert!(status.success(), "ws-api exited with {status}");
+}
+
 /// With hosted storage off, the background task still runs: the first run
 /// at startup removes a grant that expired by the hub clock plus the
 /// allowed skew, and keeps one that has not.
