@@ -13,6 +13,7 @@
 // No route may be active in this file: while one is, Playwright answers
 // every preflight itself.
 
+import { request as httpRequest } from "node:http";
 import type { CDPSession, Page } from "@playwright/test";
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
@@ -35,10 +36,11 @@ import { png } from "@whitespace/crypto/test-png";
 import { expect, test } from "../fixtures";
 import { openApp } from "../support/app";
 
-// Two grants an account may get in ten minutes: the third answers 429.
+// Four grants an account may get in ten minutes: the fifth answers 429.
+// One upload an account may run at once at the provider.
 test.use({
   hubOrigin: "other",
-  hubEnv: { WS_API_RATE_LIMIT_MEDIA_GRANT: "account=2/600" },
+  hubEnv: { WS_API_RATE_LIMIT_MEDIA_GRANT: "account=4/600", WS_STORAGE_MAX_UPLOADS: "1" },
 });
 
 /** The response headers the client reads: the API client's and the publisher's. */
@@ -184,6 +186,33 @@ function fromPage(page: Page, seen: Seen[], blocked: string[]): FetchFunction {
 
 function fromBase64Text(text: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+}
+
+/**
+ * Starts an upload from the test's own process that the provider has
+ * admitted and that sends no byte of its body until `release`. It asks
+ * for `100 Continue`, which the provider sends only once it has reserved
+ * the upload and reads the body, so the promise settles with the upload
+ * running.
+ */
+function heldUpload(url: string, grant: string, size: number): Promise<{ release(): void }> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(url, {
+      method: "POST",
+      headers: {
+        "Whitespace-Grant": grant,
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(size),
+        Expect: "100-continue",
+      },
+    });
+    request.on("continue", () => resolve({ release: () => request.destroy() }));
+    request.on("response", (response) =>
+      reject(new Error(`the provider answered the held upload: ${response.statusCode}`)),
+    );
+    request.on("error", reject);
+    request.flushHeaders();
+  });
 }
 
 function draft(crypto: WhitespaceCrypto, image: Uint8Array) {
@@ -332,7 +361,53 @@ test("Chromium sends every media request of the client to a hub on another origi
     await abandonPost({ client, clock: systemClock, pending: held, save: drafts.save }),
   ).toEqual({ kind: "abandoned" });
 
-  // The third grant in ten minutes: 429, and the wait comes from Retry-After.
+  // An upload while another of the account runs: the provider answers
+  // 429, and the wait comes from its Retry-After, which the page can read
+  // (checked with every other header below). The other upload runs from
+  // the test's process, on a grant the page does not see.
+  const busy = png(16, 16, 44);
+  const busyDrafts = new MemoryPendingStore();
+  const other = png(16, 16, 45);
+  const otherGrant = await createApiClient({
+    baseUrl: stack.hubUrl,
+    signer: session.signer(),
+    allowCleartextSigning: true,
+  }).post("/media/grants", {
+    body: {
+      content_id: Buffer.from(crypto.contentId(other)).toString("hex"),
+      size: other.length,
+      media_type: 1,
+      role: 1,
+    },
+  });
+  if (!otherGrant.ok) throw new Error(`no grant: ${otherGrant.error.kind}`);
+  const running: { release(): void }[] = [];
+  const crowded: FetchFunction = async (input, init) => {
+    if (init.method === "POST" && String(input).endsWith("/v1/uploads")) {
+      running.push(await heldUpload(String(input), otherGrant.data.grant, other.length));
+    }
+    return fetch(input, init);
+  };
+  const waited = await publishPost({
+    crypto,
+    session,
+    client,
+    fetch: crowded,
+    clock: systemClock,
+    pending: busyDrafts.put(draft(crypto, busy)),
+    bytes: async () => busy,
+    save: busyDrafts.save,
+  });
+  for (const upload of running) upload.release();
+  expect(running).toHaveLength(1);
+  const crowdedAnswer = sent.find((s) => s.url.endsWith("/v1/uploads") && s.status === 429);
+  const providerWait = Number(crowdedAnswer?.answer["retry-after"]);
+  expect(Number.isInteger(providerWait) && providerWait > 0, "the provider sent Retry-After").toBe(
+    true,
+  );
+  expect(waited).toMatchObject({ kind: "retry", reason: "rate_limited", after: providerWait });
+
+  // The fifth grant in ten minutes: 429, and the wait comes from Retry-After.
   const third = png(16, 16, 43);
   const limited = await publish(draft(crypto, third), third);
   const refusal = sent.find((s) => s.url.endsWith("/media/grants") && s.status === 429);
@@ -366,6 +441,8 @@ test("Chromium sends every media request of the client to a hub on another origi
     "PUT /media/manifests/{id} 201",
     "GET /posts/{id} 404",
     "DELETE /media/manifests/{id} 204",
+    "POST /media/grants 200",
+    "POST /hosted-storage/v1/uploads 429",
     "POST /media/grants 429",
   ]);
 

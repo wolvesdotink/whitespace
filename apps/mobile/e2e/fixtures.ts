@@ -107,8 +107,10 @@ function sharedStack(): Stack {
  * only `origins`. A network log line does not fail the test when it is about
  * a hub request on those origins (the hub's 404 for `GET /profiles/me`
  * before the account has a profile, its 409 for a taken handle, its 429, a
- * refused connection in hub-down), since the specs assert what the person
- * sees, or about a request the gate refused, which the guard reports
+ * refused connection in hub-down) or a request to the provider the hub
+ * runs under `/hosted-storage/` (its 429 for an upload while another
+ * runs), since the specs assert what the person sees and what the client
+ * returns, or about a request the gate refused, which the guard reports
  * itself. Any other, such as for a file of the app that is missing, does.
  */
 export function guardFor(gate: Gate, origins: readonly string[], requests: string[]): Guard {
@@ -120,7 +122,10 @@ export function guardFor(gate: Gate, origins: readonly string[], requests: strin
     if (gate.refused(location)) return true;
     try {
       const url = new URL(location);
-      return allowed.has(url.origin) && isHubRequest(url);
+      return (
+        allowed.has(url.origin) &&
+        (isHubRequest(url) || url.pathname.startsWith("/hosted-storage/"))
+      );
     } catch {
       return false;
     }

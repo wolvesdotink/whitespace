@@ -228,7 +228,7 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | upload | 204 | held | fake; real |
 | upload | no answer | `HEAD`: 200 is held, otherwise `retry`, `network` (binding section 5.5) | fake; real (a body cut in half) |
 | upload | 409 `grant_in_use` | `HEAD`: 200 is held; 404 counts a round and gives `retry`, `upload_running`; the third round asks for a new grant | fake; real (a grant used twice) |
-| upload | 429 `rate_limited`, 503 `unavailable` | `retry` with `Retry-After`, at most until the grant expires and at most 300 | fake; real (uploads at once) |
+| upload | 429 `rate_limited`, 503 `unavailable` | `retry` with `Retry-After`, at most until the grant expires and at most 300 | fake; real (uploads at once, also from a page in Chromium) |
 | upload | 409 `reservation_lost`, 408 `request_timeout`, 500 `provider_failure`, other 5xx | `retry`, `unavailable` | fake |
 | upload | 422 `size_mismatch`, `hash_mismatch` | `retry`, `unexpected`: the bytes matched here, so the way changed them. Counted per original across grants and runs (`altered`); the third gives `refused`, `bytes_altered` | fake |
 | upload | 403 `delisted`, 403 `account_not_served`, 413 `too_large`, 400 `unknown_media_type` | `refused` with the code, naming the original | fake |
