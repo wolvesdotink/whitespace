@@ -184,13 +184,13 @@ This package holds the client side of media below the app's screens: signing man
 | Function | What it does |
 |---|---|
 | `preparePost(crypto, draft)` | Checks a `PostDraft` with `checkPostDraft` and returns a `PendingPost`, or the first fault with its block. |
-| `revisePost(crypto, pending, draft)` | A changed draft as a new `PendingPost`. A change of text keeps the manifest; a change of images gives it up. Refused once a post is signed. |
-| `publishPost(options)` | Advances a `PendingPost` from wherever it stopped. Returns `published`, `retry` with a reason and the seconds to wait, `refused` with a code, its objects and its block, or `aborted`. |
-| `abandonPost(client, pending)` | Deletes the manifests of a pending post at the hub. Says `published` if the hub keeps one for a post. |
+| `revisePost(crypto, pending, draft)` | A changed draft as a new `PendingPost`. A change of text keeps the manifest; a change of images gives it up. Refused while a signed post may be at the hub, and after an abandon. |
+| `publishPost(options)` | Advances a `PendingPost` from wherever it stopped. Returns `published`, `retry` with a reason and the seconds to wait, `refused` with a code, its objects and its block, `aborted`, `superseded` when another run or an abandon took the value, or `abandoned`. |
+| `abandonPost({ client, pending, save })` | Takes the value, asks the hub for a signed post, and deletes the manifests of the pending post. Says `published` if the hub has the post or keeps a manifest for it. |
 | `imagesOf(post, displayHints)` | The image blocks of a `VerifiedPost` with what the signed manifest says of each, and the hub's hints as `hub`. |
 | `hintsFit(hints, width, height)` | Whether the hub's hints agree with the decoded image. |
 | `directoryAddresses(client, viewer)` | The base URLs of a provider from `GET /directory/providers/{provider_id}`, verified with the hub directory key. |
-| `downloadImage({ crypto, image, addresses })` | The bytes of an original, only after their size and content id match, or every attempt and how it failed. |
+| `downloadImage({ crypto, image, addresses })` | The bytes of an original, only after their size and content id match, or every attempt and how it failed. Each attempt has time limits (`downloadLimits`). |
 
 ### Signing
 
@@ -217,11 +217,17 @@ Decision: the hints stay apart from the signed facts, named as the hub's. Reject
 - `delisted`, `account_not_served`, `too_large`, `unknown_media_type`: `refused`, naming the original.
 - Registration refusals with `objects` (`objects_missing`, `size_mismatch`, `hash_mismatch`): those originals are uploaded again under new grants, once per run, then the same manifest is registered. Scan refusals such as `image_location_metadata` come back as `refused` with their objects.
 - `storage_full` and the other hub codes: `refused` with the code. The codes are typed: `mediaProblemCodes` and `postProblemCodes` of `@whitespace/api-client`.
+- `wrong_signer` for the request (401) or for what the device signed (403): `refused` with `device_not_accepted`. The device was signed out or revoked.
+- A request time or a signed time outside the hub's window (401 `expired` or `not_yet_valid`, 422 `not_yet_valid`), or a grant from this run that has already expired by the device clock: `refused` with `device_clock`. The run asks for at most one grant per original for a grant it found expired, so a device clock far ahead of the hub's never loops.
 - The hub not ready (`unavailable`, `busy`, `hub_key_unusable`, 5xx): `retry` with `unavailable`.
 
 `signal` aborts any step and ends the run with `aborted` and the value where it stopped. `onProgress` reports the stage and how many originals and bytes the provider holds.
 
-`downloadImage` fetches `{base}/v1/objects/{content id}` from each address of each location in order. It streams the body into an `ObjectCheck`, stops reading as soon as more bytes arrive than the manifest states, and hands out bytes only after `finish` passed. A platform without response streams, such as React Native's `fetch`, reads the whole body first and checks it the same way. An unsafe address, no answer, another status, a wrong size or hash moves on to the next address; the result lists every attempt.
+`downloadImage` fetches `{base}/v1/objects/{content id}` from each address of each location in order. It streams the body into an `ObjectCheck`, stops reading as soon as more bytes arrive than the manifest states, and hands out bytes only after `finish` passed. An unsafe address, no answer, another status, a wrong size or hash, or an attempt past its time limit moves on to the next address; the result lists every attempt.
+
+Each attempt has two limits (`downloadLimits`): 30 seconds to the status and headers, and for the whole attempt 30 seconds plus the object's size at 32 KiB/s. The largest image the hub publishes is 64 MiB, the scanner's input limit: at 32 KiB/s that is 2048 seconds, so a weak mobile link (EDGE carries about 200 to 400 kbit/s) still finishes it, while a provider that sends a byte now and then is cut off once the time is up. A photo of 4 MiB gets 158 seconds. A minimum rate, rather than one fixed limit for every size, keeps a small image from waiting as long as the largest. The timers are injected (`timers`), so the tests read no clock.
+
+`downloadImage` needs a `fetch` whose responses have a readable `body`; without one it fetches nothing and returns `unsupported_platform`. A body read whole could be as large as a hostile provider likes, which binding section 8.6 forbids. The web build and Node have response streams. React Native's `fetch` has none: the native builds will use Expo's streaming `fetch` (`expo/fetch`), passed in as `fetch`, once they hold an account.
 
 Decision: progress is counted per original, not per byte. Rejected: byte progress of the upload body, which `fetch` does not report.
 
@@ -231,15 +237,70 @@ Decision: this module sends to `https:` addresses only, and `http:` only on loop
 
 ### Convergence
 
-`PendingPost` holds everything a retry needs and is plain JSON: the blocks, the provider of the grants, each upload's state, the signed manifest and whether the hub accepted it, the signed post, and the manifests it gave up. The app's draft store owns it. `publishPost` calls `save` with each new value before any request that value describes, so a run that stops anywhere, a crash included, finds the manifest and post it may have sent and sends the same ones again. The manifest and the post are signed once; a second run sends the same envelopes and the hub answers 200. An object the provider holds is never uploaded again.
+`PendingPost` holds everything a retry needs and is plain JSON: its revision, whether it was abandoned, the blocks, the provider of the grants, each upload's state, the signed manifest and whether the hub accepted it, the signed post, and the manifests it gave up. The app's draft store owns it. `publishPost` stores each new value before any request that value describes, so a run that stops anywhere, a crash included, finds the manifest and post it may have sent and sends the same ones again. The manifest and the post are signed once; a second run sends the same envelopes and the hub answers 200. An object the provider holds is never uploaded again.
+
+#### One run at a time
+
+Each value is one revision past the value it was made from, and `save` is a compare and set: the store keeps a value only if it still holds the revision before it, and answers whether it did (`SavePending`). `publishPost` and `abandonPost` take the value by storing it one revision on before their first request. A run or an abandon whose `save` answers false sends nothing more and ends with `superseded`. So of two runs on one value, the second stops at once; a run that read a newer value takes over, and the older stops at its next save. A run stores a value before every request that sends something new (a grant used, a manifest or a post signed), so a request the older run still has in flight repeats something the newer run's value holds, and the hub and the provider take a repeat as one.
+
+What the contract asks of a store:
+
+- One tab: the check and the write happen with no `await` between them, so two calls at once are ordered. The app's draft store lives in memory per tab, and this is all it needs. The tests prove this case: two runs at once, a run that takes over from a running one, and an abandon during a run, all on one in-memory store (`test/drafts.ts`).
+- A store shared between tabs, should one come: the compare and the write must be one transaction of the shared storage, such as one IndexedDB `readwrite` transaction, which the browser runs alone against every other tab. No test here proves that; the tests of that store must.
+
+Decision: the claim is a revision in the value and a compare and set in the store. Rejected: a Web Lock per draft, which React Native and Node do not have, and which says nothing to a run in a tab that never asked for it.
+
+#### The state machine
+
+Each original: `needs_grant`, `granted` (with `sent` once an upload under it may have reached the provider, and the rounds of `grant_in_use`), `held`. The manifest: none, signed, registered. The post: none, signed. Beside them, the retired manifests and `abandoned`.
+
+| Request | Sent when | Answer | Lost answer |
+|---|---|---|---|
+| `DELETE /media/manifests/{id}` | at the start, for each retired manifest | 204 or `manifest_not_found`: removed from `retired` | `retry`, the manifest stays retired |
+| `POST /media/grants` | an original is `needs_grant` | `granted`, `sent` false. A grant that has already expired by the device clock: `device_clock` | `retry`; the next run asks again, and an unused grant expires |
+| `POST {base}/v1/uploads` | `granted`, after `sent` is stored | 204: `held`. See "Upload and download" for the other codes | `HEAD` at once: 200 is `held`, otherwise `retry` with `sent` kept |
+| `HEAD {base}/v1/objects/{id}` | `granted` with `sent` | 200: `held`. 404: upload | `retry` |
+| `PUT /media/manifests/{id}` | all `held`, the manifest signed and stored | 200 or 201: registered. `manifest_deleted`: `abandoned`, nothing new is signed | `retry`; the next run sends the same manifest |
+| `PUT /posts/{id}` | registered (or no images), the post signed and stored | 200 or 201: `published`. A refusal: by `postAnswers`, below | `retry`; the next run sends the same post |
+| `GET /posts/{id}` | by `abandonPost`, if a post is signed | 200: `published`. 404 `post_not_found`: go on | `retry` |
+
+A refusal of the post clears it only when the answer proves that the hub holds no copy and will take none. The first copy of a post, refused with a readable answer below 500 other than 429, proves that, as no other copy went out; `post_deleted` is the exception, as below. For a later copy, `postAnswers` in `src/publish.ts` holds the meaning of each code of the posts module, by the order of the hub's checks (posts module README, "Publishing"):
+
+| Code | A later copy refused with it means |
+|---|---|
+| `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`, `post_id_mismatch`, `bad_signature`, `wrong_account`, `expiring_manifest`, `unknown_source`, `media_mismatch` | not published: the check reads only the bytes, so every copy got the same answer |
+| `not_yet_valid` | not published: the hub clock never goes back |
+| `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long`, `unused_media`, `aspect_mismatch`, `media_not_scanned` | not published: step 6 comes after step 5, where a published post gets 200 |
+| `post_deleted` | published, and deleted since: the id never publishes again |
+| `wrong_signer`, `manifest_mismatch`, `expired` | unknown: they depend on records that change after the first copy (a key revoked or signed out, a manifest deleted, an expiry passed) |
+| `post_not_found`, `invalid_cursor`, `invalid_limit`, `account_deleted` | unknown: the route does not send them |
+| 401 with any code, 429, 5xx, a code this client does not know, no answer | unknown |
+| 413 | not published: the body limit reads only the bytes |
+
+While the post is kept, `revisePost` refuses with `post_signed`, and a `refused` result says so by its `pending.post`. `manifest_mismatch` and `media_not_scanned` register the same manifest again, at most twice per run, and send the same post.
 
 What may change after which step:
 
 - Before a manifest is signed, anything.
 - After the manifest is signed, the text and the language (`revisePost` keeps the manifest). A change of images gives the manifest up: it goes to `retired`, and the next run deletes it at the hub before it registers a new one. Uploads the provider holds stay `held`.
-- After the post is signed, nothing: `revisePost` refuses, because the hub may have published it.
+- While a signed post is kept, nothing: the hub may have published it.
+- After an abandon, nothing: `publishPost` answers `abandoned` and sends nothing, and `revisePost` refuses with `abandoned`.
 
-Abandoning a draft calls `abandonPost`, which deletes the manifest and every retired one. The provider then drops the bytes when their leases end. Uploads that no manifest names need nothing: their upload hold ends after six hours (storage protocol section 10.3). If the hub refuses the delete with `manifest_in_use`, the post was published, and `abandonPost` says so.
+#### Abandoning
+
+`abandonPost` takes the value (`abandoned`, one revision on), so no run publishes it from then on. If a post is signed, it asks the hub for it with the public `GET /posts/{post_id}`, which a device that was signed out can still send: a post the hub serves answers `published`, and only 404 `post_not_found` lets it go on. Then it deletes the manifest and every retired one. The provider drops the bytes when their leases end. Uploads that no manifest names need nothing: their upload hold ends after six hours (storage protocol section 10.3). If the hub refuses a delete with `manifest_in_use`, a post names the manifest, and `abandonPost` answers `published`. Any other failure answers `retry` with the value to abandon again.
+
+| State when abandoned | What `abandonPost` does |
+|---|---|
+| Nothing signed | deletes the retired manifests: `abandoned` |
+| Manifest signed or registered, no post | deletes it and the retired ones: `abandoned` |
+| Post signed (sent or not) | `GET /posts/{id}`: 200 is `published`; 404 goes on to delete the manifests, where `manifest_in_use` is `published` |
+| A run in flight | the run's next save fails, and it ends with `superseded`. A manifest registration or a post it has in flight: see below |
+| Already abandoned | the same steps again; deleted manifests count as gone |
+
+What remains possible after `abandoned`: a copy of the post that a run sent before the abandon took the value, still in flight, reaches the hub later. A post with images then finds its manifest deleted and is refused (`manifest_mismatch`): the hub orders a deletion and a publication of a post that names the manifest by the manifest's lock, so either the deletion sees the post (`manifest_in_use`, and the abandon answers `published`) or the publication sees no manifest. A text post can be published. The hub accepts the request that carries it until 300 seconds after the request's signed time by the hub clock, and refuses it with `expired` after that (identity protocol section 10.6). While the device clock is within the hub's window of 300 seconds, that is at most 600 seconds after the device sent it. A post the hub took but withholds, because the key that signed it was revoked at its receipt time, is not served either, so `abandonPost` finds it absent; for a post with images the manifest's `manifest_in_use` still says `published`.
+
+Decision: the abandon asks the hub before it gives anything up, as the app's "Edit the post" does for a text post. Rejected: answering from the value alone, which called a published text post abandoned.
 
 Decision: the app's draft store owns `PendingPost`, and the bytes stay with the app, read through `bytes(contentId)`. Rejected: a store of this package, which would be a second owner of the draft, and keeping the bytes in the value, which would copy every image into the draft store.
 
@@ -247,7 +308,7 @@ Decision: abandoning deletes the manifest. Rejected: leaving it, which keeps the
 
 ### What an observer sees
 
-- The hub sees what it already must: the grant request (content id, size, type, role), the manifest and the post, each signed by the device key. A reader's `GET /directory/providers/{provider_id}` names a provider, not an image.
+- The hub sees what it already must: the grant request (content id, size, type, role), the manifest and the post, each signed by the device key. A reader's `GET /directory/providers/{provider_id}` names a provider, not an image, and is sent like every read of a viewer: unsigned and without credentials (a test fails if it carries a signature), so the hub cannot tell which account asks.
 - The provider sees the upload with its grant, which names the account's device key, and the bytes. It never sees the account's request signature.
 - A download is a plain `GET` of a content id with `credentials: "omit"`, `referrerPolicy: "no-referrer"`, `cache: "no-store"` and `redirect: "error"` (`providerRequest`). It carries no account, no signature, no cookie and no identifying header, so the provider learns that some address fetched an object and nothing that links a reader to it. The hub does not see downloads at all.
 - Nothing relies on TLS for integrity: the bytes are checked against the signed content id, and the provider entry against the hub directory key.
