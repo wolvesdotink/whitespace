@@ -5,8 +5,9 @@
 // hub's hosted provider and verified before it shows.
 //
 // A post with images is a post: the reader likes one and takes the like
-// back with the control in its header, and the reader's own post with
-// images offers who likes it in its menu.
+// back with the control in its header. A new account that follows nobody
+// sees the image of its own post on its profile, and the post's menu
+// offers who likes it.
 //
 // The hosted provider answers on the hub's own origin, so the app calls the
 // hub there too and the guard lets exactly those two origins through.
@@ -216,20 +217,32 @@ test("another account's posts show their images on its page and in the feed, eac
   // The store shared by both screens fetched each image at most once.
   expect(reads.length).toBeGreaterThanOrEqual(4);
   expect(new Set(reads).size, `objects read twice: ${reads.join(", ")}`).toBe(reads.length);
+});
 
-  // The reader's own post with images has no like control: its menu leads
-  // to who likes it, above the deletion.
+test("a new account that follows nobody sees the image of its own post, and its menu @desktop", async ({
+  page,
+  stack,
+  shoot,
+}) => {
+  const crypto = await loadCrypto();
+  await signedInAccount(page);
   const mine = "My own view of the ridge.";
   const own = await (await ownAuthor(page, crypto, stack)).publish(mine, [
     { bytes: scene(800, 1000, 6), width: 800, height: 1000, altText: "A ridge in evening light." },
   ]);
   expect(own.kind).toBe("published");
-  // A new start reads the own posts with the one published meanwhile.
+  // A new start reads the own posts with the one published meanwhile. The
+  // feed comes first and is empty: the hub sends no key certificate with
+  // a page without posts.
   await openApp(page);
+  await openFeed(page);
+  await expect(page.getByRole("button", { name: text("feed.emptyAction") })).toBeVisible();
   await openProfile(page);
   const profileTimeline = page.getByTestId("own-timeline");
   await expect(profileTimeline.getByText(mine, { exact: true })).toBeVisible();
   await expectDrawn(page, "own-timeline", ["A ridge in evening light."]);
+  // The own post has no like control: its menu leads to who likes it,
+  // above the deletion.
   await expect(profileTimeline.getByTestId("like-control")).toHaveCount(0);
   await profileTimeline.getByRole("button", { name: text("postMenu.label") }).click();
   const menu = profileTimeline.getByTestId("post-menu");
