@@ -178,10 +178,29 @@ fn enter_costs(path: &str) -> ExitCode {
                 .check_migrated(&pool)
                 .await
                 .map_err(|err| {
+                    let advice = match &err {
+                        ws_core::Error::PendingMigration { .. } => {
+                            "Start the hub of this version first, which migrates the database, \
+                             then run this command again"
+                        }
+                        ws_core::Error::MissingMigration { .. } => {
+                            "The database is newer than this ws-api: run the command from the \
+                             version of the running hub"
+                        }
+                        ws_core::Error::ChecksumMismatch { .. } => {
+                            "A migration of this ws-api differs from the one the database \
+                             applied: run the command from the version of the running hub"
+                        }
+                        _ => {
+                            return format!(
+                                "the cost ledger took in nothing: cannot confirm that the \
+                                 database is at the version of this ws-api ({err})"
+                            );
+                        }
+                    };
                     format!(
                         "the cost ledger took in nothing: the database is not at the version \
-                         of this ws-api ({err}). Start the hub of this version first, which \
-                         migrates the database, then run this command again"
+                         of this ws-api ({err}). {advice}"
                     )
                 })?;
             let now = ws_costs::Clock::now(&ws_costs::SystemClock);

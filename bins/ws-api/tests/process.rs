@@ -567,27 +567,35 @@ async fn enter_costs_takes_a_file_in_once_and_names_a_bad_line(pool: PgPool) {
     assert!(String::from_utf8_lossy(&missing.stderr).contains("cannot read"));
 }
 
-/// `ws-api --enter-costs FILE` migrates nothing: on a database behind its
-/// version, or ahead of it, it says to start the hub of this version
-/// first, exits with 1, and takes in nothing.
+/// `ws-api --enter-costs FILE` migrates nothing. On a database behind its
+/// version it says to start the hub of this version first; on one ahead of
+/// it, or with a migration that differs, it says to run the command of the
+/// running hub's version. Each time it exits with 1 and takes in nothing.
 #[sqlx::test(migrations = false)]
 async fn enter_costs_refuses_a_database_not_at_its_version(pool: PgPool) {
     let url = database_url(&pool);
     let dir = TempDir::new();
     let line = "{\"id\": \"a\", \"month\": \"2020-01\", \"category\": \"other\", \"amount\": \"1.00\", \"currency\": \"EUR\"}\n";
-    let refused = |output: &std::process::Output| {
+    let refused = |output: &std::process::Output, advice: &str| {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("took in nothing"), "{stderr}");
-        assert!(
-            stderr.contains("Start the hub of this version first"),
-            "{stderr}"
-        );
+        assert!(stderr.contains(advice), "{stderr}");
         assert!(output.stdout.is_empty(), "{output:?}");
+    };
+    let entries = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM costs.ledger_entries")
+            .fetch_one(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
     };
 
     // Behind: a database no hub has migrated. The command creates nothing.
-    refused(&enter_costs(&url, &dir, line));
+    refused(
+        &enter_costs(&url, &dir, line),
+        "Start the hub of this version first, which migrates the database, then run this \
+         command again",
+    );
     let schemas: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_namespace WHERE nspname IN ('ws_core', 'costs')",
     )
@@ -596,8 +604,39 @@ async fn enter_costs_refuses_a_database_not_at_its_version(pool: PgPool) {
     .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(schemas, 0);
 
-    // Ahead: a newer hub applied a migration this binary does not have.
+    // Changed: the database applied another text of a migration this
+    // binary holds.
     migrate(&pool).await;
+    let checksum: String = sqlx::query_scalar(
+        "SELECT encode(checksum, 'hex') FROM ws_core.schema_migrations \
+         WHERE module = 'costs' AND version = 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let set_checksum = |checksum: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(
+                "UPDATE ws_core.schema_migrations SET checksum = decode($1, 'hex') \
+                 WHERE module = 'costs' AND version = 1",
+            )
+            .bind(checksum)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        }
+    };
+    set_checksum("00".to_owned()).await;
+    refused(
+        &enter_costs(&url, &dir, line),
+        "A migration of this ws-api differs from the one the database applied: run the \
+         command from the version of the running hub",
+    );
+    assert_eq!(entries().await, 0);
+    set_checksum(checksum).await;
+
+    // Ahead: a newer hub applied a migration this binary does not have.
     sqlx::query(
         "INSERT INTO ws_core.schema_migrations (module, version, name, checksum) \
          VALUES ('costs', 1000, 'from a later version', '\\x00')",
@@ -605,12 +644,12 @@ async fn enter_costs_refuses_a_database_not_at_its_version(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap_or_else(|err| panic!("{err}"));
-    refused(&enter_costs(&url, &dir, line));
-    let entries: i64 = sqlx::query_scalar("SELECT count(*) FROM costs.ledger_entries")
-        .fetch_one(&pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(entries, 0);
+    refused(
+        &enter_costs(&url, &dir, line),
+        "The database is newer than this ws-api: run the command from the version of the \
+         running hub",
+    );
+    assert_eq!(entries().await, 0);
 }
 
 /// The running hub closes the cost month that ended, at start: it stores

@@ -108,7 +108,7 @@ The operator hands the hub its costs in a file of JSON lines, one entry per line
 cargo run -p ws-api -- --enter-costs costs-2026-11.jsonl
 ```
 
-The command needs only `DATABASE_URL` and the other shared settings, and runs beside a running hub. Run it from the same version as the hub: it migrates nothing, and refuses a database that is not at the version of its own binary, behind or ahead, with exit status 1 and a message to start the hub of this version first. It takes in every entry of the file or none:
+The command needs only `DATABASE_URL` and the other shared settings, and runs beside a running hub. Run it from the same version as the hub: it migrates nothing, and refuses a database that is not at the version of its own binary with exit status 1. On a database behind it, such as a new installation, start the hub of this version once first. On one ahead of it, run the command from the version of the running hub. It takes in every entry of the file or none:
 
 ```text
 ws-api: 4 entries added to the cost ledger, 0 were in it already
