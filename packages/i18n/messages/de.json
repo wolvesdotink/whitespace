@@ -271,7 +271,7 @@
   "like.added": "Dir gefällt dieser Beitrag.",
   "like.removed": "Du hast dein „Gefällt mir“ zurückgenommen.",
   "like.gone": "Diesen Beitrag gibt es auf Whitespace nicht mehr. Er ist aus der Liste verschwunden.",
-  "like.accountDeleted": "Dein Konto wurde gelöscht.",
+  "like.accountDeleted": "Whitespace hat geantwortet, dass dein Konto gelöscht wurde.",
   "likers.open": "Wem dieser Beitrag gefällt",
   "likers.title": "Wem dein Beitrag gefällt",
   "likers.total": "{count, plural, one {# Person gefällt dieser Beitrag.} other {# Personen gefällt dieser Beitrag.}}",

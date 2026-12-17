@@ -271,7 +271,7 @@
   "like.added": "You like this post.",
   "like.removed": "You took back your like.",
   "like.gone": "This post is no longer on Whitespace, so it left the list.",
-  "like.accountDeleted": "Your account was deleted.",
+  "like.accountDeleted": "Whitespace answered that your account was deleted.",
   "likers.open": "Who likes this post",
   "likers.title": "Who likes your post",
   "likers.total": "{count, plural, one {# person likes this post.} other {# people like this post.}}",
