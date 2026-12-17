@@ -123,7 +123,6 @@ export async function readImage(
         return failed(failureOf(result.attempts));
     }
   }
-  if (signal.aborted) return { kind: "aborted" };
   const size = headerSize(result.bytes, mediaType);
   if (size === null) return failed("undecodable");
   if (!withinScanLimit(size)) return failed("too_large");

@@ -64,13 +64,26 @@ it("fetches no image before the list says which posts are on screen, then only t
   await renderFeed(memory.api);
   expect(fetched(memory)).toEqual([]);
   await onScreen(0, 0);
-  // The post on screen and two after it, three downloads at once.
+  // The post on screen and two after it.
   expect(fetched(memory)).toEqual([
     "GET /v1/objects/c0",
     "GET /v1/objects/c1",
     "GET /v1/objects/c2",
   ]);
 });
+
+it("fetches the image of the post one row above the screen, and none further up", async () => {
+  const memory = memoryApi(world());
+  await renderFeed(memory.api);
+  await onScreen(2, 2);
+  expect(fetched(memory)).toEqual([
+    "GET /v1/objects/c1",
+    "GET /v1/objects/c2",
+    "GET /v1/objects/c3",
+    "GET /v1/objects/c4",
+  ]);
+});
+
 
 it("holds the signed frame with the hub's blur until the bytes arrive, then draws them in it", async () => {
   const arrival = deferred<ImageRead>();
