@@ -40,7 +40,7 @@ beforeEach(() => {
 
 const BYTES = Uint8Array.of(1, 2, 3, 4, 5);
 
-it("puts the bytes in a Blob of the signed type and reports the decoded size", async () => {
+it("puts the bytes in a Blob of the signed type and reports the decoded size and the encoded bytes", async () => {
   const image = await webDecoder(BYTES, "image/webp");
   expect(made[0]?.type).toBe("image/webp");
   expect(made[0]?.size).toBe(5);

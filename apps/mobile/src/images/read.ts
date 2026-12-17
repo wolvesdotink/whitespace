@@ -33,7 +33,10 @@ export type DecodedImage = {
   /** The size as the platform shows it, after any orientation. */
   readonly width: number;
   readonly height: number;
-  /** The bytes held for it, for the owner's budget. */
+  /**
+   * The encoded bytes held for it, for the owner's budget. What the platform
+   * holds decoded while it draws the image is its own and not counted.
+   */
   readonly bytes: number;
   readonly release: () => void;
 };
