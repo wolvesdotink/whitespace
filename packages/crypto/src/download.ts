@@ -214,7 +214,8 @@ export type DownloadResult =
    * - `aborted`: the signal aborted the download.
    * - `unsupported_platform`: this platform's `fetch` gives no readable
    *   response body, so the size could not be held to the signed one while
-   *   reading. Nothing was fetched, or the attempt stopped at the headers.
+   *   reading. Nothing was read past the headers, unless the `fetch` read
+   *   the whole body before it resolved, as React Native's own does.
    */
   | {
       readonly ok: false;
@@ -227,8 +228,10 @@ export interface DownloadOptions {
   readonly image: Pick<VerifiedImage, "original" | "size" | "mediaType" | "locations">;
   readonly addresses: ProviderAddresses;
   /**
-   * Defaults to `globalThis.fetch`. Its responses must have a readable
-   * `body`: React Native's `fetch` has none, Expo's streaming `fetch` has.
+   * Defaults to `globalThis.fetch`. It must stream the body: Expo's
+   * runtime installs such a `fetch` as the global one. React Native's own
+   * `fetch` (`EXPO_PUBLIC_USE_RN_FETCH`) reads the whole body before it
+   * resolves, so the size cannot be held to the signed one: do not use it.
    */
   readonly fetch?: (input: string, init: RequestInit) => Promise<Response>;
   readonly signal?: AbortSignal;
