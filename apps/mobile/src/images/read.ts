@@ -156,11 +156,22 @@ type Attempts = Extract<DownloadResult, { ok: false }>["attempts"];
  * another try may change.
  */
 export function failureOf(attempts: Attempts): ImageFailure {
-  const outcomes = attempts.map((attempt) => attempt.outcome);
-  if (outcomes.length === 0) return "unreachable";
-  if (outcomes.some((o) => o === "network" || o === "timeout" || o === "status")) {
-    return "unreachable";
+  if (attempts.length === 0) return "unreachable";
+  let altered = false;
+  for (const { outcome } of attempts) {
+    switch (outcome) {
+      case "network":
+      case "timeout":
+      case "status":
+        return "unreachable";
+      case "hash_mismatch":
+      case "size_mismatch":
+        altered = true;
+        break;
+      case "unverified_entry":
+      case "unsafe_address":
+        break;
+    }
   }
-  if (outcomes.some((o) => o === "hash_mismatch" || o === "size_mismatch")) return "altered";
-  return "unlisted";
+  return altered ? "altered" : "unlisted";
 }
