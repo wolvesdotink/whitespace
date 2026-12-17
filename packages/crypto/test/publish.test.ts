@@ -438,6 +438,47 @@ describe("the provider's upload answers", () => {
     });
   });
 
+  // Binding section 5.4, row by row: what each refusal of an upload gives.
+  test.each([
+    [409, "reservation_lost", { kind: "retry", reason: "unavailable" }],
+    [408, "request_timeout", { kind: "retry", reason: "unavailable" }],
+    [500, "provider_failure", { kind: "retry", reason: "unavailable" }],
+    [422, "size_mismatch", { kind: "retry", reason: "unexpected" }],
+    [422, "hash_mismatch", { kind: "retry", reason: "unexpected" }],
+    [403, "delisted", { kind: "refused", refusal: { code: "delisted" } }],
+    [403, "account_not_served", { kind: "refused", refusal: { code: "account_not_served" } }],
+    [413, "too_large", { kind: "refused", refusal: { code: "too_large" } }],
+    [400, "unknown_media_type", { kind: "refused", refusal: { code: "unknown_media_type" } }],
+  ])("an upload refused with %i %s", async (status, code, expected) => {
+    const { world, run } = harness([first]);
+    world.once("POST provider:/v1/uploads", () => problem(status, code));
+    const result = await run(prepared(draftWith([first])));
+    expect(result).toMatchObject(expected);
+    if (result.kind === "refused") {
+      expect(result.refusal.objects).toEqual([crypto.contentIdText(first)]);
+    }
+    expect(world.sent("POST /media/grants")).toHaveLength(1);
+  });
+
+  test.each([
+    [400, "malformed"],
+    [400, "over_limit"],
+    [400, "unknown_version"],
+    [400, "unknown_critical_extension"],
+    [400, "unsupported_algorithm"],
+    [400, "wrong_structure_type"],
+    [403, "wrong_provider"],
+    [403, "wrong_signer"],
+    [403, "bad_signature"],
+    [403, "not_yet_valid"],
+    [403, "expired"],
+  ])("an upload whose grant is refused with %i %s asks for a new grant", async (status, code) => {
+    const { world, run } = harness([first]);
+    world.once("POST provider:/v1/uploads", () => problem(status, code));
+    expectPublished(await run(prepared(draftWith([first]))));
+    expect(world.sent("POST /media/grants")).toHaveLength(2);
+  });
+
   test("a delisted object needs the person", async () => {
     const { world, run } = harness([first]);
     world.once("POST provider:/v1/uploads", () => problem(403, "delisted"));

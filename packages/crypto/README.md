@@ -208,18 +208,45 @@ Decision: the hints stay apart from the signed facts, named as the hub's. Reject
 
 ### Upload and download
 
-`publishPost` uploads each original under a grant of `POST /media/grants` to the base URL the grant names, with the headers `Whitespace-Grant` and `Content-Type: application/octet-stream`. The bytes come from the app through `bytes(contentId)` and are hashed again before they go, so a file changed on disk ends in `bytes_changed`, not in a manifest that names other bytes. Failures:
+`publishPost` uploads each original under a grant of `POST /media/grants` to the base URL the grant names, with the headers `Whitespace-Grant` and `Content-Type: application/octet-stream`. The bytes come from the app through `bytes(contentId)` and are hashed again before they go, so a file changed on disk ends in `bytes_changed`, not in a manifest that names other bytes.
 
-- No answer: the run asks the provider with `HEAD` whether it holds the object, and moves on if it does (binding section 5.5). Otherwise `retry` with `network`.
-- `grant_in_use`: `HEAD`; a 404 counts a round, and after three rounds the run asks for a new grant.
-- An expired, refused or unknown grant: one new grant per original and run.
-- `rate_limited`, `unavailable`: `retry` with the `Retry-After` seconds, at most until the grant expires and at most 300.
-- `delisted`, `account_not_served`, `too_large`, `unknown_media_type`: `refused`, naming the original.
-- Registration refusals with `objects` (`objects_missing`, `size_mismatch`, `hash_mismatch`): those originals are uploaded again under new grants, once per run, then the same manifest is registered. Scan refusals such as `image_location_metadata` come back as `refused` with their objects.
-- `storage_full` and the other hub codes: `refused` with the code. The codes are typed: `mediaProblemCodes` and `postProblemCodes` of `@whitespace/api-client`.
-- `wrong_signer` for the request (401) or for what the device signed (403): `refused` with `device_not_accepted`. The device was signed out or revoked.
-- A request time or a signed time outside the hub's window (401 `expired` or `not_yet_valid`, 422 `not_yet_valid`), or a grant from this run that has already expired by the device clock: `refused` with `device_clock`. The run asks for at most one grant per original for a grant it found expired, so a device clock far ahead of the hub's never loops.
-- The hub not ready (`unavailable`, `busy`, `hub_key_unusable`, 5xx): `retry` with `unavailable`.
+Each answer and the result it gives. "Fake" names a test of `test/publish.test.ts` against the fake hub of `test/world.ts`, "real" one of `test/limits.hub.test.ts` or `test/media.hub.test.ts` against `ws-api`'s test hub and its hosted provider. Codes the hub answers come back typed: `mediaProblemCodes` and `postProblemCodes` of `@whitespace/api-client`.
+
+| Request | Answer | Result | Tests |
+|---|---|---|---|
+| any hub request | 401 or 403 `wrong_signer`: the request's key, or the key that signed the manifest or post | `refused`, `device_not_accepted`: the device was signed out or revoked | fake |
+| any hub request | 401 `expired` or `not_yet_valid`, 422 `not_yet_valid`: a time outside the hub's window of 300 seconds | `refused`, `device_clock` | fake |
+| any hub request | 429 `rate_limited` | `retry`, `rate_limited`, with the `Retry-After` seconds | fake; real (grants) |
+| any hub request | 5xx, `unavailable`, `busy`, `hub_key_unusable` | `retry`, `unavailable` | fake |
+| any hub request | no answer | `retry`, `network` (the upload asks first, below) | fake |
+| `POST /media/grants` | 200 with an `https:` base URL, or `http:` on loopback | upload | fake; real |
+| `POST /media/grants` | 200 with any other base URL | `refused`, `unsafe_address` | fake |
+| `POST /media/grants` | 409 `storage_full` | `refused`, no objects | fake; real |
+| `POST /media/grants` | 503 `hosted_storage_off` | `retry`, `unavailable` | fake |
+| `POST /media/grants` | a grant that has already expired by the device clock | `refused`, `device_clock`, naming the original. At most one more grant per original and run, so a clock far ahead of the hub's never loops | fake |
+| upload | 204 | held | fake; real |
+| upload | no answer | `HEAD`: 200 is held, otherwise `retry`, `network` (binding section 5.5) | fake; real (a body cut in half) |
+| upload | 409 `grant_in_use` | `HEAD`: 200 is held; 404 counts a round and gives `retry`, `upload_running`; the third round asks for a new grant | fake; real (a grant used twice) |
+| upload | 429 `rate_limited`, 503 `unavailable` | `retry` with `Retry-After`, at most until the grant expires and at most 300 | fake; real (uploads at once) |
+| upload | 409 `reservation_lost`, 408 `request_timeout`, 500 `provider_failure`, other 5xx | `retry`, `unavailable` | fake |
+| upload | 422 `size_mismatch`, `hash_mismatch` | `retry`, `unexpected`: the bytes matched here, so the way changed them | fake |
+| upload | 403 `delisted`, 403 `account_not_served`, 413 `too_large`, 400 `unknown_media_type` | `refused` with the code, naming the original | fake |
+| upload | 400 format codes, 403 `wrong_provider`, `wrong_signer`, `bad_signature`, `not_yet_valid`, `expired`, any other | a new grant, once per original and run, then `refused`, `unexpected` | fake |
+| `PUT /media/manifests/{id}` | 200 or 201 | registered | fake; real |
+| `PUT /media/manifests/{id}` | 422 `objects_missing`, `size_mismatch`, `hash_mismatch` with `objects` | those originals again under new grants, once per run, then the same manifest | fake |
+| `PUT /media/manifests/{id}` | 422 scan refusals (`image_location_metadata` and the others of the media module) | `refused` with the code, naming the images | fake; real, one test per code |
+| `PUT /media/manifests/{id}` | 409 `manifest_deleted` | `abandoned`; nothing new is signed | fake |
+| `PUT /media/manifests/{id}` | 409 `storage_full`, 422 `media_type_not_supported` and every other code | `refused` with the code and its `objects` | fake |
+| `PUT /posts/{id}` | 200 or 201 | `published` | fake; real |
+| `PUT /posts/{id}` | 409 `manifest_mismatch`, 422 `media_not_scanned` | the same manifest registered again, at most twice per run, and the same post | fake |
+| `PUT /posts/{id}` | any other refusal | `refused` with the code; the post is kept or cleared by "Convergence" below | fake, one test per row |
+| `DELETE /media/manifests/{id}` | 204, 404 `manifest_not_found` | gone | fake; real |
+| `DELETE /media/manifests/{id}` | 409 `manifest_in_use`, by `abandonPost` | `published` | fake |
+| `GET /posts/{id}`, by `abandonPost` | 200 | `published` | fake; real |
+| `GET /posts/{id}`, by `abandonPost` | 404 `post_not_found` | the manifests are deleted | fake; real |
+| `GET /posts/{id}`, by `abandonPost` | anything else | `retry` | fake |
+
+The real hub reaches no answer the fake covers alone without a wait or a fault the test cannot cause: an expired grant at the provider needs 15 minutes, and `reservation_lost` and `provider_failure` need a failing store.
 
 `signal` aborts any step and ends the run with `aborted` and the value where it stopped. `onProgress` reports the stage and how many originals and bytes the provider holds.
 
