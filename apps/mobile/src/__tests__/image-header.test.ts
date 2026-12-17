@@ -87,6 +87,9 @@ it.each([
     bytes([...png(1, 1, 1).subarray(0, 12)], "IDAT", new Array(12).fill(0)),
     "image/png",
   ],
+  ["a PNG that states a width of 0", png(0, 9, 1), "image/png"],
+  ["a JPEG that states a height of 0", jpeg(16, 0), "image/jpeg"],
+  ["a lossy WebP that states a width of 0", lossy(0, 9), "image/webp"],
 ])("refuses %s", (_, image, type) => {
   expect(headerSize(image, type)).toBeNull();
 });
@@ -139,8 +142,6 @@ it("reads the header of a JPEG whose bytes sit inside a larger buffer", () => {
 it.each([
   [{ width: 8192, height: 8192 }, true],
   [{ width: 8193, height: 8192 }, false],
-  [{ width: 0, height: 100 }, false],
-  [{ width: 100, height: 0 }, false],
   [{ width: 65535, height: 65535 }, false],
 ])("holds %o to the hub's scan limit: %s", (size, within) => {
   expect(withinScanLimit(size)).toBe(within);

@@ -140,6 +140,14 @@ it("does not decode matched bytes that state more pixels than the hub's scan acc
   expect(decoder).not.toHaveBeenCalled();
 });
 
+it("says that bytes whose header states a side of 0 could not be opened, not that they are too large", async () => {
+  const flat = png(1, 1, 1);
+  new DataView(flat.buffer).setUint32(16, 0);
+  const { run, decoder } = setup({ ok: true, bytes: flat, mediaType: "image/png" });
+  expect(await run()).toEqual({ kind: "failed", failure: "undecodable" });
+  expect(decoder).not.toHaveBeenCalled();
+});
+
 it("says that bytes the platform cannot decode could not be opened", async () => {
   const { run } = setup({ ok: true, bytes: PNG, mediaType: "image/png" }, async () => null);
   expect(await run()).toEqual({ kind: "failed", failure: "undecodable" });

@@ -18,9 +18,15 @@ export type HeaderSize = { readonly width: number; readonly height: number };
 /**
  * The size the header of `bytes` states, read as `mediaType` and nothing
  * else, or `null` when the bytes do not start as that type says or state
- * no size. Never sniffs: PNG bytes under `image/jpeg` give `null`.
+ * no size, as a side of 0 states none. Never sniffs: PNG bytes under
+ * `image/jpeg` give `null`.
  */
 export function headerSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
+  const size = statedSize(bytes, mediaType);
+  return size === null || size.width === 0 || size.height === 0 ? null : size;
+}
+
+function statedSize(bytes: Uint8Array, mediaType: string): HeaderSize | null {
   switch (mediaType) {
     case "image/png":
       return pngSize(bytes);
@@ -33,9 +39,9 @@ export function headerSize(bytes: Uint8Array, mediaType: string): HeaderSize | n
   }
 }
 
-/** Whether `size` is one the hub's scan accepts: no side 0, at most `HUB_IMAGE_MAX_PIXELS`. */
+/** Whether a size `headerSize` read is one the hub's scan accepts: at most `HUB_IMAGE_MAX_PIXELS`. */
 export function withinScanLimit(size: HeaderSize): boolean {
-  return size.width > 0 && size.height > 0 && size.width * size.height <= HUB_IMAGE_MAX_PIXELS;
+  return size.width * size.height <= HUB_IMAGE_MAX_PIXELS;
 }
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
