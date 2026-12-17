@@ -1,3 +1,4 @@
+import type { ComponentRef, Ref } from "react";
 import { Platform, Pressable } from "react-native";
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
@@ -28,6 +29,8 @@ export type IconButtonProps = {
    */
   disabled?: boolean;
   testID?: string;
+  /** The pressable view, for a screen that moves focus back to the button. */
+  ref?: Ref<ComponentRef<typeof Pressable>>;
 };
 
 /**
@@ -42,6 +45,7 @@ export function IconButton({
   expanded,
   disabled = false,
   testID,
+  ref,
 }: IconButtonProps) {
   const theme = useTheme();
   const surface = useSurface();
@@ -59,6 +63,7 @@ export function IconButton({
         : { "aria-selected": active };
   return (
     <Pressable
+      ref={ref}
       testID={testID}
       role="button"
       aria-label={label}

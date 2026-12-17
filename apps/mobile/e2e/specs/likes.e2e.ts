@@ -142,6 +142,18 @@ test("a reader likes and takes back a post in the feed, and only its author sees
   await shoot(ada.page, "profile with the post's menu open");
   await walkScreen(ada.page, "profile with the post's menu open");
   await axe(ada.page, "profile with the post's menu open");
+  // Escape closes the menu from inside it, and focus goes to its button.
+  const options = ada.page
+    .getByTestId("own-timeline")
+    .getByRole("button", { name: text("postMenu.label") });
+  await options.focus();
+  await tabTo(ada.page, new RegExp(`^link "${text("likers.open")}"$`), 1);
+  await ada.page.keyboard.press("Escape");
+  await expect(ada.page.getByTestId("post-menu")).toHaveCount(0);
+  await expect(options).toHaveAttribute("aria-expanded", "false");
+  await expect(options).toBeFocused();
+  await ada.page.keyboard.press("Enter");
+  await expect(options).toHaveAttribute("aria-expanded", "true");
   await followToLikers(ada.page, "keyboard");
   const list = ada.page.getByTestId("people-timeline");
   await expect(list.getByText(text("likers.total", { count: 1 }), { exact: true })).toBeVisible();
@@ -150,6 +162,12 @@ test("a reader likes and takes back a post in the feed, and only its author sees
   await shoot(ada.page, "who likes the post");
   await walkScreen(ada.page, "who likes the post");
   await axe(ada.page, "who likes the post");
+  // Back on the profile, the menu is closed and focus is on its button.
+  await ada.page.getByRole("button", { name: text("common.back") }).click();
+  await expect(options).toBeVisible();
+  await expect(options).toHaveAttribute("aria-expanded", "false");
+  await expect(ada.page.getByTestId("post-menu")).toHaveCount(0);
+  await expect(options).toBeFocused();
 
   // Taking the like back.
   await like.click();
