@@ -41,11 +41,11 @@ jobs:
     # released with, so a failure there would more likely be Expo's or React
     # Native's than ours.
     runs-on: macos-26
-    # A guess, not a measurement: the first run on a hosted runner will tell.
-    # A cold build should take about 20 to 25 minutes on the 3 cores of the
-    # standard runner, a warm one only a few minutes less, as the cache holds
-    # downloads, not compiled code. The limit leaves room for a slow cold run.
-    timeout-minutes: 60
+    # The first run, with an empty cache, took 18 minutes on the standard
+    # runner: 15 in xcodebuild and 1.5 in pod install. The cache holds
+    # downloads, not compiled code, so a warm run saves at most the 1.5. The
+    # limit is about twice the cold run, for a slow runner.
+    timeout-minutes: 40
     env:
       # Expo CLI sends anonymous usage data unless this is set.
       EXPO_NO_TELEMETRY: "1"
