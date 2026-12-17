@@ -1,5 +1,5 @@
-import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useFocusEffect, useRouter } from "expo-router";
+import { type LinkTarget, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
@@ -7,6 +7,7 @@ import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { listMore, listStatus } from "../page/lists";
 import { BylineView, Timeline, type TimelineByline, type TimelineStatus } from "../page/Timeline";
@@ -51,7 +52,7 @@ export type PeopleSource = { list: ListKind } | { list: "likers"; post: string }
 export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSource) {
   const intl = useIntl();
   const theme = useTheme();
-  const router = useRouter();
+  const linkTo = useLinkTo();
   const leave = useLeave();
   const kind = source.list;
   const { followStore, ownPosts, announcer } = storesFor(api);
@@ -102,7 +103,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
         kind: "row" as const,
         row: (
           <PersonRow
-            byline={bylineOf(person, intl, (handle) => router.push(pageHref(handle, person.id)))}
+            byline={bylineOf(person, intl, (handle) => linkTo(pageHref(handle, person.id)))}
             {...(kind === "followers" && {
               remove: async (name: string) => {
                 const answer = await api.removeFollower(person.id);
@@ -118,7 +119,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
           />
         ),
       })),
-    [snapshot.items, intl, router, kind, api, list, announcer],
+    [snapshot.items, intl, linkTo, kind, api, list, announcer],
   );
 
   const title =
@@ -218,7 +219,11 @@ async function withBylines(
   return { ok: true, value: { items: people, nextCursor: page.nextCursor } };
 }
 
-function bylineOf(person: Person, intl: IntlShape, open: (handle: string) => void): TimelineByline {
+function bylineOf(
+  person: Person,
+  intl: IntlShape,
+  open: (handle: string) => LinkTarget,
+): TimelineByline {
   const { byline } = person;
   switch (byline.kind) {
     case "profile": {
@@ -232,7 +237,7 @@ function bylineOf(person: Person, intl: IntlShape, open: (handle: string) => voi
             { id: "feed.openAuthor" },
             { name: isolate(name), handle: isolate(profile.handle) },
           ),
-          onPress: () => open(profile.handle),
+          ...open(profile.handle),
         },
       };
     }

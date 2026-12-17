@@ -99,7 +99,7 @@ describe("Timeline", () => {
               byline: {
                 name: LONG_NAME,
                 handle: "@aurelia",
-                open: { label: `Open the page of ${LONG_NAME}`, onPress },
+                open: { label: `Open the page of ${LONG_NAME}`, href: "/u/long", onPress },
               },
             },
           ]),
@@ -122,7 +122,10 @@ describe("Timeline", () => {
         timeline([
           {
             ...post("a", "Hello"),
-            byline: { name: LONG_NAME, open: { label: `Open the page of ${LONG_NAME}`, onPress } },
+            byline: {
+              name: LONG_NAME,
+              open: { label: `Open the page of ${LONG_NAME}`, href: "/u/long", onPress },
+            },
           },
         ]),
       ),
