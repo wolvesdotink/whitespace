@@ -67,8 +67,9 @@ jobs:
           node-version: 24
           cache: pnpm
       # Ruby and CocoaPods come with the image (Ruby 3.4, CocoaPods 1.17 on
-      # images 20261207.0551 and 20261215.0569). The log names them, so a failure after an image
-      # update can be traced to the version that changed.
+      # images 20261207.0551 and 20261215.0569). The log names them, so a
+      # failure after an image update can be traced to the version that
+      # changed.
       - name: Show the tool versions
         run: |
           if [ ! -d "$DEVELOPER_DIR" ]; then
@@ -108,14 +109,14 @@ jobs:
       # packages come from node_modules, so pnpm-lock.yaml pins them. Some of
       # Expo's modules come precompiled in their npm packages (the Podfile
       # sets EXPO_USE_PRECOMPILED_MODULES=1), with the Swift packages they
-      # bundle at exact versions; the other pods compile from source. A pod
-      # that compiles from source takes the dependencies its podspec names
-      # from the CocoaPods trunk, at the newest release in each range, as no
-      # Podfile.lock is committed. The prebuilt React Native core and Hermes
-      # come from repo.reactnative.dev, or from Maven Central if it has none,
-      # by React Native's version; the scripts compare each file with the
-      # SHA-1 the same server serves, which checks the transfer and pins
-      # nothing. The step prints the lockfile it made.
+      # bundle at exact versions; the other pods compile from source. A
+      # dependency that a podspec names and that no package in node_modules
+      # provides comes from the CocoaPods trunk, at the newest release in its
+      # range, as no Podfile.lock is committed. The prebuilt React Native core
+      # and Hermes come from repo.reactnative.dev, or from Maven Central if it
+      # has none, by React Native's version; the scripts compare each file
+      # with the SHA-1 the same server serves, which checks the transfer and
+      # pins nothing. The step prints the lockfile it made.
       - name: Install the pods
         working-directory: apps/mobile/ios
         run: |
@@ -131,8 +132,8 @@ jobs:
       # file, as it runs to tens of thousands of lines; on a failure the step
       # prints the errors and the job keeps the log. On success it prints
       # what the build made: the architectures of the app's executable, which
-      # must be arm64 alone, and the number of files it compiled, which grep
-      # fails on if it is zero.
+      # must be arm64 alone, and the number of compile commands it ran, which
+      # grep fails on if it is zero.
       - name: Build the development app for the simulator
         working-directory: apps/mobile/ios
         run: |
@@ -161,7 +162,7 @@ jobs:
           echo "architectures: $archs"
           [ "$archs" = "arm64" ]
           compiled=$(grep -cE '^(CompileC|SwiftCompile) ' "$RUNNER_TEMP/xcodebuild.log")
-          echo "files compiled: $compiled"
+          echo "compile commands: $compiled"
       - name: Keep the build log of a failed build
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
