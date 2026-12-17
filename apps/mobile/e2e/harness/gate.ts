@@ -50,7 +50,14 @@ function splitHost(value: string): [string, number] | [null, 0] {
 export async function openGate(origins: readonly string[]): Promise<Gate> {
   const allowed = new Set(origins);
   const refused = new Set<string>();
-  const agent = new Agent({ keepAlive: true });
+  // One connection per forwarded request. An origin closes a connection
+  // that stays idle (Node's server 6 seconds after its last answer: a
+  // keepAliveTimeout of 5 seconds, which it announces, plus a
+  // keepAliveTimeoutBuffer of 1; the hub after its header read limit, 30
+  // seconds by default), and a request the gate sent on such a connection
+  // at that moment would be lost: the page would see a failed request that
+  // no browser without the gate sees.
+  const agent = new Agent({ keepAlive: false });
   const sockets = new Set<Socket>();
   const server = createServer((request, response) => {
     let target: URL;

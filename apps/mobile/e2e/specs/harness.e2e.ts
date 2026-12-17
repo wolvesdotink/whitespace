@@ -12,8 +12,11 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { createServer, get } from "node:http";
+import type { AddressInfo, Socket } from "node:net";
 import { join } from "node:path";
 import { expect, test } from "../fixtures";
+import { type Gate, openGate } from "../harness/gate";
 import { heldByAnother, startTimeOf, tryLock } from "../harness/lock";
 import { appDir, outputDir, runLock } from "../harness/paths";
 import { type AppServer, serveApp } from "../harness/server";
@@ -64,6 +67,45 @@ test("answers a missing file with an extension with 404, and a route with index.
   expect(await status("/favicon.ico")).toBe(404);
   expect(await status("/edit-profile")).toBe(200);
   expect(await status("/..%2f..%2fpackage.json")).toBe(404);
+});
+
+/** The status of a `GET` of `url` sent through `gate`, on a new connection to the gate. */
+function throughGate(gate: Gate, url: string): Promise<number> {
+  const proxy = new URL(gate.url);
+  return new Promise((resolve, reject) => {
+    get({ host: proxy.hostname, port: proxy.port, path: url, agent: false }, (answer) => {
+      answer.resume();
+      answer.once("end", () => resolve(answer.statusCode ?? 0));
+    }).once("error", reject);
+  });
+}
+
+test("the gate loses no request to an origin that closes a connection it already answered on", async () => {
+  // The origin answers the first request of a connection and closes the
+  // connection when a second one arrives on it, as a server does whose idle
+  // limit ends while that request is on its way.
+  const answered = new WeakSet<Socket>();
+  const origin = createServer((request, response) => {
+    if (answered.has(request.socket)) {
+      request.socket.destroy();
+      return;
+    }
+    answered.add(request.socket);
+    response.writeHead(204).end();
+  });
+  await new Promise<void>((resolve) => origin.listen(0, "127.0.0.1", resolve));
+  const address: AddressInfo | string | null = origin.address();
+  if (address === null || typeof address === "string") throw new Error("No port");
+  const url = `http://127.0.0.1:${address.port}`;
+  const gate = await openGate([url]);
+  try {
+    expect(await throughGate(gate, `${url}/first`)).toBe(204);
+    expect(await throughGate(gate, `${url}/second`)).toBe(204);
+  } finally {
+    await gate.close();
+    origin.closeAllConnections();
+    await new Promise((resolve) => origin.close(resolve));
+  }
 });
 
 test("a lock whose owner runs names it, also without a start time", async () => {
