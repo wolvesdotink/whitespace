@@ -28,6 +28,8 @@ const de = MESSAGES.de;
 const B = "b".repeat(32);
 const C = "c".repeat(32);
 const D = "d".repeat(32);
+/** The own post, with an id of the form the hub writes, as the author's list asks. */
+const O1 = `01${"0".repeat(63)}1`;
 
 function world(): Partial<World> {
   return {
@@ -39,7 +41,7 @@ function world(): Partial<World> {
     posts: new Map([
       [B, [textPost("b1", B, "Morning light on the harbour.", 1_800_000_300)]],
       [C, [textPost("c1", C, "Low tide again.", 1_800_000_200)]],
-      [OWN, [textPost("o1", OWN, "My own post.", 1_800_000_100)]],
+      [OWN, [textPost(O1, OWN, "My own post.", 1_800_000_100)]],
     ]),
     following: [B, C],
     likes: new Map([["c1", [OWN]]]),
@@ -284,27 +286,27 @@ describe("the author's way to who liked", () => {
     await renderScreens(memory.api, {
       _layout: () => <Stack screenOptions={{ headerShown: false }} />,
       index: () => <OwnProfileScreen api={memory.api} />,
-      "likes/[post]": () => <PeopleList api={memory.api} list="likers" post="o1" />,
+      "likes/[post]": () => <PeopleList api={memory.api} list="likers" post={O1} />,
     });
     await screen.findByText("My own post.");
     expect(screen.queryByTestId("like-control")).toBeNull();
     expect(likeRequests(memory)).toEqual([]);
     await fireEvent.press(screen.getByRole("link", { name: en["likers.open"] }));
-    expect(screen).toHavePathname("/likes/o1");
+    expect(screen).toHavePathname(`/likes/${O1}`);
   });
 });
 
 describe("the author's list of who liked", () => {
   function likedWorld(likers: string[], extra: Partial<World> = {}): Partial<World> {
-    return { ...world(), likes: new Map([["o1", likers]]), ...extra };
+    return { ...world(), likes: new Map([[O1, likers]]), ...extra };
   }
 
-  async function renderLikers(memory: Memory, look: Look = {}) {
+  async function renderLikers(memory: Memory, look: Look = {}, post = O1) {
     await renderScreens(
       memory.api,
       {
         _layout: () => <Stack screenOptions={{ headerShown: false }} />,
-        index: () => <PeopleList api={memory.api} list="likers" post="o1" />,
+        index: () => <PeopleList api={memory.api} list="likers" post={post} />,
       },
       "/",
       look,
@@ -322,7 +324,7 @@ describe("the author's list of who liked", () => {
       const row = rows[index];
       expect(row && within(row).getByText(name)).toBeOnTheScreen();
     });
-    expect(memory.requests[0]).toBe("GET /social/post-likes/o1/likers");
+    expect(memory.requests[0]).toBe(`GET /social/post-likes/${O1}/likers`);
   });
 
   it("leads from a row to that account's page", async () => {
@@ -342,7 +344,7 @@ describe("the author's list of who liked", () => {
     expect(screen.queryByText(en["people.noProfile"])).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: en["people.loadMore"] }));
     expect(await screen.findByText(en["people.noProfile"])).toBeOnTheScreen();
-    expect(memory.count("GET /social/post-likes/o1/likers")).toBe(2);
+    expect(memory.count(`GET /social/post-likes/${O1}/likers`)).toBe(2);
   });
 
   it("leaves out an account deleted since its like, which the total still counts", async () => {
@@ -363,12 +365,37 @@ describe("the author's list of who liked", () => {
     const memory = memoryApi(likedWorld([C]));
     const { ownPosts } = storesFor(memory.api);
     await ownPosts.load();
-    expect(ownPosts.getSnapshot().items.map((post) => post.id)).toEqual(["o1"]);
+    expect(ownPosts.getSnapshot().items.map((post) => post.id)).toEqual([O1]);
     memory.world.posts.set(OWN, []);
     await renderLikers(memory);
     expect(await screen.findByText(en["likers.gone"])).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
     expect(ownPosts.getSnapshot().items).toEqual([]);
+  });
+
+  it("says the same of another account's post that is still there, and shows no number", async () => {
+    const theirs = `01${"0".repeat(63)}2`;
+    const memory = memoryApi(
+      likedWorld([], {
+        posts: new Map([[C, [textPost(theirs, C, "Their post.", 1_800_000_200)]]]),
+        likes: new Map([[theirs, [B, D]]]),
+      }),
+    );
+    await renderLikers(memory, {}, theirs);
+    expect(
+      await screen.findByText("This post is not one of yours, or it is no longer on Whitespace."),
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+    expect(screen.queryByTestId("likers-total")).toBeNull();
+    expect(memory.requests).toEqual([`GET /social/post-likes/${theirs}/likers`]);
+  });
+
+  it("says the same of an address that holds no post id, and asks the hub nothing", async () => {
+    const memory = memoryApi(likedWorld([C]));
+    await renderLikers(memory, {}, "abc");
+    expect(await screen.findByText(en["likers.gone"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+    expect(memory.requests).toEqual([]);
   });
 
   it("says why the list did not load and tries again", async () => {

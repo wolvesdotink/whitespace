@@ -161,8 +161,8 @@ export interface AccountApi {
   setLike(postId: string, on: boolean): Promise<Outcome<null>>;
   /**
    * One page of the accounts that like one of this account's posts, or
-   * `null` if the hub has no such post of this account (deleted, or never
-   * published).
+   * `null` if the hub has no such post of this account: another account's,
+   * deleted, or never published.
    */
   readLikers(postId: string, cursor: string | null): Promise<Outcome<LikersPage | null>>;
   /**
@@ -1422,8 +1422,8 @@ export class SessionController {
         });
         if (!answer.ok) {
           const error = answer.error;
-          // The same answer for a post that is gone and for another
-          // account's post; the app asks only for its own.
+          // The same answer for a post that is gone, one that never was,
+          // and another account's post: the caller cannot tell them apart.
           if (error.kind === "problem" && error.status === 404 && error.is("post_not_found")) {
             return { ok: true, value: null };
           }

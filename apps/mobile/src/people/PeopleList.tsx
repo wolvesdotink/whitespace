@@ -10,7 +10,12 @@ import { isolate } from "../i18n/isolate";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { listMore, listStatus } from "../page/lists";
 import { BylineView, Timeline, type TimelineByline, type TimelineStatus } from "../page/Timeline";
-import type { AccountApi, PeopleList as ListKind, Outcome } from "../session/controller";
+import {
+  type AccountApi,
+  isPostId,
+  type PeopleList as ListKind,
+  type Outcome,
+} from "../session/controller";
 import type { Problem } from "../session/problems";
 import { type Byline, inBatches, storesFor, useSnapshot } from "../state/accountStores";
 import { type Page, PagedList } from "../state/pagedList";
@@ -34,7 +39,8 @@ export type PeopleSource = { list: ListKind } | { list: "likers"; post: string }
 /**
  * One of the account's own lists, newest first, in pages: the accounts that
  * follow it, the ones it follows, or the ones that like one of its posts.
- * Only the account may read them, so only its own profile leads here. Each
+ * Only the account may read them, so only its own profile leads here; the
+ * hub answers the likers of another account's post as if it were gone. Each
  * row leads to that account's page; a follower can be removed. Whether the
  * account follows someone belongs to the follow store: the list of followed
  * accounts follows its changes, so a page opened from the list and left
@@ -63,10 +69,15 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
           return answer.ok ? withBylines(api, answer.value) : answer;
         }
         const { post } = source;
+        // An address typed by hand can name anything. An id of the wrong
+        // form gets the answer the hub gives for a post that is not one of
+        // the account's, without asking it.
+        if (!isPostId(post)) return { ok: false, problem: { kind: "post_gone" } };
         const answer = await api.readLikers(post, cursor);
         if (!answer.ok) return answer;
         if (answer.value === null) {
-          // The post is gone: it leaves the own profile too.
+          // Not a post of this account: another account's, or one that is
+          // gone. If it was one of the own posts, it leaves the profile too.
           ownPosts.filter((item) => item.id !== post);
           return { ok: false, problem: { kind: "post_gone" } };
         }
@@ -124,7 +135,8 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
         ? "people.followingTitle"
         : "likers.title";
   const first = snapshot.first;
-  // Reading again cannot bring a post back, so its notice offers no retry.
+  // Reading again cannot make a post the account's, or bring it back, so
+  // its notice offers no retry.
   const status: TimelineStatus =
     first.kind === "error" && first.problem.kind === "post_gone"
       ? { kind: "error", message: intl.formatMessage({ id: "likers.gone" }) }

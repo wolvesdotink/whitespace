@@ -6,8 +6,9 @@ import { useAccountApi } from "../../session/SessionProvider";
 
 /**
  * Who likes one of the account's own posts, at `/likes/<post id>`, with how
- * many do. Only the post on the own profile leads here, and the hub answers
- * only the post's author.
+ * many do. Only the post on the own profile links here. An address typed by
+ * hand for another account's post, or for no post id at all, gets the same
+ * answer as a deleted post: the hub answers only the post's author.
  */
 export default function LikersRoute() {
   const api = useAccountApi();

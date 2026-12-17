@@ -276,5 +276,5 @@
   "likers.total": "{count, plural, =0 {No one likes this post yet.} one {# person likes this post.} other {# people like this post.}}",
   "likers.private": "Only you see this number and this list.",
   "likers.emptyBody": "Accounts that like this post show here.",
-  "likers.gone": "This post is no longer on Whitespace, so no one can like it any more."
+  "likers.gone": "This post is not one of yours, or it is no longer on Whitespace."
 }
