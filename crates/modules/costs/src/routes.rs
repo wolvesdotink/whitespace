@@ -40,14 +40,14 @@ pub const NO_STORE: &str = "no-store";
 /// `Cache-Control` of an answer of the cost months: the same for everyone,
 /// and it changes only when the operator takes entries in or a month ends,
 /// so a cache may keep it for an hour.
-pub const MONTHS_CACHE: &str = "public, max-age=3600";
+pub(crate) const MONTHS_CACHE: &str = "public, max-age=3600";
 
 /// How many months a page of the cost months holds when the request names
 /// no `limit`: a year.
-pub const DEFAULT_MONTHS: u32 = 12;
+pub(crate) const DEFAULT_MONTHS: u32 = 12;
 
 /// How many months a page of the cost months holds at most: ten years.
-pub const MAX_MONTHS: u32 = 120;
+pub(crate) const MAX_MONTHS: u32 = 120;
 
 /// How many days a page holds when the request names no `limit`.
 pub const DEFAULT_DAYS: u32 = 31;
@@ -285,7 +285,7 @@ async fn get_usage(
 
 /// What a category cost in a month.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CategoryCost {
+pub(crate) struct CategoryCost {
     /// The category.
     pub category: Category,
     /// The sum of the category's entries in the month, corrections
@@ -297,7 +297,7 @@ pub struct CategoryCost {
 /// The entries of one category and kind in a month that the hub took in on
 /// one UTC day, summed.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CostEntered {
+pub(crate) struct CostEntered {
     /// The category of the entries.
     pub category: Category,
     /// Whether they are costs or corrections of costs.
@@ -317,7 +317,7 @@ pub struct CostEntered {
 
 /// What the platform cost in one finished month.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CostMonth {
+pub(crate) struct CostMonth {
     /// The month, `YYYY-MM`.
     #[schema(example = "2026-11")]
     pub month: String,
@@ -360,7 +360,7 @@ pub struct CostMonth {
 
 /// A page of the platform's costs per finished month, newest first.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CostMonths {
+pub(crate) struct CostMonths {
     /// The ISO 4217 code of every amount of the ledger. Null while the
     /// ledger holds no entry.
     #[schema(example = "EUR")]

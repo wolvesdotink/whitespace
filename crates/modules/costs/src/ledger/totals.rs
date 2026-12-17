@@ -31,7 +31,7 @@ use super::Month;
     utoipa::ToSchema,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum EntryKind {
+pub(crate) enum EntryKind {
     /// A cost.
     Cost,
     /// A correction of a cost.

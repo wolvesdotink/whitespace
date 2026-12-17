@@ -30,7 +30,7 @@ use super::{
 pub const MAX_FILE_BYTES: usize = 4 << 20;
 
 /// The most entries one file holds.
-pub const MAX_LINES: usize = 10_000;
+pub(crate) const MAX_LINES: usize = 10_000;
 
 /// The most refusals one take-in lists. The rest of the file is still
 /// checked, but an operator who sees 50 needs to look at the file anyway.

@@ -31,18 +31,18 @@ use std::pin::Pin;
 
 use time::Date;
 
-pub use manual::{MAX_FILE_BYTES, MAX_LINES, ManualFile};
+pub use manual::{MAX_FILE_BYTES, ManualFile};
 
 /// The largest amount of one entry, in minor units, either way: 10^12, ten
 /// billion units of the currency. It keeps every sum of the ledger far
 /// inside `i64` and `i128`, and no invoice of this platform comes near it.
-pub const MAX_ENTRY_AMOUNT: i64 = 1_000_000_000_000;
+pub(crate) const MAX_ENTRY_AMOUNT: i64 = 1_000_000_000_000;
 
 /// The longest note, in characters.
-pub const MAX_NOTE_CHARS: usize = 500;
+pub(crate) const MAX_NOTE_CHARS: usize = 500;
 
 /// The longest entry id, in bytes.
-pub const MAX_ID_BYTES: usize = 64;
+pub(crate) const MAX_ID_BYTES: usize = 64;
 
 /// A calendar month, from 0001-01 to 9999-12.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -262,7 +262,7 @@ pub enum Change {
         month: Month,
         /// What it was for.
         category: Category,
-        /// Minor units, from 1 to [`MAX_ENTRY_AMOUNT`].
+        /// Minor units, from 1 to 10^12.
         amount: i64,
     },
     /// A correction of the cost `corrects`, in its month and category, by
@@ -286,7 +286,7 @@ pub struct Entry {
 
 impl Entry {
     /// A cost of `amount` minor units, which must be from 1 to
-    /// [`MAX_ENTRY_AMOUNT`].
+    /// 10^12.
     ///
     /// # Errors
     ///
@@ -315,7 +315,7 @@ impl Entry {
     }
 
     /// A correction of `corrects` by `amount` minor units, which must not
-    /// be zero and at most [`MAX_ENTRY_AMOUNT`] either way.
+    /// be zero and at most 10^12 either way.
     ///
     /// # Errors
     ///
@@ -451,7 +451,7 @@ pub fn format_amount(minor: i128, digits: u32) -> String {
 
 /// The amount `text`, a decimal with exactly `digits` digits after the
 /// point and an optional leading `-`, in minor units, within
-/// [`MAX_ENTRY_AMOUNT`] either way.
+/// 10^12 either way.
 ///
 /// # Errors
 ///
