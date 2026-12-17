@@ -8,6 +8,7 @@ import {
   abandonPost,
   type Clock,
   loadCrypto,
+  MemoryPendingStore,
   type PendingPost,
   type PostDraft,
   type PublishResult,
@@ -1241,6 +1242,20 @@ describe("one run at a time", () => {
     expect(await run(prepared())).toEqual({ kind: "superseded" });
     expectPublished(second ?? { kind: "superseded" });
     expectConverged(world);
+  });
+
+  test("the memory store keeps one of two saves of one revision, and none once cleared", async () => {
+    const store = new MemoryPendingStore();
+    const value = store.put(prepared());
+    const next = { ...value, revision: value.revision + 1 };
+    const kept = await Promise.all([store.save(next), store.save({ ...next })]);
+    expect(kept.sort()).toEqual([false, true]);
+    expect(store.value).toBe(next);
+    // A value made from an older one, or from none, is not kept.
+    expect(await store.save({ ...value, revision: value.revision + 1 })).toBe(false);
+    store.clear();
+    expect(await store.save({ ...next, revision: next.revision + 1 })).toBe(false);
+    expect(store.value).toBeNull();
   });
 
   test("a stale value sends nothing", async () => {

@@ -23,6 +23,7 @@ import {
   fromBase64,
   imagesOf,
   loadCrypto,
+  MemoryPendingStore,
   MemorySecretStore,
   type PendingPost,
   preparePost,
@@ -30,7 +31,6 @@ import {
   systemClock,
   type WhitespaceCrypto,
 } from "@whitespace/crypto";
-import { Drafts } from "@whitespace/crypto/test-drafts";
 import { png } from "@whitespace/crypto/test-png";
 import { expect, test } from "../fixtures";
 import { openApp } from "../support/app";
@@ -254,7 +254,7 @@ test("Chromium sends every media request of the client to a hub on another origi
     fetch,
     allowCleartextSigning: true,
   });
-  const publish = (pending: PendingPost, image: Uint8Array, drafts = new Drafts()) =>
+  const publish = (pending: PendingPost, image: Uint8Array, drafts = new MemoryPendingStore()) =>
     publishPost({
       crypto,
       session,
@@ -305,7 +305,7 @@ test("Chromium sends every media request of the client to a hub on another origi
 
   // An abandoned draft: the post's read answers 404, the manifest is deleted.
   const second = png(16, 16, 42);
-  const drafts = new Drafts();
+  const drafts = new MemoryPendingStore();
   const offline: FetchFunction = (input, init) =>
     init.method === "PUT" && new URL(String(input)).pathname.startsWith("/posts/")
       ? Promise.reject(new TypeError("offline"))
@@ -326,13 +326,10 @@ test("Chromium sends every media request of the client to a hub on another origi
     save: drafts.save,
   });
   expect(stopped).toMatchObject({ kind: "retry", reason: "network" });
+  const held = drafts.value;
+  if (held === null) throw new Error("the store holds no value");
   expect(
-    await abandonPost({
-      client,
-      clock: systemClock,
-      pending: drafts.current(),
-      save: drafts.save,
-    }),
+    await abandonPost({ client, clock: systemClock, pending: held, save: drafts.save }),
   ).toEqual({ kind: "abandoned" });
 
   // The third grant in ten minutes: 429, and the wait comes from Retry-After.

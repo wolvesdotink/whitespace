@@ -69,6 +69,7 @@ export {
   type AbandonOptions,
   abandonPost,
   type LocalCode,
+  MemoryPendingStore,
   type PendingBlock,
   type PendingImage,
   type PendingManifest,

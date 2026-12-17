@@ -457,6 +457,50 @@ export interface PublishProgress {
  */
 export type SavePending = (pending: PendingPost) => Promise<boolean>;
 
+/**
+ * A store of one pending post in memory, with the compare and set that
+ * `SavePending` asks for: `save` checks the revision and writes with no
+ * `await` between them, so of two calls in one JavaScript realm (one tab)
+ * at most one with a given revision answers true. It is the store the app
+ * needs while its drafts live in memory per tab.
+ *
+ * A store shared between tabs, or kept on disk, must make the compare and
+ * the write one transaction of that storage, such as one IndexedDB
+ * `readwrite` transaction, which the browser runs alone against every
+ * other tab, and must keep the value as the plain JSON it is. A test that
+ * any store meets this contract is not here yet.
+ */
+export class MemoryPendingStore {
+  #value: PendingPost | null = null;
+
+  /** The value the store holds, or null once cleared or before the first `put`. */
+  get value(): PendingPost | null {
+    return this.#value;
+  }
+
+  /**
+   * Holds `pending` in place of any value, as for a new draft from
+   * `preparePost`, and returns it. A changed draft from `revisePost` goes
+   * through `save` instead, so it does not overwrite a run's newer value.
+   */
+  put(pending: PendingPost): PendingPost {
+    this.#value = pending;
+    return pending;
+  }
+
+  /** Drops the value, as when the person deletes the draft: every later `save` answers false. */
+  clear(): void {
+    this.#value = null;
+  }
+
+  readonly save: SavePending = async (next) => {
+    const held = this.#value;
+    if (held === null || next.revision !== held.revision + 1) return false;
+    this.#value = next;
+    return true;
+  };
+}
+
 export interface PublishOptions {
   readonly crypto: WhitespaceCrypto;
   /** The session of the account that publishes. It signs the manifest and the post. */

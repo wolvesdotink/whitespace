@@ -190,6 +190,7 @@ This package holds the client side of media below the app's screens: signing man
 | `imagesOf(post, displayHints)` | The image blocks of a `VerifiedPost` with what the signed manifest says of each, and the hub's hints as `hub`. |
 | `hintsFit(hints, width, height)` | Whether the hub's hints agree with the decoded image. |
 | `directoryAddresses(client, viewer)` | The base URLs of a provider from `GET /directory/providers/{provider_id}`, verified with the hub directory key. |
+| `MemoryPendingStore` | Holds one `PendingPost` in memory: `put` and `clear` set it, `value` reads it, and `save` is the compare and set `publishPost` and `abandonPost` take. For one tab. |
 | `downloadImage({ crypto, image, addresses })` | The bytes of an original, only after their size and content id match, or every attempt and how it failed. A size above what the hub accepts for an image is refused before anything is fetched. Each attempt has time limits (`downloadLimits` in `src/download.ts`). |
 
 ### Signing
@@ -288,8 +289,8 @@ Each value is one revision past the value it was made from, and `save` is a comp
 
 What the contract asks of a store:
 
-- One tab: the check and the write happen with no `await` between them, so two calls at once are ordered. The app's draft store lives in memory per tab, and this is all it needs. The tests prove this case: two runs at once, a run that takes over from a running one, and an abandon during a run, all on one in-memory store (`test/drafts.ts`).
-- A store shared between tabs, should one come: the compare and the write must be one transaction of the shared storage, such as one IndexedDB `readwrite` transaction, which the browser runs alone against every other tab. No test here proves that; the tests of that store must.
+- One tab: the check and the write happen with no `await` between them, so two calls at once are ordered. The app's draft store lives in memory per tab, and this is all it needs. The tests prove this case: two runs at once, a run that takes over from a running one, and an abandon during a run, all on one `MemoryPendingStore`, which the package exports for that case: it holds one value and its `save` compares and writes in one step.
+- A store shared between tabs, should one come: the compare and the write must be one transaction of the shared storage, such as one IndexedDB `readwrite` transaction, which the browser runs alone against every other tab. No test here proves that; the tests of that store must. A conformance test that any store could run is not here yet.
 
 Decision: the claim is a revision in the value and a compare and set in the store. Rejected: a Web Lock per draft, which React Native and Node do not have, and which says nothing to a run in a tab that never asked for it.
 
