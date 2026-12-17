@@ -466,11 +466,16 @@ async fn get_months(
             .remove(month)
             .ok_or(Failure::Internal("a ledger month without entries"))?;
         // The ledger's rules keep every cost and its corrections at zero or
-        // more. A negative total is a broken ledger, not a month to serve.
-        let total = u128::try_from(totals.total()).map_err(|_| {
+        // more, so every category and the total too. Anything below zero is
+        // a broken ledger, not a month to serve.
+        let below_zero = || {
             error!(%month, "costs: a ledger month sums to less than zero");
             Failure::Internal("a ledger month that sums to less than zero")
-        })?;
+        };
+        if totals.categories.values().any(|amount| *amount < 0) {
+            return Err(below_zero());
+        }
+        let total = u128::try_from(totals.total()).map_err(|_| below_zero())?;
         let last_entered_on = totals
             .last_entered_on()
             .ok_or(Failure::Internal("a ledger month without entries"))?;

@@ -772,6 +772,46 @@ async fn a_month_that_sums_to_less_than_zero_fails_the_read(pool: PgPool) {
     assert!(!reply.body.to_string().contains("broken"), "{}", reply.body);
 }
 
+/// A category that sums to less than zero breaks the ledger's rules too,
+/// also when the month's total stays above zero: the read fails rather
+/// than serve it.
+#[sqlx::test(migrations = false)]
+async fn a_category_that_sums_to_less_than_zero_fails_the_read(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.clock.set(DEC_3);
+    assert_eq!(
+        taken(
+            site.take_in(&file(&[
+                cost("servers", "2029-11", "infrastructure", "1.00"),
+                cost("fees", "2029-11", "payment_fees", "10.00"),
+            ]))
+            .await
+        ),
+        (2, 0)
+    );
+    site.clock.set(JAN_1);
+    site.months("").await.assert_status(StatusCode::OK);
+    // A correction no take-in would store, written past the rules: the
+    // infrastructure of November sums to -4.00, the month to 6.00.
+    sqlx::query(
+        "INSERT INTO costs.ledger_entries \
+             (source, id, month, category, amount, corrects, note, entered_on) \
+         VALUES ('manual', 'broken', '2029-11-01', 'infrastructure', -500, 'servers', '', \
+                 '2029-12-04')",
+    )
+    .execute(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let reply = site.months("").await;
+    assert_eq!(
+        reply.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        reply.body
+    );
+    assert!(!reply.body.to_string().contains("broken"), "{}", reply.body);
+}
+
 /// Waits until a statement of this test's database waits for a lock.
 async fn until_a_statement_waits(pool: &PgPool) {
     let deadline = Instant::now() + WAIT_LIMIT;
