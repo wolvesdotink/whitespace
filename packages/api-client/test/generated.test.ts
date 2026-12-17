@@ -54,13 +54,15 @@ describe("generated files", () => {
     expect(actual).toEqual(expected);
     // Every other operation is signed. These carry their own authority, come
     // before any device key exists, or are public reads. The directory's
-    // answers are signed envelopes a verifier checks itself. A new unsigned operation fails here on
+    // answers are signed envelopes a verifier checks itself. The platform's
+    // costs are the same for everyone. A new unsigned operation fails here on
     // purpose, so that someone looks at it.
     expect(
       Object.keys(actual)
         .filter((key) => !actual[key])
         .sort(),
     ).toEqual([
+      "get /costs/months",
       "get /directory/accounts/{account}/key-standings",
       "get /directory/accounts/{account}/root-key",
       "get /directory/hub-keys",

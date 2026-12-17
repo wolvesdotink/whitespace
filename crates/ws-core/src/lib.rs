@@ -15,6 +15,8 @@
 //!   the media manifests of the media module, the posts of the posts
 //!   module and the manifests they name, and whether an account was
 //!   deleted, inside its own transaction, without depending on them.
+//!   [`AccountCount`] gives the costs module the number of accounts for
+//!   the platform's public numbers.
 //! - [`LimitClass`] and [`limited`]: the rate limit class a module
 //!   declares for each route, which the API server limits by, and
 //!   [`RateLimited`], the refusal of every rate limit.
@@ -137,10 +139,10 @@ pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
 pub use records::{
-    AccountStanding, AnsweredStanding, BUSY, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
-    HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError, LookupFuture, ManifestReceipt,
-    ManifestRecords, ManifestUsers, ObjectHints, PublishedPosts, RecordedDevice,
-    RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
+    AccountCount, AccountStanding, AnsweredStanding, BUSY, DeviceKeyRecord, FollowGraph,
+    HUB_KEY_UNUSABLE, HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError,
+    LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, ObjectHints, PublishedPosts,
+    RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
 };
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,

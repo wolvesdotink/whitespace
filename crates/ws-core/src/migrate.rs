@@ -260,6 +260,62 @@ async fn apply_one(
     Ok(())
 }
 
+/// Fails unless the database holds exactly `migrations` of `module`:
+/// every one applied with its checksum, and none applied that the code
+/// lacks. It reads and writes nothing else, takes no lock and creates
+/// nothing, so a command can check that the database is at its own version
+/// without migrating it.
+pub(crate) async fn check_applied(
+    pool: &PgPool,
+    module: &str,
+    migrations: &[Migration],
+) -> Result<(), Error> {
+    validate_migrations(module, migrations)?;
+    let bookkept: bool =
+        sqlx::query_scalar("SELECT to_regclass('ws_core.schema_migrations') IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    let applied: Vec<(i64, Vec<u8>)> = if bookkept {
+        sqlx::query_as(
+            "SELECT version, checksum FROM ws_core.schema_migrations WHERE module = $1 \
+             ORDER BY version",
+        )
+        .bind(module)
+        .fetch_all(pool)
+        .await?
+    } else {
+        Vec::new()
+    };
+    let known: HashMap<i64, &Migration> = migrations.iter().map(|m| (m.version, m)).collect();
+    for (version, checksum) in &applied {
+        let Some(migration) = known.get(version) else {
+            return Err(Error::MissingMigration {
+                module: module.to_owned(),
+                version: *version,
+            });
+        };
+        if migration.checksum().as_slice() != checksum.as_slice() {
+            return Err(Error::ChecksumMismatch {
+                module: module.to_owned(),
+                version: *version,
+            });
+        }
+    }
+    let applied: HashSet<i64> = applied.iter().map(|(v, _)| *v).collect();
+    match migrations.iter().find(|m| !applied.contains(&m.version)) {
+        Some(pending) => Err(Error::PendingMigration {
+            module: module.to_owned(),
+            version: pending.version,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Fails unless the database holds exactly ws-core's own migrations.
+pub(crate) async fn check_core(pool: &PgPool) -> Result<(), Error> {
+    check_applied(pool, CORE_SCHEMA, CORE_MIGRATIONS).await
+}
+
 /// Checks the static shape of a module's migration list.
 pub(crate) fn validate_migrations(module: &str, migrations: &[Migration]) -> Result<(), Error> {
     let invalid = |reason: String| Error::InvalidMigrations {

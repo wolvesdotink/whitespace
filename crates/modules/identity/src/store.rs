@@ -1487,6 +1487,16 @@ pub(crate) async fn lock_standing(
         .collect())
 }
 
+/// How many accounts the hub created and has not deleted: the rows of
+/// `accounts`, which the account and its first device key enter together
+/// and the deletion removes. A reservation is not an account yet.
+pub(crate) async fn count_accounts(conn: &mut PgConnection) -> Result<u64, Failure> {
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.accounts")
+        .fetch_one(&mut *conn)
+        .await?;
+    u64::try_from(count).map_err(|_| Failure::Internal("a negative count of accounts"))
+}
+
 /// The accounts of `accounts` that the hub deleted, without locking.
 pub(crate) async fn deleted_among(
     conn: &mut PgConnection,

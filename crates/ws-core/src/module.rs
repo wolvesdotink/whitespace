@@ -433,6 +433,27 @@ impl ModuleRegistry {
         }
         dispatch::record_subscriptions(pool, &self.subscriptions).await
     }
+
+    /// Fails unless the database is at the version of this set of modules:
+    /// ws-core's and every module's migrations all applied, unchanged, and
+    /// none applied that the code lacks. It changes nothing in the
+    /// database, so a command that must not upgrade the schema under a
+    /// running hub can check it instead of calling [`migrate`](Self::migrate).
+    /// It does not check the recorded subscriptions.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::PendingMigration`] for a database behind the code,
+    /// [`Error::MissingMigration`] for one ahead of it,
+    /// [`Error::ChecksumMismatch`] for a migration that changed, or the
+    /// database error.
+    pub async fn check_migrated(&self, pool: &PgPool) -> Result<(), Error> {
+        migrate::check_core(pool).await?;
+        for module in &self.modules {
+            migrate::check_applied(pool, module.name, &module.migrations).await?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

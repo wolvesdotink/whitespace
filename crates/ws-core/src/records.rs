@@ -167,6 +167,18 @@ pub trait FollowGraph: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Vec<AccountId>>;
 }
 
+/// How many accounts the hub holds, for the platform's public numbers.
+///
+/// The identity module implements it. The number is a platform total that
+/// names no account, so the rule that counts are for their owner does not
+/// cover it. It says nothing about what any account did: an account
+/// counts from its creation to its deletion, whether it was used or not.
+pub trait AccountCount: Any + Send + Sync + 'static {
+    /// How many accounts the hub created and has not deleted, as the
+    /// caller's transaction sees them. Locks nothing.
+    fn count_accounts<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, u64>;
+}
+
 /// Where an account stands on this hub.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Standing {
