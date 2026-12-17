@@ -295,17 +295,31 @@ async function hiddenHeight(page: Page): Promise<number> {
   });
 }
 
+/** How many times a full-height shot makes the viewport taller before it gives up. */
+const GROWTHS = 4;
+
 /**
  * Where the screen holds more than the viewport shows, saves it once more
  * with the viewport made tall enough that nothing scrolls, then restores
- * the viewport. The viewport shot stays what a person sees first.
+ * the viewport. The viewport shot stays what a person sees first. Content
+ * whose size follows the screen's, such as a photo in a post, grows with
+ * the viewport, since the browser's emulated screen follows it too; so the
+ * viewport grows again by what is still hidden, a few times at most.
  */
 async function shootFullHeight(page: Page, path: string): Promise<void> {
   const viewport = page.viewportSize();
-  const hidden = await hiddenHeight(page);
+  let hidden = await hiddenHeight(page);
   if (viewport === null || hidden === 0) return;
-  await page.setViewportSize({ width: viewport.width, height: viewport.height + hidden });
+  let height = viewport.height;
   try {
+    for (let growth = 0; growth < GROWTHS && hidden > 0; growth++) {
+      height += hidden;
+      await page.setViewportSize({ width: viewport.width, height });
+      await page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+      );
+      hidden = await hiddenHeight(page);
+    }
     await expect
       .poll(() => hiddenHeight(page), {
         message: "the content still scrolls in the taller viewport",

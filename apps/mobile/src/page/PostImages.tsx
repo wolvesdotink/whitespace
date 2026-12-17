@@ -5,10 +5,17 @@
 
 import { hintsFit } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
-import { IconButton, PHOTO_MAX_SCREEN_SHARE, Photo, Text, useTheme } from "@whitespace/ui";
+import {
+  IconButton,
+  PHOTO_MAX_HEIGHT,
+  PHOTO_MAX_SCREEN_SHARE,
+  Photo,
+  Text,
+  useTheme,
+} from "@whitespace/ui";
 import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
-import { I18nManager, PanResponder, useWindowDimensions, View } from "react-native";
+import { Dimensions, I18nManager, PanResponder, View } from "react-native";
 import type { ImageFailure, PostImage } from "../images/read";
 import type { ImageState, ImageStore } from "../state/images";
 
@@ -93,10 +100,20 @@ export function PostPhoto({ store, image, maxHeight, testID }: PhotoProps) {
   );
 }
 
-/** The tallest a photo of a post may be in this window. */
+const onScreenChange = (change: () => void) => {
+  const subscription = Dimensions.addEventListener("change", change);
+  return () => subscription.remove();
+};
+const screenHeight = () => Dimensions.get("screen").height;
+
+/**
+ * The tallest a photo of a post may be on this screen. It reads the
+ * screen, which changes when the device turns, and not the window, which
+ * a phone's browser resizes while the person scrolls.
+ */
 export function usePhotoMaxHeight(): number {
-  const { height } = useWindowDimensions();
-  return Math.round(height * PHOTO_MAX_SCREEN_SHARE);
+  const height = useSyncExternalStore(onScreenChange, screenHeight, screenHeight);
+  return Math.round(Math.min(height * PHOTO_MAX_SCREEN_SHARE, PHOTO_MAX_HEIGHT));
 }
 
 export type PostImagesProps = {
