@@ -208,6 +208,85 @@ class FakeTimers {
 /** Lets every queued promise job run. */
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+/** What `promise` settled with once every queued job ran, or `"pending"`. */
+function soon<T>(promise: Promise<T>): Promise<T | "pending"> {
+  return Promise.race([promise, settle().then(() => "pending" as const)]);
+}
+
+test("the caller's abort ends a download whose provider lookup never answers", async () => {
+  const controller = new AbortController();
+  const result = downloadImage({
+    crypto,
+    image: imageOf(),
+    addresses: () => new Promise<readonly string[]>(() => undefined),
+    fetch: providers({}).fetch,
+    signal: controller.signal,
+  });
+  await settle();
+  controller.abort();
+  expect(await soon(result)).toEqual({ ok: false, reason: "aborted", attempts: [] });
+});
+
+describe("a directory lookup the caller stops waiting for", () => {
+  /** A directory whose answers wait for `answer`, and end when their request is aborted. */
+  function slowDirectory() {
+    const requests: { signal: AbortSignal | null | undefined; answer: () => void }[] = [];
+    const fetch: FetchFunction = (_, init) =>
+      new Promise<Response>((resolve, reject) => {
+        init.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        );
+        requests.push({
+          signal: init.signal,
+          answer: () =>
+            resolve(
+              new Response(JSON.stringify({ entry: toBase64Url(f.provider.entry) }), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              }),
+            ),
+        });
+      });
+    const lookup = directoryAddresses(
+      createApiClient({ baseUrl: "https://hub.test", fetch }),
+      ready(),
+    );
+    return { lookup, requests };
+  }
+
+  test("goes on for another caller that still waits", async () => {
+    const { lookup, requests } = slowDirectory();
+    const leaving = new AbortController();
+    const first = lookup(f.provider.id, leaving.signal);
+    const second = lookup(f.provider.id, new AbortController().signal);
+    await settle();
+    leaving.abort();
+    expect(await soon(first)).toEqual([]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.signal?.aborted).toBe(false);
+    requests[0]?.answer();
+    expect(await second).toEqual(f.provider.addresses);
+    // Kept: the next caller asks nobody.
+    expect(await lookup(f.provider.id)).toEqual(f.provider.addresses);
+    expect(requests).toHaveLength(1);
+  });
+
+  test("is stopped once no caller waits, and the next caller asks again", async () => {
+    const { lookup, requests } = slowDirectory();
+    const leaving = new AbortController();
+    const first = lookup(f.provider.id, leaving.signal);
+    await settle();
+    leaving.abort();
+    expect(await soon(first)).toEqual([]);
+    expect(requests[0]?.signal?.aborted).toBe(true);
+    const next = lookup(f.provider.id);
+    await settle();
+    expect(requests).toHaveLength(2);
+    requests[1]?.answer();
+    expect(await next).toEqual(f.provider.addresses);
+  });
+});
+
 describe("time limits", () => {
   const one = () => ({ ...imageOf(), locations: ["aa".repeat(32)] });
   const idle = downloadLimits.idleMs;
@@ -307,6 +386,31 @@ describe("time limits", () => {
       attempts: [{ address: "https://one.test", outcome: "timeout", status: null }],
     });
     // The request was cut: its signal is aborted, and no timer is left.
+    expect(drip.aborted()).toBe(true);
+    expect(timers.delays()).toEqual([]);
+  });
+
+  test("the caller's abort ends an attempt whose body drips", async () => {
+    const timers = new FakeTimers();
+    const drip = dripping();
+    const controller = new AbortController();
+    const result = downloadImage({
+      crypto,
+      image: one(),
+      addresses,
+      fetch: drip.fetch,
+      timers,
+      signal: controller.signal,
+    });
+    await settle();
+    drip.next();
+    await settle();
+    controller.abort();
+    expect(await soon(result)).toEqual({
+      ok: false,
+      reason: "aborted",
+      attempts: [{ address: "https://one.test", outcome: "network", status: 200 }],
+    });
     expect(drip.aborted()).toBe(true);
     expect(timers.delays()).toEqual([]);
   });

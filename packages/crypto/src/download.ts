@@ -117,38 +117,108 @@ export function hintsFit(hints: HubHints, width: number, height: number): boolea
   return hints.width === width && hints.height === height;
 }
 
-/** Where a provider's addresses come from: a provider id, hex, to base URLs. */
-export type ProviderAddresses = (providerId: string) => Promise<readonly string[]>;
+/**
+ * Where a provider's addresses come from: a provider id, hex, to base
+ * URLs. `signal` says when the caller no longer waits.
+ */
+export type ProviderAddresses = (
+  providerId: string,
+  signal?: AbortSignal,
+) => Promise<readonly string[]>;
+
+/** `wait`, or `null` as soon as `signal` aborts, whichever comes first. */
+function unlessAborted<T>(wait: Promise<T>, signal: AbortSignal | undefined): Promise<T | null> {
+  if (signal === undefined) return wait;
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise<T | null>((resolve, reject) => {
+    const onAbort = () => resolve(null);
+    signal.addEventListener("abort", onAbort, { once: true });
+    wait.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** One lookup of a provider's entry, and how many callers wait for it. */
+interface Lookup {
+  /** The verified addresses, or null if the lookup failed. */
+  readonly found: Promise<readonly string[] | null>;
+  readonly stop: AbortController;
+  waiting: number;
+  settled: boolean;
+}
 
 /**
  * Addresses from the hub's key directory: `GET /directory/providers/{id}`,
  * verified with the hub directory key `viewer` holds (directory protocol
  * section 11.5). An entry that does not verify gives no address. Each
- * provider is asked once per returned function.
+ * provider is asked once per returned function, and its answer kept. A
+ * caller whose signal aborts gets no address at once; the lookup goes on
+ * for the other callers, and once none waits it is stopped and dropped, as
+ * a failed one is, so the next caller asks again.
  */
 export function directoryAddresses(client: ApiClient, viewer: ViewerState): ProviderAddresses {
-  const known = new Map<string, Promise<readonly string[]>>();
-  return (providerId) => {
-    let found = known.get(providerId);
-    if (found === undefined) {
-      found = (async () => {
-        const answer = await client.get("/directory/providers/{provider_id}", {
-          path: { provider_id: providerId },
-        });
-        if (!answer.ok) {
-          known.delete(providerId);
-          return [];
-        }
-        try {
-          return viewer.verifyProviderEntry(fromHex(providerId), fromBase64(answer.data.entry));
-        } catch (error: unknown) {
-          if (error instanceof CryptoError || error instanceof TypeError) return [];
-          throw error;
-        }
-      })();
-      known.set(providerId, found);
+  const known = new Map<string, Lookup>();
+  const drop = (providerId: string, lookup: Lookup) => {
+    if (known.get(providerId) === lookup) known.delete(providerId);
+  };
+  const ask = async (
+    providerId: string,
+    signal: AbortSignal,
+  ): Promise<readonly string[] | null> => {
+    const answer = await client.get("/directory/providers/{provider_id}", {
+      path: { provider_id: providerId },
+      signal,
+    });
+    if (!answer.ok) return null;
+    try {
+      return viewer.verifyProviderEntry(fromHex(providerId), fromBase64(answer.data.entry));
+    } catch (error: unknown) {
+      if (error instanceof CryptoError || error instanceof TypeError) return [];
+      throw error;
     }
-    return found;
+  };
+  const start = (providerId: string): Lookup => {
+    const stop = new AbortController();
+    const lookup: Lookup = {
+      found: ask(providerId, stop.signal),
+      stop,
+      waiting: 0,
+      settled: false,
+    };
+    known.set(providerId, lookup);
+    // Before any caller's wait resumes, so that it sees the lookup settled.
+    lookup.found.then(
+      (found) => {
+        lookup.settled = true;
+        if (found === null) drop(providerId, lookup);
+      },
+      () => {
+        lookup.settled = true;
+        drop(providerId, lookup);
+      },
+    );
+    return lookup;
+  };
+  return async (providerId, signal) => {
+    const lookup = known.get(providerId) ?? start(providerId);
+    lookup.waiting += 1;
+    try {
+      return (await unlessAborted(lookup.found, signal)) ?? [];
+    } finally {
+      lookup.waiting -= 1;
+      if (lookup.waiting === 0 && !lookup.settled) {
+        drop(providerId, lookup);
+        lookup.stop.abort();
+      }
+    }
   };
 }
 
@@ -249,7 +319,9 @@ export interface DownloadOptions {
  * limits of `downloadLimits`, and reads into one buffer of the signed
  * size. A size above what the hub accepts for an image is refused with
  * `too_large` before anything is fetched. On a platform without response
- * streams it fetches nothing and answers `unsupported_platform`.
+ * streams it fetches nothing and answers `unsupported_platform`. The
+ * caller's `signal` ends it at once with `aborted`, whatever it waits for:
+ * a provider's addresses, an answer or a part of the body.
  */
 export async function downloadImage(options: DownloadOptions): Promise<DownloadResult> {
   const { crypto, image, signal } = options;
@@ -269,12 +341,14 @@ export async function downloadImage(options: DownloadOptions): Promise<DownloadR
   if (typeof globalThis.ReadableStream !== "function") return end("unsupported_platform");
   for (const provider of image.locations) {
     if (aborted()) return end();
-    let addresses: readonly string[];
+    let addresses: readonly string[] | null;
     try {
-      addresses = await options.addresses(provider);
+      // The lookup may hang: the caller's abort ends the wait at once.
+      addresses = await unlessAborted(options.addresses(provider, signal), signal);
     } catch {
       addresses = [];
     }
+    if (addresses === null) return end();
     for (const address of addresses) {
       if (aborted()) return end();
       if (!isSafeAddress(address)) {
@@ -309,6 +383,9 @@ type Fetched =
 /** Thrown into the waits of an attempt when one of its time limits passed. */
 class TimedOut {}
 
+/** Thrown into the waits of an attempt when the caller's signal aborted. */
+class Aborted {}
+
 async function fetchChecked(
   crypto: WhitespaceCrypto,
   fetchImpl: (input: string, init: RequestInit) => Promise<Response>,
@@ -318,20 +395,25 @@ async function fetchChecked(
   original: string,
   signal: AbortSignal | undefined,
 ): Promise<Fetched> {
-  // The attempt's own signal: the caller's abort, or a time limit, ends it.
+  // The attempt's own signal: the caller's abort, or a time limit, ends
+  // the request, and ends every wait of the attempt at once, whether or
+  // not the platform's body ends with the request.
   const controller = new AbortController();
-  const forward = () => controller.abort();
-  signal?.addEventListener("abort", forward);
-  let expire: (reason: TimedOut) => void = () => undefined;
-  const expired = new Promise<never>((_, reject) => {
-    expire = reject;
+  let end: (reason: TimedOut | Aborted) => void = () => undefined;
+  const ended = new Promise<never>((_, reject) => {
+    end = reject;
   });
   // Nothing may stay unhandled when no wait is racing it.
-  expired.catch(() => undefined);
+  ended.catch(() => undefined);
   const stop = () => {
-    expire(new TimedOut());
+    end(new TimedOut());
     controller.abort();
   };
+  const forward = () => {
+    end(new Aborted());
+    controller.abort();
+  };
+  signal?.addEventListener("abort", forward);
   const cancelWhole = timers.after(
     downloadLimits.idleMs + Math.ceil((size * 1000) / downloadLimits.bytesPerSecond),
     stop,
@@ -342,11 +424,11 @@ async function fetchChecked(
     cancelIdle();
     cancelIdle = timers.after(downloadLimits.idleMs, stop);
   };
-  const timed = <T>(wait: Promise<T>): Promise<T> => Promise.race([wait, expired]);
+  const timed = <T>(wait: Promise<T>): Promise<T> => Promise.race([wait, ended]);
   const check = crypto.objectCheck(fromHex(original), size);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
-    if (signal?.aborted === true) controller.abort();
+    if (signal?.aborted === true) forward();
     const response = await timed(
       fetchImpl(url, { ...providerRequest, method: "GET", signal: controller.signal }),
     );
