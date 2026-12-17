@@ -88,8 +88,8 @@ export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: (
                 state.busy === "delete" ? "deleteAccount.deleting" : "deleteAccount.confirmDelete",
             })}
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
+            // The gate disables the action until the phrase matches.
             onConfirm={() => {
-              if (!ready) return;
               setSent(true);
               onDelete();
             }}

@@ -264,6 +264,10 @@ describe("the typed confirmation", () => {
     expect(typedMatches("@", "", true)).toBe(false);
     expect(typedMatches("quil", "quill", true)).toBe(false);
   });
+
+  it("takes the word in any case, also when a translation writes it with a capital", () => {
+    expect(typedMatches("löschen", "Löschen", false)).toBe(true);
+  });
 });
 
 describe("exporting the account", () => {

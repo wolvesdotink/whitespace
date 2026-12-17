@@ -4,10 +4,12 @@
 // that do not open and the refusals.
 
 import type { FetchFunction } from "@whitespace/api-client";
+import * as core from "@whitespace/crypto";
 import {
   loadCrypto,
   loadRootKey,
   readAccountRecord,
+  toHex,
   type WhitespaceCrypto,
 } from "@whitespace/crypto";
 import type { ExportFile } from "../session/accountExport";
@@ -191,6 +193,24 @@ describe("deleting the account", () => {
     expect(b.getState()).toMatchObject({ status: "signed_out", gone: null });
   });
 
+  it("sends nothing from a tab whose record another tab replaced, though the hub gave the same account id", async () => {
+    const device = newDevice();
+    const account = "c".repeat(32);
+    const hub = fakeHub(crypto, undefined, { accounts: [account, account] });
+    const a = await start(device, hub);
+    await a.create();
+    const b = await start(device, hub);
+    await a.signOut();
+    await a.removeSignedOut();
+    await a.create();
+    expect(signedIn(a.getState()).account).toBe(account);
+    // No channel: b still shows the first record signed in.
+    expect(signedIn(b.getState()).account).toBe(account);
+    await b.deleteAccount();
+    expect(hub.count(DELETION)).toBe(0);
+    expect(await readAccountRecord(device.store)).toMatchObject({ state: "finalized" });
+  });
+
   it("brings the other tab to the signed-out screen with the reason", async () => {
     const device = newDevice();
     const hub = fakeHub(crypto);
@@ -319,6 +339,103 @@ describe("exporting the account", () => {
     stop.abort();
     expect((await outcome).ok).toBe(false);
     expect(saved).toEqual([]);
+  });
+
+  /**
+   * A client core whose export requests open any answer to `bundle`: the
+   * core checked the seal, and the bundle inside is what a hub framed.
+   */
+  function opensTo(bundle: (account: string, hub: string) => string) {
+    return async () => ({
+      ...core,
+      loadCrypto: async () => {
+        const loaded = await core.loadCrypto();
+        const create = loaded.createExportRequest.bind(loaded);
+        loaded.createExportRequest = (account, hubRoot) => {
+          const request = create(account, hubRoot);
+          request.open = () =>
+            new TextEncoder().encode(bundle(toHex(account), toHex(loaded.hubAudience(hubRoot))));
+          return request;
+        };
+        return loaded;
+      },
+    });
+  }
+
+  const line = (value: object) => `${JSON.stringify(value)}\n`;
+  const header = (account: string, hub: string) =>
+    line({
+      type: "header",
+      format: "whitespace-account-export",
+      version: 1,
+      account,
+      hub,
+      exported_at: 1_800_000_000,
+    });
+  const record = line({ type: "record", section: "profiles" });
+
+  it("saves an opened bundle whose frame holds, under the account's name, with its count", async () => {
+    const { saved, saveFile } = saving();
+    const loadCore = opensTo(
+      (account, hub) => header(account, hub) + record + line({ type: "end", records: 1 }),
+    );
+    const { hub, state } = await signedInDevice({ saveFile, loadCore });
+    hub.answerExportsWith(framedExport());
+    const outcome = await state.api.exportAccount();
+    expect(outcome).toEqual({
+      ok: true,
+      value: {
+        name: `whitespace-export-${state.account}-2027-01-15.jsonl`,
+        records: 1,
+        exportedAt: 1_800_000_000,
+      },
+    });
+    expect(saved.map((file) => file.name)).toEqual([
+      `whitespace-export-${state.account}-2027-01-15.jsonl`,
+    ]);
+  });
+
+  it.each([
+    [
+      "names another account",
+      (_: string, hub: string) =>
+        header("ab".repeat(32), hub) + record + line({ type: "end", records: 1 }),
+    ],
+    [
+      "names another hub",
+      (account: string) =>
+        header(account, "cd".repeat(32)) + record + line({ type: "end", records: 1 }),
+    ],
+    [
+      "counts more records than it holds",
+      (account: string, hub: string) =>
+        header(account, hub) + record + line({ type: "end", records: 2 }),
+    ],
+  ])("saves nothing of an opened bundle that %s", async (_, bundle) => {
+    const { saved, saveFile } = saving();
+    const { hub, state } = await signedInDevice({ saveFile, loadCore: opensTo(bundle) });
+    hub.answerExportsWith(framedExport());
+    expect(await state.api.exportAccount()).toEqual({
+      ok: false,
+      problem: { kind: "export_failed" },
+    });
+    expect(saved).toEqual([]);
+  });
+
+  it("refuses with the API of a record this tab replaced, though the hub gave the same account id", async () => {
+    const { saveFile } = saving();
+    const device = newDevice();
+    const account = "c".repeat(32);
+    const hub = fakeHub(crypto, undefined, { accounts: [account, account] });
+    const controller = await start(device, hub, { saveFile });
+    await controller.create();
+    const old = signedIn(controller.getState()).api;
+    await controller.signOut();
+    await controller.removeSignedOut();
+    await controller.create();
+    expect(signedIn(controller.getState()).account).toBe(account);
+    expect(await old.exportAccount()).toEqual({ ok: false, problem: { kind: "unexpected" } });
+    expect(hub.count(EXPORT)).toBe(0);
   });
 
   it("refuses with an API of an account that signed out", async () => {

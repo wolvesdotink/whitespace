@@ -738,6 +738,8 @@ export class SessionController {
         return;
       }
       // Another tab can have signed this account out and made another one.
+      // The hub hands out account ids, so the record's own id is what says
+      // that it is still the one this tab loaded.
       if (
         record === null ||
         record.state !== "finalized" ||
@@ -1390,6 +1392,8 @@ export class SessionController {
       exportAccount: async (signal) => {
         const session = this.#session;
         const save = env.saveFile;
+        // The hub hands out account ids, so only the record says that the
+        // session is still this API's.
         if (!live() || session === undefined || session.accountText !== account) {
           return { ok: false, problem: { kind: "unexpected" } };
         }
