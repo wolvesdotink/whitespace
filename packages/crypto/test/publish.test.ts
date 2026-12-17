@@ -332,6 +332,17 @@ describe("the provider's upload answers", () => {
     expect(late.world.sent("POST provider:/v1/uploads")).toHaveLength(2);
   });
 
+  test("a grant refused again under a new grant stops the run", async () => {
+    const { world, run } = harness([first]);
+    world.once("POST provider:/v1/uploads", () => problem(403, "grant_refused"));
+    world.once("POST provider:/v1/uploads", () => problem(403, "grant_refused"));
+    expect(await run(prepared(draftWith([first])))).toMatchObject({
+      kind: "refused",
+      refusal: { code: "unexpected", objects: [crypto.contentIdText(first)] },
+    });
+    expect(world.sent("POST /media/grants")).toHaveLength(2);
+  });
+
   test("rate_limited waits at most until the grant expires", async () => {
     const { world, run } = harness([first]);
     world.once("POST provider:/v1/uploads", () =>
@@ -381,7 +392,10 @@ describe("the provider's upload answers", () => {
     });
   });
 
-  test("bytes that are not the draft's are never uploaded", async () => {
+  test.each([
+    ["of another size", () => second],
+    ["of the same size", () => picture(9)],
+  ])("bytes other than the draft's, %s, are never uploaded", async (_, given) => {
     const world = new World(now);
     const client = createApiClient({
       baseUrl: hubUrl,
@@ -395,7 +409,7 @@ describe("the provider's upload answers", () => {
       fetch: world.fetch,
       clock,
       pending: prepared(draftWith([first])),
-      bytes: async () => second,
+      bytes: async () => given(),
       save: async () => undefined,
     });
     expect(result).toMatchObject({
