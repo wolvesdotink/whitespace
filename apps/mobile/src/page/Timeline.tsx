@@ -15,12 +15,16 @@ import {
 } from "@whitespace/ui";
 import {
   createContext,
+  memo,
   type ReactElement,
   type Ref,
   useCallback,
   useContext,
+  useEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { FlatList, Pressable, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -146,8 +150,36 @@ const NEAR_AFTER = 2;
 /** The rows on screen, by index, or none before the list reported them. */
 type Window = { readonly first: number; readonly last: number } | null;
 
-/** Whether a post's images may be fetched now, by its id. */
-const NearContext = createContext<(id: string) => boolean>(() => false);
+/**
+ * Which posts are near the screen, so their images may be fetched now. Each
+ * post reads its own answer, so a scroll renders again only the posts whose
+ * answer changed.
+ */
+class Nearness {
+  #near: ReadonlySet<string> = new Set();
+  readonly #listeners = new Set<() => void>();
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  has = (id: string): boolean => this.#near.has(id);
+
+  set(near: ReadonlySet<string>): void {
+    this.#near = near;
+    for (const listener of this.#listeners) listener();
+  }
+}
+
+const NearContext = createContext<Nearness>(new Nearness());
+
+/** The ids of the posts within `NEAR_BEFORE` and `NEAR_AFTER` of the rows on screen. */
+function nearIds(items: readonly TimelineItem[], window: Window): ReadonlySet<string> {
+  if (window === null) return new Set();
+  const first = Math.max(0, window.first - NEAR_BEFORE);
+  return new Set(items.slice(first, window.last + NEAR_AFTER + 1).map((item) => item.id));
+}
 
 /**
  * One timeline of a page's posts, newest first, as a virtualised list on the
@@ -207,11 +239,9 @@ export function Timeline({
     },
   ).current;
   const active = images?.active === true;
-  const isNear = (id: string) => {
-    if (!active || window === null) return false;
-    const index = items.findIndex((item) => item.id === id);
-    return index >= window.first - NEAR_BEFORE && index <= window.last + NEAR_AFTER;
-  };
+  const [nearness] = useState(() => new Nearness());
+  const near = useMemo(() => nearIds(items, active ? window : null), [items, active, window]);
+  useEffect(() => nearness.set(near), [nearness, near]);
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
   const inset = (child: ReactElement) => (
     <View
@@ -277,7 +307,7 @@ export function Timeline({
     );
 
   return (
-    <NearContext value={isNear}>
+    <NearContext value={nearness}>
       <FlatList
         {...scroll}
         testID={testID}
@@ -331,7 +361,8 @@ export function Timeline({
 /** A row counts as on screen once any of it shows. */
 const VIEWABILITY = { itemVisiblePercentThreshold: 1 };
 
-function TimelineEntry({
+/** One row. It renders again only when its own props change, not on every scroll. */
+const TimelineEntry = memo(function TimelineEntry({
   item,
   open,
   toggle,
@@ -372,7 +403,7 @@ function TimelineEntry({
       })}
     />
   );
-}
+});
 
 /** The author, the date and the post's own controls, above its content. */
 function PostHeader({
@@ -417,7 +448,9 @@ function PostEntry({
   images: ImageStore | undefined;
 }) {
   const theme = useTheme();
-  const near = useContext(NearContext)(item.id);
+  const nearness = useContext(NearContext);
+  const isNear = () => nearness.has(item.id);
+  const near = useSyncExternalStore(nearness.subscribe, isNear, isNear);
   const inner = theme.space.xl - theme.space.sm;
   return (
     <Panel padding="sm" gap="md">

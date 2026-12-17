@@ -84,6 +84,16 @@ it("fetches the image of the post one row above the screen, and none further up"
   ]);
 });
 
+it("renders again only the posts whose nearness changed when what shows changes", async () => {
+  const memory = memoryApi(world());
+  await renderFeed(memory.api);
+  await onScreen(0, 1);
+  const images = storesFor(memory.api).images;
+  const read = jest.spyOn(images, "stateOf");
+  // The rows on screen change; only p3 leaves the posts near them.
+  await onScreen(0, 0);
+  expect(new Set(read.mock.calls.map(([image]) => image.original))).toEqual(new Set(["c3"]));
+});
 
 it("holds the signed frame with the hub's blur until the bytes arrive, then draws them in it", async () => {
   const arrival = deferred<ImageRead>();
