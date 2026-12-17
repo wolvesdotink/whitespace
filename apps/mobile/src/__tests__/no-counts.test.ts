@@ -338,6 +338,16 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     name: "count",
     reason: "The value of the author's total in the sentence of its list.",
   },
+  {
+    file: "apps/mobile/src/profile/PostMenu.tsx",
+    name: "onLikers",
+    reason: "The menu of an own post opens the author's list; it carries no number.",
+  },
+  {
+    file: "apps/mobile/src/profile/OwnProfileScreen.tsx",
+    name: "onLikers",
+    reason: "The own profile gives each own post's menu the way to the author's list.",
+  },
 ];
 
 /** Whether `found` is an owner-only name in the file the list allows it in. */
