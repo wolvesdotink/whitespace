@@ -12,6 +12,7 @@ export {
 export { Notice, type NoticeProps } from "./components/Notice";
 export { Opening } from "./components/Opening";
 export { Panel, type PanelProps } from "./components/Panel";
+export { Photo, type PhotoProps } from "./components/Photo";
 export { Pill, type PillProps } from "./components/Pill";
 export { PillButton, type PillButtonProps } from "./components/PillButton";
 export { Screen, type ScreenProps } from "./components/Screen";
@@ -70,6 +71,8 @@ export {
   MEDIA_OVERLAY_LINES,
   type MediaAspect,
   nearestAspect,
+  PHOTO_MAX_SCREEN_SHARE,
+  PHOTO_PLACEHOLDER_SIDE,
   TEXT_POST_LAYOUT,
 } from "./tokens/media";
 export { tabBarMotion } from "./tokens/motion";

@@ -1,0 +1,135 @@
+// A photo keeps the box of its signed ratio from the first render, fills it
+// with the hub's hints or a calm tone until the image is there, and says in
+// words why an image is missing, without announcing it.
+
+import { fireEvent, screen } from "@testing-library/react-native";
+import type { ReactElement } from "react";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { Photo } from "../components/Photo";
+import { PHONE_METRICS, renderWithTheme, SETUPS } from "../test-utils";
+import { ThemeProvider } from "../theme/ThemeProvider";
+import { palettes, SURFACES } from "../tokens/colors";
+import { radius } from "../tokens/scale";
+
+const BLUR = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+const hidden = { includeHiddenElements: true };
+
+/** The address an image part of the photo draws, as expo-image hands it to its view. */
+function sourceOf(testID: string): string | undefined {
+  const sources: unknown = screen.getByTestId(testID, hidden).props["source"];
+  return Array.isArray(sources) ? (sources[0] as { uri?: string } | undefined)?.uri : undefined;
+}
+
+/** The same tree `renderWithTheme` draws, for `rerender`. */
+const themed = (ui: ReactElement) => (
+  <SafeAreaProvider initialMetrics={PHONE_METRICS}>
+    <ThemeProvider>{ui}</ThemeProvider>
+  </SafeAreaProvider>
+);
+
+it("keeps the frame's ratio and size from the first render to the image", async () => {
+  const view = await renderWithTheme(
+    <Photo ratio={4 / 5} maxHeight={500} label="A lake at dawn." testID="photo" />,
+  );
+  const frame = {
+    width: "100%",
+    aspectRatio: 4 / 5,
+    maxWidth: 400,
+    alignSelf: "center",
+  } as const;
+  expect(screen.getByTestId("photo")).toHaveStyle(frame);
+  expect(screen.queryByTestId("photo-bytes", hidden)).toBeNull();
+  await view.rerender(
+    themed(
+      <Photo
+        ratio={4 / 5}
+        maxHeight={500}
+        label="A lake at dawn."
+        uri="blob:photo"
+        testID="photo"
+      />,
+    ),
+  );
+  expect(screen.getByTestId("photo")).toHaveStyle(frame);
+  expect(sourceOf("photo-bytes")).toBe("blob:photo");
+});
+
+it("names the photo by its label and keeps the image out of the accessibility tree", async () => {
+  await renderWithTheme(<Photo ratio={1} label="A lake at dawn." uri="blob:photo" testID="p" />);
+  const image = screen.getByRole("img", { name: "A lake at dawn." });
+  expect(image).toHaveStyle({ borderRadius: radius.card, overflow: "hidden" });
+  expect(screen.getByTestId("p-bytes", hidden).props["accessible"]).toBe(false);
+});
+
+it("draws the blurhash over the dominant colour until the image is there, and keeps both behind it", async () => {
+  const view = await renderWithTheme(
+    <Photo
+      ratio={16 / 9}
+      label="x"
+      placeholder={{ blurhash: BLUR, color: "#7a4e2d" }}
+      testID="p"
+    />,
+  );
+  expect(screen.getByRole("img")).toHaveStyle({ backgroundColor: "#7a4e2d" });
+  const source = sourceOf("p-placeholder") ?? "";
+  expect(source.startsWith("data:image/bmp;base64,")).toBe(true);
+  const bmp = Buffer.from(source.split(",")[1] ?? "", "base64");
+  // 32 pixels on the long side, 18 on the short one at 16:9.
+  expect([bmp.readInt32LE(18), bmp.readInt32LE(22)]).toEqual([32, 18]);
+  await view.rerender(
+    themed(
+      <Photo
+        ratio={16 / 9}
+        label="x"
+        placeholder={{ blurhash: BLUR, color: "#7a4e2d" }}
+        uri="blob:photo"
+        testID="p"
+      />,
+    ),
+  );
+  expect(screen.getByTestId("p-placeholder", hidden)).toBeTruthy();
+  expect(screen.getByTestId("p-bytes", hidden)).toBeTruthy();
+});
+
+describe.each(SETUPS)("in $scheme, $direction", (setup) => {
+  it.each([
+    ["no hints", undefined],
+    ["a malformed blurhash and colour", { blurhash: "not a hash", color: "red" }],
+  ])("fills the frame with a calm tone of its surface for %s", async (_, placeholder) => {
+    await renderWithTheme(
+      <Photo ratio={1} label="x" {...(placeholder !== undefined && { placeholder })} testID="p" />,
+      setup,
+    );
+    const hairline = palettes[setup.scheme][SURFACES.frame.hairline];
+    expect(screen.getByRole("img")).toHaveStyle({ backgroundColor: hairline });
+    expect(screen.queryByTestId("p-placeholder", hidden)).toBeNull();
+  });
+});
+
+it("shows words and a way on in place of the image, with no hint or image behind them", async () => {
+  const onPress = jest.fn();
+  await renderWithTheme(
+    <Photo
+      ratio={1}
+      label="A lake at dawn."
+      placeholder={{ blurhash: BLUR, color: "#7a4e2d" }}
+      uri="blob:photo"
+      message={{ text: "Couldn't load this image.", action: { label: "Try again", onPress } }}
+      testID="p"
+    />,
+  );
+  expect(screen.queryByTestId("p-placeholder", hidden)).toBeNull();
+  expect(screen.queryByTestId("p-bytes", hidden)).toBeNull();
+  const words = screen.getByText("Couldn't load this image.");
+  // Not a live region: a list that scrolls past many would read each out.
+  expect(words.props["role"]).toBeUndefined();
+  expect(words.props["aria-live"]).toBeUndefined();
+  fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+  expect(onPress).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("img", { name: "A lake at dawn." })).toBeTruthy();
+});
+
+it("takes a ratio that is not a positive number as square", async () => {
+  await renderWithTheme(<Photo ratio={Number.NaN} label="x" testID="p" />);
+  expect(screen.getByTestId("p")).toHaveStyle({ aspectRatio: 1 });
+});
