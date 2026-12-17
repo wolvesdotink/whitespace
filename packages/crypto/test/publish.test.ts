@@ -1141,6 +1141,19 @@ describe("abandoning", () => {
     expect(world.manifests.size).toBe(0);
   });
 
+  test("a manifest the hub keeps for a post it took means published", async () => {
+    const { world, drafts, run, abandon } = harness();
+    world.once("PUT /posts/", () => {
+      throw new TypeError("offline");
+    });
+    await run(prepared());
+    // The hub says it serves no such post, and then that a post names the
+    // manifest: the post arrived in between.
+    world.once("DELETE /media/manifests/", () => problem(409, "manifest_in_use"));
+    expect(await abandon()).toEqual({ kind: "published", postId: drafts.current().post?.id });
+    expect(world.sent("GET /posts/")).toHaveLength(1);
+  });
+
   test("a run that meets its manifest deleted signs nothing new", async () => {
     const { world, run } = harness();
     world.once("PUT /media/manifests/", (request) => {
