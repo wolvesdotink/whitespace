@@ -8,6 +8,7 @@ import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
@@ -39,6 +40,7 @@ export function AccountPage({
 }) {
   const intl = useIntl();
   const router = useRouter();
+  const linkTo = useLinkTo();
   const leave = useLeave();
   const [state, setState] = useState<PageState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -138,12 +140,11 @@ export function AccountPage({
       // Not the page's main action: the link's maker chose this account.
       other = (
         <PillButton
-          role="link"
+          {...linkTo(pageHref(linked.handle, linked.account), "replace")}
           label={intl.formatMessage(
             { id: "accountPage.openLinked" },
             { handle: isolate(linked.handle) },
           )}
-          onPress={() => router.replace(pageHref(linked.handle, linked.account))}
         />
       );
       break;

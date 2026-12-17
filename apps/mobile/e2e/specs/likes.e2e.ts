@@ -20,11 +20,12 @@ import {
   type Profile,
   secondAccount,
   signedInAccount,
+  withoutPageLoad,
   writePost,
 } from "../support/app";
 import { expectAccessible, expectNoDigits, expectNoHorizontalOverflow } from "../support/checks";
 import { hubAccountOf, hubPostIds, recordHubRequests } from "../support/hub";
-import { walkScreen } from "../support/keyboard";
+import { tabTo, walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
 import { showScheme } from "../support/scheme";
@@ -61,15 +62,32 @@ async function openPostMenu(page: Page, body: string, locale: "en" | "de" = "en"
   ]);
 }
 
-/** Follows the link in the open menu of the own post to who likes it. */
-async function followToLikers(page: Page, locale: "en" | "de" = "en"): Promise<void> {
-  await page
-    .getByTestId("own-timeline")
-    .getByRole("link", { name: text("likers.open", undefined, locale) })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: text("likers.title", undefined, locale) }),
-  ).toBeVisible();
+/**
+ * Follows the link in the open menu of the own post to who likes it, with a
+ * click, or with the keyboard: Tab from the menu's button to the link, then
+ * Enter. Either way the app's router moves, and the page does not load again.
+ */
+async function followToLikers(
+  page: Page,
+  how: "click" | "keyboard",
+  locale: "en" | "de" = "en",
+): Promise<void> {
+  const name = text("likers.open", undefined, locale);
+  await withoutPageLoad(page, async () => {
+    if (how === "click") {
+      await page.getByTestId("own-timeline").getByRole("link", { name }).click();
+    } else {
+      await page
+        .getByTestId("own-timeline")
+        .getByRole("button", { name: text("postMenu.label", undefined, locale) })
+        .focus();
+      await tabTo(page, new RegExp(`^link "${name}"$`), 1);
+      await page.keyboard.press("Enter");
+    }
+    await expect(
+      page.getByRole("heading", { name: text("likers.title", undefined, locale) }),
+    ).toBeVisible();
+  });
 }
 
 test("a reader likes and takes back a post in the feed, and only its author sees who and how many @desktop", async ({
@@ -124,7 +142,7 @@ test("a reader likes and takes back a post in the feed, and only its author sees
   await shoot(ada.page, "profile with the post's menu open");
   await walkScreen(ada.page, "profile with the post's menu open");
   await axe(ada.page, "profile with the post's menu open");
-  await followToLikers(ada.page);
+  await followToLikers(ada.page, "keyboard");
   const list = ada.page.getByTestId("people-timeline");
   await expect(list.getByText(text("likers.total", { count: 1 }), { exact: true })).toBeVisible();
   await expect(list.getByText(text("likers.private"))).toBeVisible();
@@ -208,7 +226,7 @@ test.describe("likes in German", () => {
     await expectNoHorizontalOverflow(authorPage, "profile with the post's menu open");
     await shoot(authorPage, "profile with the post's menu open");
 
-    await followToLikers(authorPage, de);
+    await followToLikers(authorPage, "click", de);
     const list = authorPage.getByTestId("people-timeline");
     await expect(
       list.getByText(text("likers.total", { count: 1 }, de), { exact: true }),

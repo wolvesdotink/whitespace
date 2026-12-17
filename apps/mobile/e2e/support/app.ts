@@ -354,3 +354,16 @@ export async function deleteNewestPost(page: Page, body: string): Promise<void> 
     .click();
   await expect(ownPost(page, body)).toHaveCount(0);
 }
+
+/**
+ * Runs `step` and checks that the page did not load again: the app's router
+ * moved, and what the page held, such as the open session, stayed.
+ */
+export async function withoutPageLoad(page: Page, step: () => Promise<void>): Promise<void> {
+  const mark = randomBytes(8).toString("hex");
+  await page.evaluate((value) => Reflect.set(window, "e2eMark", value), mark);
+  await step();
+  expect(await page.evaluate(() => Reflect.get(window, "e2eMark")), "the page loaded again").toBe(
+    mark,
+  );
+}

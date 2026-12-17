@@ -492,7 +492,11 @@ describe("TextCard", () => {
   it("turns long text into an article with an excerpt and a link", async () => {
     const onPress = jest.fn();
     await renderWithTheme(
-      <TextCard text={long} title={LONG_NAME} readMore={{ label: "Read more", onPress }} />,
+      <TextCard
+        text={long}
+        title={LONG_NAME}
+        readMore={{ label: "Read more", onPress, href: "/posts/1" }}
+      />,
     );
     expect(screen.getByRole("heading", { name: LONG_NAME })).toBeOnTheScreen();
     const excerpt = screen.getByText(/…$/);

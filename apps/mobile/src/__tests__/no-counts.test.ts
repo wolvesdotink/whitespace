@@ -340,12 +340,12 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
   },
   {
     file: "apps/mobile/src/profile/PostMenu.tsx",
-    name: "onLikers",
-    reason: "The menu of an own post opens the author's list; it carries no number.",
+    name: "likers",
+    reason: "The menu of an own post links to the author's list; it carries no number.",
   },
   {
     file: "apps/mobile/src/profile/OwnProfileScreen.tsx",
-    name: "onLikers",
+    name: "likers",
     reason: "The own profile gives each own post's menu the way to the author's list.",
   },
 ];

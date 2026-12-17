@@ -1,8 +1,10 @@
 import { IconButton, PillButton, useTheme } from "@whitespace/ui";
+import type { Href } from "expo-router";
 import { useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { Problem } from "../session/problems";
 
@@ -15,8 +17,8 @@ type MenuState =
 export type PostMenuProps = {
   /** Deletes the post at the hub. The caller takes it out of its lists once the hub did. */
   onDelete: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
-  /** Opens who likes the post, for a post that can be liked. */
-  onLikers?: () => void;
+  /** Where the author sees who likes the post, for a post that can be liked. */
+  likers?: Href;
 };
 
 /**
@@ -27,8 +29,9 @@ export type PostMenuProps = {
  * stands apart above it, so a tap meant for the one does not land on the
  * other.
  */
-export function PostMenu({ onDelete, onLikers }: PostMenuProps) {
+export function PostMenu({ onDelete, likers }: PostMenuProps) {
   const intl = useIntl();
+  const linkTo = useLinkTo();
   const theme = useTheme();
   const [state, setState] = useState<MenuState>({ kind: "closed" });
   const { confirming, ask, cancel, trigger } = useConfirmation();
@@ -92,13 +95,9 @@ export function PostMenu({ onDelete, onLikers }: PostMenuProps) {
       />
       {content !== null && (
         <View style={{ width: "100%", gap: theme.space.lg }} testID="post-menu">
-          {onLikers !== undefined && (
+          {likers !== undefined && (
             <View style={{ flexDirection: "row" }}>
-              <PillButton
-                role="link"
-                label={intl.formatMessage({ id: "likers.open" })}
-                onPress={onLikers}
-              />
+              <PillButton {...linkTo(likers)} label={intl.formatMessage({ id: "likers.open" })} />
             </View>
           )}
           <View style={{ gap: theme.space.sm }}>{content}</View>
