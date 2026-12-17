@@ -2,7 +2,7 @@
 // answer the binding and the API describe ends in a typed result, and every
 // run that stopped, for whatever reason, converges when run again.
 
-import { createApiClient } from "@whitespace/api-client";
+import { createApiClient, postProblemCodes } from "@whitespace/api-client";
 import {
   type Abandoned,
   abandonPost,
@@ -12,7 +12,6 @@ import {
   type PendingPost,
   type PostDraft,
   type PublishResult,
-  postAnswers,
   preparePost,
   publishPost,
   revisePost,
@@ -701,7 +700,47 @@ describe("the hub's post answers", () => {
     return { result, signed, kept: drafts.current().post };
   }
 
-  test.each(Object.entries(postAnswers))(
+  // What a refusal of a later copy proves, code by code, by the order of
+  // the hub's checks (README, "The state machine"). Written out here, so a
+  // changed row of `postAnswers` fails.
+  const laterCopies: readonly (readonly [string, "not_published" | "published" | "unknown"])[] = [
+    ["malformed", "not_published"],
+    ["over_limit", "not_published"],
+    ["unknown_version", "not_published"],
+    ["unknown_critical_extension", "not_published"],
+    ["unsupported_algorithm", "not_published"],
+    ["wrong_structure_type", "not_published"],
+    ["post_id_mismatch", "not_published"],
+    ["bad_signature", "not_published"],
+    ["wrong_account", "not_published"],
+    ["expiring_manifest", "not_published"],
+    ["unknown_source", "not_published"],
+    ["media_mismatch", "not_published"],
+    ["not_yet_valid", "not_published"],
+    ["unsupported_block", "not_published"],
+    ["invalid_characters", "not_published"],
+    ["not_normalized", "not_published"],
+    ["invalid_format", "not_published"],
+    ["cluster_too_long", "not_published"],
+    ["too_long", "not_published"],
+    ["unused_media", "not_published"],
+    ["aspect_mismatch", "not_published"],
+    ["media_not_scanned", "not_published"],
+    ["post_deleted", "published"],
+    ["wrong_signer", "unknown"],
+    ["manifest_mismatch", "unknown"],
+    ["expired", "unknown"],
+    ["post_not_found", "unknown"],
+    ["invalid_cursor", "unknown"],
+    ["invalid_limit", "unknown"],
+    ["account_deleted", "unknown"],
+  ];
+
+  test("the list of later copies names every code of the posts module once", () => {
+    expect(laterCopies.map(([code]) => code).sort()).toEqual([...postProblemCodes].sort());
+  });
+
+  test.each(laterCopies)(
     "a later copy refused with %s leaves the post %s",
     async (code, standing) => {
       const { result, signed, kept } = await laterCopy(() => problem(statuses[code] ?? 422, code));
@@ -722,13 +761,16 @@ describe("the hub's post answers", () => {
     expect(kept).toEqual(keep ? signed : null);
   });
 
-  test.each(Object.keys(postAnswers))("a refusal of the first copy with %s", async (code) => {
-    const { world, drafts, run } = harness([]);
-    world.once("PUT /posts/", () => problem(statuses[code] ?? 422, code));
-    expect((await run(prepared(draftWith([], "Words.")))).kind).toBe("refused");
-    // No other copy went out, so the hub holds none; post_deleted says it once did.
-    expect(drafts.current().post === null).toBe(code !== "post_deleted");
-  });
+  test.each(laterCopies.map(([code]) => code))(
+    "a refusal of the first copy with %s",
+    async (code) => {
+      const { world, drafts, run } = harness([]);
+      world.once("PUT /posts/", () => problem(statuses[code] ?? 422, code));
+      expect((await run(prepared(draftWith([], "Words.")))).kind).toBe("refused");
+      // No other copy went out, so the hub holds none; post_deleted says it once did.
+      expect(drafts.current().post === null).toBe(code !== "post_deleted");
+    },
+  );
 
   test("a lost post answer keeps the post, and the draft cannot change until it settles", async () => {
     const { world, saved, run } = harness();
