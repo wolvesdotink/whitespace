@@ -281,7 +281,7 @@ describe("the like control", () => {
 });
 
 describe("the author's way to who liked", () => {
-  it("offers the list on each own post, and no like control", async () => {
+  it("offers the list in each own post's menu, above the deletion, and no like control", async () => {
     const memory = memoryApi(world());
     await renderScreens(memory.api, {
       _layout: () => <Stack screenOptions={{ headerShown: false }} />,
@@ -290,9 +290,33 @@ describe("the author's way to who liked", () => {
     });
     await screen.findByText("My own post.");
     expect(screen.queryByTestId("like-control")).toBeNull();
+    // The card carries no control of its own for it: the menu holds the way.
+    expect(screen.queryByRole("link", { name: en["likers.open"] })).toBeNull();
     expect(likeRequests(memory)).toEqual([]);
-    await fireEvent.press(screen.getByRole("link", { name: en["likers.open"] }));
+    await fireEvent.press(screen.getByRole("button", { name: en["postMenu.label"] }));
+    const menu = screen.getByTestId("post-menu");
+    const entries = within(menu)
+      .getAllByRole(/^(link|button)$/)
+      .map((entry) => (entry.props as { accessibilityLabel?: string }).accessibilityLabel);
+    expect(entries).toEqual([en["likers.open"], en["postMenu.delete"]]);
+    await fireEvent.press(within(menu).getByRole("link", { name: en["likers.open"] }));
     expect(screen).toHavePathname(`/likes/${O1}`);
+  });
+
+  it("names the way in German", async () => {
+    const memory = memoryApi(world());
+    await renderScreens(
+      memory.api,
+      {
+        _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+        index: () => <OwnProfileScreen api={memory.api} />,
+      },
+      "/",
+      { locale: "de" },
+    );
+    await screen.findByText("My own post.");
+    await fireEvent.press(screen.getByRole("button", { name: de["postMenu.label"] }));
+    expect(screen.getByRole("link", { name: "Wem dieser Beitrag gefällt" })).toBeOnTheScreen();
   });
 });
 

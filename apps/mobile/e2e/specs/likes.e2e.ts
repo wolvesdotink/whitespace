@@ -37,12 +37,36 @@ async function axe(page: Page, screen: string): Promise<void> {
   await showScheme(page, null);
 }
 
-/** The own profile's way to who likes the post with this text. */
-async function openLikers(page: Page, body: string, locale: "en" | "de" = "en"): Promise<void> {
+/**
+ * Opens the menu of the own post with this text on the profile tab, the
+ * only own post in these tests, and checks that it holds the way to who
+ * likes the post above the deletion, and that the card holds no such way
+ * while the menu is closed.
+ */
+async function openPostMenu(page: Page, body: string, locale: "en" | "de" = "en"): Promise<void> {
   await openProfile(page, locale);
   const timeline = page.getByTestId("own-timeline");
   await expect(timeline.getByText(body, { exact: true })).toBeVisible();
-  await timeline.getByRole("link", { name: text("likers.open", undefined, locale) }).click();
+  await expect(
+    timeline.getByRole("link", { name: text("likers.open", undefined, locale) }),
+  ).toHaveCount(0);
+  await timeline.getByRole("button", { name: text("postMenu.label", undefined, locale) }).click();
+  const entries = timeline
+    .getByTestId("post-menu")
+    .getByRole("link")
+    .or(timeline.getByTestId("post-menu").getByRole("button"));
+  await expect(entries).toHaveText([
+    text("likers.open", undefined, locale),
+    text("postMenu.delete", undefined, locale),
+  ]);
+}
+
+/** Follows the link in the open menu of the own post to who likes it. */
+async function followToLikers(page: Page, locale: "en" | "de" = "en"): Promise<void> {
+  await page
+    .getByTestId("own-timeline")
+    .getByRole("link", { name: text("likers.open", undefined, locale) })
+    .click();
   await expect(
     page.getByRole("heading", { name: text("likers.title", undefined, locale) }),
   ).toBeVisible();
@@ -96,7 +120,11 @@ test("a reader likes and takes back a post in the feed, and only its author sees
   ]);
 
   // The author's list shows the reader and the total, newest like first.
-  await openLikers(ada.page, body);
+  await openPostMenu(ada.page, body);
+  await shoot(ada.page, "profile with the post's menu open");
+  await walkScreen(ada.page, "profile with the post's menu open");
+  await axe(ada.page, "profile with the post's menu open");
+  await followToLikers(ada.page);
   const list = ada.page.getByTestId("people-timeline");
   await expect(list.getByText(text("likers.total", { count: 1 }), { exact: true })).toBeVisible();
   await expect(list.getByText(text("likers.private"))).toBeVisible();
@@ -173,7 +201,13 @@ test.describe("likes in German", () => {
     await expectNoHorizontalOverflow(page, "account page with a like");
     await shoot(page, "account page with a like");
 
-    await openLikers(authorPage, body, de);
+    // The author's own post on the profile offers the list in its menu, and no heart.
+    await openPostMenu(authorPage, body, de);
+    await expect(authorPage.getByTestId("own-timeline").getByTestId("like-control")).toHaveCount(0);
+    await expectNoHorizontalOverflow(authorPage, "profile with the post's menu open");
+    await shoot(authorPage, "profile with the post's menu open");
+
+    await followToLikers(authorPage, de);
     const list = authorPage.getByTestId("people-timeline");
     await expect(
       list.getByText(text("likers.total", { count: 1 }, de), { exact: true }),
@@ -182,12 +216,5 @@ test.describe("likes in German", () => {
     await expect(authorPage).toHaveTitle(text("likers.title", undefined, de));
     await expectNoHorizontalOverflow(authorPage, "who likes the post");
     await shoot(authorPage, "who likes the post");
-
-    // The author's own post on the profile offers the list, and no heart.
-    await authorPage.getByRole("button", { name: text("common.back", undefined, de) }).click();
-    await openProfile(authorPage, de);
-    await expect(authorPage.getByTestId("own-timeline").getByTestId("like-control")).toHaveCount(0);
-    await expectNoHorizontalOverflow(authorPage, "profile with the way to the list");
-    await shoot(authorPage, "profile with the way to the list");
   });
 });

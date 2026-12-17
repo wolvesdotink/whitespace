@@ -15,14 +15,19 @@ type MenuState =
 export type PostMenuProps = {
   /** Deletes the post at the hub. The caller takes it out of its lists once the hub did. */
   onDelete: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
+  /** Opens who likes the post, for a post that can be liked. */
+  onLikers?: () => void;
 };
 
 /**
- * The menu of one of the account's own posts. Its one item deletes the
- * post, after a question in place of the button, as `Confirm` asks: a
- * deleted post cannot come back, and its id is never published again.
+ * The menu of one of the account's own posts. Its first item, for a post
+ * that can be liked, is a link to who likes it. The last deletes the post,
+ * after a question in place of the button, as `Confirm` asks: a deleted
+ * post cannot come back, and its id is never published again. The link
+ * stands apart above it, so a tap meant for the one does not land on the
+ * other.
  */
-export function PostMenu({ onDelete }: PostMenuProps) {
+export function PostMenu({ onDelete, onLikers }: PostMenuProps) {
   const intl = useIntl();
   const theme = useTheme();
   const [state, setState] = useState<MenuState>({ kind: "closed" });
@@ -86,8 +91,17 @@ export function PostMenu({ onDelete }: PostMenuProps) {
         }}
       />
       {content !== null && (
-        <View style={{ width: "100%", gap: theme.space.sm }} testID="post-menu">
-          {content}
+        <View style={{ width: "100%", gap: theme.space.lg }} testID="post-menu">
+          {onLikers !== undefined && (
+            <View style={{ flexDirection: "row" }}>
+              <PillButton
+                role="link"
+                label={intl.formatMessage({ id: "likers.open" })}
+                onPress={onLikers}
+              />
+            </View>
+          )}
+          <View style={{ gap: theme.space.sm }}>{content}</View>
         </View>
       )}
     </>

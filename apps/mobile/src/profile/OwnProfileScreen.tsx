@@ -50,26 +50,20 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
       posts.items.map((post) =>
         postItem(post, intl, {
           menu: (
-            <>
-              {post.kind === "text" && (
-                <PillButton
-                  role="link"
-                  label={intl.formatMessage({ id: "likers.open" })}
-                  onPress={() => router.push(likersHref(post.id))}
-                />
-              )}
-              <PostMenu
-                onDelete={async () => {
-                  const answer = await api.deletePost(post.id);
-                  if (!answer.ok) return answer;
-                  ownPosts.filter((item) => item.id !== post.id);
-                  // The focused menu left with its post.
-                  focus(start.current);
-                  announcer.say("postMenu.deleted");
-                  return { ok: true };
-                }}
-              />
-            </>
+            <PostMenu
+              onDelete={async () => {
+                const answer = await api.deletePost(post.id);
+                if (!answer.ok) return answer;
+                ownPosts.filter((item) => item.id !== post.id);
+                // The focused menu left with its post.
+                focus(start.current);
+                announcer.say("postMenu.deleted");
+                return { ok: true };
+              }}
+              {...(post.kind === "text" && {
+                onLikers: () => router.push(likersHref(post.id)),
+              })}
+            />
           ),
         }),
       ),
