@@ -117,10 +117,14 @@ async function erased(account: string): Promise<void> {
   throw new Error("the hub did not finish the erasure");
 }
 
-it("exports an account with its profile and posts into one file the app checked", async () => {
+it("exports an account with its profile, posts and follows into one file the app checked", async () => {
   const { controller, state, files, handed } = await account("export.one");
   const first = await publish(state, "The first post.");
   const second = await publish(state, "The second post.");
+  const other = await account("export.other");
+  expect(await state.api.setFollow(other.state.account, true)).toEqual({ ok: true, value: null });
+  expect(await other.state.api.setFollow(state.account, true)).toEqual({ ok: true, value: null });
+  other.controller.dispose();
 
   const outcome = await state.api.exportAccount();
   expect(outcome).toMatchObject({ ok: true });
@@ -154,6 +158,12 @@ it("exports an account with its profile and posts into one file the app checked"
   );
   const posts = lines.filter((line) => line.section === "posts" && line.kind === "post");
   expect(posts.map((line) => line.data?.post_id).sort()).toEqual([first, second].sort());
+  // The other account appears only as the other end of the two follows.
+  const naming = lines.filter((line) => JSON.stringify(line).includes(other.state.account));
+  expect(naming.map((line) => [line.section, line.kind]).sort()).toEqual([
+    ["social", "follower"],
+    ["social", "following"],
+  ]);
   controller.dispose();
 });
 
