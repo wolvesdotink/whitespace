@@ -3,8 +3,8 @@
 -- the pair of liker and post: no event, no log line, no metric. A like of
 -- something other than a post would get tables of its own.
 
--- One row for every post that has a like, or had one since the post's
--- author last lost its likes. Every write of a like of the post locks this
+-- One row for every post that someone has liked, kept when its last like
+-- is taken back and removed with the post or its author. Every write of a like of the post locks this
 -- row (SELECT ... FOR UPDATE, after inserting it if it is missing), and
 -- changes the post's likes and the total only while it holds the lock.
 --
