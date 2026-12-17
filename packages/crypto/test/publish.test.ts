@@ -496,6 +496,38 @@ describe("the provider's upload answers", () => {
     expect(world.sent("POST /media/grants")).toHaveLength(2);
   });
 
+  test("bytes changed on the way three times stop the upload with bytes_altered", async () => {
+    const { world, drafts, again } = harness([first]);
+    drafts.put(prepared(draftWith([first])));
+    const id = crypto.contentIdText(first);
+    for (const code of ["size_mismatch", "hash_mismatch"]) {
+      world.once("POST provider:/v1/uploads", () => problem(422, code));
+      expect(await again()).toMatchObject({ kind: "retry", reason: "unexpected" });
+    }
+    world.once("POST provider:/v1/uploads", () => problem(422, "size_mismatch"));
+    expect(await again()).toMatchObject({
+      kind: "refused",
+      refusal: { code: "bytes_altered", objects: [id] },
+    });
+    // The count survives runs and the grant's replacement: one grant here.
+    expect(world.sent("POST provider:/v1/uploads")).toHaveLength(3);
+    expect(drafts.current().uploads[id]).toMatchObject({ step: "granted", altered: 2 });
+  });
+
+  test("the count of changed bytes goes on under a new grant", async () => {
+    const { world, drafts, again } = harness([first]);
+    drafts.put(prepared(draftWith([first])));
+    world.once("POST provider:/v1/uploads", () => problem(422, "hash_mismatch"));
+    expect(await again()).toMatchObject({ kind: "retry", reason: "unexpected" });
+    world.once("POST provider:/v1/uploads", () => problem(422, "hash_mismatch"));
+    expect(await again()).toMatchObject({ kind: "retry", reason: "unexpected" });
+    // The grant is refused, and the next one meets the third change.
+    world.once("POST provider:/v1/uploads", () => problem(403, "expired"));
+    world.once("POST provider:/v1/uploads", () => problem(422, "hash_mismatch"));
+    expect(await again()).toMatchObject({ kind: "refused", refusal: { code: "bytes_altered" } });
+    expect(world.sent("POST /media/grants")).toHaveLength(2);
+  });
+
   test("a delisted object needs the person", async () => {
     const { world, run } = harness([first]);
     world.once("POST provider:/v1/uploads", () => problem(403, "delisted"));

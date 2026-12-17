@@ -229,7 +229,7 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | upload | 409 `grant_in_use` | `HEAD`: 200 is held; 404 counts a round and gives `retry`, `upload_running`; the third round asks for a new grant | fake; real (a grant used twice) |
 | upload | 429 `rate_limited`, 503 `unavailable` | `retry` with `Retry-After`, at most until the grant expires and at most 300 | fake; real (uploads at once) |
 | upload | 409 `reservation_lost`, 408 `request_timeout`, 500 `provider_failure`, other 5xx | `retry`, `unavailable` | fake |
-| upload | 422 `size_mismatch`, `hash_mismatch` | `retry`, `unexpected`: the bytes matched here, so the way changed them | fake |
+| upload | 422 `size_mismatch`, `hash_mismatch` | `retry`, `unexpected`: the bytes matched here, so the way changed them. Counted per original across grants and runs (`altered`); the third gives `refused`, `bytes_altered` | fake |
 | upload | 403 `delisted`, 403 `account_not_served`, 413 `too_large`, 400 `unknown_media_type` | `refused` with the code, naming the original | fake |
 | upload | 400 format codes, 403 `wrong_provider`, `wrong_signer`, `bad_signature`, `not_yet_valid`, `expired`, any other | a new grant, once per original and run, then `refused`, `unexpected` | fake |
 | `PUT /media/manifests/{manifest_id}` | 200 or 201 | registered | fake; real |
@@ -324,7 +324,7 @@ Decision: a manifest that may be in flight is registered and then deleted. Rejec
 
 #### The state machine
 
-Each original: `needs_grant`, `granted` (with `sent` once an upload under it may have reached the provider, and the rounds of `grant_in_use`), `held`. The manifest: none, signed (with `sentAt`), registered. The post: none, signed (with `sentAt`). Beside them, the retired manifests, each with its envelope, `registered` and `sentAt`, and `abandoned`.
+Each original: `needs_grant`, `granted` (with `sent` once an upload under it may have reached the provider, and the rounds of `grant_in_use`), `held`; before `held`, `altered` counts the uploads the provider found changed. The manifest: none, signed (with `sentAt`), registered. The post: none, signed (with `sentAt`). Beside them, the retired manifests, each with its envelope, `registered` and `sentAt`, and `abandoned`.
 
 | Request | Sent when | Answer | Lost answer |
 |---|---|---|---|

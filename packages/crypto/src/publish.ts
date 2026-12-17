@@ -37,6 +37,14 @@ const ORIGINAL = 1;
 /** Upload rounds of `grant_in_use` then `404` before a new grant (binding section 5.5). */
 const MAX_ROUNDS = 3;
 
+/**
+ * Answers `size_mismatch` or `hash_mismatch` to uploads of one original
+ * before the run stops with `bytes_altered`. The bytes match the content id
+ * here before each upload, so each such answer means that something on the
+ * way changed them; three in a row is no chance.
+ */
+const MAX_ALTERED = 3;
+
 /** The wait, in seconds, when an answer asks for one and names none. */
 const DEFAULT_WAIT = 5;
 
@@ -88,10 +96,14 @@ export type PendingBlock =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "image"; readonly image: PendingImage };
 
-/** Where one original stands. */
+/**
+ * Where one original stands. `altered` counts the uploads of it the
+ * provider answered with `size_mismatch` or `hash_mismatch`, across grants
+ * and runs.
+ */
 export type UploadState =
   /** No grant yet, or the last one is spent. */
-  | { readonly step: "needs_grant" }
+  | { readonly step: "needs_grant"; readonly altered: number }
   /**
    * A grant from the hub. `sent` is true once an upload under it may have
    * reached the provider, so a later run asks the provider first instead
@@ -105,6 +117,7 @@ export type UploadState =
       readonly expiresAt: number;
       readonly sent: boolean;
       readonly rounds: number;
+      readonly altered: number;
     }
   /** The provider holds the object. */
   | { readonly step: "held" };
@@ -241,7 +254,8 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PostDraft): Prepare
   if (fault !== null) return { ok: false, fault };
   const blocks = pendingBlocks(draft);
   const uploads: Record<string, UploadState> = {};
-  for (const image of images(blocks)) uploads[image.contentId] = { step: "needs_grant" };
+  for (const image of images(blocks))
+    uploads[image.contentId] = { step: "needs_grant", altered: 0 };
   return {
     ok: true,
     pending: Object.freeze({
@@ -294,7 +308,7 @@ export function revisePost(
   }
   const uploads: Record<string, UploadState> = {};
   for (const id of Object.keys(next.uploads)) {
-    uploads[id] = pending.uploads[id] ?? { step: "needs_grant" };
+    uploads[id] = pending.uploads[id] ?? { step: "needs_grant", altered: 0 };
   }
   return {
     ok: true,
@@ -361,6 +375,10 @@ export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "un
  *
  * - `bytes_changed`: the bytes given for an original are not the ones the
  *   draft names.
+ * - `bytes_altered`: the provider answered `size_mismatch` or
+ *   `hash_mismatch` to `MAX_ALTERED` uploads of an original whose bytes
+ *   matched here: something between the device and the provider changes
+ *   them, such as a proxy.
  * - `unsafe_address`: a provider address this module does not send to
  *   (`isSafeAddress`).
  * - `device_not_accepted`: the hub no longer accepts this device's key, for
@@ -374,6 +392,7 @@ export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "un
  */
 export type LocalCode =
   | "bytes_changed"
+  | "bytes_altered"
   | "unsafe_address"
   | "device_not_accepted"
   | "device_clock"
@@ -990,7 +1009,7 @@ class Run {
     const id = image.contentId;
     for (;;) {
       this.checkAbort();
-      const state = this.pending.uploads[id] ?? { step: "needs_grant" };
+      const state = this.pending.uploads[id] ?? { step: "needs_grant", altered: 0 };
       if (state.step === "held") return;
       if (state.step === "needs_grant") {
         await this.grant(image);
@@ -1003,7 +1022,7 @@ class Run {
         if (this.#granted.has(id)) this.refuse("device_clock", [id]);
         // The provider refuses an upload under an expired grant; a new one
         // costs one round trip to the hub (binding section 5.5).
-        await this.setUpload(id, { step: "needs_grant" });
+        await this.setUpload(id, { step: "needs_grant", altered: state.altered });
         continue;
       }
       await this.send(image, state);
@@ -1020,6 +1039,8 @@ class Run {
     }
     const code = this.#o.crypto.mediaTypeCode(image.mediaType);
     if (code === null) this.refuse("unknown_media_type", [id]);
+    const before = this.pending.uploads[id];
+    const altered = before === undefined || before.step === "held" ? 0 : before.altered;
     this.checkAbort();
     const answer = await this.#o.client.post("/media/grants", {
       body: { content_id: id, size: image.size, media_type: code, role: ORIGINAL },
@@ -1050,6 +1071,7 @@ class Run {
       expiresAt: grant.expires_at,
       sent: false,
       rounds: 0,
+      altered,
     });
   }
 
@@ -1114,7 +1136,9 @@ class Run {
         if (held === true) return this.setUpload(id, { step: "held" });
         if (held === null) this.retry("network");
         const rounds = state.rounds + 1;
-        if (rounds >= MAX_ROUNDS) return this.setUpload(id, { step: "needs_grant" });
+        if (rounds >= MAX_ROUNDS) {
+          return this.setUpload(id, { step: "needs_grant", altered: state.altered });
+        }
         await this.setUpload(id, { ...state, sent: true, rounds });
         this.retry("upload_running", DEFAULT_WAIT);
         break;
@@ -1133,10 +1157,14 @@ class Run {
         this.retry("unavailable", DEFAULT_WAIT);
         break;
       case "size_mismatch":
-      case "hash_mismatch":
-        // The bytes matched the content id here, so the transport changed them.
+      case "hash_mismatch": {
+        // The bytes matched the content id here, so the way changed them.
+        const altered = state.altered + 1;
+        if (altered >= MAX_ALTERED) this.refuse("bytes_altered", [id]);
+        await this.setUpload(id, { ...state, sent: true, altered });
         this.retry("unexpected");
         break;
+      }
       case "delisted":
       case "account_not_served":
       case "too_large":
@@ -1147,7 +1175,7 @@ class Run {
         // Expired, refused or unknown grants: binding section 5.5, step 4,
         // asks the hub for a new grant, which `grant` bounds.
         if (response.status >= 500) this.retry("unavailable", retryAfter(response.headers));
-        await this.setUpload(id, { step: "needs_grant" });
+        await this.setUpload(id, { step: "needs_grant", altered: state.altered });
     }
   }
 
@@ -1202,7 +1230,15 @@ class Run {
           // under new grants, then register the same manifest.
           this.#resets += 1;
           const uploads = { ...this.pending.uploads };
-          for (const id of objects) if (id in uploads) uploads[id] = { step: "needs_grant" };
+          for (const id of objects) {
+            const state = uploads[id];
+            if (state !== undefined) {
+              uploads[id] = {
+                step: "needs_grant",
+                altered: state.step === "held" ? 0 : state.altered,
+              };
+            }
+          }
           await this.set({ uploads: Object.freeze(uploads) });
           for (const image of images(this.pending.blocks)) await this.upload(image);
           continue;
