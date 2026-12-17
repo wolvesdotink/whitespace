@@ -282,7 +282,7 @@ export async function openAccountPage(page: Page, handle: string): Promise<void>
 export async function findByHandle(page: Page, handle: string): Promise<void> {
   await openTab(page, "tabs.explore");
   await page.getByTestId("find-handle").fill(handle);
-  await page.getByRole("link", { name: text("find.open") }).click();
+  await page.getByRole("button", { name: text("find.open") }).click();
 }
 
 /** Another account's page shows its header with `@handle`, and its follow control is ready. */

@@ -100,7 +100,7 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   // Explore opens the author's page by handle; the reader follows.
   await fireEvent.press(await button("Explore, tab, 2 of 5"));
   await fireEvent.changeText(screen.getByLabelText(en["find.label"]), "@poster.one");
-  await fireEvent.press(screen.getByRole("link", { name: en["find.open"] }));
+  await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
   expect(await heading("Poster One")).toBeOnTheScreen();
   await fireEvent.press(await button(en["follow.follow"]));
   expect(await text(`You follow ${inSentence("Poster One")}.`)).toBeOnTheScreen();

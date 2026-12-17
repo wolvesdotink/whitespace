@@ -48,7 +48,7 @@ test("every screen of the feed, the composer, the pages and the lists passes axe
   await check(page, "feed");
   await openTab(page, "tabs.explore");
   await page.getByTestId("find-handle").fill("not a handle");
-  await page.getByRole("link", { name: text("find.open") }).click();
+  await page.getByRole("button", { name: text("find.open") }).click();
   await expect(page.getByTestId("find-handle")).toHaveAttribute("aria-invalid", "true");
   await check(page, "explore with an invalid handle");
   await openComposer(page);
