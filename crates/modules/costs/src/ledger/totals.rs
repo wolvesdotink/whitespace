@@ -96,13 +96,12 @@ pub(crate) fn month_totals<'a>(
 }
 
 /// `total` minor units divided by `accounts`, rounded to the nearest minor
-/// unit, a half up. `None` without accounts or for a negative total, which
-/// the ledger's rules exclude.
-pub(crate) fn cost_per_account(total: i128, accounts: u64) -> Option<i128> {
-    if accounts == 0 || total < 0 {
+/// unit, a half up. `None` without accounts.
+pub(crate) fn cost_per_account(total: u128, accounts: u64) -> Option<u128> {
+    if accounts == 0 {
         return None;
     }
-    let accounts = i128::from(accounts);
+    let accounts = u128::from(accounts);
     // (2t + a) / 2a is t/a rounded, a half up, in whole numbers only.
     total
         .checked_mul(2)?
@@ -129,8 +128,11 @@ mod tests {
         assert_eq!(cost_per_account(2, 3), Some(1)); // 0.67
         assert_eq!(cost_per_account(0, 3), Some(0));
         assert_eq!(cost_per_account(12, 0), None);
-        assert_eq!(cost_per_account(-1, 3), None);
-        assert_eq!(cost_per_account(i128::from(i64::MAX), u64::MAX), Some(0));
+        assert_eq!(cost_per_account(u128::from(u64::MAX), u64::MAX), Some(1));
+        assert_eq!(
+            cost_per_account(u128::from(i64::MAX.unsigned_abs()), u64::MAX),
+            Some(0)
+        );
     }
 
     const TODAY: &str = "2026-12-17";

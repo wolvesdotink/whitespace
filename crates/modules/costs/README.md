@@ -82,6 +82,8 @@ Where each number comes from:
 
 Every amount is a whole number of minor units, as decimal digits in a string with a `-` for a fall; divide by 10^`currency_digits` for units. The sums are exact. The one division, the cost per account, is rounded once, from the exact total; nothing is rounded twice. `src/ledger/totals.rs` tests the rounding.
 
+The ledger's rules keep every cost with its corrections at zero or more, so no month sums to less than zero. A month that does anyway, through rows written past the rules, is a broken ledger: the read answers 500 and logs the month, and names no entry.
+
 What it does not serve, and why:
 
 - **Revenue from commissions, support given to the platform, and the difference.** The payments module, their only source, does not exist. The fields are left out, not served as null or zero, so no client can show "we earned nothing" for a number nobody measured. They come with the payments module; adding a field breaks no client.

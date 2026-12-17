@@ -15,6 +15,7 @@ use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use time::Date;
+use tracing::error;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -461,7 +462,12 @@ async fn get_months(
         let totals = month_totals(entered)
             .remove(month)
             .ok_or(Failure::Internal("a ledger month without entries"))?;
-        let total = totals.total();
+        // The ledger's rules keep every cost and its corrections at zero or
+        // more. A negative total is a broken ledger, not a month to serve.
+        let total = u128::try_from(totals.total()).map_err(|_| {
+            error!(%month, "costs: a ledger month sums to less than zero");
+            Failure::Internal("a ledger month that sums to less than zero")
+        })?;
         let last_entered_on = totals
             .last_entered_on()
             .ok_or(Failure::Internal("a ledger month without entries"))?;

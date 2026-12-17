@@ -584,3 +584,46 @@ async fn a_month_the_hub_did_not_close_has_no_number_of_accounts(pool: PgPool) {
     assert_eq!(month["accounts_counted_on"], Value::Null);
     assert_eq!(month["cost_per_account_minor"], Value::Null);
 }
+
+/// A month whose entries sum to less than zero breaks the ledger's rules:
+/// the read fails rather than serve it, or serve its cost per account as
+/// if no accounts were counted.
+#[sqlx::test(migrations = false)]
+async fn a_month_that_sums_to_less_than_zero_fails_the_read(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.clock.set(DEC_3);
+    assert_eq!(
+        taken(
+            site.take_in(&cost("servers", "2029-11", "infrastructure", "1.00"))
+                .await
+        ),
+        (1, 0)
+    );
+    ws_costs::close_month(
+        &site.pool,
+        &TestStanding,
+        ws_protocol::UnixTime::from_secs(DEC_3),
+    )
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    site.clock.set(JAN_1);
+    site.months("").await.assert_status(StatusCode::OK);
+    // A correction no take-in would store, written past the rules.
+    sqlx::query(
+        "INSERT INTO costs.ledger_entries \
+             (source, id, month, category, amount, corrects, note, entered_on) \
+         VALUES ('manual', 'broken', '2029-11-01', 'infrastructure', -500, 'servers', '', \
+                 '2029-12-04')",
+    )
+    .execute(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let reply = site.months("").await;
+    assert_eq!(
+        reply.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        reply.body
+    );
+    assert!(!reply.body.to_string().contains("broken"), "{}", reply.body);
+}
