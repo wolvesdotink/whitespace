@@ -40,6 +40,12 @@ export type World = {
   /** Accounts that follow the own account, newest first. */
   followers: string[];
   deleted: Set<string>;
+  /**
+   * The accounts that like each post, newest like first, by post id. The
+   * own account's likes are here too. A deleted account stays until its
+   * erasure, as on the hub: the author's total counts it, its list does not.
+   */
+  likes: Map<string, string[]>;
 };
 
 export function profileOf(
@@ -66,6 +72,7 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
     following: world.following ?? [],
     followers: world.followers ?? [],
     deleted: world.deleted ?? new Set(),
+    likes: world.likes ?? new Map(),
   };
   /** Every request, as `METHOD /path`, in order. */
   const requests: string[] = [];
@@ -90,6 +97,16 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
       items: items.slice(start, end),
       nextCursor: end < items.length ? String(end) : null,
     };
+  };
+
+  /** The account that published the post, if the hub publishes it. */
+  const authorOfPost = (postId: string) => {
+    if (deletedPosts.has(postId)) return undefined;
+    for (const [account, posts] of state.posts) {
+      if (state.deleted.has(account)) continue;
+      if (posts.some((post) => post.id === postId)) return account;
+    }
+    return undefined;
   };
 
   const feed = () =>
@@ -189,6 +206,49 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
       if (answer !== undefined) return answer;
       state.followers = state.followers.filter((other) => other !== account);
       return { ok: true, value: null };
+    },
+    readLikes: async (postIds) => {
+      requests.push(`GET /social/post-likes?post_ids=${postIds.join(",")}`);
+      const answer = queued<ReadonlyMap<string, boolean>>("readLikes");
+      if (answer !== undefined) return answer;
+      return {
+        ok: true,
+        value: new Map(
+          postIds.map((id) => [
+            id,
+            authorOfPost(id) !== undefined && (state.likes.get(id) ?? []).includes(OWN),
+          ]),
+        ),
+      };
+    },
+    setLike: async (postId, on) => {
+      requests.push(`${on ? "PUT" : "DELETE"} /social/post-likes/${postId}`);
+      const answer = queued<null>("setLike");
+      if (answer !== undefined) return answer;
+      const others = (state.likes.get(postId) ?? []).filter((account) => account !== OWN);
+      if (!on) {
+        state.likes.set(postId, others);
+        return { ok: true, value: null };
+      }
+      if (authorOfPost(postId) === undefined) return refused({ kind: "post_gone" });
+      // A like given again keeps its place, as the hub's does.
+      const before = state.likes.get(postId) ?? [];
+      if (!before.includes(OWN)) state.likes.set(postId, [OWN, ...others]);
+      return { ok: true, value: null };
+    },
+    readLikers: async (postId, cursor) => {
+      requests.push(`GET /social/post-likes/${postId}/likers`);
+      const answer = queued<{ total: number; accounts: string[]; nextCursor: string | null }>(
+        "readLikers",
+      );
+      if (answer !== undefined) return answer;
+      if (authorOfPost(postId) !== OWN) return { ok: true, value: null };
+      const all = state.likes.get(postId) ?? [];
+      const { items, nextCursor } = page(
+        all.filter((account) => !state.deleted.has(account)),
+        cursor,
+      );
+      return { ok: true, value: { total: all.length, accounts: items, nextCursor } };
     },
     signText: (text, language) => {
       const answer = queue.signText?.shift();

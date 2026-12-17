@@ -261,5 +261,20 @@
   "find.label": "Handle",
   "find.hint": "Etwa quill.fern, mit oder ohne @",
   "find.open": "Seite öffnen",
-  "find.noSearch": "Was du hier eingibst, wird erst beim Öffnen der Seite gesendet. Die App speichert nichts davon."
+  "find.noSearch": "Was du hier eingibst, wird erst beim Öffnen der Seite gesendet. Die App speichert nichts davon.",
+  "problem.postGone": "Diesen Beitrag gibt es auf Whitespace nicht mehr.",
+  "like.toggle": "Gefällt mir",
+  "like.checking": "Wird geprüft, ob dir dieser Beitrag gefällt",
+  "like.unread": "Konnte nicht prüfen, ob dir dieser Beitrag gefällt. Nochmal versuchen",
+  "like.unsureOn": "Dein Gefällt mir ist vielleicht nicht angekommen. Nochmal senden",
+  "like.unsureOff": "Das Zurücknehmen ist vielleicht nicht angekommen. Nochmal senden",
+  "like.added": "Dir gefällt dieser Beitrag.",
+  "like.removed": "Du hast dein Gefällt mir zurückgenommen.",
+  "like.gone": "Diesen Beitrag gibt es auf Whitespace nicht mehr. Er ist aus der Liste verschwunden.",
+  "likers.open": "Wem er gefällt",
+  "likers.title": "Wem dein Beitrag gefällt",
+  "likers.total": "{count, plural, =0 {Noch niemandem gefällt dieser Beitrag.} one {# Person gefällt dieser Beitrag.} other {# Personen gefällt dieser Beitrag.}}",
+  "likers.private": "Nur du siehst diese Zahl und diese Liste.",
+  "likers.emptyBody": "Konten, denen dieser Beitrag gefällt, erscheinen hier.",
+  "likers.gone": "Diesen Beitrag gibt es auf Whitespace nicht mehr, also kann er niemandem mehr gefallen."
 }
