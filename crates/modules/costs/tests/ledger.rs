@@ -146,21 +146,7 @@ async fn a_take_in_waits_for_one_in_progress_and_finds_its_entries(pool: PgPool)
                 .await
         }
     });
-    let deadline = Instant::now() + WAIT_LIMIT;
-    loop {
-        let blocked: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
-             WHERE a.datname = current_database() AND NOT l.granted",
-        )
-        .fetch_one(&site.pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-        if blocked > 0 {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the take-in never waited");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    until_a_statement_waits(&site.pool).await;
     other.commit().await.unwrap_or_else(|err| panic!("{err}"));
     let result = waiting.await.unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(taken(result), (0, 1));
@@ -199,6 +185,20 @@ async fn a_file_with_one_bad_entry_takes_in_nothing_and_names_the_line(pool: PgP
     let lines: Vec<&str> = refused.iter().map(|r| &r[..6]).collect();
     assert_eq!(lines, ["line 2", "line 3"], "{refused:?}");
     assert_eq!(site.ledger().await.len(), 1);
+
+    // The ledger's currency decides, not the file's first line.
+    let text = file(&[
+        json!({"id": "g", "month": "2029-12", "category": "other", "amount": "1.00", "currency": "USD"})
+            .to_string(),
+        cost("h", "2029-12", "other", "1.00"),
+    ]);
+    let refused = refusals(site.take_in(&text).await);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].starts_with("line 1: the ledger keeps its amounts in EUR"),
+        "{refused:?}"
+    );
+    assert_eq!(site.ledger().await.len(), 1);
 }
 
 #[sqlx::test(migrations = false)]
@@ -216,6 +216,16 @@ async fn an_entry_cannot_change_and_a_correction_shows_in_the_public_read(pool: 
             .await,
     );
     assert!(changed[0].contains("cannot change"), "{changed:?}");
+    // So is the same entry with a note it did not have.
+    let noted = refusals(
+        site.take_in(
+            &json!({"id": "servers", "month": "2029-11", "category": "infrastructure",
+                    "amount": "100.00", "currency": "EUR", "note": "invoice R-1"})
+            .to_string(),
+        )
+        .await,
+    );
+    assert!(noted[0].contains("cannot change"), "{noted:?}");
     // The database refuses it too, for every statement of the hub.
     let update = sqlx::query("UPDATE costs.ledger_entries SET amount = 1 WHERE id = 'servers'")
         .execute(&site.pool)
@@ -445,6 +455,11 @@ async fn a_stranger_reads_finished_months_newest_first_in_pages(pool: PgPool) {
     assert_eq!(body["months"][0]["month"], "2029-09");
     assert_eq!(body["months"].as_array().map(Vec::len), Some(1));
     assert_eq!(body["next_before"], Value::Null);
+    // A last page of exactly `limit` months has no next page either.
+    let exact = site.months("limit=3").await;
+    let body = exact.assert_status(StatusCode::OK);
+    assert_eq!(body["months"].as_array().map(Vec::len), Some(3));
+    assert_eq!(body["next_before"], Value::Null);
 
     // Once February is over, it is served.
     site.clock.set(1_898_553_600); // 2030-03-01T00:00:00Z
@@ -626,4 +641,111 @@ async fn a_month_that_sums_to_less_than_zero_fails_the_read(pool: PgPool) {
         reply.body
     );
     assert!(!reply.body.to_string().contains("broken"), "{}", reply.body);
+}
+
+/// Waits until a statement of this test's database waits for a lock.
+async fn until_a_statement_waits(pool: &PgPool) {
+    let deadline = Instant::now() + WAIT_LIMIT;
+    loop {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
+             WHERE a.datname = current_database() AND NOT l.granted",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        if blocked > 0 {
+            return;
+        }
+        assert!(Instant::now() < deadline, "no statement waited");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A take-in that holds the ledger's lock does not hold up the public
+/// read: here the take-in waits, under its lock, for the test's own
+/// uncommitted currency, and a read answers meanwhile.
+#[sqlx::test(migrations = false)]
+async fn a_read_answers_while_a_take_in_holds_its_lock(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let mut other = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("INSERT INTO costs.ledger_currency (currency) VALUES ('EUR')")
+        .execute(&mut *other)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let taking = tokio::spawn({
+        let site = site.clone();
+        async move {
+            site.take_in(&cost("a", "2029-11", "infrastructure", "1.00"))
+                .await
+        }
+    });
+    until_a_statement_waits(&site.pool).await;
+    let read = tokio::time::timeout(WAIT_LIMIT, site.months("")).await;
+    let reply = read.unwrap_or_else(|_| panic!("the read waited for the take-in"));
+    assert_eq!(reply.assert_status(StatusCode::OK)["months"], json!([]));
+    other.rollback().await.unwrap_or_else(|err| panic!("{err}"));
+    let result = taking.await.unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(taken(result), (1, 0));
+}
+
+/// An account count that, once it has counted, waits until the test lets
+/// it go, so its closing holds its transaction open.
+#[derive(Default)]
+struct HeldCount {
+    counted: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+impl ws_core::AccountCount for HeldCount {
+    fn count_accounts<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+    ) -> ws_core::LookupFuture<'a, u64> {
+        Box::pin(async move {
+            let count = ws_core::AccountCount::count_accounts(&TestStanding, conn).await?;
+            self.counted.notify_one();
+            self.release.notified().await;
+            Ok(count)
+        })
+    }
+}
+
+/// Two closings of the same month at once store one count: the first
+/// counts and holds its transaction open, the second counts one account
+/// more and stores its count, and the first then stores nothing.
+#[sqlx::test(migrations = false)]
+async fn two_closings_at_once_store_one_count(pool: PgPool) {
+    let site = Site::start(pool).await;
+    TestStanding::add(&site.pool, account(1)).await;
+    let held = std::sync::Arc::new(HeldCount::default());
+    let close = |counter: std::sync::Arc<dyn ws_core::AccountCount>| {
+        let pool = site.pool.clone();
+        tokio::spawn(async move {
+            ws_costs::close_month(&pool, &*counter, ws_protocol::UnixTime::from_secs(DEC_3)).await
+        })
+    };
+    let first = close(held.clone());
+    held.counted.notified().await;
+    TestStanding::add(&site.pool, account(2)).await;
+    let second = close(std::sync::Arc::new(TestStanding))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    held.release.notify_one();
+    let first = first.await.unwrap_or_else(|err| panic!("{err}"));
+    assert!(
+        matches!(second, Ok(Closing::Closed { accounts: 2, .. })),
+        "{second:?}"
+    );
+    assert!(matches!(first, Ok(Closing::Already)), "{first:?}");
+    let stored: Vec<(String, i64)> =
+        sqlx::query_as("SELECT month::text, accounts FROM costs.month_accounts")
+            .fetch_all(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(stored, [("2029-11-01".to_owned(), 2)]);
 }

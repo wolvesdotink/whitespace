@@ -19,8 +19,12 @@
 //! # Closing a month
 //!
 //! [`close_month`] stores the number of accounts for the month before the
-//! current one, once: a second call, or a second process at the same
-//! time, finds the row and changes nothing.
+//! current one, once. The month is the table's primary key, and the insert
+//! does nothing on a conflict: of two closings at once, the one that
+//! commits first stores its count, and the other stores nothing, also when
+//! it counted differently. The triggers of the migration keep a stored
+//! count from changing. A closing that finds the month's row skips the
+//! count; that saves a read and holds no rule.
 
 use sqlx::{PgPool, Postgres, Transaction};
 use time::Date;
