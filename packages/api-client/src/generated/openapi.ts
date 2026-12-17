@@ -16,7 +16,8 @@ export interface paths {
          *     day the hub took it in, the number
          *     of accounts when the month closed, and the cost per account. The same
          *     for every caller, without a signature. Amounts are whole minor units of
-         *     `currency`, as decimal digits. Single entries and their notes are not
+         *     `currency`, as decimal digits that can pass 2^53: parse them as big
+         *     integers. Single entries and their notes are not
          *     served.
          *
          *     Only months that are over, by the hub's UTC clock, and that have at
@@ -1185,7 +1186,10 @@ export interface components {
             /** @description Whether they are costs or corrections of costs. */
             kind: components["schemas"]["EntryKind"];
         };
-        /** @description What the platform cost in one finished month. */
+        /**
+         * @description What the platform cost in one finished month. Its amounts are decimal
+         *     strings that can pass 2^53: parse them as big integers.
+         */
         CostMonth: {
             /**
              * Format: int64
@@ -1243,7 +1247,13 @@ export interface components {
              */
             total_cost_minor: string;
         };
-        /** @description A page of the platform's costs per finished month, newest first. */
+        /**
+         * @description A page of the platform's costs per finished month, newest first.
+         *
+         *     Every amount is a string of decimal digits in minor units, with a `-`
+         *     for a fall. A sum can pass 2^53, which a JavaScript `Number` rounds, so a
+         *     client parses the strings as big integers.
+         */
         CostMonths: {
             /**
              * @description The ISO 4217 code of every amount of the ledger. Null while the

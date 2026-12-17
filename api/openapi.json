@@ -16,7 +16,7 @@
           "costs"
         ],
         "summary": "The platform's costs.",
-        "description": "What the platform paid per finished month, from its cost ledger: the\ntotal, each category, every entry summed per category, kind and the\nday the hub took it in, the number\nof accounts when the month closed, and the cost per account. The same\nfor every caller, without a signature. Amounts are whole minor units of\n`currency`, as decimal digits. Single entries and their notes are not\nserved.\n\nOnly months that are over, by the hub's UTC clock, and that have at\nleast one entry are served, newest first. A page holds `limit` months,\n12 by default and 120 at most. Pass `next_before` as `before` for the\nnext page.\n\nRevenue from commissions, support given to the platform, the difference\nand the share of media served from self-hosted nodes are not served\nyet: the costs module README says why.",
+        "description": "What the platform paid per finished month, from its cost ledger: the\ntotal, each category, every entry summed per category, kind and the\nday the hub took it in, the number\nof accounts when the month closed, and the cost per account. The same\nfor every caller, without a signature. Amounts are whole minor units of\n`currency`, as decimal digits that can pass 2^53: parse them as big\nintegers. Single entries and their notes are not\nserved.\n\nOnly months that are over, by the hub's UTC clock, and that have at\nleast one entry are served, newest first. A page holds `limit` months,\n12 by default and 120 at most. Pass `next_before` as `before` for the\nnext page.\n\nRevenue from commissions, support given to the platform, the difference\nand the share of media served from self-hosted nodes are not served\nyet: the costs module README says why.",
         "operationId": "get_months",
         "parameters": [
           {
@@ -3927,7 +3927,7 @@
       },
       "CostMonth": {
         "type": "object",
-        "description": "What the platform cost in one finished month.",
+        "description": "What the platform cost in one finished month. Its amounts are decimal\nstrings that can pass 2^53: parse them as big integers.",
         "required": [
           "month",
           "total_cost_minor",
@@ -3995,7 +3995,7 @@
       },
       "CostMonths": {
         "type": "object",
-        "description": "A page of the platform's costs per finished month, newest first.",
+        "description": "A page of the platform's costs per finished month, newest first.\n\nEvery amount is a string of decimal digits in minor units, with a `-`\nfor a fall. A sum can pass 2^53, which a JavaScript `Number` rounds, so a\nclient parses the strings as big integers.",
         "required": [
           "months"
         ],
