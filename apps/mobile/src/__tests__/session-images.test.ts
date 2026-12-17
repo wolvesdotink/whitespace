@@ -74,17 +74,13 @@ async function signedIn(own: string) {
   hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
   hub.providers.set(PROVIDER_ID, PROVIDER_ENTRY);
   hub.pages.set(AUTHOR, signedPage({ entries: ["image"] }));
-  const controller = await startedController(
-    environmentFor(
-      device,
-      { fetch: hub.fetch, hubRootKey: HUB_ROOT_KEY },
-      {
-        now: () => SIGNED_AT * 1000,
-        loadCore: async () => ({ ...core, downloadImage }),
-        decodeImage,
-      },
-    ),
+  const environment = environmentFor(
+    device,
+    { fetch: hub.fetch, hubRootKey: HUB_ROOT_KEY },
+    { now: () => SIGNED_AT * 1000, loadCore: async () => ({ ...core, downloadImage }) },
   );
+  if (environment.kind !== "available") throw new Error("the environment is unavailable");
+  const controller = await startedController({ ...environment, decodeImage });
   await controller.create();
   if (own === AUTHOR) {
     const viewer = crypto.createViewerState(HUB_ROOT_KEY, () => core.unixSeconds(SIGNED_AT));

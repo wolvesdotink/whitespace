@@ -5,6 +5,7 @@
 // or a refusal. Posts here are already "verified": the flow test against the
 // real hub covers signing and verification.
 
+import type { ProviderAddresses } from "@whitespace/crypto";
 import type { ImageRead, PostImage } from "../images/read";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
@@ -69,6 +70,9 @@ export function textPost(id: string, author: string, text: string, publishedAt: 
   return { id, kind: "text", author, parts: [{ kind: "text", text }], language: "en", publishedAt };
 }
 
+/** The directory lookup of every `photo`: the memory API's `readImage` does not ask it. */
+const NOWHERE: ProviderAddresses = async () => [];
+
 /**
  * An image of a verified post, with hints of its size. `original` names it;
  * two images with one content id are one image to the store.
@@ -89,8 +93,7 @@ export function photo(original: string, ratio = 4 / 5, altText = "A photo."): Po
       dominantColour: "#6b7a5e",
       luminance: 420,
     },
-    // The memory API's `readImage` does not ask the directory.
-    addresses: async () => [],
+    addresses: NOWHERE,
   };
 }
 
