@@ -7,7 +7,12 @@
 //! keys under the root from 60 seconds before the start until 30 days
 //! after it, starts the hub's keys as `ws-api` does, and serves the
 //! complete API on an ephemeral port of 127.0.0.1 with the accept loop of
-//! `ws-api`. Hosted storage is off. Every rate limit is off, since every
+//! `ws-api`. Hosted storage is on, as `ws-api` runs it: a grant key and a
+//! provider identity key, both generated, the grant key certified like the
+//! working keys, the objects in a fresh directory under the system's
+//! temporary directory that the hub removes when it stops, and the base
+//! URL `http://127.0.0.1:PORT/hosted-storage`. The directory answers for
+//! that one provider. Every rate limit is off, since every
 //! client of the tests comes from 127.0.0.1, except the budgets that
 //! `WS_API_RATE_LIMIT_<CLASS>` settings give, as for `ws-api`: a test that
 //! wants to see a 429 sets one.
@@ -60,13 +65,14 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use tokio::net::TcpListener;
 use ws_api::HubKeySettings;
+use ws_api::config::{HostedConfig, STORAGE_PATH};
 use ws_api::config::{Limits, RateLimits};
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
-use ws_directory::{CertificateFile, DirectoryKey};
+use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_posts::HubMediaKey;
-use ws_protocol::UnixTime;
 use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState};
 use ws_protocol::identity::Audience;
+use ws_protocol::{ProviderId, UnixTime};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -263,18 +269,55 @@ fn certificate(
     })
 }
 
+/// A directory under the system's temporary directory, removed on drop.
+struct StorageDir(std::path::PathBuf);
+
+impl StorageDir {
+    fn new(database: &str) -> Result<Self, Error> {
+        let path = std::env::temp_dir().join(format!("{database}_storage"));
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for StorageDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 async fn serve(base: &str, database: &str) -> Result<(), Error> {
+    let url = with_database(base, database)?;
     let pool = PgPoolOptions::new()
         .max_connections(8)
-        .connect(&with_database(base, database)?)
+        .connect(&url)
         .await?;
     let registry = ws_app::registry()?;
     registry.migrate(&pool).await?;
+
+    // Bound first, so the provider's base URL can name the port.
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = format!("http://{}", listener.local_addr()?);
 
     let hub_root = SigningKey::generate(SignatureAlgorithm::MlDsa87)?;
     let audience = Audience::of(hub_root.verifying_key());
     let media_key = HubMediaKey::generate()?;
     let directory_key = DirectoryKey::generate()?;
+    let grant_key = ws_media::GrantKey::from_seed(&ws_crypto::random_bytes()?);
+    let provider_key = SigningKey::generate(SignatureAlgorithm::MlDsa65)?;
+    let storage_dir = StorageDir::new(database)?;
+    let hosted = HostedConfig {
+        dir: storage_dir.0.clone(),
+        provider_id: ProviderId::of(provider_key.verifying_key()),
+        base_url: format!("{address}{}", STORAGE_PATH),
+        grant_key,
+        retired_grant_key: None,
+        limits: ws_media::Limits::default(),
+        sweep_interval: std::time::Duration::from_secs(300),
+        meter_interval: std::time::Duration::from_secs(3600),
+        meter_lock_timeout: ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
+        meter_read_timeout: ws_storage::DEFAULT_METER_READ_TIMEOUT,
+    };
     // check-allow(test-clock): the hub this starts checks its certificates against the system clock.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
@@ -296,28 +339,56 @@ async fn serve(base: &str, database: &str) -> Result<(), Error> {
                 directory_key.verifying_key(),
                 now,
             )?,
+            certificate(
+                &hub_root,
+                "grant.cert",
+                HubKeyRole::Grant,
+                hosted.grant_key.verifying_key(),
+                now,
+            )?,
         ],
         media_key,
         directory_key,
-        grant_key: None,
-        providers: Vec::new(),
+        grant_key: Some(hosted.grant_key.verifying_key().clone()),
+        providers: vec![ProviderSetting::new(
+            provider_key.verifying_key().clone(),
+            vec![hosted.base_url.clone()],
+        )?],
     };
-    // The hub starts as `ws-api` does: its keys are checked against the
-    // hub clock before it serves.
+    // The hub starts as `ws-api` does: hosted storage claims its state,
+    // the keys are checked against the hub clock, then the provider
+    // recovers, all before it serves.
+    let provider_pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await?;
     let clock = ws_identity::IdentityDirectory::new();
-    let (media_key, directory) = ws_api::load_hub_keys(&pool, &clock, settings).await?;
-    let state = ws_api::state(&registry, pool.clone(), audience, media_key, directory);
+    let started =
+        ws_api::start_hub(&pool, &clock, settings, Some((&hosted, provider_pool))).await?;
+    let stored = started.hosted.ok_or("hosted storage did not start")?;
+    let state = ws_api::with_hosted_media(
+        ws_api::state(
+            &registry,
+            pool.clone(),
+            audience,
+            started.media_key,
+            started.directory,
+        ),
+        stored.media.clone(),
+    );
     // Every client of the tests comes from 127.0.0.1, so the budgets are
     // off but for the `WS_API_RATE_LIMIT_<CLASS>` settings a test passes.
     let limits = Limits {
         rate: RateLimits::off().read_classes(&ws_app::config::Vars::from_process())?,
         ..Limits::default()
     };
-    let app = ws_api::app(&registry, state, limits)?;
+    let app = ws_api::mount_storage(
+        ws_api::app(&registry, state, limits)?,
+        stored.router.clone(),
+    );
 
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
     let line = serde_json::json!({
-        "url": format!("http://{}", listener.local_addr()?),
+        "url": address,
         "hub_root_key": URL_SAFE_NO_PAD.encode(hub_root.verifying_key().as_bytes()),
         "database": database,
     });
@@ -334,8 +405,8 @@ async fn serve(base: &str, database: &str) -> Result<(), Error> {
         .await;
         stdin_closed.cancel();
     });
-    // The accept loop of `ws-api`, with hosted storage off.
-    let limits = ws_storage_http::Limits::default();
+    // The accept loop of `ws-api`, with the provider's connection limits.
+    let limits = stored.connection_limits;
     ws_api::serve(
         listener,
         app,
@@ -344,7 +415,9 @@ async fn serve(base: &str, database: &str) -> Result<(), Error> {
         shutdown,
     )
     .await;
+    stored.shut_down(std::time::Duration::from_secs(30)).await;
     pool.close().await;
+    drop(storage_dir);
     Ok(())
 }
 
