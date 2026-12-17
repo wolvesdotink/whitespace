@@ -323,3 +323,19 @@ fn the_client_core_knows_which_media_types_the_hub_scans() {
         );
     }
 }
+
+/// The client core refuses before an upload exactly the sizes the hub's
+/// scan would refuse after it as too large.
+#[test]
+fn the_client_core_knows_how_large_an_image_the_hub_scans() {
+    let limits = ws_imaging::Limits::DEFAULT;
+    assert_eq!(
+        Some(ws_ffi::HUB_IMAGE_MAX_BYTES),
+        u64::try_from(limits.max_input_bytes).ok()
+    );
+    assert_eq!(ws_ffi::HUB_IMAGE_MAX_PIXELS, limits.max_pixels);
+    // The side limit never binds first: the longest side within the pixel
+    // limit, at 16:9 (posts section 7.3), is within it.
+    let longest = (limits.max_pixels * 16 / 9).isqrt();
+    assert!(longest <= u64::from(limits.max_width.min(limits.max_height)));
+}

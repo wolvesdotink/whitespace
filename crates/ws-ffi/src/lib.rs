@@ -67,8 +67,9 @@ mod wasm;
 
 pub use error::{ClientError, ErrorCode, Result};
 pub use media::{
-    DraftBlock, DraftFault, DraftImage, HUB_IMAGE_TYPES, ObjectCheck, PostDraft, check_post_draft,
-    hub_accepts_media_type, media_type_code, media_type_mime,
+    DraftBlock, DraftFault, DraftImage, HUB_IMAGE_MAX_BYTES, HUB_IMAGE_MAX_PIXELS, HUB_IMAGE_TYPES,
+    ObjectCheck, PostDraft, check_post_draft, hub_accepts_media_type, media_type_code,
+    media_type_mime,
 };
 pub use root::RootKey;
 pub use session::Session;

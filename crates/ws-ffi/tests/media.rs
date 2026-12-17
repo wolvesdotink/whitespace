@@ -159,14 +159,42 @@ fn the_pixel_size_must_match_the_ratio() {
     assert_eq!(sized(1, 0, 0), fault(ErrorCode::InvalidInput, Some(1)));
 }
 
+/// The hub's scan refuses an image of more than 2^26 pixels with
+/// `image_over_limit` after its upload; the draft check refuses it before.
+#[test]
+fn the_pixel_size_stays_within_what_the_hub_scans() {
+    let sized = |ratio: u8, width: u32, height: u32| {
+        check_post_draft(&with_image(|i| {
+            i.aspect_ratio = ratio;
+            i.width = width;
+            i.height = height;
+        }))
+    };
+    let over = fault(ErrorCode::OverLimit, Some(1));
+    assert_eq!(ws_ffi::HUB_IMAGE_MAX_PIXELS, 1 << 26);
+    // 8192 by 8192 is 2^26 pixels.
+    assert_eq!(sized(1, 8192, 8192), None);
+    assert_eq!(sized(1, 8193, 8193), over);
+    // At 16:9, the longest side within 2^26 pixels is 10922.
+    assert_eq!(sized(6, 10922, 6144), None);
+    assert_eq!(sized(6, 10923, 6144), over);
+    assert_eq!(sized(1, 16385, 16385), over);
+    assert_eq!(sized(1, u32::MAX, u32::MAX), over);
+}
+
 #[test]
 fn sizes_and_content_ids_are_checked() {
-    let max = ws_protocol::limits::MAX_OBJECT_SIZE;
+    // The hub's scan reads at most 64 MiB, below the protocol's limit.
+    let max = ws_ffi::HUB_IMAGE_MAX_BYTES;
+    assert_eq!(max, 64 << 20);
     assert_eq!(check_post_draft(&with_image(|i| i.size = max)), None);
-    assert_eq!(
-        check_post_draft(&with_image(|i| i.size = max + 1)),
-        fault(ErrorCode::OverLimit, Some(1))
-    );
+    for size in [max + 1, ws_protocol::limits::MAX_OBJECT_SIZE + 1] {
+        assert_eq!(
+            check_post_draft(&with_image(|i| i.size = size)),
+            fault(ErrorCode::OverLimit, Some(1)),
+            "{size}"
+        );
+    }
     assert_eq!(
         check_post_draft(&with_image(|i| i.size = 0)),
         fault(ErrorCode::Malformed, Some(1))

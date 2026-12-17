@@ -25,6 +25,18 @@ use crate::error::{ClientError, ErrorCode, Result};
 /// holds this list to the media module's.
 pub const HUB_IMAGE_TYPES: [u16; 3] = [1, 2, 3];
 
+/// The most bytes of an original the hub's scan reads: 64 MiB. The scan
+/// refuses a larger one with `image_over_limit` after its upload, so the
+/// draft check refuses it before. A test in `ws-api` holds this and
+/// [`HUB_IMAGE_MAX_PIXELS`] to the scanner's limits.
+pub const HUB_IMAGE_MAX_BYTES: u64 = 64 << 20;
+
+/// The most pixels of an original, width times height, the hub's scan
+/// reads: 2^26. The scan also refuses a side longer than 16384 pixels, but
+/// within the ratios of posts section 7.3 this limit binds first: the
+/// longest side within 2^26 pixels is 10922, at 16:9.
+pub const HUB_IMAGE_MAX_PIXELS: u64 = 1 << 26;
+
 /// Whether the hub accepts an original of the media type `code`.
 pub fn hub_accepts_media_type(code: u16) -> bool {
     HUB_IMAGE_TYPES.contains(&code)
@@ -155,7 +167,9 @@ impl From<DraftFault> for ClientError {
 ///    for one the hub does not scan ([`HUB_IMAGE_TYPES`]);
 ///    [`AspectMismatch`](ErrorCode::AspectMismatch) if the pixel size does
 ///    not match the ratio (posts section 10.5); the size rules of storage
-///    section 6.2; the alt text construction rules.
+///    section 6.2; [`OverLimit`](ErrorCode::OverLimit) for an original the
+///    hub's scan would refuse as too large ([`HUB_IMAGE_MAX_BYTES`],
+///    [`HUB_IMAGE_MAX_PIXELS`]); the alt text construction rules.
 /// 3. The publish rules of posts section 12, with the block at fault:
 ///    the text rules of each block, [`TooLong`](ErrorCode::TooLong) for an
 ///    alt text of more than 1500 grapheme clusters or all text together of
@@ -265,6 +279,11 @@ fn image_block(image: &DraftImage) -> Result<(ObjectEntry, ImageBlock)> {
         return Err(ErrorCode::AspectMismatch.into());
     }
     let entry = ObjectEntry::new(id, image.size, media_type, ObjectRole::Original, Vec::new())?;
+    if image.size > HUB_IMAGE_MAX_BYTES
+        || u64::from(image.width).saturating_mul(u64::from(image.height)) > HUB_IMAGE_MAX_PIXELS
+    {
+        return Err(ErrorCode::OverLimit.into());
+    }
     let block = ImageBlock::new(id, ratio, &image.alt_text)?;
     Ok((entry, block))
 }
