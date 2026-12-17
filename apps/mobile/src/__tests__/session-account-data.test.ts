@@ -1,0 +1,325 @@
+// The account deletion and the account export in the session layer, with the
+// real client core, a store in memory and a hub in memory. An export that
+// opens needs the real hub: `flow.hub.test.tsx` has it. Here are the answers
+// that do not open and the refusals.
+
+import type { FetchFunction } from "@whitespace/api-client";
+import {
+  loadCrypto,
+  loadRootKey,
+  readAccountRecord,
+  type WhitespaceCrypto,
+} from "@whitespace/crypto";
+import type { ExportFile } from "../session/accountExport";
+import type { SessionController, SessionState } from "../session/controller";
+import { type FakeHub, fakeHub, framedExport, problem } from "../testing/fakeHub";
+import {
+  type EnvironmentExtras,
+  environmentFor,
+  memoryChannels,
+  newDevice,
+  startedController,
+  stateMatching,
+  type TestDevice,
+} from "../testing/session";
+
+let crypto: WhitespaceCrypto;
+let hubRootKey: Uint8Array;
+
+beforeAll(async () => {
+  crypto = await loadCrypto();
+  const root = crypto.generateRootKey();
+  hubRootKey = root.verifyingKey;
+  root.dispose();
+});
+
+const controllers: SessionController[] = [];
+
+afterEach(() => {
+  for (const controller of controllers.splice(0)) controller.dispose();
+});
+
+const DELETION = "POST /identity/accounts/{account}/deletion";
+const EXPORT = "POST /identity/accounts/{account}/export";
+
+async function start(
+  device: TestDevice,
+  hub: FakeHub,
+  extras: EnvironmentExtras = {},
+  fetch: FetchFunction = hub.fetch,
+) {
+  const controller = await startedController(environmentFor(device, { fetch, hubRootKey }, extras));
+  controllers.push(controller);
+  return controller;
+}
+
+function signedIn(state: SessionState) {
+  if (state.status !== "signed_in") throw new Error(`expected signed_in, got ${state.status}`);
+  return state;
+}
+
+async function signedInDevice(extras: EnvironmentExtras = {}, fetch?: FetchFunction) {
+  const device = newDevice();
+  const hub = fakeHub(crypto);
+  const controller = await start(device, hub, extras, fetch ?? hub.fetch);
+  await controller.create();
+  controller.confirmRecovery();
+  controller.finishOnboarding();
+  return { device, hub, controller, state: signedIn(controller.getState()) };
+}
+
+describe("deleting the account", () => {
+  it("ends signed out with the reason, keeps the root key, and stays so after a restart", async () => {
+    const { device, hub, controller, state } = await signedInDevice();
+    await controller.deleteAccount();
+    expect(controller.getState()).toEqual({
+      status: "signed_out",
+      record: state.record,
+      account: state.account,
+      gone: "account_deleted",
+      busy: false,
+      problem: null,
+    });
+    expect(hub.deleted.has(state.account)).toBe(true);
+    expect((await readAccountRecord(device.store))?.state).toBe("signed_out");
+    // The root key stays until the person removes it on the signed-out screen.
+    const root = await loadRootKey(crypto, device.store);
+    expect(root).not.toBeNull();
+    root?.dispose();
+    // The old API no longer signs: its key handle is gone.
+    expect(await state.api.readProfile()).toMatchObject({ ok: false });
+    const again = await start(device, hub);
+    expect(again.getState()).toMatchObject({ status: "signed_out", gone: "account_deleted" });
+  });
+
+  it("sends the root key's signature in the body and no device signature", async () => {
+    const { hub, controller } = await signedInDevice();
+    await controller.deleteAccount();
+    // A device the hub no longer accepts can still delete its account.
+    expect(hub.requests.filter((r) => r.path.endsWith("/deletion"))).toEqual([
+      expect.objectContaining({ method: "POST", signed: false }),
+    ]);
+  });
+
+  it("stays signed in when the answer is lost, and a retry ends where the first one would have", async () => {
+    let lose = true;
+    const hubFetch: { current: FetchFunction | undefined } = { current: undefined };
+    // The hub records the deletion, and its answer never arrives.
+    const losing: FetchFunction = async (input, init) => {
+      const fetch = hubFetch.current;
+      if (fetch === undefined) throw new Error("no hub");
+      const response = await fetch(input, init);
+      if (lose && input.endsWith("/deletion")) {
+        lose = false;
+        throw new TypeError("connection reset");
+      }
+      return response;
+    };
+    const device = newDevice();
+    const hub = fakeHub(crypto);
+    hubFetch.current = hub.fetch;
+    const controller = await start(device, hub, {}, losing);
+    await controller.create();
+    const state = signedIn(controller.getState());
+
+    await controller.deleteAccount();
+    expect(controller.getState()).toMatchObject({
+      status: "signed_in",
+      busy: false,
+      problem: { kind: "unreachable" },
+    });
+    expect(hub.deleted.has(state.account)).toBe(true);
+    expect((await readAccountRecord(device.store))?.state).toBe("finalized");
+
+    // The second deletion is signed anew; the hub answers 200 with the
+    // deletion it recorded.
+    await controller.deleteAccount();
+    expect(controller.getState()).toMatchObject({ status: "signed_out", gone: "account_deleted" });
+    expect(hub.count(DELETION)).toBe(2);
+  });
+
+  it("sends one deletion for two taps", async () => {
+    const { hub, controller } = await signedInDevice();
+    await Promise.all([controller.deleteAccount(), controller.deleteAccount()]);
+    expect(hub.count(DELETION)).toBe(1);
+    expect(controller.getState()).toMatchObject({ status: "signed_out", gone: "account_deleted" });
+  });
+
+  it("ends signed out when the hub does not know the account", async () => {
+    const { hub, controller } = await signedInDevice();
+    hub.queue(DELETION, problem(404, "unknown_account"));
+    await controller.deleteAccount();
+    expect(controller.getState()).toMatchObject({ status: "signed_out", gone: "unknown_account" });
+  });
+
+  it.each([
+    ["the account is locked", problem(409, "account_busy"), { kind: "account_busy" }],
+    ["too many deletions came", problem(429, "rate_limited"), { kind: "rate_limited" }],
+    ["the clock is off", problem(422, "expired"), { kind: "clock" }],
+    ["the deletion names another hub", problem(403, "wrong_audience"), { kind: "refused" }],
+    ["the hub is down", problem(503, "unavailable"), { kind: "server" }],
+    ["a proxy answers 404", problem(404, "not_found"), { kind: "refused" }],
+  ])("stays signed in and sends nothing again when %s", async (_, answer, expected) => {
+    const { device, hub, controller, state } = await signedInDevice();
+    hub.queue(DELETION, answer);
+    await controller.deleteAccount();
+    expect(controller.getState()).toEqual({ ...state, busy: false, problem: expected });
+    expect((await readAccountRecord(device.store))?.state).toBe("finalized");
+    // The screens keep their account API, so what they show stays.
+    expect(signedIn(controller.getState()).api).toBe(state.api);
+    expect(hub.count(DELETION)).toBe(1);
+    expect(hub.deleted.size).toBe(0);
+  });
+
+  it("sends nothing from a tab whose account another tab signed out", async () => {
+    const device = newDevice();
+    const hub = fakeHub(crypto);
+    const a = await start(device, hub);
+    await a.create();
+    const b = await start(device, hub);
+    await a.signOut();
+    // No channel: b still shows the account signed in.
+    expect(b.getState().status).toBe("signed_in");
+    await b.deleteAccount();
+    expect(hub.count(DELETION)).toBe(0);
+    expect(b.getState()).toMatchObject({ status: "signed_out", gone: null });
+  });
+
+  it("brings the other tab to the signed-out screen with the reason", async () => {
+    const device = newDevice();
+    const hub = fakeHub(crypto);
+    const channels = memoryChannels();
+    const a = await start(device, hub, { channel: channels.open() });
+    await a.create();
+    const b = await start(device, hub, { channel: channels.open() });
+    expect(b.getState().status).toBe("signed_in");
+    await a.deleteAccount();
+    const state = await stateMatching(b, (s) => s.status === "signed_out");
+    expect(state).toMatchObject({ gone: "account_deleted" });
+  });
+
+  it("ends in one signed-out record when two tabs delete at once", async () => {
+    const device = newDevice();
+    const hub = fakeHub(crypto);
+    const a = await start(device, hub);
+    await a.create();
+    const record = (await readAccountRecord(device.store))?.id;
+    const b = await start(device, hub);
+    await Promise.all([a.deleteAccount(), b.deleteAccount()]);
+    for (const tab of [a, b]) {
+      expect(tab.getState()).toMatchObject({
+        status: "signed_out",
+        record,
+        gone: "account_deleted",
+      });
+    }
+    expect(await readAccountRecord(device.store)).toMatchObject({
+      id: record,
+      state: "signed_out",
+    });
+    expect(hub.deleted.size).toBe(1);
+  });
+});
+
+describe("exporting the account", () => {
+  function saving() {
+    const saved: ExportFile[] = [];
+    const saveFile = async (file: ExportFile) => {
+      saved.push({ ...file, bytes: file.bytes.slice() });
+    };
+    return { saved, saveFile };
+  }
+
+  it("sends nothing on a platform that cannot save a file", async () => {
+    const { hub, state } = await signedInDevice();
+    expect(await state.api.exportAccount()).toEqual({ ok: false, problem: { kind: "unexpected" } });
+    expect(hub.count(EXPORT)).toBe(0);
+  });
+
+  it("signs the request with the device key", async () => {
+    const { saveFile } = saving();
+    const { hub, state } = await signedInDevice({ saveFile });
+    await state.api.exportAccount();
+    expect(hub.requests.filter((r) => r.path.endsWith("/export"))).toEqual([
+      expect.objectContaining({ method: "POST", signed: true }),
+    ]);
+  });
+
+  it.each([
+    ["does not open", framedExport()],
+    ["ended before its last chunk", framedExport({ last: false })],
+    ["is not a sealed export", new TextEncoder().encode("not an export")],
+  ])("keeps nothing of an answer that %s", async (_, bytes) => {
+    const { saved, saveFile } = saving();
+    const { hub, state } = await signedInDevice({ saveFile });
+    hub.answerExportsWith(bytes);
+    expect(await state.api.exportAccount()).toEqual({
+      ok: false,
+      problem: { kind: "export_failed" },
+    });
+    expect(saved).toEqual([]);
+  });
+
+  it.each([
+    ["another export runs", problem(409, "export_in_progress"), { kind: "export_busy" }],
+    ["the hub runs as many as it can", problem(429, "export_busy"), { kind: "export_busy" }],
+    ["the hour's exports are used", problem(429, "rate_limited"), { kind: "rate_limited" }],
+    [
+      "the device is no longer accepted",
+      problem(401, "wrong_signer"),
+      { kind: "device_not_accepted" },
+    ],
+    ["the account was deleted", problem(410, "account_deleted"), { kind: "account_deleted" }],
+    ["the hub cannot export", problem(503, "export_unavailable"), { kind: "server" }],
+    ["the answer is lost", "lost", { kind: "unreachable" }],
+  ] as const)("says so when %s, and sends nothing again", async (_, answer, expected) => {
+    const { saved, saveFile } = saving();
+    const { hub, state } = await signedInDevice({ saveFile });
+    hub.queue(EXPORT, answer);
+    expect(await state.api.exportAccount()).toEqual({ ok: false, problem: expected });
+    expect(hub.count(EXPORT)).toBe(1);
+    expect(saved).toEqual([]);
+  });
+
+  it("stops and keeps nothing when the person leaves while it runs", async () => {
+    const { saved, saveFile } = saving();
+    const hubFetch: { current: FetchFunction | undefined } = { current: undefined };
+    let arrived = () => {};
+    const sent = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    // The export's answer waits until the request is stopped, as a browser's
+    // fetch does.
+    const slow: FetchFunction = (input, init) => {
+      const fetch = hubFetch.current;
+      if (fetch === undefined) throw new Error("no hub");
+      if (!input.endsWith("/export")) return fetch(input, init);
+      arrived();
+      return new Promise((_, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        });
+      });
+    };
+    const device = newDevice();
+    const hub = fakeHub(crypto);
+    hubFetch.current = hub.fetch;
+    const controller = await start(device, hub, { saveFile }, slow);
+    await controller.create();
+    const state = signedIn(controller.getState());
+    const stop = new AbortController();
+    const outcome = state.api.exportAccount(stop.signal);
+    await sent;
+    stop.abort();
+    expect((await outcome).ok).toBe(false);
+    expect(saved).toEqual([]);
+  });
+
+  it("refuses with an API of an account that signed out", async () => {
+    const { saveFile } = saving();
+    const { hub, controller, state } = await signedInDevice({ saveFile });
+    await controller.signOut();
+    expect(await state.api.exportAccount()).toEqual({ ok: false, problem: { kind: "unexpected" } });
+    expect(hub.count(EXPORT)).toBe(0);
+  });
+});

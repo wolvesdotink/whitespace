@@ -50,6 +50,17 @@ type PostPage = {
   next_cursor: string | null;
 };
 
+/**
+ * A sealed export whose framing is complete (identity protocol section
+ * 10.9): the preamble, a header envelope of one byte, no certificates and
+ * one last chunk of zeros. No device can open it: the header is no signed
+ * envelope and the chunk is no ciphertext of any key.
+ */
+export function framedExport({ last = true }: { last?: boolean } = {}): Uint8Array {
+  const chunk = [last ? 1 : 0, 0, 0, 0, 40, ...new Array<number>(40).fill(0)];
+  return Uint8Array.from([0x77, 0x73, 0x78, 0x62, 1, 0, 0, 0, 1, 0, 0, ...chunk]);
+}
+
 const EMPTY_PAGE: PostPage = {
   posts: [],
   directory: { key_standings: [], hub_key_certificates: [] },
@@ -59,8 +70,11 @@ const EMPTY_PAGE: PostPage = {
 
 /**
  * Routes: reservations, account creation, the own profile, the profiles of
- * other accounts, the own numbers, post pages, root key statements and
- * sign-outs. `script` holds answers for the next requests of a route, in
+ * other accounts, the own numbers, post pages, root key statements,
+ * sign-outs, the account deletion and the account export. The deletion
+ * is not checked: the hub records it and from then on refuses the account's
+ * keys, as the real hub does. The export answers `sealed`, which no device
+ * can open unless a test puts in what one can. `script` holds answers for the next requests of a route, in
  * order; a route with no script left answers as a working hub does.
  *
  * `accounts` are the account ids the reservations hand out, in order; after
@@ -82,6 +96,9 @@ export function fakeHub(
   const revoked = new Set<string>();
   const profiles = new Map<string, Profile>();
   const takenHandles = new Set<string>(["taken"]);
+  /** When the hub recorded the deletion of each deleted account. */
+  const deleted = new Map<string, number>();
+  let sealed = framedExport();
   let reservations = 0;
 
   const fetch: FetchFunction = async (url, init) => {
@@ -104,6 +121,7 @@ export function fakeHub(
 
     const answer = (status: number, data: unknown, headers?: Record<string, string>) =>
       next === undefined ? json(status, data, headers) : json(next.status, next.body, next.headers);
+    const named = pathname.split("/")[3] ?? "";
 
     switch (route) {
       case "POST /identity/reservations": {
@@ -133,6 +151,18 @@ export function fakeHub(
         // hub revokes every key of the account it has seen sign.
         for (const request of signedKeys.get(account) ?? []) revoked.add(request);
         return json(201, { key_id: "00".repeat(32), kind: "sign_out", recorded_at: now });
+      }
+      // The deletion is signed by the root key in its body, not by a device.
+      case "POST /identity/accounts/{account}/deletion": {
+        if (next !== undefined) return answer(0, null);
+        if (!created.has(named)) return json(404, problem(404, "unknown_account").body);
+        const before = deleted.get(named);
+        deleted.set(named, before ?? now);
+        return json(before === undefined ? 202 : 200, {
+          account: named,
+          deleted_at: before ?? now,
+          complete: false,
+        });
       }
       // Reading posts, profiles and root keys needs no signature.
       case "GET /posts/by-account/{account}":
@@ -169,7 +199,9 @@ export function fakeHub(
 
     // Every other route is signed.
     if (signer === null) return json(401, problem(401, "missing_signature").body);
-    if (revoked.has(signer.key)) return json(401, problem(401, "wrong_signer").body);
+    if (revoked.has(signer.key) || deleted.has(signer.account)) {
+      return json(401, problem(401, "wrong_signer").body);
+    }
     const keys = signedKeys.get(signer.account) ?? new Set<string>();
     keys.add(signer.key);
     signedKeys.set(signer.account, keys);
@@ -216,6 +248,12 @@ export function fakeHub(
         return answer(200, { accounts: [], next_cursor: null });
       case "GET /posts/feed":
         return answer(200, pages.get("feed") ?? EMPTY_PAGE);
+      case "POST /identity/accounts/{account}/export":
+        if (next !== undefined) return answer(0, null);
+        return new Response(sealed.slice(), {
+          status: 200,
+          headers: { "Content-Type": "application/vnd.whitespace.sealed-export" },
+        });
     }
     throw new Error(`the fake hub has no route ${route}`);
   };
@@ -228,6 +266,11 @@ export function fakeHub(
     pages,
     rootKeys,
     created,
+    deleted,
+    /** Sets what the export route answers. */
+    answerExportsWith(bytes: Uint8Array) {
+      sealed = bytes;
+    },
     /** Queues answers for the next requests of a route such as `POST /identity/accounts`. */
     queue(route: string, ...answers: Scripted[]) {
       script[route] = [...(script[route] ?? []), ...answers];
