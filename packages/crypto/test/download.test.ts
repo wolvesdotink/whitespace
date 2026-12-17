@@ -131,6 +131,30 @@ test("an answer longer than the signed size is cut off at once", async () => {
   expect(pulled).toBeLessThanOrEqual(10);
 });
 
+test("a provider whose directory entry does not verify gets no request and is named", async () => {
+  const { fetch, seen } = providers({ "https://three.test": () => new Response(bytes) });
+  const result = await downloadImage({
+    crypto,
+    image: imageOf(),
+    addresses: async (provider) =>
+      provider === "aa".repeat(32) ? "unverified" : ["https://three.test"],
+    fetch,
+  });
+  expect(result).toEqual({ ok: true, bytes, mediaType: "image/jpeg" });
+  expect(seen.map(({ url }) => new URL(url).host)).toEqual(["three.test"]);
+  const alone = await downloadImage({
+    crypto,
+    image: { ...imageOf(), locations: ["aa".repeat(32)] },
+    addresses: async () => "unverified",
+    fetch,
+  });
+  expect(alone).toEqual({
+    ok: false,
+    reason: "not_served",
+    attempts: [{ address: "aa".repeat(32), outcome: "unverified_entry", status: null }],
+  });
+});
+
 test("an address in clear text gets no request", async () => {
   const { fetch, seen } = providers({ "http://": () => new Response(bytes) });
   const result = await downloadImage({
@@ -570,8 +594,8 @@ test("provider addresses come from a verified directory entry", async () => {
   expect(await lookup(f.provider.id)).toEqual(f.provider.addresses);
   expect(await lookup(f.provider.id)).toEqual(f.provider.addresses);
   expect(seen).toEqual([`https://hub.test/directory/providers/${f.provider.id}`]);
-  // The entry of another provider gives nothing.
-  expect(await lookup("cc".repeat(32))).toEqual([]);
+  // The entry of another provider does not verify for this id.
+  expect(await lookup("cc".repeat(32))).toBe("unverified");
 });
 
 test("an image block carries the signed facts and the hub's hints apart", () => {
