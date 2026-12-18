@@ -226,7 +226,7 @@ The viewer state, which the client core keeps to verify the account's own posts,
 
 - A failure's sentence sits inside the photo's frame. At very large text sizes on a wide, short frame (16:9 at 360 wide) the sentence and "Try again" can be taller than the frame and are cut off.
 - What the browser holds decoded is not bounded by the store, which counts encoded bytes. One image can take up to 2^26 pixels at 4 bytes each, 256 MiB, while it is drawn, and a set decodes its two neighbours as well.
-- Three slow providers near the screen at once still hold all six downloads, and every other image waits until one of them answers or leaves the screen.
+- Three slow providers near the screen at once still hold all six downloads, and every other image waits until one of them answers or leaves the screen. The hub's operator sets which provider ids exist and their addresses (storage HTTP binding, section 3.1), so an author cannot make up a provider, but a post can name any three slow ones that exist. Slots are counted per provider id, so one server listed under several ids counts as several providers. A slot stays held while the download tries each of the provider's addresses, up to 4, one after another.
 - A small image is drawn as wide as the post: a 64 by 64 image fills a frame of 328 by 328 at 360 wide, five times its size, and shows its pixels. The frame takes its size from the signed ratio before any byte arrives, so it cannot know the pixel size then; the hub's hint size could cap it, but the creator did not sign it.
 - An animated image does not stop for a reader who asked for reduced motion.
 - In a set, an image of another ratio than the first shows smaller, fitted inside the first image's frame, with the panel's colour beside it.
