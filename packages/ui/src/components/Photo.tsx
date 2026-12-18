@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { type ComponentRef, useMemo, useRef } from "react";
+import { type ComponentRef, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Platform, StyleSheet, View } from "react-native";
 import { bmpDataUri, decodeBlurhash } from "../blurhash";
 import { partID } from "../test-id";
@@ -25,6 +25,15 @@ export type PhotoProps = {
   label: string;
   /** The image to show, ready to draw. Without it the frame shows its placeholder. */
   uri?: string;
+  /**
+   * The size of the image `uri` draws, in its own pixels, once it is known.
+   * An image smaller than the frame is then drawn at that size, one pixel
+   * to a layout point, centred on the placeholder's colour, rather than
+   * scaled up until its pixels show; the blur goes, since it stands for an
+   * image still on its way. The frame keeps its size either way. Without
+   * it, or for an image as large as the frame, the image fills the frame.
+   */
+  size?: { readonly width: number; readonly height: number };
   /**
    * What fills the frame until the image is there, and behind it: a blur of
    * the photo and its main colour. Leave it out when nobody vouches for it;
@@ -62,6 +71,7 @@ export function Photo({
   maxHeight,
   label,
   uri,
+  size,
   placeholder,
   fit = "cover",
   message,
@@ -83,6 +93,23 @@ export function Photo({
   const color = placeholder?.color;
   const fill = color !== undefined && HEX.test(color) ? color : surface.hairline;
   const showMessage = message !== undefined;
+  const known =
+    uri !== undefined &&
+    size !== undefined &&
+    Number.isFinite(size.width) &&
+    Number.isFinite(size.height) &&
+    size.width > 0 &&
+    size.height > 0
+      ? size
+      : undefined;
+  // Never larger than the frame: the frame's own size caps each side.
+  const drawn =
+    known === undefined
+      ? StyleSheet.absoluteFill
+      : { width: known.width, height: known.height, maxWidth: "100%", maxHeight: "100%" };
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null);
+  const smaller =
+    known !== undefined && box !== null && (known.width < box.width || known.height < box.height);
   const frame = useRef<ComponentRef<typeof View>>(null);
   const action = message?.action;
   const onAction =
@@ -114,16 +141,25 @@ export function Photo({
         accessible
         role="img"
         aria-label={label}
+        onLayout={({ nativeEvent: { layout } }) =>
+          setBox((now) =>
+            now?.width === layout.width && now.height === layout.height
+              ? now
+              : { width: layout.width, height: layout.height },
+          )
+        }
         style={[
           StyleSheet.absoluteFill,
           {
             borderRadius: theme.radius.card,
             overflow: "hidden",
+            alignItems: "center",
+            justifyContent: "center",
             backgroundColor: showMessage ? surface.hairline : fill,
           },
         ]}
       >
-        {!showMessage && blur !== null && (
+        {!showMessage && blur !== null && !smaller && (
           <Image
             {...partID(testID, "placeholder")}
             source={{ uri: blur }}
@@ -144,7 +180,7 @@ export function Photo({
             accessibilityLabel=""
             contentFit={fit}
             transition={null}
-            style={StyleSheet.absoluteFill}
+            style={drawn}
           />
         )}
       </View>

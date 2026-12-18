@@ -117,6 +117,8 @@ it("holds the signed frame with the hub's blur until the bytes arrive, then draw
   );
   expect(drawn("images-p0-1")).toBe("blob:c0");
   expect(screen.getByTestId("images-p0-1", hidden)).toHaveStyle({ aspectRatio: 4 / 5 });
+  // Drawn at its decoded size, which the frame caps.
+  expect(screen.getByTestId("images-p0-1-bytes", hidden)).toHaveStyle({ width: 800, height: 1000 });
   // The hints agree with the decoded size, so the blur stays behind the photo.
   expect(screen.getByTestId("images-p0-1-placeholder", hidden)).toBeTruthy();
 });

@@ -54,6 +54,53 @@ it("keeps the frame's ratio and size from the first render to the image", async 
   expect(sourceOf("photo-bytes")).toBe("blob:photo");
 });
 
+it("draws an image smaller than its frame at its own size, centred on the placeholder's colour without the blur", async () => {
+  const photo = (size: { width: number; height: number }) => (
+    <Photo
+      ratio={1}
+      maxHeight={500}
+      label="A small icon."
+      uri="blob:small"
+      size={size}
+      placeholder={{ blurhash: BLUR, color: "#6b7a5e" }}
+      testID="photo"
+    />
+  );
+  const view = await renderWithTheme(photo({ width: 64, height: 64 }));
+  await fireEvent(screen.getByTestId("photo-image", hidden), "layout", {
+    nativeEvent: { layout: { x: 0, y: 0, width: 328, height: 328 } },
+  });
+  // The frame keeps the size of its signed ratio.
+  expect(screen.getByTestId("photo")).toHaveStyle({ width: "100%", aspectRatio: 1, maxWidth: 500 });
+  expect(screen.getByTestId("photo-image", hidden)).toHaveStyle({
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#6b7a5e",
+  });
+  expect(screen.getByTestId("photo-bytes", hidden)).toHaveStyle({
+    width: 64,
+    height: 64,
+    maxWidth: "100%",
+    maxHeight: "100%",
+  });
+  expect(screen.queryByTestId("photo-placeholder", hidden)).toBeNull();
+  // An image as large as the frame covers it, with the blur behind.
+  await view.rerender(themed(photo({ width: 1000, height: 1000 })));
+  expect(screen.getByTestId("photo-bytes", hidden)).toHaveStyle({ maxWidth: "100%" });
+  expect(screen.getByTestId("photo-placeholder", hidden)).toBeTruthy();
+});
+
+it("fills the frame with an image whose size it was not told", async () => {
+  await renderWithTheme(<Photo ratio={1} label="A lake." uri="blob:lake" testID="photo" />);
+  expect(screen.getByTestId("photo-bytes", hidden)).toHaveStyle({
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  });
+});
+
 it("names the photo by its label and keeps the image out of the accessibility tree", async () => {
   await renderWithTheme(<Photo ratio={1} label="A lake at dawn." uri="blob:photo" testID="p" />);
   const image = screen.getByRole("img", { name: "A lake at dawn." });

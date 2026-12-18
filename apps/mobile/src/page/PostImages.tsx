@@ -93,7 +93,10 @@ export function PostPhoto({ store, image, maxHeight, testID }: PhotoProps) {
       label={label}
       fit="cover"
       {...(placeholder !== undefined && { placeholder })}
-      {...(state.kind === "shown" && { uri: state.uri })}
+      {...(state.kind === "shown" && {
+        uri: state.uri,
+        size: { width: state.width, height: state.height },
+      })}
       {...(state.kind === "failed" && {
         message: {
           text: intl.formatMessage({ id: FAILURES[state.failure] }),

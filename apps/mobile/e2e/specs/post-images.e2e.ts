@@ -281,7 +281,7 @@ test("a new account that follows nobody sees the image of its own post, and its 
   await expectNoHorizontalOverflow(page, "own image post with its menu open");
 });
 
-test("an image keeps its frame and blur until its bytes arrive, an altered copy says so, and the post below never moves", async ({
+test("an image keeps its frame and blur until its bytes arrive, an altered copy says so, a small one keeps its size, and the post below never moves", async ({
   page,
   stack,
   shoot,
@@ -295,20 +295,25 @@ test("an image keeps its frame and blur until its bytes arrive, an altered copy 
   );
   const wide = scene(1280, 720, 0);
   const square = scene(1000, 1000, 4);
+  const small = scene(64, 64, 7);
   const below = "The valley below.";
+  const tiny = "A small badge.";
   const changed = "A copy that changes on its way.";
   const waiting = "A wide morning.";
   for (const [body, bytes, width, height, altText] of [
     [below, scene(800, 1000, 5), 800, 1000, "A valley in shade."],
+    [tiny, small, 64, 64, "A small round badge."],
     [changed, square, 1000, 1000, "A square view."],
     [waiting, wide, 1280, 720, "A wide view of the hills."],
   ] as const) {
     const result = await author.publish(body, [{ bytes, width, height, altText }]);
     expect(result.kind).toBe("published");
   }
-  // The provider's answer for the wide image waits until the test lets it
-  // through; the square image's bytes arrive with their last byte changed.
+  // The provider's answers for the wide and the small image wait until
+  // the test lets them through; the square image's bytes arrive with their
+  // last byte changed.
   let asked = false;
+  let askedSmall = false;
   let release = () => {};
   const released = new Promise<void>((resolve) => {
     release = resolve;
@@ -328,6 +333,10 @@ test("an image keeps its frame and blur until its bytes arrive, an altered copy 
         asked = true;
         await released;
       }
+      if (id === crypto.contentIdText(small)) {
+        askedSmall = true;
+        await released;
+      }
       await route.continue();
     },
   );
@@ -338,6 +347,7 @@ test("an image keeps its frame and blur until its bytes arrive, an altered copy 
   const timeline = page.getByTestId("account-timeline");
   await expect(timeline.getByText(waiting, { exact: true })).toBeVisible();
   await expect.poll(() => asked).toBe(true);
+  await expect.poll(() => askedSmall).toBe(true);
   // The wide photo's frame holds the hub's blur and no bytes yet.
   const photo = timeline.getByRole("img", { name: "A wide view of the hills.", exact: true });
   const sources = () =>
@@ -351,12 +361,43 @@ test("an image keeps its frame and blur until its bytes arrive, an altered copy 
   );
   await expect(like).toHaveAccessibleName(text("like.toggle"));
   const likeBefore = await like.boundingBox();
+  const badge = timeline.getByRole("img", { name: "A small round badge.", exact: true });
+  const badgeBefore = await badge.boundingBox();
   await shoot(page, "an image on its way and an altered one");
   await expectAccessible(page, "an image on its way and an altered one");
 
   release();
-  await expectDrawn(page, "account-timeline", ["A wide view of the hills."]);
+  await expectDrawn(page, "account-timeline", [
+    "A wide view of the hills.",
+    "A small round badge.",
+  ]);
   expect(await timeline.getByText(below, { exact: true }).boundingBox()).toEqual(before);
   expect(await like.boundingBox()).toEqual(likeBefore);
+  expect(await badge.boundingBox()).toEqual(badgeBefore);
+  // An image as large as its frame fills it, as before.
+  const drawnBox = (frame: Locator) => frame.locator('img[src^="blob:"]').boundingBox();
+  const wideBox = await drawnBox(photo);
+  const wideFrame = await photo.boundingBox();
+  if (wideBox === null || wideFrame === null || badgeBefore === null)
+    throw new Error("a photo is not laid out");
+  for (const side of ["x", "y", "width", "height"] as const)
+    expect(wideBox[side]).toBeCloseTo(wideFrame[side], 0);
+  // A small one is drawn at its own size, centred in its unchanged frame.
+  const badgeBox = await drawnBox(badge);
+  if (badgeBox === null) throw new Error("the small image is not laid out");
+  expect(badgeBefore.width).toBeGreaterThan(4 * 64);
+  expect(badgeBox.width).toBeCloseTo(64, 0);
+  expect(badgeBox.height).toBeCloseTo(64, 0);
+  expect(badgeBox.x + badgeBox.width / 2).toBeCloseTo(badgeBefore.x + badgeBefore.width / 2, 0);
+  expect(badgeBox.y + badgeBox.height / 2).toBeCloseTo(badgeBefore.y + badgeBefore.height / 2, 0);
+  // Around it the frame shows the hub's colour, not the blur of an image on its way.
+  expect(
+    await badge.evaluate((element) =>
+      [...element.querySelectorAll("img")].map((img) => img.src.split(":")[0]),
+    ),
+  ).toEqual(["blob"]);
   await shoot(page, "the image arrived");
+  await timeline.getByText(tiny, { exact: true }).scrollIntoViewIfNeeded();
+  await badge.scrollIntoViewIfNeeded();
+  await shoot(page, "a small image at its own size");
 });
