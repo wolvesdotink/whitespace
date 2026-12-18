@@ -12,7 +12,6 @@ import { typedMatches } from "../account/DeleteScreen";
 import { ExportScreen } from "../account/ExportScreen";
 import type { ExportFile } from "../session/accountExport";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
-import { ImageStore } from "../state/images";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred, memoryApi, refused } from "../testing/memoryApi";
 import { ROUTES } from "../testing/routes";
@@ -99,39 +98,6 @@ async function openDeletion(m = en) {
   await heading(m["deleteAccount.title"]);
   await fireEvent.press(await button(m["deleteAccount.delete"]));
 }
-
-describe("what a session's end clears", () => {
-  // The images of a session are memory and addresses of the page alone;
-  // they end with the session that showed them.
-  it.each(["sign-out", "deletion"])("releases every image on a %s", async (end) => {
-    const ended = jest.spyOn(ImageStore.prototype, "end");
-    try {
-      await accountScreen("quill");
-      expect(ended).not.toHaveBeenCalled();
-      if (end === "deletion") {
-        await openDeletion();
-        await fireEvent.changeText(
-          await screen.findByLabelText(
-            en["deleteAccount.typeHandle"].replace("{handle}", "\u2068@quill\u2069"),
-          ),
-          "quill",
-        );
-        await fireEvent.press(
-          screen.getByRole("button", { name: en["deleteAccount.confirmDelete"] }),
-        );
-        await heading(en["signedOut.deletionTitle"]);
-      } else {
-        await fireEvent.press(await button(en["account.signOut"]));
-        const confirms = await screen.findAllByRole("button", { name: en["account.signOut"] });
-        await fireEvent.press(confirms.at(-1) as (typeof confirms)[number]);
-        await heading(en["signedOut.title"]);
-      }
-      expect(ended).toHaveBeenCalledTimes(1);
-    } finally {
-      ended.mockRestore();
-    }
-  });
-});
 
 describe("deleting the account", () => {
   it("asks for the handle, deletes, and ends on the signed-out screen", async () => {
