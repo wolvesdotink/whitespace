@@ -394,6 +394,8 @@ export async function downloadImage(options: DownloadOptions): Promise<DownloadR
             );
             return end();
           }
+          // Granted after an abort the wait did not see: nothing is asked.
+          if (aborted()) return end();
         }
         const attempt = await fetchChecked(
           crypto,

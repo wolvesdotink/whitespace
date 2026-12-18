@@ -717,6 +717,35 @@ describe("a gate per provider", () => {
     expect(seen).toEqual([]);
   });
 
+  test("asks nothing when the caller aborts after the gate granted its leave", async () => {
+    const controller = new AbortController();
+    const log: string[] = [];
+    let leave: Promise<() => void> | undefined;
+    let grant: () => void = () => undefined;
+    const gate = () => {
+      leave = new Promise<() => void>((resolve) => {
+        grant = () => resolve(() => log.push("give aa"));
+      });
+      return leave;
+    };
+    const { fetch, seen } = providers({ "https://": () => new Response(bytes) });
+    const result = downloadImage({
+      crypto,
+      image: imageOf(),
+      addresses,
+      fetch,
+      gate,
+      signal: controller.signal,
+    });
+    expect(await soon(result)).toBe("pending");
+    // The abort lands once the download heard of the leave, before it asks.
+    leave?.then(() => controller.abort());
+    grant();
+    expect(await soon(result)).toEqual({ ok: false, reason: "aborted", attempts: [] });
+    expect(seen).toEqual([]);
+    expect(log).toEqual(["give aa"]);
+  });
+
   test("gives the leave back when the caller aborts a request under way", async () => {
     const { gate, log } = gateLog();
     const controller = new AbortController();
