@@ -133,6 +133,26 @@ it("drops the images that left the screen longest ago once it holds more than it
   expect(calls.map((call) => call.image.original)).toEqual(["c1", "c2", "c3", "c2"]);
 });
 
+it("drops the image that left the screen first when a new one goes over the budget, and keeps the one that left later", async () => {
+  // Room for two images of 4096 bytes.
+  const { store, calls, released, shown } = harness({ budget: 8192 });
+  const older = store.want(photo("c1"));
+  const newer = store.want(photo("c2"));
+  for (const call of calls) shown(call);
+  await flush();
+  older();
+  newer();
+  // Both idle and within the budget: both stay.
+  expect(released).toEqual([]);
+  store.want(photo("c3"));
+  shown(calls[2] as Call);
+  await flush();
+  expect(released).toEqual(["blob:c1"]);
+  expect(store.stateOf(photo("c1"))).toEqual({ kind: "waiting" });
+  expect(store.stateOf(photo("c2")).kind).toBe("shown");
+  expect(store.stateOf(photo("c3")).kind).toBe("shown");
+});
+
 it("keeps an image on screen within the budget without releasing its address", async () => {
   const { store, calls, released, shown } = harness();
   const leave = store.want(photo("c1"));
