@@ -7,7 +7,7 @@
 // Locale-dependent text comes from the app's own messages through `text`.
 
 import { randomBytes } from "node:crypto";
-import { type BrowserContext, expect, type Page } from "@playwright/test";
+import { type BrowserContext, expect, type Locator, type Page } from "@playwright/test";
 import type { Locale } from "@whitespace/i18n";
 import { text } from "./messages";
 
@@ -282,7 +282,7 @@ export async function openAccountPage(page: Page, handle: string): Promise<void>
 export async function findByHandle(page: Page, handle: string): Promise<void> {
   await openTab(page, "tabs.explore");
   await page.getByTestId("find-handle").fill(handle);
-  await page.getByRole("link", { name: text("find.open") }).click();
+  await page.getByRole("button", { name: text("find.open") }).click();
 }
 
 /** Another account's page shows its header with `@handle`, and its follow control is ready. */
@@ -366,4 +366,26 @@ export async function withoutPageLoad(page: Page, step: () => Promise<void>): Pr
   expect(await page.evaluate(() => Reflect.get(window, "e2eMark")), "the page loaded again").toBe(
     mark,
   );
+}
+
+/**
+ * Follows `link` with `step`, a click or Enter, and checks what a link
+ * promises: `arrived` sees the screen it opens, the page did not load again,
+ * and the app's address afterwards is the link's own `href`, the one a new
+ * tab would open.
+ */
+export async function followLink(
+  page: Page,
+  link: Locator,
+  step: () => Promise<void>,
+  arrived: () => Promise<void>,
+): Promise<void> {
+  const href = await link.getAttribute("href");
+  expect(href, "the link has an address").not.toBeNull();
+  await withoutPageLoad(page, async () => {
+    await step();
+    await arrived();
+  });
+  const url = new URL(page.url());
+  expect(`${url.pathname}${url.search}`, "where the link went").toBe(href);
 }

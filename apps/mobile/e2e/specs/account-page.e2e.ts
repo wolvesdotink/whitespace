@@ -45,7 +45,7 @@ test("following an account found on the Explore tab brings its posts into the fe
   await shoot(page, "explore with a handle");
   await walkScreen(page, "explore");
   expect(sent, "typing a handle sent a request").toEqual([]);
-  await page.getByRole("link", { name: text("find.open") }).click();
+  await page.getByRole("button", { name: text("find.open") }).click();
   await expectAccountPage(page, author.profile.handle);
   const pagePosts = page.getByTestId("account-timeline");
   await expect(
@@ -179,4 +179,10 @@ test("a page opened by its address shows the account, an unknown handle says so,
   await findByHandle(page, "no spaces allowed");
   await expect(page.getByTestId("find-handle")).toHaveAttribute("aria-invalid", "true");
   await shoot(page, "explore with an invalid handle");
+  // Enter in the field runs the same check, and opens nothing.
+  await page.getByTestId("find-handle").fill("a b/../x");
+  await expect(page.getByTestId("find-handle")).not.toHaveAttribute("aria-invalid", "true");
+  await page.getByTestId("find-handle").press("Enter");
+  await expect(page.getByTestId("find-handle")).toHaveAttribute("aria-invalid", "true");
+  await expect(page).toHaveURL(/\/explore$/);
 });

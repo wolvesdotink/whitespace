@@ -3,6 +3,8 @@ import {
   EmptyState,
   excerptOf,
   type IconName,
+  type LinkTarget,
+  linkPressable,
   Notice,
   Panel,
   PillButton,
@@ -42,7 +44,7 @@ export type TimelineByline = {
   /** `@handle`, already formatted, if the author has one. */
   readonly handle?: string;
   /** Opens the author's page. Without it the line is plain text. */
-  readonly open?: { readonly label: string; readonly onPress: () => void };
+  readonly open?: { readonly label: string } & LinkTarget;
 };
 
 /** One entry of a timeline, with its text already translated or verified. */
@@ -543,9 +545,8 @@ export function BylineView({ byline }: { byline: TimelineByline }) {
         names
       ) : (
         <Pressable
-          role="link"
+          {...linkPressable(byline.open)}
           aria-label={byline.open.label}
-          onPress={byline.open.onPress}
           style={({ pressed }) => ({
             flexShrink: 1,
             minWidth: 0,

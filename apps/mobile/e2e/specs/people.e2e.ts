@@ -5,6 +5,7 @@ import { expect, test } from "../fixtures";
 import {
   expectAccountPage,
   follow,
+  followLink,
   isolated,
   newProfile,
   openAccountPage,
@@ -13,7 +14,6 @@ import {
   secondAccount,
   signedInAccount,
   unfollow,
-  withoutPageLoad,
 } from "../support/app";
 import { tabTo, walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
@@ -43,11 +43,15 @@ test("the lists of followers and of followed accounts lead to each page, remove 
 
   // A keyboard opens the list: Tab reaches the link, and Enter follows it
   // inside the app.
-  await withoutPageLoad(page, async () => {
-    await tabTo(page, new RegExp(`^link "${text("ownProfile.followersLink")}"$`));
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: text("people.followersTitle") })).toBeVisible();
-  });
+  await followLink(
+    page,
+    page.getByRole("link", { name: text("ownProfile.followersLink") }),
+    async () => {
+      await tabTo(page, new RegExp(`^link "${text("ownProfile.followersLink")}"$`));
+      await page.keyboard.press("Enter");
+    },
+    () => expect(page.getByRole("heading", { name: text("people.followersTitle") })).toBeVisible(),
+  );
   const list = page.getByTestId("people-timeline");
   await expect(list.getByText(text("people.private"))).toBeVisible();
   // Newest follow first.
@@ -88,23 +92,29 @@ test("the lists of followers and of followed accounts lead to each page, remove 
   ).toBeEnabled();
 
   // A row leads to the account's page.
-  await list
-    .getByRole("link", {
-      name: text("feed.openAuthor", {
-        name: isolated("Ada Author"),
-        handle: isolated(ada.profile.handle),
-      }),
-    })
-    .click();
-  await expectAccountPage(page, ada.profile.handle);
+  const row = list.getByRole("link", {
+    name: text("feed.openAuthor", {
+      name: isolated("Ada Author"),
+      handle: isolated(ada.profile.handle),
+    }),
+  });
+  await followLink(
+    page,
+    row,
+    () => row.click(),
+    () => expectAccountPage(page, ada.profile.handle),
+  );
   await page.goBack();
 
   await page.getByRole("button", { name: text("common.back") }).click();
   // A click follows the link inside the app too.
-  await withoutPageLoad(page, async () => {
-    await page.getByRole("link", { name: text("ownProfile.followingLink") }).click();
-    await expect(page.getByRole("heading", { name: text("people.followingTitle") })).toBeVisible();
-  });
+  const followingLink = page.getByRole("link", { name: text("ownProfile.followingLink") });
+  await followLink(
+    page,
+    followingLink,
+    () => followingLink.click(),
+    () => expect(page.getByRole("heading", { name: text("people.followingTitle") })).toBeVisible(),
+  );
   const following = page.getByTestId("people-timeline");
   await expect(following.getByText("Ada Author", { exact: true })).toBeVisible();
   await expect(following.getByRole("button", { name: text("people.remove") })).toHaveCount(0);

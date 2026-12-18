@@ -1,9 +1,9 @@
 import { IconButton, PillButton, useTheme } from "@whitespace/ui";
 import { type Href, useFocusEffect } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Platform, View, type ViewProps } from "react-native";
-import { type FocusTarget, focus } from "../components/focus";
+import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
@@ -33,8 +33,10 @@ export type PostMenuProps = {
  * other, and leaves while the deletion is asked, runs or failed.
  *
  * On the web, Escape closes the menu and puts focus on its button, except
- * while the deletion runs. Following the link closes the menu too, and
- * coming back to the screen puts focus on the button again.
+ * while the deletion runs: then focus stays on the question, and Escape
+ * does nothing. A failed deletion puts focus on "Try again". Following the
+ * link closes the menu too, and coming back to the screen puts focus on the
+ * button again.
  */
 export function PostMenu({ onDelete, likers }: PostMenuProps) {
   const intl = useIntl();
@@ -44,6 +46,7 @@ export function PostMenu({ onDelete, likers }: PostMenuProps) {
   const { confirming, ask, cancel, trigger } = useConfirmation();
   const open = state.kind !== "closed";
   const button = useRef<FocusTarget>(null);
+  const retry = useRef<FocusTarget>(null);
   const followed = useRef(false);
   const close = () => {
     cancel();
@@ -62,6 +65,12 @@ export function PostMenu({ onDelete, likers }: PostMenuProps) {
     focus(button.current);
   };
   const link = likers === undefined ? undefined : linkTo(likers);
+  // A failed deletion takes the question away, and with it the focus: it
+  // goes to "Try again", inside the menu, so Escape still closes it.
+  const failed = state.kind === "failed";
+  useEffect(() => {
+    if (failed) refocus(retry.current);
+  }, [failed]);
 
   const remove = async () => {
     setState({ kind: "deleting" });
@@ -102,6 +111,7 @@ export function PostMenu({ onDelete, likers }: PostMenuProps) {
           action={{
             label: intl.formatMessage({ id: "common.tryAgain" }),
             onPress: () => void remove(),
+            ref: retry,
           }}
         />
       );

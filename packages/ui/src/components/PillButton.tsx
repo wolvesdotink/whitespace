@@ -1,7 +1,8 @@
 import type { ComponentRef, Ref } from "react";
-import { type GestureResponderEvent, Platform, Pressable } from "react-native";
+import { Pressable } from "react-native";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
+import { type LinkTarget, linkPressable } from "./link";
 import { Text } from "./Text";
 
 type PillButtonCommon = {
@@ -32,32 +33,11 @@ export type PillButtonProps = PillButtonCommon &
         /** Whether the content it controls is open, for a button that toggles it. */
         expanded?: boolean;
       }
-    | {
+    | ({
         /** A control that goes somewhere else. */
         role: "link";
-        /**
-         * Where it goes, as a path of the app. On the web the pill is an
-         * anchor with this address, so Enter opens it, and a click with a
-         * modifier key is left to the browser.
-         */
-        href: string;
-        /**
-         * Goes there in the app, with its router. On the web it runs instead
-         * of the browser's own page load.
-         */
-        onPress: () => void;
-      }
+      } & LinkTarget)
   );
-
-/** Whether a click asks the browser for something of its own, such as a new tab. */
-function asksTheBrowser(event: object): boolean {
-  return (
-    ("metaKey" in event && event.metaKey === true) ||
-    ("ctrlKey" in event && event.ctrlKey === true) ||
-    ("shiftKey" in event && event.shiftKey === true) ||
-    ("button" in event && typeof event.button === "number" && event.button !== 0)
-  );
-}
 
 /**
  * A button with a text label in a pill. It is one target of at least 44 by
@@ -68,29 +48,16 @@ export function PillButton(props: PillButtonProps) {
   const theme = useTheme();
   const surface = useSurface();
   const primary = variant === "primary";
-  const web = Platform.OS === "web";
-  const role = props.role ?? "button";
   const expanded = props.role === "link" ? undefined : props.expanded;
-  const press =
-    props.role === "link" && web
-      ? (event: GestureResponderEvent) => {
-          if (asksTheBrowser(event)) return;
-          event.preventDefault();
-          onPress();
-        }
-      : onPress;
   return (
     <Pressable
       ref={ref}
       testID={testID}
-      role={role}
-      // react-native-web renders a view with an address as an anchor.
-      {...(props.role === "link" && web && { href: props.href })}
+      {...(props.role === "link" ? linkPressable(props) : { role: "button" as const, onPress })}
       aria-label={label}
       {...(expanded !== undefined && { "aria-expanded": expanded })}
       aria-disabled={disabled}
       disabled={disabled}
-      onPress={press}
       style={({ pressed }) => ({
         maxWidth: "100%",
         minHeight: theme.touch.min,

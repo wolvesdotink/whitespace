@@ -108,7 +108,7 @@ it("likes another account's post, which the author sees with the total, and take
   const openPage = async () => {
     await fireEvent.press(await button("Explore, tab, 2 of 5"));
     await fireEvent.changeText(screen.getByLabelText(en["find.label"]), "@liked.one");
-    await fireEvent.press(screen.getByRole("link", { name: en["find.open"] }));
+    await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
     expect(await heading("Liked One")).toBeOnTheScreen();
     await text("Worth a like.");
     return button(en["like.toggle"]);

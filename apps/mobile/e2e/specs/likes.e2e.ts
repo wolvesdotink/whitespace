@@ -11,6 +11,7 @@ import {
   expectWelcome,
   feedPost,
   follow,
+  followLink,
   newProfile,
   openAccountPage,
   openApp,
@@ -20,7 +21,6 @@ import {
   type Profile,
   secondAccount,
   signedInAccount,
-  withoutPageLoad,
   writePost,
 } from "../support/app";
 import { expectAccessible, expectNoDigits, expectNoHorizontalOverflow } from "../support/checks";
@@ -65,7 +65,8 @@ async function openPostMenu(page: Page, body: string, locale: "en" | "de" = "en"
 /**
  * Follows the link in the open menu of the own post to who likes it, with a
  * click, or with the keyboard: Tab from the menu's button to the link, then
- * Enter. Either way the app's router moves, and the page does not load again.
+ * Enter. Either way the app's router moves to the link's address, and the
+ * page does not load again.
  */
 async function followToLikers(
   page: Page,
@@ -73,21 +74,27 @@ async function followToLikers(
   locale: "en" | "de" = "en",
 ): Promise<void> {
   const name = text("likers.open", undefined, locale);
-  await withoutPageLoad(page, async () => {
-    if (how === "click") {
-      await page.getByTestId("own-timeline").getByRole("link", { name }).click();
-    } else {
-      await page
-        .getByTestId("own-timeline")
-        .getByRole("button", { name: text("postMenu.label", undefined, locale) })
-        .focus();
-      await tabTo(page, new RegExp(`^link "${name}"$`), 1);
-      await page.keyboard.press("Enter");
-    }
-    await expect(
-      page.getByRole("heading", { name: text("likers.title", undefined, locale) }),
-    ).toBeVisible();
-  });
+  const link = page.getByTestId("own-timeline").getByRole("link", { name });
+  await followLink(
+    page,
+    link,
+    async () => {
+      if (how === "click") {
+        await link.click();
+      } else {
+        await page
+          .getByTestId("own-timeline")
+          .getByRole("button", { name: text("postMenu.label", undefined, locale) })
+          .focus();
+        await tabTo(page, new RegExp(`^link "${name}"$`), 1);
+        await page.keyboard.press("Enter");
+      }
+    },
+    () =>
+      expect(
+        page.getByRole("heading", { name: text("likers.title", undefined, locale) }),
+      ).toBeVisible(),
+  );
 }
 
 test("a reader likes and takes back a post in the feed, and only its author sees who and how many @desktop", async ({
