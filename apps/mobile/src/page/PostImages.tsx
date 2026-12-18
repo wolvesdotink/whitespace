@@ -229,7 +229,8 @@ function PhotoSet({
         // to each other, as the buttons go round.
         const distance = Math.min(Math.abs(i - at), length - Math.abs(i - at));
         return (
-          <Wanted key={image.original} store={store} image={image} wanted={near && distance <= 1} />
+          // biome-ignore lint/suspicious/noArrayIndexKey: a set's images are signed in a fixed order, and one image may stand in it twice.
+          <Wanted key={i} store={store} image={image} wanted={near && distance <= 1} />
         );
       })}
       <View

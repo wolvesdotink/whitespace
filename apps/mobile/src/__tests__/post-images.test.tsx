@@ -197,6 +197,35 @@ it("shows a set one image at a time, fetches the one shown and its neighbours, a
   expect(screen.getByText("Image 5 of 5").props["aria-live"]).toBe("polite");
 });
 
+it("draws a set that names one image twice at both places, from one download", async () => {
+  const twice = imagePost(
+    "twice",
+    B,
+    ["Twice.", photo("d", 1, "First look."), photo("d", 1, "Second look.")],
+    1_800_000_950,
+  );
+  const memory = memoryApi({
+    profiles: new Map([[B, profileOf(B, "walker", "Walker")]]),
+    posts: new Map([[B, [twice]]]),
+    following: [B],
+  });
+  const errors = jest.spyOn(console, "error");
+  try {
+    await renderScreens(memory.api, { index: () => <FeedScreen api={memory.api} /> }, "/");
+    await screen.findByText("Twice.");
+    await onScreen(0, 0);
+    expect(screen.getByRole("img", { name: "First look." })).toBeOnTheScreen();
+    expect(drawn("images-twice-1-photo")).toBe("memory:d");
+    await fireEvent.press(screen.getByRole("button", { name: en["image.next"] }));
+    expect(screen.getByRole("img", { name: "Second look." })).toBeOnTheScreen();
+    expect(drawn("images-twice-1-photo")).toBe("memory:d");
+    expect(fetched(memory)).toEqual(["GET /v1/objects/d"]);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    errors.mockRestore();
+  }
+});
+
 describe("a swipe of a set", () => {
   it.each([
     { layout: "left to right", rightToLeft: false, next: -41, previous: 41 },
