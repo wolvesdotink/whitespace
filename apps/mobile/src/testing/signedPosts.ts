@@ -14,6 +14,13 @@ export const SIGNED_AT = fixture.now;
 export const HUB_ROOT_KEY = fromHex(fixture.hub_root_key);
 /** The account that wrote the fixture's post. */
 export const AUTHOR = fixture.account;
+/** The author's root key, which the author's own devices hold first hand. */
+export const AUTHOR_ROOT_KEY = fromHex(fixture.account_root_key);
+/** A provider, and its entry in the hub's key directory, as `GET /directory/providers/{id}` serves it. */
+export const PROVIDER_ID = fixture.provider.id;
+export const PROVIDER_ENTRY = b64(fixture.provider.entry);
+/** The addresses the provider's entry names. */
+export const PROVIDER_ADDRESSES: readonly string[] = fixture.provider.addresses;
 /** The hub's statement of the author's root key, as the directory serves it. */
 export const ROOT_KEY_STATEMENT = b64(fixture.root_key_statement);
 /** The id of the fixture's post signed by a revoked device key. */

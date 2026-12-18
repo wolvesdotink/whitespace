@@ -4,6 +4,7 @@
 // and a malformed answer turned into a problem. The hub in memory serves
 // posts signed from test seeds, as they are or changed, so it can lie.
 
+import * as core from "@whitespace/crypto";
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import type { SessionState } from "../session/controller";
 import { PUBLISH_TIMEOUT_MS, REQUEST_TIMEOUT_MS, timedFetch } from "../session/transport";
@@ -11,7 +12,12 @@ import { storesFor } from "../state/accountStores";
 import { DraftStore } from "../state/draft";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
-import { environmentFor, newDevice, startedController } from "../testing/session";
+import {
+  type EnvironmentExtras,
+  environmentFor,
+  newDevice,
+  startedController,
+} from "../testing/session";
 import {
   AUTHOR,
   HUB_ROOT_KEY,
@@ -42,16 +48,18 @@ beforeAll(async () => {
 async function signedIn({
   own,
   fetch,
+  loadCore,
 }: {
   own?: string;
   fetch?: (hub: FakeHub) => FakeHub["fetch"];
+  loadCore?: EnvironmentExtras["loadCore"];
 } = {}) {
   const hub = fakeHub(crypto, SIGNED_AT, { accounts: own === undefined ? [] : [own] });
   const controller = await startedController(
     environmentFor(
       newDevice(),
       { fetch: fetch?.(hub) ?? hub.fetch, hubRootKey: HUB_ROOT_KEY },
-      { now: () => SIGNED_AT * 1000 },
+      { now: () => SIGNED_AT * 1000, ...(loadCore !== undefined && { loadCore }) },
     ),
   );
   await controller.create();
@@ -115,7 +123,19 @@ describe("posts of other accounts", () => {
             author: AUTHOR,
             parts: [
               { kind: "text", text: IMAGE_TEXT },
-              { kind: "image", altText: IMAGE_ALT },
+              {
+                kind: "image",
+                image: {
+                  original: crypto.contentIdText(new TextEncoder().encode("the fixture's image")),
+                  altText: IMAGE_ALT,
+                  mediaType: "image/jpeg",
+                  size: 1000,
+                  ratio: 1,
+                  // The fixture's manifest names no provider.
+                  locations: [],
+                  hints: null,
+                },
+              },
             ],
           },
         ],
@@ -123,6 +143,20 @@ describe("posts of other accounts", () => {
     });
     // Without the manifest the post does not verify.
     hub.pages.set("feed", signedPage({ entries: ["image"], withoutManifests: true }));
+    expect(await api.readFeed(null)).toMatchObject({
+      ok: true,
+      value: { posts: [{ id: IMAGE_POST_ID, kind: "unverified" }] },
+    });
+  });
+
+  it("withhold a post with an image the manifest's entries do not describe", async () => {
+    // A client core whose list of a post's images misses one: the post
+    // cannot be shown as its author signed it, so none of it shows.
+    const { hub, api } = await signedIn({
+      loadCore: async () => ({ ...core, imagesOf: () => [] }),
+    });
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    hub.pages.set("feed", signedPage({ entries: ["image"] }));
     expect(await api.readFeed(null)).toMatchObject({
       ok: true,
       value: { posts: [{ id: IMAGE_POST_ID, kind: "unverified" }] },

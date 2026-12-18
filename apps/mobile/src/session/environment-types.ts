@@ -5,6 +5,7 @@
 import type { FetchFunction } from "@whitespace/api-client";
 import type * as Core from "@whitespace/crypto";
 import type { SecretStore } from "@whitespace/crypto";
+import type { ImageDecoder } from "../images/read";
 import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
 import type { ProgressStore } from "./progress";
@@ -28,6 +29,10 @@ export type CryptoCore = Pick<
   | "fromBase64"
   | "fromHex"
   | "toHex"
+  | "imagesOf"
+  | "directoryAddresses"
+  | "downloadImage"
+  | "hintsFit"
 >;
 
 /** Why this build cannot hold an account. */
@@ -102,6 +107,12 @@ export type SessionEnvironment =
        * sends nothing and ends on the `unexpected` problem.
        */
       readonly saveFile?: (file: ExportFile) => Promise<void>;
+      /**
+       * Decodes verified image bytes for the screen. The web build's makes
+       * an object address of a Blob; without one, as in the native builds
+       * for now, a post's images say that this build cannot show them.
+       */
+      readonly decodeImage?: ImageDecoder;
       /** The device clock in milliseconds. Defaults to `Date.now`. */
       readonly now?: () => number;
     };

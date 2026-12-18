@@ -1,0 +1,52 @@
+// The image store is the one owner of image bytes (README, "Data and who
+// owns it"). A screen that fetched or decoded an image itself would hold a
+// second copy outside the store's budget, outlive a sign-out, and fetch
+// again what the store already holds. So only the named files may reach
+// the calls that bring bytes in: the download, the decoder, the session's
+// read and an object URL. A new caller needs an entry here, which a
+// reviewer sees.
+
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+
+const ROOT = join(__dirname, "..");
+
+/** Each call that brings image bytes in, and the files that may name it. */
+const ALLOWED: Record<string, readonly string[]> = {
+  // The session wraps the client core's download for the account.
+  downloadImage: ["session/controller.ts", "session/environment-types.ts", "images/read.ts"],
+  // The environment provides the decoder; the session hands it to readImage.
+  decodeImage: ["session/environment.ts", "session/environment-types.ts", "session/controller.ts"],
+  webDecoder: ["session/environment.ts", "images/webDecoder.ts", "images/read.ts"],
+  // The store is built with the session's read; the test world stands in for it.
+  readImage: [
+    "images/read.ts",
+    "session/controller.ts",
+    "state/accountStores.ts",
+    "testing/memoryApi.ts",
+  ],
+  // Saving an export and the decoder make object URLs; nothing else does.
+  createObjectURL: ["session/environment.ts", "images/webDecoder.ts"],
+};
+
+function sources(directory: string): string[] {
+  return readdirSync(directory).flatMap((name) => {
+    const path = join(directory, name);
+    if (statSync(path).isDirectory()) return name === "__tests__" ? [] : sources(path);
+    return /\.tsx?$/.test(name) ? [path] : [];
+  });
+}
+
+it("lets only the image store's path bring image bytes in", () => {
+  const found: string[] = [];
+  for (const path of sources(ROOT)) {
+    const file = relative(ROOT, path);
+    const text = readFileSync(path, "utf8");
+    for (const [name, files] of Object.entries(ALLOWED)) {
+      if (new RegExp(`\\b${name}\\b`).test(text) && !files.includes(file)) {
+        found.push(`${file}: ${name}`);
+      }
+    }
+  }
+  expect(found).toEqual([]);
+});

@@ -62,6 +62,7 @@ export {
   hintsFit,
   imagesOf,
   type ProviderAddresses,
+  type ProviderGate,
   type Timers,
   type VerifiedImage,
 } from "./download.ts";

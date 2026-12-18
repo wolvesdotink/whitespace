@@ -58,3 +58,29 @@ export const TEXT_POST_LAYOUT = {
   bodyMax: 600,
   excerptLength: 280,
 } as const;
+
+/**
+ * The longer side, in pixels, at which `Photo` draws a blurhash. The hash
+ * holds at most 9 by 9 waves of colour, so more pixels add no detail; the
+ * platform scales the small picture up smoothly.
+ */
+export const PHOTO_PLACEHOLDER_SIDE = 32;
+
+/**
+ * The share of the screen's height a photo in a post may take at most. A
+ * taller photo gets narrower, so the whole photo and the line above it fit
+ * on one screen: at 360 by 780 a 9:16 photo is 546 pt high and 307 pt wide,
+ * nearly the width of the panel's inset. It follows the screen, not the
+ * window: a phone's browser changes the window's height when its address
+ * bar hides on scroll, and every photo would change its height with it.
+ */
+export const PHOTO_MAX_SCREEN_SHARE = 0.7;
+
+/**
+ * The tallest a photo in a post may be, in points, on any screen. At the
+ * feed's widest column of 560 pt a 4:5 photo is 700 pt high, so only the
+ * 3:4 and 9:16 ones get narrower on a desktop; on a tall monitor a photo
+ * gets no taller than a column is wide by much, and the next post stays in
+ * reach.
+ */
+export const PHOTO_MAX_HEIGHT = 720;

@@ -4,10 +4,10 @@
 
 import type { MessageId } from "@whitespace/i18n";
 import type { IntlShape } from "react-intl";
-import type { Post } from "../session/controller";
+import type { Post, PostPart } from "../session/controller";
 import { messageOf } from "../session/problems";
 import type { ListSnapshot, PagedList } from "../state/pagedList";
-import type { TimelineItem, TimelineMore, TimelineStatus } from "./Timeline";
+import type { TimelineBlock, TimelineItem, TimelineMore, TimelineStatus } from "./Timeline";
 
 type Labels = { loading: MessageId; loadingMore: MessageId; loadMore: MessageId };
 
@@ -89,22 +89,21 @@ export function postItem(
   extra: Pick<Extract<TimelineItem, { kind: "text" }>, "byline" | "menu"> = {},
 ): TimelineItem {
   switch (post.kind) {
-    case "text":
-      return {
-        id: post.id,
-        kind: "text",
-        // An image shows as a sentence with its alt text until the app
-        // draws images.
-        text: post.parts
-          .map((part) => {
-            if (part.kind === "text") return part.text;
-            if (part.altText === "") return intl.formatMessage({ id: "timeline.imageWithoutAlt" });
-            return intl.formatMessage({ id: "timeline.image" }, { alt: part.altText });
-          })
-          .join("\n\n"),
-        date: intl.formatDate(new Date(post.publishedAt * 1000), { dateStyle: "medium" }),
-        ...extra,
-      };
+    case "text": {
+      const date = intl.formatDate(new Date(post.publishedAt * 1000), { dateStyle: "medium" });
+      const blocks = blocksOf(post.parts);
+      // A post of text alone keeps the text card, which sets short text large.
+      if (blocks.every((block) => block.kind === "text")) {
+        return {
+          id: post.id,
+          kind: "text",
+          text: post.parts.map((part) => (part.kind === "text" ? part.text : "")).join("\n\n"),
+          date,
+          ...extra,
+        };
+      }
+      return { id: post.id, kind: "post", blocks, date, ...extra };
+    }
     case "unverified":
       return {
         id: post.id,
@@ -118,4 +117,20 @@ export function postItem(
         text: intl.formatMessage({ id: "timeline.unsupported" }),
       };
   }
+}
+
+/** The parts of a post in order, with images that follow each other as one run. */
+function blocksOf(parts: readonly PostPart[]): TimelineBlock[] {
+  const blocks: TimelineBlock[] = [];
+  for (const part of parts) {
+    if (part.kind === "text") {
+      blocks.push({ kind: "text", text: part.text });
+      continue;
+    }
+    const last = blocks.at(-1);
+    if (last?.kind === "images")
+      blocks[blocks.length - 1] = { kind: "images", images: [...last.images, part.image] };
+    else blocks.push({ kind: "images", images: [part.image] });
+  }
+  return blocks;
 }

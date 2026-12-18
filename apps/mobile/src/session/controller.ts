@@ -13,12 +13,15 @@ import type {
   Clock,
   CreateAccountResult,
   ExportRequest,
+  ProviderAddresses,
+  ProviderGate,
   RootKey,
   SecretStore,
   Session,
   ViewerState,
   WhitespaceCrypto,
 } from "@whitespace/crypto";
+import { type ImageRead, type PostImage, readImage } from "../images/read";
 import {
   checkBundle,
   EXPORT_MEDIA_TYPE,
@@ -48,8 +51,8 @@ export type PublicProfile = components["schemas"]["ProfileView"];
 /** One block of a verified post, as the app shows it. */
 export type PostPart =
   | { readonly kind: "text"; readonly text: string }
-  /** An image, which the app shows as a placeholder with its alt text, empty when it has none. */
-  | { readonly kind: "image"; readonly altText: string };
+  /** An image, with what the signed manifest says of it and the hub's hints apart. */
+  | { readonly kind: "image"; readonly image: PostImage };
 
 /** A post, after the client core verified it. `author` is the account id that signed it. */
 export type Post =
@@ -191,6 +194,15 @@ export interface AccountApi {
    * `signal` stops it.
    */
   exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary>>;
+  /**
+   * Downloads an image of a verified post from the providers its signed
+   * manifest names and decodes it on this platform, only once its bytes
+   * match the manifest. The image store is its one caller. `signal` stops
+   * it, also while it waits for a provider's address. `gate` is waited for
+   * before each provider is asked, and given back when the download moves
+   * on from it (`ProviderGate` of `@whitespace/crypto`).
+   */
+  readImage(image: PostImage, signal: AbortSignal, gate: ProviderGate): Promise<ImageRead>;
 }
 
 type Busy = { readonly busy: boolean; readonly problem: Problem | null };
@@ -1202,7 +1214,7 @@ export class SessionController {
       try {
         const viewer = await this.#viewerFor(env, crypto, account);
         addCertificates(env.core, viewer, page);
-        const posts = verifyPage(env.core, viewer, account, page, postId);
+        const posts = verifyPage(env.core, viewer, lookupOf(viewer), account, page, postId);
         // Not after the record left this tab or the store: the slot then
         // belongs to another account, or to none. Another tab can still
         // replace the record between this read and the save; the new
@@ -1215,6 +1227,26 @@ export class SessionController {
       } catch (error: unknown) {
         return { ok: false, problem: problemOfThrown(error) };
       }
+    };
+    /**
+     * The directory lookup of each viewer state, which asks once per
+     * provider for as long as this API lives. A post's images take the
+     * lookup of the state that verified the post: that state holds the hub
+     * key certificates of the page that carried it, and the provider entry
+     * verifies with them. The other state may hold none, as after a feed
+     * page without posts, for which the hub sends no certificate. The API
+     * client sends the directory read unsigned, so the hub cannot tell
+     * which account asks where an image is kept (packages/crypto README,
+     * "What an observer sees").
+     */
+    const lookups = new WeakMap<ViewerState, ProviderAddresses>();
+    const lookupOf = (viewer: ViewerState): ProviderAddresses => {
+      let lookup = lookups.get(viewer);
+      if (lookup === undefined) {
+        lookup = env.core.directoryAddresses(hub, viewer);
+        lookups.set(viewer, lookup);
+      }
+      return lookup;
     };
     const api: AccountApi = {
       account,
@@ -1283,6 +1315,7 @@ export class SessionController {
           answer.data,
           { own: account, list: other },
           live,
+          lookupOf,
         );
       },
       readFeed: async (cursor) => {
@@ -1297,6 +1330,7 @@ export class SessionController {
           answer.data,
           { own: account, list: null },
           live,
+          lookupOf,
         );
       },
       readProfileByHandle: async (handle) => {
@@ -1558,6 +1592,26 @@ export class SessionController {
           bundle?.fill(0);
         }
       },
+      readImage: (image, signal, gate) => {
+        if (!live()) return Promise.resolve({ kind: "aborted" });
+        return readImage(
+          {
+            download: (shown, stop) =>
+              env.core.downloadImage({
+                crypto,
+                image: shown,
+                addresses: shown.addresses,
+                signal: stop,
+                gate,
+              }),
+            decode: env.decodeImage,
+            types: crypto.hubImageTypes(),
+            hintsFit: env.core.hintsFit,
+          },
+          image,
+          signal,
+        );
+      },
     };
     return api;
   }
@@ -1586,6 +1640,7 @@ export class SessionController {
     page: PostPage,
     { own, list }: { own: string; list: string | null },
     live: () => boolean,
+    lookupOf: (viewer: ViewerState) => ProviderAddresses,
   ): Promise<Outcome<PostsPage>> {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
     if (!live()) return unexpected;
@@ -1604,7 +1659,7 @@ export class SessionController {
       authors.delete(own);
       await Promise.all([...authors].map((author) => this.#pin(env, viewer, hub, author)));
       if (!live() || this.#othersPins !== viewer) return unexpected;
-      const posts = verifyPage(env.core, viewer, list, page);
+      const posts = verifyPage(env.core, viewer, lookupOf(viewer), list, page);
       return { ok: true, value: { posts, nextCursor: page.next_cursor ?? null } };
     } catch {
       return unexpected;
@@ -1856,11 +1911,13 @@ function addCertificates(core: CryptoCore, viewer: ViewerState, page: PostsToVer
  * stays in its place as `unverified`, so the order of the list stays the
  * hub's and nothing is hidden without a trace. `account` is the account
  * whose list the page is, or `null` for the feed, whose posts name their
- * own authors.
+ * own authors. `addresses` is the directory lookup of `viewer`, and each
+ * image of a verified post keeps it.
  */
 function verifyPage(
   core: CryptoCore,
   viewer: ViewerState,
+  addresses: ProviderAddresses,
   account: string | null,
   page: PostsToVerify,
   postId?: string,
@@ -1880,10 +1937,28 @@ function verifyPage(
         ...(accountBytes !== undefined && { requestedAccount: accountBytes }),
         ...(postId !== undefined && { requestedPost: core.fromHex(postId) }),
       });
-      const parts = post.blocks.flatMap((block): PostPart[] => {
+      const images = core.imagesOf(post, view.display_hints);
+      const parts = post.blocks.flatMap((block, index): PostPart[] => {
         if (block.kind === "text" && block.text) return [{ kind: "text", text: block.text }];
-        if (block.kind === "image") return [{ kind: "image", altText: block.altText ?? "" }];
-        return [];
+        if (block.kind !== "image") return [];
+        const image = images.find((shown) => shown.block === index);
+        // An image block of a verified post names its original and ratio.
+        if (image === undefined) throw new Error("an image block without its manifest entry");
+        return [
+          {
+            kind: "image",
+            image: {
+              original: image.original,
+              size: image.size,
+              mediaType: image.mediaType,
+              locations: image.locations,
+              ratio: ratioOf(image.aspectRatio),
+              altText: image.altText ?? "",
+              hints: image.hub,
+              addresses,
+            },
+          },
+        ];
       });
       const author = post.accountText;
       if (parts.length === 0) return { id: post.postIdText, kind: "unsupported", author };
@@ -1899,6 +1974,30 @@ function verifyPage(
       return { id: view.post_id, kind: "unverified" };
     }
   });
+}
+
+/**
+ * Width over height of an aspect ratio code (posts protocol section 8.4).
+ * A verified image block holds a known code, so any other is a fault. A
+ * test ties the table to `AspectRatio` in `crates/ws-protocol`.
+ */
+export function ratioOf(code: number): number {
+  switch (code) {
+    case 1:
+      return 1;
+    case 2:
+      return 4 / 5;
+    case 3:
+      return 3 / 4;
+    case 4:
+      return 9 / 16;
+    case 5:
+      return 4 / 3;
+    case 6:
+      return 16 / 9;
+    default:
+      throw new Error("an aspect ratio code this version does not know");
+  }
 }
 
 /**

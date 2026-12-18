@@ -1,5 +1,5 @@
 import { EmptyState, IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -28,7 +28,8 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
   const theme = useTheme();
   const own = useOwnProfile(api);
   const { loadHeader } = own;
-  const { ownPosts, announcer } = storesFor(api);
+  const { ownPosts, announcer, images } = storesFor(api);
+  const focused = useIsFocused();
   const posts = useSnapshot(ownPosts);
   const start = useRef<FocusTarget>(null);
 
@@ -196,6 +197,7 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
   return (
     <Timeline
       testID="own-timeline"
+      images={{ store: images, active: focused }}
       startRef={start}
       header={header}
       items={items}

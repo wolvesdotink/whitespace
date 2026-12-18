@@ -24,7 +24,8 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   const router = useRouter();
   const linkTo = useLinkTo();
   const theme = useTheme();
-  const { feed, likes } = storesFor(api);
+  const { feed, images, likes } = storesFor(api);
+  const focused = useIsFocused();
   const snapshot = useSnapshot(feed);
   const start = useRef<FocusTarget>(null);
   // Only a verified post can be liked: its id is the post the person reads.
@@ -35,7 +36,7 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   useShownPosts(likes, likeable);
   // The store takes a post that is gone out of the feed. On the screen in
   // view, the focused control left with it.
-  const inView = useLatest(useIsFocused());
+  const inView = useLatest(focused);
   useEffect(
     () =>
       likes.onGone(() => {
@@ -73,6 +74,7 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   return (
     <Timeline
       testID="home-feed"
+      images={{ store: images, active: focused }}
       startRef={start}
       header={
         <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>

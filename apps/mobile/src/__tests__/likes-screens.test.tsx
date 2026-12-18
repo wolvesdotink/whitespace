@@ -15,8 +15,10 @@ import { storesFor } from "../state/accountStores";
 import { inSentence, LONG_HANDLE, LONG_NAME, RTL_NAME } from "../testing/fixtures";
 import {
   deferred,
+  imagePost,
   memoryApi,
   OWN,
+  photo,
   profileOf,
   refused,
   textPost,
@@ -293,6 +295,110 @@ describe("the like control", () => {
     await screen.findByRole("button", { name: en["like.toggle"] });
     expect(screen.queryByText(/3/)).toBeNull();
     expect(memory.requests.filter((request) => request.endsWith("/likers"))).toEqual([]);
+  });
+});
+
+describe("a post with images", () => {
+  /** An own post with an image, with an id of the form the hub writes. */
+  const O2 = `01${"0".repeat(63)}2`;
+
+  function imageWorld(): Partial<World> {
+    const base = world();
+    return {
+      ...base,
+      posts: new Map([
+        [
+          B,
+          [
+            imagePost(
+              "b2",
+              B,
+              ["From the ridge.", photo("ridge", 4 / 5, "The ridge at dawn.")],
+              1_800_000_400,
+            ),
+          ],
+        ],
+        [C, [textPost("c1", C, "Low tide again.", 1_800_000_200)]],
+        [OWN, [imagePost(O2, OWN, ["My own photo.", photo("own")], 1_800_000_100)]],
+      ]),
+    };
+  }
+
+  /** Tells a list which rows are on screen, as it does after a layout. */
+  async function onScreen(testID: string, last: number) {
+    const viewableItems = Array.from({ length: last + 1 }, (_, index) => ({ index }));
+    await fireEvent(screen.getByTestId(testID), "viewableItemsChanged", {
+      viewableItems,
+      changed: [],
+    });
+  }
+
+  /** The post's card: the nearest element around `text` that holds a like control. */
+  function cardOf(text: string) {
+    let node = screen.getByText(text).parent;
+    while (node !== null && within(node).queryAllByTestId("like-control").length === 0) {
+      node = node.parent;
+    }
+    if (node === null) throw new Error(`no card with a like control for ${text}`);
+    return node;
+  }
+
+  /** The test ids of the card's header and blocks, in reading order. */
+  const order = (card: ReturnType<typeof cardOf>) =>
+    within(card)
+      .getAllByTestId(/^(post-date|like-control|images-[^-]+-\d+)$/)
+      .map((node) => (node.props as { testID: string }).testID);
+
+  const imageRequests = (memory: Memory) =>
+    memory.requests.filter((request) => request.startsWith("GET /v1/objects/"));
+
+  it("carries the like control in its header, above its images, in the feed and on its author's page", async () => {
+    const memory = memoryApi(imageWorld());
+    await renderFeed(memory);
+    await screen.findByText("From the ridge.");
+    await onScreen("home-feed", 1);
+    const feedCard = cardOf("From the ridge.");
+    expect(order(feedCard)).toEqual(["post-date", "like-control", "images-b2-1"]);
+    expect(within(feedCard).getByRole("button", { name: en["like.toggle"] })).toBeEnabled();
+    // One read for the feed's posts, the image post among them.
+    expect(likeRequests(memory)).toEqual(["GET /social/post-likes?post_ids=b2,c1"]);
+
+    await fireEvent.press(
+      screen.getByRole("link", {
+        name: `${inSentence(LONG_NAME)}, @${inSentence(LONG_HANDLE)}, open their page`,
+      }),
+    );
+    await screen.findByTestId("account-timeline");
+    await onScreen("account-timeline", 0);
+    const card = cardOf("From the ridge.");
+    expect(order(card)).toEqual(["post-date", "like-control", "images-b2-1"]);
+    await fireEvent.press(within(card).getByRole("button", { name: en["like.toggle"] }));
+    expect(selected(within(card).getByTestId("like-control"))).toBe(true);
+    expect(likeRequests(memory)).toEqual([
+      "GET /social/post-likes?post_ids=b2,c1",
+      "PUT /social/post-likes/b2",
+    ]);
+    // The feed's download serves the page as well.
+    expect(imageRequests(memory)).toEqual(["GET /v1/objects/ridge"]);
+  });
+
+  it("offers the list of who likes an own post with images in its menu", async () => {
+    const memory = memoryApi(imageWorld());
+    await renderScreens(memory.api, {
+      _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+      index: () => <OwnProfileScreen api={memory.api} />,
+      "likes/[post]": () => <PeopleList api={memory.api} list="likers" post={O2} />,
+    });
+    await screen.findByText("My own photo.");
+    expect(screen.queryByTestId("like-control")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: en["postMenu.label"] }));
+    const menu = screen.getByTestId("post-menu");
+    const entries = within(menu)
+      .getAllByRole(/^(link|button)$/)
+      .map((entry) => (entry.props as { accessibilityLabel?: string }).accessibilityLabel);
+    expect(entries).toEqual([en["likers.open"], en["postMenu.delete"]]);
+    await fireEvent.press(within(menu).getByRole("link", { name: en["likers.open"] }));
+    expect(screen).toHavePathname(`/likes/${O2}`);
   });
 });
 

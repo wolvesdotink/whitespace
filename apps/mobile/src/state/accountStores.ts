@@ -7,6 +7,7 @@ import type { AccountApi, Outcome, Post, PublicProfile } from "../session/contro
 import { Announcer } from "./announcer";
 import { DraftStore } from "./draft";
 import { FollowStore } from "./follows";
+import { ImageStore } from "./images";
 import { LikeStore } from "./likes";
 import { type Page, PagedList } from "./pagedList";
 
@@ -38,6 +39,8 @@ export type AccountStores = {
   readonly draft: DraftStore;
   /** What the screens say after an action, which one region reads out. */
   readonly announcer: Announcer;
+  /** The images of posts, by what their author signed of them: the one owner of their bytes. */
+  readonly images: ImageStore;
 };
 
 const stores = new WeakMap<AccountApi, AccountStores>();
@@ -86,9 +89,22 @@ export function storesFor(api: AccountApi): AccountStores {
     if (was === "checking" && now === "idle") announcer.say("compose.absent");
     was = now;
   });
-  const made = { feed, ownPosts, followStore, likes, draft, announcer };
+  const images = new ImageStore(api.readImage);
+  const made = { feed, ownPosts, followStore, likes, draft, announcer, images };
   stores.set(api, made);
   return made;
+}
+
+/**
+ * Ends what the stores of `api` hold beyond the page's memory, once the
+ * session no longer hands `api` out: after a sign-out, a deletion, or
+ * another account. The images stop downloading and release their bytes
+ * and addresses. The rest is memory the page drops with the stores: the
+ * likes hold no download and no address, and a like's answer that arrives
+ * after the end lands in a store no screen reads.
+ */
+export function endStores(api: AccountApi): void {
+  stores.get(api)?.images.end();
 }
 
 export function authorOf(post: Post): string | null {

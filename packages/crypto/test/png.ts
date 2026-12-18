@@ -71,6 +71,102 @@ export function png(
   ]);
 }
 
+/** The colours of a scene, one set per seed: sky top, sky low, far hills, near hills, sun. */
+const PALETTES: readonly (readonly (readonly [number, number, number])[])[] = [
+  [
+    [92, 140, 196],
+    [214, 226, 232],
+    [116, 138, 122],
+    [64, 92, 70],
+    [255, 244, 214],
+  ],
+  [
+    [38, 52, 104],
+    [236, 150, 112],
+    [94, 74, 98],
+    [46, 40, 62],
+    [255, 206, 150],
+  ],
+  [
+    [160, 186, 204],
+    [238, 236, 226],
+    [150, 160, 164],
+    [104, 116, 108],
+    [250, 250, 244],
+  ],
+  [
+    [54, 112, 150],
+    [178, 214, 220],
+    [182, 160, 112],
+    [120, 104, 70],
+    [255, 236, 190],
+  ],
+];
+
+const mix = (a: number, b: number, t: number) => Math.round(a + (b - a) * t);
+
+/**
+ * An 8-bit RGB PNG of `width` by `height` that looks like a photograph of
+ * a landscape: a sky that fades towards the horizon, a sun, two ridges of
+ * hills and a little grain. `seed` picks the colours, the shape of the
+ * hills and where the sun stands, so screenshots of several images show
+ * several pictures.
+ */
+export function scene(width: number, height: number, seed: number): Uint8Array<ArrayBuffer> {
+  const palette = PALETTES[seed % PALETTES.length] ?? [];
+  const [skyTop, skyLow, far, near, sun] = palette;
+  if (skyTop === undefined || skyLow === undefined || far === undefined) throw new Error("palette");
+  if (near === undefined || sun === undefined) throw new Error("palette");
+  const sunX = width * (0.25 + ((seed * 0.37) % 0.5));
+  const sunY = height * 0.32;
+  const sunR = Math.min(width, height) * 0.07;
+  const ridge = (x: number, base: number, scale: number, phase: number) =>
+    height *
+    (base +
+      scale *
+        (Math.sin((x / width) * 5.1 + phase + seed) * 0.6 +
+          Math.sin((x / width) * 13.7 + phase * 2 + seed * 3) * 0.25));
+  const header = new Uint8Array(13);
+  const view = new DataView(header.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  header.set([8, 2, 0, 0, 0], 8);
+  const rows = new Uint8Array(height * (1 + width * 3));
+  let noise = seed * 2654435761;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const t = y / height;
+      let pixel = [0, 1, 2].map((c) => mix(skyTop[c] ?? 0, skyLow[c] ?? 0, Math.min(1, t * 1.6)));
+      const glow = Math.max(0, 1 - Math.hypot(x - sunX, y - sunY) / (sunR * 4));
+      pixel = pixel.map((value, c) => mix(value, sun[c] ?? 0, glow * glow * 0.6));
+      if (Math.hypot(x - sunX, y - sunY) < sunR) pixel = [...sun];
+      const farTop = ridge(x, 0.55, 0.06, 0);
+      const nearTop = ridge(x, 0.7, 0.08, 2.4);
+      if (y > farTop) {
+        const depth = Math.min(1, (y - farTop) / (height * 0.3));
+        pixel = far.map((value, c) => mix(value, mix(value, skyLow[c] ?? 0, 0.35), 1 - depth));
+      }
+      if (y > nearTop) {
+        const depth = Math.min(1, (y - nearTop) / (height * 0.3));
+        pixel = near.map((value) => mix(value, value * 0.7, depth));
+      }
+      noise = (Math.imul(noise, 1103515245) + 12345) >>> 0;
+      const grain = ((noise >>> 24) % 9) - 4;
+      const at = y * (1 + width * 3) + 1 + x * 3;
+      rows.set(
+        pixel.map((value) => Math.max(0, Math.min(255, value + grain))),
+        at,
+      );
+    }
+  }
+  return concat([
+    signature,
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(rows)),
+    chunk("IEND", new Uint8Array()),
+  ]);
+}
+
 /**
  * An `eXIf` chunk whose EXIF block points to a GPS directory holding a
  * latitude reference and a latitude, as `exif_gps` in the ws-imaging

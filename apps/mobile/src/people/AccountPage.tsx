@@ -169,7 +169,8 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
-  const { followStore, likes } = storesFor(api);
+  const { followStore, images, likes } = storesFor(api);
+  const focused = useIsFocused();
   const start = useRef<FocusTarget>(null);
   // The page's posts live as long as the page: nothing keeps them after it closes.
   const [list] = useState(
@@ -193,7 +194,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   useShownPosts(likes, likeable);
   // A post the hub no longer publishes leaves this page's list. On the
   // screen in view, the focused control left with it.
-  const inView = useLatest(useIsFocused());
+  const inView = useLatest(focused);
   useEffect(
     () =>
       likes.onGone((postId) => {
@@ -215,6 +216,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
     <View style={{ flex: 1, backgroundColor: theme.colors.frame }} testID="account-page">
       <Timeline
         testID="account-timeline"
+        images={{ store: images, active: focused }}
         startRef={start}
         header={
           <PageHeader

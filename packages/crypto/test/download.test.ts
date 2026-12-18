@@ -131,6 +131,30 @@ test("an answer longer than the signed size is cut off at once", async () => {
   expect(pulled).toBeLessThanOrEqual(10);
 });
 
+test("a provider whose directory entry does not verify gets no request and is named", async () => {
+  const { fetch, seen } = providers({ "https://three.test": () => new Response(bytes) });
+  const result = await downloadImage({
+    crypto,
+    image: imageOf(),
+    addresses: async (provider) =>
+      provider === "aa".repeat(32) ? "unverified" : ["https://three.test"],
+    fetch,
+  });
+  expect(result).toEqual({ ok: true, bytes, mediaType: "image/jpeg" });
+  expect(seen.map(({ url }) => new URL(url).host)).toEqual(["three.test"]);
+  const alone = await downloadImage({
+    crypto,
+    image: { ...imageOf(), locations: ["aa".repeat(32)] },
+    addresses: async () => "unverified",
+    fetch,
+  });
+  expect(alone).toEqual({
+    ok: false,
+    reason: "not_served",
+    attempts: [{ address: "aa".repeat(32), outcome: "unverified_entry", status: null }],
+  });
+});
+
 test("an address in clear text gets no request", async () => {
   const { fetch, seen } = providers({ "http://": () => new Response(bytes) });
   const result = await downloadImage({
@@ -570,8 +594,8 @@ test("provider addresses come from a verified directory entry", async () => {
   expect(await lookup(f.provider.id)).toEqual(f.provider.addresses);
   expect(await lookup(f.provider.id)).toEqual(f.provider.addresses);
   expect(seen).toEqual([`https://hub.test/directory/providers/${f.provider.id}`]);
-  // The entry of another provider gives nothing.
-  expect(await lookup("cc".repeat(32))).toEqual([]);
+  // The entry of another provider does not verify for this id.
+  expect(await lookup("cc".repeat(32))).toBe("unverified");
 });
 
 test("an image block carries the signed facts and the hub's hints apart", () => {
@@ -621,4 +645,140 @@ test("an image block carries the signed facts and the hub's hints apart", () => 
   if (image?.hub === null || image === undefined) throw new Error("no hints");
   expect(hintsFit(image.hub, 640, 640)).toBe(true);
   expect(hintsFit(image.hub, 640, 641)).toBe(false);
+});
+
+describe("a gate per provider", () => {
+  /** A gate that logs each leave taken and given back, and holds the ones the test names. */
+  function gateLog(held: readonly string[] = []) {
+    const log: string[] = [];
+    const grants = new Map<string, () => void>();
+    const gate = (provider: string) =>
+      new Promise<() => void>((resolve) => {
+        const name = provider.slice(0, 2);
+        const grant = () => {
+          log.push(`take ${name}`);
+          resolve(() => log.push(`give ${name}`));
+        };
+        if (held.includes(name)) grants.set(name, grant);
+        else grant();
+      });
+    return { gate, log, grant: (name: string) => grants.get(name)?.() };
+  }
+
+  test("takes leave before the first request to a provider and gives it back before the next", async () => {
+    const { gate, log } = gateLog();
+    const { fetch, seen } = providers({
+      "https://one.test": () => {
+        log.push("fetch one");
+        return new Response("gone", { status: 404 });
+      },
+      "https://two.test": () => {
+        log.push("fetch two");
+        return new Response("gone", { status: 404 });
+      },
+      "https://three.test": () => {
+        log.push("fetch three");
+        return new Response(bytes);
+      },
+    });
+    const result = await downloadImage({ crypto, image: imageOf(), addresses, fetch, gate });
+    expect(result.ok).toBe(true);
+    expect(seen).toHaveLength(3);
+    expect(log).toEqual([
+      "take aa",
+      "fetch one",
+      "fetch two",
+      "give aa",
+      "take bb",
+      "fetch three",
+      "give bb",
+    ]);
+  });
+
+  test("asks nothing while the gate holds it, and gives back a leave granted after an abort", async () => {
+    const { gate, log, grant } = gateLog(["aa"]);
+    const { fetch, seen } = providers({ "https://": () => new Response(bytes) });
+    const controller = new AbortController();
+    const result = downloadImage({
+      crypto,
+      image: imageOf(),
+      addresses,
+      fetch,
+      gate,
+      signal: controller.signal,
+    });
+    expect(await soon(result)).toBe("pending");
+    expect(seen).toEqual([]);
+    controller.abort();
+    expect(await soon(result)).toEqual({ ok: false, reason: "aborted", attempts: [] });
+    grant("aa");
+    await settle();
+    expect(log).toEqual(["take aa", "give aa"]);
+    expect(seen).toEqual([]);
+  });
+
+  test("asks nothing when the caller aborts after the gate granted its leave", async () => {
+    const controller = new AbortController();
+    const log: string[] = [];
+    let leave: Promise<() => void> | undefined;
+    let grant: () => void = () => undefined;
+    const gate = () => {
+      leave = new Promise<() => void>((resolve) => {
+        grant = () => resolve(() => log.push("give aa"));
+      });
+      return leave;
+    };
+    const { fetch, seen } = providers({ "https://": () => new Response(bytes) });
+    const result = downloadImage({
+      crypto,
+      image: imageOf(),
+      addresses,
+      fetch,
+      gate,
+      signal: controller.signal,
+    });
+    expect(await soon(result)).toBe("pending");
+    // The abort lands once the download heard of the leave, before it asks.
+    leave?.then(() => controller.abort());
+    grant();
+    expect(await soon(result)).toEqual({ ok: false, reason: "aborted", attempts: [] });
+    expect(seen).toEqual([]);
+    expect(log).toEqual(["give aa"]);
+  });
+
+  test("gives the leave back when the caller aborts a request under way", async () => {
+    const { gate, log } = gateLog();
+    const controller = new AbortController();
+    const { fetch } = providers({
+      "https://one.test": () =>
+        new Response(new ReadableStream<Uint8Array>({ pull: () => new Promise(() => undefined) })),
+    });
+    const result = downloadImage({
+      crypto,
+      image: imageOf(),
+      addresses,
+      fetch,
+      gate,
+      signal: controller.signal,
+    });
+    await settle();
+    expect(log).toEqual(["take aa"]);
+    controller.abort();
+    expect(await soon(result)).toMatchObject({ ok: false, reason: "aborted" });
+    expect(log).toEqual(["take aa", "give aa"]);
+  });
+
+  test("takes no leave for a provider with no address it may ask", async () => {
+    const { gate, log } = gateLog();
+    const result = await downloadImage({
+      crypto,
+      image: imageOf(),
+      addresses: async (provider) =>
+        provider === "aa".repeat(32) ? "unverified" : ["http://media.test"],
+      fetch: providers({}).fetch,
+      gate,
+    });
+    expect(result).toMatchObject({ ok: false, reason: "not_served" });
+    expect(log).toEqual([]);
+  });
 });
