@@ -61,7 +61,7 @@ export type ImageFailure =
   | "unreachable"
   /** Every provider that answered sent other bytes than the creator signed. */
   | "altered"
-  /** No provider has an address the app may use: a directory entry that does not verify, or one in clear text. */
+  /** No provider has an address the app may use: a directory entry that does not verify, one in clear text, or no provider named at all. */
   | "unlisted"
   /** A media type the hub does not scan, or one this version does not know. */
   | "format"
@@ -116,6 +116,8 @@ export async function readImage(
   const { mediaType } = image;
   if (mediaType === null || !deps.types.includes(mediaType)) return failed("format");
   if (deps.decode === undefined) return failed("platform");
+  // No provider to ask: no try can find where the image is kept.
+  if (image.locations.length === 0) return failed("unlisted");
   const result = await deps.download(image, signal);
   if (!result.ok) {
     switch (result.reason) {
@@ -157,8 +159,8 @@ type Attempts = Extract<DownloadResult, { ok: false }>["attempts"];
  * that could not be reached may answer later, so it wins; a provider that
  * sent other bytes says that the image was altered on its way; addresses
  * the app may not use say that nobody can tell where the image is kept.
- * No attempt at all means no provider's addresses could be read, which
- * another try may change.
+ * No attempt at all, for an image that names a provider, means no
+ * provider's addresses could be read, which another try may change.
  */
 export function failureOf(attempts: Attempts): ImageFailure {
   if (attempts.length === 0) return "unreachable";

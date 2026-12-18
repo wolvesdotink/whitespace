@@ -5,6 +5,7 @@
 import { type DownloadAttempt, type DownloadResult, hintsFit } from "@whitespace/crypto";
 import { png } from "@whitespace/crypto/test-png";
 import {
+  canRetry,
   type DecodedImage,
   type ImageDecoder,
   type ImageFailure,
@@ -85,6 +86,17 @@ it("fetches nothing on a platform without a decoder", async () => {
   const { run, download } = setup({ ok: true, bytes: PNG, mediaType: "image/png" }, null);
   expect(await run()).toEqual({ kind: "failed", failure: "platform" });
   expect(download).not.toHaveBeenCalled();
+});
+
+it("fetches nothing for an image that names no provider, and says where it is kept cannot be confirmed", async () => {
+  const { run, download } = setup(notServed());
+  expect(await run({ ...photo("c1"), mediaType: "image/png", locations: [] })).toEqual({
+    kind: "failed",
+    failure: "unlisted",
+  });
+  expect(download).not.toHaveBeenCalled();
+  // So the image offers no "Try again", which could never help.
+  expect(canRetry("unlisted")).toBe(false);
 });
 
 it.each<[string, DownloadResult, ImageFailure | "aborted"]>([
