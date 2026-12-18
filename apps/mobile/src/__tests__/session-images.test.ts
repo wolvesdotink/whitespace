@@ -104,9 +104,13 @@ function firstImage(read: Awaited<ReturnType<AccountApi["readPosts"]>>): PostIma
 
 const open = async () => () => {};
 
-/** What reading `image` gives, as the image store asks for it. */
+/**
+ * What reading `image` gives, as the image store asks for it. The fixture's
+ * manifest names no provider, and an image that names none is not fetched,
+ * so the image names the fixture's provider here, as the download does.
+ */
 const shown = (api: AccountApi, image: PostImage) =>
-  api.readImage(image, new AbortController().signal, open);
+  api.readImage({ ...image, locations: [PROVIDER_ID] }, new AbortController().signal, open);
 
 const SHOWN = { kind: "shown", image: expect.objectContaining({ width: 16, height: 20 }) };
 
