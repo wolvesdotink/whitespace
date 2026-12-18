@@ -74,7 +74,6 @@ export {
   nearestAspect,
   PHOTO_MAX_HEIGHT,
   PHOTO_MAX_SCREEN_SHARE,
-  PHOTO_PLACEHOLDER_SIDE,
   TEXT_POST_LAYOUT,
 } from "./tokens/media";
 export { tabBarMotion } from "./tokens/motion";
