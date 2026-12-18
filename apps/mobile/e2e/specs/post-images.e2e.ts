@@ -5,7 +5,8 @@
 // hub's hosted provider and verified before it shows.
 //
 // A post with images is a post: the reader likes one and takes the like
-// back with the control in its header. A new account that follows nobody
+// back with the control in its header, and its byline is a link to the
+// author's page as on a text post. A new account that follows nobody
 // sees the image of its own post on its profile, and the post's menu
 // offers who likes it.
 //
@@ -26,6 +27,8 @@ import {
   expectAccountPage,
   findByHandle,
   follow,
+  followLink,
+  isolated,
   newProfile,
   openApp,
   openFeed,
@@ -217,6 +220,28 @@ test("another account's posts show their images on its page and in the feed, eac
   // The store shared by both screens fetched each image at most once.
   expect(reads.length).toBeGreaterThanOrEqual(4);
   expect(new Set(reads).size, `objects read twice: ${reads.join(", ")}`).toBe(reads.length);
+
+  // The byline of an image post is the link of a text post: Tab stops at
+  // it after the feed's own control, and Enter opens the author's page
+  // inside the app, at the link's address.
+  const byline = cardOf(feed, ONE, page.getByTestId("like-control")).getByRole("link", {
+    name: text("feed.openAuthor", {
+      name: isolated(profile.name),
+      handle: isolated(profile.handle),
+    }),
+  });
+  await expect(byline).toHaveCount(1);
+  await page.getByRole("button", { name: text("feed.refresh") }).focus();
+  await followLink(
+    page,
+    byline,
+    async () => {
+      await page.keyboard.press("Tab");
+      await expect(byline).toBeFocused();
+      await page.keyboard.press("Enter");
+    },
+    () => expectAccountPage(page, profile.handle),
+  );
 });
 
 test("a new account that follows nobody sees the image of its own post, and its menu @desktop", async ({
