@@ -29,6 +29,9 @@ function sources(directory: string): string[] {
 /** The package or a subpath of it, in either kind of quotes. */
 const CORE = String.raw`(["'])@whitespace\/crypto(?:\/[^"']*)?\1`;
 
+/** Space and comments, which may stand between `import` or `require`, the parenthesis and the name. */
+const GAP = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*`;
+
 /**
  * The imports of the core's package in `text` that bring it in at run time.
  * `loader` says whether the file may import it dynamically.
@@ -41,9 +44,9 @@ function coreImports(text: string, loader = false): string[] {
   );
   return [
     ...statements,
-    ...found(String.raw`\bimport\s*${CORE}`),
-    ...found(String.raw`\brequire\s*\(\s*${CORE}`),
-    ...(loader ? [] : found(String.raw`\bimport\s*\(\s*${CORE}`)),
+    ...found(String.raw`\bimport${GAP}${CORE}`),
+    ...found(String.raw`\brequire${GAP}\(${GAP}${CORE}`),
+    ...(loader ? [] : found(String.raw`\bimport${GAP}\(${GAP}${CORE}`)),
   ];
 }
 
@@ -71,6 +74,10 @@ it("finds every form of import that brings the core in", () => {
     'import { png } from "@whitespace/crypto/test-png";',
     'const core = require("@whitespace/crypto");',
     'const core = await import("@whitespace/crypto");',
+    'const core = await import(/* webpackChunkName: "core" */ "@whitespace/crypto");',
+    'const core = await import(\n  // the core\n  "@whitespace/crypto"\n);',
+    'const core = require(/* x */ "@whitespace/crypto");',
+    'import /* x */ "@whitespace/crypto";',
   ]) {
     expect([form, coreImports(form)]).toEqual([form, [expect.any(String)]]);
   }
