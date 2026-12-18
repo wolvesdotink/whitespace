@@ -5,8 +5,10 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen } from "expo-router/testing-library";
+import { I18nManager } from "react-native";
 import { FeedScreen } from "../feed/FeedScreen";
 import type { ImageFailure, ImageRead } from "../images/read";
+import { swipeStep } from "../page/PostImages";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { deferred, imagePost, memoryApi, photo, profileOf, type World } from "../testing/memoryApi";
@@ -193,6 +195,95 @@ it("shows a set one image at a time, fetches the one shown and its neighbours, a
   expect(screen.getByText("Image 5 of 5")).toBeOnTheScreen();
   expect(screen.getByRole("img", { name: "Step 5." })).toBeOnTheScreen();
   expect(screen.getByText("Image 5 of 5").props["aria-live"]).toBe("polite");
+});
+
+describe("a swipe of a set", () => {
+  it.each([
+    { layout: "left to right", rightToLeft: false, next: -41, previous: 41 },
+    { layout: "right to left", rightToLeft: true, next: 41, previous: -41 },
+  ])(
+    "turns towards the start of the line for the next image, from $layout",
+    ({ rightToLeft, next, previous }) => {
+      expect(swipeStep(next, rightToLeft)).toBe(1);
+      expect(swipeStep(previous, rightToLeft)).toBe(-1);
+      // Shorter than the swipe distance: a list's scroll that drifts sideways.
+      expect(swipeStep(Math.sign(next) * 39, rightToLeft)).toBe(0);
+      expect(swipeStep(Math.sign(previous) * 39, rightToLeft)).toBe(0);
+    },
+  );
+
+  /** A finger on the set at `x`, as the responder system reports it at time `at`. */
+  function touchAt(x: number, at: number, from: { x: number; at: number }) {
+    return {
+      nativeEvent: { touches: [{ pageX: x, pageY: 0 }] },
+      touchHistory: {
+        numberActiveTouches: 1,
+        indexOfSingleActiveTouch: 0,
+        mostRecentTimeStamp: at,
+        touchBank: [
+          {
+            touchActive: true,
+            startPageX: from.x,
+            startPageY: 0,
+            startTimeStamp: from.at,
+            currentPageX: x,
+            currentPageY: 0,
+            currentTimeStamp: at,
+            previousPageX: from.x,
+            previousPageY: 0,
+            previousTimeStamp: from.at,
+          },
+        ],
+      },
+    };
+  }
+
+  /**
+   * Moves a finger across the set from x 200 by `dx`, and lifts it, through
+   * the responder events the platform sends the set's view. The testing
+   * library sends none to a view that becomes the responder only once a
+   * finger moved, so the test hands them over itself.
+   */
+  async function swipe(dx: number) {
+    const area = screen.getByTestId(/-swipe$/);
+    const send = (event: string, touch: ReturnType<typeof touchAt>) => {
+      const handler: unknown = area.props[event];
+      if (typeof handler !== "function") throw new Error(`the set's view has no ${event}`);
+      handler(touch);
+    };
+    const start = { x: 200, at: 1 };
+    await act(async () => {
+      send("onResponderGrant", touchAt(200, 1, start));
+      send("onResponderMove", touchAt(200 + dx, 2, start));
+      send("onResponderRelease", touchAt(200 + dx, 3, { x: 200 + dx, at: 2 }));
+    });
+  }
+
+  it("moves the set to the next image and back as a finger lifts", async () => {
+    await renderFeed(memoryApi(world()).api);
+    await onScreen(5, 5);
+    expect(screen.getByText("Image 1 of 5")).toBeOnTheScreen();
+    await swipe(-60);
+    expect(screen.getByText("Image 2 of 5")).toBeOnTheScreen();
+    await swipe(20);
+    expect(screen.getByText("Image 2 of 5")).toBeOnTheScreen();
+    await swipe(60);
+    expect(screen.getByText("Image 1 of 5")).toBeOnTheScreen();
+  });
+
+  it("moves the set the other way in a layout from right to left", async () => {
+    const rtl = jest.replaceProperty(I18nManager, "isRTL", true);
+    try {
+      await renderFeed(memoryApi(world()).api);
+      await onScreen(5, 5);
+      await swipe(60);
+      expect(screen.getByText("Image 2 of 5")).toBeOnTheScreen();
+      await swipe(-60);
+      expect(screen.getByText("Image 1 of 5")).toBeOnTheScreen();
+    } finally {
+      rtl.restore();
+    }
+  });
 });
 
 it("stops a download when its post leaves the screen", async () => {

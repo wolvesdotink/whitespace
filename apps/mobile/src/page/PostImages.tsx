@@ -34,6 +34,17 @@ const FAILURES: Record<ImageFailure, MessageId> = {
  */
 const SWIPE_DISTANCE = 40;
 
+/**
+ * Where a set turns when a finger lifts after moving `dx` sideways: 1 to
+ * the next image, -1 to the previous one, 0 for a move shorter than
+ * `SWIPE_DISTANCE`. A swipe towards the start of the line shows the next
+ * image, so in a layout from right to left it goes the other way.
+ */
+export function swipeStep(dx: number, rightToLeft: boolean): -1 | 0 | 1 {
+  if (Math.abs(dx) < SWIPE_DISTANCE) return 0;
+  return (rightToLeft ? dx > 0 : dx < 0) ? 1 : -1;
+}
+
 function useImageState(store: ImageStore, image: PostImage): ImageState {
   const get = () => store.stateOf(image);
   return useSyncExternalStore(store.subscribe, get, get);
@@ -203,10 +214,8 @@ function PhotoSet({
         onMoveShouldSetPanResponder: (_, { dx, dy }) =>
           Math.abs(dx) > 10 && Math.abs(dx) > 2 * Math.abs(dy),
         onPanResponderRelease: (_, { dx }) => {
-          if (Math.abs(dx) < SWIPE_DISTANCE) return;
-          // A swipe towards the start of the line shows the next image.
-          const forward = I18nManager.isRTL ? dx > 0 : dx < 0;
-          turnRef.current(forward ? 1 : -1);
+          const step = swipeStep(dx, I18nManager.isRTL);
+          if (step !== 0) turnRef.current(step);
         },
       }),
     [],
@@ -225,6 +234,7 @@ function PhotoSet({
       })}
       <View
         {...swipe.panHandlers}
+        {...(testID !== undefined && { testID: `${testID}-swipe` })}
         style={{
           width: "100%",
           aspectRatio: frame.ratio,
