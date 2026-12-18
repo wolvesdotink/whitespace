@@ -7,6 +7,7 @@ import {
   expectAccountPage,
   feedPost,
   follow,
+  followLink,
   isolated,
   newProfile,
   openAccountPage,
@@ -126,7 +127,7 @@ test("a post its author deleted stays until the feed reads again, then is gone",
   await shoot(page, "feed after the deletion");
 });
 
-test("a tap on a byline's initials opens the author's page, and Tab stops at the byline once", async ({
+test("Enter on a byline and a tap on its initials open the author's page, and Tab stops at the byline once", async ({
   page,
   newContext,
 }) => {
@@ -153,8 +154,19 @@ test("a tap on a byline's initials opens the author's page, and Tab stops at the
   // Nor are they a stop of their own, which a screen reader could not name:
   // the link is the next stop after the control before the list.
   await page.getByRole("button", { name: text("feed.refresh") }).focus();
-  await page.keyboard.press("Tab");
-  await expect(link).toBeFocused();
+  // Enter opens the byline's link inside the app, at its address.
+  await followLink(
+    page,
+    link,
+    async () => {
+      await page.keyboard.press("Tab");
+      await expect(link).toBeFocused();
+      await page.keyboard.press("Enter");
+    },
+    () => expectAccountPage(page, ada.profile.handle),
+  );
+  await page.goBack();
+  await expect(feedPost(page, "A post under Ada's initials.")).toBeVisible();
 
   // A finger aims at the initials first.
   await page.getByTestId("byline-avatar").tap();

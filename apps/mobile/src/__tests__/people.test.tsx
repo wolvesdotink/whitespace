@@ -223,14 +223,14 @@ describe("finding a page by handle", () => {
     const memory = await renderFind();
     await fireEvent.changeText(field(), "@Noa");
     expect(memory.requests).toEqual([]);
-    await fireEvent.press(screen.getByRole("link", { name: en["find.open"] }));
+    await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
     expect(screen).toHavePathname("/u/noa");
   });
 
   it("takes a handle with spaces before its @", async () => {
     await renderFind();
     await fireEvent.changeText(field(), "  @noa ");
-    await fireEvent.press(screen.getByRole("link", { name: en["find.open"] }));
+    await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
     expect(screen).toHavePathname("/u/noa");
   });
 
@@ -238,7 +238,7 @@ describe("finding a page by handle", () => {
     await renderFind();
     await fireEvent.changeText(field(), "no spaces");
     expect(screen.queryByText(en["profileForm.error.handleFormat"])).toBeNull();
-    await fireEvent.press(screen.getByRole("link", { name: en["find.open"] }));
+    await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
     expect(await screen.findByText(en["profileForm.error.handleFormat"])).toBeOnTheScreen();
     expect(screen).toHavePathname("/");
     // Typing again clears the sentence until the next try.
@@ -248,8 +248,16 @@ describe("finding a page by handle", () => {
 
   it("refuses an empty field and says why", async () => {
     await renderFind();
-    await fireEvent.press(screen.getByRole("link", { name: en["find.open"] }));
+    await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
     expect(await screen.findByText(en["profileForm.error.handleTooShort"])).toBeOnTheScreen();
+    expect(screen).toHavePathname("/");
+  });
+
+  it("checks the handle on the keyboard's go key too, and opens nothing for a wrong one", async () => {
+    await renderFind();
+    await fireEvent.changeText(field(), "no spaces");
+    await fireEvent(field(), "submitEditing");
+    expect(await screen.findByText(en["profileForm.error.handleFormat"])).toBeOnTheScreen();
     expect(screen).toHavePathname("/");
   });
 

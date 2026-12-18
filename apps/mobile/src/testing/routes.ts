@@ -14,6 +14,7 @@ import EditProfileScreen from "../app/edit-profile";
 import ExportDataScreen from "../app/export-data";
 import FollowersScreen from "../app/followers";
 import FollowingScreen from "../app/following";
+import LikersScreen from "../app/likes/[post]";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
 
@@ -29,6 +30,7 @@ export const ROUTES = {
   followers: FollowersScreen,
   following: FollowingScreen,
   "u/[handle]": AccountPageScreen,
+  "likes/[post]": LikersScreen,
   account: AccountScreen,
   "export-data": ExportDataScreen,
   "delete-account": DeleteAccountScreen,

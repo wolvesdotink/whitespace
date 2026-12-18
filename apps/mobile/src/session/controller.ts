@@ -87,6 +87,18 @@ export type AccountsPage = {
 };
 
 /**
+ * One page of the accounts that like one of this account's posts, newest
+ * like first, with how many accounts like it. Only the post's author can
+ * read it.
+ */
+export type LikersPage = {
+  /** The hub's total, which still counts a deleted liker until its erasure ran. */
+  readonly total: number;
+  readonly accounts: readonly string[];
+  readonly nextCursor: string | null;
+};
+
+/**
  * A text post signed by this device and not yet answered for good. Its id
  * is the content id of the envelope, signature included, so the same bytes
  * sent again are the same post, and the hub answers a copy with the first
@@ -137,6 +149,23 @@ export interface AccountApi {
   readPeople(list: PeopleList, cursor: string | null): Promise<Outcome<AccountsPage>>;
   /** Removes `account` from the accounts that follow this one. */
   removeFollower(account: string): Promise<Outcome<null>>;
+  /**
+   * Whether this account likes each of 1 to 50 posts, by post id. The hub
+   * answers `false` alike for a post it does not publish.
+   */
+  readLikes(postIds: readonly string[]): Promise<Outcome<ReadonlyMap<string, boolean>>>;
+  /**
+   * Likes a post, or takes the like back. Doing it twice changes nothing. A
+   * post the hub no longer publishes is the problem `post_gone`.
+   */
+  setLike(postId: string, on: boolean): Promise<Outcome<null>>;
+  /**
+   * One page of the accounts that like one of this account's posts, or
+   * `null` if the hub has no such post of this account: another account's,
+   * deleted, or never published. An id that is not a post id, as in an
+   * address typed by hand, gets `null` too, without a request.
+   */
+  readLikers(postId: string, cursor: string | null): Promise<Outcome<LikersPage | null>>;
   /**
    * Signs a text post with this device's key, after the text construction
    * of the posts protocol (section 9.1). A refusal of the publish rule comes
@@ -1349,6 +1378,78 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
+      readLikes: async (postIds) => {
+        if (postIds.length < 1 || postIds.length > MAX_LIKES_READ || !postIds.every(isPostId)) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        const answer = await hub.get("/social/post-likes", {
+          query: { post_ids: postIds.join(",") },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        // One entry per id asked, in the same order: anything else is not
+        // an answer to this request.
+        const entries: unknown = answer.data.likes;
+        if (!Array.isArray(entries) || entries.length !== postIds.length) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        const marks = new Map<string, boolean>();
+        const read = entries.map(
+          (entry: { readonly post_id?: unknown; readonly liked?: unknown } | null) => entry,
+        );
+        for (const [index, entry] of read.entries()) {
+          const id = postIds[index];
+          if (id === undefined || entry?.post_id !== id || typeof entry.liked !== "boolean") {
+            return { ok: false, problem: { kind: "unexpected" } };
+          }
+          marks.set(id, entry.liked);
+        }
+        return { ok: true, value: marks };
+      },
+      setLike: async (postId, on) => {
+        if (!isPostId(postId)) return { ok: false, problem: { kind: "unexpected" } };
+        const options = { path: { post_id: postId } };
+        const answer = on
+          ? await hub.put("/social/post-likes/{post_id}", options)
+          : await hub.delete("/social/post-likes/{post_id}", options);
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      readLikers: async (postId, cursor) => {
+        if (!isPostId(postId)) return { ok: true, value: null };
+        const answer = await hub.get("/social/post-likes/{post_id}/likers", {
+          path: { post_id: postId },
+          query: cursor === null ? {} : { cursor },
+        });
+        if (!answer.ok) {
+          const error = answer.error;
+          // The same answer for a post that is gone, one that never was,
+          // and another account's post: the caller cannot tell them apart.
+          if (error.kind === "problem" && error.status === 404 && error.is("post_not_found")) {
+            return { ok: true, value: null };
+          }
+          return { ok: false, problem: problemOf(error, "signed") };
+        }
+        const entries: unknown = answer.data.accounts;
+        const accounts = Array.isArray(entries)
+          ? entries.map((entry: { readonly account?: unknown } | null) => entry?.account)
+          : null;
+        const total: unknown = answer.data.total;
+        if (
+          answer.data.post_id !== postId ||
+          accounts === null ||
+          !accounts.every(isAccountIdValue) ||
+          typeof total !== "number" ||
+          !Number.isSafeInteger(total) ||
+          total < 0
+        ) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        return {
+          ok: true,
+          value: { total, accounts, nextCursor: answer.data.next_cursor ?? null },
+        };
+      },
       signText: (text, language) => {
         const session = this.#session;
         if (!live() || session === undefined || session.accountText !== account) {
@@ -1829,6 +1930,18 @@ export function isAccountId(value: string): boolean {
 function isAccountIdValue(value: unknown): value is string {
   return typeof value === "string" && isAccountId(value);
 }
+
+/**
+ * A post id as the hub parses it: 66 lowercase hex digits that begin with
+ * `01`, the one hash algorithm protocol version 1 knows (BLAKE3-256). The
+ * hub refuses any other form.
+ */
+export function isPostId(value: string): boolean {
+  return /^01[0-9a-f]{64}$/.test(value);
+}
+
+/** The most post ids one `GET /social/post-likes` may name (social README). */
+export const MAX_LIKES_READ = 50;
 
 /**
  * A profile the hub served for `asked`, if it is the one asked for. A

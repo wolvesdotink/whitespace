@@ -1,5 +1,5 @@
-import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useFocusEffect, useRouter } from "expo-router";
+import { type LinkTarget, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
@@ -7,13 +7,14 @@ import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { listMore, listStatus } from "../page/lists";
-import { BylineView, Timeline, type TimelineByline } from "../page/Timeline";
-import type { AccountApi, PeopleList as ListKind } from "../session/controller";
+import { BylineView, Timeline, type TimelineByline, type TimelineStatus } from "../page/Timeline";
+import type { AccountApi, PeopleList as ListKind, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { type Byline, inBatches, storesFor, useSnapshot } from "../state/accountStores";
-import { PagedList } from "../state/pagedList";
+import { type Page, PagedList } from "../state/pagedList";
 import { pageHref } from "./routes";
 import { useLeave } from "./useLeave";
 
@@ -26,46 +27,59 @@ const LABELS = {
 } as const;
 
 /**
- * One of the account's own lists: the accounts that follow it, or the ones
- * it follows, newest follow first, in pages. Only the account may read
- * them, so only its own profile leads here. Each row leads to that
- * account's page; a follower can be removed. Whether the account follows
- * someone belongs to the follow store: the list of followed accounts
- * follows its changes, so a page opened from the list and left again
- * cannot leave the list behind.
+ * Which list a `PeopleList` shows: one of the account's own lists of
+ * follows, or the accounts that like one of its posts.
  */
-export function PeopleList({ api, list: kind }: { api: AccountApi; list: ListKind }) {
+export type PeopleSource = { list: ListKind } | { list: "likers"; post: string };
+
+/**
+ * One of the account's own lists, newest first, in pages: the accounts that
+ * follow it, the ones it follows, or the ones that like one of its posts.
+ * Only the account may read them, so only its own profile leads here; the
+ * hub answers the likers of another account's post as if it were gone. Each
+ * row leads to that account's page; a follower can be removed. Whether the
+ * account follows someone belongs to the follow store: the list of followed
+ * accounts follows its changes, so a page opened from the list and left
+ * again cannot leave the list behind.
+ *
+ * The list of a post's likers shows how many accounts like it, which only
+ * the author sees, from the page that arrived last. The hub still counts a
+ * deleted account's like until its erasure ran, and leaves the account out
+ * of the list, so its number can be larger than the rows for a while. Once
+ * the last page arrived, the line says no more than the rows show, and at
+ * none it gives way to the empty list, which says it once.
+ */
+export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSource) {
   const intl = useIntl();
   const theme = useTheme();
-  const router = useRouter();
+  const linkTo = useLinkTo();
   const leave = useLeave();
+  const kind = source.list;
+  const { followStore, ownPosts, announcer } = storesFor(api);
+  // How many accounts like the post, from the page that arrived last; only
+  // the author reads it.
+  const [total, setTotal] = useState<number | null>(null);
   const [list] = useState(
     () =>
       new PagedList<Person>(async (cursor) => {
-        const answer = await api.readPeople(kind, cursor);
-        if (!answer.ok) return answer;
-        const people: Person[] = [];
-        // Each row needs the account's profile: a few lookups at once.
-        const bylines = new Map<string, Byline>();
-        await inBatches(answer.value.accounts, 4, async (account) => {
-          const read = await api.readProfileOf(account);
-          bylines.set(
-            account,
-            !read.ok
-              ? { kind: "unknown" }
-              : read.value === null
-                ? { kind: "none" }
-                : { kind: "profile", profile: read.value },
-          );
-        });
-        for (const account of answer.value.accounts) {
-          people.push({ id: account, byline: bylines.get(account) ?? { kind: "unknown" } });
+        if (source.list !== "likers") {
+          const answer = await api.readPeople(source.list, cursor);
+          return answer.ok ? withBylines(api, answer.value) : answer;
         }
-        return { ok: true, value: { items: people, nextCursor: answer.value.nextCursor } };
+        const { post } = source;
+        const answer = await api.readLikers(post, cursor);
+        if (!answer.ok) return answer;
+        if (answer.value === null) {
+          // Not a post of this account: another account's, or one that is
+          // gone. If it was one of the own posts, it leaves the profile too.
+          ownPosts.filter((item) => item.id !== post);
+          return { ok: false, problem: { kind: "post_gone" } };
+        }
+        setTotal(answer.value.total);
+        return withBylines(api, answer.value);
       }),
   );
   const snapshot = useSnapshot(list);
-  const { followStore, announcer } = storesFor(api);
   const start = useRef<FocusTarget>(null);
   useEffect(() => {
     if (kind !== "following") return;
@@ -89,7 +103,7 @@ export function PeopleList({ api, list: kind }: { api: AccountApi; list: ListKin
         kind: "row" as const,
         row: (
           <PersonRow
-            byline={bylineOf(person, intl, (handle) => router.push(pageHref(handle, person.id)))}
+            byline={bylineOf(person, intl, (handle) => linkTo(pageHref(handle, person.id)))}
             {...(kind === "followers" && {
               remove: async (name: string) => {
                 const answer = await api.removeFollower(person.id);
@@ -105,10 +119,26 @@ export function PeopleList({ api, list: kind }: { api: AccountApi; list: ListKin
           />
         ),
       })),
-    [snapshot.items, intl, router, kind, api, list, announcer],
+    [snapshot.items, intl, linkTo, kind, api, list, announcer],
   );
 
-  const title = kind === "followers" ? "people.followersTitle" : "people.followingTitle";
+  const title =
+    kind === "followers"
+      ? "people.followersTitle"
+      : kind === "following"
+        ? "people.followingTitle"
+        : "likers.title";
+  const first = snapshot.first;
+  const stated =
+    total !== null && first.kind === "ready" && snapshot.more.kind === "end"
+      ? Math.min(total, snapshot.items.length)
+      : total;
+  // Reading again cannot make a post the account's, or bring it back, so
+  // its notice offers no retry.
+  const status: TimelineStatus =
+    first.kind === "error" && first.problem.kind === "post_gone"
+      ? { kind: "error", message: intl.formatMessage({ id: "likers.gone" }) }
+      : listStatus(snapshot, list, intl, LABELS);
   return (
     <View style={{ flex: 1 }} testID="people-list">
       <Timeline
@@ -119,7 +149,21 @@ export function PeopleList({ api, list: kind }: { api: AccountApi; list: ListKin
             <Text variant="title" role="heading">
               {intl.formatMessage({ id: title })}
             </Text>
-            <Text tone="muted">{intl.formatMessage({ id: "people.private" })}</Text>
+            {kind === "likers" ? (
+              // As the profile's header: the number, then whom it is for.
+              <>
+                {stated !== null && stated > 0 && (
+                  <Text variant="label" testID="likers-total">
+                    {intl.formatMessage({ id: "likers.total" }, { count: stated })}
+                  </Text>
+                )}
+                <Text variant="caption" tone="muted">
+                  {intl.formatMessage({ id: "likers.private" })}
+                </Text>
+              </>
+            ) : (
+              <Text tone="muted">{intl.formatMessage({ id: "people.private" })}</Text>
+            )}
           </View>
         }
         items={items}
@@ -129,12 +173,19 @@ export function PeopleList({ api, list: kind }: { api: AccountApi; list: ListKin
         showLess={intl.formatMessage({ id: "feed.showLess" })}
         empty={{
           icon: "users",
-          title: intl.formatMessage({ id: "people.emptyTitle" }),
+          title: intl.formatMessage({
+            id: kind === "likers" ? "likers.emptyTitle" : "people.emptyTitle",
+          }),
           body: intl.formatMessage({
-            id: kind === "followers" ? "people.followersEmpty" : "people.followingEmpty",
+            id:
+              kind === "followers"
+                ? "people.followersEmpty"
+                : kind === "following"
+                  ? "people.followingEmpty"
+                  : "likers.emptyBody",
           }),
         }}
-        status={listStatus(snapshot, list, intl, LABELS)}
+        status={status}
         more={listMore(snapshot, list, intl, LABELS)}
         refresh={{ refreshing: snapshot.refreshing, onRefresh: () => void list.refresh() }}
       />
@@ -145,7 +196,34 @@ export function PeopleList({ api, list: kind }: { api: AccountApi; list: ListKin
   );
 }
 
-function bylineOf(person: Person, intl: IntlShape, open: (handle: string) => void): TimelineByline {
+/** Reads the profile of each account of a page, a few at once, for its row. */
+async function withBylines(
+  api: AccountApi,
+  page: { readonly accounts: readonly string[]; readonly nextCursor: string | null },
+): Promise<Outcome<Page<Person>>> {
+  const bylines = new Map<string, Byline>();
+  await inBatches(page.accounts, 4, async (account) => {
+    const read = await api.readProfileOf(account);
+    bylines.set(
+      account,
+      !read.ok
+        ? { kind: "unknown" }
+        : read.value === null
+          ? { kind: "none" }
+          : { kind: "profile", profile: read.value },
+    );
+  });
+  const people = page.accounts.map(
+    (account): Person => ({ id: account, byline: bylines.get(account) ?? { kind: "unknown" } }),
+  );
+  return { ok: true, value: { items: people, nextCursor: page.nextCursor } };
+}
+
+function bylineOf(
+  person: Person,
+  intl: IntlShape,
+  open: (handle: string) => LinkTarget,
+): TimelineByline {
   const { byline } = person;
   switch (byline.kind) {
     case "profile": {
@@ -159,7 +237,7 @@ function bylineOf(person: Person, intl: IntlShape, open: (handle: string) => voi
             { id: "feed.openAuthor" },
             { name: isolate(name), handle: isolate(profile.handle) },
           ),
-          onPress: () => open(profile.handle),
+          ...open(profile.handle),
         },
       };
     }

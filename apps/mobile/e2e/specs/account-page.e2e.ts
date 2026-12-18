@@ -19,7 +19,7 @@ import {
   writePost,
 } from "../support/app";
 import { expectNoDigits } from "../support/checks";
-import { hubAccountOf, recordHubRequests } from "../support/hub";
+import { hubAccountOf, hubPostIds, recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
@@ -33,6 +33,7 @@ test("following an account found on the Explore tab brings its posts into the fe
   const author = await secondAccount(newContext, newProfile("Ada Author"));
   await writePost(author.page, "A post from before the follow.");
   const account = await hubAccountOf(stack.hubUrl, author.profile.handle);
+  const postIds = await hubPostIds(stack.hubUrl, account);
   await signedInAccount(page);
   await openFeed(page);
   await expect(page.getByRole("button", { name: text("feed.emptyAction") })).toBeVisible();
@@ -44,7 +45,7 @@ test("following an account found on the Explore tab brings its posts into the fe
   await shoot(page, "explore with a handle");
   await walkScreen(page, "explore");
   expect(sent, "typing a handle sent a request").toEqual([]);
-  await page.getByRole("link", { name: text("find.open") }).click();
+  await page.getByRole("button", { name: text("find.open") }).click();
   await expectAccountPage(page, author.profile.handle);
   const pagePosts = page.getByTestId("account-timeline");
   await expect(
@@ -62,6 +63,8 @@ test("following an account found on the Explore tab brings its posts into the fe
       `GET /directory/accounts/${account}/root-key unsigned`,
       // Whether this account follows that one is the viewer's own state.
       `GET /social/following/${account} signed`,
+      // So is whether it likes each post the page shows.
+      `GET /social/post-likes?post_ids=${postIds.join(",")} signed`,
     ].sort(),
   );
 
@@ -176,4 +179,10 @@ test("a page opened by its address shows the account, an unknown handle says so,
   await findByHandle(page, "no spaces allowed");
   await expect(page.getByTestId("find-handle")).toHaveAttribute("aria-invalid", "true");
   await shoot(page, "explore with an invalid handle");
+  // Enter in the field runs the same check, and opens nothing.
+  await page.getByTestId("find-handle").fill("a b/../x");
+  await expect(page.getByTestId("find-handle")).not.toHaveAttribute("aria-invalid", "true");
+  await page.getByTestId("find-handle").press("Enter");
+  await expect(page.getByTestId("find-handle")).toHaveAttribute("aria-invalid", "true");
+  await expect(page).toHaveURL(/\/explore$/);
 });

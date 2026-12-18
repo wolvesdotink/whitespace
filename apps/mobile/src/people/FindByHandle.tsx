@@ -14,7 +14,8 @@ import { pageHref } from "./routes";
  * Opens an account's page by its handle: the one way to find someone while
  * there is no search. No list of accounts and no suggestions. The handle
  * rules are checked at the field; whether anyone has the handle, the page
- * says. Nothing typed here is kept.
+ * says. Nothing typed here is kept. "Open page" is the field's submit, a
+ * button and no link, so every way to open the page runs the check.
  */
 export function FindByHandle() {
   const intl = useIntl();
@@ -41,7 +42,6 @@ export function FindByHandle() {
       actions={
         <PillButton
           variant="primary"
-          role="link"
           label={intl.formatMessage({ id: "find.open" })}
           onPress={open}
         />

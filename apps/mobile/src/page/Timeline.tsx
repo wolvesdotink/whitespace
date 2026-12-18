@@ -3,6 +3,8 @@ import {
   EmptyState,
   excerptOf,
   type IconName,
+  type LinkTarget,
+  linkPressable,
   Notice,
   Panel,
   PillButton,
@@ -27,7 +29,7 @@ export type TimelineByline = {
   /** `@handle`, already formatted, if the author has one. */
   readonly handle?: string;
   /** Opens the author's page. Without it the line is plain text. */
-  readonly open?: { readonly label: string; readonly onPress: () => void };
+  readonly open?: { readonly label: string } & LinkTarget;
 };
 
 /** One entry of a timeline, with its text already translated or verified. */
@@ -51,7 +53,8 @@ export type TimelineItem =
 export type TimelineStatus =
   | { readonly kind: "loading"; readonly label: string }
   | { readonly kind: "ready" }
-  | { readonly kind: "error"; readonly message: string; readonly retry: Action };
+  /** `retry` is left out where reading again cannot help, such as for a post that is gone. */
+  | { readonly kind: "error"; readonly message: string; readonly retry?: Action };
 
 /** Where loading the next page stands. */
 export type TimelineMore =
@@ -168,7 +171,10 @@ export function Timeline({
       </View>
       {/* A refresh that failed keeps the posts on screen and says why above them. */}
       {status.kind === "error" && items.length > 0 && (
-        <Notice text={status.message} action={status.retry} />
+        <Notice
+          text={status.message}
+          {...(status.retry !== undefined && { action: status.retry })}
+        />
       )}
     </View>,
   );
@@ -182,7 +188,10 @@ export function Timeline({
       </Panel>
     ) : status.kind === "error" ? (
       <Panel>
-        <Notice text={status.message} action={status.retry} />
+        <Notice
+          text={status.message}
+          {...(status.retry !== undefined && { action: status.retry })}
+        />
       </Panel>
     ) : (
       <Panel>
@@ -369,9 +378,8 @@ export function BylineView({ byline }: { byline: TimelineByline }) {
         names
       ) : (
         <Pressable
-          role="link"
+          {...linkPressable(byline.open)}
           aria-label={byline.open.label}
-          onPress={byline.open.onPress}
           style={({ pressed }) => ({
             flexShrink: 1,
             minWidth: 0,

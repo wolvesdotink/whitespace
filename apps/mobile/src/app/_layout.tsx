@@ -291,6 +291,10 @@ function Routes({
           name="following"
           options={{ title: intl.formatMessage({ id: "people.followingTitle" }) }}
         />
+        <Stack.Screen
+          name="likes/[post]"
+          options={{ title: intl.formatMessage({ id: "likers.title" }) }}
+        />
       </Stack.Protected>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen

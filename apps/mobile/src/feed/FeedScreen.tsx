@@ -1,9 +1,12 @@
-import { IconButton, Text, useTheme } from "@whitespace/ui";
-import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo } from "react";
+import { IconButton, type LinkTarget, Text, useTheme } from "@whitespace/ui";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
+import { type FocusTarget, focus } from "../components/focus";
 import { isolate } from "../i18n/isolate";
+import { useLinkTo } from "../navigation/useLinkTo";
+import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { Timeline, type TimelineByline } from "../page/Timeline";
 import { pageHref } from "../people/routes";
@@ -19,9 +22,27 @@ import { type Byline, storesFor, useSnapshot } from "../state/accountStores";
 export function FeedScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const router = useRouter();
+  const linkTo = useLinkTo();
   const theme = useTheme();
-  const { feed } = storesFor(api);
+  const { feed, likes } = storesFor(api);
   const snapshot = useSnapshot(feed);
+  const start = useRef<FocusTarget>(null);
+  // Only a verified post can be liked: its id is the post the person reads.
+  const likeable = useMemo(
+    () => snapshot.items.filter((entry) => entry.post.kind === "text").map((entry) => entry.id),
+    [snapshot.items],
+  );
+  useShownPosts(likes, likeable);
+  // The store takes a post that is gone out of the feed. On the screen in
+  // view, the focused control left with it.
+  const inView = useLatest(useIsFocused());
+  useEffect(
+    () =>
+      likes.onGone(() => {
+        if (inView.current) focus(start.current);
+      }),
+    [likes, inView],
+  );
 
   // The first page loads when the screen mounts. Coming back to the tab
   // reads again only when a follow made the list stale: `load` reads
@@ -41,16 +62,18 @@ export function FeedScreen({ api }: { api: AccountApi }) {
       snapshot.items.map((entry) =>
         postItem(entry.post, intl, {
           byline: bylineOf(entry.byline, intl, (handle, account) =>
-            router.push(pageHref(handle, account)),
+            linkTo(pageHref(handle, account)),
           ),
+          menu: <LikeControl store={likes} postId={entry.id} />,
         }),
       ),
-    [snapshot.items, intl, router],
+    [snapshot.items, intl, linkTo, likes],
   );
 
   return (
     <Timeline
       testID="home-feed"
+      startRef={start}
       header={
         <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -90,7 +113,7 @@ export function FeedScreen({ api }: { api: AccountApi }) {
 function bylineOf(
   byline: Byline,
   intl: IntlShape,
-  open: (handle: string, account: string) => void,
+  open: (handle: string, account: string) => LinkTarget,
 ): TimelineByline {
   switch (byline.kind) {
     case "profile": {
@@ -104,7 +127,7 @@ function bylineOf(
             { id: "feed.openAuthor" },
             { name: isolate(name), handle: isolate(profile.handle) },
           ),
-          onPress: () => open(profile.handle, profile.account),
+          ...open(profile.handle, profile.account),
         },
       };
     }

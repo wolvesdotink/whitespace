@@ -1,4 +1,5 @@
-import { View } from "react-native";
+import type { ComponentRef, Ref } from "react";
+import { type Pressable, View } from "react-native";
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/icon-list";
 import { useTheme } from "../theme/ThemeProvider";
@@ -10,8 +11,16 @@ export type NoticeProps = {
   text: string;
   /** Repeats what the text says, so screen readers skip it. */
   icon?: IconName;
-  /** A way out, such as trying again. `disabled` while it cannot run. */
-  action?: { label: string; onPress: () => void; disabled?: boolean };
+  /**
+   * A way out, such as trying again. `disabled` while it cannot run. `ref`
+   * is its button, for a screen that moves focus to it.
+   */
+  action?: {
+    label: string;
+    onPress: () => void;
+    disabled?: boolean;
+    ref?: Ref<ComponentRef<typeof Pressable>>;
+  };
   testID?: string;
 };
 

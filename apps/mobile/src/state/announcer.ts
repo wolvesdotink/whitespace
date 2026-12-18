@@ -9,7 +9,7 @@ export type Announcement = {
   readonly id: number;
   readonly message: MessageId;
   /** Values for the message; a name or handle comes in already isolated. */
-  readonly values?: Readonly<Record<string, string>>;
+  readonly values?: Readonly<Record<string, string | number | Date>>;
 };
 
 /** The last announcement of the account's screens. */
@@ -25,7 +25,7 @@ export class Announcer {
     return () => this.#listeners.delete(listener);
   };
 
-  say(message: MessageId, values?: Readonly<Record<string, string>>): void {
+  say(message: MessageId, values?: Readonly<Record<string, string | number | Date>>): void {
     this.#count += 1;
     this.#current = { id: this.#count, message, ...(values !== undefined && { values }) };
     for (const listener of this.#listeners) listener();

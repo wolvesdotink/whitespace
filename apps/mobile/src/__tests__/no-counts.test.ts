@@ -32,6 +32,13 @@
 // lists of followers and followed accounts are the owner's only as well, so
 // `readPeople` and `removeFollower`, which read and change them, are slots
 // of the same kind.
+//
+// Likes follow the same rule. The liker's own like of a post is a yes or no
+// answered only to the liker, so the names that read and change it
+// (`readLikes`, `setLike`, the hub's `likes` and `liked`, the store's
+// `likes`) pass only in the files that list them. How many accounts like a
+// post, and who, is the author's alone: `readLikers` is an owner-only slot,
+// and `total` passes only where the author's list reads and shows it.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -159,6 +166,7 @@ const OWNER_SLOTS = new Set([
   "useOwnProfile",
   "readPeople",
   "removeFollower",
+  "readLikers",
 ]);
 
 /**
@@ -255,6 +263,91 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     name: "removeFollower",
     reason: "Removes a follower from the owner's own list of followers.",
   },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "readLikes",
+    reason: "Signs GET /social/post-likes, which tells the signer only its own likes.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "likes",
+    reason: "The hub's LikesView: the signer's own yes or no for each post it asked about.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "liked",
+    reason: "The hub's LikeView: whether the signer likes one post, a yes or no, not a count.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "setLike",
+    reason: "Signs PUT and DELETE /social/post-likes/{post_id}: the signer's own like.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "readLikers",
+    reason: "Signs GET /social/post-likes/{post_id}/likers, which answers only the author.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "total",
+    reason: "The hub's LikersPage.total, read only from the author's list of likers.",
+  },
+  {
+    file: "apps/mobile/src/state/likes.ts",
+    name: "readLikes",
+    reason: "The like store reads the account's own likes of the posts its screens show.",
+  },
+  {
+    file: "apps/mobile/src/state/likes.ts",
+    name: "setLike",
+    reason: "The like store sends the account's own like or its taking back.",
+  },
+  {
+    file: "apps/mobile/src/state/accountStores.ts",
+    name: "likes",
+    reason: "Holds the like store, which keeps the account's own yes or no per post.",
+  },
+  {
+    file: "apps/mobile/src/feed/FeedScreen.tsx",
+    name: "likes",
+    reason: "The like store, for the account's own like control on each feed post.",
+  },
+  {
+    file: "apps/mobile/src/people/AccountPage.tsx",
+    name: "likes",
+    reason: "The like store, for the account's own like control on each post of the page.",
+  },
+  {
+    file: "apps/mobile/src/people/PeopleList.tsx",
+    name: "readLikers",
+    reason: "The author's list of who likes one of its posts, which only the own profile opens.",
+  },
+  {
+    file: "apps/mobile/src/people/PeopleList.tsx",
+    name: "total",
+    reason: "How many accounts like the author's post, shown on the author's list only.",
+  },
+  {
+    file: "apps/mobile/src/people/PeopleList.tsx",
+    name: "setTotal",
+    reason: "Keeps the author's total from the page of its list that arrived last.",
+  },
+  {
+    file: "apps/mobile/src/people/PeopleList.tsx",
+    name: "count",
+    reason: "The value of the author's total in the sentence of its list.",
+  },
+  {
+    file: "apps/mobile/src/profile/PostMenu.tsx",
+    name: "likers",
+    reason: "The menu of an own post links to the author's list; it carries no number.",
+  },
+  {
+    file: "apps/mobile/src/profile/OwnProfileScreen.tsx",
+    name: "likers",
+    reason: "The own profile gives each own post's menu the way to the author's list.",
+  },
 ];
 
 /** Whether `found` is an owner-only name in the file the list allows it in. */
@@ -314,6 +407,9 @@ describe("no counts in feed types or component props", () => {
       "apps/mobile/src/people/AccountPage.tsx",
       "apps/mobile/src/people/FollowControl.tsx",
       "apps/mobile/src/people/PeopleList.tsx",
+      "apps/mobile/src/page/LikeControl.tsx",
+      "apps/mobile/src/app/likes/[post].tsx",
+      "apps/mobile/src/state/likes.ts",
       "apps/mobile/src/state/accountStores.ts",
       "apps/mobile/src/state/follows.ts",
       "apps/mobile/src/compose/ComposeScreen.tsx",
@@ -426,6 +522,12 @@ describe("no counts in feed types or component props", () => {
       'import type { OwnNumbers } from "../session/controller";',
       "OwnNumbers",
     ],
+    [
+      "the author's list of likers",
+      "const page = await api.readLikers(postId, null);",
+      "readLikers",
+    ],
+    ["a like prop on a post", "const card = <TextCard liked={true} />;", "liked"],
     [
       "the own profile's hook",
       "const own = useOwnProfile(api);\nconst card = <Card {...own.numbers} />;",

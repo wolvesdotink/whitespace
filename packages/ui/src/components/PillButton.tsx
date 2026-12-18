@@ -2,22 +2,18 @@ import type { ComponentRef, Ref } from "react";
 import { Pressable } from "react-native";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
+import { type LinkTarget, linkPressable } from "./link";
 import { Text } from "./Text";
 
-export type PillButtonProps = {
+type PillButtonCommon = {
   /** What the button does, already translated. */
   label: string;
-  onPress: () => void;
   /**
    * `primary` fills the pill with the surface's foreground colour, for the
    * one main action of a screen. `outline` draws only its edge, for the
    * rest. A screen has at most one primary button.
    */
   variant?: "outline" | "primary";
-  /** `link` for a control that goes somewhere else. */
-  role?: "button" | "link";
-  /** Whether the content it controls is open, for a button that toggles it. */
-  expanded?: boolean;
   /**
    * Turns the button off, for example while its action runs. Screen readers
    * hear it as unavailable, and it draws its edge and label in the muted
@@ -29,33 +25,39 @@ export type PillButtonProps = {
   ref?: Ref<ComponentRef<typeof Pressable>>;
 };
 
+export type PillButtonProps = PillButtonCommon &
+  (
+    | {
+        role?: "button";
+        onPress: () => void;
+        /** Whether the content it controls is open, for a button that toggles it. */
+        expanded?: boolean;
+      }
+    | ({
+        /** A control that goes somewhere else. */
+        role: "link";
+      } & LinkTarget)
+  );
+
 /**
  * A button with a text label in a pill. It is one target of at least 44 by
  * 44 pt, and its label wraps instead of being cut off.
  */
-export function PillButton({
-  label,
-  onPress,
-  variant = "outline",
-  role = "button",
-  expanded,
-  disabled = false,
-  testID,
-  ref,
-}: PillButtonProps) {
+export function PillButton(props: PillButtonProps) {
+  const { label, onPress, variant = "outline", disabled = false, testID, ref } = props;
   const theme = useTheme();
   const surface = useSurface();
   const primary = variant === "primary";
+  const expanded = props.role === "link" ? undefined : props.expanded;
   return (
     <Pressable
       ref={ref}
       testID={testID}
-      role={role}
+      {...(props.role === "link" ? linkPressable(props) : { role: "button" as const, onPress })}
       aria-label={label}
       {...(expanded !== undefined && { "aria-expanded": expanded })}
       aria-disabled={disabled}
       disabled={disabled}
-      onPress={onPress}
       style={({ pressed }) => ({
         maxWidth: "100%",
         minHeight: theme.touch.min,

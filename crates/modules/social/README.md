@@ -194,4 +194,3 @@ The likes an account's posts received are in its export. The author can read the
 
 - Blocking, which comes with moderation.
 - Likes of stories, view counts and notifications of likes.
-- The app's like button: the app reads and writes no like yet.
