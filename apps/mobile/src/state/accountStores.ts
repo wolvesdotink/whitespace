@@ -39,7 +39,7 @@ export type AccountStores = {
   readonly draft: DraftStore;
   /** What the screens say after an action, which one region reads out. */
   readonly announcer: Announcer;
-  /** The images of posts, by content id: the one owner of their bytes. */
+  /** The images of posts, by what their author signed of them: the one owner of their bytes. */
   readonly images: ImageStore;
 };
 
