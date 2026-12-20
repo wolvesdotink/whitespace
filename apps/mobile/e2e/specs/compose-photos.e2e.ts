@@ -535,6 +535,26 @@ test("the frame choices work by keyboard, and each photo's buttons name their ph
   await expect(frames).toHaveCount(0);
   await expect(frame).toHaveAttribute("aria-expanded", "false");
   await expect.poll(focusedName).toBe("Frame of photo 1");
+
+  // "Post" closes open choices, so "Stop" brings the controls back with
+  // them closed, and "Frame" opens them again.
+  await page.keyboard.press("Enter");
+  await expect(frames).toBeVisible();
+  const isGrant = (url: URL) => url.pathname.endsWith("/media/grants");
+  await page.route(isGrant, (route) => route.abort("connectionreset"));
+  try {
+    await postButton(page).click();
+    await expect(page.getByText(text("compose.wait.network"))).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: text("compose.stop"), exact: true }).click();
+  } finally {
+    await page.unroute(isGrant);
+  }
+  await expect(frame).toHaveAttribute("aria-expanded", "false");
+  await expect(frames).toHaveCount(0);
+  await frame.focus();
+  await page.keyboard.press("Enter");
+  await expect(frame).toHaveAttribute("aria-expanded", "true");
+  await expect(frames).toBeVisible();
 });
 
 test("picking by keyboard keeps focus on Add photos, and a pick that fills the post moves it to the first new description", async ({

@@ -72,13 +72,16 @@ export function PhotoDraft({
     setFraming(false);
     focus(frameRef.current);
   }, []);
+  // The choices close when the photo stops being editable, as on "Post",
+  // so the controls always come back with them closed.
+  useEffect(() => {
+    if (!editable) setFraming(false);
+  }, [editable]);
   // On the web, Escape closes the choices, as it closes any disclosure,
-  // with focus on "Frame" or on a choice. The controls leave while the
-  // photo is not editable and come back as a new element, so the listener
-  // follows `editable`, even while the choices stay open.
+  // with focus on "Frame" or on a choice.
   useEffect(() => {
     const group = webElement(controlsRef.current);
-    if (!framing || !editable || group === null) return;
+    if (!framing || group === null) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -86,7 +89,7 @@ export function PhotoDraft({
     };
     group.addEventListener("keydown", onKey);
     return () => group.removeEventListener("keydown", onKey);
-  }, [framing, editable, closeFrames]);
+  }, [framing, closeFrames]);
   const { copy } = photo;
   // The choices show once a copy is ready; until then "Frame" is not expanded.
   const framesShown = framing && copy.kind === "ready";
