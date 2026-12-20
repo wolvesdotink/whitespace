@@ -39,3 +39,18 @@ export async function publishText(api: AccountApi, text: string, language = "en"
   if (result.kind !== "published") throw new Error(`not published: ${result.kind}`);
   return result.postId;
 }
+
+/**
+ * What `publishPost` of the client core reports for a post of two photos
+ * the provider holds none of, as `composer.hub.test.ts` reads it and the
+ * memory API repeats it: the stage, then how many the provider holds of all.
+ */
+export const CORE_PROGRESS = [
+  "uploading 0/2",
+  "uploading 0/2",
+  "uploading 1/2",
+  "uploading 1/2",
+  "uploading 2/2",
+  "registering 2/2",
+  "publishing 2/2",
+];

@@ -396,7 +396,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             {progress.stage === "uploading"
               ? intl.formatMessage(
                   { id: "compose.progress.uploading" },
-                  { held: progress.held, photos: progress.total },
+                  // The core reports how many the provider holds, before
+                  // and after each upload: the one on its way is the next.
+                  { place: Math.min(progress.held + 1, progress.total), photos: progress.total },
                 )
               : intl.formatMessage({ id: "compose.progress.publishing" })}
           </Text>

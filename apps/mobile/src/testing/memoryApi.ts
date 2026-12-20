@@ -50,8 +50,9 @@ type Queued = Outcome<unknown> | Promise<Outcome<unknown>>;
  * - `refused`: a refusal with `code`, at `block` or the `objects`: of an
  *   upload before anything is sent with `at: "upload"`, otherwise of the
  *   post, which then stays signed only if `signed`.
- * - `hang`: the run waits until its signal stops it: before any upload, or
- *   with `at: "uploaded"` once every upload is held, before the signing.
+ * - `hang`: the run waits until its signal stops it: before any upload,
+ *   with `at: "upload"` while the provider takes the first upload, or with
+ *   `at: "uploaded"` once every upload is held, before the signing.
  * - a promise: the run waits for it, then ends as the step it gives.
  */
 export type PublishStep =
@@ -66,7 +67,7 @@ export type PublishStep =
       readonly at?: "upload" | "post";
       readonly signed?: boolean;
     }
-  | { readonly kind: "hang"; readonly at?: "uploaded" };
+  | { readonly kind: "hang"; readonly at?: "upload" | "uploaded" };
 
 /**
  * How the next `abandonPost` ends. Without a step it answers as the hub
@@ -427,27 +428,38 @@ export function memoryApi(
       if (step?.kind === "refused" && step.at === "upload") {
         return refusal(step.code, step.objects ?? [], step.block ?? null);
       }
-      // Uploads: every original the provider does not hold yet.
+      // Uploads: every original the provider does not hold yet. Progress
+      // comes as the client core reports it: once at the start, then before
+      // and after each upload, counting the originals the provider holds.
       const images = pending.blocks.flatMap((block) =>
         block.kind === "image" ? [block.image] : [],
       );
-      let held = 0;
-      const totalBytes = images.reduce((sum, image) => sum + image.size, 0);
-      let heldBytes = 0;
+      const progress = (stage: "uploading" | "registering" | "publishing") => {
+        const held = images.filter((image) => pending.uploads[image.contentId]?.step === "held");
+        run.onProgress?.({
+          stage,
+          held: held.length,
+          total: images.length,
+          heldBytes: held.reduce((sum, image) => sum + image.size, 0),
+          totalBytes: images.reduce((sum, image) => sum + image.size, 0),
+        });
+      };
+      progress("uploading");
       for (const image of images) {
         if (pending.uploads[image.contentId]?.step !== "held") {
+          progress("uploading");
           requests.push(`POST /v1/uploads ${image.contentId}`);
           const bytes = await run.bytes(image.contentId);
           uploaded.push({ contentId: image.contentId, bytes });
+          if (step?.kind === "hang" && step.at === "upload") return hang();
           if (run.signal?.aborted) return aborted();
           const uploads = { ...pending.uploads, [image.contentId]: { step: "held" as const } };
           if (!(await next({ uploads }))) return { kind: "superseded" };
+          progress("uploading");
         }
-        held += 1;
-        heldBytes += image.size;
-        run.onProgress?.({ stage: "uploading", held, total: images.length, heldBytes, totalBytes });
       }
       if (step?.kind === "hang" && step.at === "uploaded") return hang();
+      if (images.length > 0) progress("registering");
       // A stop before anything is signed: the uploads stay held.
       if (step?.kind === "retry" && pending.post === null) {
         return { kind: "retry", pending, reason: step.reason, after: step.after };
@@ -460,7 +472,7 @@ export function memoryApi(
       }
       const post = pending.post;
       if (post === null) return aborted();
-      run.onProgress?.({ stage: "publishing", held, total: images.length, heldBytes, totalBytes });
+      progress("publishing");
       requests.push(`PUT /posts/${post.id}`);
       publications.push(post.id);
       if (step?.kind === "retry") {

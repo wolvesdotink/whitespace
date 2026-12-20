@@ -18,7 +18,7 @@ import { storesFor } from "../state/accountStores";
 import type { ImageState } from "../state/images";
 import { nodeFetch } from "../testing/nodeFetch";
 import { hasApp1, nodePhotoEncoder } from "../testing/nodePhotos";
-import { publishThrough } from "../testing/publish";
+import { CORE_PROGRESS, publishThrough } from "../testing/publish";
 
 // This project runs with the native preset, which would pick
 // environment.native.ts. The web build's file is named in full.
@@ -152,7 +152,18 @@ it("refuses the picked file with GPS data as it is, and takes the composer's cop
   draft.setAltText("photo-1", "A test card in red and green.");
   draft.setAltText("photo-2", "Green hills under a pale sun.");
   draft.setText("Two pictures, no location.");
+  // What the real core reports while it runs, which the memory API repeats.
+  const seen: string[] = [];
+  const unsubscribe = draft.subscribe(() => {
+    const { publishing } = draft.getSnapshot();
+    if (publishing.kind === "sending" && publishing.progress !== null) {
+      const { stage, held, total } = publishing.progress;
+      seen.push(`${stage} ${held}/${total}`);
+    }
+  });
   expect(await draft.publish("en")).toBe(true);
+  unsubscribe();
+  expect(seen).toEqual(CORE_PROGRESS);
   expect(author.written).toHaveLength(2);
   for (const copy of author.written) {
     expect(hasApp1(copy)).toBe(false);

@@ -236,10 +236,11 @@ it("lets the person stop a post that waits before anything is signed", async () 
 it("shows which photo it uploads, in a line a screen reader is not interrupted by", async () => {
   const { memory, photos } = await setup();
   await pick(photos, picked("a.png", 1), picked("b.png", 2));
-  memory.publishSteps({ kind: "hang", at: "uploaded" });
+  // The provider takes the first upload and does not answer yet.
+  memory.publishSteps({ kind: "hang", at: "upload" });
   await fireEvent.press(post());
   const progress = await screen.findByTestId("compose-progress");
-  expect(progress).toHaveTextContent("Uploading photo 2 of 2…");
+  expect(progress).toHaveTextContent("Uploading photo 1 of 2…");
   // Not a live region: the store says once that the post is on its way.
   expect(progress.props["aria-live"]).toBeUndefined();
   expect(progress.props["accessibilityLiveRegion"]).toBeUndefined();

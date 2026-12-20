@@ -320,7 +320,7 @@
   "compose.refused.tooLarge": "{name} is larger than 64 MB.",
   "compose.refused.undecodable": "The app could not read {name}. The file may be damaged or have too many pixels.",
   "compose.refused.duplicate": "{name} is already in this post.",
-  "compose.progress.uploading": "Uploading photo {held} of {photos}…",
+  "compose.progress.uploading": "Uploading photo {place} of {photos}…",
   "compose.progress.publishing": "Publishing…",
   "compose.wait.network": "Whitespace cannot be reached. Check your connection.",
   "compose.wait.rateLimited": "Whitespace asked the app to wait before it sends more.",
