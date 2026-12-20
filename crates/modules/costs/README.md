@@ -39,7 +39,7 @@ Refusals are problem details with a `code`:
 
 `GET /costs/months` is unsigned and the same for every caller. Rate limit class of `ws-api`: `cost_read`, limited per client only. A 200 carries `Cache-Control: public, max-age=3600`: the answer changes only when the operator takes entries in or a month ends, so a cache may keep it for an hour. A refusal gets the hub's `no-store`.
 
-Query: `before=YYYY-MM` gives the months before that month, and `limit` the number of months per page, 1 to 120, 12 by default. Pass `next_before` as `before` for the next page.
+Query: `before=YYYY-MM` gives the months before that month, and `limit` the number of months per page, 1 to 120, 12 by default. `next_before` is the page's last month, or null on the last page: pass it as `before` for the next page.
 
 Which months it serves:
 
@@ -331,7 +331,7 @@ Every test runs on a manual or a fixed clock, or on Tokio's paused clock, with t
 - Revenue from commissions, support given to the platform, and the difference, which need the payments module.
 - The share of media served from self-hosted nodes: no node reports to the hub.
 - "Your footprint", with an estimated cost per account, and prices and bills of any kind.
-- The app's cost page. The route serves its numbers.
+- On the app's cost page (`apps/mobile`, `/platform-costs`): an account's own footprint, the commission rate, revenue and support, a chart over time and a download of the numbers.
 - Adapters of `CostSource` other than manual entries: cloud invoices, Stripe fees, app store fees.
 - Changing the ledger's currency, and currencies with other than two minor digits.
 - A check of the system clock before a month is closed. A system clock far ahead closes a month that has not ended, with the accounts of that moment, and the count stays: the triggers keep it, and the closing in the real month after finds it. A fix: skip the closing while the system clock and the database's `now()` differ by more than an hour.

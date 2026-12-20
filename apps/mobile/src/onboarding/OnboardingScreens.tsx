@@ -6,6 +6,8 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { COSTS_PATH } from "../costs/routes";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { ProfileForm } from "../profile/ProfileForm";
 import type { AccountApi, SessionController, SessionState } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -84,6 +86,7 @@ export function Welcome({
   onCreate: () => void;
 }) {
   const intl = useIntl();
+  const linkTo = useLinkTo();
   return (
     <ActionScreen
       testID="welcome"
@@ -104,6 +107,9 @@ export function Welcome({
         <Text tone="muted">{intl.formatMessage({ id: "welcome.keys" })}</Text>
         {problem !== null && <ProblemNotice problem={problem} />}
       </Panel>
+      <View style={{ flexDirection: "row" }}>
+        <PillButton label={intl.formatMessage({ id: "costs.link" })} {...linkTo(COSTS_PATH)} />
+      </View>
     </ActionScreen>
   );
 }
