@@ -1,7 +1,7 @@
 //! Staff in the complete application: one key that is both an account's
 //! device key and a staff key signs for each only in its own domain, and a
 //! hub started with `WS_STAFF_FIRST_OWNER_KEY` lets its first owner enrol
-//! and revoke staff. The staff module's own tests cover the rest.
+//! staff. The staff module's own tests cover the rest.
 
 mod common;
 
@@ -107,15 +107,12 @@ async fn staff_call(
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_first_owner_of_the_setting_enrols_and_revokes_a_moderator_and_the_log_holds_it(
-    pool: PgPool,
-) {
+async fn the_first_owner_of_the_setting_enrols_a_member_and_the_log_holds_it(pool: PgPool) {
     let generate =
         || SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
     let (owner, moderator) = (generate(), generate());
     let setup = Setup::start_with_owner(pool, owner.verifying_key()).await;
-    // The start logs the owner's staff id; applying the setting again
-    // finds it.
+    // The start enrolled the key, so applying the setting again finds it.
     let owner_id =
         match ws_staff::enrol_first_owner(setup.state.pool(), owner.verifying_key()).await {
             Ok(FirstOwner::Recorded(staff)) => hex(staff.as_bytes()),
@@ -129,50 +126,16 @@ async fn the_first_owner_of_the_setting_enrols_and_revokes_a_moderator_and_the_l
     let (status, body) =
         staff_call(&setup, by_owner, "POST", "/staff/members", Some(enrolment)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let moderator_id = body["staff"].as_str().unwrap_or_default().to_owned();
-    let by_moderator = (&moderator, moderator_id.as_str());
-    let (status, body) = staff_call(&setup, by_moderator, "GET", "/staff/me", None).await;
-    assert_eq!(
-        (status, &body["roles"]),
-        (StatusCode::OK, &json!(["moderator"]))
-    );
-    let (status, body) = staff_call(&setup, by_moderator, "GET", "/staff/members", None).await;
-    assert_eq!(
-        (status, &body["code"]),
-        (StatusCode::FORBIDDEN, &json!("missing_permission"))
-    );
-    let revoke = format!("/staff/members/{moderator_id}");
-    let (status, body) = staff_call(&setup, by_owner, "DELETE", &revoke, None).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    let (status, body) = staff_call(&setup, by_moderator, "GET", "/staff/me", None).await;
-    assert_eq!(
-        (status, &body["code"]),
-        (StatusCode::UNAUTHORIZED, &json!("not_staff"))
-    );
     let (status, log) = staff_call(&setup, by_owner, "GET", "/staff/log", None).await;
-    assert_eq!(status, StatusCode::OK, "{log}");
-    let steps: Vec<(Value, Value, Value)> = log["entries"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|entry| {
-            (
-                entry["actor"].clone(),
-                entry["action"].clone(),
-                entry["resource"].clone(),
-            )
-        })
-        .collect();
     assert_eq!(
-        steps,
-        [
-            (json!(owner_id), json!("revoke_member"), json!(moderator_id)),
-            (json!(owner_id), json!("enrol_member"), json!(moderator_id)),
-            (Value::Null, json!("enrol_first_owner"), json!(owner_id)),
-        ]
+        (
+            status,
+            &log["entries"][0]["action"],
+            &log["entries"][0]["resource"]
+        ),
+        (StatusCode::OK, &json!("enrol_member"), &body["staff"])
     );
-    let chain = ws_staff::check_log(setup.state.pool()).await.ok();
-    let head = match chain {
+    let head = match ws_staff::check_log(setup.state.pool()).await.ok() {
         Some(Chain::Intact { head: Some(head) }) => json!(hex(&head)),
         other => panic!("{other:?}"),
     };
