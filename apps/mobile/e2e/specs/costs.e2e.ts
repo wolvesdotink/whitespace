@@ -274,6 +274,7 @@ test.describe("in German", () => {
         await fontSize(september.getByTestId("cost-name").first()),
       );
       await expectNoHorizontalOverflow(page, "costs in German at 180");
+      await scrollUntil(page, "2024-08");
       await shoot(page, "costs at 180");
       await page.setViewportSize({ width: 360, height: 780 });
     }
