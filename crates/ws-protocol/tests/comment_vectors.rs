@@ -434,6 +434,12 @@ fn comment_cases() -> Vec<Case> {
             K(Some("unreviewed_extension")),
         ),
         Case::new(
+            "optional-extensions",
+            "Optional extensions of types 3, 5 and 7, in order: a viewer keeps and ignores them, the hub refuses them.",
+            with(&|c| c.extensions = extension_list(&[3, 5, 7])).sign("creator"),
+            K(Some("unreviewed_extension")),
+        ),
+        Case::new(
             "created-at-skew",
             "Created at 300 seconds after now, the most the skew allows.",
             with(&|c| c.created_at = NOW + 300).sign("creator"),
@@ -591,6 +597,12 @@ fn comment_cases() -> Vec<Case> {
             "reply",
             "The critical extension 2, a reply to a comment, which version 1 does not know.",
             with(&|c| c.extensions = extension_list(&[2])).sign("creator"),
+            E(UnknownCriticalExtension),
+        ),
+        Case::new(
+            "critical-extension",
+            "The critical extension 4, which version 1 does not know.",
+            with(&|c| c.extensions = extension_list(&[4])).sign("creator"),
             E(UnknownCriticalExtension),
         ),
         Case::new(
@@ -829,6 +841,13 @@ fn record_cases(comments: &[Case]) -> Vec<RecCase> {
             with(&|r| r.extensions = extension_list(&[2])).sign(),
             "plain",
             Err(UnknownCriticalExtension),
+        ),
+        RecCase::new(
+            "record-too-many-extensions",
+            "A record with nine optional extensions, one more than an extension list may hold.",
+            with(&|r| r.extensions = extension_list(&[1, 3, 5, 7, 9, 11, 13, 15, 17])).sign(),
+            "plain",
+            Err(OverLimit),
         ),
         RecCase::new(
             "record-trailing-byte",
