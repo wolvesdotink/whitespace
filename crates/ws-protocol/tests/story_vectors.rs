@@ -76,6 +76,7 @@ fn image_block(ratio: u8) -> Vec<u8> {
 /// wrong value.
 #[derive(Clone)]
 struct S {
+    account: [u8; 16],
     language: Vec<u8>,
     manifest: Option<Vec<u8>>,
     block: Vec<u8>,
@@ -85,6 +86,7 @@ struct S {
 impl S {
     fn text() -> Self {
         Self {
+            account: *account().as_bytes(),
             language: b"en".to_vec(),
             manifest: None,
             block: text_block("Off to the lake."),
@@ -95,6 +97,7 @@ impl S {
     /// An image story of the photo that names the manifest `manifest`.
     fn image(manifest: &str, ratio: u8) -> Self {
         Self {
+            account: *account().as_bytes(),
             language: Vec::new(),
             manifest: Some(cid(&manifest_bytes(manifest))),
             block: image_block(ratio),
@@ -104,7 +107,7 @@ impl S {
 
     fn encode(&self) -> Vec<u8> {
         let mut p = vec![1];
-        p.extend(account().as_bytes());
+        p.extend(self.account);
         p.extend(NOW.to_be_bytes());
         p.push(self.language.len() as u8);
         p.extend(&self.language);
@@ -194,6 +197,8 @@ fn cases() -> Vec<Case> {
     let post = sign_post(&text_post(), &key("creator"));
     let mut sound = S::text();
     sound.extensions = vec![1, 0, 2, 0, 1, b'x'];
+    let mut stranger = S::text();
+    stranger.account = *other_account().as_bytes();
     let mut video = S::image("story", 4);
     video.block = block(3, b"a video this version does not know");
     vec![
@@ -306,6 +311,14 @@ fn cases() -> Vec<Case> {
             "The hub recorded the revocation after the receipt and before the publication: the story counts.",
             RECEIVED + 1,
             Ok(()),
+        ),
+        case(
+            "another-account",
+            "A device key of the account signed a story that names another account.",
+            &stranger.sign(),
+            None,
+            NOW,
+            Err(Error::WrongAccount),
         ),
         case(
             "frame-4x5",
