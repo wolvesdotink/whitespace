@@ -1,8 +1,8 @@
 // The whole path of a staff member on a new device, against the real hub:
 // a key made in the page, enrolled by an owner in the test's process, a
 // staff id typed in, the navigation that follows the roles, a reported
-// post's case read from the moderation queue, and a device forgotten
-// again, leaving nothing of the case behind. Every step is walked with the keyboard and checked by
+// post's case read from the moderation queue and decided, and a device
+// forgotten again, leaving nothing of the case behind. Every step is walked with the keyboard and checked by
 // axe in light and dark, and at 360 wide.
 
 import type { Page } from "@playwright/test";
@@ -45,13 +45,16 @@ function hubRequests(page: Page, hubUrl: string): { line: string; signed: boolea
   return seen;
 }
 
-/** Tab reaches every control, axe passes in both schemes, and nothing overflows at 360 wide. */
+/**
+ * Tab reaches every control, axe passes in both schemes, and nothing
+ * overflows at 360 wide. Answers the labels of the stops, in order.
+ */
 async function checkStep(
   page: Page,
   step: string,
   shoot: (page: Page, name: string) => Promise<void>,
-) {
-  await walkScreen(page, step);
+): Promise<string[]> {
+  const stops = await walkScreen(page, step);
   for (const scheme of ["light", "dark"] as const) {
     await showScheme(page, scheme);
     await expectAccessible(page, `${step} (${scheme})`);
@@ -64,6 +67,7 @@ async function checkStep(
   await expectNoHorizontalOverflow(page, `${step} at 360 wide`);
   await shoot(page, `${step} at 360 wide`);
   await page.setViewportSize(viewport);
+  return stops;
 }
 
 const heading = (page: Page, text: string) => page.getByRole("heading", { name: text, level: 1 });
@@ -181,6 +185,89 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     [],
   ]);
 
+  // The member decides the case: a removal against the law that delists the media.
+  await row.click();
+  await expect(heading(page, en["case.title"])).toBeVisible();
+  const law = "Section 130 of the Criminal Code";
+  const explanation = "The post calls for violence against a group.";
+  await page.getByRole("button", { name: en["decide.outcome_removed"] }).click();
+  await page.getByRole("button", { name: en["decide.ground_illegal"] }).click();
+  await page.getByRole("textbox", { name: en["decide.law"] }).fill(law);
+  await page.getByRole("checkbox", { name: en["decide.delist"] }).click();
+  await expect(page.getByText(en["decide.delist_facts"])).toBeVisible();
+  await page.getByRole("textbox", { name: en["decide.explanation"] }).fill(explanation);
+  const stops = await checkStep(page, "decision form", shoot);
+  // The walk starts where focus was: its stops in a ring, from the first control of the form.
+  const first = stops.indexOf(`button "${en["decide.outcome_no_action"]}"`);
+  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 9)).toEqual([
+    `button "${en["decide.outcome_no_action"]}"`,
+    `button "${en["decide.outcome_removed"]}"`,
+    `button "${en["decide.ground_illegal"]}"`,
+    `button "${en["decide.ground_guideline"]}"`,
+    `textbox "${en["decide.law"]}"`,
+    `checkbox "${en["decide.delist"]}"`,
+    `textbox "${en["decide.explanation"]}"`,
+    `button "${en["decide.submit"]}"`,
+    `button "${en["forget.ask"]}"`,
+  ]);
+  const decide = page.getByRole("button", { name: en["decide.submit"] });
+  await decide.click();
+  const question = page.getByText(en["decide.question_delist"], { exact: false });
+  await expect(question).toHaveText(
+    `${en["decide.question_delist"]} ${en["decide.question_once"]}`,
+  );
+  await expect(question.locator("..")).toBeFocused();
+  await page.getByRole("button", { name: en["decide.cancel"] }).click();
+  await expect(decide).toBeFocused();
+  await decide.click();
+  await checkStep(page, "decision question", shoot);
+  // The hub's answer is held until the busy state shows.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/moderation/cases/${caseId}/decision`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: en["decide.confirm"] }).click();
+  await expect(page.getByRole("button", { name: en["decide.sending"] })).toBeDisabled();
+  release();
+  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expect(
+    page.getByRole("heading", { name: en["case.decision"], level: 2 }).locator(".."),
+  ).toBeFocused();
+  await expect(page.getByText(en["case.withheld"])).toBeVisible();
+  await expect(page.getByText(en["case.delist_media"])).toBeVisible();
+  await expect(page.getByText(law, { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: en["decide.title"] })).toHaveCount(0);
+  await page.getByRole("link", { name: en["case.back"] }).click();
+  await expect(heading(page, en["moderation.title"])).toBeVisible();
+  await expect(page.getByText(en["moderation.empty"])).toBeVisible();
+  const decidedLog = await admin.owner.log();
+  if (!decidedLog.ok) throw new Error(decidedLog.error.message);
+  expect(
+    decidedLog.data.entries
+      .slice(0, 3)
+      .map(({ action, actor, resource }) => ({ action, actor, resource })),
+  ).toEqual(
+    ["media_delist", "case_decide", "case_read"].map((action) => ({
+      action,
+      actor: staffId,
+      resource: caseId,
+    })),
+  );
+  const publicRead = await fetch(`${admin.stack.hubUrl}/posts/${postId}`);
+  const answer: unknown = await publicRead.json();
+  expect([publicRead.status, answer]).toMatchObject([404, { code: "post_not_found" }]);
+  const afterDecision = await stored(page);
+  expect([afterDecision.keys, afterDecision.entries, afterDecision.cached]).toEqual([
+    ["whitespace-admin/device/key", "whitespace-admin/device/staff"],
+    [],
+    [],
+  ]);
+  expect(page.url()).toBe(`${admin.stack.url}/moderation`);
+
   // A key the hub no longer accepts leads back to the staff id, with the reason.
   const revoked = await admin.owner.revokeMember(staffId);
   if (!revoked.ok) throw new Error(revoked.error.message);
@@ -198,9 +285,11 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   expect([left.keys, left.entries, left.cached]).toEqual([[], [], []]);
 
   // The only unsigned requests are the public reads of the reported post.
+  // The case opened twice, so they come twice.
+  const postReads = [`GET /posts/${postId}`, `GET /directory/accounts/${author}/root-key`];
   expect(sent.filter((request) => !request.signed).map(({ line }) => line)).toEqual([
-    `GET /posts/${postId}`,
-    `GET /directory/accounts/${author}/root-key`,
+    ...postReads,
+    ...postReads,
   ]);
   expect(violations).toEqual([]);
 });

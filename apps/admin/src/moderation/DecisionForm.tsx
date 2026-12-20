@@ -45,8 +45,6 @@ type Stage =
   | { readonly kind: "sending"; readonly body: NewDecision; readonly asked: boolean }
   | { readonly kind: "lost"; readonly body: NewDecision; readonly refusal: Refusal | null };
 
-type Target = ComponentRef<typeof Pressable> | ComponentRef<typeof View>;
-
 export function DecisionForm({
   client,
   caseId,
@@ -69,13 +67,14 @@ export function DecisionForm({
   const [stage, setStage] = useState<Stage>({ kind: "editing", refusal: null });
   const question = useRef<ComponentRef<typeof View>>(null);
   const button = useRef<ComponentRef<typeof Pressable>>(null);
-  const landing = useRef<Target | null>(null);
+  // Set when the button that decides is to take focus once it shows again.
+  const toButton = useRef(false);
   const abort = useRef(new AbortController());
   useEffect(() => () => abort.current.abort(), []);
   useEffect(() => {
     if (stage.kind === "asking") webElement(question.current)?.focus();
-    else if (landing.current !== null) webElement(landing.current)?.focus();
-    landing.current = null;
+    else if (toButton.current) webElement(button.current)?.focus();
+    toButton.current = false;
   }, [stage]);
 
   const change = (next: Partial<Draft>, field: Field) => {
@@ -96,7 +95,7 @@ export function DecisionForm({
     if (abort.current.signal.aborted) return;
     if (answer.ok) return onDecided(answer.data);
     const sent = sentOf(answer.error);
-    landing.current = button.current;
+    toButton.current = true;
     switch (sent.kind) {
       case "lost":
         return setStage({ kind: "lost", body, refusal: null });
@@ -203,7 +202,7 @@ export function DecisionForm({
                   label={t("decide.cancel")}
                   disabled={stage.kind === "sending"}
                   onPress={() => {
-                    landing.current = button.current;
+                    toButton.current = true;
                     setStage({ kind: "editing", refusal: null });
                   }}
                 />
