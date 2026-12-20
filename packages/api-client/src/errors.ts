@@ -481,6 +481,7 @@ export const commentProblemCodes = [
   "invalid_format",
   "cluster_too_long",
   "too_long",
+  "unreviewed_extension",
   "comment_id_mismatch",
   "comment_deleted",
   "not_replaceable",

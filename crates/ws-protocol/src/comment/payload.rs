@@ -8,7 +8,7 @@ use crate::{
     comment::{SignedCommentRecord, VerifiedCommentRecord},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     ids::check_not_future,
-    limits::MAX_COMMENT_TEXT_CLUSTERS,
+    limits::{MAX_COMMENT_TEXT_BYTES, MAX_COMMENT_TEXT_CLUSTERS},
     object::{Extension, normalize_extensions, read_extensions, write_extensions},
     post::{
         DirectoryAnswers, LanguageTag, PublishCode,
@@ -221,7 +221,8 @@ impl Comment {
     /// review, beyond verification: the publish rule of the text of posts
     /// (section 9.1 of the posts specification), then
     /// [`PublishCode::TooLong`] for more than [`MAX_COMMENT_TEXT_CLUSTERS`]
-    /// grapheme clusters. Section 8 of the specification.
+    /// grapheme clusters or more than [`MAX_COMMENT_TEXT_BYTES`] bytes.
+    /// Section 8 of the specification.
     ///
     /// A viewer never calls it: the rule depends on the Unicode version,
     /// and a viewer shows every comment that verifies.
@@ -230,7 +231,8 @@ impl Comment {
     ///
     /// The first rule that fails.
     pub fn check_publishable(&self) -> Result<(), PublishCode> {
-        if check_publishable(&self.text)? > MAX_COMMENT_TEXT_CLUSTERS {
+        let clusters = check_publishable(&self.text)?;
+        if clusters > MAX_COMMENT_TEXT_CLUSTERS || self.text.len() > MAX_COMMENT_TEXT_BYTES {
             return Err(PublishCode::TooLong);
         }
         Ok(())
@@ -535,6 +537,13 @@ mod tests {
         let over = "é".repeat(MAX_COMMENT_TEXT_CLUSTERS + 1);
         assert_eq!(
             comment(&over).check_publishable(),
+            Err(PublishCode::TooLong)
+        );
+        // Eight bytes a cluster: the byte limit comes first.
+        let at_bytes = "👍🏽".repeat(MAX_COMMENT_TEXT_BYTES / 8);
+        assert_eq!(comment(&at_bytes).check_publishable(), Ok(()));
+        assert_eq!(
+            comment(&format!("{at_bytes}a")).check_publishable(),
             Err(PublishCode::TooLong)
         );
         assert_eq!(

@@ -58,7 +58,8 @@ Refusals are problem details with a `code`:
 | `comment_deleted` | 409 | The writer deleted or replaced this comment, and the hub never accepts it again |
 | `not_replaceable` | 409 | `replaces` names a comment that the reviewer did not send back, or that answers another post |
 | `account_deleted` | 410 | The hub deleted the caller's account |
-| `not_yet_valid`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long` | 422 | The creation time is ahead of the hub clock by more than the skew, or the text breaks the publish rule: more than 2000 grapheme clusters for `too_long` |
+| `not_yet_valid`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long` | 422 | The creation time is ahead of the hub clock by more than the skew, or the text breaks the publish rule: more than 2000 grapheme clusters or more than 10000 bytes for `too_long` |
+| `unreviewed_extension` | 422 | The comment carries an extension. The reviewer reads only the text and its language, so the hub refuses what it would publish unread (section 10 of the protocol) |
 | `hub_key_unusable` | 503 | The hub media key cannot sign at the receipt time |
 | `busy` | 503 | A page could not be assembled in three attempts while keys were revoked under it |
 
@@ -113,7 +114,8 @@ These are the rules and defaults of the first version. The project owner may cha
 | Where the review runs | A task of `ws-worker`, with the waiting rows as its queue | In the request: a writer would wait for a model, and a reviewer that is down would refuse comments. Outbox events: a delivery gives up after 20 attempts, and a comment must wait for a reviewer as long as it takes |
 | When the hub signs the record | At receipt, in the request, with the receipt time; served only once published | At publication: the worker would need the hub media key. No record: a viewer could not check the receipt time against a revocation |
 | Threads | None: every comment answers the post. The critical extension 2 is reserved for a reply, so an old client refuses a reply rather than show it flat | Replies now: more states and a moderation question per level, for no screen that needs them |
-| Text limit | 2000 grapheme clusters, no media | 5000: long texts are where a review costs most. 500: too short to disagree well |
+| Text limit | 2000 grapheme clusters and 10000 bytes, no media | 5000: long texts are where a review costs most. 500: too short to disagree well. Clusters only: 2000 clusters of up to 16 code points reach 65535 bytes, and the reviewer would read that much |
+| Extensions on a comment | Refused with `unreviewed_extension` before anything is stored | Keeping and serving them, as a viewer may: the hub would publish signed bytes its reviewer never read |
 | Rephrasing | A new comment with `replaces` naming the one sent back. The old one becomes deleted in the same transaction | A signed field naming the replaced comment: it would put a link into the signed bytes that only the hub needs. Editing in place: a signed comment cannot change |
 | Which comments can be replaced | Only one in `rephrase`, on the same post | Held ones too: a held comment is one the reviewer thinks should not be published in any wording |
 | Deleted ids | A row in state deleted with only the id, the writer and the post, so the hub never accepts the id again. It goes with the account or the post | Removing the row: the same signed bytes could be sent again and published after the writer deleted them |

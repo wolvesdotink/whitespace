@@ -10,7 +10,7 @@ use ws_protocol::comment::{
     COMMENT_VERSION, Comment, CommentRecord, PublishedComment, REPLY_TO_EXTENSION, SignedComment,
     SignedCommentRecord,
 };
-use ws_protocol::limits::{MAX_COMMENT_TEXT_CLUSTERS, MAX_TEXT_LEN};
+use ws_protocol::limits::{MAX_COMMENT_TEXT_BYTES, MAX_COMMENT_TEXT_CLUSTERS, MAX_TEXT_LEN};
 use ws_protocol::post::{DirectoryAnswers, KeyStatus, LanguageTag, PublishCode};
 use ws_protocol::{AccountId, ContentId, Error, Extension, KeyId, StructureType, UnixTime};
 
@@ -407,11 +407,19 @@ fn the_text_limits_hold_at_and_one_past_the_bound() {
         Error::OverLimit
     );
     // The publish rule counts grapheme clusters: 2000 is the most.
-    let at_limit = "👍🏽".repeat(MAX_COMMENT_TEXT_CLUSTERS);
+    let at_limit = "ä".repeat(MAX_COMMENT_TEXT_CLUSTERS);
     assert_eq!(comment(&at_limit).check_publishable(), Ok(()));
     let over = format!("{at_limit}a");
     assert_eq!(
         comment(&over).check_publishable(),
+        Err(PublishCode::TooLong)
+    );
+    // And bytes: 10000 is the most, here in 1250 clusters of 8 bytes.
+    let at_bytes = "👍🏽".repeat(MAX_COMMENT_TEXT_BYTES / 8);
+    assert_eq!(at_bytes.len(), MAX_COMMENT_TEXT_BYTES);
+    assert_eq!(comment(&at_bytes).check_publishable(), Ok(()));
+    assert_eq!(
+        comment(&format!("{at_bytes}a")).check_publishable(),
         Err(PublishCode::TooLong)
     );
 }

@@ -522,9 +522,10 @@ fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
 ///    the payload's parse errors, `wrong_account`, `not_yet_valid`.
 /// 6. A comment the hub holds: `comment_deleted` if the writer deleted or
 ///    replaced it, otherwise 200 with its state now.
-/// 7. The publish rule: `invalid_characters`, `not_normalized`,
+/// 7. `unreviewed_extension` for a comment with any extension. Then the
+///    publish rule: `invalid_characters`, `not_normalized`,
 ///    `invalid_format`, `cluster_too_long`, `too_long` above 2000
-///    grapheme clusters.
+///    grapheme clusters or 10000 bytes.
 /// 8. With `replaces`: `comment_not_found` if the caller has no comment
 ///    of that id, `not_replaceable` unless the reviewer sent it back and
 ///    it answers the same post. The hub deletes it.
@@ -609,7 +610,9 @@ fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
             description = "`not_yet_valid`: created at is more than 300 seconds after the hub \
                            clock. `invalid_characters`, `not_normalized`, `invalid_format`, \
                            `cluster_too_long`: the text breaks the publish rule. `too_long`: the \
-                           text has more than 2000 grapheme clusters.",
+                           text has more than 2000 grapheme clusters or more than 10000 bytes. \
+                           `unreviewed_extension`: the comment carries an extension, which the \
+                           reviewer would not read.",
             body = Problem,
             content_type = "application/problem+json",
         ),

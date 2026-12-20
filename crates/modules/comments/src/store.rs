@@ -418,7 +418,9 @@ pub(crate) struct Collaborators<'a> {
 ///    stored for a comment the hub holds, else the hub clock.
 /// 6. Verify the comment. For a comment the hub holds: `comment_deleted`
 ///    if it is deleted, else its state.
-/// 7. The publish rule.
+/// 7. No extension: `unreviewed_extension`. The reviewer reads only the
+///    text and its language, so the hub publishes nothing else.
+///    Then the publish rule.
 /// 8. With `replaces`: that comment must be the caller's
 ///    (`comment_not_found`), sent back for rephrasing and on the same
 ///    post (`not_replaceable`). It becomes deleted.
@@ -482,6 +484,12 @@ pub(crate) async fn send(
             .ok_or(Failure::Internal("a comment the hub holds has no view"))?;
         tx.commit().await?;
         return Ok(Sent::Existing(held));
+    }
+    if !verified.contents().extensions().is_empty() {
+        return Err(Failure::refuse(
+            Code::UnreviewedExtension,
+            "The comment carries an extension, and the hub publishes only what its reviewer reads: the text and its language.",
+        ));
     }
     verified
         .contents()

@@ -50,8 +50,11 @@ pub enum Code {
     InvalidFormat,
     /// `cluster_too_long`: a grapheme cluster of more than 16 code points.
     ClusterTooLong,
-    /// `too_long`: a text above 2000 grapheme clusters.
+    /// `too_long`: a text above 2000 grapheme clusters or 10000 bytes.
     TooLong,
+    /// `unreviewed_extension`: the comment carries an extension, which the
+    /// hub would publish without handing it to the reviewer.
+    UnreviewedExtension,
     /// `comment_id_mismatch`: the comment id in the path is not the content
     /// id of the envelope in the body.
     CommentIdMismatch,
@@ -79,7 +82,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -95,6 +98,7 @@ impl Code {
         Self::InvalidFormat,
         Self::ClusterTooLong,
         Self::TooLong,
+        Self::UnreviewedExtension,
         Self::CommentIdMismatch,
         Self::CommentDeleted,
         Self::NotReplaceable,
@@ -123,6 +127,7 @@ impl Code {
             Self::InvalidFormat => "invalid_format",
             Self::ClusterTooLong => "cluster_too_long",
             Self::TooLong => "too_long",
+            Self::UnreviewedExtension => "unreviewed_extension",
             Self::CommentIdMismatch => "comment_id_mismatch",
             Self::CommentDeleted => "comment_deleted",
             Self::NotReplaceable => "not_replaceable",
@@ -139,7 +144,8 @@ impl Code {
     /// As in the posts module: bytes that do not parse are 400, a comment
     /// whose signer, signature or account does not hold up is 403, a
     /// comment that verifies but breaks the publish rule is 422, and so is
-    /// a created at ahead of the hub clock. A comment id the writer deleted
+    /// a created at ahead of the hub clock, and a comment with an extension.
+    /// A comment id the writer deleted
     /// and a replacement the hub's records rule out are 409. An unknown
     /// post or comment is 404. A request for a deleted account is 410.
     pub const fn status(self) -> StatusCode {
@@ -159,7 +165,8 @@ impl Code {
             | Self::NotNormalized
             | Self::InvalidFormat
             | Self::ClusterTooLong
-            | Self::TooLong => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::TooLong
+            | Self::UnreviewedExtension => StatusCode::UNPROCESSABLE_ENTITY,
             Self::CommentDeleted | Self::NotReplaceable => StatusCode::CONFLICT,
             Self::CommentNotFound | Self::PostNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,

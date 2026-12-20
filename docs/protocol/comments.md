@@ -161,7 +161,7 @@ The text follows posts section 9: the format rule for every reader, and the publ
 | Item | Limit |
 |---|---|
 | text | 1 to 65535 bytes (format rule) |
-| text | 2000 grapheme clusters (publish rule) |
+| text | 2000 grapheme clusters and 10000 bytes (publish rule) |
 | language tag | 0 to 35 bytes |
 | extensions per list, extension value | as in storage section 14 |
 | code points in one grapheme cluster, line breaks in a row | as in posts section 16 |
@@ -173,7 +173,13 @@ A comment answers a post, and a post holds 5000 (posts section 16). 2000 leaves 
 
 Rejected alternatives: 5000 like posts, which invites essays under a photo and costs the reviewer more for each; 500, short enough to push people towards curt answers, the manner the review exists to discourage.
 
-### 8.2 Decision: no media in comments
+### 8.2 Decision: 10000 bytes as well
+
+A grapheme cluster may hold up to 16 code points, so 2000 clusters alone let a text of 65535 bytes through, the most the format holds, and the reviewer would read that much for one comment. The publish rule also refuses a text of more than 10000 bytes of UTF-8 with `too_long`. A text in any script fits: 2000 clusters of 3 bytes each, as in Chinese or Japanese, are 6000 bytes, and 2000 clusters of 5 bytes on average still fit. Only texts of long clusters, such as many emoji with modifiers, meet the byte bound first.
+
+Rejected alternative: clusters only, which lets a single comment cost the reviewer more than six times what a comment of 2000 clusters in Latin script costs.
+
+### 8.3 Decision: no media in comments
 
 A comment carries text only. Images in comments would need the storage flow, scanning and a review of images, for little gain in a conversation about one post.
 
@@ -205,8 +211,9 @@ The hub MUST require an identity section 10 signed request from the writer's acc
 2. The writer's account is not deleted: otherwise `account_deleted`.
 3. The hub's key configuration is usable, as for posts.
 4. Verifies the comment by steps 4 to 9 of section 9, with the request's account in place of the record's, the receipt time it records now, the key standing it recorded, and its own clock: the codes of those steps. A comment that names another account than the request is `wrong_account`.
-5. The publish rule of posts section 9.1 on the text, then the limit of section 8: `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long`.
-6. Signs the record of section 7 with the hub media key, and stores the comment as waiting for review.
+5. The comment carries no extension: otherwise `unreviewed_extension`. The reviewer reads the text and its language and nothing else, so the hub publishes nothing else. An optional extension of any type is refused here; a reply, extension type 2, is refused earlier, at parsing in step 4, with `unknown_critical_extension`, and a later hub that parses replies refuses them here until its review reads them.
+6. The publish rule of posts section 9.1 on the text, then the limits of section 8: `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long`.
+7. Signs the record of section 7 with the hub media key, and stores the comment as waiting for review.
 
 After step 4, a comment the hub already holds is answered with what the hub holds, not received again: step 4 uses the first receipt time, and it stays. A comment the writer deleted stays deleted: the hub refuses to receive the same comment id again with `comment_deleted`.
 
@@ -251,12 +258,14 @@ Revocation follows posts section 15, by the comment's receipt time in its record
 
 ## 13. Versioning and extension
 
-As posts section 17: the payload has its own version byte, unknown optional extensions are kept and ignored, unknown critical extensions refuse the comment or the record with `unknown_critical_extension`.
+As posts section 17: the payload has its own version byte, unknown optional extensions are kept and ignored by a viewer, unknown critical extensions refuse the comment or the record with `unknown_critical_extension`.
+
+A hub publishes only what its reviewer read (section 10, step 5). So a new extension of the comment, optional or critical, also needs a hub whose review reads it: until then the hub refuses every comment that carries it with `unreviewed_extension`, and a writer's app must not send it.
 
 | Change | How |
 |---|---|
-| replies to comments | the critical extension type 2 (section 6.4) |
-| mentions and links | an optional extension |
+| replies to comments | the critical extension type 2 (section 6.4), and a hub whose review reads the comment answered |
+| mentions and links | an optional extension, and a hub whose review reads it |
 | a new field older viewers must not miss | a critical extension, or a new payload version |
 
 ## 14. Error codes
@@ -281,7 +290,7 @@ The codes of posts section 18.1, with these meanings for comments:
 
 ### 14.2 Receiving
 
-The publish codes of posts section 18.2 that apply to text, with `too_long` for a text above 2000 grapheme clusters, and the hub codes of section 10.
+The publish codes of posts section 18.2 that apply to text, with `too_long` for a text above 2000 grapheme clusters or 10000 bytes, and the hub codes of section 10, among them `unreviewed_extension` for a comment with an extension.
 
 ## 15. Open questions
 

@@ -111,6 +111,11 @@ pub const MAX_ALT_TEXT_CLUSTERS: usize = 1500;
 /// `docs/protocol/comments.md`.
 pub const MAX_COMMENT_TEXT_CLUSTERS: usize = 2000;
 
+/// Most bytes of UTF-8 in the text of one comment. Not a parser limit,
+/// like [`MAX_COMMENT_TEXT_CLUSTERS`]: it bounds what the reviewer reads
+/// when clusters are long, see section 8 of `docs/protocol/comments.md`.
+pub const MAX_COMMENT_TEXT_BYTES: usize = 10_000;
+
 /// Most code points in one grapheme cluster of a post's text. Not a parser
 /// limit, like [`MAX_POST_TEXT_CLUSTERS`].
 pub const MAX_CLUSTER_CHARS: usize = 16;

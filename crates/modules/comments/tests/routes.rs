@@ -234,6 +234,15 @@ async fn every_refusal_of_a_send_has_its_code(pool: sqlx::PgPool) {
     site.comment(ada.account, &too_long)
         .await
         .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "too_long");
+    // And in bytes: 10000, in clusters of eight bytes each.
+    let heaviest = ada.comment(post, &"👍🏽".repeat(1250));
+    site.comment(ada.account, &heaviest)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let too_heavy = ada.comment(post, &format!("{}a", "👍🏽".repeat(1250)));
+    site.comment(ada.account, &too_heavy)
+        .await
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "too_long");
     let spaced = ada.comment(post, "Trailing space ");
     site.comment(ada.account, &spaced)
         .await
@@ -255,6 +264,36 @@ async fn every_refusal_of_a_send_has_its_code(pool: sqlx::PgPool) {
     site.comment(cy.account, &late)
         .await
         .assert_refused(StatusCode::GONE, "account_deleted");
+}
+
+/// The reviewer reads the text and its language, nothing else. So the hub
+/// refuses a comment that carries an extension, which it would otherwise
+/// publish unread, and stores nothing of it.
+#[sqlx::test(migrations = false)]
+async fn a_comment_with_an_extension_is_refused_and_nothing_is_stored(pool: sqlx::PgPool) {
+    use ws_protocol::comment::Comment;
+    use ws_protocol::{Extension, UnixTime};
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    // An optional extension of a type no reader knows, signed correctly.
+    let envelope = Comment::new(
+        ada.account,
+        post,
+        UnixTime::from_secs(START),
+        "Look at this.",
+    )
+    .and_then(|c| c.with_extensions(vec![Extension::new(3, b"unread")?]))
+    .and_then(|c| c.sign(&ada.key))
+    .unwrap_or_else(|err| panic!("{err}"));
+    site.comment(ada.account, envelope.as_bytes())
+        .await
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "unreviewed_extension");
+    assert_eq!(site.rows_naming(ada.account).await, 0);
+    site.own(ada.account, &comment_id(envelope.as_bytes()))
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
 }
 
 #[sqlx::test(migrations = false)]
