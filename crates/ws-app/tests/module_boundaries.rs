@@ -9,7 +9,7 @@
 //! `SignedRequest`.
 //!
 //! It also holds the owner's rule on the hub media key: only the modules
-//! that sign records, ws-posts and ws-comments, name
+//! that sign records, ws-posts, ws-comments and ws-stories, name
 //! `AppState::record_signer`, the way to the key's signer.
 
 use std::path::{Path, PathBuf};
@@ -85,7 +85,7 @@ fn check(metadata: &Value) -> (Vec<String>, Vec<String>) {
 
 /// The modules allowed to name `record_signer`: those that sign records
 /// with the hub media key.
-const RECORD_SIGNERS: [&str; 2] = ["ws-comments", "ws-posts"];
+const RECORD_SIGNERS: [&str; 3] = ["ws-comments", "ws-posts", "ws-stories"];
 
 /// The Rust files under `dir`, recursively.
 fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
@@ -171,6 +171,7 @@ fn no_module_crate_depends_on_another() {
         "ws-media",
         "ws-directory",
         "ws-comments",
+        "ws-stories",
     ] {
         assert!(
             modules.iter().any(|m| m == expected),

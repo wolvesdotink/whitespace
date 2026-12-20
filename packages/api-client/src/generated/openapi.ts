@@ -1341,6 +1341,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/stories/by-account/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An account's live stories.
+         * @description The account's stories that have not ended by the hub clock, newest
+         *     first by the hub's publication time, at most 50, each with its
+         *     publication record, and the key directory's answers a viewer needs to
+         *     verify them (section 9 of docs/protocol/stories.md). A story ends 86400
+         *     seconds after the publication time in its record: from then on no
+         *     answer holds it. No answer says how many stories an account has or who
+         *     read them, and the same answer comes for an account without live
+         *     stories and for an id no account has.
+         */
+        get: operations["account_stories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stories/{story_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Publish a text story.
+         * @description The body carries the story envelope the creator's device key signed.
+         *     The request must be signed by a device key of the story's account, and
+         *     binds the story id in its path. The hub refuses an image story first,
+         *     from the story's unverified payload: it does not publish image stories
+         *     yet. Then it runs section 10 of docs/protocol/stories.md for a text
+         *     story, with its own clock as now and as the publication time P: the
+         *     story's signer, signature and account, `not_yet_valid` and `expired`
+         *     for a created at outside 300 seconds of the hub clock, then the publish
+         *     rule of the text. Then it signs the publication record with P and
+         *     stores it with the story. The story is served until P plus 86400
+         *     seconds.
+         *
+         *     A retry of a live story gets the record of its first publication, a
+         *     retry of an ended one `expired`. A deleted story id is never published
+         *     again.
+         */
+        put: operations["put_story"];
+        post?: never;
+        /**
+         * Delete a story.
+         * @description The caller deletes one of its own stories, live or ended. The request
+         *     is signed by a device key of the account and binds the story id in its
+         *     path. Idempotent: 204 also when the story was deleted before. The hub
+         *     never publishes the story id again. A story id the hub does not hold,
+         *     and another account's story, get the same 404.
+         */
+        delete: operations["delete_story"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2066,6 +2135,14 @@ export interface components {
              */
             sign_out: string;
         };
+        /** @description A story to publish. */
+        NewStory: {
+            /**
+             * @description The story envelope the creator's device key signed, structure type
+             *     34 of docs/protocol/stories.md, in base64url without padding.
+             */
+            story: string;
+        };
         /** @description One object of a manifest, from the manifest the hub verified. */
         ObjectView: {
             /** @description The content id, 66 lowercase hex digits. */
@@ -2524,6 +2601,63 @@ export interface components {
          *     decapsulation key.
          */
         SealedExportBytes: string;
+        /**
+         * @description The key directory's answers a viewer needs to verify the stories of an
+         *     answer (section 9 of docs/protocol/stories.md), each once.
+         */
+        StoryDirectory: {
+            /**
+             * @description The hub key certificate envelopes (structure type 48) of each hub
+             *     media key that signed one of the records and of the hub directory
+             *     key, in base64url without padding.
+             */
+            hub_key_certificates: string[];
+            /**
+             * @description A key standing envelope (structure type 49 of
+             *     docs/protocol/directory.md), signed by the hub directory key, for
+             *     each device key that signed one of the stories, in base64url
+             *     without padding.
+             */
+            key_standings: string[];
+        };
+        /**
+         * @description How the stories of an answer are sorted.
+         * @enum {string}
+         */
+        StoryOrder: "newest_first";
+        /** @description An account's live stories. */
+        StoryPage: {
+            /** @description The directory answers for every story of the answer. */
+            directory: components["schemas"]["StoryDirectory"];
+            /** @description How the list is sorted. */
+            rule: components["schemas"]["StoryOrder"];
+            /** @description The live stories, in the order of `rule`, at most 50. */
+            stories: components["schemas"]["StoryView"][];
+        };
+        /** @description A published story's id and its publication record. */
+        StoryPublished: {
+            /**
+             * @description The publication record the hub media key signed, structure type 33,
+             *     in base64url without padding. It states when the hub received and
+             *     published the story; the story ends 86400 seconds after the
+             *     publication time. A retry of the same story gets the same record.
+             */
+            publication: string;
+            /**
+             * @description The story id, the content id of the envelope: 66 lowercase hex
+             *     digits.
+             */
+            story_id: string;
+        };
+        /** @description One live story as a viewer verifies it, exactly as the hub stores it. */
+        StoryView: {
+            /** @description The publication record, in base64url without padding. */
+            publication: string;
+            /** @description The story envelope, in base64url without padding. */
+            story: string;
+            /** @description The story id, 66 lowercase hex digits. */
+            story_id: string;
+        };
         /**
          * @description The caller's usage on one UTC day. Amounts are whole numbers in
          *     decimal digits, as strings, so that large totals keep every digit in
@@ -6408,6 +6542,251 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    account_stories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account's live stories, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoryPage"];
+                };
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error, also when a recorded device certificate, revocation or sign-out of a signing key does not verify at the time the hub recorded it. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key, or a record's media key is outside its certificate window. `busy`: the directory reached its work limit, or a story's eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_story: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The story id, 66 lowercase hex digits: the content id of the envelope in the body. */
+                story_id: string;
+            };
+            cookie?: never;
+        };
+        /** @description The signed story envelope. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewStory"];
+            };
+        };
+        responses: {
+            /** @description The hub had published the story before, and it is live. The answer has the first record. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoryPublished"];
+                };
+            };
+            /** @description The hub published the story now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoryPublished"];
+                };
+            };
+            /** @description `malformed`: the path, the query or the body does not parse, or the story breaks the format. `story_id_mismatch`: the path names another story id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or the story. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_signer`: the hub has no record of the story's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate names it. `bad_signature`: the signature does not verify. `wrong_account`: the story names another account than the request. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `story_deleted`: the story id was deleted and is never published again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than the largest story envelope in base64url. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `image_story_not_supported`: the story shows an image; this hub publishes text stories only. `unsupported_block`: the story's block is one this version cannot show. `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: created at is 300 seconds or more before the hub clock, or the story of a retry has ended. `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: the text breaks the publish rule. `too_long`: the text has more than 5000 grapheme clusters. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the hub media key cannot sign now, a verifier cannot use the key that signed the record of a retry, or this process's hub key configuration is not the active one. A database failure can also return 503. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_story: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The story id, 66 lowercase hex digits. */
+                story_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The story is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the story id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `story_not_found`: the hub holds no story of the caller with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

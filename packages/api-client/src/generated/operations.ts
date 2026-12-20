@@ -405,5 +405,28 @@ export const operationTable = {
         "200": "json"
       }
     }
+  },
+  "/stories/by-account/{account}": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/stories/{story_id}": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
   }
 } as const;
