@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   commentProblemCodes,
   mediaProblemCodes,
+  moderationProblemCodes,
   postProblemCodes,
   staffProblemCodes,
   storyProblemCodes,
@@ -31,8 +32,11 @@ test.each([
   expect([...codes]).toEqual(rust);
 });
 
-test("the staff codes are those of the staff module", () => {
-  const rust = codesOf("crates/modules/staff/src/error.rs");
+test.each([
+  ["staff", "crates/modules/staff/src/error.rs", staffProblemCodes],
+  ["moderation", "crates/modules/moderation/src/error.rs", moderationProblemCodes],
+] as const)("the %s codes are those of its module", (_, path, codes) => {
+  const rust = codesOf(path);
   expect(rust.length).toBeGreaterThan(4);
-  expect([...staffProblemCodes]).toEqual(rust);
+  expect([...codes]).toEqual(rust);
 });

@@ -233,6 +233,31 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/cases": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/moderation/cases/{case_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/moderation/reports": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/posts/by-account/{account}": {
     "get": {
       "signed": false,

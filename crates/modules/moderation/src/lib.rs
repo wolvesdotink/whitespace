@@ -1,0 +1,188 @@
+//! The moderation module: reports of content, and the cases moderators
+//! work on, in the Postgres schema `moderation`.
+//!
+//! A signed-in person reports a published post. The report opens a case
+//! for the post, or joins the open case the post already has: one open
+//! case per piece of content. Staff who hold the permission `moderate`
+//! read the queue of open cases and each case with its reports, and every
+//! case read writes an entry to the staff log through
+//! [`ws_core::StaffLog`], on the route's transaction.
+//!
+//! Nobody else learns that a post was reported, by whom or how often: the
+//! reporter's answer names only their own report, and the staff routes
+//! never name a reporter's account.
+//!
+//! The module asks [`ws_core::PublishedPosts`] whether a post is
+//! published and whose it is, and [`ws_core::AccountStanding`] whether the
+//! reporter's account was deleted. It depends on no other module crate and
+//! reads no other module's tables. The README holds the routes, what a
+//! case holds and the decisions.
+//!
+//! # Routes
+//!
+//! | Route | What it does |
+//! |---|---|
+//! | `POST /moderation/reports` | The signed-in caller reports a post |
+//! | `GET /moderation/cases` | The open cases, `illegal` first, then oldest first |
+//! | `GET /moderation/cases/{case_id}` | One case with its reports |
+
+// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic, cast or call in the lists of clippy.toml may panic or
+// wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
+// "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
+
+mod error;
+mod export;
+mod routes;
+mod store;
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
+
+pub use routes::{
+    CaseList, CaseSummary, CaseView, Contact, ContentRef, EXPLANATION_MAX_CHARS, NewReport,
+    ReportReceived, ReportView,
+};
+
+/// Declares a closed set stored and sent as snake case text.
+macro_rules! closed_set {
+    ($(#[$doc:meta])* $name:ident { $($(#[$vdoc:meta])* $variant:ident = $text:literal,)* }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+        pub enum $name {
+            $($(#[$vdoc])* #[serde(rename = $text)] $variant,)*
+        }
+
+        impl $name {
+            /// Every value, in declaration order.
+            pub const ALL: &'static [$name] = &[$($name::$variant,)*];
+
+            /// The value as the database stores it and answers name it.
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $($name::$variant => $text,)*
+                }
+            }
+
+            /// The value stored as `text`, if it is one.
+            pub fn parse(text: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|value| value.as_str() == text)
+            }
+        }
+    };
+}
+
+closed_set! {
+    /// What a report says is wrong with the content. A proposal the owner
+    /// may change, see the README.
+    Category {
+        /// Violence, or a threat of it.
+        ViolenceOrThreat = "violence_or_threat",
+        /// Harassment of a person.
+        Harassment = "harassment",
+        /// Hate against a group.
+        Hate = "hate",
+        /// Sexual content.
+        SexualContent = "sexual_content",
+        /// Child sexual abuse material. A report on the ground `illegal`
+        /// in this category asks for no name or email address.
+        ChildSexualAbuse = "child_sexual_abuse",
+        /// Self-harm or suicide.
+        SelfHarm = "self_harm",
+        /// Fraud or a scam.
+        Fraud = "fraud",
+        /// A breach of copyright, a trademark or another such right.
+        IntellectualProperty = "intellectual_property",
+        /// A breach of someone's privacy.
+        Privacy = "privacy",
+        /// Spam.
+        Spam = "spam",
+        /// Anything else.
+        Other = "other",
+    }
+}
+
+closed_set! {
+    /// Why the reporter holds the content to be wrong.
+    Ground {
+        /// The reporter holds the content to be illegal: the report is a
+        /// notice of article 16 of the Digital Services Act.
+        Illegal = "illegal",
+        /// The reporter holds the content to break the guideline.
+        Guideline = "guideline",
+    }
+}
+
+closed_set! {
+    /// Where a case stands. Decisions, a later change, add states.
+    CaseState {
+        /// No decision yet.
+        Open = "open",
+    }
+}
+
+closed_set! {
+    /// What kind of content a case names.
+    ContentKind {
+        /// A post, named by its author and its post id.
+        Post = "post",
+    }
+}
+
+/// The moderation module.
+#[derive(Debug, Default)]
+pub struct Moderation;
+
+impl Moderation {
+    /// The module.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Module for Moderation {
+    fn name(&self) -> &'static str {
+        "moderation"
+    }
+
+    fn migrations(&self) -> Vec<Migration> {
+        vec![Migration::new(
+            1,
+            "moderation",
+            include_str!("../migrations/0001_moderation.sql"),
+        )]
+    }
+
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        routes::router()
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![export::unlink_on_deletion()]
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(export::ReportsExport))
+    }
+}

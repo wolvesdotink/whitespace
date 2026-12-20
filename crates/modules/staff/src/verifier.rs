@@ -3,14 +3,13 @@
 use axum::http::HeaderValue;
 use sqlx::PgPool;
 use ws_core::{
-    Permission, Problem, StaffCaller, StaffId, StaffRequestVerifier, StaffVerifyFuture,
-    UnverifiedRequest,
+    Permission, Problem, StaffId, StaffRequestVerifier, StaffVerifyFuture, UnverifiedRequest,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::identity::{
     Audience, HttpRequest, RequestDomain, RequestSignature, SIGNATURE_HEADER,
 };
-use ws_protocol::{AccountId, Error};
+use ws_protocol::{AccountId, Error, KeyId};
 
 use crate::error::{Code, Failure};
 use crate::store;
@@ -48,7 +47,7 @@ impl StaffVerifier {
         pool: &PgPool,
         request: UnverifiedRequest<'_>,
         permission: Option<Permission>,
-    ) -> Result<StaffCaller, Failure> {
+    ) -> Result<(StaffId, KeyId), Failure> {
         let not_staff = Failure::Refused(Code::NotStaff);
         let values = request
             .headers
@@ -79,7 +78,7 @@ impl StaffVerifier {
                 _ => Failure::Refused(Code::NotStaff),
             })?;
         store::accept(pool, &verified, staff, permission).await?;
-        Ok(StaffCaller::new(
+        Ok((
             StaffId::from_bytes(*verified.account().as_bytes()),
             verified.key_id(),
         ))

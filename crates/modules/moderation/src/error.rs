@@ -1,0 +1,150 @@
+//! Error codes, HTTP statuses and the problem responses built from them.
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use tracing::error;
+use ws_core::{LookupError, Problem};
+
+/// A machine-readable error code, the `code` member of a problem. The
+/// README says when each is sent. The staff routes also answer the codes
+/// of the staff verifier, which are not listed here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Code {
+    Malformed,
+    InvalidReport,
+    InvalidCursor,
+    PostNotFound,
+    CaseNotFound,
+    AccountDeleted,
+}
+
+impl Code {
+    /// The code as it appears in the `code` member of a problem.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Malformed => "malformed",
+            Self::InvalidReport => "invalid_report",
+            Self::InvalidCursor => "invalid_cursor",
+            Self::PostNotFound => "post_not_found",
+            Self::CaseNotFound => "case_not_found",
+            Self::AccountDeleted => "account_deleted",
+        }
+    }
+
+    /// The HTTP status of a refusal with this code: what does not parse is
+    /// 400, a report that parses but breaks a rule 422, what does not exist
+    /// 404 and a deleted account 410.
+    pub(crate) const fn status(self) -> StatusCode {
+        match self {
+            Self::Malformed | Self::InvalidCursor => StatusCode::BAD_REQUEST,
+            Self::InvalidReport => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::PostNotFound | Self::CaseNotFound => StatusCode::NOT_FOUND,
+            Self::AccountDeleted => StatusCode::GONE,
+        }
+    }
+}
+
+/// Why a request failed.
+#[derive(Debug)]
+pub(crate) enum Failure {
+    /// The request is refused with `code`. `pointer` names the member of
+    /// the body the refusal is about, if one.
+    Refused {
+        code: Code,
+        detail: &'static str,
+        pointer: Option<&'static str>,
+    },
+    /// A problem made elsewhere, such as the staff log's.
+    Problem(Problem),
+    /// The database failed.
+    Database(sqlx::Error),
+    /// The records are inconsistent, or the app is wired wrong.
+    Internal(&'static str),
+}
+
+impl Failure {
+    /// A refusal with `code`, explained by `detail`.
+    pub(crate) const fn refuse(code: Code, detail: &'static str) -> Self {
+        Self::Refused {
+            code,
+            detail,
+            pointer: None,
+        }
+    }
+
+    /// An `invalid_report` refusal about the body member `pointer`.
+    pub(crate) const fn invalid(pointer: &'static str, detail: &'static str) -> Self {
+        Self::Refused {
+            code: Code::InvalidReport,
+            detail,
+            pointer: Some(pointer),
+        }
+    }
+}
+
+impl From<sqlx::Error> for Failure {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<Problem> for Failure {
+    fn from(problem: Problem) -> Self {
+        Self::Problem(problem)
+    }
+}
+
+impl From<LookupError> for Failure {
+    fn from(error: LookupError) -> Self {
+        match error {
+            LookupError::Database(err) => Self::Database(err),
+            LookupError::Internal(what) => Self::Internal(what),
+            LookupError::HubKeyUnusable(_) | LookupError::Busy => {
+                Self::Internal("a lookup of posts or standings failed otherwise")
+            }
+        }
+    }
+}
+
+/// What a log line may say about a failure: its kind, and for a database
+/// error only its SQLSTATE, since a message can quote an account id.
+pub(crate) fn loggable(failure: &Failure) -> String {
+    match failure {
+        Failure::Refused { code, .. } => code.as_str().to_owned(),
+        Failure::Problem(problem) => problem.code().unwrap_or("a problem").to_owned(),
+        Failure::Database(err) => ws_core::loggable_database_error(err).to_string(),
+        Failure::Internal(what) => (*what).to_owned(),
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Refused {
+                code,
+                detail,
+                pointer,
+            } => {
+                let problem = Problem::new(code.status())
+                    .with_code(code.as_str())
+                    .with_detail(detail);
+                match pointer {
+                    Some(pointer) => problem.with_pointer(pointer),
+                    None => problem,
+                }
+                .into_response()
+            }
+            Self::Problem(problem) => problem.into_response(),
+            Self::Database(err) => {
+                error!(error = %ws_core::loggable_database_error(&err), "moderation: database error");
+                Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_detail("The database did not answer.")
+                    .into_response()
+            }
+            Self::Internal(what) => {
+                error!(what, "moderation: internal error");
+                Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response()
+            }
+        }
+    }
+}
