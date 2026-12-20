@@ -238,7 +238,13 @@ impl From<PostError> for ClientError {
 
 impl From<PublishError> for ClientError {
     fn from(error: PublishError) -> Self {
-        let code = match error.code() {
+        error.code().into()
+    }
+}
+
+impl From<PublishCode> for ClientError {
+    fn from(code: PublishCode) -> Self {
+        let code = match code {
             PublishCode::UnsupportedBlock => ErrorCode::UnsupportedBlock,
             PublishCode::UnusedMedia => ErrorCode::UnusedMedia,
             PublishCode::InvalidCharacters => ErrorCode::InvalidCharacters,

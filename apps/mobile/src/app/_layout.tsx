@@ -25,6 +25,7 @@ import { useIntl } from "react-intl";
 import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
+import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { DocumentTitle } from "../navigation/DocumentTitle";
@@ -237,6 +238,7 @@ function Navigation() {
       </View>
       {loading && <LoadingCover />}
       {state.status === "signed_in" && <Announcements api={state.api} />}
+      {state.status === "signed_in" && <UnloadGuard api={state.api} />}
     </NavigationThemeProvider>
   );
 }

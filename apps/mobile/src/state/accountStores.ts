@@ -72,23 +72,22 @@ export function storesFor(api: AccountApi): AccountStores {
     feed.filter((entry) => entry.id !== postId);
     ownPosts.filter((post) => post.id !== postId);
   });
-  const draft = new DraftStore(api, () => {
-    announcer.say("compose.published");
-    // The hub serves the new post first, so the own timeline reads its
-    // first page again, if it has read one.
-    if (ownPosts.getSnapshot().first.kind !== "idle") void ownPosts.refresh();
-  });
-  let was = draft.getSnapshot().sending.kind;
-  draft.subscribe(() => {
-    const now = draft.getSnapshot().sending.kind;
-    // A send whose answer was lost may have stored the post: the own
-    // timeline reads again when it shows next.
-    if (now === "unknown") ownPosts.markStale();
-    // The check after "Edit the post" found no post: the warning goes and
-    // the text opens, which nothing on screen says aloud.
-    if (was === "checking" && now === "idle") announcer.say("compose.absent");
-    was = now;
-  });
+  const draft = new DraftStore(
+    api,
+    {
+      published: () => {
+        announcer.say("compose.published");
+        // The hub serves the new post first, so the own timeline reads its
+        // first page again, if it has read one.
+        if (ownPosts.getSnapshot().first.kind !== "idle") void ownPosts.refresh();
+      },
+      // A send whose answer was lost may have stored the post: the own
+      // timeline reads again when it shows next.
+      mayHold: () => ownPosts.markStale(),
+      say: (message) => announcer.say(message),
+    },
+    api.pendingStore(),
+  );
   const images = new ImageStore(api.readImage);
   const made = { feed, ownPosts, followStore, likes, draft, announcer, images };
   stores.set(api, made);
@@ -99,12 +98,15 @@ export function storesFor(api: AccountApi): AccountStores {
  * Ends what the stores of `api` hold beyond the page's memory, once the
  * session no longer hands `api` out: after a sign-out, a deletion, or
  * another account. The images stop downloading and release their bytes
- * and addresses. The rest is memory the page drops with the stores: the
+ * and addresses, and the draft stops publishing and frees its photos'
+ * copies. The rest is memory the page drops with the stores: the
  * likes hold no download and no address, and a like's answer that arrives
  * after the end lands in a store no screen reads.
  */
 export function endStores(api: AccountApi): void {
-  stores.get(api)?.images.end();
+  const ended = stores.get(api);
+  ended?.images.end();
+  ended?.draft.end();
 }
 
 export function authorOf(post: Post): string | null {

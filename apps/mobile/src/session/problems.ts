@@ -102,6 +102,14 @@ export type Problem =
    * no deletion.
    */
   | { readonly kind: "account_busy" }
+  /** The account's storage at the hub is full (409 `storage_full`): a photo would pass its byte limit. */
+  | { readonly kind: "storage_full" }
+  /**
+   * A copy of a post this device sent may still reach the hub, so it cannot
+   * be given up yet. `retryAt` is when no copy can arrive any more, in
+   * seconds since the Unix epoch, by the device clock.
+   */
+  | { readonly kind: "post_settling"; readonly retryAt: number }
   /** The text of a post breaks a rule of the posts protocol. */
   | { readonly kind: "post_text"; readonly code: PostTextCode }
   /**
@@ -256,21 +264,6 @@ function retryAtOf(header: string | null, now: number = Date.now()): number | un
   return Number.isNaN(date) ? undefined : Math.floor(date / 1000);
 }
 
-/**
- * What a refusal of the client core while signing a post means: a rule of
- * the text, or anything else.
- */
-export function problemOfSigning(error: unknown): Problem {
-  if (error instanceof Error && error.name === "CryptoError" && "code" in error) {
-    const code = error.code;
-    if (typeof code === "string" && isPostTextCode(code)) return { kind: "post_text", code };
-    if (code === "malformed" || code === "over_limit") {
-      return { kind: "post_text", code: "too_long" };
-    }
-  }
-  return problemOfThrown(error);
-}
-
 /** What a thrown error means. Errors from storage come out as `storage`. */
 export function problemOfThrown(error: unknown): Problem {
   if (error instanceof Error && error.name === "AcknowledgementError") return { kind: "server" };
@@ -322,6 +315,13 @@ export function messageOf(problem: Problem): {
       return { id: "problem.exportFailed" };
     case "account_busy":
       return { id: "problem.accountBusy" };
+    case "storage_full":
+      return { id: "problem.storageFull" };
+    case "post_settling":
+      return {
+        id: "problem.postSettling",
+        values: { minutes: Math.max(1, Math.ceil((problem.retryAt * 1000 - Date.now()) / 60_000)) },
+      };
     case "post_text":
       return postTextMessage(problem.code);
     case "costs_unreadable":
@@ -391,7 +391,7 @@ function fieldMessage(
   }
 }
 
-function postTextMessage(code: PostTextCode): { id: MessageId } {
+export function postTextMessage(code: PostTextCode): { id: MessageId } {
   switch (code) {
     case "too_long":
       return { id: "compose.error.tooLong" };

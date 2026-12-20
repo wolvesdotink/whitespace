@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { SessionController } from "../session/controller";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { nodeFetch } from "../testing/nodeFetch";
+import { publishText } from "../testing/publish";
 import { ROUTES } from "../testing/routes";
 
 // This project runs with the native preset, which would pick
@@ -76,10 +77,7 @@ it("likes another account's post, which the author sees with the total, and take
   expect(
     await authorApi.saveProfile({ handle: "liked.one", display_name: "Liked One", bio: null }),
   ).toMatchObject({ ok: true });
-  const signed = authorApi.signText("Worth a like.", "en");
-  if (!signed.ok) throw new Error(signed.problem.kind);
-  expect(await authorApi.publish(signed.value)).toEqual({ ok: true, value: null });
-  const postId = signed.value.postId;
+  const postId = await publishText(authorApi, "Worth a like.");
   expect(await authorApi.readLikers(postId, null)).toEqual({
     ok: true,
     value: { total: 0, accounts: [], nextCursor: null },
