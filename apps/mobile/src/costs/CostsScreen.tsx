@@ -212,6 +212,13 @@ function Gap({ children }: { children: string }) {
   );
 }
 
+/** A line between parts of a panel, in the hairline of the surface it lies on. */
+function Hairline() {
+  const theme = useTheme();
+  const surface = useSurface();
+  return <View style={{ height: theme.borderWidth.thin, backgroundColor: surface.hairline }} />;
+}
+
 /** A month: its total as the heading, then its categories and accounts, and on request what was entered when. */
 function MonthPanel({
   month,
@@ -224,7 +231,6 @@ function MonthPanel({
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  const surface = useSurface();
   const money = (amount: CostMonth["cost"]) => formatMoney(intl.locale, amount);
   const name = formatMonth(intl, month.month);
   // React Native's types do not name `aria-level`, which react-native-web
@@ -259,7 +265,7 @@ function MonthPanel({
           />
         ))}
       </View>
-      <View style={{ height: theme.borderWidth.thin, backgroundColor: surface.hairline }} />
+      <Hairline />
       <View style={{ gap: theme.space.xs }}>
         <Text>{accountsLine(month, intl)}</Text>
         <Text variant="caption" tone="muted">
