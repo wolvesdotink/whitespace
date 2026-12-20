@@ -14,6 +14,7 @@ import { SessionController } from "../session/controller";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { inSentence } from "../testing/fixtures";
 import { nodeFetch } from "../testing/nodeFetch";
+import { publishText } from "../testing/publish";
 import { ROUTES } from "../testing/routes";
 
 // This project runs with the native preset, which would pick
@@ -106,9 +107,7 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   expect(await text(`You follow ${inSentence("Poster One")}.`)).toBeOnTheScreen();
 
   // The author posts, with the composer's own signing and publishing.
-  const signed = authorApi.signText("Hello, followers.", "en");
-  if (!signed.ok) throw new Error(signed.problem.kind);
-  expect(await authorApi.publish(signed.value)).toEqual({ ok: true, value: null });
+  await publishText(authorApi, "Hello, followers.");
 
   // The page shows it after a refresh, verified against the author's root key.
   await fireEvent.press(screen.getByRole("button", { name: en["accountPage.refresh"] }));

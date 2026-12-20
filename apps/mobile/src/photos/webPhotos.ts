@@ -1,0 +1,111 @@
+// The web build's photo picker and encoder. The picker is the browser's file
+// input, which hands the page only the files the person chose and needs no
+// permission to anything else. The encoder decodes with the browser's own
+// decoder, turned by the file's orientation, and writes a new JPEG from the
+// pixels, so the copy carries no byte of the picked file.
+
+import { PUBLISH_QUALITY, PUBLISH_TYPE } from "./plan";
+import type { EncodedPhoto, PhotoEncoder, PickedPhoto } from "./prepare";
+
+/**
+ * The types the browser's picker offers: the ones the composer decodes. A
+ * person can still pick another file through "All files", and the composer
+ * refuses it by its bytes (`sniff`).
+ */
+const ACCEPT = "image/jpeg,image/png,image/webp";
+
+/**
+ * Opens the browser's file picker for one or more photos and resolves the
+ * files chosen, in their order, or none when the person cancels. The input
+ * is attached while it is open, since some browsers open no picker for a
+ * detached one, and removed once it answered.
+ */
+export function webPickPhotos(): Promise<readonly PickedPhoto[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ACCEPT;
+    input.multiple = true;
+    input.hidden = true;
+    const done = (files: readonly PickedPhoto[]) => {
+      input.remove();
+      resolve(files);
+    };
+    input.addEventListener(
+      "change",
+      () => done(Array.from(input.files ?? [], (file) => ({ name: file.name, blob: file }))),
+      { once: true },
+    );
+    input.addEventListener("cancel", () => done([]), { once: true });
+    document.body.append(input);
+    input.click();
+  });
+}
+
+/**
+ * Decodes with `createImageBitmap`, which applies a JPEG's EXIF
+ * orientation as the hub's scan does (`imageOrientation: "from-image"`),
+ * draws the crop on a canvas of the copy's size over white, so a
+ * transparent part shows as on a light page, and encodes it with the
+ * browser's JPEG encoder at `PUBLISH_QUALITY`. A canvas holds pixels only,
+ * so the copy carries nothing of the picked file's metadata; Chromium's
+ * encoder adds its own sRGB profile. Animated PNG and WebP files give
+ * their first frame.
+ */
+export const webPhotoEncoder: PhotoEncoder = async (source, _mediaType, crop) => {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(source, { imageOrientation: "from-image" });
+  } catch {
+    return null;
+  }
+  try {
+    const plan = crop(bitmap.width, bitmap.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = plan.outWidth;
+    canvas.height = plan.outHeight;
+    const context = canvas.getContext("2d", { alpha: false });
+    if (context === null) return null;
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, plan.outWidth, plan.outHeight);
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(
+      bitmap,
+      plan.x,
+      plan.y,
+      plan.width,
+      plan.height,
+      0,
+      0,
+      plan.outWidth,
+      plan.outHeight,
+    );
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, PUBLISH_TYPE, PUBLISH_QUALITY),
+    );
+    // A canvas of no size gives its pixels back at once rather than at
+    // the next collection.
+    canvas.width = 0;
+    canvas.height = 0;
+    if (blob === null) return null;
+    const uri = URL.createObjectURL(blob);
+    let released = false;
+    const encoded: EncodedPhoto = {
+      blob,
+      width: plan.outWidth,
+      height: plan.outHeight,
+      uri,
+      release: () => {
+        if (released) return;
+        released = true;
+        URL.revokeObjectURL(uri);
+      },
+    };
+    return encoded;
+  } catch {
+    return null;
+  } finally {
+    bitmap.close();
+  }
+};

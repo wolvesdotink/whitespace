@@ -14,6 +14,7 @@ import type { ExportFile } from "../session/accountExport";
 import { SessionController, type SessionState } from "../session/controller";
 import { IndexedDbSecretStore } from "../session/indexedDbStore";
 import { nodeFetch } from "../testing/nodeFetch";
+import { publishText } from "../testing/publish";
 
 // This project runs with the native preset, which would pick
 // environment.native.ts. The web build's file is named in full.
@@ -79,10 +80,7 @@ async function account(handle: string) {
 }
 
 async function publish(state: SignedIn, text: string): Promise<string> {
-  const signed = state.api.signText(text, "en");
-  if (!signed.ok) throw new Error("signing failed");
-  expect(await state.api.publish(signed.value)).toEqual({ ok: true, value: null });
-  return signed.value.postId;
+  return publishText(state.api, text);
 }
 
 type Line = {

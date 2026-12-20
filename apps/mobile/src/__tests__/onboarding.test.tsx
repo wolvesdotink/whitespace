@@ -3,6 +3,7 @@
 // walks through them.
 
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
+import { png } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
@@ -12,6 +13,7 @@ import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
+import { nodePhotoEncoder } from "../testing/nodePhotos";
 import { ROUTES } from "../testing/routes";
 import { environmentFor, newDevice, type TestDevice } from "../testing/session";
 
@@ -189,12 +191,18 @@ it("keeps the device signed in when the hub does not take the sign-out", async (
   await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
   expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
   expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
+  // Only a copy of a post that may still arrive offers to sign out anyway.
+  expect(screen.queryByRole("button", { name: en["account.signOutAnyway"] })).toBeNull();
 });
 
-it("says before signing out that a post whose answer was lost cannot be sent again after it", async () => {
+it("gives an unfinished post up before signing out, and stays signed in while a copy may still arrive", async () => {
   const device = newDevice();
   const hub = fakeHub(crypto);
-  await renderApp(device, hub);
+  // A device clock the test sets: the hub's Date below is a minute later.
+  const now = () => 1_800_000_000_000;
+  await renderApp(device, hub, {
+    environment: environmentFor(device, { fetch: hub.fetch, hubRootKey }, { now }),
+  });
   await createAccount();
   await fillProfile("quill", "Quill");
   await heading(en["feed.emptyTitle"]);
@@ -202,24 +210,95 @@ it("says before signing out that a post whose answer was lost cannot be sent aga
   hub.queue("PUT /posts/{post_id}", "lost");
   await fireEvent.changeText(await screen.findByLabelText(en["compose.label"]), "Maybe sent");
   await fireEvent.press(await button(en["compose.post"]));
-  await screen.findByText(en["compose.unknown"]);
+  await screen.findByText(en["compose.wait.network"]);
   await act(() => router.navigate("/account"));
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));
   expect(await screen.findByText(en["account.confirmUnsent"])).toBeOnTheScreen();
   expect(screen.queryByText(en["account.confirm"])).toBeNull();
+  // The hub has no such post, by its clock 60 seconds after the copy left:
+  // a copy may still arrive for 371 seconds after it.
+  hub.queue("GET /posts/{post_id}", {
+    ...problem(404, "post_not_found"),
+    headers: { Date: "Fri, 15 Jan 2027 08:01:00 GMT" },
+  });
+  const signOuts = await screen.findAllByRole("button", { name: en["account.signOut"] });
+  await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
+  expect(await screen.findByText(/Try again in 6 minutes\./)).toBeOnTheScreen();
+  expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
+  expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(0);
+
+  // Waiting is not the only way: the person may sign out now, and is told
+  // what that means.
+  expect(screen.getByText(en["account.signOutAnywayBody"])).toBeOnTheScreen();
+  const asked = hub.count("GET /posts/{post_id}");
+  await fireEvent.press(await button(en["account.signOutAnyway"]));
+  expect(await screen.findByTestId("signed-out")).toBeOnTheScreen();
+  expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(1);
+  // Nothing more was given up: the post was left as it was.
+  expect(hub.count("GET /posts/{post_id}")).toBe(asked);
 });
 
-it("closes the sign-out question when the post at stake is published while it is open", async () => {
+it("gives up a post with photos that nothing signed yet before signing out", async () => {
   const device = newDevice();
   const hub = fakeHub(crypto);
-  const stored = deferred<void>();
+  // The grant never comes back: the post waits with its copy made and
+  // nothing signed or uploaded.
+  const environment = environmentFor(
+    device,
+    {
+      hubRootKey,
+      fetch: async (input, init) => {
+        if (input.includes("/media/grants")) throw new TypeError("offline");
+        return hub.fetch(input, init);
+      },
+    },
+    {
+      pickPhotos: async () => [{ name: "hill.png", blob: new Blob([png(160, 120, 1)]) }],
+      encodePhoto: nodePhotoEncoder(),
+    },
+  );
+  await renderApp(device, hub, { environment });
+  await createAccount();
+  await fillProfile("quill", "Quill");
+  await heading(en["feed.emptyTitle"]);
+  await act(() => router.navigate("/create"));
+  await fireEvent.press(await button(en["compose.addPhotos"]));
+  await screen.findByLabelText("Photo 1 of 1, no description yet");
+  await fireEvent.press(await button(en["compose.post"]));
+  await screen.findByText(en["compose.wait.network"]);
+  await act(() => router.navigate("/account"));
+  await heading(en["account.title"]);
+  await fireEvent.press(await button(en["account.signOut"]));
+  expect(await screen.findByText(en["account.confirmUnsent"])).toBeOnTheScreen();
+  const signOuts = await screen.findAllByRole("button", { name: en["account.signOut"] });
+  await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
+  expect(await heading(en["signedOut.title"])).toBeOnTheScreen();
+  expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(1);
+  // Nothing was registered or posted, so giving it up asked the hub nothing.
+  expect(
+    hub.requests.filter(
+      (r) =>
+        r.path.startsWith("/media") || (r.path.startsWith("/posts/") && r.path !== "/posts/feed"),
+    ),
+  ).toEqual([]);
+});
+
+it("closes the sign-out question when the post at stake ends while it is open", async () => {
+  const device = newDevice();
+  const hub = fakeHub(crypto);
+  const answered = deferred<void>();
   const environment = environmentFor(device, {
     hubRootKey,
     fetch: async (input, init) => {
       if ((init.method ?? "GET").toUpperCase() === "PUT" && input.includes("/posts/")) {
-        await stored.promise;
-        return new Response("{}", { status: 201, headers: { "Content-Type": "application/json" } });
+        await answered.promise;
+        // Published once and deleted since: nothing is left to send.
+        const deleted = problem(409, "post_deleted");
+        return new Response(JSON.stringify(deleted.body), {
+          status: deleted.status,
+          headers: { "Content-Type": "application/problem+json" },
+        });
       }
       return hub.fetch(input, init);
     },
@@ -235,7 +314,7 @@ it("closes the sign-out question when the post at stake is published while it is
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));
   expect(await screen.findByText(en["account.confirmUnsent"])).toBeOnTheScreen();
-  await act(async () => stored.resolve());
+  await act(async () => answered.resolve());
   await waitFor(() => expect(screen.queryByText(en["account.confirmUnsent"])).toBeNull());
   // The question does not turn into the other one under the person's finger.
   expect(screen.queryByText(en["account.confirm"])).toBeNull();

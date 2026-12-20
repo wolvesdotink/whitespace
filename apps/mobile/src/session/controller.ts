@@ -9,12 +9,20 @@ import {
   type FetchFunction,
 } from "@whitespace/api-client";
 import type {
+  Abandoned,
+  AbandonOptions,
   AccountRecord,
+  AspectRatioCode,
   Clock,
   CreateAccountResult,
+  DraftBlock,
   ExportRequest,
+  MemoryPendingStore,
+  PendingPost,
   ProviderAddresses,
   ProviderGate,
+  PublishOptions,
+  PublishResult,
   RootKey,
   SecretStore,
   Session,
@@ -22,6 +30,12 @@ import type {
   WhitespaceCrypto,
 } from "@whitespace/crypto";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
+import {
+  type PhotoEncoder,
+  type PhotoPrep,
+  type PickedPhoto,
+  preparePhoto,
+} from "../photos/prepare";
 import {
   checkBundle,
   EXPORT_MEDIA_TYPE,
@@ -35,7 +49,6 @@ import {
   problemOf,
   problemOfDeletion,
   problemOfExport,
-  problemOfSigning,
   problemOfThrown,
 } from "./problems";
 import type { GoneReason, OnboardingStep } from "./progress";
@@ -71,9 +84,6 @@ export type Post =
   /** A post that verified but has no text or image block, which the app cannot show yet. */
   | { readonly id: string; readonly kind: "unsupported"; readonly author: string };
 
-/** A post whose signature verified, so its author is the account that signed it. */
-export type VerifiedPost = Exclude<Post, { readonly kind: "unverified" }>;
-
 export type PostsPage = {
   readonly posts: readonly Post[];
   /** The cursor of the next page, or `null` after the last one. */
@@ -101,15 +111,52 @@ export type LikersPage = {
   readonly nextCursor: string | null;
 };
 
+/** One photo of a post the composer holds: the copy it publishes, and how the post shows it. */
+export type ComposedPhoto = {
+  /** The content id of the copy's bytes, hex. */
+  readonly contentId: string;
+  readonly size: number;
+  readonly mediaType: string;
+  readonly width: number;
+  readonly height: number;
+  readonly aspect: AspectRatioCode;
+  /** As the person typed it: the session constructs it as it does the text. */
+  readonly altText: string;
+};
+
 /**
- * A text post signed by this device and not yet answered for good. Its id
- * is the content id of the envelope, signature included, so the same bytes
- * sent again are the same post, and the hub answers a copy with the first
- * record. Signing the same text again would make another post.
+ * A post as the composer holds it. Its blocks are the photos in their
+ * order, then the text, if any is left after construction.
  */
-export type SignedText = {
-  readonly postId: string;
-  readonly body: components["schemas"]["NewPost"];
+export type ComposedPost = {
+  /** As the person typed it. */
+  readonly text: string;
+  readonly language: string | null;
+  readonly photos: readonly ComposedPhoto[];
+};
+
+/** Why the client core does not take a post: its code, and the block at fault counted from 0. */
+export type PostFault = { readonly code: string; readonly block: number | null };
+
+export type PreparedPost =
+  | { readonly ok: true; readonly pending: PendingPost }
+  | { readonly ok: false; readonly fault: PostFault };
+
+/** What a run of `publishPost` needs beyond what the session holds. */
+export type PublishRun = Pick<
+  PublishOptions,
+  "pending" | "bytes" | "save" | "signal" | "onProgress"
+>;
+
+/** What `abandonPost` needs beyond what the session holds. */
+export type AbandonRun = Pick<AbandonOptions, "pending" | "save" | "signal">;
+
+/** Picking photos and writing the copies a post publishes, on a platform that can. */
+export type PhotoKit = {
+  /** The platform's picker: the files the person chose, in their order, or none. */
+  pick(): Promise<readonly PickedPhoto[]>;
+  /** The copy of a picked file in the frame `aspect`, or in the nearest one (`preparePhoto`). */
+  prepare(source: Blob, aspect: AspectRatioCode | null): Promise<PhotoPrep>;
 };
 
 export type Outcome<T> =
@@ -126,14 +173,6 @@ export interface AccountApi {
   readOwnNumbers(): Promise<Outcome<OwnNumbers>>;
   /** One page of the account's posts, newest first. `null` for the first page. */
   readPosts(cursor: string | null): Promise<Outcome<PostsPage>>;
-  /**
-   * One of the account's own posts by its id, verified against the own root
-   * key, or `null` if the hub answers that it serves no post with this id:
-   * one it never published, or one deleted since. A post that does not
-   * verify, or another post than the one asked for, is a problem, not an
-   * answer, so the caller can take a post for the one it asked for.
-   */
-  readOwnPost(postId: string): Promise<Outcome<VerifiedPost | null>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
@@ -170,13 +209,30 @@ export interface AccountApi {
    */
   readLikers(postId: string, cursor: string | null): Promise<Outcome<LikersPage | null>>;
   /**
-   * Signs a text post with this device's key, after the text construction
-   * of the posts protocol (section 9.1). A refusal of the publish rule comes
-   * back as a `post_text` problem, before anything is sent.
+   * The post the composer holds as a new pending post (`preparePost` of
+   * `@whitespace/crypto`), or, given `from`, as the next value of that one
+   * (`revisePost`), which keeps what `from` uploaded of the photos that
+   * stay. The text and each alt text go through the text construction of
+   * the posts protocol (section 9.1) first, and the client core then runs
+   * every check `signPost` will run, so a fault shows before anything is
+   * sent.
    */
-  signText(text: string, language: string | null): Outcome<SignedText>;
-  /** Sends a signed post. Sending the same one again is safe. */
-  publish(post: SignedText): Promise<Outcome<null>>;
+  preparePost(post: ComposedPost, from: PendingPost | null): PreparedPost;
+  /**
+   * Advances a pending post with this device's key (`publishPost`):
+   * uploads, registration, publication. Once the session has ended, it
+   * sends nothing and answers `aborted`.
+   */
+  publishPost(run: PublishRun): Promise<PublishResult>;
+  /** Gives a pending post up at the hub (`abandonPost`). */
+  abandonPost(run: AbandonRun): Promise<Abandoned>;
+  /** A new store of one pending post in memory, for this tab (`MemoryPendingStore`). */
+  pendingStore(): MemoryPendingStore;
+  /**
+   * Picking photos and writing their copies, where the platform can: the
+   * web build. The native builds have neither yet, and offer text alone.
+   */
+  readonly photos?: PhotoKit;
   /** Deletes one of the account's posts. Deleting it twice is safe. */
   deletePost(postId: string): Promise<Outcome<null>>;
   /**
@@ -612,8 +668,12 @@ export class SessionController {
    * the screen shows why. A hub that answers 404 `unknown_account` or 410
    * `account_deleted` has no key left to revoke, so the device signs out
    * locally.
+   *
+   * `prepare` runs first, once the record checks out: the composer gives up
+   * its pending post there, while the hub still accepts this device's
+   * deletions. A problem it answers keeps the device signed in with it.
    */
-  signOut(): Promise<void> {
+  signOut(prepare?: () => Promise<Problem | null>): Promise<void> {
     return this.#action("signed_in", async (env) => {
       const state = this.#state;
       const session = this.#session;
@@ -636,6 +696,14 @@ export class SessionController {
         record.account !== state.account
       ) {
         await this.#settle({ resumePending: false });
+        return;
+      }
+      const unfinished =
+        prepare === undefined
+          ? null
+          : await prepare().catch((): Problem => ({ kind: "unexpected" }));
+      if (unfinished !== null) {
+        this.#set({ ...state, busy: null, problem: unfinished });
         return;
       }
       let accepted: boolean;
@@ -1203,9 +1271,9 @@ export class SessionController {
     /**
      * Verifies the account's own posts against the root key the store holds,
      * so the viewer state is built only while the store holds this
-     * account's record. `postId` binds the check to the post asked for.
+     * account's record.
      */
-    const verifyOwn = async (page: PostsToVerify, postId?: string): Promise<Outcome<Post[]>> => {
+    const verifyOwn = async (page: PostsToVerify): Promise<Outcome<Post[]>> => {
       if (!live() || !(await stored())) {
         // Another tab changed the record: read it, as for its message.
         this.#heard();
@@ -1214,7 +1282,7 @@ export class SessionController {
       try {
         const viewer = await this.#viewerFor(env, crypto, account);
         addCertificates(env.core, viewer, page);
-        const posts = verifyPage(env.core, viewer, lookupOf(viewer), account, page, postId);
+        const posts = verifyPage(env.core, viewer, lookupOf(viewer), account, page);
         // Not after the record left this tab or the store: the slot then
         // belongs to another account, or to none. Another tab can still
         // replace the record between this read and the save; the new
@@ -1281,24 +1349,6 @@ export class SessionController {
         return posts.ok
           ? { ok: true, value: { posts: posts.value, nextCursor: answer.data.next_cursor ?? null } }
           : posts;
-      },
-      readOwnPost: async (postId) => {
-        const answer = await hub.get("/posts/{post_id}", { path: { post_id: postId } });
-        if (!answer.ok) {
-          const error = answer.error;
-          if (error.kind === "problem" && error.status === 404 && error.is("post_not_found")) {
-            return { ok: true, value: null };
-          }
-          return { ok: false, problem: problemOf(error) };
-        }
-        const { directory, ...served } = answer.data;
-        const verified = await verifyOwn({ posts: [served], directory }, postId);
-        if (!verified.ok) return verified;
-        const [post] = verified.value;
-        // The id asked for is bound in the check, so a post that verifies is that post.
-        return post === undefined || post.kind === "unverified"
-          ? { ok: false, problem: { kind: "unexpected" } }
-          : { ok: true, value: post };
       },
       readPostsOf: async (other, cursor) => {
         if (other === account) return api.readPosts(cursor);
@@ -1484,39 +1534,69 @@ export class SessionController {
           value: { total, accounts, nextCursor: answer.data.next_cursor ?? null },
         };
       },
-      signText: (text, language) => {
-        const session = this.#session;
-        if (!live() || session === undefined || session.accountText !== account) {
-          return { ok: false, problem: { kind: "unexpected" } };
+      preparePost: (post, from) => {
+        const encoder = new TextEncoder();
+        const blocks: DraftBlock[] = [];
+        for (const [index, photo] of post.photos.entries()) {
+          const altText = constructText(photo.altText);
+          // The format rule bounds an alt text to 65535 bytes of UTF-8, as a text.
+          if (encoder.encode(altText).length > MAX_TEXT_BYTES) {
+            return { ok: false, fault: { code: "too_long", block: index } };
+          }
+          blocks.push({
+            kind: "image",
+            image: {
+              contentId: env.core.fromHex(photo.contentId),
+              size: photo.size,
+              mediaType: photo.mediaType,
+              width: photo.width,
+              height: photo.height,
+              aspectRatio: photo.aspect,
+              ...(altText !== "" && { altText }),
+            },
+          });
         }
-        const constructed = constructText(text);
+        const text = constructText(post.text);
         // The format rule bounds a text to 65535 bytes of UTF-8 (posts
         // protocol section 9.5); the core would refuse it as malformed.
-        if (new TextEncoder().encode(constructed).length > MAX_TEXT_BYTES) {
-          return { ok: false, problem: { kind: "post_text", code: "too_long" } };
+        if (encoder.encode(text).length > MAX_TEXT_BYTES) {
+          return { ok: false, fault: { code: "too_long", block: blocks.length } };
         }
+        if (text !== "") blocks.push({ kind: "text", text });
+        const draft = { blocks, ...(post.language !== null && { language: post.language }) };
         try {
-          const signed = session.signPost(
-            {
-              blocks: [{ kind: "text", text: constructed }],
-              ...(language !== null && { language }),
-            },
-            { createdAt: env.core.unixSecondsFromMillis(this.#now()) },
-          );
-          return { ok: true, value: { postId: signed.postIdText, body: signed.body } };
-        } catch (error: unknown) {
-          return { ok: false, problem: problemOfSigning(error) };
+          const prepared =
+            from === null
+              ? env.core.preparePost(crypto, draft)
+              : env.core.revisePost(crypto, from, draft);
+          if (prepared.ok) return prepared;
+          const { fault } = prepared;
+          return {
+            ok: false,
+            fault: { code: fault.code, block: "block" in fault ? fault.block : null },
+          };
+        } catch {
+          return { ok: false, fault: { code: "unexpected", block: null } };
         }
       },
-      publish: async (post) => {
-        const answer = await hub.put("/posts/{post_id}", {
-          path: { post_id: post.postId },
-          body: post.body,
+      publishPost: async (run) => {
+        const session = this.#session;
+        // The hub hands out account ids, so only the record says that the
+        // session is still this API's.
+        if (!live() || session === undefined || session.accountText !== account) {
+          return { kind: "aborted", pending: run.pending };
+        }
+        return env.core.publishPost({
+          ...run,
+          crypto,
+          session,
+          client: hub,
+          fetch: env.fetch,
+          clock: this.#clock(env),
         });
-        return answer.ok
-          ? { ok: true, value: null }
-          : { ok: false, problem: problemOf(answer.error, "post") };
       },
+      abandonPost: (run) => env.core.abandonPost({ ...run, client: hub, clock: this.#clock(env) }),
+      pendingStore: () => new env.core.MemoryPendingStore(),
       deletePost: async (postId) => {
         const answer = await hub.delete("/posts/{post_id}", { path: { post_id: postId } });
         if (answer.ok) return { ok: true, value: null };
@@ -1592,6 +1672,10 @@ export class SessionController {
           bundle?.fill(0);
         }
       },
+      ...(env.pickPhotos !== undefined &&
+        env.encodePhoto !== undefined && {
+          photos: photoKit(env.pickPhotos, env.encodePhoto, (bytes) => crypto.contentIdText(bytes)),
+        }),
       readImage: (image, signal, gate) => {
         if (!live()) return Promise.resolve({ kind: "aborted" });
         return readImage(
@@ -1920,7 +2004,6 @@ function verifyPage(
   addresses: ProviderAddresses,
   account: string | null,
   page: PostsToVerify,
-  postId?: string,
 ): Post[] {
   const accountBytes = account === null ? undefined : core.fromHex(account);
   let standings: Uint8Array[] | undefined;
@@ -1935,7 +2018,6 @@ function verifyPage(
         ...(view.manifest != null && { manifest: core.fromBase64(view.manifest) }),
         standings,
         ...(accountBytes !== undefined && { requestedAccount: accountBytes }),
-        ...(postId !== undefined && { requestedPost: core.fromHex(postId) }),
       });
       const images = core.imagesOf(post, view.display_hints);
       const parts = post.blocks.flatMap((block, index): PostPart[] => {
@@ -2064,6 +2146,15 @@ function checkedProfile(
 
 /** The most bytes of UTF-8 one text block can hold (posts protocol section 9.5). */
 const MAX_TEXT_BYTES = 65_535;
+
+/** The platform's picker and encoder, with the content id of the client core. */
+function photoKit(
+  pick: () => Promise<readonly PickedPhoto[]>,
+  encode: PhotoEncoder,
+  contentId: (bytes: Uint8Array) => string,
+): PhotoKit {
+  return { pick, prepare: (source, aspect) => preparePhoto(source, aspect, { encode, contentId }) };
+}
 
 /**
  * The text construction of the posts protocol (sections 9.1 and 9.1.1),

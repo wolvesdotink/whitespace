@@ -25,8 +25,10 @@ const ALLOWED: Record<string, readonly string[]> = {
     "state/accountStores.ts",
     "testing/memoryApi.ts",
   ],
-  // Saving an export and the decoder make object URLs; nothing else does.
-  createObjectURL: ["session/environment.ts", "images/webDecoder.ts"],
+  // Saving an export, the decoder and the composer's encoder make object
+  // URLs; nothing else does. The composer's copies are its own photos, not
+  // images of posts: its draft store frees each address (state/draft.ts).
+  createObjectURL: ["session/environment.ts", "images/webDecoder.ts", "photos/webPhotos.ts"],
 };
 
 function sources(directory: string): string[] {

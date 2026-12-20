@@ -10,6 +10,7 @@ import {
   PUBLISH_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
   timedFetch,
+  uploadTimeout,
 } from "../session/transport";
 
 /** A fetch that never answers, and rejects as browsers do when its signal aborts. */
@@ -45,7 +46,7 @@ describe("timedFetch", () => {
     expect(signals[0]?.aborted).toBe(false);
     await jest.advanceTimersByTimeAsync(1);
     expect(signals[0]?.aborted).toBe(true);
-    expect(await outcome).toMatchObject({ name: "AbortError" });
+    expect(await outcome).toMatchObject({ name: "TimeoutError" });
   });
 
   it.each([
@@ -53,6 +54,7 @@ describe("timedFetch", () => {
     ["DELETE", "https://hub.example/posts/abc", REQUEST_TIMEOUT_MS],
     ["PUT", "https://hub.example/profiles/me", REQUEST_TIMEOUT_MS],
     ["PUT", "https://hub.example/posts/abc", PUBLISH_TIMEOUT_MS],
+    ["POST", "https://provider.example/v1/uploads", uploadTimeout(0)],
     ["POST", `https://hub.example/identity/accounts/${"a".repeat(32)}/export`, EXPORT_TIMEOUT_MS],
     [
       "POST",
@@ -66,7 +68,26 @@ describe("timedFetch", () => {
     expect(signals[0]?.aborted).toBe(false);
     await jest.advanceTimersByTimeAsync(1);
     expect(signals[0]?.aborted).toBe(true);
-    expect(await outcome).toMatchObject({ name: "AbortError" });
+    expect(await outcome).toMatchObject({ name: "TimeoutError" });
+  });
+
+  it("gives an upload 30 seconds and one more second for each 8 KiB of its body", async () => {
+    expect(uploadTimeout(0)).toBe(30_000);
+    expect(uploadTimeout(8192)).toBe(31_000);
+    expect(uploadTimeout(8193)).toBe(31_001);
+    // A copy of the longest side, about 2 MB, still has over four minutes.
+    expect(uploadTimeout(2_000_000)).toBeGreaterThan(4 * 60_000);
+    const { fetch, signals } = hanging();
+    const body = new Uint8Array(81_920);
+    const outcome = timedFetch(undefined, fetch)("https://provider.example/v1/uploads", {
+      method: "POST",
+      body,
+    }).catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(40_000 - 1);
+    expect(signals[0]?.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(await outcome).toMatchObject({ name: "TimeoutError" });
   });
 
   it("ends a request when the caller's own signal aborts", async () => {
@@ -110,10 +131,30 @@ describe("timedFetch", () => {
     await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
     const answer = await reading;
     if (answer.ok) throw new Error("expected a failure");
+    // Not aborted: `publishPost` reads an aborted call as one the person stopped.
+    expect(answer.error).toMatchObject({ kind: "network", aborted: false });
     const problem = problemOf(answer.error);
     expect(problem).toEqual({ kind: "unreachable" });
     expect(MESSAGES.en[messageOf(problem).id]).toBe(
       "Whitespace did not answer. Check your connection and try again.",
     );
   });
+});
+
+it("reports a call the caller's signal stopped as aborted, through the API client", async () => {
+  const { fetch } = hanging();
+  const hub = createApiClient({
+    baseUrl: "https://hub.example",
+    fetch: timedFetch(REQUEST_TIMEOUT_MS, fetch),
+  });
+  const caller = new AbortController();
+  const reading = hub.get("/posts/by-account/{account}", {
+    path: { account: "a".repeat(32) },
+    query: {},
+    signal: caller.signal,
+  });
+  caller.abort();
+  const answer = await reading;
+  if (answer.ok) throw new Error("expected a failure");
+  expect(answer.error).toMatchObject({ kind: "network", aborted: true });
 });

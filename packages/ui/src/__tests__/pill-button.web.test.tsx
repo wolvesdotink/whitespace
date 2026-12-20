@@ -151,4 +151,13 @@ describe("PillButton on the web", () => {
     await click(pill);
     expect(onPress).toHaveBeenCalledTimes(1);
   });
+
+  it("says whether it is the chosen one as pressed, and nothing when it is no toggle", async () => {
+    const pill = await show(<PillButton testID="pill" label="1:1" active onPress={() => {}} />);
+    expect(pill.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => root?.unmount());
+    container?.remove();
+    const plain = await show(<PillButton testID="pill" label="Post" onPress={() => {}} />);
+    expect(plain.hasAttribute("aria-pressed")).toBe(false);
+  });
 });

@@ -1,0 +1,172 @@
+// From a picked file to the copy the composer publishes. The picked file is
+// a stranger's input to the page's decoder, so it is bounded before any
+// decoder sees it: by its first bytes, its size and the pixel count its own
+// header states. The copy is always new: decoded, turned by its
+// orientation, cropped, scaled and encoded again by the platform, so none
+// of the file's own bytes, and none of its metadata, can reach an upload.
+
+import type { AspectRatioCode } from "@whitespace/crypto";
+import { headerSize } from "../images/header";
+import {
+  type Crop,
+  cropFor,
+  type DecodedType,
+  decodable,
+  matches,
+  nearestAspect,
+  type OtherFormat,
+  PICK_MAX_BYTES,
+  PUBLISH_SHORT_SIDE,
+  PUBLISH_TYPE,
+  sniff,
+} from "./plan";
+
+/** A file the person picked, as the platform's picker hands it over. */
+export type PickedPhoto = { readonly name: string; readonly blob: Blob };
+
+/**
+ * A copy the platform's encoder wrote from decoded pixels: a JPEG of
+ * `width` by `height`, with an address to draw it until `release`.
+ */
+export type EncodedPhoto = {
+  readonly blob: Blob;
+  readonly width: number;
+  readonly height: number;
+  readonly uri: string;
+  readonly release: () => void;
+};
+
+/**
+ * Decodes `source` as `mediaType`, turned by its orientation as viewers
+ * turn it, asks `crop` for the part to keep from the size it decoded, and
+ * writes that part as a new JPEG (`PUBLISH_TYPE`) of `outWidth` by
+ * `outHeight`, with no metadata of the source. Resolves `null` when it cannot decode or
+ * encode. The web build's is in `webPhotos.ts`; the native builds have
+ * none yet, and then the composer offers no photos.
+ */
+export type PhotoEncoder = (
+  source: Blob,
+  mediaType: DecodedType,
+  crop: (width: number, height: number) => Crop,
+) => Promise<EncodedPhoto | null>;
+
+/** A copy ready to publish, as an image block describes its original. */
+export type PreparedPhoto = {
+  /** The content id of `blob`'s bytes, hex, from the client core. */
+  readonly contentId: string;
+  readonly size: number;
+  readonly mediaType: typeof PUBLISH_TYPE;
+  readonly width: number;
+  readonly height: number;
+  readonly aspect: AspectRatioCode;
+  /** The bytes `publishPost` asks for by content id: the encoder's, never the picked file's. */
+  readonly blob: Blob;
+  readonly uri: string;
+  readonly release: () => void;
+};
+
+/** Why a picked file does not become a photo of the post. */
+export type PhotoRefusal =
+  /** Its first bytes are no image format the app knows. */
+  | { readonly kind: "not_image" }
+  /** An image format the hub does not scan, which the composer does not decode either. */
+  | { readonly kind: "format"; readonly format: OtherFormat }
+  /** More than `PICK_MAX_BYTES`. */
+  | { readonly kind: "too_large" }
+  /** A header that states more pixels than the hub's limit. */
+  | { readonly kind: "too_many_pixels" }
+  /** A copy whose shorter side would be under `PUBLISH_SHORT_SIDE`. */
+  | { readonly kind: "too_small" }
+  /** A header that does not parse, or a file the platform could not decode or encode. */
+  | { readonly kind: "undecodable" };
+
+export type PhotoPrep =
+  | { readonly ok: true; readonly photo: PreparedPhoto }
+  | { readonly ok: false; readonly refusal: PhotoRefusal };
+
+export type PhotoTools = {
+  readonly encode: PhotoEncoder;
+  /** The content id of bytes, hex: `contentIdText` of the client core. */
+  readonly contentId: (bytes: Uint8Array) => string;
+};
+
+/** Enough of the start of a file to tell its format, an SVG's opening tag included. */
+const HEAD_BYTES = 1024;
+
+/**
+ * The copy of `source` in the frame `aspect`, or in the frame nearest to
+ * the photo's own shape when `aspect` is null, cropped around the centre.
+ */
+export async function preparePhoto(
+  source: Blob,
+  aspect: AspectRatioCode | null,
+  tools: PhotoTools,
+): Promise<PhotoPrep> {
+  const head = new Uint8Array(await source.slice(0, HEAD_BYTES).arrayBuffer());
+  const kind = sniff(head);
+  switch (kind.kind) {
+    case "unknown":
+      return { ok: false, refusal: { kind: "not_image" } };
+    case "other":
+      return { ok: false, refusal: { kind: "format", format: kind.format } };
+    case "decodable":
+      break;
+  }
+  if (source.size > PICK_MAX_BYTES) return { ok: false, refusal: { kind: "too_large" } };
+  const bytes = new Uint8Array(await source.arrayBuffer());
+  const stated = headerSize(bytes, kind.mediaType);
+  if (stated === null || stated.width === 0 || stated.height === 0) {
+    return { ok: false, refusal: { kind: "undecodable" } };
+  }
+  if (!decodable(stated.width, stated.height)) {
+    return { ok: false, refusal: { kind: "too_many_pixels" } };
+  }
+  const asked: { plan?: { readonly aspect: AspectRatioCode; readonly crop: Crop } } = {};
+  const encoded = await tools.encode(
+    new Blob([bytes], { type: kind.mediaType }),
+    kind.mediaType,
+    (width, height) => {
+      const frame = aspect ?? nearestAspect(width, height);
+      const crop = cropFor(width, height, frame);
+      asked.plan = { aspect: frame, crop };
+      return crop;
+    },
+  );
+  if (encoded === null) return { ok: false, refusal: { kind: "undecodable" } };
+  // The encoder must have asked for the crop and written exactly it, or
+  // the block would state a frame the pixels do not have.
+  const plan = asked.plan;
+  if (
+    plan === undefined ||
+    encoded.width !== plan.crop.outWidth ||
+    encoded.height !== plan.crop.outHeight ||
+    !matches(encoded.width, encoded.height, plan.aspect)
+  ) {
+    encoded.release();
+    return { ok: false, refusal: { kind: "undecodable" } };
+  }
+  if (Math.min(encoded.width, encoded.height) < PUBLISH_SHORT_SIDE) {
+    encoded.release();
+    return { ok: false, refusal: { kind: "too_small" } };
+  }
+  const written = new Uint8Array(await encoded.blob.arrayBuffer());
+  const check = sniff(written);
+  if (check.kind !== "decodable" || check.mediaType !== PUBLISH_TYPE) {
+    encoded.release();
+    return { ok: false, refusal: { kind: "undecodable" } };
+  }
+  return {
+    ok: true,
+    photo: {
+      contentId: tools.contentId(written),
+      size: written.length,
+      mediaType: PUBLISH_TYPE,
+      width: encoded.width,
+      height: encoded.height,
+      aspect: plan.aspect,
+      blob: encoded.blob,
+      uri: encoded.uri,
+      release: encoded.release,
+    },
+  };
+}
