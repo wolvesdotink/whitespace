@@ -1,0 +1,386 @@
+//! The module's reads and writes in the schema `moderation`.
+//!
+//! A report runs at `READ COMMITTED` and takes its locks in this order:
+//! the post id through [`PublishedPosts::lock_post`], the reporter's
+//! standing through [`AccountStanding::lock_standing`], then the post's
+//! open case row. The case row is taken by one statement that opens the
+//! case or finds the open one, so two reports of a post at the same moment
+//! make one case, and two reports of one account wait for each other and
+//! converge on the first. A case read writes its staff log entry last,
+//! on its own transaction.
+
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use ws_core::{
+    AccountStanding, PublishedPosts, StaffAction, StaffCaller, StaffLog, StaffLogEntry,
+    StaffResource, Standing,
+};
+use ws_protocol::{AccountId, ContentId};
+
+use crate::error::{Code, Failure};
+use crate::{CaseState, Category, ContentKind, Ground};
+
+/// A report as the route checked it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Report {
+    pub(crate) post_id: ContentId,
+    pub(crate) category: Category,
+    pub(crate) ground: Ground,
+    pub(crate) explanation: String,
+    /// The reporter's name and email address, for a report on the ground
+    /// `illegal` outside the category `child_sexual_abuse`.
+    pub(crate) contact: Option<(String, String)>,
+}
+
+/// A report the hub holds: its id and when the hub received it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Received {
+    pub(crate) report_id: [u8; 16],
+    pub(crate) received_at: i64,
+}
+
+/// What a report did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// The hub took the report now.
+    New(Received),
+    /// The caller had reported the post in its open case before.
+    Existing(Received),
+}
+
+async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+fn random_id() -> Result<[u8; 16], Failure> {
+    ws_crypto::random_bytes().map_err(|_| Failure::Internal("no random bytes"))
+}
+
+/// Takes the report of `reporter`: opens the post's case or joins its open
+/// one, and stores the report, or finds the reporter's earlier report in
+/// that case.
+pub(crate) async fn report(
+    pool: &PgPool,
+    posts: &dyn PublishedPosts,
+    standing: &dyn AccountStanding,
+    reporter: &AccountId,
+    report: &Report,
+) -> Result<Outcome, Failure> {
+    let mut tx = begin(pool).await?;
+    let Some(author) = posts.lock_post(&mut tx, &report.post_id).await? else {
+        return Err(Failure::refuse(
+            Code::PostNotFound,
+            "No published post has this id.",
+        ));
+    };
+    let standings = standing
+        .lock_standing(&mut tx, std::slice::from_ref(reporter))
+        .await?;
+    if standings.first() == Some(&Standing::Deleted) {
+        return Err(Failure::refuse(
+            Code::AccountDeleted,
+            "The hub deleted this account.",
+        ));
+    }
+    // The database clock in whole seconds since the Unix epoch.
+    let now: i64 = sqlx::query_scalar("SELECT floor(extract(epoch FROM now()))::bigint")
+        .fetch_one(&mut *tx)
+        .await?;
+    // A no-op update on the conflict returns the open case and locks it.
+    let case_id: Vec<u8> = sqlx::query_scalar(
+        "INSERT INTO moderation.cases (case_id, kind, author, content_id, state, opened_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (kind, content_id) WHERE state = 'open'
+         DO UPDATE SET state = moderation.cases.state
+         RETURNING case_id",
+    )
+    .bind(&random_id()?[..])
+    .bind(ContentKind::Post.as_str())
+    .bind(&author.as_bytes()[..])
+    .bind(&report.post_id.to_bytes()[..])
+    .bind(CaseState::Open.as_str())
+    .bind(now)
+    .fetch_one(&mut *tx)
+    .await?;
+    let (name, email) = report.contact.clone().unzip();
+    let inserted: Option<(Vec<u8>, i64)> = sqlx::query_as(
+        "INSERT INTO moderation.reports
+             (report_id, case_id, reporter, received_at, category, ground, explanation, name, email)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (case_id, reporter) DO NOTHING
+         RETURNING report_id, received_at",
+    )
+    .bind(&random_id()?[..])
+    .bind(&case_id)
+    .bind(&reporter.as_bytes()[..])
+    .bind(now)
+    .bind(report.category.as_str())
+    .bind(report.ground.as_str())
+    .bind(&report.explanation)
+    .bind(name)
+    .bind(email)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let outcome = match inserted {
+        Some(row) => Outcome::New(received(row)?),
+        None => {
+            let row: (Vec<u8>, i64) = sqlx::query_as(
+                "SELECT report_id, received_at FROM moderation.reports
+                 WHERE case_id = $1 AND reporter = $2",
+            )
+            .bind(&case_id)
+            .bind(&reporter.as_bytes()[..])
+            .fetch_one(&mut *tx)
+            .await?;
+            Outcome::Existing(received(row)?)
+        }
+    };
+    tx.commit().await?;
+    Ok(outcome)
+}
+
+fn received((report_id, received_at): (Vec<u8>, i64)) -> Result<Received, Failure> {
+    Ok(Received {
+        report_id: id16(report_id)?,
+        received_at,
+    })
+}
+
+pub(crate) fn id16(bytes: Vec<u8>) -> Result<[u8; 16], Failure> {
+    <[u8; 16]>::try_from(bytes).map_err(|_| Failure::Internal("a stored id is not 16 bytes"))
+}
+
+/// What a case names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Content {
+    pub(crate) kind: ContentKind,
+    pub(crate) author: AccountId,
+    pub(crate) post_id: ContentId,
+}
+
+/// A case as the queue lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Queued {
+    pub(crate) case_id: [u8; 16],
+    pub(crate) content: Content,
+    pub(crate) opened_at: i64,
+    pub(crate) reports: i64,
+    pub(crate) illegal: bool,
+    pub(crate) seq: i64,
+}
+
+/// A position in the queue: whether the case has an `illegal` report, and
+/// its seq. The queue sorts by the first, `illegal` before the rest, then
+/// by the second.
+pub(crate) type Position = (bool, i64);
+
+/// Cases a page of the queue holds.
+pub(crate) const PAGE: i64 = 50;
+
+fn content(kind: &str, author: Vec<u8>, content_id: &[u8]) -> Result<Content, Failure> {
+    Ok(Content {
+        kind: ContentKind::parse(kind).ok_or(Failure::Internal("a stored kind is unknown"))?,
+        author: AccountId::from_bytes(id16(author)?),
+        post_id: ContentId::from_bytes(content_id)
+            .map_err(|_| Failure::Internal("a stored post id does not parse"))?,
+    })
+}
+
+/// The columns of a queued case.
+type QueuedRow = (Vec<u8>, String, Vec<u8>, Vec<u8>, i64, i64, bool, i64);
+
+/// Up to [`PAGE`] open cases after `after`, in the queue's order.
+pub(crate) async fn queue(pool: &PgPool, after: Option<Position>) -> Result<Vec<Queued>, Failure> {
+    // Sorting by `NOT illegal` puts the cases with an illegal report first.
+    let (illegal, seq) = after.unwrap_or((true, 0));
+    let rows: Vec<QueuedRow> = sqlx::query_as(
+        "SELECT c.case_id, c.kind, c.author, c.content_id, c.opened_at,
+                count(*), bool_or(r.ground = 'illegal'), c.seq
+         FROM moderation.cases c JOIN moderation.reports r USING (case_id)
+         WHERE c.state = 'open'
+         GROUP BY c.case_id
+         HAVING (NOT bool_or(r.ground = 'illegal'), c.seq) > (NOT $1, $2)
+         ORDER BY NOT bool_or(r.ground = 'illegal'), c.seq
+         LIMIT $3",
+    )
+    .bind(illegal)
+    .bind(seq)
+    .bind(PAGE)
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter()
+        .map(
+            |(case_id, kind, author, content_id, opened_at, reports, illegal, seq)| {
+                Ok(Queued {
+                    case_id: id16(case_id)?,
+                    content: content(&kind, author, &content_id)?,
+                    opened_at,
+                    reports,
+                    illegal,
+                    seq,
+                })
+            },
+        )
+        .collect()
+}
+
+/// A case with its reports, as a moderator reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Case {
+    pub(crate) case_id: [u8; 16],
+    pub(crate) content: Content,
+    pub(crate) state: CaseState,
+    pub(crate) opened_at: i64,
+    pub(crate) reports: Vec<CaseReport>,
+}
+
+/// A report of a case, without the reporter's account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CaseReport {
+    pub(crate) report_id: [u8; 16],
+    pub(crate) received_at: i64,
+    pub(crate) category: Category,
+    pub(crate) ground: Ground,
+    pub(crate) explanation: String,
+    pub(crate) contact: Option<(String, String)>,
+}
+
+/// The columns of a report: id, time, category, ground, explanation, name
+/// and email address.
+pub(crate) type ReportRow = (
+    Vec<u8>,
+    i64,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+);
+
+pub(crate) fn case_report(
+    (report_id, received_at, category, ground, explanation, name, email): ReportRow,
+) -> Result<CaseReport, Failure> {
+    Ok(CaseReport {
+        report_id: id16(report_id)?,
+        received_at,
+        category: Category::parse(&category)
+            .ok_or(Failure::Internal("a stored category is unknown"))?,
+        ground: Ground::parse(&ground).ok_or(Failure::Internal("a stored ground is unknown"))?,
+        explanation,
+        contact: name.zip(email),
+    })
+}
+
+/// The case `case_id` with its reports, oldest first, or `None`. Writes
+/// the entry `case_read` with `caller` to the staff log in the same
+/// transaction, so the read is answered only once its entry committed.
+pub(crate) async fn read_case(
+    pool: &PgPool,
+    log: &dyn StaffLog,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+) -> Result<Option<Case>, Failure> {
+    let mut tx = begin(pool).await?;
+    // Kind, author, content id, state and opened at.
+    type CaseRow = (String, Vec<u8>, Vec<u8>, String, i64);
+    let row: Option<CaseRow> = sqlx::query_as(
+        "SELECT kind, author, content_id, state, opened_at FROM moderation.cases
+         WHERE case_id = $1",
+    )
+    .bind(&case_id[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((kind, author, content_id, state, opened_at)) = row else {
+        return Ok(None);
+    };
+    let reports: Vec<ReportRow> = sqlx::query_as(
+        "SELECT report_id, received_at, category, ground, explanation, name, email
+         FROM moderation.reports WHERE case_id = $1 ORDER BY seq",
+    )
+    .bind(&case_id[..])
+    .fetch_all(&mut *tx)
+    .await?;
+    let case = Case {
+        case_id,
+        content: content(&kind, author, &content_id)?,
+        state: CaseState::parse(&state).ok_or(Failure::Internal("a stored state is unknown"))?,
+        opened_at,
+        reports: reports
+            .into_iter()
+            .map(case_report)
+            .collect::<Result<_, _>>()?,
+    };
+    let entry = StaffLogEntry {
+        action: StaffAction::CaseRead,
+        resource: StaffResource::Case(case_id),
+    };
+    log.append(&mut tx, caller, entry).await?;
+    tx.commit().await?;
+    Ok(Some(case))
+}
+
+/// Reports a page of the export holds.
+pub(crate) const BATCH: i64 = 100;
+
+/// The reports of `account` after the report id `after`, by report id, at
+/// most [`BATCH`], each with the post id its case names.
+pub(crate) async fn export_page(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: &[u8],
+) -> Result<Vec<(ReportRow, Vec<u8>)>, Failure> {
+    // The columns of a report, then the post id.
+    type ExportRow = (
+        Vec<u8>,
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Vec<u8>,
+    );
+    let rows: Vec<ExportRow> = sqlx::query_as(
+        "SELECT r.report_id, r.received_at, r.category, r.ground, r.explanation, r.name,
+                    r.email, c.content_id
+             FROM moderation.reports r JOIN moderation.cases c USING (case_id)
+             WHERE r.reporter = $1 AND r.report_id > $2
+             ORDER BY r.report_id LIMIT $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(after)
+    .bind(BATCH)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, at, category, ground, explanation, name, email, post)| {
+                ((id, at, category, ground, explanation, name, email), post)
+            },
+        )
+        .collect())
+}
+
+/// Takes the account off its reports, in batches, each its own
+/// transaction. The reports stay with their cases. A second run finds
+/// nothing to change.
+pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
+    loop {
+        let count = sqlx::query(
+            "UPDATE moderation.reports SET reporter = NULL WHERE report_id IN (
+                 SELECT report_id FROM moderation.reports WHERE reporter = $1 LIMIT $2)",
+        )
+        .bind(&account.as_bytes()[..])
+        .bind(BATCH)
+        .execute(pool)
+        .await?
+        .rows_affected();
+        if count < BATCH.unsigned_abs() {
+            return Ok(());
+        }
+    }
+}

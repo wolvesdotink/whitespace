@@ -291,6 +291,13 @@ async fn fill(setup: &Setup) -> Filled {
         &setup.call(&gone, "DELETE", &path).await,
         StatusCode::NO_CONTENT,
     );
+    // The deleted account reports the other account's post.
+    let report = json!({"post_id": others, "category": "spam", "ground": "guideline",
+                        "explanation": "The same link again."});
+    let reply = setup
+        .send(setup.signed(&gone, "POST", "/moderation/reports", &report.to_string()))
+        .await;
+    assert_status(&reply, StatusCode::CREATED);
     // A live story, and one the account deleted.
     let live_story = story(setup, &gone, "Out today.").await;
     let deleted_story = story(setup, &gone, "Taken down.").await;
@@ -836,7 +843,15 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     assert_eq!(
         header["sections"],
         json!([
-            "identity", "profiles", "social", "posts", "media", "costs", "comments", "stories"
+            "identity",
+            "profiles",
+            "social",
+            "posts",
+            "media",
+            "costs",
+            "comments",
+            "stories",
+            "moderation"
         ])
     );
     let end = &lines[lines.len() - 1];
@@ -870,6 +885,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("comments", "deleted_comment"),
         ("stories", "story"),
         ("stories", "deleted_story"),
+        ("moderation", "report"),
     ]
     .into_iter()
     .map(|(section, kind)| (section.to_owned(), kind.to_owned()))
@@ -883,7 +899,15 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     let mut sorted = order.clone();
     let rank = |section: &str| {
         [
-            "identity", "profiles", "social", "posts", "media", "costs", "comments", "stories",
+            "identity",
+            "profiles",
+            "social",
+            "posts",
+            "media",
+            "costs",
+            "comments",
+            "stories",
+            "moderation",
         ]
         .iter()
         .position(|s| *s == section)

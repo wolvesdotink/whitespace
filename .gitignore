@@ -27,3 +27,8 @@ Thumbs.db
 
 # Logs
 *.log
+
+# OpenTofu: providers that `tofu init` downloads, and any local state
+.terraform/
+*.tfstate
+*.tfstate.*

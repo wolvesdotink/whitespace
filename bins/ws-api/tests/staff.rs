@@ -1,7 +1,8 @@
 //! Staff in the complete application: one key that is both an account's
 //! device key and a staff key signs for each only in its own domain, and a
 //! hub started with `WS_STAFF_FIRST_OWNER_KEY` lets its first owner enrol
-//! staff. The staff module's own tests cover the rest.
+//! staff, who as a moderator read a case into the log. The staff module's
+//! own tests cover the rest.
 
 mod common;
 
@@ -12,8 +13,8 @@ use common::devices::{Setup, hex, request};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::AccountId;
 use ws_protocol::identity::{HttpRequest, RequestDomain, RequestNonce, RequestSignature};
+use ws_protocol::{AccountId, ContentId};
 use ws_staff::{Chain, FirstOwner};
 
 #[sqlx::test(migrations = false)]
@@ -107,7 +108,7 @@ async fn staff_call(
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_first_owner_of_the_setting_enrols_a_member_and_the_log_holds_it(pool: PgPool) {
+async fn the_first_owner_enrols_a_moderator_who_reads_a_case_and_the_log_holds_both(pool: PgPool) {
     let generate =
         || SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
     let (owner, moderator) = (generate(), generate());
@@ -126,14 +127,43 @@ async fn the_first_owner_of_the_setting_enrols_a_member_and_the_log_holds_it(poo
     let (status, body) =
         staff_call(&setup, by_owner, "POST", "/staff/members", Some(enrolment)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let moderator_id = body["staff"].as_str().unwrap_or_default().to_owned();
+    // A case as a report opens it; the moderation module's tests cover how.
+    let case_id = [0x5c; 16];
+    sqlx::query(
+        "INSERT INTO moderation.cases (case_id, kind, author, content_id, state, opened_at)
+         VALUES ($1, 'post', $2, $3, 'open', 0)",
+    )
+    .bind(&case_id[..])
+    .bind(&[1_u8; 16][..])
+    .bind(&ContentId::of(b"a post").to_bytes()[..])
+    .execute(setup.state.pool())
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let path = format!("/moderation/cases/{}", hex(&case_id));
+    let by_moderator = (&moderator, moderator_id.as_str());
+    let (status, case) = staff_call(&setup, by_moderator, "GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{case}");
     let (status, log) = staff_call(&setup, by_owner, "GET", "/staff/log", None).await;
-    assert_eq!(
+    let entry = |i: usize| {
+        let entry = &log["entries"][i];
         (
-            status,
-            &log["entries"][0]["action"],
-            &log["entries"][0]["resource"]
-        ),
-        (StatusCode::OK, &json!("enrol_member"), &body["staff"])
+            entry["actor"].clone(),
+            entry["action"].clone(),
+            entry["resource"].clone(),
+        )
+    };
+    assert_eq!(status, StatusCode::OK, "{log}");
+    assert_eq!(
+        [entry(0), entry(1)],
+        [
+            (
+                json!(moderator_id),
+                json!("case_read"),
+                json!(hex(&case_id))
+            ),
+            (json!(owner_id), json!("enrol_member"), json!(moderator_id)),
+        ]
     );
     let head = match ws_staff::check_log(setup.state.pool()).await.ok() {
         Some(Chain::Intact { head: Some(head) }) => json!(hex(&head)),
