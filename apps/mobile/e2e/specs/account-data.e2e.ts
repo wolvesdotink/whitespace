@@ -90,6 +90,7 @@ test("the export downloads one checked file and keeps nothing in the browser @de
   await expect(accountScreen.locator("h2")).toHaveText([
     text("account.dataTitle"),
     text("account.deviceTitle"),
+    text("costs.accountTitle"),
   ]);
   await check(page, shoot, "account");
   const before = await stored(page);
