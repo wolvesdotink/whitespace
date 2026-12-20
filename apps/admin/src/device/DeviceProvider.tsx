@@ -1,8 +1,9 @@
 // The one owner of this device's staff state. The stored key and staff id
 // live in IndexedDB (`DeviceStore`); the restored key, the hub's answer to
 // `GET /staff/me` and the client signed with both live here, and screens
-// read them through `useDevice`. The answer is read once each time the app
-// opens, so a revoked key or a change of roles shows at the next open.
+// read them through `useDevice`. The answer is read each time the app
+// opens, and again when a screen learns that it may be out of date, so a
+// revoked key or a change of roles shows at the next open or sooner.
 
 import type { components } from "@whitespace/api-client";
 import { loadCrypto, StaffClient, type StaffKey } from "@whitespace/crypto";
@@ -16,7 +17,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { type Refusal, refusalOf } from "../staff/refusal";
+import { endsSignIn, type Refusal, refusalOf } from "../staff/refusal";
 import { parseStaffId, type StaffId } from "../staff/staffId";
 import { buildHub, type Hub } from "./hub";
 import { DeviceStore } from "./store";
@@ -36,7 +37,8 @@ export type Step =
       readonly keyText: string;
       /** The staff id last tried, to show again in the field. */
       readonly tried: string;
-      readonly refusal: Refusal | null;
+      /** `refusal.revoked` when a key that signed in before is no longer taken. */
+      readonly refusal: Refusal | (AdminMessageId & "refusal.revoked") | null;
     }
   | {
       readonly kind: "signed_in";
@@ -59,6 +61,15 @@ interface DeviceContext {
   makeKey(): Promise<void>;
   signIn(staffId: StaffId): Promise<void>;
   forget(): Promise<void>;
+  /**
+   * Reads `GET /staff/me` again with the signed-in client, after a change
+   * of this member's own row or a refusal that says their roles or keys
+   * changed. The member's roles update the signed-in step, and `not_staff`
+   * leads back to step 2. Any other failure keeps the step, since the hub
+   * checks every request anyway, and answers `false`: the screen is not
+   * confirmed.
+   */
+  readMe(): Promise<boolean>;
 }
 
 const Context = createContext<DeviceContext | null>(null);
@@ -77,12 +88,16 @@ interface Ready {
 }
 
 /** Reads `GET /staff/me` as `staffId`, signed with `key`. */
-async function check(hub: Hub, key: StaffKey, staffId: StaffId): Promise<Step> {
-  const client = new StaffClient({
+async function check(
+  hub: Hub,
+  key: StaffKey,
+  staffId: string,
+  client = new StaffClient({
     baseUrl: hub.baseUrl,
     signer: key.staffSigner({ hubRootKey: hub.rootKey, staffId }),
     allowCleartextSigning: hub.cleartext,
-  });
+  }),
+): Promise<Step> {
   const me = await client.me();
   if (me.ok) return { kind: "signed_in", me: me.data, client, hub };
   return {
@@ -101,6 +116,8 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   // Counts the changes of the key. A sign-in that began under an earlier
   // key is dropped when its answer arrives.
   const keyChanges = useRef(0);
+  const signedIn = useRef<Extract<Step, { kind: "signed_in" }> | null>(null);
+  signedIn.current = step.kind === "signed_in" ? step : null;
 
   const announce = useCallback((text: AdminMessageId) => {
     setAnnouncement((last) => ({ id: (last?.id ?? 0) + 1, text }));
@@ -201,8 +218,30 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     [change, announce],
   );
 
+  const readMe = useCallback(async () => {
+    const held = key.current;
+    const current = signedIn.current;
+    if (held === null || current === null) return true;
+    const began = keyChanges.current;
+    // The same client, so a screen that reads with it is not read again.
+    const me = await current.client.me();
+    if (keyChanges.current !== began) return true;
+    if (me.ok) {
+      setStep({ ...current, me: me.data });
+      return true;
+    }
+    if (!endsSignIn(refusalOf(me.error))) return false;
+    setStep({
+      kind: "staff_id",
+      keyText: held.verifyingKeyText,
+      tried: current.me.staff,
+      refusal: "refusal.revoked",
+    });
+    return true;
+  }, []);
+
   return (
-    <Context.Provider value={{ step, announcement, announce, makeKey, signIn, forget }}>
+    <Context.Provider value={{ step, announcement, announce, makeKey, signIn, forget, readMe }}>
       {children}
     </Context.Provider>
   );

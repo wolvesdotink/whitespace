@@ -79,7 +79,7 @@ test("the question names the roles, what each can do, from when, and how to take
       "Moderator: Reviews reports and decides cases: sees the reported posts with their images and, on reports of illegal content, the reporter's name and email address, and can remove a post and take its media off the platform. Cannot manage staff, read the staff log, run the infrastructure or enter costs. " +
       "Auditor: Reads the staff log. Cannot change anything, moderate or manage staff. " +
       "The person who holds the key can act with these roles from their next request on. " +
-      "To take it back, an owner revokes the member. This version of the admin app cannot revoke, so that needs another tool.",
+      "To take it back, an owner revokes the member in the list above.",
   );
 });
 

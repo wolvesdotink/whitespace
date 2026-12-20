@@ -4,19 +4,11 @@
 // key reaches no storage, address or cache.
 
 import type { StaffClient, StaffRole } from "@whitespace/crypto";
-import {
-  Checkbox,
-  Notice,
-  Panel,
-  PillButton,
-  Text,
-  TextField,
-  useTheme,
-  webElement,
-} from "@whitespace/ui";
+import { Notice, Panel, PillButton, Text, TextField, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { type Pressable, View } from "react-native";
+import { useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
 import {
   bodyOf,
@@ -26,10 +18,10 @@ import {
   type FieldError,
   type NewMember,
   questionOf,
-  ROLES,
   sentOf,
 } from "./enrol";
-import type { Refusal } from "./refusal";
+import { RoleChoice } from "./RoleChoice";
+import { type Refusal, readsMeAgain } from "./refusal";
 
 /**
  * Where the enrolment stands. `lost` keeps the body sent without an
@@ -54,6 +46,7 @@ export function EnrolForm({
   const t = useText();
   const intl = useIntl();
   const theme = useTheme();
+  const { readMe } = useDevice();
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [errors, setErrors] = useState<Partial<Record<Field, FieldError>>>({});
   const [stage, setStage] = useState<Stage>({ kind: "editing", refusal: null });
@@ -95,6 +88,7 @@ export function EnrolForm({
         setErrors({ key: sent.error });
         return setStage({ kind: "editing", refusal: null });
       case "refused":
+        if (readsMeAgain(sent.refusal)) void readMe();
         // A retry after a lost answer keeps the body: the first try may stand.
         return setStage(
           asked
@@ -106,11 +100,6 @@ export function EnrolForm({
 
   const kept = stage.kind === "lost" || (stage.kind === "sending" && !stage.asked);
   const locked = stage.kind !== "editing";
-  const toggle = (role: StaffRole, on: boolean) =>
-    change(
-      { roles: on ? [...draft.roles, role] : draft.roles.filter((held) => held !== role) },
-      "roles",
-    );
   return (
     <>
       <Text variant="title" level={2}>
@@ -130,25 +119,13 @@ export function EnrolForm({
             multiline
             disabled={locked}
           />
-          <View role="group" aria-label={t("enrol.roles")} style={{ gap: theme.space.xs }}>
-            <Text variant="label">{t("enrol.roles")}</Text>
-            {ROLES.map((role) => (
-              <View key={role}>
-                <Checkbox
-                  label={t(`role.${role}`)}
-                  checked={draft.roles.includes(role)}
-                  onChange={(on) => toggle(role, on)}
-                  disabled={locked}
-                />
-                <Text variant="caption">{t(`role_does.${role}`)}</Text>
-              </View>
-            ))}
-            {errors.roles !== undefined && (
-              <Text variant="caption" role="alert">
-                {t(errors.roles)}
-              </Text>
-            )}
-          </View>
+          <RoleChoice
+            label={t("enrol.roles")}
+            chosen={draft.roles}
+            onChange={(roles) => change({ roles }, "roles")}
+            {...(errors.roles !== undefined && { error: t(errors.roles) })}
+            disabled={locked}
+          />
           {kept && <Notice text={t("enrol.lost")} />}
           {(stage.kind === "editing" || stage.kind === "lost") && stage.refusal !== null && (
             <Notice text={t(stage.refusal)} />

@@ -71,8 +71,8 @@ export type FieldError = AdminMessageId &
 /**
  * The body for `draft`, its roles in the order of `ROLES`; or the
  * sentence at each field the form refuses. A draft with no role is
- * refused: this version of the app cannot give roles later, so such a
- * member could do nothing until another tool gave them one.
+ * refused: such a member could do nothing until an owner gave them a role,
+ * so the key would be enrolled for nothing.
  */
 export function bodyOf(
   draft: Draft,

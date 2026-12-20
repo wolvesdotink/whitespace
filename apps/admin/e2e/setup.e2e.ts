@@ -1,7 +1,8 @@
 // The whole path of a staff member on a new device, against the real hub:
 // a key made in the page, enrolled by an owner in the test's process, a
 // staff id typed in, the navigation that follows the roles, a second member
-// enrolled from the Staff section and signed in in a profile of their own, a
+// enrolled from the Staff section and signed in in a profile of their own,
+// given a second role and revoked from that section, a
 // reported post's case read from the moderation queue, its photo shown and
 // covered again, the case decided, and a device forgotten again, leaving
 // nothing of the case behind. Every step is walked with the keyboard and
@@ -143,9 +144,10 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByTestId("roles")).toHaveText("Your roles: Owner and Moderator");
   await staffLink.click();
   await expect(heading(page, en["staff.title"])).toBeVisible();
-  await expect(page.getByTestId("members").getByRole("listitem")).toHaveText([
-    `•${admin.ownerId}: Owner`,
-    `•${staffId} (you): Owner and Moderator`,
+  const members = page.getByTestId("member");
+  await expect(members).toHaveText([
+    `${admin.ownerId}: Owner`,
+    `${staffId} (you): Owner and Moderator`,
   ]);
   await checkStep(page, "staff list", shoot);
 
@@ -206,10 +208,10 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   ).toBeFocused();
   const newId = (await page.getByTestId("enrolled-staff").textContent()) ?? "";
   expect(newId).toMatch(/^[0-9a-f]{32}$/);
-  await expect(page.getByTestId("members").getByRole("listitem")).toHaveText([
-    `•${admin.ownerId}: Owner`,
-    `•${staffId} (you): Owner and Moderator`,
-    `•${newId}: Moderator`,
+  await expect(members).toHaveText([
+    `${admin.ownerId}: Owner`,
+    `${staffId} (you): Owner and Moderator`,
+    `${newId}: Moderator`,
   ]);
   await expect(keyField).toHaveValue("");
   await expect(page.getByRole("checkbox", { name: en["role.moderator"] })).not.toBeChecked();
@@ -234,7 +236,79 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const newcomerNav = newcomer.getByRole("navigation");
   await expect(newcomerNav.getByRole("link", { name: en["moderation.title"] })).toBeVisible();
   await expect(newcomerNav.getByRole("link", { name: en["staff.title"] })).toHaveCount(0);
+
+  // The owner gives the new member the auditor role as well.
+  const newRow = page.getByTestId("members").getByRole("listitem").filter({ hasText: newId });
+  await page.getByRole("button", { name: `Change roles of ${newId}` }).click();
+  const newRoles = page.getByRole("group", { name: `Roles of ${newId}` });
+  await expect(newRoles.getByRole("checkbox", { name: en["role.moderator"] })).toBeChecked();
+  await newRoles.getByRole("checkbox", { name: en["role.auditor"] }).click();
+  await checkStep(page, "change roles", shoot);
+  const save = page.getByRole("button", { name: en["change.save"] });
+  await save.click();
+  const rolesQuestion = page.getByText(`Change the roles of ${newId}?`, { exact: false });
+  await expect(rolesQuestion.locator("..")).toBeFocused();
+  await expect(rolesQuestion).toContainText(
+    `They gain Auditor. Auditor: ${en["role_does.auditor"]}`,
+  );
+  await page.getByRole("button", { name: en["change.cancel"] }).click();
+  await expect(save).toBeFocused();
+  await save.click();
+  // The members are read again before the question shows.
+  await expect(rolesQuestion.locator("..")).toBeFocused();
+  await checkStep(page, "roles question", shoot);
+  await page.getByRole("button", { name: en["change.confirm_roles"] }).click();
+  await expectAnnounced(page, "announcement", en["change.roles_set"]);
+  await expect(members.nth(2)).toHaveText(`${newId}: Moderator and Auditor`);
+  await expect(newRow).toBeFocused();
+  // The enrolment's result does not take the change for a key enrolled before.
+  await expect(
+    page.getByText(en["enrol.roles_differ"].replace("{roles}", "Moderator and Auditor")),
+  ).toHaveCount(0);
+  // The member's next read shows the new role.
+  await newcomer.reload();
+  await expect(newcomer.getByTestId("roles")).toHaveText("Your roles: Moderator and Auditor");
+
+  // The owner revokes the new member; the hub's answer is held until the busy state shows.
+  const revoke = page.getByRole("button", { name: `Revoke ${newId}` });
+  await revoke.click();
+  const revokeQuestion = page.getByText(`Revoke ${newId}?`, { exact: false });
+  await expect(revokeQuestion.locator("..")).toBeFocused();
+  await expect(revokeQuestion).toContainText(en["change.revoke_facts"]);
+  await page.getByRole("button", { name: en["change.cancel"] }).click();
+  await expect(revoke).toBeFocused();
+  await revoke.click();
+  await checkStep(page, "revoke question", shoot);
+  let releaseRevoke = () => {};
+  const revokeHeld = new Promise<void>((resolve) => {
+    releaseRevoke = resolve;
+  });
+  await page.route(`**/staff/members/${newId}`, async (route) => {
+    await revokeHeld;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: en["change.confirm_revoke"] }).click();
+  await expect(page.getByRole("button", { name: en["change.revoking"] })).toBeDisabled();
+  releaseRevoke();
+  await expectAnnounced(page, "announcement", en["change.revoked"]);
+  await page.unroute(`**/staff/members/${newId}`);
+  await expect(members.nth(2)).toHaveText(`${newId}: Moderator and Auditor, revoked`);
+  await expect(newRow).toBeFocused();
+  await expect(newRow.getByRole("button")).toHaveCount(0);
+  // The member's next request is refused, and their app says so.
+  await newcomer.reload();
+  await expect(heading(newcomer, en["staff_id.title"])).toBeVisible();
+  await expect(newcomer.getByText(en["refusal.not_staff"])).toBeVisible();
   await newcomer.context().close();
+  const changeLog = await admin.owner.log();
+  if (!changeLog.ok) throw new Error(changeLog.error.message);
+  expect(
+    changeLog.data.entries
+      .slice(0, 2)
+      .map(({ action, actor, resource }) => ({ action, actor, resource })),
+  ).toEqual(
+    ["revoke_member", "set_roles"].map((action) => ({ action, actor: staffId, resource: newId })),
+  );
 
   // A post reported as illegal opens a case, which the member reads from the queue.
   const notice = {
