@@ -3933,6 +3933,7 @@ dependencies = [
  "ws-profiles",
  "ws-protocol",
  "ws-social",
+ "ws-staff",
  "ws-storage",
  "ws-storage-http",
  "ws-stories",
@@ -3959,6 +3960,7 @@ dependencies = [
  "ws-profiles",
  "ws-reviewer-http",
  "ws-social",
+ "ws-staff",
  "ws-stories",
 ]
 
@@ -4237,6 +4239,25 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "ws-core",
+ "ws-protocol",
+]
+
+[[package]]
+name = "ws-staff"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
+ "ws-crypto",
  "ws-protocol",
 ]
 

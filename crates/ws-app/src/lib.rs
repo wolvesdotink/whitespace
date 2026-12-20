@@ -63,6 +63,7 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
     registry.register(ws_directory::Directory::new())?;
     registry.register(costs)?;
     registry.register(ws_comments::Comments::new())?;
+    registry.register(ws_staff::Staff::new())?;
     registry.register(ws_stories::Stories::new())?;
 
     Ok(registry)

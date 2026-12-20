@@ -497,6 +497,21 @@ export const commentProblemCodes = [
 export type CommentProblemCode = (typeof commentProblemCodes)[number];
 
 /**
+ * Every `code` the hub's staff module sends, in the order of
+ * `crates/modules/staff/src/error.rs`, checked against it by a test.
+ */
+export const staffProblemCodes = [
+  "not_staff",
+  "not_yet_valid",
+  "expired",
+  "replayed",
+  "missing_permission",
+] as const;
+
+/** A `code` of a staff request, for `/staff/...` and every route that takes one. */
+export type StaffProblemCode = (typeof staffProblemCodes)[number];
+
+/**
  * Every `code` the hub's stories module sends, in the order of
  * `crates/modules/stories/src/error.rs`, checked against it by a test.
  */

@@ -398,6 +398,14 @@ export const operationTable = {
       }
     }
   },
+  "/staff/me": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/stories/by-account/{account}": {
     "get": {
       "signed": false,

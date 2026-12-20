@@ -1324,6 +1324,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/staff/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The signer's staff id, roles and permissions. */
+        get: operations["me"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/stories/by-account/{account}": {
         parameters: {
             query?: never;
@@ -2001,6 +2018,18 @@ export interface components {
              */
             received_at: number;
         };
+        /**
+         * @description Who signed a staff request: what the admin app draws its navigation
+         *     from.
+         */
+        Me: {
+            /** @description The permissions those roles hold together, in permission order. */
+            permissions: components["schemas"]["Permission"][];
+            /** @description The roles the staff member holds, in role order. */
+            roles: components["schemas"]["Role"][];
+            /** @description The staff id, 32 lowercase hex digits. */
+            staff: string;
+        };
         /** @description One page of the caller's comments that are not published. */
         MyComments: {
             /** @description The comments of this page, newest first. */
@@ -2226,6 +2255,12 @@ export interface components {
              */
             updated_at: number;
         };
+        /**
+         * @description What a staff member may do. The staff module maps each role to
+         *     the permissions it holds; a route names the one it requires.
+         * @enum {string}
+         */
+        Permission: "ManageStaff" | "Moderate" | "OperateInfrastructure" | "EnterCosts" | "ReadStaffLog";
         /** @description One post with its record and the directory answers that verify it. */
         PostAnswer: components["schemas"]["PostView"] & {
             /**
@@ -2537,6 +2572,12 @@ export interface components {
              */
             recorded_at: number;
         };
+        /**
+         * @description A role: a named set of permissions, the roles of the plan's
+         *     "Administration and moderation".
+         * @enum {string}
+         */
+        Role: "owner" | "moderator" | "operator" | "finance" | "auditor";
         /** @description The root key statement of an account. */
         RootKeyView: {
             /**
@@ -6463,6 +6504,44 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The signer's staff id, roles and permissions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description `not_staff`: the request is not signed by a current staff key, one answer whatever the reason. `not_yet_valid`, `expired`: the signature's time is outside the clock skew. `replayed`: the hub accepted this request already. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

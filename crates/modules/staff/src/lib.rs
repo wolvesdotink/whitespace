@@ -1,0 +1,189 @@
+//! The staff module: the people who run the platform, their staff keys and
+//! roles, and the verifier of staff requests.
+//!
+//! Staff are not accounts. A staff member signs every request with a staff
+//! key, as `docs/protocol/staff.md` describes, and holds roles; a [`Role`]
+//! is a named set of [`Permission`]s, and [`Role::permissions`] is the one
+//! place that maps them. [`StaffVerifier`] implements
+//! [`ws_core::StaffRequestVerifier`], so a route of any module requires a
+//! staff request with a [`ws_core::StaffRequest`] and never depends on
+//! this crate.
+//!
+//! The first owner comes from a setting of the hub, applied at start with
+//! [`enrol_first_owner`]. The README says why.
+//!
+//! # Routes
+//!
+//! | Route | What it does |
+//! |---|---|
+//! | `GET /staff/me` | The signer's staff id, roles and permissions |
+
+// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic, cast or call in the lists of clippy.toml may panic or
+// wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
+// "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
+
+mod error;
+mod routes;
+mod store;
+mod verifier;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde::Serialize;
+use sqlx::PgPool;
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use ws_core::{AppState, Migration, Module, Permission, StaffId};
+use ws_crypto::{SignatureAlgorithm, VerifyingKey};
+use ws_protocol::KeyId;
+
+pub use error::Code;
+pub use routes::Me;
+pub use store::FirstOwner;
+pub use verifier::StaffVerifier;
+
+/// A role: a named set of permissions, the roles of the plan's
+/// "Administration and moderation".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// Runs the platform: holds every permission.
+    Owner,
+    /// Works the moderation queue.
+    Moderator,
+    /// Runs the infrastructure.
+    Operator,
+    /// Enters costs.
+    Finance,
+    /// Reads the staff log.
+    Auditor,
+}
+
+impl Role {
+    /// The role as the database stores it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Role::Owner => "owner",
+            Role::Moderator => "moderator",
+            Role::Operator => "operator",
+            Role::Finance => "finance",
+            Role::Auditor => "auditor",
+        }
+    }
+
+    /// The role stored as `text`, if it is one.
+    pub fn parse(text: &str) -> Option<Self> {
+        [
+            Role::Owner,
+            Role::Moderator,
+            Role::Operator,
+            Role::Finance,
+            Role::Auditor,
+        ]
+        .into_iter()
+        .find(|role| role.as_str() == text)
+    }
+
+    /// The permissions the role holds. The one place that maps roles to
+    /// permissions.
+    pub const fn permissions(self) -> &'static [Permission] {
+        match self {
+            Role::Owner => Permission::ALL,
+            Role::Moderator => &[Permission::Moderate],
+            Role::Operator => &[Permission::OperateInfrastructure],
+            Role::Finance => &[Permission::EnterCosts],
+            Role::Auditor => &[Permission::ReadStaffLog],
+        }
+    }
+}
+
+/// The staff module.
+#[derive(Debug, Default)]
+pub struct Staff;
+
+impl Staff {
+    /// The module.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Module for Staff {
+    fn name(&self) -> &'static str {
+        "staff"
+    }
+
+    fn migrations(&self) -> Vec<Migration> {
+        vec![Migration::new(
+            1,
+            "staff",
+            include_str!("../migrations/0001_staff.sql"),
+        )]
+    }
+
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        routes::router()
+    }
+}
+
+/// A staff key from its text form: the encoded ML-DSA-65 verifying key in
+/// base64url without padding, the encoding of an account's device key.
+pub fn parse_staff_key(text: &str) -> Option<VerifyingKey> {
+    let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
+    VerifyingKey::from_bytes(&bytes)
+        .ok()
+        .filter(|key| key.algorithm() == SignatureAlgorithm::MlDsa65)
+}
+
+/// Enrols the holder of `key` as the first owner, if the hub has no staff
+/// member yet. It converges: run again with the same key, it finds the key
+/// and changes nothing; once any staff member exists, it enrols nobody.
+///
+/// # Errors
+///
+/// The database error.
+pub async fn enrol_first_owner(
+    pool: &PgPool,
+    key: &VerifyingKey,
+) -> Result<FirstOwner, sqlx::Error> {
+    store::enrol_first_owner(pool, key).await
+}
+
+/// Revokes the staff key `key_id`: from the moment this returns, no
+/// request it signs is accepted. Running it again changes nothing.
+///
+/// # Errors
+///
+/// The database error.
+pub async fn revoke_key(pool: &PgPool, key_id: &KeyId) -> Result<(), sqlx::Error> {
+    store::revoke_key(pool, key_id).await
+}
+
+/// Revokes the staff member `staff`: from the moment this returns, no
+/// request of any of their keys is accepted. Running it again changes
+/// nothing.
+///
+/// # Errors
+///
+/// The database error.
+pub async fn revoke_member(pool: &PgPool, staff: StaffId) -> Result<(), sqlx::Error> {
+    store::revoke_member(pool, staff).await
+}

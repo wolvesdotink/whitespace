@@ -5039,6 +5039,53 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/staff/me": {
+      "get": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "The signer's staff id, roles and permissions.",
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "description": "The signer's staff id, roles and permissions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`: the request is not signed by a current staff key, one answer whatever the reason. `not_yet_valid`, `expired`: the signature's time is outside the clock skew. `replayed`: the hub accepted this request already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/stories/by-account/{account}": {
       "get": {
         "tags": [
@@ -6244,6 +6291,35 @@
           }
         }
       },
+      "Me": {
+        "type": "object",
+        "description": "Who signed a staff request: what the admin app draws its navigation\nfrom.",
+        "required": [
+          "staff",
+          "roles",
+          "permissions"
+        ],
+        "properties": {
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "description": "The permissions those roles hold together, in permission order."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            },
+            "description": "The roles the staff member holds, in role order."
+          },
+          "staff": {
+            "type": "string",
+            "description": "The staff id, 32 lowercase hex digits."
+          }
+        }
+      },
       "MyComments": {
         "type": "object",
         "description": "One page of the caller's comments that are not published.",
@@ -6594,6 +6670,17 @@
             "minimum": 0
           }
         }
+      },
+      "Permission": {
+        "type": "string",
+        "description": "What a staff member may do. The staff module maps each role to\nthe permissions it holds; a route names the one it requires.",
+        "enum": [
+          "ManageStaff",
+          "Moderate",
+          "OperateInfrastructure",
+          "EnterCosts",
+          "ReadStaffLog"
+        ]
       },
       "PostAnswer": {
         "allOf": [
@@ -7019,6 +7106,17 @@
             "minimum": 0
           }
         }
+      },
+      "Role": {
+        "type": "string",
+        "description": "A role: a named set of permissions, the roles of the plan's\n\"Administration and moderation\".",
+        "enum": [
+          "owner",
+          "moderator",
+          "operator",
+          "finance",
+          "auditor"
+        ]
       },
       "RootKeyView": {
         "type": "object",

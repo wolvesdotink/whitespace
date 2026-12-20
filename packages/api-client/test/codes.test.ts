@@ -7,6 +7,7 @@ import {
   commentProblemCodes,
   mediaProblemCodes,
   postProblemCodes,
+  staffProblemCodes,
   storyProblemCodes,
 } from "../src/index";
 
@@ -28,4 +29,10 @@ test.each([
   const rust = codesOf(path);
   expect(rust.length).toBeGreaterThan(20);
   expect([...codes]).toEqual(rust);
+});
+
+test("the staff codes are those of the staff module", () => {
+  const rust = codesOf("crates/modules/staff/src/error.rs");
+  expect(rust.length).toBeGreaterThan(4);
+  expect([...staffProblemCodes]).toEqual(rust);
 });

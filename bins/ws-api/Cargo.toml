@@ -32,6 +32,7 @@ ws-media.workspace = true
 ws-posts.workspace = true
 ws-protocol.workspace = true
 ws-social.workspace = true
+ws-staff.workspace = true
 ws-storage.workspace = true
 ws-storage-http.workspace = true
 zeroize.workspace = true

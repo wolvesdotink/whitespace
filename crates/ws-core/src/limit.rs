@@ -139,6 +139,9 @@ classes! {
     /// A post's author hiding a comment under the post and showing it
     /// again.
     CommentHide = "comment_hide",
+    /// Staff requests. Staff are not accounts, so only the client budget
+    /// applies.
+    Staff = "staff",
 }
 
 impl LimitClass {
@@ -179,7 +182,8 @@ impl LimitClass {
             | LimitClass::HandleLookup
             | LimitClass::PostRead
             | LimitClass::KeyDirectory
-            | LimitClass::CostRead => false,
+            | LimitClass::CostRead
+            | LimitClass::Staff => false,
         }
     }
 }
