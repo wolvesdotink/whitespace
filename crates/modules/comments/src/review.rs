@@ -48,11 +48,13 @@
 //!    leaves the queue as `unreviewable`, which its writer sees.
 //!
 //! The loop starts the next round at once after a full round, and waits
-//! [`POLL_INTERVAL`] after a round that was not full and after one in
-//! which reviews failed and none decided a comment. So a round of hanging reviews costs
-//! [`REVIEW_TIMEOUT`] plus the interval, and a reviewer that is down and
-//! answers at once gets at most [`ROUND_SIZE`] calls per interval from
-//! each worker.
+//! [`POLL_INTERVAL`] after a round that was not full. So a round of
+//! hanging reviews costs [`REVIEW_TIMEOUT`] plus the round's queries. A
+//! reviewer that answers bounds the rate of calls by its own speed, since
+//! a worker has at most [`ROUND_SIZE`] calls open. A reviewer that is down
+//! and fails every call at once gets the first pass over the queue as fast
+//! as the calls fail, then each waiting comment as often as the back-off
+//! makes it due.
 //!
 //! # What this gives
 //!
@@ -168,11 +170,8 @@ pub(crate) const HEALTH_MIN_VERDICTS: u64 = 20;
 /// failed over the window.
 pub(crate) const HEALTH_ONE_FAILURE_IN: u64 = 10;
 
-/// How long the loop waits before it looks again after a round that
-/// claimed less than a full batch, and after a round in which reviews
-/// failed and no comment was decided. So a reviewer that is down and
-/// answers at once with an error gets at most one round of calls, at most
-/// [`ROUND_SIZE`], per interval from each worker.
+/// How long the loop waits after a round that claimed less than a full
+/// batch, before it looks again.
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// The seconds a comment with `failed` failed reviews waits before it is
@@ -230,12 +229,9 @@ pub struct Round {
 
 impl Round {
     /// Whether the loop waits [`POLL_INTERVAL`] before the next round:
-    /// this one was not full, or its reviews failed and none decided a
-    /// comment.
+    /// this one was not full.
     fn pauses(self) -> bool {
-        let failed = self.failed.saturating_add(self.unreviewable) > 0;
-        (failed && self.decided == 0)
-            || self.total() < usize::try_from(ROUND_SIZE).unwrap_or(usize::MAX)
+        self.total() < usize::try_from(ROUND_SIZE).unwrap_or(usize::MAX)
     }
 
     fn total(self) -> usize {

@@ -238,26 +238,28 @@ async fn the_default_round_gives_up_on_a_review_that_never_answers_after_thirty_
 }
 
 /// Inserts `count` waiting copies of `envelope`, a comment of `writer` on
-/// `post` of `author`, each under a comment id of its own and due at
-/// [`START`]: more waiting comments than sends could make, past the bound
-/// per account.
+/// `post` of `author`, under the comment ids `from` to `from + count - 1`
+/// of their own, received and due at [`START`]: more waiting comments
+/// than sends could make, past the bound per account.
 async fn insert_copies(
     pool: &sqlx::PgPool,
     envelope: &[u8],
     writer: ws_protocol::AccountId,
     post: ws_protocol::ContentId,
     author: ws_protocol::AccountId,
+    from: i64,
     count: i64,
 ) {
     sqlx::query(
         "INSERT INTO comments.comments (comment_id, account, post_id, post_account, state,
                                         received_at, envelope, signer_key_id, record,
                                         media_key_id, review_after)
-         SELECT '\\x01'::bytea || decode(lpad(to_hex(i), 64, '0'), 'hex'), $2, $3, $4,
-                'waiting', $5, $6, decode(repeat('ab', 32), 'hex'), '\\x00',
-                decode(repeat('cd', 32), 'hex'), $5
-         FROM generate_series(1, $1::bigint) AS i",
+         SELECT '\\x01'::bytea || decode(lpad(to_hex(i), 64, '0'), 'hex'), $3, $4, $5,
+                'waiting', $6, $7, decode(repeat('ab', 32), 'hex'), '\\x00',
+                decode(repeat('cd', 32), 'hex'), $6
+         FROM generate_series($1::bigint, $1::bigint + $2::bigint - 1) AS i",
     )
+    .bind(from)
     .bind(count)
     .bind(&writer.as_bytes()[..])
     .bind(post.to_bytes().to_vec())
@@ -269,13 +271,25 @@ async fn insert_copies(
     .unwrap_or_else(|err| panic!("{err}"));
 }
 
+/// How many comments are published.
+async fn published(pool: &sqlx::PgPool) -> usize {
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM comments.comments WHERE state = 'published'")
+            .fetch_one(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    usize::try_from(count).unwrap_or(usize::MAX)
+}
+
 /// Lets every other task run until the loop waits on its timer: until no
 /// connection of `pool` is in use for 1000 turns of the scheduler in a
-/// row. The test task stays ready all the while, so a paused clock never
-/// jumps ahead on its own.
-async fn until_the_loop_sleeps(pool: &sqlx::PgPool) {
+/// row, or for at most `turns` turns in all.
+async fn until_the_loop_sleeps(pool: &sqlx::PgPool, turns: usize) {
     let mut quiet = 0;
-    while quiet < 1000 {
+    for _ in 0..turns {
+        if quiet >= 1000 {
+            return;
+        }
         tokio::task::yield_now().await;
         if pool.num_idle() == usize::try_from(pool.size()).unwrap_or(usize::MAX) {
             quiet += 1;
@@ -285,45 +299,109 @@ async fn until_the_loop_sleeps(pool: &sqlx::PgPool) {
     }
 }
 
-/// A reviewer that is down and answers every call at once with an error
-/// gets at most one round of calls every 2 seconds from the loop, however
-/// many comments wait: at most 310 calls in a minute, 31 rounds of 10. The loop
-/// runs on tokio's paused clock, with 1000 comments due, and the test
-/// moves the clock on by one second at a time once the loop sleeps.
+/// The module's review task, running on tokio's paused clock beside a
+/// task that is always ready, so the clock moves only when the test
+/// advances it, also while the test waits on the database.
+struct Loop {
+    shutdown: ws_core::CancellationToken,
+    running: tokio::task::JoinHandle<ws_core::TaskExit>,
+    still: tokio::task::JoinHandle<()>,
+}
+
+impl Loop {
+    fn start(site: &Site) -> Self {
+        use ws_core::Module;
+        let tasks = ws_comments::Comments::new().tasks();
+        let [review] = &tasks[..] else {
+            panic!("the module has one task");
+        };
+        let shutdown = ws_core::CancellationToken::new();
+        tokio::time::pause();
+        let still = tokio::spawn(async {
+            loop {
+                tokio::task::yield_now().await;
+            }
+        });
+        let running = tokio::spawn(review.run(site.state.clone(), shutdown.clone()));
+        Self {
+            shutdown,
+            running,
+            still,
+        }
+    }
+
+    async fn stop(self) {
+        self.shutdown.cancel();
+        self.running.await.unwrap_or_else(|err| panic!("{err}"));
+        self.still.abort();
+    }
+}
+
+/// After a full round the loop starts the next at once: with 1000
+/// comments due and a reviewer that passes them, all 1000 are published
+/// before tokio's paused clock moves at all, let alone by the 2-second
+/// interval the loop waits after a round that was not full.
 #[sqlx::test(migrations = false)]
-async fn the_loop_pauses_after_a_round_in_which_reviews_failed_and_none_decided(
-    pool: sqlx::PgPool,
-) {
-    use ws_core::Module;
+async fn after_a_full_round_the_loop_starts_the_next_at_once(pool: sqlx::PgPool) {
     let site = Site::start(quiet_pool(&pool).await).await;
     let post = post("a photo");
     site.publish_post(post, account(9)).await;
     let ada = site.writer(account(1), 1).await;
-    let envelope = ada.comment(post, "Down for everyone.");
-    insert_copies(&site.pool, &envelope, ada.account, post, account(9), 1000).await;
-    site.reviewer.fail();
-    let tasks = ws_comments::Comments::new().tasks();
-    let [review] = &tasks[..] else {
-        panic!("the module has one task");
-    };
-    let shutdown = ws_core::CancellationToken::new();
-    tokio::time::pause();
-    let running = tokio::spawn(review.run(site.state.clone(), shutdown.clone()));
-    let mut calls = Vec::new();
-    for _ in 0..=60 {
-        until_the_loop_sleeps(&site.pool).await;
-        calls.push(site.reviewer.inputs().len());
+    let envelope = ada.comment(post, "Lovely light.");
+    insert_copies(&site.pool, &envelope, ada.account, post, account(9), 1, 1000).await;
+    let review = Loop::start(&site);
+    until_the_loop_sleeps(&site.pool, usize::MAX).await;
+    let decided = published(&site.pool).await;
+    review.stop().await;
+    assert_eq!(decided, 1000);
+    assert_eq!(site.reviewer.inputs().len(), 1000);
+}
+
+/// After a round that was not full the loop waits 2 seconds: on an idle
+/// queue that gets one comment each second of tokio's paused clock, the
+/// comments are decided at moments at least 2 seconds apart, and each
+/// within 3 seconds of its arrival (the loop's 2 seconds, which tokio
+/// rounds up past the second the test moves the clock to).
+#[sqlx::test(migrations = false)]
+async fn after_a_round_that_was_not_full_the_loop_waits_two_seconds(pool: sqlx::PgPool) {
+    let site = Site::start(quiet_pool(&pool).await).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let envelope = ada.comment(post, "Lovely light.");
+    let review = Loop::start(&site);
+    // A loop that never sleeps would keep the helper waiting for ever;
+    // the bound on its turns ends each step, and the decision times show
+    // such a loop.
+    let turns = 200_000;
+    let seconds: usize = 20;
+    let mut decided = Vec::new();
+    for second in 0..seconds {
+        until_the_loop_sleeps(&site.pool, turns).await;
+        decided.push(published(&site.pool).await);
+        let id = i64::try_from(second).unwrap_or(0) + 1;
+        insert_copies(&site.pool, &envelope, ada.account, post, account(9), id, 1).await;
         tokio::time::advance(std::time::Duration::from_secs(1)).await;
     }
-    shutdown.cancel();
-    running.await.unwrap_or_else(|err| panic!("{err}"));
-    // At most one round in each 2 seconds: after s seconds, at most
-    // s / 2 + 1 rounds of 10 calls.
-    for (second, &asked) in calls.iter().enumerate() {
-        assert!(asked <= (second / 2 + 1) * 10, "{calls:?}");
+    until_the_loop_sleeps(&site.pool, turns).await;
+    decided.push(published(&site.pool).await);
+    review.stop().await;
+    // The second at which the comment that arrived at second i was found
+    // published.
+    let at: Vec<usize> = (0..seconds)
+        .map_while(|i| decided.iter().position(|&count| count > i))
+        .collect();
+    for (arrived, &done) in at.iter().enumerate() {
+        assert!(done <= arrived + 3, "arrived at {arrived}: {decided:?}");
     }
-    // And it kept asking all minute.
-    assert!(calls[60] >= 200, "{calls:?}");
+    let mut moments = at.clone();
+    moments.dedup();
+    for pair in moments.windows(2) {
+        assert!(pair[1] - pair[0] >= 2, "decided at {moments:?}");
+    }
+    // Every comment that arrived 3 seconds or more before the end was
+    // decided.
+    assert!(at.len() >= seconds - 3, "{decided:?}");
 }
 
 /// One account's backlog of comments the reviewer never answers does not
