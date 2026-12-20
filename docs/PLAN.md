@@ -408,7 +408,7 @@ The operating company is a German UG and the platform is open to the world. None
 
 **Data protection.** GDPR applies to all users we serve from the EU and is the standard we apply everywhere. Primary hosting is in the EU, see "Hosting". The app offers data export and account deletion from the first release. Principle 3 removes most of the tracking questions.
 
-**Platform law.** The EU Digital Services Act sets the baseline: a way to report content, a stated reason for every moderation decision, an appeal path, a public contact point and a yearly transparency report. The comment flow above is built to that shape. Germany adds a legal notice page and youth protection rules. The minimum age is 16.
+**Platform law.** The EU Digital Services Act sets the baseline. "Administration and moderation" says how the platform meets it. Germany adds a legal notice page and youth protection rules. The minimum age is 16.
 
 **Illegal content.** The hub scans media at publish time and can delist by hash. Terrorist content must come down within one hour of an order from an authority, so moderation needs an on-call path before public launch.
 
@@ -423,6 +423,56 @@ The operating company is a German UG and the platform is open to the world. None
 **Languages.** German and English at launch. All text goes through a translation layer from the first screen, layouts are tested right-to-left, and prices carry their currency.
 
 **Export rules.** The app stores ask for an encryption declaration at submission. Published open-source cryptography is generally exempt, and we confirm that before the first store build.
+
+## Administration and moderation
+
+The people who run the platform work in a second app, `apps/admin`: a web app for desks, on its own origin. It is not part of the app people post with, and principle 9 is about that app, not this one. The admin app shows each person only what their role allows.
+
+### Staff and roles
+
+Staff are not user accounts. An owner enrols a staff member, and the staff member signs every request with a device key, by the same signed-request scheme the app uses (see "Cryptography"). Staff access therefore depends on no password and on no property of TLS or the browser. Rejected: passwords with a second factor, and passkeys, which are not post-quantum. This sign-in is a proposal, see open question 9.
+
+A role is a named set of permissions. The hub checks the permission on every request, in one place. The first roles:
+
+| Role | May | May not |
+|---|---|---|
+| Owner | Enrol staff, give and take roles, everything the other roles may | Act without a record: every action is logged like anyone's |
+| Moderator | Work the moderation queue: reports, appeals, complaints, orders; decide and write the statement of reasons | See or change infrastructure, costs or staff; browse accounts or content that no case names |
+| Operator | See and act on infrastructure, deployments and the reviewer's model server | Open a moderation case or see what it holds |
+| Finance | Enter and correct costs; later, payouts and the tax reports | Moderation and infrastructure |
+| Auditor | Read the staff log and the transparency numbers | Change anything |
+
+A customer support person, for example, gets the moderator role and has no access to the technical side. That access is by role is decided. The roles' names and cut are a proposal, see open question 9.
+
+Every staff action writes an entry to a staff log that nobody can edit: who, what, when, on which case or resource, never the content itself. Principle 3 holds for staff too: no staff view shows who viewed what, and counts stay with their owner.
+
+### Moderation
+
+"Platform law" names the EU Digital Services Act, Regulation (EU) 2022/2065, as the baseline. This is how the platform meets it, article by article. The reading of the law is a proposal that no lawyer has checked yet. A lawyer confirms it before the public launch, see open question 10.
+
+- **Reports (article 16).** Anyone, with or without an account, can report a post, a comment or a profile, and later a story. A report says what it is about, why (a category, and whether the reporter holds it to be illegal or against the guideline), and explains. The reporter gets a confirmation and later the decision. The reported person never learns who reported.
+- **Cases.** Every report, every appeal against the comment reviewer, every complaint, every hit of the media scan and every order of an authority (articles 9 and 10) is a case in one queue. A moderator sees the content, its author and the case's history, and nothing else about anyone.
+- **Decisions and the statement of reasons (article 17).** A moderator decides: no action, the content is no longer shown, or the account is suspended for a time or for good (article 23, for repeated misuse). The person affected gets a statement of reasons: what was decided, the facts, the rule or law it rests on, whether automated means were used, and how to contest it. The comment reviewer's hold and rephrase are such decisions, made by automated means, and their closed set of reasons is their statement.
+- **Complaints and appeals (article 20).** The person affected, and the reporter, can contest a decision for six months, free of charge. A person decides it, never a model, and once there is a second moderator, not the one who made the first decision. The comment appeal, step 5 of "Comments", is this path. Article 19 exempts micro and small enterprises from article 20. We build it anyway, because the plan promises an appeal.
+- **Orders and suspicion of crimes.** An order of an authority is a case with its deadline. An order against terrorist content must be met within one hour (Regulation (EU) 2021/784), which the on-call path of "Illegal content" serves. A suspicion of a crime that threatens life or safety goes to the authorities (article 18).
+- **Contact points (articles 11 and 12).** One for authorities and one for users, both published.
+- **The transparency report (articles 15 and 24).** The numbers come from the cases: reports received, decisions by kind and ground, time to decide, complaints and how many were upheld, and the share of comment appeals that moderators overturned. We publish them yearly beside the cost page, also while the law exempts a company of our size.
+- **What moderators cannot see.** End-to-end encrypted messages. A report of a message carries what the reporter chooses to forward, as "Messaging" says.
+- **Care for moderators.** Text comes first, and media stays blurred until a moderator opens it. A creator never has to read abuse to decide whether it is abuse: that stays with moderators.
+- **Signed objects.** The author signs a post, and the hub cannot alter it. A moderation decision changes what the hub serves, not the object, and it is a record of its own. It reaches the module that serves the content as an event through the outbox.
+
+### Infrastructure in the admin app
+
+Operators manage the servers from the admin app. The three steps below are a proposal, see open question 9. They are built so that a stolen staff session can never destroy the platform.
+
+1. **The servers are declared in the repository.** `infra/` declares them with OpenTofu and its provider for Hetzner Cloud. The open source promise then covers how the platform runs, and anyone can run their own.
+2. **A service of its own holds the provider's API token.** That service is `ws-ops`. The hub never holds the token, and no browser ever sees it. The admin app reaches `ws-ops` with the same staff sign-in and roles, and only operators and owners get through.
+3. **What the admin app does,** in the order we build it:
+   - It shows servers and storage, their state and load, which version runs where, and the provider's bill, which it proposes to finance as cost entries for the ledger.
+   - It takes safe actions: restart a service, reboot a server, grow or shrink a pool within the declared limits, take and restore a snapshot. It logs each one. Once there are two operators, a second one confirms each destructive action.
+   - It does not change what is declared. New servers, new networks and deleting anything stay a reviewed change to the repository that a pipeline applies. The admin app shows the plan of that change and its result.
+
+Rejected: an admin app that creates and deletes any resource directly. It bypasses review and puts the whole platform behind one session.
 
 ## Testing
 
@@ -492,3 +542,5 @@ The operating company is a German UG and the platform is open to the world. None
 6. Music licensing for audio posts. Settle before audio opens to the public.
 7. Four choices are proposals the owner has not yet confirmed: until a member accepts their share of a project's money, that share goes to the project's fund; giving and receiving money needs an adult; the record of a project's fund is a plain list of entries; support to the platform beyond costs and the reserve is carried into the next quarter.
 8. The older word "brand" remains in the protocol texts and in two lists of reserved names, and the storage protocol still gives the older access rule for a collaboration record, "the creator and that brand". A separate change brings both in line with this plan.
+9. Three choices in "Administration and moderation" are proposals the owner has not yet confirmed: the names and cut of the staff roles; staff sign-in by an enrolled device key; and how far the admin app changes infrastructure without a reviewed change to the repository (it shows, takes safe actions within declared limits, and leaves everything declared to review).
+10. The moderation part of "Administration and moderation" is our reading of the Digital Services Act and the regulation on terrorist content, not a lawyer's. A lawyer confirms it before the public launch.
