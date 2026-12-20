@@ -1,12 +1,12 @@
-// The session's read of a post's comments against the real hub, with its
-// stand-in reviewer: the account's own comment verifies against the root key
-// this device holds, and the hub is never asked for that key. Run with
-// `pnpm test:hub`.
+// The session's comments against the real hub, with its stand-in reviewer:
+// the account's own comment, signed and sent by the session, verifies
+// against the root key this device holds, and the hub is never asked for
+// that key; a comment the reviewer sends back shows among the account's
+// own comments with its reason. Run with `pnpm test:hub`.
 
-import { createApiClient, type FetchFunction } from "@whitespace/api-client";
-import * as core from "@whitespace/crypto";
+import type { FetchFunction } from "@whitespace/api-client";
 import { startHub, stopAllHubs } from "@whitespace/crypto/test-hub";
-import { SessionController } from "../session/controller";
+import { type AccountApi, SessionController } from "../session/controller";
 import { nodeFetch } from "../testing/nodeFetch";
 import { publishText } from "../testing/publish";
 import { environmentFor, newDevice } from "../testing/session";
@@ -15,40 +15,35 @@ afterAll(async () => {
   await stopAllHubs();
 });
 
-it("verifies the account's own comment with the root key it holds, without asking the hub for it", async () => {
-  const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: "pass" } });
-  const paths: string[] = [];
-  const recording: FetchFunction = (input, init) => {
-    paths.push(new URL(input).pathname);
-    return nodeFetch(input, init);
-  };
-  const device = newDevice();
+/** A signed-in session against a hub whose reviewer gives `verdict`, and a comment it sent on its own post. */
+async function commented(verdict: "pass" | "rephrase", fetch: FetchFunction = nodeFetch) {
+  const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: verdict } });
   const controller = new SessionController(
-    environmentFor(device, { fetch: recording, hubRootKey: hub.rootKey, baseUrl: hub.url }),
+    environmentFor(newDevice(), { fetch, hubRootKey: hub.rootKey, baseUrl: hub.url }),
   );
   await controller.start();
   await controller.create();
   const state = controller.getState();
   if (state.status !== "signed_in") throw new Error(state.status);
-  const { api } = state;
+  const api: AccountApi = state.api;
   const postId = await publishText(api, "A post to answer.");
-
-  // The account comments on its own post, signed with this device's key.
-  const crypto = await core.loadCrypto();
-  const session = await core.loadSession(crypto, device.store, hub.rootKey);
-  if (session === null) throw new Error("no session in the store");
-  const comment = session.signComment(core.fromHex(postId), "Answering myself.", {
-    createdAt: core.systemClock(),
-  });
-  const client = createApiClient({
-    baseUrl: hub.url,
-    signer: session.signer(),
-    allowCleartextSigning: true,
-    fetch: nodeFetch,
-  });
-  expect(await core.sendComment({ client, comment })).toMatchObject({ ok: true });
-
+  const signed = api.signComment(postId, "Answering myself.", "en");
+  if (!signed.ok) throw new Error(signed.problem.kind);
   const signal = new AbortController().signal;
+  expect(await api.sendComment(signed.comment, signal)).toEqual({ ok: true, value: "waiting" });
+  // A lost answer: the same signed bytes name the same comment.
+  expect(await api.sendComment(signed.comment, signal)).toMatchObject({ ok: true });
+  return { api, postId, comment: signed.comment, signal };
+}
+
+it("verifies the account's own comment with the root key it holds, without asking the hub for it", async () => {
+  const paths: string[] = [];
+  const recording: FetchFunction = (input, init) => {
+    paths.push(new URL(input).pathname);
+    return nodeFetch(input, init);
+  };
+  const { api, postId, comment, signal } = await commented("pass", recording);
+
   let tries = 0;
   while (true) {
     const page = await api.readComments(postId, null, signal);
@@ -65,4 +60,40 @@ it("verifies the account's own comment with the root key it holds, without askin
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   expect(paths.filter((path) => path.endsWith("/root-key"))).toEqual([]);
+});
+
+it("lists a comment the reviewer sent back among the account's own, with its reason", async () => {
+  const { api, postId, comment, signal } = await commented("rephrase");
+  let tries = 0;
+  while (true) {
+    const own = await api.readOwnComments(postId, signal);
+    if (!own.ok) throw new Error(own.problem.kind);
+    expect(own.value.comments).toHaveLength(1);
+    if (own.value.comments[0]?.state !== "waiting") {
+      expect(own.value).toEqual({
+        comments: [
+          {
+            id: comment.commentIdText,
+            text: "Answering myself.",
+            state: "rephrase",
+            reason: "mockery",
+          },
+        ],
+        failed: false,
+      });
+      break;
+    }
+    if (++tries > 100) throw new Error("the comment was not reviewed");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  // Another post's list holds none of it.
+  expect(await api.readOwnComments(await publishText(api, "Another post."), signal)).toEqual({
+    ok: true,
+    value: { comments: [], failed: false },
+  });
+  expect(await api.deleteComment(comment.commentIdText)).toEqual({ ok: true, value: null });
+  expect(await api.readOwnComments(postId, signal)).toEqual({
+    ok: true,
+    value: { comments: [], failed: false },
+  });
 });
