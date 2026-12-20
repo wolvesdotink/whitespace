@@ -73,8 +73,9 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 /// (see `ws_core::erase_account`), and for the review of comments the
 /// identity module's hub clock and the posts module's published posts.
 ///
-/// It holds no comment reviewer, so the review of comments does nothing
-/// and comments wait, until a reviewer service exists to hand in here.
+/// It holds no comment reviewer: the worker adds the one its settings name
+/// ([`config::comment_reviewer`]). Without one, the review of comments
+/// does nothing and comments wait.
 pub fn handler_state(pool: PgPool) -> AppState {
     AppState::new(pool)
         .with_account_standing(ws_identity::IdentityDirectory::new())

@@ -3,6 +3,7 @@
 //! comments, until SIGTERM or Ctrl-C.
 //!
 //! It reads the shared settings from `ws_app::config::CommonConfig` and
+//! the comment reviewer's from `ws_app::config::comment_reviewer`, and
 //! nothing else. At startup it migrates the database, like the API server
 //! (see the `ws_app` docs for why both do), then runs the ws-core
 //! dispatcher.
@@ -42,6 +43,7 @@ use std::time::Duration;
 use tracing::{error, info, warn};
 use ws_app::config::{CommonConfig, Vars};
 use ws_core::{Dispatcher, DispatcherConfig, Task, TaskExit};
+use ws_reviewer_http::HttpReviewer;
 
 /// How long the pool may take to close after the dispatcher stopped.
 const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -57,8 +59,12 @@ fn main() -> ExitCode {
         eprintln!("usage: ws-worker\nThe worker takes no arguments, only environment variables.");
         return ExitCode::from(2);
     }
-    let config = match CommonConfig::from_vars(&Vars::from_process()) {
-        Ok(config) => config,
+    let vars = Vars::from_process();
+    let read = CommonConfig::from_vars(&vars).and_then(|config| {
+        ws_app::config::comment_reviewer(&vars).map(|reviewer| (config, reviewer))
+    });
+    let (config, reviewer) = match read {
+        Ok(read) => read,
         Err(err) => {
             eprintln!("ws-worker: invalid configuration: {err}");
             return ExitCode::FAILURE;
@@ -75,7 +81,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(config)) {
+    match runtime.block_on(run(config, reviewer)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "ws-worker failed");
@@ -84,7 +90,10 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(config: CommonConfig) -> Result<(), Box<dyn std::error::Error>> {
+async fn run(
+    config: CommonConfig,
+    reviewer: Option<HttpReviewer>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let shutdown = ws_app::listen_for_shutdown()?;
     let registry = ws_app::registry()?;
     let connected = tokio::select! {
@@ -111,7 +120,10 @@ async fn run(config: CommonConfig) -> Result<(), Box<dyn std::error::Error>> {
         let grace = dispatcher_config
             .handler_timeout
             .saturating_add(SHUTDOWN_MARGIN);
-        let state = ws_app::handler_state(pool.clone());
+        let mut state = ws_app::handler_state(pool.clone());
+        if let Some(reviewer) = reviewer {
+            state = state.with_comment_reviewer(reviewer);
+        }
         let dispatcher = Dispatcher::new(state.clone(), &registry, dispatcher_config)?;
         // `stop` ends the dispatcher and the tasks: on the signal, or when
         // a task fails.
