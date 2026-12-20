@@ -448,36 +448,41 @@ function Amount(props: AmountProps) {
   return <FittedAmount key={`${props.column}:${theme.fontFamily}:${props.text}`} {...props} />;
 }
 
-/** The steps of `Amount` for one text, face and column. */
+/**
+ * The steps of `Amount` for one text, face and column. Until a step fits,
+ * the amount takes its space but is not seen, so no one sees it cut; the
+ * layout that finds it fitting shows it. Screen readers read it from the
+ * start, as opacity hides nothing from them.
+ */
 function FittedAmount({ text, variant, column }: AmountProps) {
   const [fit, setFit] = useState<
-    { step: "variant" } | { step: "body" } | { step: "scaled"; scale: number }
-  >({ step: "variant" });
-  if (fit.step === "scaled") {
-    return (
-      <View style={{ flexShrink: 0, marginStart: "auto" }}>
-        <Text scale={fit.scale} testID="cost-amount">
-          {text}
-        </Text>
-      </View>
-    );
-  }
-  const shown = fit.step === "variant" ? variant : "body";
+    { step: "variant" | "body"; fits: boolean } | { step: "scaled"; scale: number }
+  >({ step: "variant", fits: false });
+  // Scaled to the width it measured, the last step fits as it is drawn.
+  const fits = fit.step === "scaled" || fit.fits;
   return (
     <View
+      // Each step gets a new box, which reports its layout even at the same width.
+      key={fit.step}
       onLayout={(event) => {
+        // The column comes with the parent's first layout, and with it a new amount.
+        if (fits || column === null) return;
         const { width } = event.nativeEvent.layout;
         // Half a point of slack for the rounding of layout widths.
-        if (column === null || width <= column + 0.5) return;
+        if (width <= column + 0.5) setFit({ step: fit.step, fits: true });
         // Body type has no letter spacing, so its width follows its size;
         // 2 percent less leaves room for the rounding of glyph widths.
-        setFit(
-          shown === "body" ? { step: "scaled", scale: (0.98 * column) / width } : { step: "body" },
-        );
+        else if (fit.step === "body" || variant === "body") {
+          setFit({ step: "scaled", scale: (0.98 * column) / width });
+        } else setFit({ step: "body", fits: false });
       }}
-      style={{ flexShrink: 0, marginStart: "auto" }}
+      style={{ flexShrink: 0, marginStart: "auto", opacity: fits ? 1 : 0 }}
     >
-      <Text variant={shown} testID="cost-amount">
+      <Text
+        variant={fit.step === "variant" ? variant : "body"}
+        scale={fit.step === "scaled" ? fit.scale : 1}
+        testID="cost-amount"
+      >
         {text}
       </Text>
     </View>

@@ -95,11 +95,11 @@ async function scrollUntil(page: Page, id: string): Promise<void> {
 }
 
 /**
- * Fails unless every amount on the page is whole: one line high, so its
- * sign, digits and currency stay together, and inside the content box of
- * its panel at the width the page has now. Returns how many amounts it
- * measured, which is every amount on the page: it waits until the list has
- * laid out each one, as just after the viewport changed.
+ * Fails unless every amount on the page is whole and seen: one line high,
+ * so its sign, digits and currency stay together, inside the content box of
+ * its panel at the width the page has now, and not transparent. Returns
+ * how many amounts it measured, which is every amount on the page: it waits
+ * until the list has laid out each one, as just after the viewport changed.
  */
 async function expectAmountsWhole(page: Page, screen: string): Promise<number> {
   const amounts = page.getByTestId("cost-amount");
@@ -112,6 +112,9 @@ async function expectAmountsWhole(page: Page, screen: string): Promise<number> {
         const panel = element.closest('[data-testid^="cost-month-"]');
         if (panel === null) return `${text}: outside every month`;
         if (element.getClientRects().length === 0) return `${text}: not laid out`;
+        for (let node: Element | null = element; node !== panel; node = node.parentElement) {
+          if (node === null || getComputedStyle(node).opacity === "0") return `${text}: not seen`;
+        }
         if (!(box.height > 0 && box.height < 1.5 * line)) {
           return `${text}: ${box.height} high, a line is ${line}`;
         }
