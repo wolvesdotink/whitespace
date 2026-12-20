@@ -214,8 +214,9 @@ pub enum StaffAction {
     CaseRead,
     /// A moderator decided a moderation case, which closes it.
     CaseDecide,
-    /// A moderator's decision of a moderation case delists the media of
-    /// the removed post, which cannot be undone.
+    /// A moderator's decision of a moderation case orders the delisting
+    /// of the removed post's media, which cannot be undone. The entry
+    /// commits with the decision, before the hub delists.
     MediaDelist,
 }
 

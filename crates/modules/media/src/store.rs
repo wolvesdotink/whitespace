@@ -1547,7 +1547,8 @@ pub(crate) async fn delist_post_media(
         return Ok(());
     };
     let objects: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT DISTINCT content_id FROM media.manifest_objects WHERE manifest_id = $1",
+        "SELECT DISTINCT content_id FROM media.manifest_objects WHERE manifest_id = $1
+         ORDER BY content_id",
     )
     .bind(&manifest.to_bytes()[..])
     .fetch_all(&mut *tx)
@@ -1574,7 +1575,8 @@ pub(crate) async fn delist_post_media(
 /// The display hints of the originals of the manifests `manifest_ids` that
 /// a scan accepted, for [`ws_core::ManifestRecords::image_hints`]. When
 /// scanners of several versions accepted an object, the hints of the one
-/// kept last. Locks nothing.
+/// kept last. A delisted object has none: its blurhash and colour are
+/// derived from bytes the hub no longer shows. Locks nothing.
 pub(crate) async fn image_hints(
     conn: &mut PgConnection,
     manifest_ids: &[ContentId],
@@ -1591,6 +1593,7 @@ pub(crate) async fn image_hints(
          JOIN media.scanned_objects s
            ON s.content_id = o.content_id AND s.size = o.size AND s.media_type = o.media_type
          WHERE o.manifest_id = ANY($1) AND o.role = $2 AND s.verdict = 'accepted'
+           AND NOT EXISTS (SELECT 1 FROM media.delisted d WHERE d.content_id = o.content_id)
          ORDER BY o.manifest_id, o.position, s.kept DESC",
     )
     .bind(&ids)

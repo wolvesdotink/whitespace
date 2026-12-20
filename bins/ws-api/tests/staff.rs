@@ -227,15 +227,24 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
         StatusCode::NOT_FOUND
     );
     // The provider no longer serves the photo, and the other post that
-    // shows the same bytes tells its viewers so.
+    // shows the same bytes tells its viewers so, without the photo's hints.
     assert_eq!(
         setup.send(common::get(&object)).await.status,
         StatusCode::NOT_FOUND
     );
     let other = setup.send(common::get(&same_bytes)).await;
+    let other_post = other.json();
     assert_eq!(
-        (other.status, &other.json()["delisted"]),
-        (StatusCode::OK, &json!([ContentId::of(&photo).to_text()]))
+        (
+            other.status,
+            &other_post["delisted"],
+            &other_post["display_hints"]
+        ),
+        (
+            StatusCode::OK,
+            &json!([ContentId::of(&photo).to_text()]),
+            &json!([])
+        )
     );
 
     let (status, log) = staff_call(&setup, by_owner, "GET", "/staff/log", None).await;
