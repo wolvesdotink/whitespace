@@ -4,8 +4,7 @@
 // enrolled from the Staff section and signed in in a profile of their own, a
 // reported post's case read from the moderation queue, its photo shown and
 // covered again, the case decided, the staff log read, and a device
-// forgotten again, leaving
-// nothing of the case behind. Every step is walked with the keyboard and
+// forgotten again, leaving nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
 
 import type { Page } from "@playwright/test";
