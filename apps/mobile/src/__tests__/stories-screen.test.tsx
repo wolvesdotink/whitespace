@@ -4,7 +4,7 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { Stack } from "expo-router";
-import { act, fireEvent, screen } from "expo-router/testing-library";
+import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { AppState, Text } from "react-native";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { AccountStories, Outcome, Story } from "../session/controller";
@@ -102,6 +102,8 @@ it("shows the stories oldest first, steps both ways by button and by tap, sends 
   expect(screen.getByRole("heading", { name: "Aurelia" })).toBeOnTheScreen();
   expect(screen.getByText("Published 3 hours ago")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: en["stories.previous"] })).toBeDisabled();
+  // Another account's stories cannot be deleted here.
+  expect(screen.queryByRole("button", { name: en["stories.delete"] })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
   expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
   expect(screen.getByText("Published 10 minutes ago")).toBeOnTheScreen();
@@ -220,4 +222,32 @@ it("stops its read when the person leaves", async () => {
   await fireEvent.press(screen.getByRole("button", { name: en["stories.close"] }));
   expect(await screen.findByText("home screen")).toBeOnTheScreen();
   expect(memory.storySignals.map((signal) => signal.aborted)).toEqual([true]);
+});
+
+it("deletes the own story on screen after the question, keeps it when that fails, and shows the next", async () => {
+  const memory = memoryApi(world());
+  const mine = [FIRST, SECOND].map((one) => ({ ...one, account: OWN }));
+  memory.world.stories.set(OWN, mine);
+  memory.queue("deleteStory", refused({ kind: "unreachable" }));
+  await renderStories(memory, OWN);
+  await fireEvent.press(await screen.findByRole("button", { name: en["stories.delete"] }));
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(en["stories.deleteConfirm"]);
+  await fireEvent.press(
+    within(screen.getByTestId("confirm")).getByRole("button", { name: en["stories.delete"] }),
+  );
+  expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+  expect(screen.getByText(FIRST.text)).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+  expect(await screen.findByText(SECOND.text)).toBeOnTheScreen();
+  expect(screen.queryByText(FIRST.text)).toBeNull();
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["stories.deleted"]);
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.delete"] }));
+  await fireEvent.press(
+    within(screen.getByTestId("confirm")).getByRole("button", { name: en["stories.delete"] }),
+  );
+  expect(await screen.findByTestId("stories-none")).toHaveTextContent(
+    `${inSentence("Quill")} has no story right now. A story ends 24 hours after it is published.`,
+  );
+  expect(memory.count("DELETE /stories/")).toBe(3);
+  expect(memory.world.stories.get(OWN)).toEqual([]);
 });

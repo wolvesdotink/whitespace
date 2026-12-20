@@ -315,6 +315,10 @@ function Routes({
           name="edit-profile"
           options={{ title: intl.formatMessage({ id: "editProfile.title" }) }}
         />
+        <Stack.Screen
+          name="new-story"
+          options={{ title: intl.formatMessage({ id: "storyWriter.title" }) }}
+        />
       </Stack.Protected>
       <Stack.Protected guard={onboarding}>
         <Stack.Screen

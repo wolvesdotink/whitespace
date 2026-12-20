@@ -1,23 +1,18 @@
-import {
-  IconButton,
-  Notice,
-  SurfaceProvider,
-  Text,
-  textPostLayout,
-  useTheme,
-} from "@whitespace/ui";
+import { IconButton, Notice, PillButton, Text, useTheme } from "@whitespace/ui";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
-import { Pressable, ScrollView, View } from "react-native";
+import { type Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomBar } from "../components/BottomBar";
-import { focus, refocus } from "../components/focus";
+import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
+import { StoryFrame } from "./StoryFrame";
 import { useShownStories } from "./useStories";
 
 type Read =
@@ -42,6 +37,11 @@ const NONE: readonly Story[] = [];
  * close are buttons; a tap on the end half of the story goes on, on the
  * start half back. After the last story the screen closes. Nothing is sent
  * when a story shows, and nothing about what was seen is kept.
+ *
+ * On the account's own stories, "Delete story" deletes the one on screen
+ * after a question. The next story shows then, or the one before it, or
+ * the sentence for no story; focus goes to the heading and the
+ * announcements say that the story is deleted.
  */
 export function StoriesScreen({ api, account }: { api: AccountApi; account: string }) {
   const intl = useIntl();
@@ -55,6 +55,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   const [chosen, setChosen] = useState<string | null>(null);
   const next = useRef<ComponentRef<typeof Pressable>>(null);
   const close = useRef<ComponentRef<typeof Pressable>>(null);
+  const start = useRef<FocusTarget>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` starts a new read.
   useEffect(() => {
@@ -118,6 +119,22 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
     announcer.say("stories.shown", { ago: agoOf(api, target, intl) });
   };
 
+  const deleteStory = async (id: string) => {
+    const answer = await api.deleteStory(id);
+    if (!answer.ok) return answer;
+    const after = shown[index + 1] ?? shown[index - 1];
+    setRead((current) =>
+      current.kind === "ready"
+        ? { ...current, stories: current.stories.filter((candidate) => candidate.id !== id) }
+        : current,
+    );
+    setChosen(after?.id ?? null);
+    // The control left with its story.
+    focus(start.current);
+    announcer.say("stories.deleted");
+    return { ok: true } as const;
+  };
+
   const name = read.kind === "ready" ? read.name : null;
   let body: React.ReactElement;
   switch (read.kind) {
@@ -158,7 +175,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
           </Text>
         ) : (
           <StoryFrame
-            story={story}
+            text={story.text}
             onStep={go}
             caption={intl.formatMessage(
               { id: "stories.published" },
@@ -189,13 +206,18 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
           alignSelf: "center",
         }}
       >
-        <Text variant="title" role="heading" numberOfLines={1}>
-          {name ?? intl.formatMessage({ id: "stories.title" })}
-        </Text>
+        <View ref={start} tabIndex={-1} testID="stories-start">
+          <Text variant="title" role="heading" numberOfLines={1}>
+            {name ?? intl.formatMessage({ id: "stories.title" })}
+          </Text>
+        </View>
         {read.kind === "ready" && read.failed && (
           <Notice testID="stories-failed" text={intl.formatMessage({ id: "stories.failed" })} />
         )}
         {body}
+        {account === api.account && story !== undefined && (
+          <DeleteStory key={story.id} onDelete={() => deleteStory(story.id)} />
+        )}
       </View>
       <BottomBar testID="stories-actions">
         <IconButton
@@ -225,68 +247,63 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   );
 }
 
+type Deleting =
+  | { readonly kind: "idle" }
+  | { readonly kind: "deleting" }
+  | { readonly kind: "failed"; readonly problem: Problem };
+
 /**
- * One story in the 9:16 frame, its text in the layout a text post of its
- * length gets. A long text scrolls inside the frame. A tap on the end half
- * goes on, on the start half back; the buttons below do the same for a
- * keyboard and a screen reader, so the frame is no control of its own.
+ * "Delete story" for the own story on screen, with the question of
+ * `Confirm` in its place, as an own post's menu asks. A failure keeps the
+ * story, says why, and puts focus on "Try again".
  */
-function StoryFrame({
-  story,
-  caption,
-  label,
-  onStep,
+function DeleteStory({
+  onDelete,
 }: {
-  story: Story;
-  caption: string;
-  label: string;
-  onStep: (step: 1 | -1) => void;
+  onDelete: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
 }) {
-  const theme = useTheme();
-  const width = useRef(0);
-  const layout = textPostLayout(story.text);
-  return (
-    <View style={{ flex: 1, alignItems: "center", paddingBottom: theme.space.sm }}>
-      <View
-        role="region"
-        aria-label={label}
-        testID="story"
-        style={{
-          height: "100%",
-          maxWidth: "100%",
-          aspectRatio: 9 / 16,
-          backgroundColor: theme.colors.panel,
-          borderRadius: theme.radius.panel,
-          overflow: "hidden",
+  const intl = useIntl();
+  const [state, setState] = useState<Deleting>({ kind: "idle" });
+  const { confirming, ask, cancel, trigger } = useConfirmation();
+  const retry = useRef<FocusTarget>(null);
+  const failed = state.kind === "failed";
+  useEffect(() => {
+    if (failed) refocus(retry.current);
+  }, [failed]);
+  const remove = async () => {
+    setState({ kind: "deleting" });
+    const result = await onDelete();
+    // On success the story leaves the screen, and this control with it.
+    if (!result.ok) setState({ kind: "failed", problem: result.problem });
+  };
+  if (state.kind === "failed") {
+    return (
+      <ProblemNotice
+        problem={state.problem}
+        action={{
+          label: intl.formatMessage({ id: "common.tryAgain" }),
+          onPress: () => void remove(),
+          ref: retry,
         }}
-        onLayout={(event) => {
-          width.current = event.nativeEvent.layout.width;
-        }}
-      >
-        <SurfaceProvider surface="panel">
-          <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
-            <Pressable
-              accessible={false}
-              focusable={false}
-              onPress={(event) => {
-                const start = event.nativeEvent.locationX < width.current / 2;
-                onStep(start === (theme.direction === "rtl") ? 1 : -1);
-              }}
-              style={{
-                flexGrow: 1,
-                justifyContent: "center",
-                gap: theme.space.md,
-                padding: theme.space.xl,
-              }}
-            >
-              <Text variant="caption" tone="muted">
-                {caption}
-              </Text>
-              <Text variant={layout === "display" ? "display" : "body"}>{story.text}</Text>
-            </Pressable>
-          </ScrollView>
-        </SurfaceProvider>
-      </View>
+      />
+    );
+  }
+  return confirming ? (
+    <Confirm
+      question={intl.formatMessage({ id: "stories.deleteConfirm" })}
+      confirmLabel={intl.formatMessage({ id: "stories.delete" })}
+      cancelLabel={intl.formatMessage({ id: "common.cancel" })}
+      onConfirm={() => void remove()}
+      onCancel={cancel}
+      busy={state.kind === "deleting"}
+    />
+  ) : (
+    <View style={{ flexDirection: "row" }}>
+      <PillButton
+        ref={trigger}
+        label={intl.formatMessage({ id: "stories.delete" })}
+        onPress={ask}
+      />
     </View>
   );
 }
