@@ -40,6 +40,25 @@ export const POST_TEXT_CODES = [
 
 export type PostTextCode = (typeof POST_TEXT_CODES)[number];
 
+/**
+ * The refusals of a comment's text: the publish rule of the comments
+ * protocol (section 8), from the client core before it signs or from the
+ * hub (422).
+ */
+const COMMENT_TEXT_CODES = [
+  "too_long",
+  "invalid_characters",
+  "not_normalized",
+  "invalid_format",
+  "cluster_too_long",
+] as const;
+
+export type CommentTextCode = (typeof COMMENT_TEXT_CODES)[number];
+
+export function isCommentTextCode(code: string): code is CommentTextCode {
+  return COMMENT_TEXT_CODES.some((known) => known === code);
+}
+
 export type Problem =
   /** No answer: offline, a dropped connection or a timeout. */
   | { readonly kind: "unreachable" }
@@ -112,6 +131,13 @@ export type Problem =
   | { readonly kind: "post_settling"; readonly retryAt: number }
   /** The text of a post breaks a rule of the posts protocol. */
   | { readonly kind: "post_text"; readonly code: PostTextCode }
+  /** The text of a comment breaks a rule of the comments protocol. */
+  | { readonly kind: "comment_text"; readonly code: CommentTextCode }
+  /**
+   * The account has as many comments waiting for review as the hub allows
+   * (409 `too_many_waiting`). Nothing was stored.
+   */
+  | { readonly kind: "too_many_waiting" }
   /**
    * The hub answered the platform's costs with JSON this version of the
    * app cannot read, such as a category a newer hub knows. The same
@@ -155,8 +181,9 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  * - `signed`: a signed request of a signed-in device.
  * - `creation`: the account creation, `POST /identity/accounts`.
  * - `post`: the publication of a post, `PUT /posts/{post_id}`, signed.
+ * - `comment`: the sending of a comment, `PUT /comments/{comment_id}`, signed.
  */
-export type ProblemContext = "signed" | "creation" | "post";
+export type ProblemContext = "signed" | "creation" | "post" | "comment";
 
 function isFieldCode(code: string): code is FieldCode {
   return FIELD_CODES.some((known) => known === code);
@@ -203,6 +230,15 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         }
         if (error.status === 422 && isPostTextCode(code)) return { kind: "post_text", code };
         if (error.status === 409 && code === "post_deleted") return { kind: "post_deleted" };
+      }
+      if (context === "comment") {
+        // A comment is signed twice, as a post is.
+        if ((error.status === 401 || error.status === 403) && code === "wrong_signer") {
+          return { kind: "device_not_accepted" };
+        }
+        if (error.status === 422 && isCommentTextCode(code)) return { kind: "comment_text", code };
+        if (error.status === 409 && code === "too_many_waiting")
+          return { kind: "too_many_waiting" };
       }
       if (error.status === 409 && code === "following_limit_reached") {
         return { kind: "following_limit" };
@@ -324,6 +360,10 @@ export function messageOf(problem: Problem): {
       };
     case "post_text":
       return postTextMessage(problem.code);
+    case "comment_text":
+      return commentTextMessage(problem.code);
+    case "too_many_waiting":
+      return { id: "comments.error.tooManyWaiting" };
     case "costs_unreadable":
       // A browser tab gets the newest version by a reload; an installed app
       // only by an update.
@@ -403,5 +443,19 @@ export function postTextMessage(code: PostTextCode): { id: MessageId } {
       return { id: "compose.error.format" };
     case "cluster_too_long":
       return { id: "compose.error.cluster" };
+  }
+}
+
+function commentTextMessage(code: CommentTextCode): { id: MessageId } {
+  switch (code) {
+    case "too_long":
+      return { id: "comments.error.tooLong" };
+    case "invalid_characters":
+      return { id: "comments.error.characters" };
+    case "not_normalized":
+    case "invalid_format":
+      return { id: "comments.error.format" };
+    case "cluster_too_long":
+      return { id: "comments.error.cluster" };
   }
 }

@@ -22,6 +22,8 @@ import {
   constructText,
   isPostId,
   type Outcome,
+  type OwnComment,
+  type OwnComments,
   type OwnProfile,
   type PhotoKit,
   type Post,
@@ -34,7 +36,13 @@ export const OWN = "a".repeat(32);
 
 type Method = Exclude<
   keyof AccountApi,
-  "account" | "photos" | "preparePost" | "publishPost" | "abandonPost" | "pendingStore"
+  | "account"
+  | "photos"
+  | "preparePost"
+  | "publishPost"
+  | "abandonPost"
+  | "pendingStore"
+  | "signComment"
 >;
 
 /** What a queued call answers: an outcome, or a promise the test settles itself. */
@@ -103,6 +111,11 @@ export type World = {
   likes: Map<string, string[]>;
   /** The published comments under each post, oldest first, by post id, all verified. */
   comments: Map<string, PostComment[]>;
+  /**
+   * The own account's comments that are not published, newest first, by
+   * post id. A comment sent here waits; a test moves it on.
+   */
+  ownComments: Map<string, OwnComment[]>;
 };
 
 export function profileOf(
@@ -182,7 +195,12 @@ export function memoryApi(
     images: world.images ?? new Map(),
     likes: world.likes ?? new Map(),
     comments: world.comments ?? new Map(),
+    ownComments: world.ownComments ?? new Map(),
   };
+  /** The id of every comment the hub received, retries included, in order. */
+  const sentComments: string[] = [];
+  /** What each signed comment says, by its id. */
+  const signedComments = new Map<string, { postId: string; text: string }>();
   /** The signal of each read of comments, in order. */
   const commentSignals: AbortSignal[] = [];
   /** The addresses of decoded images the app released, in order. */
@@ -376,6 +394,63 @@ export function memoryApi(
       if (authorOfPost(postId) === undefined) return { ok: true, value: null };
       const { items, nextCursor } = page(state.comments.get(postId) ?? [], cursor);
       return { ok: true, value: { comments: items, failed: false, nextCursor } };
+    },
+    signComment: (postId, text) => {
+      // The id stands for the signed bytes: the same text signed twice is
+      // two comments, as with a real signature's creation time.
+      const id = `comment-${signedComments.size + 1}`;
+      signedComments.set(id, { postId, text: constructText(text) });
+      return {
+        ok: true,
+        comment: {
+          envelope: new Uint8Array(),
+          commentId: new Uint8Array(33),
+          commentIdText: id,
+          body: { comment: id },
+        },
+      };
+    },
+    sendComment: async (signed) => {
+      const id = signed.commentIdText;
+      const { postId, text } = signedComments.get(id) ?? { postId: "", text: "" };
+      requests.push(`PUT /comments/${id}`);
+      sentComments.push(id);
+      // A queued yes is the hub's answer once it holds the comment.
+      const answer = await queued<"waiting">("sendComment");
+      if (answer?.ok === false) return answer;
+      if (authorOfPost(postId) === undefined) return refused({ kind: "post_gone" });
+      const own = state.ownComments.get(postId) ?? [];
+      if (!own.some((comment) => comment.id === id)) {
+        state.ownComments.set(postId, [{ id, text, state: "waiting", reason: null }, ...own]);
+      }
+      return answer ?? { ok: true, value: "waiting" };
+    },
+    deleteComment: async (commentId) => {
+      requests.push(`DELETE /comments/${commentId}`);
+      const answer = queued<null>("deleteComment");
+      if (answer !== undefined) return answer;
+      for (const [postId, own] of state.ownComments) {
+        state.ownComments.set(
+          postId,
+          own.filter((comment) => comment.id !== commentId),
+        );
+      }
+      for (const [postId, published] of state.comments) {
+        state.comments.set(
+          postId,
+          published.filter((comment) => comment.id !== commentId),
+        );
+      }
+      return { ok: true, value: null };
+    },
+    readOwnComments: async (postId) => {
+      requests.push("GET /comments/mine");
+      const answer = queued<OwnComments>("readOwnComments");
+      if (answer !== undefined) return answer;
+      return {
+        ok: true,
+        value: { comments: [...(state.ownComments.get(postId) ?? [])], failed: false },
+      };
     },
     preparePost: (post, from) => {
       if (from !== null && (from.abandoned || from.post !== null)) {
@@ -597,6 +672,7 @@ export function memoryApi(
     world: state,
     requests,
     commentSignals,
+    sentComments,
     publications,
     released,
     uploaded,

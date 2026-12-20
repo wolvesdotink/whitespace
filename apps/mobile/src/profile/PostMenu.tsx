@@ -22,10 +22,21 @@ export type PostMenuProps = {
   onDelete: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
   /** Where the author sees who likes the post, for a post that can be liked. */
   likers?: Href;
+  /** What the menu belongs to, which its words name: a post, or one of the account's comments. */
+  subject?: "post" | "comment";
 };
 
+const WORDS = {
+  post: { label: "postMenu.label", delete: "postMenu.delete", confirm: "postMenu.confirm" },
+  comment: {
+    label: "commentMenu.label",
+    delete: "commentMenu.delete",
+    confirm: "commentMenu.confirm",
+  },
+} as const;
+
 /**
- * The menu of one of the account's own posts. Its first item, for a post
+ * The menu of one of the account's own posts, or of its comments. Its first item, for a post
  * that can be liked, is a link to who likes it. The last deletes the post,
  * after a question in place of the button, as `Confirm` asks: a deleted
  * post cannot come back, and its id is never published again. The link
@@ -38,8 +49,9 @@ export type PostMenuProps = {
  * link closes the menu too, and coming back to the screen puts focus on the
  * button again.
  */
-export function PostMenu({ onDelete, likers }: PostMenuProps) {
+export function PostMenu({ onDelete, likers, subject = "post" }: PostMenuProps) {
   const intl = useIntl();
+  const words = WORDS[subject];
   const linkTo = useLinkTo();
   const theme = useTheme();
   const [state, setState] = useState<MenuState>({ kind: "closed" });
@@ -87,8 +99,8 @@ export function PostMenu({ onDelete, likers }: PostMenuProps) {
     case "deleting":
       content = confirming ? (
         <Confirm
-          question={intl.formatMessage({ id: "postMenu.confirm" })}
-          confirmLabel={intl.formatMessage({ id: "postMenu.delete" })}
+          question={intl.formatMessage({ id: words.confirm })}
+          confirmLabel={intl.formatMessage({ id: words.delete })}
           cancelLabel={intl.formatMessage({ id: "common.cancel" })}
           onConfirm={() => void remove()}
           onCancel={cancel}
@@ -98,7 +110,7 @@ export function PostMenu({ onDelete, likers }: PostMenuProps) {
         <View style={{ flexDirection: "row" }}>
           <PillButton
             ref={trigger}
-            label={intl.formatMessage({ id: "postMenu.delete" })}
+            label={intl.formatMessage({ id: words.delete })}
             onPress={ask}
           />
         </View>
@@ -123,7 +135,7 @@ export function PostMenu({ onDelete, likers }: PostMenuProps) {
       <IconButton
         ref={button}
         icon="more"
-        label={intl.formatMessage({ id: "postMenu.label" })}
+        label={intl.formatMessage({ id: words.label })}
         expanded={open}
         onPress={() => (open ? close() : setState({ kind: "open" }))}
       />

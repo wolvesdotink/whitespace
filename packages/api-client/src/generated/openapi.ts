@@ -1324,6 +1324,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/staff/keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revokes a staff key, at once. Revoking it again changes nothing.
+         *     Requires `manage_staff`.
+         */
+        delete: operations["revoke_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A page of the staff log, newest first, with the hash of the newest
+         *     entry. Requires `read_staff_log`.
+         */
+        get: operations["read_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/staff/me": {
         parameters: {
             query?: never;
@@ -1334,6 +1374,89 @@ export interface paths {
         /** The signer's staff id, roles and permissions. */
         get: operations["me"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every staff member with their roles and keys. Requires `manage_staff`. */
+        get: operations["members"];
+        put?: never;
+        /**
+         * Enrols a staff member with one staff key and a set of roles. Enrolling
+         *     a current key again answers its member and changes nothing. Requires
+         *     `manage_staff`.
+         */
+        post: operations["enrol"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff/members/{staff}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revokes a staff member with all their keys, at once. Revoking them
+         *     again changes nothing. Requires `manage_staff`.
+         */
+        delete: operations["revoke_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff/members/{staff}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adds a staff key to a member: a second device, or a replacement.
+         *     Adding a key the member holds already changes nothing. Requires
+         *     `manage_staff`.
+         */
+        post: operations["add_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff/members/{staff}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Sets every role of a staff member, effective for their next request.
+         *     Requires `manage_staff`.
+         */
+        put: operations["set_roles"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1792,6 +1915,11 @@ export interface components {
              */
             width: number;
         };
+        /** @description The answer to an enrolment. */
+        Enrolled: {
+            /** @description The staff id of the member, 32 lowercase hex digits. */
+            staff: string;
+        };
         /**
          * @description What an entry is: a cost, or a correction of one.
          * @enum {string}
@@ -1923,6 +2051,11 @@ export interface components {
              */
             certificates: string[];
         };
+        /** @description The answer to adding a staff key. */
+        KeyAdded: {
+            /** @description The key id of the key, 64 lowercase hex digits. */
+            key_id: string;
+        };
         /** @description The key standing answer of one device key. */
         KeyStandingView: {
             /**
@@ -1982,12 +2115,58 @@ export interface components {
             /** @description One entry per post id of the request, in the request's order. */
             likes: components["schemas"]["LikeView"][];
         };
+        /** @description A staff key of a member. */
+        ListedKey: {
+            /**
+             * Format: int64
+             * @description When the key was enrolled, in seconds since the Unix epoch.
+             */
+            enrolled_at: number;
+            /** @description The key id, 64 lowercase hex digits. */
+            key_id: string;
+            /**
+             * Format: int64
+             * @description When the key was revoked, or null.
+             */
+            revoked_at?: number | null;
+        };
         /** @description A provider that serves an object. */
         LocationView: {
             /** @description The provider's base URL. */
             base_url: string;
             /** @description The provider id, 64 lowercase hex digits. */
             provider_id: string;
+        };
+        /** @description An entry of the staff log. */
+        LogEntry: {
+            /** @description What they did. */
+            action: components["schemas"]["StaffAction"];
+            /** @description The staff id of who acted, or null for the hub itself. */
+            actor?: string | null;
+            /**
+             * Format: int64
+             * @description When the hub wrote it, in seconds since the Unix epoch.
+             */
+            at: number;
+            /** @description The hash of the entry, 64 lowercase hex digits. */
+            hash: string;
+            /** @description The staff id or the key id the action was done to, in hex. */
+            resource: string;
+            /**
+             * Format: int64
+             * @description The entry's place in the chain, from 1.
+             */
+            seq: number;
+        };
+        /** @description A page of the staff log. */
+        LogPage: {
+            /** @description Up to 100 entries, newest first. */
+            entries: components["schemas"]["LogEntry"][];
+            /**
+             * @description The hash of the newest entry of the log, 64 lowercase hex digits,
+             *     or null while the log is empty.
+             */
+            head?: string | null;
         };
         /**
          * @description A manifest of the caller, with its receipt. The JSON receipt is for
@@ -2029,6 +2208,33 @@ export interface components {
             roles: components["schemas"]["Role"][];
             /** @description The staff id, 32 lowercase hex digits. */
             staff: string;
+        };
+        /**
+         * @description A staff member. The hub stores no name or other personal data of
+         *     staff.
+         */
+        Member: {
+            /**
+             * Format: int64
+             * @description When the member was enrolled, in seconds since the Unix epoch.
+             */
+            enrolled_at: number;
+            /** @description The member's staff keys, in the order they were enrolled. */
+            keys: components["schemas"]["ListedKey"][];
+            /**
+             * Format: int64
+             * @description When the member was revoked, or null.
+             */
+            revoked_at?: number | null;
+            /** @description The roles, in role order. */
+            roles: components["schemas"]["Role"][];
+            /** @description The staff id, 32 lowercase hex digits. */
+            staff: string;
+        };
+        /** @description The staff members. */
+        MemberList: {
+            /** @description Every member, revoked ones too, in the order they were enrolled. */
+            members: components["schemas"]["Member"][];
         };
         /** @description One page of the caller's comments that are not published. */
         MyComments: {
@@ -2103,6 +2309,11 @@ export interface components {
              */
             recipient_key: string;
         };
+        /** @description The body that adds a staff key to a member. */
+        NewKey: {
+            /** @description The staff key, encoded as in an enrolment. */
+            key: string;
+        };
         /** @description A manifest to register. */
         NewManifest: {
             /**
@@ -2110,6 +2321,16 @@ export interface components {
              *     type 1 of docs/protocol/storage.md, in base64url without padding.
              */
             manifest: string;
+        };
+        /** @description The body of an enrolment. */
+        NewMember: {
+            /**
+             * @description The new member's staff key, which they made on their own device: the
+             *     encoded ML-DSA-65 verifying key in base64url without padding.
+             */
+            key: string;
+            /** @description The roles they get. */
+            roles: components["schemas"]["Role"][];
         };
         /** @description A post to publish. */
         NewPost: {
@@ -2578,6 +2799,11 @@ export interface components {
          * @enum {string}
          */
         Role: "owner" | "moderator" | "operator" | "finance" | "auditor";
+        /** @description The body that sets a member's roles. */
+        Roles: {
+            /** @description Every role the member holds from now on. */
+            roles: components["schemas"]["Role"][];
+        };
         /** @description The root key statement of an account. */
         RootKeyView: {
             /**
@@ -2601,6 +2827,12 @@ export interface components {
          *     decapsulation key.
          */
         SealedExportBytes: string;
+        /**
+         * @description What a staff action did: the closed set of action names of the staff
+         *     log. A module that logs a new kind of action adds it here.
+         * @enum {string}
+         */
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member";
         /**
          * @description The key directory's answers a viewer needs to verify the stories of an
          *     answer (section 9 of docs/protocol/stories.md), each once.
@@ -6514,6 +6746,140 @@ export interface operations {
             };
         };
     };
+    revoke_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The key id, 64 lowercase hex digits. */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the key id does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no staff key has this key id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `last_owner`: no current owner would remain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_log: {
+        parameters: {
+            query?: {
+                /** @description Only entries with a smaller seq: the seq of the last entry of the page before. */
+                before?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Up to 100 entries, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogPage"];
+                };
+            };
+            /** @description `malformed`: the query does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     me: {
         parameters: {
             query?: never;
@@ -6534,6 +6900,357 @@ export interface operations {
             };
             /** @description `not_staff`: the request is not signed by a current staff key, one answer whatever the reason. `not_yet_valid`, `expired`: the signature's time is outside the clock skew. `replayed`: the hub accepted this request already. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every staff member. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberList"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    enrol: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMember"];
+            };
+        };
+        responses: {
+            /** @description The member's staff id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Enrolled"];
+                };
+            };
+            /** @description `malformed`: the body or its key does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `key_unavailable`: the key was revoked. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revoke_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staff id, 32 lowercase hex digits. */
+                staff: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The member is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the staff id does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no member has this staff id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `last_owner`: no current owner would remain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staff id, 32 lowercase hex digits. */
+                staff: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKey"];
+            };
+        };
+        responses: {
+            /** @description The key id of the key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyAdded"];
+                };
+            };
+            /** @description `malformed`: the staff id, the body or its key does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no member has this staff id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `member_revoked`: the member is revoked. `key_unavailable`: the key belongs to another member or was revoked. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_roles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staff id, 32 lowercase hex digits. */
+                staff: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Roles"];
+            };
+        };
+        responses: {
+            /** @description The member holds exactly these roles. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the staff id or the body does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: no member has this staff id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `member_revoked`: the member is revoked. `last_owner`: no current owner would remain. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

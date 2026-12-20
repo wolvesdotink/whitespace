@@ -1,6 +1,7 @@
-// The length rule of a post's text, which the composer shows before it
-// signs. The client core and the hub check every rule again and have the
-// last word (posts protocol, section 9).
+// The length rules of a post's text and of a comment's, which the app shows
+// before it signs. The client core and the hub check every rule again and
+// have the last word (posts protocol, section 9; comments protocol,
+// section 8).
 
 import { graphemes } from "@whitespace/ui";
 import { constructText } from "../session/controller";
@@ -21,6 +22,14 @@ export type Room =
 
 /** The most grapheme clusters the alt text of one image may hold (section 9.5). */
 export const ALT_MAX = 1500;
+
+/** The most grapheme clusters a comment may hold (comments protocol section 8). */
+export const COMMENT_MAX = 2000;
+
+/** How much room a comment's text leaves, counted as for a post, after construction. */
+export function commentRoomOf(text: string): Room {
+  return roomIn(text, COMMENT_MAX);
+}
 
 /** How much room the text leaves, counted as the hub counts it, after construction. */
 export function roomOf(text: string): Room {

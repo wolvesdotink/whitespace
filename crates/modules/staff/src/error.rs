@@ -1,4 +1,5 @@
-//! Error codes of staff requests and the problem responses built from them.
+//! Error codes of staff requests and staff routes, and the problem
+//! responses built from them.
 
 use axum::http::StatusCode;
 use tracing::error;
@@ -23,6 +24,19 @@ pub enum Code {
     /// `missing_permission`: the staff member holds no role with the
     /// permission the route requires.
     MissingPermission,
+    /// `malformed`: a path parameter, the query or the body does not parse.
+    Malformed,
+    /// `not_found`: no staff member or staff key has this id.
+    NotFound,
+    /// `key_unavailable`: the key is a staff key of another member, or was
+    /// revoked, so it cannot be enrolled or added.
+    KeyUnavailable,
+    /// `member_revoked`: the staff member is revoked, so their roles and
+    /// keys no longer change.
+    MemberRevoked,
+    /// `last_owner`: the change would leave no current owner with a
+    /// current key.
+    LastOwner,
 }
 
 impl Code {
@@ -34,6 +48,11 @@ impl Code {
             Self::Expired => "expired",
             Self::Replayed => "replayed",
             Self::MissingPermission => "missing_permission",
+            Self::Malformed => "malformed",
+            Self::NotFound => "not_found",
+            Self::KeyUnavailable => "key_unavailable",
+            Self::MemberRevoked => "member_revoked",
+            Self::LastOwner => "last_owner",
         }
     }
 
@@ -44,11 +63,16 @@ impl Code {
             Self::Expired => "The signature's time is too far behind the hub's clock.",
             Self::Replayed => "The hub accepted this request already. Sign it again.",
             Self::MissingPermission => "No role of the signer holds the permission.",
+            Self::Malformed => "A path parameter, the query or the body does not parse.",
+            Self::NotFound => "No staff member or staff key has this id.",
+            Self::KeyUnavailable => "The key belongs to another staff member or was revoked.",
+            Self::MemberRevoked => "The staff member is revoked.",
+            Self::LastOwner => "The change would leave the platform without a current owner.",
         }
     }
 }
 
-/// Everything verifying a staff request can fail with.
+/// Everything a staff request or a staff route can fail with.
 #[derive(Debug)]
 pub(crate) enum Failure {
     /// The request is refused with this code.
@@ -73,6 +97,11 @@ impl From<Failure> for Problem {
                     Code::MissingPermission => StatusCode::FORBIDDEN,
                     Code::NotStaff | Code::NotYetValid | Code::Expired | Code::Replayed => {
                         StatusCode::UNAUTHORIZED
+                    }
+                    Code::Malformed => StatusCode::BAD_REQUEST,
+                    Code::NotFound => StatusCode::NOT_FOUND,
+                    Code::KeyUnavailable | Code::MemberRevoked | Code::LastOwner => {
+                        StatusCode::CONFLICT
                     }
                 };
                 Problem::new(status)

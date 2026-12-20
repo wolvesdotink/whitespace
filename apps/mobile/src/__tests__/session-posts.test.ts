@@ -6,7 +6,7 @@
 
 import * as core from "@whitespace/crypto";
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
-import type { SessionState } from "../session/controller";
+import { type AccountApi, OWN_COMMENTS_PAGES, type SessionState } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { type FakeHub, fakeHub } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
@@ -252,6 +252,61 @@ describe("comments", () => {
       value: { comments: [], failed: true, nextCursor: null },
     });
     expect(rootKeyRequests(hub, AUTHOR)).toBe(1);
+  });
+
+  /** An entry of `GET /comments/mine` for a comment this device signed. */
+  function ownEntry(api: AccountApi, text: string, state: string, reason: string | null) {
+    const signed = api.signComment(IMAGE_POST_ID, text, null);
+    if (!signed.ok) throw new Error("not signed");
+    return {
+      comment_id: signed.comment.commentIdText,
+      post_id: IMAGE_POST_ID,
+      state,
+      reason,
+      received_at: SIGNED_AT,
+      comment: signed.comment.body.comment,
+    };
+  }
+
+  it("of the own account show a state or reason the app does not know as none it knows, and say that one did not open", async () => {
+    const { hub, api } = await signedIn();
+    const later = ownEntry(api, "Later state.", "on_appeal", null);
+    const odd = ownEntry(api, "Odd reason.", "held", "spam");
+    const another = {
+      ...odd,
+      comment_id: "0".repeat(66),
+      comment: core.toBase64Url(new Uint8Array(80)),
+    };
+    hub.queue("GET /comments/mine", {
+      status: 200,
+      body: { comments: [later, odd, another], next_cursor: null },
+    });
+    const signal = new AbortController().signal;
+    expect(await api.readOwnComments(IMAGE_POST_ID, signal)).toEqual({
+      ok: true,
+      value: {
+        comments: [
+          { id: later.comment_id, text: "Later state.", state: "unknown", reason: null },
+          { id: odd.comment_id, text: "Odd reason.", state: "held", reason: null },
+        ],
+        failed: true,
+      },
+    });
+  });
+
+  it("of the own account are read no further than OWN_COMMENTS_PAGES pages", async () => {
+    const { hub, api } = await signedIn();
+    const endless = { status: 200, body: { comments: [], next_cursor: "more" } };
+    hub.queue(
+      "GET /comments/mine",
+      ...Array.from({ length: OWN_COMMENTS_PAGES + 1 }, () => endless),
+    );
+    const signal = new AbortController().signal;
+    expect(await api.readOwnComments(IMAGE_POST_ID, signal)).toEqual({
+      ok: false,
+      problem: { kind: "server" },
+    });
+    expect(hub.count("GET /comments/mine")).toBe(OWN_COMMENTS_PAGES);
   });
 });
 
