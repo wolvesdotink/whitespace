@@ -42,8 +42,8 @@ resource "hcloud_server" "pool" {
   }
 
   # The provider's documentation: the subnet must exist before the server.
-  # The firewalls too, so that no server exists for a moment without its
-  # role's firewall.
+  # The firewalls too, so that each role's firewall exists before its
+  # servers. It reaches them by their labels.
   depends_on = [hcloud_network_subnet.main, hcloud_firewall.role]
 }
 
