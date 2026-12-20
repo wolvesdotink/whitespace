@@ -343,6 +343,13 @@ jobs:
         env:
           # Expo CLI sends anonymous usage data unless this is set.
           EXPO_NO_TELEMETRY: "1"
+      # The admin app's one path, through the same harness. Its screenshots
+      # land with the suite's, under apps/mobile/e2e/output/screens/setup.
+      - name: Run the admin app's browser test
+        timeout-minutes: 10
+        run: pnpm --filter @whitespace/admin test:e2e
+        env:
+          EXPO_NO_TELEMETRY: "1"
       - name: Keep the screenshots, the report and the traces of failed tests
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -352,6 +359,8 @@ jobs:
             apps/mobile/e2e/output/screens
             apps/mobile/e2e/output/results
             apps/mobile/e2e/output/report
+            apps/admin/e2e/output/results
+            apps/admin/e2e/output/report
           if-no-files-found: ignore
           retention-days: 14
 

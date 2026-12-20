@@ -19,7 +19,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | --- | --- |
 | No module crate depends on another | test `crates/ws-app/tests/module_boundaries.rs` |
 | Counts only for their owner | tests `apps/mobile/src/__tests__/no-counts.test.ts`, `crates/modules/profiles/tests/no_counts.rs`, `crates/modules/social/tests/privacy.rs` (follows and likes), `crates/modules/comments/tests/privacy.rs` (comments) |
-| Every user-facing string goes through the translation layer, in English and German | tests `apps/mobile/src/__tests__/no-hardcoded-strings.test.ts`, `apps/mobile/src/__tests__/messages.test.ts` |
+| Every user-facing string goes through the translation layer, in English and German, in `apps/mobile` and `apps/admin` | tests `apps/mobile/src/__tests__/no-hardcoded-strings.test.ts`, `apps/mobile/src/__tests__/messages.test.ts` |
 | `api/openapi.json` matches the code | test `bins/ws-api/tests/openapi.rs` |
 | The generated client matches `api/openapi.json` | test `packages/api-client/test/generated.test.ts` |
 | Every route has a rate limit class, or the hub does not start | `route_classes` in `bins/ws-api/src/rate_limit.rs`, test `a_route_without_a_class_stops_the_start` in `bins/ws-api/tests/rate_limit.rs` |
@@ -31,6 +31,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | The crypto crates build for iOS, Android and the web, and pass there | CI jobs `crypto-targets`, `crypto-wasm` |
 | The native projects that `expo prebuild` makes for the app compile: Android for arm64, iOS for the arm64 simulator without signing | CI workflows `android.yml`, `ios.yml`, see "Native builds in CI" in `CONTRIBUTING.md` |
 | The screens the browser suite opens work in Chromium against a real hub: Tab reaches each enabled control, axe finds no serious or critical violation apart from the defects listed in `apps/mobile/e2e/README.md`, and the page sends no request beyond 127.0.0.1 | CI job `client-e2e`: `pnpm --filter @whitespace/mobile test:e2e` |
+| The admin app's export runs under its content security policy with no violation, sends only signed requests to the hub and none beyond it, and its path from a new key to the sections its roles allow and back works in Chromium against a real hub: Tab reaches each enabled control, axe finds no serious or critical violation, in light and dark | CI job `client-e2e`: `pnpm --filter @whitespace/admin test:e2e` |
 | The declared infrastructure is formatted and valid, and its validations refuse a pool outside its limits and a location outside Germany and Finland | CI job `infra`: `tofu fmt -check`, `tofu validate`, `tofu test` in `infra/` |
 | Formatting | `cargo fmt --all --check`, Biome (`pnpm check`) |
 | No clippy warnings | `cargo clippy ... -D warnings` (`pnpm check`, CI job `rust`) |
