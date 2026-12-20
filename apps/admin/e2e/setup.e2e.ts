@@ -254,6 +254,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.getByRole("button", { name: en["change.cancel"] }).click();
   await expect(save).toBeFocused();
   await save.click();
+  // The members are read again before the question shows.
+  await expect(rolesQuestion.locator("..")).toBeFocused();
   await checkStep(page, "roles question", shoot);
   await page.getByRole("button", { name: en["change.confirm_roles"] }).click();
   await expectAnnounced(page, "announcement", en["change.roles_set"]);
