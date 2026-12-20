@@ -4,8 +4,9 @@
 //! the queue only after five failures that count, and no sooner than an
 //! hour after receipt; failures back off; every worker reads the same
 //! health; an outage loses nothing and ends with a bounded wait; an
-//! account has at most 20 waiting comments; and a claim takes exactly the
-//! due comments, in the stated order.
+//! account has at most 20 waiting comments; a claim takes exactly the
+//! due comments, in the stated order; and the health rule, its window and
+//! the hour hold at their bounds.
 
 mod common;
 
@@ -741,4 +742,147 @@ async fn a_round_claims_exactly_the_due_comments_in_order(pool: sqlx::PgPool) {
     }
     assert_eq!(site.review().await.decided, 2);
     assert_eq!(site.review().await, Round::default());
+}
+
+/// Sends a comment the reviewer never answers, gives it 4 failed reviews
+/// that counted, a receipt `age` seconds before `now`, and the health rows
+/// `rows` of (minute, verdicts, failures) in place of any others, and
+/// reviews it at `now`. Answers its state: `unreviewable` when this
+/// failure counted, `waiting` when it did not, and then deletes it.
+async fn fail_the_fifth_time(
+    site: &Site,
+    writer: &Writer,
+    post: ContentId,
+    now: u64,
+    age: u64,
+    rows: &[(u64, i64, i64)],
+) -> serde_json::Value {
+    site.set_time(now).await;
+    let envelope = writer.comment_at(post, &format!("fail: at {now}."), now);
+    site.comment(writer.account, &envelope)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let db = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+    sqlx::query(
+        "UPDATE comments.comments
+         SET received_at = $2, failed_reviews = 4, counted_failures = 4, review_after = $3
+         WHERE comment_id = $1",
+    )
+    .bind(&unhex(&comment_id(&envelope))[..])
+    .bind(db(now - age))
+    .bind(db(now))
+    .execute(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("DELETE FROM comments.reviewer_health")
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    for &(minute, verdicts, failures) in rows {
+        sqlx::query(
+            "INSERT INTO comments.reviewer_health (minute, verdicts, failures)
+             VALUES ($1, $2, $3)",
+        )
+        .bind(db(minute))
+        .bind(verdicts)
+        .bind(failures)
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+    let round = site.review().await;
+    assert_eq!(round.failed + round.unreviewable, 1, "{round:?}");
+    let state = site.state_of(writer.account, &envelope).await;
+    // A comment left waiting goes, so no later case asks about it.
+    if state == "waiting" {
+        site.delete(writer.account, &comment_id(&envelope))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    }
+    state
+}
+
+/// The health rule at its bounds, as the README states it: a failure
+/// counts while the window holds at least 20 first-review verdicts and at
+/// most one failure in ten first reviews, and the window is the current
+/// minute of the hub clock and the four before it. The failing review is
+/// a retry, so it adds nothing to the health itself.
+#[sqlx::test(migrations = false)]
+async fn a_failure_counts_exactly_while_the_window_shows_the_reviewer_healthy(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(200)).await;
+    let ada = site.writer(account(1), 1).await;
+    let old = 7200;
+    let mut minute = START / 60 + 100;
+    // (rows relative to the minute, second within the minute, expected)
+    let cases: [(&[(u64, i64, i64)], u64, &str); 6] = [
+        // Exactly one failure in ten first reviews counts; one more does not.
+        (&[(0, 27, 3)], 30, "unreviewable"),
+        (&[(0, 26, 3)], 30, "waiting"),
+        // 20 verdicts count; 19 do not.
+        (&[(0, 20, 0)], 30, "unreviewable"),
+        (&[(0, 19, 0)], 30, "waiting"),
+        // The oldest minute of the window counts at the last second of
+        // the current one; a minute older does not at its first.
+        (&[(4, 20, 0)], 59, "unreviewable"),
+        (&[(5, 20, 0)], 0, "waiting"),
+    ];
+    for (i, (rows, second, expected)) in cases.into_iter().enumerate() {
+        minute += 10;
+        let rows: Vec<(u64, i64, i64)> = rows
+            .iter()
+            .map(|&(back, verdicts, failures)| (minute - back, verdicts, failures))
+            .collect();
+        let state = fail_the_fifth_time(&site, &ada, post, minute * 60 + second, old, &rows).await;
+        assert_eq!(state, expected, "case {i}");
+    }
+}
+
+/// A comment with five counted failures leaves the queue no sooner than
+/// an hour after receipt: a failure 3599 seconds after it leaves it
+/// waiting, one 3600 seconds after it gives up.
+#[sqlx::test(migrations = false)]
+async fn a_comment_leaves_no_sooner_than_an_hour_after_receipt(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(200)).await;
+    let ada = site.writer(account(1), 1).await;
+    let minute = START / 60 + 100;
+    let healthy = [(minute, 20, 0)];
+    let at = minute * 60 + 30;
+    assert_eq!(
+        fail_the_fifth_time(&site, &ada, post, at, 3599, &healthy).await,
+        "waiting"
+    );
+    assert_eq!(
+        fail_the_fifth_time(&site, &ada, post, at + 1, 3600, &healthy).await,
+        "unreviewable"
+    );
+}
+
+/// A claim reads the due comments in the order they became due, not the
+/// order the hub received them: a comment received after 250 waiting
+/// comments, but due before them because they wait out a back-off, is
+/// claimed in the first round, though the 200 comments a claim reads
+/// would all be the others in the order of receipt.
+#[sqlx::test(migrations = false)]
+async fn a_claim_reads_the_comments_that_became_due_first(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(200)).await;
+    // Received at START + 1400, due at START + 1500. Their post is not
+    // one the hub serves, so a round puts them off and asks nobody.
+    let backed_off = i64::try_from(START).unwrap_or(0) + 1500;
+    insert_waiting(&site.pool, 250, 250, backed_off).await;
+    let ada = site.writer(account(1), 1).await;
+    site.set_time(START + 1450).await;
+    let envelope = ada.comment_at(post, "Due first.", START + 1450);
+    site.comment(ada.account, &envelope)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    site.set_time(START + 2000).await;
+    let round = site.review().await;
+    assert_eq!((round.decided, round.unchanged), (1, 9), "{round:?}");
+    assert_eq!(site.state_of(ada.account, &envelope).await, "published");
 }
