@@ -11,7 +11,15 @@ import { useIntl } from "react-intl";
 import { type Pressable, View } from "react-native";
 import { useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
-import { type Change, type ChangeRefusal, questionOf, rolesChange, sentOf } from "./change";
+import {
+  type Change,
+  type ChangeRefusal,
+  type Checked,
+  checkedOf,
+  questionOf,
+  rolesChange,
+  sentOf,
+} from "./change";
 import { RoleChoice } from "./RoleChoice";
 import { readsMeAgain } from "./refusal";
 
@@ -21,12 +29,20 @@ type Member = components["schemas"]["Member"];
 export type ChangeResult = { readonly change: Change } | { readonly stale: ChangeRefusal };
 
 /**
- * Where the change stands. `lost` keeps the change sent without an answer:
- * it may hold, and the hub answers the same request sent again the same
- * way, so "Try again" sends it.
+ * What the roles form says under its list: nothing chosen differs from the
+ * roles held, or what the read before the question found.
+ */
+type Note = { readonly kind: "nothing" } | Extract<Checked, { kind: "moved" | "unread" }>;
+
+/**
+ * Where the change stands. `checking` reads the members before the
+ * question, so the question names what the hub would change. `lost` keeps
+ * the change sent without an answer: it may hold, and the hub answers the
+ * same request sent again the same way, so "Try again" sends it.
  */
 type Stage =
-  | { readonly kind: "editing"; readonly nothing: boolean }
+  | { readonly kind: "editing"; readonly note: Note | null }
+  | { readonly kind: "checking" }
   | { readonly kind: "asking"; readonly change: Change; readonly refusal: ChangeRefusal | null }
   | { readonly kind: "sending"; readonly change: Change; readonly asked: boolean }
   | { readonly kind: "lost"; readonly change: Change; readonly refusal: ChangeRefusal | null };
@@ -51,11 +67,13 @@ export function ChangeForm({
   const intl = useIntl();
   const theme = useTheme();
   const { readMe } = useDevice();
+  // The roles the form opened with, or the hub's once a read found them changed.
+  const [base, setBase] = useState<readonly StaffRole[]>(member.roles);
   const [chosen, setChosen] = useState<readonly StaffRole[]>(member.roles);
   const [stage, setStage] = useState<Stage>(
     action === "revoke"
       ? { kind: "asking", change: { kind: "revoke", staff: member.staff }, refusal: null }
-      : { kind: "editing", nothing: false },
+      : { kind: "editing", note: null },
   );
   const box = useRef<ComponentRef<typeof View>>(null);
   const question = useRef<ComponentRef<typeof View>>(null);
@@ -97,18 +115,37 @@ export function ChangeForm({
         );
     }
   };
-  const ask = () => {
-    const change = rolesChange(member.staff, member.roles, chosen);
-    setStage(
-      change === null
-        ? { kind: "editing", nothing: true }
-        : { kind: "asking", change, refusal: null },
-    );
+  const ask = async () => {
+    const change = rolesChange(member.staff, base, chosen);
+    if (change === null) return setStage({ kind: "editing", note: { kind: "nothing" } });
+    setStage({ kind: "checking" });
+    const { signal } = abort.current;
+    const answer = await client.members(signal);
+    if (signal.aborted) return;
+    const checked = checkedOf(answer.ok ? answer.data.members : answer.error, base, change);
+    switch (checked.kind) {
+      case "ask":
+        return setStage({ kind: "asking", change, refusal: null });
+      case "moved":
+        // The owner chose against roles that are gone, so the hub's are ticked instead.
+        setBase(checked.roles);
+        setChosen(checked.roles);
+        return setStage({ kind: "editing", note: checked });
+      case "stale":
+        return onDone({ stale: checked.refusal });
+      case "unread":
+        if (readsMeAgain(checked.refusal)) void readMe();
+        return setStage({ kind: "editing", note: checked });
+    }
   };
 
+  const note = stage.kind === "editing" ? stage.note : null;
   const sending = stage.kind === "sending";
+  const busy = sending || stage.kind === "checking";
   const refusal = stage.kind === "asking" || stage.kind === "lost" ? stage.refusal : null;
-  const kept = stage.kind === "lost" || (stage.kind === "sending" && !stage.asked);
+  // The change sent without an answer, while it is kept for a retry.
+  const kept =
+    stage.kind === "lost" || (stage.kind === "sending" && !stage.asked) ? stage.change : null;
   const busyLabel = t(action === "revoke" ? "change.revoking" : "change.saving");
   return (
     <View ref={box} tabIndex={-1} style={{ gap: theme.space.md }}>
@@ -118,13 +155,24 @@ export function ChangeForm({
           chosen={chosen}
           onChange={(roles) => {
             setChosen(roles);
-            if (stage.kind === "editing") setStage({ kind: "editing", nothing: false });
+            if (note?.kind === "nothing") setStage({ kind: "editing", note: null });
           }}
-          {...(stage.kind === "editing" && stage.nothing && { error: t("change.nothing") })}
+          {...(note?.kind === "nothing" && { error: t("change.nothing") })}
           disabled={stage.kind !== "editing"}
         />
       )}
-      {kept && <Notice text={t("change.lost")} />}
+      {note?.kind === "moved" && (
+        <Notice
+          text={t("change.moved", {
+            roles:
+              note.roles.length === 0
+                ? t("staff.no_roles")
+                : intl.formatList(note.roles.map((role) => t(`role.${role}`))),
+          })}
+        />
+      )}
+      {note?.kind === "unread" && <Notice text={`${t("change.unread")} ${t(note.refusal)}`} />}
+      {kept !== null && <Notice text={t("change.lost")} />}
       {refusal !== null && <Notice text={t(refusal)} />}
       {stage.kind === "asking" || (stage.kind === "sending" && stage.asked) ? (
         <>
@@ -138,7 +186,7 @@ export function ChangeForm({
               label={t("change.cancel")}
               disabled={sending}
               onPress={() =>
-                action === "revoke" ? onCancel() : setStage({ kind: "editing", nothing: false })
+                action === "revoke" ? onCancel() : setStage({ kind: "editing", note: null })
               }
             />
             <PillButton
@@ -159,9 +207,19 @@ export function ChangeForm({
           <PillButton
             ref={button}
             variant="primary"
-            label={sending ? busyLabel : t(kept ? "change.retry" : "change.save")}
-            disabled={sending}
-            onPress={() => (stage.kind === "lost" ? void send(stage.change, false) : ask())}
+            label={
+              sending
+                ? busyLabel
+                : t(
+                    stage.kind === "checking"
+                      ? "change.checking"
+                      : kept !== null
+                        ? "change.retry"
+                        : "change.save",
+                  )
+            }
+            disabled={busy}
+            onPress={() => void (stage.kind === "lost" ? send(stage.change, false) : ask())}
           />
         </View>
       )}

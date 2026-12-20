@@ -8,7 +8,16 @@ import type { StaffRole } from "@whitespace/crypto";
 import { ADMIN_MESSAGES, type AdminMessageId } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
 import type { Format } from "../moderation/decision";
-import { afterOf, type Change, questionOf, rolesChange, type Sent, sentOf } from "../staff/change";
+import {
+  afterOf,
+  type Change,
+  type Checked,
+  checkedOf,
+  questionOf,
+  rolesChange,
+  type Sent,
+  sentOf,
+} from "../staff/change";
 import { ROLES } from "../staff/enrol";
 
 const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
@@ -106,6 +115,41 @@ test.each<[string, ApiError, Sent]>([
   ["a gateway's page", new ApiResponseError(504, "not_a_problem", new Headers()), { kind: "lost" }],
 ])("the hub's %s has its meaning for the change", (_, error, expected) => {
   expect(sentOf(error)).toEqual(expected);
+});
+
+const gain: Change = {
+  kind: "roles",
+  staff: ID,
+  roles: ["moderator", "auditor"],
+  gained: ["auditor"],
+  lost: [],
+};
+const member = (roles: StaffRole[], revoked_at: number | null = null) => [
+  { staff: ME, roles: ["owner" as const], enrolled_at: 1, keys: [], revoked_at: null },
+  { staff: ID, roles, enrolled_at: 2, keys: [], revoked_at },
+];
+// The members read just before the question, for a change computed
+// against the Moderator role the form opened with.
+test.each<[string, Parameters<typeof checkedOf>[0], Checked]>([
+  ["holds the roles the form opened with", member(["moderator"]), { kind: "ask", change: gain }],
+  [
+    "had their roles changed since",
+    member(["moderator", "owner"]),
+    { kind: "moved", roles: ["moderator", "owner"] },
+  ],
+  [
+    "was revoked since",
+    member(["moderator"], 3),
+    { kind: "stale", refusal: "change.member_revoked" },
+  ],
+  ["is gone", member([]).slice(0, 1), { kind: "stale", refusal: "change.not_found" }],
+  [
+    "could not be read",
+    new ApiNetworkError(false),
+    { kind: "unread", refusal: "refusal.unreachable" },
+  ],
+])("a member who %s gets the question or not", (_, read, expected) => {
+  expect(checkedOf(read, ["moderator"], gain)).toEqual(expected);
 });
 
 const roles = (staff: string): Change => ({

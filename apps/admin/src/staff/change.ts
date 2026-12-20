@@ -4,7 +4,12 @@
 // are those of section 5 of docs/protocol/staff.md and of
 // crates/modules/staff/README.md.
 
-import { type ApiError, knownCode, staffProblemCodes } from "@whitespace/api-client";
+import {
+  type ApiError,
+  type components,
+  knownCode,
+  staffProblemCodes,
+} from "@whitespace/api-client";
 import type { StaffRole } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import type { Format } from "../moderation/decision";
@@ -116,6 +121,37 @@ export function sentOf(error: ApiError): Sent {
     }
   }
   return { kind: "refused", refusal: refusalOf(error) };
+}
+
+/** What the members read before the question mean for a change of roles. */
+export type Checked =
+  /** The member holds the roles the form opened with: the question asks about the change. */
+  | { readonly kind: "ask"; readonly change: Change }
+  /** Their roles changed since: the form ticks these, and the owner chooses again. */
+  | { readonly kind: "moved"; readonly roles: readonly StaffRole[] }
+  /** The member is revoked or gone: the form closes and the list is read again. */
+  | { readonly kind: "stale"; readonly refusal: ChangeRefusal }
+  /** The read failed: nothing is sent, and the form keeps what was chosen. */
+  | { readonly kind: "unread"; readonly refusal: Refusal };
+
+/**
+ * What `read`, the answer of `GET /staff/members` read just before the
+ * question, means for `change`, which was computed against `opened`, the
+ * roles the form opened with. The hub sets exactly the roles sent, so a
+ * change computed against roles that are gone would undo another owner's.
+ */
+export function checkedOf(
+  read: components["schemas"]["Member"][] | ApiError,
+  opened: readonly StaffRole[],
+  change: Change,
+): Checked {
+  if (!Array.isArray(read)) return { kind: "unread", refusal: refusalOf(read) };
+  const member = read.find((each) => each.staff === change.staff);
+  if (member === undefined) return { kind: "stale", refusal: "change.not_found" };
+  if (typeof member.revoked_at === "number")
+    return { kind: "stale", refusal: "change.member_revoked" };
+  if (rolesDiffer(member.roles, opened)) return { kind: "moved", roles: member.roles };
+  return { kind: "ask", change };
 }
 
 /**
