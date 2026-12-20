@@ -77,6 +77,7 @@ fn image_block(ratio: u8) -> Vec<u8> {
 #[derive(Clone)]
 struct S {
     account: [u8; 16],
+    created_at: u64,
     language: Vec<u8>,
     manifest: Option<Vec<u8>>,
     block: Vec<u8>,
@@ -87,6 +88,7 @@ impl S {
     fn text() -> Self {
         Self {
             account: *account().as_bytes(),
+            created_at: NOW,
             language: b"en".to_vec(),
             manifest: None,
             block: text_block("Off to the lake."),
@@ -98,6 +100,7 @@ impl S {
     fn image(manifest: &str, ratio: u8) -> Self {
         Self {
             account: *account().as_bytes(),
+            created_at: NOW,
             language: Vec::new(),
             manifest: Some(cid(&manifest_bytes(manifest))),
             block: image_block(ratio),
@@ -108,7 +111,7 @@ impl S {
     fn encode(&self) -> Vec<u8> {
         let mut p = vec![1];
         p.extend(self.account);
-        p.extend(NOW.to_be_bytes());
+        p.extend(self.created_at.to_be_bytes());
         p.push(self.language.len() as u8);
         p.extend(&self.language);
         p.push(0);
@@ -197,6 +200,11 @@ fn cases() -> Vec<Case> {
     let post = sign_post(&text_post(), &key("creator"));
     let mut sound = S::text();
     sound.extensions = vec![1, 0, 2, 0, 1, b'x'];
+    let mut other = S::text();
+    other.block = text_block("Back from the lake.");
+    let other = other.sign();
+    let mut ahead = S::text();
+    ahead.created_at = NOW + 301;
     let mut stranger = S::text();
     stranger.account = *other_account().as_bytes();
     let mut video = S::image("story", 4);
@@ -256,16 +264,24 @@ fn cases() -> Vec<Case> {
             )
         },
         Case {
-            record: record(&image, Some("story"), PUBLISHED),
+            record: record(&other, None, PUBLISHED),
             ..case(
                 "record-for-another-story",
-                "The record names the image story, the viewer has the text story.",
+                "The record names another text story of the same account.",
                 &text,
                 None,
                 NOW,
                 Err(Error::PublicationMismatch),
             )
         },
+        case(
+            "created-ahead",
+            "The story's created at lies 301 seconds after the viewer's clock.",
+            &ahead.sign(),
+            None,
+            NOW,
+            Err(Error::NotYetValid),
+        ),
         moved,
         Case {
             record: record(&text, None, NOW + 299),
