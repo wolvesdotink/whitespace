@@ -215,17 +215,19 @@ export async function stopAllHubs(): Promise<void> {
 }
 
 /**
- * The environment of this process without its rate limit settings. The hub
- * reads `WS_API_RATE_LIMIT_<CLASS>`, and one set in the developer's shell
- * or in CI must not change what a test sees. A test passes its own in
- * `env`.
+ * The environment of this process without its rate limit settings and its
+ * first owner. The hub reads `WS_API_RATE_LIMIT_<CLASS>` and
+ * `WS_STAFF_FIRST_OWNER_KEY`, and one set in the developer's shell or in CI
+ * must not change what a test sees. A test passes its own in `env`.
  */
 function inheritedEnv(): NodeJS.ProcessEnv {
   // A copy with the names taken out keeps the type of `process.env`, which
   // the app's type check widens with required names.
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (name.startsWith("WS_API_RATE_LIMIT_")) delete env[name];
+    if (name.startsWith("WS_API_RATE_LIMIT_") || name === "WS_STAFF_FIRST_OWNER_KEY") {
+      delete env[name];
+    }
   }
   return env;
 }

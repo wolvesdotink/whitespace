@@ -566,7 +566,11 @@ async fn take_in_costs(pool: &sqlx::PgPool) -> Result<(), Error> {
 /// the function `ws-api` starts with, and answers the owner's staff id in
 /// hex, or `None` without the setting.
 async fn enrol_first_owner(pool: &sqlx::PgPool) -> Result<Option<String>, Error> {
-    let Ok(text) = std::env::var("WS_STAFF_FIRST_OWNER_KEY") else {
+    // An empty value is no setting, as for `ws-api`.
+    let Some(text) = std::env::var("WS_STAFF_FIRST_OWNER_KEY")
+        .ok()
+        .filter(|text| !text.is_empty())
+    else {
         return Ok(None);
     };
     let key = ws_staff::parse_staff_key(&text)
