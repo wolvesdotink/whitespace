@@ -104,6 +104,9 @@ test.each<[string, LogEntry[], number | null]>([
     null,
   ],
   ["an empty page", [], null],
-])("after %s the next page is before %s", (_, page, expected) => {
-  expect(olderThan(page)).toBe(expected);
-});
+])(
+  "after %s the next page is the one before its last seq, or none once the first entry shows",
+  (_, page, expected) => {
+    expect(olderThan(page)).toBe(expected);
+  },
+);
