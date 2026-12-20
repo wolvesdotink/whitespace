@@ -1,0 +1,492 @@
+//! The signed story format of Whitespace.
+//!
+//! This module is the reference implementation of
+//! `docs/protocol/stories.md`. A story is one image in the 9:16 frame or
+//! one text card, signed by one device key of the creator, that a viewer
+//! shows for 24 hours from the time the hub published it. It reuses the
+//! pieces of posts: the block layout, the text rules, the media manifest
+//! an image names, and the hub's [`Publication`] record, whose post id
+//! field names the story id.
+//!
+//! The lifetime is [`STORY_LIFETIME_SECS`], counted from the publication
+//! time the hub signed in the record, not from anything the creator's
+//! device claims. The creator's created at only bounds how late the hub
+//! may publish the story. A viewer stops showing a story the clock skew before
+//! its end, so a viewer whose clock is behind by up to the skew never
+//! shows it past its end.
+//!
+//! A viewer verifies the bytes it received with
+//! [`DirectoryState::verify_published_story`](crate::directory::DirectoryState::verify_published_story),
+//! the one entry point for a viewer, which follows section 9 of the
+//! specification step by step with [`PublishedStory::verify_bytes`]. No
+//! other call verifies a story, so no caller can run part of the checks.
+//!
+//! ```
+//! use ws_crypto::{SignatureAlgorithm, SigningKey};
+//! use ws_protocol::post::{DirectoryAnswers, KeyStatus, Publication, Receipts, TextBlock};
+//! use ws_protocol::story::{PublishedStory, Story, StoryContent};
+//! use ws_protocol::{AccountId, Error, UnixTime};
+//!
+//! let device_key = SigningKey::generate(SignatureAlgorithm::MlDsa65)?;
+//! let hub_media_key = SigningKey::generate(SignatureAlgorithm::MlDsa65)?;
+//! let account = AccountId::from_bytes([1; 16]);
+//! let now = UnixTime::from_secs(1_800_000_000);
+//!
+//! // The composer signs a text story.
+//! let content = StoryContent::Text(TextBlock::new("Off to the lake.")?);
+//! let story = Story::new(account, now, content)?.sign(&device_key)?;
+//!
+//! // The hub publishes it and signs the record.
+//! let record = Publication::new(story.content_id(), account, Receipts::new(now, None), now)?
+//!     .sign(&hub_media_key)?;
+//!
+//! // The hub's own records of each key. A viewer uses
+//! // `DirectoryState::verify_published_story` instead.
+//! let directory = DirectoryAnswers::from_hub_records()
+//!     .with_device_key(device_key.verifying_key(), account, KeyStatus::Active)
+//!     .with_hub_media_key(hub_media_key.verifying_key(), KeyStatus::Active);
+//! let verify = |at| {
+//!     PublishedStory::verify_bytes(
+//!         record.as_bytes(),
+//!         story.as_bytes(),
+//!         None,
+//!         &directory,
+//!         None,
+//!         Some(&account),
+//!         at,
+//!     )
+//! };
+//! let shown = verify(now)?;
+//! assert_eq!(shown.expires_at(), now.saturating_add(86_400));
+//!
+//! // A day later the same bytes no longer verify.
+//! assert_eq!(verify(shown.expires_at()).err(), Some(Error::Expired));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # What callers must still do
+//!
+//! - Show a story only with a verified record, and check
+//!   [`PublishedStory::check_live`] again before each time they show a
+//!   story they kept.
+//! - Withhold a story when they hold two verified records for its id that
+//!   conflict ([`VerifiedPublication::conflicts_with`]).
+//! - Show only the original the image names, under the display and
+//!   delisting rules of the storage protocol.
+//! - On the hub, check the publish rules of section 10 of the
+//!   specification, and sign a record only for a story its account asked
+//!   to publish in a signed request.
+
+use ws_crypto::SigningKey;
+
+use crate::{
+    AccountId, ContentId, Error, UnixTime,
+    codec::{Reader, Writer},
+    envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
+    ids::check_not_future,
+    limits::{MAX_CLOCK_SKEW_SECS, MAX_STORY_PUBLISH_DELAY_SECS, STORY_LIFETIME_SECS},
+    manifest::VerifiedManifest,
+    object::{Extension, read_extensions, write_extensions},
+    post::{
+        AspectRatio, Block, DirectoryAnswers, ImageBlock, LanguageTag, Publication,
+        SignedPublication, TextBlock, VerifiedPublication,
+        payload::{check_media, read_language, write_language},
+    },
+};
+
+/// The story payload version this crate reads and writes.
+pub const STORY_VERSION: u8 = 1;
+
+/// What a story shows: one text card, or one image in the 9:16 frame
+/// together with the manifest that lists it.
+///
+/// Every other block refuses the story with [`Error::UnsupportedBlock`]
+/// when it is read, so a story never shows in part.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum StoryContent {
+    /// A text card.
+    Text(TextBlock),
+    /// One image, an original of the manifest with this manifest id.
+    Image {
+        /// The manifest id of the story's media manifest.
+        manifest: ContentId,
+        /// The image, in [`AspectRatio::Portrait9x16`].
+        image: ImageBlock,
+    },
+}
+
+/// A story, signed by one device key of the creator. Section 7 of the
+/// specification.
+///
+/// What a valid story says: the holder of that device key chose exactly
+/// this content, for this account, in this language, with or without the
+/// paid-partnership label, and claims to have done so at the creation
+/// time by its own clock. When it ends is not the creator's to say: it
+/// follows from the hub's publication record.
+///
+/// A story carries no counts, no styling and nothing that asks for
+/// engagement.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Story {
+    account: AccountId,
+    created_at: UnixTime,
+    language: Option<LanguageTag>,
+    paid_partnership: bool,
+    content: StoryContent,
+    extensions: Vec<Extension>,
+}
+
+/// A story envelope that has not been verified.
+pub type SignedStory = Signed<Story>;
+
+/// A story a viewer may show until [`PublishedStory::expires_at`] less
+/// the clock skew: its verified publication record, the verified story,
+/// and its verified manifest, if it shows an image.
+#[derive(Debug, Clone)]
+pub struct PublishedStory {
+    publication: VerifiedPublication,
+    story: Verified<Story>,
+    manifest: Option<VerifiedManifest>,
+}
+
+impl Story {
+    /// Builds a story with no language, no paid-partnership label and no
+    /// extensions.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Malformed`] if `content` is an image in another aspect
+    /// ratio than 9:16.
+    pub fn new(
+        account: AccountId,
+        created_at: UnixTime,
+        content: StoryContent,
+    ) -> Result<Self, Error> {
+        if let StoryContent::Image { image, .. } = &content
+            && image.aspect_ratio() != AspectRatio::Portrait9x16
+        {
+            return Err(Error::Malformed);
+        }
+        Ok(Self {
+            account,
+            created_at,
+            language: None,
+            paid_partnership: false,
+            content,
+            extensions: Vec::new(),
+        })
+    }
+
+    /// Sets the language of the text or the alt text.
+    #[must_use]
+    pub fn with_language(mut self, language: Option<LanguageTag>) -> Self {
+        self.language = language;
+        self
+    }
+
+    /// Sets or clears the paid-partnership label.
+    #[must_use]
+    pub fn with_paid_partnership(mut self, paid_partnership: bool) -> Self {
+        self.paid_partnership = paid_partnership;
+        self
+    }
+
+    /// The account that publishes the story.
+    pub fn account(&self) -> AccountId {
+        self.account
+    }
+
+    /// When the creator's device signed the story, by its own clock. It
+    /// decides nothing about when the story ends.
+    pub fn created_at(&self) -> UnixTime {
+        self.created_at
+    }
+
+    /// The language of the text or the alt text, if the creator's app set
+    /// one.
+    pub fn language(&self) -> Option<&LanguageTag> {
+        self.language.as_ref()
+    }
+
+    /// Whether the story carries the paid-partnership label.
+    pub fn paid_partnership(&self) -> bool {
+        self.paid_partnership
+    }
+
+    /// What the story shows.
+    pub fn content(&self) -> &StoryContent {
+        &self.content
+    }
+
+    /// The manifest id of the story's media manifest, if it shows an
+    /// image.
+    pub fn manifest(&self) -> Option<ContentId> {
+        match &self.content {
+            StoryContent::Text(_) => None,
+            StoryContent::Image { manifest, .. } => Some(*manifest),
+        }
+    }
+
+    fn image(&self) -> Option<&ImageBlock> {
+        match &self.content {
+            StoryContent::Text(_) => None,
+            StoryContent::Image { image, .. } => Some(image),
+        }
+    }
+
+    /// The extensions, sorted by type. Every one is optional: a reader
+    /// refuses a story with a critical extension it does not know.
+    pub fn extensions(&self) -> &[Extension] {
+        &self.extensions
+    }
+
+    /// The unsigned payload bytes, as they appear inside the envelope.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OverLimit`] if the payload is longer than
+    /// [`MAX_PAYLOAD_LEN`](crate::limits::MAX_PAYLOAD_LEN).
+    pub fn to_payload_bytes(&self) -> Result<Vec<u8>, Error> {
+        envelope::payload_bytes(self)
+    }
+
+    /// Signs the story with a creator device key.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Post::sign`](crate::post::Post::sign).
+    pub fn sign(&self, key: &SigningKey) -> Result<SignedStory, Error> {
+        envelope::sign(self, key)
+    }
+}
+
+impl Sealed for Story {}
+
+impl Codec for Story {
+    fn write_payload(&self, w: &mut Writer) -> Result<(), Error> {
+        w.u8(STORY_VERSION);
+        w.bytes(self.account.as_bytes());
+        w.u64(self.created_at.as_secs());
+        write_language(self.language.as_ref(), w)?;
+        w.u8(u8::from(self.paid_partnership));
+        let block = match &self.content {
+            StoryContent::Text(text) => {
+                w.u8(0);
+                Block::Text(text.clone())
+            }
+            StoryContent::Image { manifest, image } => {
+                w.u8(1);
+                manifest.write(w);
+                Block::Image(image.clone())
+            }
+        };
+        block.write(w)?;
+        write_extensions(&self.extensions, w)
+    }
+
+    fn read_payload(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        if r.u8()? != STORY_VERSION {
+            return Err(Error::UnknownVersion);
+        }
+        let account = AccountId::from_bytes(r.array()?);
+        let created_at = UnixTime::from_secs(r.u64()?);
+        let language = read_language(&mut r)?;
+        let paid_partnership = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Error::Malformed),
+        };
+        let manifest = match r.u8()? {
+            0 => None,
+            1 => Some(ContentId::read(&mut r)?),
+            _ => return Err(Error::Malformed),
+        };
+        let content = match (Block::read(&mut r)?, manifest) {
+            (Block::Unsupported(_), _) => return Err(Error::UnsupportedBlock),
+            (Block::Text(text), None) => StoryContent::Text(text),
+            (Block::Image(image), Some(manifest))
+                if image.aspect_ratio() == AspectRatio::Portrait9x16 =>
+            {
+                StoryContent::Image { manifest, image }
+            }
+            (Block::Text(_) | Block::Image(_), _) => return Err(Error::Malformed),
+        };
+        let extensions = read_extensions(&mut r)?;
+        r.finish()?;
+        Ok(Self {
+            account,
+            created_at,
+            language,
+            paid_partnership,
+            content,
+            extensions,
+        })
+    }
+}
+
+impl Structure for Story {
+    const STRUCTURE_TYPE: StructureType = StructureType::Story;
+}
+
+impl PublishedStory {
+    /// The hub's publication record of the story.
+    pub fn publication(&self) -> &VerifiedPublication {
+        &self.publication
+    }
+
+    /// The story.
+    pub fn story(&self) -> &Story {
+        self.story.contents()
+    }
+
+    /// The story id: the content id of the story envelope.
+    pub fn id(&self) -> ContentId {
+        self.story.content_id()
+    }
+
+    /// The story's manifest, verified at the time given, if it shows an
+    /// image.
+    pub fn manifest(&self) -> Option<&VerifiedManifest> {
+        self.manifest.as_ref()
+    }
+
+    /// When the story ends: the publication time of its record plus
+    /// [`STORY_LIFETIME_SECS`].
+    pub fn expires_at(&self) -> UnixTime {
+        expires_at(self.publication.contents())
+    }
+
+    /// Checks that the story may still be shown at `now`, one reading of
+    /// the viewer's directory time floor: `now` plus the clock skew is
+    /// before [`expires_at`](Self::expires_at). Section 8 of the
+    /// specification.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Expired`] otherwise.
+    pub fn check_live(&self, now: UnixTime) -> Result<(), Error> {
+        check_live(self.publication.contents(), now)
+    }
+
+    /// Verifies a story for a viewer from the bytes it received: the
+    /// publication record, the story envelope and, for an image, the
+    /// manifest envelope. All of section 9 of the specification, in its
+    /// order, and the only way to verify a story.
+    ///
+    /// `requested_story` and `requested_account` are what the viewer asked
+    /// the hub for: a story id, the stories of an account, both or
+    /// neither.
+    ///
+    /// # What the caller must have checked
+    ///
+    /// `directory` comes from the trusted path
+    /// [`DirectoryAnswers::from_hub_records`], and every answer in it holds
+    /// at `now`. A viewer calls
+    /// [`DirectoryState::verify_published_story`](crate::directory::DirectoryState::verify_published_story)
+    /// instead, which resolves the answers from signed directory answers at
+    /// the same `now`. For a viewer, `now` is one reading of its directory
+    /// time floor.
+    ///
+    /// # Errors
+    ///
+    /// The first check of section 9 that fails, in this order:
+    ///
+    /// 1. The record: as for [`SignedPublication::verify`].
+    /// 2. [`Error::Expired`] if the story ended by `now`, as
+    ///    [`check_live`](Self::check_live) says.
+    /// 3. What the viewer asked for: as for
+    ///    [`VerifiedPublication::check_requested`].
+    /// 4. [`Error::PublicationMismatch`] if the content id of the story
+    ///    bytes is not the record's post id, then the envelope parse
+    ///    errors of [`Signed::from_bytes`].
+    /// 5. [`Error::WrongSigner`] if `directory` lists no device key for the
+    ///    envelope's signer key id, the key acts for another account than
+    ///    the record's, or the hub recorded its revocation at or before the
+    ///    record's receipt time.
+    /// 6. The envelope errors ([`Error::WrongStructureType`],
+    ///    [`Error::UnsupportedAlgorithm`], [`Error::BadSignature`]) and the
+    ///    payload errors of section 7, among them
+    ///    [`Error::UnsupportedBlock`].
+    /// 7. [`Error::WrongAccount`] if the story names another account than
+    ///    the record.
+    /// 8. [`Error::PublicationMismatch`] if the record names another
+    ///    manifest than the story, or names one for a text story, or none
+    ///    for an image.
+    /// 9. [`Error::NotYetValid`] if created at is more than the clock skew
+    ///    after `now`.
+    /// 10. [`Error::Expired`] if the record's publication time is
+    ///     [`MAX_STORY_PUBLISH_DELAY_SECS`] or more after created at.
+    /// 11. The media checks of section 10.3 of the posts specification,
+    ///     with [`Error::LastingManifest`] for a manifest without an
+    ///     expiry time.
+    pub fn verify_bytes(
+        record: &[u8],
+        story: &[u8],
+        manifest: Option<&[u8]>,
+        directory: &DirectoryAnswers<'_>,
+        requested_story: Option<&ContentId>,
+        requested_account: Option<&AccountId>,
+        now: UnixTime,
+    ) -> Result<Self, Error> {
+        let publication = SignedPublication::from_bytes(record)?.verify(directory, now)?;
+        let fields = publication.contents();
+        check_live(fields, now)?;
+        publication.check_requested(requested_story, requested_account)?;
+        if ContentId::of(story) != fields.post() {
+            return Err(Error::PublicationMismatch);
+        }
+        let signed = SignedStory::from_bytes(story)?;
+        let signer = directory
+            .device_key(&signed.signer_key_id())
+            .ok_or(Error::WrongSigner)?;
+        if signer.account() != fields.account() {
+            return Err(Error::WrongSigner);
+        }
+        signer.check_received(fields.received_at())?;
+        let contents = envelope::open_with(&signed, Ok(signer.key()))?;
+        if contents.account != fields.account() {
+            return Err(Error::WrongAccount);
+        }
+        let received_manifest = fields.manifest();
+        if received_manifest.map(|(id, _)| id) != contents.manifest() {
+            return Err(Error::PublicationMismatch);
+        }
+        check_not_future(contents.created_at, now)?;
+        // The hub publishes a story only while it is fresh, so a record
+        // signed again with a later publication time cannot keep it live.
+        if fields.published_at()
+            >= contents
+                .created_at
+                .saturating_add(MAX_STORY_PUBLISH_DELAY_SECS)
+        {
+            return Err(Error::Expired);
+        }
+        let manifest = check_media(
+            contents.manifest(),
+            contents.account,
+            contents.image(),
+            true,
+            directory,
+            manifest,
+            received_manifest.map(|(_, at)| at),
+            now,
+        )?;
+        Ok(Self {
+            story: Verified::new(signed, contents),
+            publication,
+            manifest,
+        })
+    }
+}
+
+fn expires_at(record: &Publication) -> UnixTime {
+    record.published_at().saturating_add(STORY_LIFETIME_SECS)
+}
+
+fn check_live(record: &Publication, now: UnixTime) -> Result<(), Error> {
+    if now.saturating_add(MAX_CLOCK_SKEW_SECS) >= expires_at(record) {
+        return Err(Error::Expired);
+    }
+    Ok(())
+}

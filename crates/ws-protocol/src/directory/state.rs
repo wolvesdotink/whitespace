@@ -116,6 +116,7 @@ use crate::{
     envelope,
     limits::MAX_REVOCATION_CANDIDATES,
     post::{DeviceKeyStanding, DirectoryAnswers, KeyStatus, PublishedPost},
+    story::PublishedStory,
 };
 
 /// The state a verifier of the key directory keeps durably: the hub keys
@@ -898,6 +899,48 @@ impl DirectoryState {
     ) -> Result<PublishedComment, Error> {
         let resolved = self.resolve(standings, now)?;
         PublishedComment::verify_bytes(record, comment, &resolved.answers(), requested_post, now)
+    }
+}
+
+impl DirectoryState {
+    /// Verifies a story for a viewer from the bytes it received: the
+    /// publication record, the story envelope and, for an image, the
+    /// manifest envelope, with the key standing answers `standings`.
+    /// Resolves the signer standing at `now` as
+    /// [`verify_published_post`](Self::verify_published_post) does, then
+    /// runs section 9 of `docs/protocol/stories.md` with it through
+    /// [`PublishedStory::verify_bytes`]. `now` is one reading of the
+    /// viewer's directory time floor, and it also decides whether the
+    /// story has ended.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
+    /// then the errors of [`PublishedStory::verify_bytes`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of stories section 9, one by one"
+    )]
+    pub fn verify_published_story<'b>(
+        &mut self,
+        record: &[u8],
+        story: &[u8],
+        manifest: Option<&[u8]>,
+        standings: impl IntoIterator<Item = &'b [u8]>,
+        requested_story: Option<&ContentId>,
+        requested_account: Option<&AccountId>,
+        now: UnixTime,
+    ) -> Result<PublishedStory, Error> {
+        let resolved = self.resolve(standings, now)?;
+        PublishedStory::verify_bytes(
+            record,
+            story,
+            manifest,
+            &resolved.answers(),
+            requested_story,
+            requested_account,
+            now,
+        )
     }
 }
 

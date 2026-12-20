@@ -10,12 +10,14 @@
 
 `comments-v1.json` holds the test vectors for version 1 of the comments protocol: comments as the hub receives them, and comment records as a viewer verifies them. Section 15 of [docs/protocol/comments.md](../../../../docs/protocol/comments.md) explains it.
 
+`stories-v1.json` holds the test vectors for version 1 of the stories protocol: stories and their publication records as a viewer verifies them, before and after their end. Section 13 of [docs/protocol/stories.md](../../../../docs/protocol/stories.md) explains it.
+
 `storage-http-v1.json` holds the test vectors for the bodies and headers of the HTTP binding of the storage protocol, and for the signed delist page of section 16 of the storage protocol, whose cases need the cursor of a request. Section 12 of [docs/protocol/storage-http.md](../../../../docs/protocol/storage-http.md) explains it.
 
 `directory-v1.json` holds the test vectors for version 1 of the key directory: hub key certificates and the keyring, key standing answers, root key statements and pinning, provider entries, and the signer standing that post verification resolves from them. Section 17 of [docs/protocol/directory.md](../../../../docs/protocol/directory.md) explains it.
 
-The files other than `identity-export-v1.json` are generated from fixed key seeds with deterministic ML-DSA signing, so generating them again gives the same bytes. The tests `tests/vectors.rs`, `tests/identity_vectors.rs`, `tests/post_vectors.rs`, `tests/comment_vectors.rs`, `tests/http_vectors.rs` and `tests/directory_vectors.rs` fail when a committed file differs from what its generator produces. After a deliberate format change, regenerate them with:
+The files other than `identity-export-v1.json` are generated from fixed key seeds with deterministic ML-DSA signing, so generating them again gives the same bytes. The tests `tests/vectors.rs`, `tests/identity_vectors.rs`, `tests/post_vectors.rs`, `tests/comment_vectors.rs`, `tests/story_vectors.rs`, `tests/http_vectors.rs` and `tests/directory_vectors.rs` fail when a committed file differs from what its generator produces. After a deliberate format change, regenerate them with:
 
 ```sh
-WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test vectors --test identity_vectors --test identity_export_vectors --test post_vectors --test comment_vectors --test http_vectors --test directory_vectors
+WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test vectors --test identity_vectors --test identity_export_vectors --test post_vectors --test comment_vectors --test story_vectors --test http_vectors --test directory_vectors
 ```

@@ -5,8 +5,8 @@
 ///
 /// Each variant matches one error code in the specifications, section
 /// "Error codes" of `docs/protocol/storage.md`, of
-/// `docs/protocol/identity.md`, of `docs/protocol/posts.md` and of
-/// `docs/protocol/directory.md`.
+/// `docs/protocol/identity.md`, of `docs/protocol/posts.md`, of
+/// `docs/protocol/stories.md` and of `docs/protocol/directory.md`.
 /// [`Error::code`] returns that code. The test
 /// vectors use the same codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
@@ -96,6 +96,16 @@ pub enum Error {
     /// known type that is not an image.
     #[error("media mismatch")]
     MediaMismatch,
+
+    /// A story names a manifest without an expiry time. A story's media
+    /// must end, so that the storage protocol's expiry applies to it.
+    #[error("lasting manifest")]
+    LastingManifest,
+
+    /// A story holds a block this version cannot show. A viewer refuses
+    /// the story rather than show part of it.
+    #[error("unsupported block")]
+    UnsupportedBlock,
 
     /// A publication record names another post than the one given or
     /// requested, or another manifest than the post, or the post has no
@@ -193,6 +203,8 @@ impl Error {
             Self::UnknownSource => "unknown_source",
             Self::ExpiringManifest => "expiring_manifest",
             Self::MediaMismatch => "media_mismatch",
+            Self::LastingManifest => "lasting_manifest",
+            Self::UnsupportedBlock => "unsupported_block",
             Self::PublicationMismatch => "publication_mismatch",
             Self::LeaseMismatch => "lease_mismatch",
             Self::CursorMismatch => "cursor_mismatch",
@@ -234,6 +246,8 @@ mod tests {
             Error::UnknownSource,
             Error::ExpiringManifest,
             Error::MediaMismatch,
+            Error::LastingManifest,
+            Error::UnsupportedBlock,
             Error::PublicationMismatch,
             Error::LeaseMismatch,
             Error::CursorMismatch,
