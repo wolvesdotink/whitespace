@@ -267,6 +267,14 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/statements": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/posts/by-account/{account}": {
     "get": {
       "signed": false,

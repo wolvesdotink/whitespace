@@ -15,7 +15,8 @@
 //!
 //! Nobody else learns that a post was reported, by whom or how often: the
 //! reporter's answer names only their own report, and the staff routes
-//! never name a reporter's account.
+//! never name a reporter's account. The author of a removed post reads the
+//! statement of reasons of its removal, which names no report.
 //!
 //! The module asks [`ws_core::PublishedPosts`] whether a post is
 //! published and whose it is, and [`ws_core::AccountStanding`] whether the
@@ -31,6 +32,7 @@
 //! | `GET /moderation/cases` | The open cases, `illegal` first, then oldest first |
 //! | `GET /moderation/cases/{case_id}` | One case with its reports and its decision |
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
+//! | `GET /moderation/statements` | The statements of reasons about the caller's own content |
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -68,7 +70,7 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use routes::{
     CaseList, CaseSummary, CaseView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
-    NewDecision, NewReport, ReportReceived, ReportView,
+    NewDecision, NewReport, ReportReceived, ReportView, Statement, StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -184,6 +186,17 @@ closed_set! {
 }
 
 closed_set! {
+    /// How the author can contest a decision through the platform
+    /// (article 20 of the Digital Services Act).
+    Complaint {
+        /// The hub takes no complaint yet. Out-of-court settlement and the
+        /// courts stay open; a client that shows a statement has to say
+        /// so, since the hub sends nothing for them.
+        NotYet = "not_yet",
+    }
+}
+
+closed_set! {
     /// What kind of content a case names.
     ContentKind {
         /// A post, named by its author and its post id.
@@ -234,6 +247,11 @@ impl Module for Moderation {
                 "whether a decision withheld its post",
                 include_str!("../migrations/0004_withheld.sql"),
             ),
+            Migration::new(
+                5,
+                "the cases of an author",
+                include_str!("../migrations/0005_statements.sql"),
+            ),
         ]
     }
 
@@ -252,7 +270,7 @@ impl Module for Moderation {
 
 #[cfg(test)]
 mod tests {
-    use super::{CaseState, Category, ContentKind, Ground, Outcome, Reach, StartedBy};
+    use super::{CaseState, Category, Complaint, ContentKind, Ground, Outcome, Reach, StartedBy};
 
     /// What serde sends for each value of a closed set, beside its text.
     macro_rules! sent {
@@ -274,6 +292,7 @@ mod tests {
             Outcome,
             StartedBy,
             Reach,
+            Complaint,
             ContentKind
         ) {
             assert_eq!(sent, Some(serde_json::Value::from(text)));
