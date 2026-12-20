@@ -906,8 +906,7 @@ async fn a_failure_counts_exactly_while_the_window_shows_the_reviewer_healthy(po
             .map(|&(back, verdicts, failures)| (minute - back, verdicts, failures))
             .collect();
         let state =
-            fail_the_fifth_time(&site, &ada, post, minute * 60 + second, old, &rows, beside)
-                .await;
+            fail_the_fifth_time(&site, &ada, post, minute * 60 + second, old, &rows, beside).await;
         assert_eq!(state, expected, "case {i}");
     }
 }

@@ -351,7 +351,16 @@ async fn after_a_full_round_the_loop_starts_the_next_at_once(pool: sqlx::PgPool)
     site.publish_post(post, account(9)).await;
     let ada = site.writer(account(1), 1).await;
     let envelope = ada.comment(post, "Lovely light.");
-    insert_copies(&site.pool, &envelope, ada.account, post, account(9), 1, 1000).await;
+    insert_copies(
+        &site.pool,
+        &envelope,
+        ada.account,
+        post,
+        account(9),
+        1,
+        1000,
+    )
+    .await;
     let review = Loop::start(&site);
     // Until all are published, or the loop sleeps twice with no comment
     // published in between: the clock stands still, so it sleeps for good.
