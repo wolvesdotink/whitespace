@@ -143,12 +143,14 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
       );
       break;
     case "missing":
-      body = <Text>{intl.formatMessage({ id: "stories.missing" })}</Text>;
+      body = <Text aria-live="polite">{intl.formatMessage({ id: "stories.missing" })}</Text>;
       break;
     case "ready":
       body =
         story === undefined ? (
-          <Text testID="stories-none">
+          // The sentence takes over the loading sentence's live region. After a
+          // story ended, the frame was here, so the announcer says it.
+          <Text aria-live={ended ? undefined : "polite"} testID="stories-none">
             {intl.formatMessage(
               { id: ended ? "stories.ended" : "stories.none" },
               { name: isolate(read.name) },

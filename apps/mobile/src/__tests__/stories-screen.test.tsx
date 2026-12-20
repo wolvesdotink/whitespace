@@ -187,7 +187,8 @@ it.each([
   const memory = memoryApi(world());
   if (answer !== null) memory.queue("readStories", answer as Promise<Outcome<AccountStories>>);
   await renderStories(memory, account ?? B);
-  expect(await screen.findByText(words)).toBeOnTheScreen();
+  // Each sentence stands in the live region the loading sentence had.
+  expect((await screen.findByText(words)).props["aria-live"]).toBe("polite");
   expect(screen.getByRole("button", { name: en["stories.close"] })).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["stories.next"] })).toBeNull();
   expect(memory.count("GET /stories/")).toBe(account === "abc" ? 0 : 1);
