@@ -17,9 +17,13 @@
 
 import type { Page, Request, Route } from "@playwright/test";
 import { scene } from "@whitespace/crypto/test-png";
+import type { Locale } from "@whitespace/i18n";
 import { decodePng, encodeJpeg, jpegWithLocation } from "../../src/testing/nodePhotos";
 import { expect, test } from "../fixtures";
 import {
+  chooseProfile,
+  confirmRecovery,
+  createAccount,
   findByHandle,
   follow,
   newProfile,
@@ -28,6 +32,7 @@ import {
   openComposer,
   openFeed,
   openProfile,
+  openTab,
   postButton,
   secondAccount,
   signedInAccount,
@@ -572,4 +577,54 @@ test("the text comes first, and the reason for a pause stays in view above the b
   await shoot(page, "composer with ten photos");
   await expectAccessible(page, "composer with ten photos");
   await expectNoHorizontalOverflow(page, "composer with ten photos");
+});
+
+test.describe("in German", () => {
+  test.use({ locale: "de-DE" });
+
+  test("the composer with photos, a pause and the sign-out question read in German and fit 360 wide", async ({
+    page,
+    shoot,
+  }) => {
+    const de: Locale = "de";
+    await openApp(page);
+    await createAccount(page, de);
+    await confirmRecovery(page, de);
+    await chooseProfile(page, newProfile(), de);
+    await openTab(page, "tabs.create", de);
+    await pick(page, views(3));
+    for (const place of [1, 2, 3]) {
+      const position = text("compose.photo.position", { place, photos: 3 }, de);
+      await expectDrawn(page, "compose", text("compose.photo.labelNoAlt", { position }, de));
+    }
+    await page.getByTestId("compose-text").fill("Drei Ansichten vom Grat.");
+    await page
+      .getByRole("heading", { name: text("compose.title", undefined, de) })
+      .scrollIntoViewIfNeeded();
+    await expectNoHorizontalOverflow(page, "composer with photos in German");
+    await shoot(page, "composer with photos in German");
+
+    const isGrant = (url: URL) => url.pathname.endsWith("/media/grants");
+    await page.route(isGrant, (route) => route.abort("connectionreset"));
+    try {
+      await page
+        .getByTestId("compose")
+        .getByRole("button", { name: text("compose.post", undefined, de), exact: true })
+        .click();
+      await expect(page.getByText(text("compose.wait.network", undefined, de))).toBeInViewport({
+        timeout: 20_000,
+      });
+      await expectNoHorizontalOverflow(page, "paused in German");
+      await shoot(page, "paused in German");
+
+      await openProfile(page, de);
+      await page.getByRole("button", { name: text("ownProfile.account", undefined, de) }).click();
+      await page.getByRole("button", { name: text("account.signOut", undefined, de) }).click();
+      await expect(page.getByText(text("account.confirmUnsent", undefined, de))).toBeVisible();
+      await expectNoHorizontalOverflow(page, "sign-out question in German");
+      await shoot(page, "sign-out question in German");
+    } finally {
+      await page.unroute(isGrant);
+    }
+  });
 });
