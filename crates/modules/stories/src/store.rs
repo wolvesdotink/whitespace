@@ -470,9 +470,10 @@ pub(crate) async fn live(
         .collect()
 }
 
-/// How many accounts one answer of [`following`] holds at most. With 3000
-/// followed accounts, more would need one in six of them to have posted a
-/// story in the last 24 hours, and the row is scrolled by hand.
+/// How many accounts one answer of `GET /stories/following` holds at
+/// most. With 3000 followed accounts, more would need one in six of them
+/// to have posted a story in the last 24 hours, and the row is scrolled by
+/// hand.
 pub const MAX_FOLLOWED_WITH_STORIES: usize = 500;
 
 /// The newest live story of each account `reader` follows that has one,
