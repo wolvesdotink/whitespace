@@ -1,7 +1,8 @@
 // Stories against the real hub: a text story published, read back verified
 // by a viewer, refused when the answer was tampered with, shown once when
 // served twice, left out once it ended by the viewer's clock, and gone
-// once deleted.
+// once deleted; and the story row, which names a followed account with a
+// live story and not one without.
 
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
@@ -12,6 +13,7 @@ import {
   MemorySecretStore,
   publishStory,
   readAccountStories,
+  readFollowedStories,
   systemClock,
   toBase64Url,
   unixSeconds,
@@ -118,5 +120,33 @@ test("a text story is published, read back verified and once, refused when tampe
     ok: true,
     stories: [],
     failed: 0,
+  });
+});
+
+test("the story row names a followed account with a live story, and not a followed one without", async () => {
+  const hub = await startHub();
+  const account = async () => {
+    const created = await createAccount(crypto, {
+      baseUrl: hub.url,
+      hubRootKey: hub.rootKey,
+      store: new MemorySecretStore(),
+      allowCleartextSigning: true,
+    });
+    if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
+    return created;
+  };
+  const [reader, teller, quiet] = [await account(), await account(), await account()];
+  for (const followed of [teller, quiet]) {
+    const answer = await reader.client.put("/social/following/{account}", {
+      path: { account: followed.session.accountText },
+    });
+    if (!answer.ok) throw new Error(answer.error.message);
+  }
+  const story = teller.session.signStory("Rain on the roof.", { createdAt: systemClock() });
+  expect(await publishStory({ client: teller.client, story })).toEqual({ ok: true });
+
+  expect(await readFollowedStories({ client: reader.client })).toEqual({
+    ok: true,
+    accounts: [{ account: teller.session.accountText, newestStoryId: story.storyIdText }],
   });
 });

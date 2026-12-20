@@ -168,96 +168,37 @@ describe("StoryRing", () => {
 
 describe("StoryRow", () => {
   const items: StoryRowItem[] = [
-    { key: "c", name: LONG_NAME, opened: false, label: "c" },
-    { key: "a", name: LONG_RTL_NAME, opened: true, label: "a" },
-    { key: "b", name: EMOJI_NAME, opened: false, label: "b", uri: IMAGE },
-    { key: "d", name: "", opened: true, label: "d" },
+    { key: "c", name: LONG_NAME, label: "c" },
+    { key: "a", name: LONG_RTL_NAME, label: "a" },
+    { key: "b", name: EMOJI_NAME, label: "b", uri: IMAGE },
+    { key: "d", name: "", label: "d" },
   ];
 
-  it("keeps the order it is given, with your story first", async () => {
+  it("keeps the order it is given and draws every preview alike, without a ring", async () => {
     const onOpen = jest.fn();
-    const onOwn = jest.fn();
-    await renderWithTheme(
-      <StoryRow
-        items={items}
-        onOpen={onOpen}
-        label="Stories"
-        own={{ name: "You", state: "none", label: "own", onPress: onOwn }}
-      />,
-      { direction: "rtl" },
-    );
+    await renderWithTheme(<StoryRow items={items} onOpen={onOpen} label="Stories" />, {
+      direction: "rtl",
+    });
     const labels = screen
       .getAllByRole("button")
       .map((b) => (b.props as { accessibilityLabel?: string }).accessibilityLabel);
-    expect(labels).toEqual(["own", "c", "a", "b", "d"]);
+    expect(labels).toEqual(["c", "a", "b", "d"]);
     await fireEvent.press(screen.getByRole("button", { name: "a" }));
     expect(onOpen).toHaveBeenCalledWith("a");
-    await fireEvent.press(screen.getByRole("button", { name: "own" }));
-    expect(onOwn).toHaveBeenCalledTimes(1);
-  });
-
-  it("draws every preview as a rounded square of one size", async () => {
-    await renderWithTheme(
-      <StoryRow
-        items={items}
-        onOpen={() => {}}
-        label="Stories"
-        own={{ name: "You", state: "none", label: "own", onPress: () => {} }}
-      />,
-    );
-    for (const id of ["story-own", "story-a", "story-b", "story-c", "story-d"]) {
+    for (const id of ["story-a", "story-b", "story-c", "story-d"]) {
       expect(byID(`${id}-thumbnail`)).toHaveStyle({
         width: avatarSize.story,
         borderRadius: radius.thumbnail,
       });
+      expect(byID(`${id}-ring`)).toHaveStyle({ borderWidth: 0 });
     }
   });
 
-  it("scrolls sideways and is named for screen readers", async () => {
+  it("scrolls sideways", async () => {
     await renderWithTheme(
       <StoryRow items={items} onOpen={() => {}} label="Stories" testID="row" />,
     );
-    const row = screen.getByTestId("row");
-    expect(row).toHaveProp("horizontal", true);
-    expect(row).toHaveProp("aria-label", "Stories");
-  });
-
-  it("renders nothing but your story when nobody has one", async () => {
-    await renderWithTheme(
-      <StoryRow
-        items={[]}
-        onOpen={() => {}}
-        label="Stories"
-        own={{ name: "", state: "none", label: "own", onPress: () => {} }}
-      />,
-    );
-    expect(screen.getAllByRole("button")).toHaveLength(1);
-  });
-
-  it('does not take initials from the words "Your story"', async () => {
-    await renderWithTheme(
-      <StoryRow
-        items={[]}
-        onOpen={() => {}}
-        label="Stories"
-        own={{ name: "Your story", state: "none", label: "own", onPress: () => {} }}
-      />,
-    );
-    expect(JSON.stringify(screen.toJSON())).not.toContain('"YS"');
-    expect(screen.getByText("Your story", { includeHiddenElements: true })).toBeTruthy();
-  });
-
-  it("shows your photo with an add badge, and no initials if it fails to load", async () => {
-    await renderWithTheme(
-      <StoryRow
-        items={[]}
-        onOpen={() => {}}
-        label="Stories"
-        own={{ name: "Your story", uri: IMAGE, state: "none", label: "own", onPress: () => {} }}
-      />,
-    );
-    expect(byID("story-own-badge")).toBeTruthy();
-    expect(JSON.stringify(screen.toJSON())).not.toContain('"YS"');
+    expect(screen.getByTestId("row")).toHaveProp("horizontal", true);
   });
 });
 

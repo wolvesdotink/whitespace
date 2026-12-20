@@ -1,4 +1,4 @@
-import { IconButton, type LinkTarget, Text, useTheme } from "@whitespace/ui";
+import { IconButton, type LinkTarget, StoryRow, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { type IntlShape, useIntl } from "react-intl";
@@ -10,7 +10,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { Timeline, type TimelineByline } from "../page/Timeline";
-import { pageHref } from "../people/routes";
+import { pageHref, storiesHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { type Byline, storesFor, useSnapshot } from "../state/accountStores";
 
@@ -25,9 +25,10 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   const router = useRouter();
   const linkTo = useLinkTo();
   const theme = useTheme();
-  const { feed, images, likes } = storesFor(api);
+  const { feed, images, likes, storyRow } = storesFor(api);
   const focused = useIsFocused();
   const snapshot = useSnapshot(feed);
+  const row = useSnapshot(storyRow);
   const start = useRef<FocusTarget>(null);
   // Only a verified post can be liked: its id is the post the person reads.
   const likeable = useMemo(
@@ -83,16 +84,38 @@ export function FeedScreen({ api }: { api: AccountApi }) {
       images={{ store: images, active: focused }}
       startRef={start}
       header={
-        <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text variant="title" role="heading">
-              {intl.formatMessage({ id: "feed.title" })}
-            </Text>
+        <View style={{ gap: theme.space.md }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text variant="title" role="heading">
+                {intl.formatMessage({ id: "feed.title" })}
+              </Text>
+            </View>
+            <IconButton
+              icon="refresh"
+              label={intl.formatMessage({ id: "feed.refresh" })}
+              onPress={() => void feed.refresh()}
+            />
           </View>
-          <IconButton
-            icon="refresh"
-            label={intl.formatMessage({ id: "feed.refresh" })}
-            onPress={() => void feed.refresh()}
+          <StoryRow
+            testID="story-row"
+            label={intl.formatMessage({ id: "storyRow.label" })}
+            items={row.shown.map(({ account, byline }) => {
+              const name = nameOf(byline, intl);
+              return {
+                key: account,
+                name,
+                label: intl.formatMessage({ id: "storyRow.open" }, { name: isolate(name) }),
+              };
+            })}
+            onOpen={(account) => router.push(storiesHref(account))}
+            {...(row.rest.length > 0 && {
+              more: {
+                label: intl.formatMessage({ id: "storyRow.more" }),
+                onPress: () => void storyRow.more(),
+                disabled: row.loadingMore,
+              },
+            })}
           />
         </View>
       }
@@ -126,7 +149,7 @@ function bylineOf(
   switch (byline.kind) {
     case "profile": {
       const { profile } = byline;
-      const name = profile.display_name.trim() || intl.formatMessage({ id: "feed.unnamed" });
+      const name = nameOf(byline, intl);
       return {
         name,
         handle: intl.formatMessage({ id: "ownProfile.handle" }, { handle: profile.handle }),
@@ -141,6 +164,12 @@ function bylineOf(
     }
     case "none":
     case "unknown":
-      return { name: intl.formatMessage({ id: "feed.unnamed" }) };
+      return { name: nameOf(byline, intl) };
   }
+}
+
+/** The name an account shows under: its display name, or a stand-in when it has none. */
+function nameOf(byline: Byline, intl: IntlShape): string {
+  const name = byline.kind === "profile" ? byline.profile.display_name.trim() : "";
+  return name || intl.formatMessage({ id: "feed.unnamed" });
 }
