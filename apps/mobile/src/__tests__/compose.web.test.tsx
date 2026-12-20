@@ -14,8 +14,8 @@ import { UnloadGuard } from "../compose/UnloadGuard";
 import type { PhotoPrep } from "../photos/prepare";
 import { webPickPhotos } from "../photos/webPhotos";
 import type { AccountApi, PhotoKit } from "../session/controller";
-import { endStores } from "../state/accountStores";
-import { memoryApi } from "../testing/memoryApi";
+import { endStores, storesFor } from "../state/accountStores";
+import { memoryApi, type PublishStep } from "../testing/memoryApi";
 import { PHONE } from "../testing/screens";
 
 // The package has no @types/react-dom, so this names the two calls it uses.
@@ -213,6 +213,33 @@ describe("focus", () => {
     ready();
     await findButton("1:1", first);
     expect(frame.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("moves focus from a control that turns off and keeps it to the status sentence, and back once the control is on", async () => {
+    // A DOM like this one keeps focus on an element that turns off, as some
+    // browsers do; Chromium moves it to the page.
+    const memory = memoryApi();
+    let answer: (step: PublishStep) => void = () => {};
+    memory.publishSteps(
+      { kind: "retry", reason: "network", after: 3600 },
+      new Promise<PublishStep>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    await show(memory);
+    await act(async () => storesFor(memory.api).draft.setText("Held on its way."));
+    await press(await findButton(en["compose.post"]));
+    const again = await findButton(en["compose.tryAgain"]);
+    await act(async () => {
+      again.focus();
+      again.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", bubbles: true }));
+    });
+    await press(again);
+    // "Posting…" takes the place of "Try again" in the same element, off.
+    expect(document.activeElement).toBe(document.querySelector('[data-testid="compose-status"]'));
+    await act(async () => answer({ kind: "retry", reason: "network", after: 3600 }));
+    for (let round = 0; round < 10; round += 1) await act(async () => {});
+    expect(document.activeElement?.textContent).toBe(en["compose.tryAgain"]);
   });
 
   it("puts each description right after its photo in the reading order", async () => {

@@ -77,34 +77,6 @@ function turnedOff(element: Element): boolean {
 }
 
 /**
- * The control that takes focus when the control of the action bar that
- * held it leaves the bar or turns off: the one that goes on from here.
- * With the post published and the draft empty, Post is off, and the next
- * post starts in the text field. `null` while the bar holds no enabled
- * control.
- */
-function barFocus(
-  publishing: Draft["publishing"],
-  pending: PendingKind,
-  empty: boolean,
-): string | null {
-  switch (publishing.kind) {
-    case "open":
-    case "published":
-      return empty ? "text" : "bar:post";
-    case "sending":
-      return pending === "signed" ? null : "bar:stop";
-    case "waiting":
-      return "bar:try";
-    case "kept":
-      // A post given up offers only "Edit the post", which is then on.
-      return givenUp(pending) ? "bar:edit" : "bar:send";
-    case "checking":
-      return null;
-  }
-}
-
-/**
  * What the composer says of a post it holds while the hub may have it, or
  * while the app gives it up: only a post someone signed can be at the hub.
  */
@@ -189,15 +161,21 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // them.
   const holding = useRef<readonly string[]>([]);
   const keyboard = useRef(false);
-  const holders = useCallback(
-    (target: EventTarget | null) =>
-      [...focusRefs.current]
-        .filter(
-          ([, holder]) => target instanceof Node && webElement(holder)?.contains(target) === true,
-        )
-        .map(([name]) => name),
-    [],
-  );
+  // The control that held focus when the rule gave it to the status
+  // sentence: the one place focus may go back to from there.
+  const before = useRef<string | null>(null);
+  // The names that contain `target`, innermost first: they nest, since
+  // each contains it.
+  const holders = useCallback((target: EventTarget | null) => {
+    if (!(target instanceof Node)) return [];
+    return [...focusRefs.current]
+      .flatMap(([name, holder]) => {
+        const element = webElement(holder);
+        return element?.contains(target) === true ? [{ name, element }] : [];
+      })
+      .sort((a, b) => (a.element.contains(b.element) ? 1 : -1))
+      .map(({ name }) => name);
+  }, []);
   useEffect(() => {
     if (Platform.OS !== "web") return;
     const onFocusIn = ({ target }: FocusEvent) => {
@@ -275,19 +253,16 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
 
   // The rule of the README's "The composer by keyboard", the one place that
   // applies it, after every render: while the composer is on screen and the
-  // keyboard put focus in it, focus never falls to the page. When the
-  // control that holds it leaves or turns off, focus goes to the place for
-  // that case if it is there and on, else to the status sentence, else to
-  // the text field. Focus on the status sentence moves on to the bar's
-  // control once there is one. A move asked for by a press (`focusNext`)
-  // comes first, and focus a pointer put somewhere is left alone.
-  const barTarget = barFocus(publishing, state.pending, nothing);
-  // The place for the control that left, from the names that held focus:
-  // the bar's control that goes on from here, or, for a photo's card that
-  // left the draft, the description of the next photo of its pick still in
-  // the draft, else "Add photos". `null` where no place is named.
-  const leftFor = (names: readonly string[]): string | null => {
-    if (names.some((name) => name.startsWith("bar:"))) return barTarget;
+  // keyboard put focus in the composer, focus never falls to the page. When the control that holds it leaves or turns off,
+  // focus goes, for a photo's card that left the draft, to the description
+  // of the next photo of its pick still in the draft, else to "Add photos";
+  // for everything else to the status sentence if it shows, else to the
+  // text field. So a control of the action bar never hands focus to
+  // another one, which a second Enter would press. Focus on the status
+  // sentence stays there, unless the control that held focus before it is
+  // there and on again. A move asked for by a press (`focusNext`) comes
+  // first, and focus a pointer press put on a button is left alone.
+  const cardPlace = (names: readonly string[]): string | null => {
     const card = names.find((name) => name.endsWith(":card"));
     if (card === undefined) return null;
     const gone = card.slice(0, -":card".length);
@@ -298,28 +273,28 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     return next === undefined ? "add" : `${next}:alt`;
   };
   useEffect(() => {
-    if (Platform.OS !== "web" || !here.current || !keyboard.current || focusNext !== null) return;
-    const element = (name: string | null) =>
-      name === null ? null : webElement(focusRefs.current.get(name) ?? null);
-    const active = document.activeElement;
-    const status = element("bar:status");
-    let targets: (string | null)[];
-    if (status !== null && active === status) {
-      targets = [barTarget];
-    } else if (
-      active === null ||
-      active === document.body ||
-      (turnedOff(active) && holders(active).length > 0)
-    ) {
-      targets = [leftFor(holding.current), "bar:status", "text"];
-    } else return;
-    for (const name of targets) {
-      const found = element(name);
-      if (found === null || turnedOff(found)) continue;
-      found.focus();
-      keyboard.current = true;
+    if (Platform.OS !== "web" || !here.current || !keyboard.current || focusNext !== null) {
       return;
     }
+    const element = (name: string) => webElement(focusRefs.current.get(name) ?? null);
+    const active = document.activeElement;
+    const status = element("bar:status");
+    if (status !== null && active === status) {
+      // A control that is off takes no focus, so this waits until it is on.
+      if (before.current !== null) element(before.current)?.focus();
+      return;
+    }
+    // Some browsers keep focus on a control that turns off; no focus event
+    // came since it held focus in the composer, so `holding` still names it.
+    const fell =
+      active === null ||
+      active === document.body ||
+      (turnedOff(active) && holding.current.length > 0);
+    if (!fell) return;
+    const place = cardPlace(holding.current) ?? (status !== null ? "bar:status" : "text");
+    if (place === "bar:status") before.current = holding.current[0] ?? null;
+    element(place)?.focus();
+    keyboard.current = true;
   });
 
   const problem: ComposeProblem | null =
@@ -471,8 +446,8 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
 
   // What is happening now, said where the person looks when it matters:
   // right above the buttons that act on it, which stay in view. It takes
-  // focus, without being a Tab stop, while the bar holds no control that
-  // is on, so a screen reader reads what is happening.
+  // focus, without being a Tab stop, when the control that held focus
+  // leaves, so a screen reader reads what is happening.
   const statusShown =
     publishing.kind === "published" ||
     publishing.kind === "sending" ||
