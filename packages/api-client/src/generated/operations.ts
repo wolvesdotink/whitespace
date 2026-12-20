@@ -502,6 +502,14 @@ export const operationTable = {
       }
     }
   },
+  "/stories/following": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/stories/{story_id}": {
     "put": {
       "signed": true,

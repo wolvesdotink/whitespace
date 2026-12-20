@@ -4,7 +4,7 @@ Status: draft, 2026-12-20. The reference implementation is the `story` module of
 
 This document defines what a story is on the wire: what the creator signs, how it is encoded, the record the hub signs when it publishes a story, when a story ends, and how a viewer verifies a story and refuses it once it has ended. It is written so that anyone can build a composer, a viewer or a hub from this text alone, under any licence, without our code.
 
-It does not cover the HTTP API that moves stories between the app and the hub, the story row, view counts, likes of stories, the archive or highlights. The posts protocol, `docs/protocol/posts.md`, defines the blocks, text rules, media checks and publication record that a story reuses, and this document refers to its sections as "posts section N", and to the other protocol documents the same way.
+It does not cover the HTTP API that moves stories between the app and the hub, beyond what section 15 says the hub answers for the story row, nor view counts, likes of stories, the archive or highlights. The posts protocol, `docs/protocol/posts.md`, defines the blocks, text rules, media checks and publication record that a story reuses, and this document refers to its sections as "posts section N", and to the other protocol documents the same way.
 
 ## Contents
 
@@ -22,6 +22,7 @@ It does not cover the HTTP API that moves stories between the app and the hub, t
 12. Error codes
 13. Test vectors
 14. Open questions
+15. The story row
 
 ## 1. Conventions
 
@@ -291,3 +292,26 @@ WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test story_vectors
 4. Who signs the story of an organisation or a project, which the plan leaves to phase 4.
 5. How the creator's archive and a collaboration record show an ended story. A viewer refuses it with `expired`; they need a retained reading, as storage section 8 has for a manifest.
 6. A cargo-fuzz target for the story parser.
+
+## 15. The story row
+
+The story row above the following feed shows the accounts a person follows that have a live story, newest story first (plan, "Stories"). The hub tells the person's app which accounts these are, for a signed request of identity section 10 from the person's account.
+
+1. A story is live for the hub, at one reading of its clock, when the hub would serve it in an account's stories: it is not deleted, its account is not deleted, the clock is before E (section 8.1), its signing key acts for the story's account and has no revocation recorded at or before the story's receipt time, and no hub key certificate names that key (section 10). An account has a live story when the hub would serve at least one of its stories.
+2. The answer lists each account the requester follows that has a live story, with the story id of its newest live story: the one with the latest P, and of those in one second the one with the highest story id. It holds nothing else: no story, no record, no count and no time.
+3. The accounts are sorted by that newest story, newest first by P, then by story id, highest first. The answer names this rule `newest_first`, the name of the order of one account's stories. Nothing else counts: not how often the person opened an account's stories, and not what anyone else did.
+4. The requester's own account is in the answer only if the requester follows it, which the reference hub does not allow.
+5. A hub MAY cap the answer at a number of accounts, keeping the newest. The reference hub keeps 500.
+6. The answer is a hint. Nothing in it is signed, and a viewer shows nothing from it alone. When the person opens an account, the viewer reads the account's stories and verifies each by section 9. A story can end, be deleted or be withheld between the two answers; then the viewer shows the account's other live stories, or none.
+7. The story id lets the app tell, from what it remembers on the device, whether the person has opened the account's newest story, to draw the ring and to put accounts with an unopened story first. The hub never learns which stories a person opened. It keeps nothing of the request: no record, and no log line or metric that names the requester together with an account or a story.
+
+### 15.1 Decision: the newest story id, and not the stories
+
+The answer names one story per account. The app reads an account's stories when the person opens them, with the directory answers that verify them.
+
+Rejected alternatives:
+
+- The stories, their records and the directory answers of every followed account, in one answer. It would grow with the stories of every account the person follows, while a person opens a few, and the hub would read and sign directory answers for stories nobody opens.
+- No story id, only the accounts. The app could not tell an account whose newest story the person has opened from one with a new story, and would have to read every account to draw the ring.
+- A time or a count of stories in place of the id. Neither tells the app whether the person opened the newest story.
+

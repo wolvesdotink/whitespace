@@ -1601,6 +1601,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/stories/following": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The accounts you follow that have a live story.
+         * @description Each account the caller follows of which `GET
+         *     /stories/by-account/{account}` would serve at least one story by the
+         *     same reading of the hub clock, with the story id of the newest of them,
+         *     newest first by that story's publication time, and among stories of
+         *     the same second by story id, highest first. At most 500. The caller's
+         *     own stories are not in it. The answer holds no story: the app reads and
+         *     verifies an account's stories by account when the person opens them,
+         *     so this answer is a hint. The hub stores nothing about the call.
+         */
+        get: operations["following_stories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/stories/{story_id}": {
         parameters: {
             query?: never;
@@ -2204,6 +2231,26 @@ export interface components {
             account: string;
             /** @description Whether the caller follows it. */
             following: boolean;
+        };
+        /** @description The accounts the caller follows that have a live story. */
+        FollowedStories: {
+            /**
+             * @description The accounts, in the order of `rule` by their newest live story, at
+             *     most 500.
+             */
+            accounts: components["schemas"]["FollowedStory"][];
+            /** @description How the list is sorted. */
+            rule: components["schemas"]["StoryOrder"];
+        };
+        /** @description A followed account with a live story. */
+        FollowedStory: {
+            /** @description The account, 32 lowercase hex digits. */
+            account: string;
+            /**
+             * @description The story id of the account's newest live story, 66 lowercase hex
+             *     digits, for the app to tell whether the person has opened it.
+             */
+            newest_story_id: string;
         };
         /** @description What an upload grant is for. */
         GrantBody: {
@@ -3219,7 +3266,8 @@ export interface components {
             key_standings: string[];
         };
         /**
-         * @description How the stories of an answer are sorted.
+         * @description How the stories of an answer, or the accounts by their newest story,
+         *     are sorted.
          * @enum {string}
          */
         StoryOrder: "newest_first";
@@ -8010,6 +8058,89 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before asking again. Sent with `busy` only. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    following_stories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The followed accounts with a live story, newest story first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowedStories"];
+                };
+            };
+            /** @description `malformed`: the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `feed`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A database failure. */
+            503: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
