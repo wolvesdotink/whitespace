@@ -273,6 +273,8 @@ The viewer state, which the client core keeps to verify the account's own posts,
 - Chromium converts a photo in a wider colour space, such as Display P3, to sRGB: colours inside sRGB stay as they are, more saturated ones are clipped to the nearest sRGB colour.
 - An animated PNG or WebP becomes its first frame, and a transparent area becomes white.
 - HEIC, AVIF, GIF, BMP, TIFF and SVG files are refused by name. Safari usually hands an iPhone's HEIC photo to the page as a JPEG; other browsers do not.
+- At 200 percent zoom on a 360 px phone (180 by 390 CSS pixels), the composer's fixed status line and its two buttons take y = 84 to 390, which leaves about 75 px for the form. The action area has no height limit, so a kept post's notice with a problem could push the buttons out of view.
+- After "Post" by keyboard, the app opens the profile tab and focus starts at the top of the page, not at the new post.
 - The announcement region keeps no history: two actions in quick succession are read as the last one.
 - `StoryRow` in `packages/ui` is a list whose stories are not list items, so screen readers would announce a list with no items. No screen shows it since the home tab became the following feed, so the browser suite no longer checks it.
 - When the hub does not answer, the profile tab shows the same sentence twice, in the header and in the timeline, with three controls that retry: a "Try again" in each and "Refresh" in the header.
