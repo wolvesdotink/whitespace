@@ -1,0 +1,109 @@
+import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
+import { createIntl } from "react-intl";
+import { entrySentence, type LogEntry, logTime, olderThan } from "../log/words";
+
+const intl = {
+  en: createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en }),
+  de: createIntl({ locale: "de", timeZone: "UTC", messages: ADMIN_MESSAGES.de }),
+};
+const A = "5f0c9a3e8d7b41c2a6e0f1d2c3b4a596";
+const R = "9a3e8d7b41c2a6e0f1d2c3b4a5965f0c";
+
+function entry(seq: number, action: string, actor: string | null = A): LogEntry {
+  // A newer hub can send an action this version does not know.
+  const sent: unknown = { seq, at: 1767225600, actor, action, resource: R, hash: "c1".repeat(32) };
+  return sent as LogEntry;
+}
+
+test.each([
+  [
+    "enrol_first_owner",
+    A,
+    `Member ${A} enrolled the first owner, ${R}.`,
+    `Mitglied ${A} hat den ersten Owner ${R} eingetragen.`,
+  ],
+  [
+    "enrol_first_owner",
+    null,
+    `The hub enrolled the first owner, ${R}.`,
+    `Der Hub hat den ersten Owner ${R} eingetragen.`,
+  ],
+  [
+    "enrol_member",
+    A,
+    `Member ${A} enrolled member ${R}.`,
+    `Mitglied ${A} hat das Mitglied ${R} eingetragen.`,
+  ],
+  [
+    "add_key",
+    A,
+    `Member ${A} added key ${R}.`,
+    `Mitglied ${A} hat den Schlüssel ${R} hinzugefügt.`,
+  ],
+  [
+    "set_roles",
+    A,
+    `Member ${A} set the roles of member ${R}.`,
+    `Mitglied ${A} hat die Rollen des Mitglieds ${R} gesetzt.`,
+  ],
+  [
+    "revoke_key",
+    A,
+    `Member ${A} revoked key ${R}.`,
+    `Mitglied ${A} hat den Schlüssel ${R} widerrufen.`,
+  ],
+  [
+    "revoke_member",
+    A,
+    `Member ${A} revoked member ${R}.`,
+    `Mitglied ${A} hat das Mitglied ${R} widerrufen.`,
+  ],
+  ["case_read", A, `Member ${A} opened case ${R}.`, `Mitglied ${A} hat den Fall ${R} geöffnet.`],
+  [
+    "case_decide",
+    A,
+    `Member ${A} decided case ${R}.`,
+    `Mitglied ${A} hat den Fall ${R} entschieden.`,
+  ],
+  [
+    "media_delist",
+    A,
+    `A decision of member ${A} delisted the media of case ${R}.`,
+    `Eine Entscheidung von Mitglied ${A} hat die Medien des Falls ${R} delistet.`,
+  ],
+  [
+    "media_delist",
+    null,
+    `A decision of the hub delisted the media of case ${R}.`,
+    `Eine Entscheidung des Hubs hat die Medien des Falls ${R} delistet.`,
+  ],
+  [
+    "from_a_newer_hub\u202E",
+    A,
+    `Member ${A}: “from_a_newer_hub[U+202E]” on ${R}. This version of the admin app does not know this action.`,
+    `Mitglied ${A}: „from_a_newer_hub[U+202E]“ an ${R}. Diese Version der Admin-App kennt diese Aktion nicht.`,
+  ],
+])("the entry %j by %s says who did what to which id", (action, actor, en, de) => {
+  expect(entrySentence(intl.en, entry(1, action, actor))).toBe(en);
+  expect(entrySentence(intl.de, entry(1, action, actor))).toBe(de);
+});
+
+test("an entry's time shows the date and the time to the second", () => {
+  expect(logTime(intl.en, 1767225601)).toBe("Jan 1, 2026, 12:00:01 AM");
+});
+
+test.each<[string, LogEntry[], number | null]>([
+  [
+    "a page that ends before the first entry",
+    [entry(201, "case_read"), entry(102, "case_read")],
+    102,
+  ],
+  [
+    "a page that ends with the first entry",
+    [entry(2, "enrol_member"), entry(1, "enrol_first_owner", null)],
+    null,
+  ],
+  ["an empty page", [], null],
+])("after %s the next page is before %s", (_, page, expected) => {
+  expect(olderThan(page)).toBe(expected);
+});

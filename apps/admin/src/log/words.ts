@@ -1,0 +1,65 @@
+// What the staff log's screen says about an entry and where its pages end,
+// as pure functions of the hub's answers, so the logic has cases of its
+// own without a browser.
+
+import type { components } from "@whitespace/api-client";
+import type { AdminMessageId } from "@whitespace/i18n/admin";
+import type { IntlShape } from "react-intl";
+import { plain } from "../moderation/words";
+
+export type LogEntry = components["schemas"]["LogEntry"];
+type StaffAction = components["schemas"]["StaffAction"];
+
+/**
+ * The sentence of each action the hub logs (crates/modules/staff/README.md,
+ * "The staff log"). Each takes `actor`, a staff id or `none` for the hub,
+ * and `resource`, the id the action was done to.
+ */
+const SENTENCES: Record<StaffAction, AdminMessageId> = {
+  enrol_first_owner: "log.action.enrol_first_owner",
+  enrol_member: "log.action.enrol_member",
+  add_key: "log.action.add_key",
+  set_roles: "log.action.set_roles",
+  revoke_key: "log.action.revoke_key",
+  revoke_member: "log.action.revoke_member",
+  case_read: "log.action.case_read",
+  case_decide: "log.action.case_decide",
+  media_delist: "log.action.media_delist",
+};
+
+/** A time of the hub, seconds since the Unix epoch, with the date and the time to the second. */
+export function logTime(intl: IntlShape, seconds: number): string {
+  return intl.formatDate(seconds * 1000, { dateStyle: "medium", timeStyle: "medium" });
+}
+
+/**
+ * What an entry says: who did what to which id. The action is taken as a
+ * string, since a newer hub can log an action this version has no sentence
+ * for; such an entry names the action as the hub sent it. Every string of
+ * the entry shows its hidden characters (`plain`).
+ */
+export function entrySentence(intl: IntlShape, entry: LogEntry): string {
+  const action: string = entry.action;
+  const values = {
+    // A staff id is 32 hex digits, so it is never `none`.
+    actor: entry.actor == null ? "none" : plain(entry.actor),
+    resource: plain(entry.resource),
+    action: plain(action),
+  };
+  const id = known(action) ? SENTENCES[action] : "log.action_unknown";
+  return intl.formatMessage({ id }, values);
+}
+
+function known(action: string): action is StaffAction {
+  return Object.hasOwn(SENTENCES, action);
+}
+
+/**
+ * The `before` of the page older than `entries`, or `null` once the oldest
+ * entry is read: the protocol's next page is the one before the last seq
+ * of a page, the log counts from 1, and an empty page is the end.
+ */
+export function olderThan(entries: readonly LogEntry[]): number | null {
+  const last = entries.at(-1);
+  return last === undefined || last.seq <= 1 ? null : last.seq;
+}
