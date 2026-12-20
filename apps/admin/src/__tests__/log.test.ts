@@ -89,7 +89,7 @@ test.each([
 });
 
 test("an entry's time shows the date and the time to the second", () => {
-  expect(logTime(intl.en, 1767225601)).toBe("Jan 1, 2026, 12:00:01 AM");
+  expect(logTime(intl.en, 1767225601)).toBe("Jan 1, 2026, 12:00:01 AM UTC");
 });
 
 test.each<[string, LogEntry[], number | null]>([

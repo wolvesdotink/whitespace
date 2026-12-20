@@ -27,9 +27,13 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   media_delist: "log.action.media_delist",
 };
 
-/** A time of the hub, seconds since the Unix epoch, with the date and the time to the second. */
+/**
+ * A time of the hub, seconds since the Unix epoch, with the date, the time
+ * to the second and the reader's time zone by name: two auditors in
+ * different zones must be able to tell that they read the same instant.
+ */
 export function logTime(intl: IntlShape, seconds: number): string {
-  return intl.formatDate(seconds * 1000, { dateStyle: "medium", timeStyle: "medium" });
+  return intl.formatDate(seconds * 1000, { dateStyle: "medium", timeStyle: "long" });
 }
 
 /**

@@ -10,6 +10,7 @@ import MessagesScreen from "../app/(tabs)/messages";
 import ProfileScreen from "../app/(tabs)/profile";
 import AccountScreen from "../app/account";
 import StoriesScreen from "../app/account-stories/[account]";
+import DecisionsScreen from "../app/decisions";
 import DeleteAccountScreen from "../app/delete-account";
 import EditProfileScreen from "../app/edit-profile";
 import ExportDataScreen from "../app/export-data";
@@ -39,6 +40,7 @@ export const ROUTES = {
   account: AccountScreen,
   "platform-costs": CostsScreen,
   "export-data": ExportDataScreen,
+  decisions: DecisionsScreen,
   "delete-account": DeleteAccountScreen,
   welcome: WelcomeScreen,
   "+not-found": NotFoundScreen,

@@ -58,3 +58,21 @@ function problemRefusal(problem: ApiProblem): Refusal {
       return "refusal.other";
   }
 }
+
+/**
+ * Whether `refusal` says that this member's roles or keys changed since
+ * `GET /staff/me` was read: the app reads it again, so no screen keeps
+ * offering what the hub now refuses.
+ */
+export function readsMeAgain(refusal: AdminMessageId): boolean {
+  return refusal === "refusal.missing_permission" || refusal === "refusal.not_staff";
+}
+
+/**
+ * Whether `refusal` of `GET /staff/me`, read again while signed in, ends
+ * the sign-in. Only `not_staff` says the key no longer signs for this
+ * member; any other failure says nothing of them.
+ */
+export function endsSignIn(refusal: Refusal): boolean {
+  return refusal === "refusal.not_staff";
+}

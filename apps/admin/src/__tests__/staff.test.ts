@@ -6,7 +6,7 @@ import {
 } from "@whitespace/api-client";
 import { writePolicy } from "../../scripts/policy";
 import { readHub } from "../device/hub";
-import { type Refusal, refusalOf } from "../staff/refusal";
+import { endsSignIn, type Refusal, readsMeAgain, refusalOf } from "../staff/refusal";
 import { sectionsFor } from "../staff/sections";
 import { parseStaffId } from "../staff/staffId";
 
@@ -43,25 +43,47 @@ function problem(status: number, code: string | null): ApiProblem {
   );
 }
 
-test.each<[string, ApiError, Refusal]>([
-  ["not_staff", problem(401, "not_staff"), "refusal.not_staff"],
-  ["not_yet_valid", problem(401, "not_yet_valid"), "refusal.clock"],
-  ["expired", problem(401, "expired"), "refusal.clock"],
-  ["replayed", problem(401, "replayed"), "refusal.replayed"],
-  ["missing_permission", problem(403, "missing_permission"), "refusal.missing_permission"],
-  ["rate_limited", problem(429, "rate_limited"), "refusal.rate_limited"],
-  ["a code of a staff change", problem(409, "last_owner"), "refusal.other"],
-  ["a code this app does not know", problem(401, "from_a_newer_hub"), "refusal.other"],
-  ["a problem without a code", problem(500, null), "refusal.other"],
-  ["no answer", new ApiNetworkError(false), "refusal.unreachable"],
+// Who `GET /staff/me` says this member is may be out of date after the
+// refusals that read it again. When that read itself fails, only
+// `not_staff` signs the member out.
+test.each<[string, ApiError, Refusal, boolean, boolean]>([
+  ["not_staff", problem(401, "not_staff"), "refusal.not_staff", true, true],
+  ["not_yet_valid", problem(401, "not_yet_valid"), "refusal.clock", false, false],
+  ["expired", problem(401, "expired"), "refusal.clock", false, false],
+  ["replayed", problem(401, "replayed"), "refusal.replayed", false, false],
+  [
+    "missing_permission",
+    problem(403, "missing_permission"),
+    "refusal.missing_permission",
+    true,
+    false,
+  ],
+  ["rate_limited", problem(429, "rate_limited"), "refusal.rate_limited", false, false],
+  ["a code of a staff change", problem(409, "last_owner"), "refusal.other", false, false],
+  [
+    "a code this app does not know",
+    problem(401, "from_a_newer_hub"),
+    "refusal.other",
+    false,
+    false,
+  ],
+  ["a problem without a code", problem(500, null), "refusal.other", false, false],
+  ["no answer", new ApiNetworkError(false), "refusal.unreachable", false, false],
   [
     "an answer that is no problem",
     new ApiResponseError(502, "not_a_problem", new Headers()),
     "refusal.other",
+    false,
+    false,
   ],
-])("the hub's %s gets its sentence", (_, error, expected) => {
-  expect(refusalOf(error)).toBe(expected);
-});
+])(
+  "the hub's %s gets its sentence, reads who this is again or not, and ends the sign-in or not",
+  (_, error, expected, again, out) => {
+    expect(refusalOf(error)).toBe(expected);
+    expect(readsMeAgain(expected)).toBe(again);
+    expect(endsSignIn(expected)).toBe(out);
+  },
+);
 
 test.each([
   ["an owner", ["manage_staff", "moderate", "read_staff_log"], ["/staff", "/moderation", "/log"]],

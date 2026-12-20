@@ -29,9 +29,11 @@ import {
   type Post,
   type PostComment,
   type PublicProfile,
+  type Statement,
   type Story,
   type StoryRowAccount,
   storyStopsAt,
+  type WithheldPost,
 } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { type KeyValue, storedOpened } from "../stories/opened";
@@ -128,6 +130,10 @@ export type World = {
   stories: Map<string, Story[]>;
   /** The time `storyTime` answers, in seconds; the test moves it. */
   time: number;
+  /** The statements of reasons about the own account's posts, newest first. */
+  statements: Statement[];
+  /** The own posts a decision withheld, by post id; one missing here reads as gone. */
+  withheld: Map<string, WithheldPost>;
 };
 
 export function profileOf(
@@ -216,6 +222,8 @@ export function memoryApi(
     ownComments: world.ownComments ?? new Map(),
     stories: world.stories ?? new Map(),
     time: world.time ?? 1_800_000_000,
+    statements: world.statements ?? [],
+    withheld: world.withheld ?? new Map(),
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
@@ -298,6 +306,21 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       const { items, nextCursor } = page(state.posts.get(OWN) ?? [], cursor);
       return { ok: true, value: { posts: items, nextCursor } };
+    },
+    readStatements: async (cursor) => {
+      requests.push("GET /moderation/statements");
+      const answer = queued<{ statements: Statement[]; nextCursor: string | null }>(
+        "readStatements",
+      );
+      if (answer !== undefined) return answer;
+      const { items, nextCursor } = page(state.statements, cursor);
+      return { ok: true, value: { statements: items, nextCursor } };
+    },
+    readWithheldPost: async (postId) => {
+      requests.push(`GET /posts/withheld/${postId}`);
+      const answer = queued<WithheldPost | null>("readWithheldPost");
+      if (answer !== undefined) return answer;
+      return { ok: true, value: state.withheld.get(postId) ?? null };
     },
     readPostsOf: async (account, cursor) => {
       requests.push(`GET /posts/by-account/${account}`);
