@@ -1,5 +1,4 @@
-import type { SignedStory } from "@whitespace/crypto";
-import { IconButton, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import { IconButton, Notice, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -13,52 +12,25 @@ import { deviceLanguages, roomOf } from "../compose/rules";
 import { storiesHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { type AccountApi, constructText } from "../session/controller";
-import { messageOf, type Problem } from "../session/problems";
-import { storesFor } from "../state/accountStores";
+import { messageOf } from "../session/problems";
+import { storesFor, useSnapshot } from "../state/accountStores";
 import { type DeviceFlag, storyPublishedHere } from "./publishedHere";
 import { StoryFrame } from "./StoryFrame";
 
 /**
- * Where publishing stands. `kept` is the story signed for the text and
- * language on screen, held after a send that did not end in the hub's yes:
- * the hub may hold it, so "Try again" sends the same bytes, which name the
- * same story. A change of the text or the language drops it, and so does a
- * refusal after which the hub never publishes those bytes (`keepsStory`).
- */
-type Sending =
-  | { readonly kind: "open"; readonly problem: Problem | null; readonly kept: SignedStory | null }
-  | { readonly kind: "sending" };
-
-/**
- * Whether the signed story is kept for the next press. It is dropped only
- * after a refusal that holds for these bytes whatever the hub holds: its
- * text rules, a story signed too long ago or ahead of the hub's clock, a
- * deleted account, a device the hub no longer accepts. After anything
- * else it is kept, also after a refusal of the request alone, such as a
- * clock the hub refuses: an earlier try may have reached the hub, and
- * signing anew would then make a second story.
- */
-function keepsStory(problem: Problem): boolean {
-  switch (problem.kind) {
-    case "story_text":
-    case "story_stale":
-    case "account_deleted":
-    case "device_not_accepted":
-      return false;
-    default:
-      return true;
-  }
-}
-
-/**
- * Writes a text story and publishes it. The text lives here, in memory,
- * while the screen is open; leaving the screen or reloading the page drops
- * it. The preview is the frame the viewer shows, on the frame below the
- * panel, as the viewer shows it. Before the first story
- * this device publishes, the screen says above "Publish story" what expiry
- * cannot promise; afterwards one line says it short, with a way to read it
- * again. One press signs once and sends; while the hub's answer is out the
- * button says so and is off. After the hub took the story, the own
+ * Writes a text story and publishes it. The text, the language and the
+ * signed story kept for "Try again" live in the account's story draft
+ * (`storesFor(api).storyDraft`), so leaving the writer keeps them and
+ * coming back shows them; a reload drops them. The preview is the frame
+ * the viewer shows, on the frame below the panel, as the viewer shows it.
+ * Before the first story this device publishes, the screen says above
+ * "Publish story" what expiry cannot promise; afterwards one line says it
+ * short, with a way to read it again. One press signs once and sends;
+ * while the hub's answer is out the button says so and is off, also after
+ * leaving and coming back. After a lost answer the screen says above "Try
+ * again" that the story may already be published, and after a change of
+ * the text or the language that the next press may make a second story.
+ * After the hub took the story from a press on this screen, the own
  * stories open in the viewer, in place of this screen.
  */
 export function StoryWriter({
@@ -73,21 +45,27 @@ export function StoryWriter({
   const router = useRouter();
   const leave = useLeave();
   const locales = useLocales();
-  const { announcer } = storesFor(api);
-  const [stop] = useState(() => new AbortController());
-  useEffect(() => () => stop.abort(), [stop]);
-  const [text, setText] = useState("");
-  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
-  const [sending, setSending] = useState<Sending>({ kind: "open", problem: null, kept: null });
+  const { storyDraft } = storesFor(api);
+  const draft = useSnapshot(storyDraft);
+  // A story the hub takes after the person left opens nothing.
+  const shown = useRef(true);
+  useEffect(
+    () => () => {
+      shown.current = false;
+    },
+    [],
+  );
   // Read once: the sentences do not go away while the person reads them.
   const [before] = useState(() => published.get());
   const [reading, setReading] = useState(false);
-  // A second press before the screen draws again finds this set.
-  const running = useRef(false);
   const button = useRef<FocusTarget>(null);
-  const failed = sending.kind === "open" && sending.problem !== null;
+  const failed = draft.problem !== null;
+  // Focus moves when a send fails on this screen, not when the writer
+  // opens on a problem kept from before.
+  const failedBefore = useRef(failed);
   useEffect(() => {
-    if (failed) refocus(button.current);
+    if (failed && !failedBefore.current) refocus(button.current);
+    failedBefore.current = failed;
   }, [failed]);
 
   const offered = useMemo(
@@ -95,39 +73,18 @@ export function StoryWriter({
     [locales],
   );
   // Until the person chooses, the story carries the device's first language.
-  const language = chosen === undefined ? (offered[0] ?? null) : chosen;
+  const language = draft.language === undefined ? (offered[0] ?? null) : draft.language;
+  const text = draft.text;
   const room = roomOf(text);
-  const kept = sending.kind === "open" ? sending.kept : null;
-  const open = () => setSending({ kind: "open", problem: null, kept: null });
+  const kept = draft.kept;
 
-  const fail = (problem: Problem, keep: SignedStory | null) => {
-    setSending({ kind: "open", problem, kept: keep });
-    const { id, values } = messageOf(problem);
-    announcer.say(id, values);
-  };
   const publish = async () => {
-    if (running.current || sending.kind !== "open") return;
-    running.current = true;
-    try {
-      let story = sending.kept;
-      if (story === null) {
-        const signed = api.signStory(text, language);
-        if (!signed.ok) return fail(signed.problem, null);
-        story = signed.value;
-      }
-      setSending({ kind: "sending" });
-      const answer = await api.publishStory(story, stop.signal);
-      if (stop.signal.aborted) return;
-      if (!answer.ok) return fail(answer.problem, keepsStory(answer.problem) ? story : null);
-      published.set();
-      announcer.say("storyWriter.published");
-      router.replace(storiesHref(api.account));
-    } finally {
-      running.current = false;
+    if (await storyDraft.publish(language, published)) {
+      if (shown.current) router.replace(storiesHref(api.account));
     }
   };
 
-  const problem = sending.kind === "open" ? sending.problem : null;
+  const problem = draft.problem;
   const textProblem = problem?.kind === "story_text" ? problem : null;
   const otherProblem = problem !== null && problem.kind !== "story_text" ? problem : null;
   const error =
@@ -175,21 +132,27 @@ export function StoryWriter({
             expiry
           )}
           {otherProblem !== null && <ProblemNotice problem={otherProblem} testID="story-problem" />}
+          {draft.unanswered && (
+            <Notice
+              testID="story-unanswered"
+              text={intl.formatMessage({
+                id: kept !== null ? "storyWriter.mayBePublished" : "storyWriter.secondStory",
+              })}
+            />
+          )}
           <View style={{ flexDirection: "row" }}>
             <PillButton
               ref={button}
               variant="primary"
               label={intl.formatMessage({
-                id:
-                  sending.kind === "sending"
-                    ? "storyWriter.publishing"
-                    : kept !== null
-                      ? "common.tryAgain"
-                      : "storyWriter.publish",
+                id: draft.sending
+                  ? "storyWriter.publishing"
+                  : kept !== null
+                    ? "common.tryAgain"
+                    : "storyWriter.publish",
               })}
               disabled={
-                sending.kind === "sending" ||
-                (kept === null && (room.kind === "empty" || room.kind === "over"))
+                draft.sending || (kept === null && (room.kind === "empty" || room.kind === "over"))
               }
               onPress={() => void publish()}
             />
@@ -206,24 +169,18 @@ export function StoryWriter({
           testID="story-text"
           label={intl.formatMessage({ id: "storyWriter.label" })}
           value={text}
-          onChangeText={(next) => {
-            setText(next);
-            if (sending.kind === "open") open();
-          }}
+          onChangeText={(next) => storyDraft.setText(next)}
           multiline
-          disabled={sending.kind === "sending"}
+          disabled={draft.sending}
           {...(hint !== undefined && { hint })}
           {...(error !== undefined && { error })}
         />
         <LanguageChoice
           language={language}
           offered={offered}
-          editable={sending.kind === "open"}
+          editable={!draft.sending}
           why={intl.formatMessage({ id: "storyWriter.languageWhy" })}
-          onChoose={(choice) => {
-            setChosen(choice);
-            open();
-          }}
+          onChoose={(choice) => storyDraft.setLanguage(choice)}
         />
       </Panel>
       <View style={{ height: PREVIEW_HEIGHT }}>

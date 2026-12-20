@@ -468,5 +468,7 @@
   "storyWriter.error.characters": "This story has a character that cannot be published, such as a tab or an invisible character. Remove it and try again.",
   "storyWriter.error.format": "This story cannot be published as it is. Check the line breaks and the spaces at its start and end.",
   "storyWriter.error.cluster": "One character in this story stacks too many marks. Remove some of them.",
-  "storyWriter.error.stale": "Whitespace did not take this story: it was signed too long ago, or the clock of this device is off. Check the time on this device, then publish again."
+  "storyWriter.error.stale": "Whitespace did not take this story: it was signed too long ago, or the clock of this device is off. Check the time on this device, then publish again.",
+  "storyWriter.mayBePublished": "This story may already be published: look under Stories on your profile, where you can delete it. Try again sends the same story and makes no second one.",
+  "storyWriter.secondStory": "If the story you sent before went through, publishing now makes a second story."
 }

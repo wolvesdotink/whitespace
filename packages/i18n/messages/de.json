@@ -468,5 +468,7 @@
   "storyWriter.error.characters": "In dieser Story steht ein Zeichen, das nicht veröffentlicht werden kann, etwa ein Tabulator oder ein unsichtbares Zeichen. Entferne es und versuche es noch einmal.",
   "storyWriter.error.format": "Diese Story kann so nicht veröffentlicht werden. Prüfe die Zeilenumbrüche und die Leerzeichen am Anfang und am Ende.",
   "storyWriter.error.cluster": "Über oder unter einem Zeichen in dieser Story stehen zu viele Zusatzzeichen. Entferne einige davon.",
-  "storyWriter.error.stale": "Whitespace hat diese Story nicht angenommen: Sie wurde vor zu langer Zeit signiert, oder die Uhr dieses Geräts geht falsch. Prüfe die Uhrzeit dieses Geräts und veröffentliche dann noch einmal."
+  "storyWriter.error.stale": "Whitespace hat diese Story nicht angenommen: Sie wurde vor zu langer Zeit signiert, oder die Uhr dieses Geräts geht falsch. Prüfe die Uhrzeit dieses Geräts und veröffentliche dann noch einmal.",
+  "storyWriter.mayBePublished": "Diese Story ist vielleicht schon veröffentlicht: Sieh unter Storys in deinem Profil nach, dort kannst du sie löschen. Noch einmal versuchen sendet dieselbe Story und macht keine zweite.",
+  "storyWriter.secondStory": "Wenn die Story, die du vorher gesendet hast, angekommen ist, veröffentlichst du jetzt eine zweite."
 }
