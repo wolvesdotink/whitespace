@@ -61,6 +61,8 @@ export {
   type SignedPost,
   type SignedStatement,
   type SignedStory,
+  StaffKey,
+  StaffSigner,
   type StoryToVerify,
   systemClock,
   type UnixSeconds,
@@ -112,6 +114,7 @@ export {
   type SavePending,
   type UploadState,
 } from "./publish.ts";
+export { StaffClient, type StaffRole } from "./staff.ts";
 export {
   loadViewerState,
   MemorySecretStore,

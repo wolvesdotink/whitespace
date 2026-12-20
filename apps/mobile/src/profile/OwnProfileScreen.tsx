@@ -14,6 +14,7 @@ import { likersHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
+import { StoriesLink } from "../stories/StoriesLink";
 import { PostMenu } from "./PostMenu";
 import { useOwnProfile } from "./useOwnProfile";
 
@@ -86,10 +87,13 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
       testID="profile-actions"
     >
       {withEdit && (
-        <PillButton
-          label={intl.formatMessage({ id: "ownProfile.edit" })}
-          onPress={() => router.push("/edit-profile")}
-        />
+        <>
+          <PillButton
+            label={intl.formatMessage({ id: "ownProfile.edit" })}
+            onPress={() => router.push("/edit-profile")}
+          />
+          <StoriesLink api={api} account={api.account} />
+        </>
       )}
       <View style={{ flexDirection: "row", marginStart: "auto" }}>
         <IconButton

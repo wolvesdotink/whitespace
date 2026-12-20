@@ -13,6 +13,11 @@ export interface TestHub {
   rootKey: Uint8Array;
   /** The database the launcher named for this hub. */
   database: string;
+  /**
+   * The first owner's staff id, 32 hex digits, when the hub was started with
+   * `WS_STAFF_FIRST_OWNER_KEY` in `env`; null otherwise.
+   */
+  firstOwner: string | null;
   stop(): Promise<void>;
 }
 
@@ -210,17 +215,19 @@ export async function stopAllHubs(): Promise<void> {
 }
 
 /**
- * The environment of this process without its rate limit settings. The hub
- * reads `WS_API_RATE_LIMIT_<CLASS>`, and one set in the developer's shell
- * or in CI must not change what a test sees. A test passes its own in
- * `env`.
+ * The environment of this process without its rate limit settings and its
+ * first owner. The hub reads `WS_API_RATE_LIMIT_<CLASS>` and
+ * `WS_STAFF_FIRST_OWNER_KEY`, and one set in the developer's shell or in CI
+ * must not change what a test sees. A test passes its own in `env`.
  */
 function inheritedEnv(): NodeJS.ProcessEnv {
   // A copy with the names taken out keeps the type of `process.env`, which
   // the app's type check widens with required names.
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (name.startsWith("WS_API_RATE_LIMIT_")) delete env[name];
+    if (name.startsWith("WS_API_RATE_LIMIT_") || name === "WS_STAFF_FIRST_OWNER_KEY") {
+      delete env[name];
+    }
   }
   return env;
 }
@@ -326,7 +333,12 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
     }
     const lines = createInterface({ input: started.child.stdout });
     lines.once("line", (line) => {
-      let value: { url?: unknown; hub_root_key?: unknown; database?: unknown };
+      let value: {
+        url?: unknown;
+        hub_root_key?: unknown;
+        database?: unknown;
+        first_owner?: unknown;
+      };
       try {
         value = JSON.parse(line) as typeof value;
       } catch {
@@ -360,7 +372,8 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
       }
       settled = true;
       clearTimeout(deadline);
-      resolve({ url: value.url, rootKey, database, stop });
+      const firstOwner = typeof value.first_owner === "string" ? value.first_owner : null;
+      resolve({ url: value.url, rootKey, database, firstOwner, stop });
     });
   });
 }

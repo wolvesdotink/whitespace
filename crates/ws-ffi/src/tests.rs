@@ -17,7 +17,7 @@ use ws_protocol::post::{DirectoryAnswers, KeyStatus, Receipts, SignedPost as Pro
 use ws_protocol::{AccountId, ENVELOPE_HEADER_LEN, KeyId, UnixTime};
 
 use crate::stored::{self, Kind};
-use crate::{ErrorCode, PostDraft, RootKey, Session};
+use crate::{ErrorCode, PostDraft, RootKey, Session, StaffKey};
 
 const IDENTITY: &str = include_str!("../../ws-protocol/tests/vectors/identity-v1.json");
 const POSTS: &str = include_str!("../../ws-protocol/tests/vectors/posts-v1.json");
@@ -747,6 +747,126 @@ fn stored_keys_keep_their_kind_and_hub() {
     );
     assert_eq!(
         code(Session::generate(&[7; 16], &[0x41])),
+        ErrorCode::InvalidInput
+    );
+}
+
+#[test]
+fn a_staff_request_verifies_only_as_staff_and_a_restored_staff_key_signs_as_before() {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use ws_protocol::identity::RequestDomain::{Account, Staff};
+
+    let v = json(IDENTITY);
+    let hub = verifying_key(&v, "hub");
+    let audience = Audience::of(&VerifyingKey::from_bytes(&hub).unwrap());
+    let staff_id = [5; 16];
+    let now = UnixTime::from_secs(1_800_000_000);
+    let request = HttpRequest::new("PUT", "/staff/members/ab/roles", "a=1", b"{}");
+    // One key both a staff key and an account's device key, and the staff id
+    // equal to the account id: the canonical forms differ only in the nonce.
+    let staff = StaffKey::restore(&stored::write(Kind::Staff, &[], &seed(&v, "device"))).unwrap();
+    let device = session(&v, "device", &staff_id, "hub");
+    let key =
+        VerifyingKey::from_bytes(&URL_SAFE_NO_PAD.decode(staff.verifying_key_text()).unwrap())
+            .unwrap();
+    assert_eq!(key.as_bytes(), device.device_key());
+    assert_eq!(staff.key_id(), KeyId::of(&key).as_bytes());
+    let verify = |header: &str, domain| {
+        RequestSignature::from_header(header)
+            .unwrap()
+            .verify_in(
+                domain,
+                &key,
+                &AccountId::from_bytes(staff_id),
+                &audience,
+                &request,
+                now,
+            )
+            .map(|_| ())
+    };
+    let sign = |staff: &StaffKey| {
+        staff
+            .sign_request(
+                &hub,
+                &staff_id,
+                "PUT",
+                "/staff/members/ab/roles",
+                "a=1",
+                b"{}",
+                now.as_secs(),
+            )
+            .unwrap()
+    };
+    let for_staff = sign(&staff);
+    let for_account = device
+        .sign_request(
+            "PUT",
+            "/staff/members/ab/roles",
+            "a=1",
+            b"{}",
+            now.as_secs(),
+        )
+        .unwrap();
+    for (label, header, domain, expected) in [
+        ("staff as staff", &for_staff, Staff, Ok(())),
+        (
+            "staff as account",
+            &for_staff,
+            Account,
+            Err(ws_protocol::Error::BadSignature),
+        ),
+        ("account as account", &for_account, Account, Ok(())),
+        (
+            "account as staff",
+            &for_account,
+            Staff,
+            Err(ws_protocol::Error::BadSignature),
+        ),
+    ] {
+        assert_eq!(verify(header, domain), expected, "{label}");
+    }
+
+    let generated = StaffKey::generate().unwrap();
+    let stored_staff = generated.export_for_device_storage();
+    let restored = StaffKey::restore(&stored_staff).unwrap();
+    assert_eq!(
+        restored.verifying_key_text(),
+        generated.verifying_key_text()
+    );
+    let key = VerifyingKey::from_bytes(
+        &URL_SAFE_NO_PAD
+            .decode(generated.verifying_key_text())
+            .unwrap(),
+    )
+    .unwrap();
+    RequestSignature::from_header(&sign(&restored))
+        .unwrap()
+        .verify_in(
+            Staff,
+            &key,
+            &AccountId::from_bytes(staff_id),
+            &audience,
+            &request,
+            now,
+        )
+        .unwrap();
+    // A staff key does not load as a session or a root key, nor they as one.
+    assert_eq!(
+        code(Session::restore(&stored_staff, &hub)),
+        ErrorCode::WrongKeyKind
+    );
+    assert_eq!(
+        code(RootKey::restore(&stored_staff)),
+        ErrorCode::WrongKeyKind
+    );
+    let stored_session = device.export_for_device_storage().unwrap();
+    assert_eq!(
+        code(StaffKey::restore(&stored_session)),
+        ErrorCode::WrongKeyKind
+    );
+    assert_eq!(
+        code(staff.sign_request(&hub, &[5; 15], "GET", "/staff/me", "", b"", 1)),
         ErrorCode::InvalidInput
     );
 }

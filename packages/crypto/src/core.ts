@@ -8,7 +8,7 @@
 // until the garbage collector frees them.
 
 import type { components, SignatureInput, Signer } from "@whitespace/api-client";
-import { toHex } from "./bytes.ts";
+import { fromHex, toHex } from "./bytes.ts";
 import { CryptoError, call, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
 import type * as wasm from "./generated/ws_ffi.js";
 
@@ -650,6 +650,106 @@ export class RootKey {
 }
 
 /**
+ * A staff member's key (staff protocol section 1). It signs staff requests
+ * and nothing else: it has no `signer()` for `createApiClient`, only
+ * `staffSigner`, whose result only `StaffClient` takes. Its secret stays in
+ * WebAssembly memory: the only way out is `exportForDeviceStorage`.
+ */
+export class StaffKey {
+  #key: wasm.StaffKey;
+
+  /** @internal */
+  constructor(given: symbol, key: wasm.StaffKey) {
+    check(given);
+    this.#key = key;
+  }
+
+  /**
+   * The verifying key as an owner sends it in `POST /staff/members` or puts
+   * it into `WS_STAFF_FIRST_OWNER_KEY`: base64url without padding.
+   */
+  get verifyingKeyText(): string {
+    return call(() => this.#key.verifyingKeyText());
+  }
+
+  /** The key id, 32 bytes. */
+  get keyId(): Uint8Array {
+    return call(() => this.#key.keyId());
+  }
+
+  /**
+   * The secret key in its stored form, for the device's key storage. This is
+   * the one call that gives out secret bytes. Wipe the array with `fill(0)`
+   * once it is stored.
+   */
+  exportForDeviceStorage(): Uint8Array {
+    return call(() => this.#key.exportForDeviceStorage());
+  }
+
+  /**
+   * A signer for the staff member `staffId` (32 lowercase hex digits, which
+   * the hub answered at enrolment) at the hub whose encoded ML-DSA-87 root
+   * key is `hubRootKey`. It reads `clock` once per request. The key must
+   * stay alive as long as the signer is used.
+   */
+  staffSigner(options: {
+    readonly hubRootKey: Uint8Array;
+    readonly staffId: string;
+    readonly clock?: Clock;
+  }): StaffSigner {
+    const hub = plainCopy(options.hubRootKey);
+    const { staffId, clock = systemClock } = options;
+    if (typeof staffId !== "string" || !/^[0-9a-f]{32}$/.test(staffId)) {
+      throw new CryptoError("invalid_input");
+    }
+    const staff = fromHex(staffId);
+    return new StaffSigner(token, (input) => {
+      const method = wellFormed(input.method);
+      const path = wellFormed(input.path);
+      const rawQuery = wellFormed(input.rawQuery);
+      const time = unixSeconds(clock());
+      return call(() =>
+        this.#key.signRequest(hub, staff, method, path, rawQuery, input.body, time),
+      );
+    });
+  }
+
+  /** Disposal frees the underlying handle, after which operations that require it fail. */
+  dispose(): void {
+    this.#key.free();
+  }
+
+  toJSON(): { readonly type: "StaffKey"; readonly keyId: string } {
+    return { type: "StaffKey", keyId: toHex(this.keyId) };
+  }
+
+  [inspect](): string {
+    return `StaffKey { keyId: ${toHex(this.keyId)} }`;
+  }
+}
+
+/**
+ * Signs staff requests for one staff member at one hub. It is an object with
+ * a private field, not a `Signer` function, so `createApiClient` does not
+ * take it and no account operation can be signed with it; `StaffClient`
+ * takes only this, so no account's `Session.signer()` reaches a staff route.
+ */
+export class StaffSigner {
+  readonly #sign: (input: SignatureInput) => string;
+
+  /** @internal */
+  constructor(given: symbol, sign: (input: SignatureInput) => string) {
+    check(given);
+    this.#sign = sign;
+  }
+
+  /** The value of the `Whitespace-Signature` header for one staff request. */
+  sign(input: SignatureInput): string {
+    return this.#sign(input);
+  }
+}
+
+/**
  * A locally generated device key fixed to one account and to the audience
  * derived from the configured hub root key. It signs requests, posts and its
  * own sign-out, and builds enrolment bodies from verified certificates.
@@ -1142,6 +1242,22 @@ export class WhitespaceCrypto {
       token,
       withSecret(stored, (copy) => call(() => this.#module.Session.restore(hub, copy))),
       this.#module,
+    );
+  }
+
+  /** Generates a staff key from the platform's secure random source. */
+  generateStaffKey(): StaffKey {
+    return new StaffKey(
+      token,
+      call(() => this.#module.StaffKey.generate()),
+    );
+  }
+
+  /** Loads a staff key from `StaffKey.exportForDeviceStorage`. The array is not changed. */
+  restoreStaffKey(stored: Uint8Array): StaffKey {
+    return new StaffKey(
+      token,
+      withSecret(stored, (copy) => call(() => this.#module.StaffKey.restore(copy))),
     );
   }
 

@@ -29,6 +29,8 @@ import {
   type Post,
   type PostComment,
   type PublicProfile,
+  type Story,
+  storyStopsAt,
 } from "../session/controller";
 import type { Problem } from "../session/problems";
 
@@ -43,6 +45,7 @@ type Method = Exclude<
   | "abandonPost"
   | "pendingStore"
   | "signComment"
+  | "storyTime"
 >;
 
 /** What a queued call answers: an outcome, or a promise the test settles itself. */
@@ -116,6 +119,10 @@ export type World = {
    * post id. A comment sent here waits; a test moves it on.
    */
   ownComments: Map<string, OwnComment[]>;
+  /** Each account's live stories that verify, oldest first, by account. */
+  stories: Map<string, Story[]>;
+  /** The time `storyTime` answers, in seconds; the test moves it. */
+  time: number;
 };
 
 export function profileOf(
@@ -196,6 +203,8 @@ export function memoryApi(
     likes: world.likes ?? new Map(),
     comments: world.comments ?? new Map(),
     ownComments: world.ownComments ?? new Map(),
+    stories: world.stories ?? new Map(),
+    time: world.time ?? 1_800_000_000,
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
@@ -203,6 +212,8 @@ export function memoryApi(
   const signedComments = new Map<string, { postId: string; text: string }>();
   /** The signal of each read of comments, in order. */
   const commentSignals: AbortSignal[] = [];
+  /** The signal of each read of stories, in order. */
+  const storySignals: AbortSignal[] = [];
   /** The addresses of decoded images the app released, in order. */
   const released: string[] = [];
   /** Every request, as `METHOD /path`, in order. */
@@ -385,6 +396,18 @@ export function memoryApi(
       );
       return { ok: true, value: { total: all.length, accounts: items, nextCursor } };
     },
+    readStories: async (account, signal) => {
+      requests.push(`GET /stories/by-account/${account}`);
+      storySignals.push(signal);
+      const answer = queued<{ stories: Story[]; failed: boolean }>("readStories");
+      if (answer !== undefined) return answer;
+      // The client core leaves out a story that ended by the viewer's clock.
+      const stories = (state.stories.get(account) ?? []).filter(
+        (story) => state.time < storyStopsAt(story),
+      );
+      return { ok: true, value: { stories, failed: false } };
+    },
+    storyTime: () => state.time,
     readComments: async (postId, cursor, signal) => {
       if (!isPostId(postId)) return { ok: true, value: null };
       requests.push(`GET /comments/by-post/${postId}`);
@@ -672,6 +695,7 @@ export function memoryApi(
     world: state,
     requests,
     commentSignals,
+    storySignals,
     sentComments,
     publications,
     released,

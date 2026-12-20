@@ -383,6 +383,39 @@ export class SignedStory {
 }
 
 /**
+ * A staff key.
+ */
+export class StaffKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The stored form of the secret key.
+     */
+    exportForDeviceStorage(): Uint8Array;
+    /**
+     * Generates a new staff key.
+     */
+    static generate(): StaffKey;
+    /**
+     * The key id.
+     */
+    keyId(): Uint8Array;
+    /**
+     * Loads a staff key from its stored form. The buffer is wiped.
+     */
+    static restore(stored: Uint8Array | number[]): StaffKey;
+    /**
+     * The value of the `Whitespace-Signature` header for one staff request.
+     */
+    signRequest(hub_root_key: Uint8Array | number[], staff: Uint8Array | number[], method: string, path: string, query: string, body: Uint8Array | number[], device_time: number): string;
+    /**
+     * The encoded verifying key in base64url.
+     */
+    verifyingKeyText(): string;
+}
+
+/**
  * A verified comment, with its times checked by [`number`].
  */
 export class VerifiedComment {
@@ -658,6 +691,7 @@ export interface InitOutput {
     readonly __wbg_signedpost_free: (a: number, b: number) => void;
     readonly __wbg_signedstatement_free: (a: number, b: number) => void;
     readonly __wbg_signedstory_free: (a: number, b: number) => void;
+    readonly __wbg_staffkey_free: (a: number, b: number) => void;
     readonly __wbg_verifiedcomment_free: (a: number, b: number) => void;
     readonly __wbg_verifiedpost_free: (a: number, b: number) => void;
     readonly __wbg_verifiedstory_free: (a: number, b: number) => void;
@@ -738,6 +772,12 @@ export interface InitOutput {
     readonly signedstory_envelope: (a: number) => [number, number];
     readonly signedstory_storyId: (a: number) => [number, number];
     readonly signedstory_storyIdText: (a: number) => [number, number];
+    readonly staffkey_exportForDeviceStorage: (a: number) => any;
+    readonly staffkey_generate: () => [number, number, number];
+    readonly staffkey_keyId: (a: number) => [number, number];
+    readonly staffkey_restore: (a: number, b: number) => [number, number, number];
+    readonly staffkey_signRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
+    readonly staffkey_verifyingKeyText: (a: number) => [number, number];
     readonly verifiedcomment_accountText: (a: number) => [number, number];
     readonly verifiedcomment_commentIdText: (a: number) => [number, number];
     readonly verifiedcomment_createdAt: (a: number) => number;
