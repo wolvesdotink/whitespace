@@ -192,11 +192,16 @@ test("after a lost answer, Edit the post finds the post published and keeps it o
   await expect(edit).toBeVisible({ timeout: 20_000 });
   await lost.stop();
 
-  await edit.click();
+  await edit.focus();
+  await page.keyboard.press("Enter");
   // The hub has it: the draft empties and the app says the post is published.
   await expect(page.getByTestId("compose").getByText(text("compose.published"))).toBeVisible();
   await expect(page.getByTestId("compose-text")).toHaveValue("");
   await expect(page.getByTestId("compose-text")).toBeEnabled();
+  // Post is off with the draft empty: focus from the keyboard goes to the
+  // text field, where the next post starts.
+  await expect(postButton(page)).toBeDisabled();
+  await expect(page.getByTestId("compose-text")).toBeFocused();
   await expectAnnounced(page, "announcements", text("compose.published"));
   expect(await hubPostIds(stack.hubUrl, account)).toHaveLength(1);
   await page.clock.resume();
@@ -324,4 +329,55 @@ test("the language choices give focus back to Change language, after a choice an
   await page.keyboard.press("Escape");
   await expect(choices).toHaveCount(0);
   await expect(change).toBeFocused();
+});
+
+test("a text post sent by keyboard keeps focus in the composer: on the status while it is sent, then on what goes on", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await signedInAccount(page);
+  await openComposer(page);
+  const notOnPage = () =>
+    page.evaluate(
+      () => document.activeElement !== null && document.activeElement !== document.body,
+    );
+  const status = page.getByTestId("compose-status");
+  const tryNow = page.getByRole("button", { name: text("compose.tryNow"), exact: true });
+  const edit = page.getByRole("button", { name: text("compose.edit"), exact: true });
+  await page.getByTestId("compose-text").focus();
+  await page.keyboard.type("Sent by keyboard, held on its way.");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: text("compose.changeLanguage") })).toBeFocused();
+  await pauseClock(page);
+
+  // A text post is signed at once, so no control of the bar is on while it
+  // is sent: focus is on the sentence that says so. The publication is held,
+  // then never reaches the hub, also when sent again.
+  await loseAnswers(page, false);
+  let held = await holdPublications(page);
+  await postButton(page).focus();
+  await page.keyboard.press("Enter");
+  await held.sent;
+  await expect(status).toBeFocused();
+  await expect(status).toHaveText(text("compose.progress.publishing"));
+  // The connection drops: the run pauses, and focus goes on to "Try now".
+  await held.release("drop");
+  await expect(tryNow).toBeFocused({ timeout: 20_000 });
+
+  held = await holdPublications(page);
+  await page.keyboard.press("Enter");
+  await held.sent;
+  await expect(status).toBeFocused();
+  await held.release("drop");
+  await expect(tryNow).toBeFocused({ timeout: 20_000 });
+
+  // "Checking…" holds no control that is on either. The hub has no such
+  // post but may still get a copy, so "Edit the post" comes back, on.
+  await page.keyboard.press("Shift+Tab");
+  await expect(edit).toBeFocused();
+  await page.keyboard.press("Enter");
+  expect(await notOnPage()).toBe(true);
+  await expect(page.getByText(/Try again in [67] minutes\./)).toBeVisible({ timeout: 20_000 });
+  await expect(edit).toBeFocused();
+  await page.clock.resume();
 });

@@ -59,13 +59,6 @@ function refusalText(intl: IntlShape, refused: PickRefusal): string {
   }
 }
 
-/** Whether focus fell to the page, as when the focused control left the screen. */
-function focusFell(): boolean {
-  if (Platform.OS !== "web") return false;
-  const active = document.activeElement;
-  return active === null || active === document.body;
-}
-
 /**
  * Whether `element` has focus from the keyboard: the browser shows a focus
  * ring for it. A browser without `:focus-visible` counts as keyboard.
@@ -78,16 +71,27 @@ function keyboardFocus(element: Element): boolean {
   }
 }
 
+/** Whether `element` is turned off, so it cannot hold focus. */
+function turnedOff(element: Element): boolean {
+  return element.matches(":disabled") || element.getAttribute("aria-disabled") === "true";
+}
+
 /**
- * The control of the action bar that takes focus when the control that
- * held it leaves the bar: the one that goes on from here. `null` while the
- * bar holds no enabled control.
+ * The control that takes focus when the control of the action bar that
+ * held it leaves the bar or turns off: the one that goes on from here.
+ * With the post published and the draft empty, Post is off, and the next
+ * post starts in the text field. `null` while the bar holds no enabled
+ * control.
  */
-function barFocus(publishing: Draft["publishing"], pending: PendingKind): string | null {
+function barFocus(
+  publishing: Draft["publishing"],
+  pending: PendingKind,
+  empty: boolean,
+): string | null {
   switch (publishing.kind) {
     case "open":
     case "published":
-      return "bar:post";
+      return empty ? "text" : "bar:post";
     case "sending":
       return pending === "signed" ? null : "bar:stop";
     case "waiting":
@@ -160,10 +164,12 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   );
 
   // Where focus goes when the control that holds it leaves the screen or
-  // turns off: the README's table "The composer by keyboard" lists each
-  // case. Controls are named "add", "language", "bar:<control>" for the
-  // action bar, and "<photo key>:<control>", with "<photo key>:card" for a
-  // photo's card.
+  // turns off: the README's section "The composer by keyboard". Controls
+  // are named "text", "language", "languages" for the language block,
+  // "add", "bar:<control>" for the action bar with "bar:status" for the
+  // sentence above its buttons, and "<photo key>:<control>", with
+  // "<photo key>:card" for a photo's card. Every control of the composer
+  // that can hold focus is one of these or inside one.
   const focusRefs = useRef(new Map<string, FocusTarget>());
   const [focusNext, setFocusNext] = useState<string | null>(null);
   useEffect(() => {
@@ -175,37 +181,36 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     if (view === null) focusRefs.current.delete(name);
     else focusRefs.current.set(name, view);
   };
-  // On the web: whether the keyboard is in use in the action bar, and which
-  // photo's card holds focus. Focus that falls to the page when its control
-  // leaves fires no event, so these still say where it was. Keys and
-  // pointers are heard in the capture phase, before a control can stop them.
-  const barKeyboard = useRef(false);
-  const focusedPhoto = useRef<string | null>(null);
-  useEffect(() => {
-    if (Platform.OS !== "web") return;
-    const holders = (target: EventTarget | null) =>
+  // On the web: the names that hold the last focus in the composer, and
+  // whether the keyboard put it there. Focus that falls to the page when
+  // its control leaves fires no event, so these still say where it was.
+  // Focus outside the composer, and a pointer press, clear `keyboard`. Keys
+  // and pointers are heard in the capture phase, before a control can stop
+  // them.
+  const holding = useRef<readonly string[]>([]);
+  const keyboard = useRef(false);
+  const holders = useCallback(
+    (target: EventTarget | null) =>
       [...focusRefs.current]
         .filter(
           ([, holder]) => target instanceof Node && webElement(holder)?.contains(target) === true,
         )
-        .map(([name]) => name);
-    const inBar = (target: EventTarget | null) =>
-      holders(target).some((name) => name.startsWith("bar:"));
+        .map(([name]) => name),
+    [],
+  );
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
     const onFocusIn = ({ target }: FocusEvent) => {
-      const names = holders(target);
-      const card = names.find((name) => name.endsWith(":card"));
-      focusedPhoto.current = card === undefined ? null : card.slice(0, -":card".length);
+      holding.current = holders(target);
       // Focus by Tab shows a ring; focus by a pointer does not.
-      barKeyboard.current =
-        names.some((name) => name.startsWith("bar:")) &&
-        target instanceof Element &&
-        keyboardFocus(target);
+      keyboard.current =
+        holding.current.length > 0 && target instanceof Element && keyboardFocus(target);
     };
     const onKeyDown = ({ target }: KeyboardEvent) => {
-      if (inBar(target)) barKeyboard.current = true;
+      if (holders(target).length > 0) keyboard.current = true;
     };
     const onPointerDown = () => {
-      barKeyboard.current = false;
+      keyboard.current = false;
     };
     document.addEventListener("focusin", onFocusIn);
     document.addEventListener("keydown", onKeyDown, true);
@@ -215,7 +220,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
     };
-  }, []);
+  }, [holders]);
   // The photos of the last pick, in the order picked. Picks never overlap,
   // so the copies refused while a pick's copies are made are of this pick.
   const lastPick = useRef<readonly string[]>([]);
@@ -228,6 +233,10 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     setFocusNext("language");
   }, []);
   const languagesView = useRef<FocusTarget | null>(null);
+  const languagesRef = (view: FocusTarget | null) => {
+    languagesView.current = view;
+    focusRef("languages")(view);
+  };
   useEffect(() => {
     const block = webElement(languagesView.current);
     if (!choosing || block === null) return;
@@ -263,30 +272,54 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         ? "compose.blocked.over"
         : null;
 
-  // A refused photo leaves the screen. If focus was in its card, it goes on
-  // to the next photo of the same pick still in the draft, or else to "Add
-  // photos", which the refusal turns on again if the post was full.
-  useEffect(() => {
-    const gone = focusedPhoto.current;
-    if (gone === null || !state.refused.some((refused) => refused.key === gone)) return;
-    if (!focusFell()) return;
-    focusedPhoto.current = null;
+  // The rule of the README's "The composer by keyboard", the one place that
+  // applies it, after every render: while the composer is on screen and the
+  // keyboard put focus in it, focus never falls to the page. When the
+  // control that holds it leaves or turns off, focus goes to the place for
+  // that case if it is there and on, else to the status sentence, else to
+  // the text field. Focus on the status sentence moves on to the bar's
+  // control once there is one. A move asked for by a press (`focusNext`)
+  // comes first, and focus a pointer put somewhere is left alone.
+  const barTarget = barFocus(publishing, state.pending, nothing);
+  // The place for the control that left, from the names that held focus:
+  // the bar's control that goes on from here, or, for a photo's card that
+  // left the draft, the description of the next photo of its pick still in
+  // the draft, else "Add photos". `null` where no place is named.
+  const leftFor = (names: readonly string[]): string | null => {
+    if (names.some((name) => name.startsWith("bar:"))) return barTarget;
+    const card = names.find((name) => name.endsWith(":card"));
+    if (card === undefined) return null;
+    const gone = card.slice(0, -":card".length);
+    const kept = (key: string) => photos.some((photo) => photo.key === key);
+    if (kept(gone)) return null;
     const pick = lastPick.current;
-    const next = pick
-      .slice(pick.indexOf(gone) + 1)
-      .find((key) => photos.some((photo) => photo.key === key));
-    setFocusNext(next === undefined ? "add" : `${next}:alt`);
-  }, [state.refused, photos]);
-
-  // When a control of the action bar that had focus from the keyboard
-  // leaves it, focus goes to the bar's control that goes on from here.
-  // Focus the person moved elsewhere stays, and a press by mouse moves none.
-  const barTarget = barFocus(publishing, state.pending);
+    const next = pick.slice(pick.indexOf(gone) + 1).find(kept);
+    return next === undefined ? "add" : `${next}:alt`;
+  };
   useEffect(() => {
-    if (barTarget === null || !barKeyboard.current || !focusFell()) return;
-    focus(focusRefs.current.get(barTarget) ?? null);
-    barKeyboard.current = true;
-  }, [barTarget]);
+    if (Platform.OS !== "web" || !here.current || !keyboard.current || focusNext !== null) return;
+    const element = (name: string | null) =>
+      name === null ? null : webElement(focusRefs.current.get(name) ?? null);
+    const active = document.activeElement;
+    const status = element("bar:status");
+    let targets: (string | null)[];
+    if (status !== null && active === status) {
+      targets = [barTarget];
+    } else if (
+      active === null ||
+      active === document.body ||
+      (turnedOff(active) && holders(active).length > 0)
+    ) {
+      targets = [leftFor(holding.current), "bar:status", "text"];
+    } else return;
+    for (const name of targets) {
+      const found = element(name);
+      if (found === null || turnedOff(found)) continue;
+      found.focus();
+      keyboard.current = true;
+      return;
+    }
+  });
 
   const problem: ComposeProblem | null =
     publishing.kind === "open" || publishing.kind === "kept" ? publishing.problem : null;
@@ -436,17 +469,32 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const kit = api.photos;
 
   // What is happening now, said where the person looks when it matters:
-  // right above the buttons that act on it, which stay in view.
-  const status = (
-    <>
+  // right above the buttons that act on it, which stay in view. It takes
+  // focus, without being a Tab stop, while the bar holds no control that
+  // is on, so a screen reader reads what is happening.
+  const statusShown =
+    publishing.kind === "published" ||
+    publishing.kind === "sending" ||
+    publishing.kind === "waiting" ||
+    held !== null ||
+    screenProblem !== null ||
+    (editable && blocked !== null);
+  const status = statusShown && (
+    <View
+      ref={focusRef("bar:status")}
+      testID="compose-status"
+      tabIndex={-1}
+      style={{ gap: theme.space.sm }}
+    >
       {publishing.kind === "published" && (
         <Text aria-live="polite">{intl.formatMessage({ id: "compose.published" })}</Text>
       )}
-      {progress !== null && (
+      {publishing.kind === "sending" && (
         // Not live: the store says once that the post is on its way, and
-        // a line read at each upload would talk over the person.
+        // a line read at each upload would talk over the person. Before
+        // the first report, and for a post without photos, it publishes.
         <Text testID="compose-progress" tone="muted">
-          {progress.stage === "uploading"
+          {progress?.stage === "uploading"
             ? intl.formatMessage(
                 { id: "compose.progress.uploading" },
                 // The core reports how many the provider holds, before
@@ -476,7 +524,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           {intl.formatMessage({ id: blocked })}
         </Text>
       )}
-    </>
+    </View>
   );
 
   return (
@@ -496,6 +544,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           {intl.formatMessage({ id: "compose.title" })}
         </Text>
         <TextField
+          ref={focusRef("text")}
           testID="compose-text"
           label={intl.formatMessage({ id: "compose.label" })}
           value={state.text}
@@ -505,7 +554,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           {...(hint !== undefined && { hint })}
           {...(fieldError !== undefined && { error: fieldError })}
         />
-        <View ref={languagesView} style={{ gap: theme.space.sm }}>
+        <View ref={languagesRef} style={{ gap: theme.space.sm }}>
           <View
             style={{
               flexDirection: "row",

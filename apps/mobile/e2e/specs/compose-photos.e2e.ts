@@ -38,7 +38,7 @@ import {
   signedInAccount,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
-import { recordHubRequests } from "../support/hub";
+import { holdPublications, loseAnswers, recordHubRequests } from "../support/hub";
 import {
   CAMERA_STRINGS,
   CHROMIUM_JFIF,
@@ -620,6 +620,168 @@ test("a refused file whose description held focus hands it on to the next photo 
   await expectDrawn(page, "compose", "Photo 30 of 30, no description yet");
   await expect(first).toBeFocused();
   await expect(add).toBeEnabled();
+
+});
+
+test("a run that starts by itself keeps focus from the keyboard: on Stop, then in the text field once the post is published", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await signedInAccount(page);
+  await openComposer(page);
+  await pick(page, [RIDGE]);
+  await expectDrawn(page, "compose", "Photo 1 of 1, no description yet");
+  const stop = page.getByRole("button", { name: text("compose.stop"), exact: true });
+  const tryNow = page.getByRole("button", { name: text("compose.tryNow"), exact: true });
+  // From here the page's clock moves only by `runFor`, a second ahead of
+  // the page's own time, which the hub checks each signature against.
+  // check-allow(test-clock): the hub checks signatures against the system clock.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+
+  // No grant comes back: each run pauses before anything is uploaded.
+  const isGrant = (url: URL) => url.pathname.endsWith("/media/grants");
+  await page.route(isGrant, (route) => route.abort("connectionreset"));
+  await postButton(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(tryNow).toBeVisible({ timeout: 20_000 });
+  // "Try now", reached by Tab, gives way to "Posting…" when the store's own
+  // run starts, five seconds on.
+  await page.keyboard.press("Tab");
+  await expect(tryNow).toBeFocused();
+  await page.clock.runFor(5_000);
+  await expect(stop).toBeFocused();
+  await expect(tryNow).toBeVisible({ timeout: 20_000 });
+  await expect(stop).toBeFocused();
+
+  // The next run, ten seconds on, publishes: the draft empties and Post is
+  // off, so focus goes to the text field, and the person stays here.
+  await page.unroute(isGrant);
+  await page.clock.runFor(10_000);
+  await page.clock.resume();
+  await expect(page.getByTestId("compose").getByText(text("compose.published"))).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(postButton(page)).toBeDisabled();
+  await expect(page.getByTestId("compose-text")).toBeFocused();
+});
+
+test("by keyboard alone, focus never falls to the page on the roads of a text post and a photo post", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await signedInAccount(page);
+  await openComposer(page);
+  const notOnPage = () =>
+    page.evaluate(
+      () => document.activeElement !== null && document.activeElement !== document.body,
+    );
+  const step = (what: string) =>
+    expect.poll(notOnPage, `focus fell to the page: ${what}`).toBe(true);
+  const add = page.getByTestId("compose-add-photos");
+  const frame = page.getByRole("button", { name: "Frame of photo 1", exact: true });
+  const change = page.getByRole("button", { name: text("compose.changeLanguage"), exact: true });
+  const stop = page.getByRole("button", { name: text("compose.stop"), exact: true });
+  const tryNow = page.getByRole("button", { name: text("compose.tryNow"), exact: true });
+  const paused = page.getByText(text("compose.wait.network"));
+  const field = page.getByTestId("compose-text");
+  const status = page.getByTestId("compose-status");
+
+  // A text post, delivered with its answer lost, and found published by
+  // "Edit the post".
+  await field.focus();
+  await page.keyboard.type("A walk by keyboard.");
+  await step("text");
+  await change.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await step("text's language");
+  // check-allow(test-clock): the hub checks signatures against the system clock.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+  const lost = await loseAnswers(page, true);
+  await postButton(page).focus();
+  await page.keyboard.press("Enter");
+  await step("text post sent");
+  await expect(tryNow).toBeFocused({ timeout: 20_000 });
+  await step("text post paused");
+  await lost.stop();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("compose").getByText(text("compose.published"))).toBeVisible({
+    timeout: 20_000,
+  });
+  await step("text post found published");
+  await expect(field).toBeFocused();
+  await page.clock.resume();
+
+  // A photo post.
+  const chooser = page.waitForEvent("filechooser");
+  await add.focus();
+  await page.keyboard.press("Enter");
+  await (await chooser).setFiles([RIDGE, CAMERA]);
+  await expectDrawn(page, "compose", "Photo 2 of 2, no description yet");
+  await step("pick");
+  await expect(add).toBeFocused();
+
+  await page.getByLabel("Description of Photo 1 of 2", { exact: true }).focus();
+  await page.keyboard.type(ALT_RIDGE);
+  await step("description");
+  await frame.focus();
+  await page.keyboard.press("Enter");
+  await page
+    .getByTestId("compose-frames-1")
+    .getByRole("button", { name: "1:1", exact: true })
+    .focus();
+  await page.keyboard.press("Enter");
+  await step("frame");
+  await expect(frame).toBeFocused();
+
+  await change.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await step("language");
+  await expect(change).toBeFocused();
+  await expectDrawn(page, "compose", `Photo 1 of 2: ${ALT_RIDGE}`);
+
+  // check-allow(test-clock): the hub checks signatures against the system clock.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+  const isGrant = (url: URL) => url.pathname.endsWith("/media/grants");
+  await page.route(isGrant, (route) => route.abort("connectionreset"));
+  await postButton(page).focus();
+  await page.keyboard.press("Enter");
+  await step("post");
+  await expect(paused).toBeVisible({ timeout: 20_000 });
+  await step("pause");
+  await expect(stop).toBeFocused();
+  await page.keyboard.press("Enter");
+  await step("stop");
+  await expect(postButton(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(paused).toBeVisible({ timeout: 20_000 });
+  await page.keyboard.press("Tab");
+  await expect(tryNow).toBeFocused();
+  await page.keyboard.press("Enter");
+  await step("try now");
+  await expect(paused).toBeVisible({ timeout: 20_000 });
+  await step("second pause");
+
+  // The grants come back and the post is signed during the run: "Stop"
+  // leaves, and no control of the bar is on until the publication answers.
+  await page.unroute(isGrant);
+  // The publication is held, then never reaches the hub, also when sent again.
+  await loseAnswers(page, false);
+  const held = await holdPublications(page);
+  await page.keyboard.press("Tab");
+  await expect(tryNow).toBeFocused();
+  await page.keyboard.press("Enter");
+  await held.sent;
+  await step("signed run");
+  await expect(status).toBeFocused();
+  await held.release("drop");
+  await expect(tryNow).toBeFocused({ timeout: 20_000 });
+  await step("signed post paused");
+  await page.clock.resume();
 });
 
 test("the action bar keeps focus from the keyboard as its buttons change, and a click moves none", async ({
