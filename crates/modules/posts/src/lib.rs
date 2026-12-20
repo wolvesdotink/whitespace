@@ -162,11 +162,13 @@
 //!
 //! # Withheld posts
 //!
-//! The handler of `moderation.post_removed` ([`ws_core::PostRemoved`])
-//! withholds a post a moderator removed: every route and
-//! [`PostsRecords`] treat it as deleted, to its author too, and the hub
-//! keeps it with the case id so that a later change can lift the
-//! decision. See the README.
+//! The moderation module withholds a post a moderator removed through
+//! [`PostsRecords`] (`PublishedPosts::withhold`), in the transaction of
+//! the decision: every route and [`PostsRecords`] treat it as deleted, to
+//! its author too, and the hub keeps it with the case id so that a later
+//! change can lift the decision. The handler of `moderation.post_removed`
+//! ([`ws_core::PostRemoved`]) does the same for the events of decisions
+//! an earlier version recorded without withholding. See the README.
 //!
 //! # Deleted accounts
 //!
@@ -332,7 +334,8 @@ fn lookup_error(failure: error::Failure) -> LookupError {
     match failure {
         error::Failure::Database(err) => LookupError::Database(err),
         error::Failure::Internal(what) => LookupError::Internal(what),
-        // The two lookups read rows and sign nothing.
+        // The lookups and the withholding read and write rows and sign
+        // nothing.
         error::Failure::Refused { .. }
         | error::Failure::HubKeyUnusable(_)
         | error::Failure::Busy => {
@@ -361,6 +364,19 @@ impl PublishedPosts for PostsRecords {
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>> {
         Box::pin(async move {
             store::published_accounts(conn, post_ids)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            store::withhold(conn, post_id, case_id)
                 .await
                 .map_err(lookup_error)
         })

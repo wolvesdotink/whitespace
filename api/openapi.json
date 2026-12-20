@@ -3134,7 +3134,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer\nshown, and gives what a statement of reasons holds: for a removal the\nground and the law or guideline rule it rests on, and for every\noutcome an explanation for the person who will read it. The hub adds\nthat a report started the case, that a person decided, that the\ndecision reaches the whole platform with no end, who decided and when.\nThe decision closes the case. A removal stops the hub serving the post\non every route; the hub keeps the post. A removal of illegal content\nwith `delist_media` also delists every object of the post's media,\nfor good and for every post that holds the same bytes, shortly after\nthe answer. Each decision writes an entry `case_decide` to the staff\nlog, and one that delists media a second entry, `media_delist`. The same moderator sending the same\ndecision again gets the first, unchanged; any other decision of a\nclosed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer\nshown, and gives what a statement of reasons holds: for a removal the\nground and the law or guideline rule it rests on, and for every\noutcome an explanation for the person who will read it. The hub adds\nthat a report started the case, that a person decided, that the\ndecision reaches the whole platform with no end, who decided and when.\nThe decision closes the case. A removal stops the hub serving the post\non every route from the answer on; the hub keeps the post. A removal of\nillegal content with `delist_media` also delists every object of the\npost's media, for good and for every post that holds the same bytes,\nshortly after the answer. A removal of a post its author or the\naccount deletion removed before still decides the case, and answers\n`withheld` false: nothing is withheld or delisted. Each decision writes\nan entry `case_decide` to the staff log, and one that delists the\nmedia of a post it withheld a second entry, `media_delist`. The same moderator sending the same\ndecision again gets the first, unchanged; any other decision of a\nclosed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -7083,6 +7083,7 @@
         "required": [
           "outcome",
           "delist_media",
+          "withheld",
           "explanation",
           "started_by",
           "automated",
@@ -7102,7 +7103,7 @@
           },
           "delist_media": {
             "type": "boolean",
-            "description": "Whether the decision delists the removed post's media."
+            "description": "Whether the moderator chose to delist the removed post's media."
           },
           "ends_at": {
             "type": [
@@ -7160,6 +7161,10 @@
           "started_by": {
             "$ref": "#/components/schemas/StartedBy",
             "description": "What started the case."
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "Whether the decision withheld the post: true for a removal of a\npost the hub still held, false for no action and for a removal of\na post its author or the account deletion had removed before. A\nremoval that withheld nothing delisted nothing either."
           }
         }
       },

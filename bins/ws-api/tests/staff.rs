@@ -2,8 +2,8 @@
 //! device key and a staff key signs for each only in its own domain, and a
 //! hub started with `WS_STAFF_FIRST_OWNER_KEY` lets its first owner enrol
 //! staff, who as a moderator read and decide a case into the log, and the
-//! decision withholds the reported post and delists its media through the
-//! outbox. The staff, moderation, posts and media modules' own tests cover
+//! decision withholds the reported post at once and delists its media
+//! through the outbox. The staff, moderation, posts and media modules' own tests cover
 //! the rest.
 
 mod common;
@@ -201,9 +201,28 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
                           "explanation": "The photo calls for violence against a group."});
     let decide = format!("{path}/decision");
     let (status, decided) = staff_call(&setup, by_moderator, "POST", &decide, Some(decision)).await;
-    assert_eq!(status, StatusCode::CREATED, "{decided}");
+    assert_eq!(
+        (status, &decided["withheld"]),
+        (StatusCode::CREATED, &json!(true)),
+        "{decided}"
+    );
+    // The post is withheld with the answer, so a report of it is refused
+    // as for any post that is not published, and the author's deletion
+    // changes nothing.
     assert_eq!(
         setup.send(common::get(&post_path)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        setup.send(report_request()).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let deletion = setup
+        .send(setup.signed(&author, "DELETE", &post_path, ""))
+        .await;
+    assert_eq!(deletion.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        setup.send(common::get(&object)).await.status,
         StatusCode::OK
     );
     let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
@@ -216,16 +235,6 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     .run_until_idle()
     .await
     .unwrap_or_else(|err| panic!("{err}"));
-    // The post is withheld, so a report of it is refused as for any post
-    // that is not published.
-    assert_eq!(
-        setup.send(common::get(&post_path)).await.status,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        setup.send(report_request()).await.status,
-        StatusCode::NOT_FOUND
-    );
     // The provider no longer serves the photo, and the other post that
     // shows the same bytes tells its viewers so, without the photo's hints.
     assert_eq!(
