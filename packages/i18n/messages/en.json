@@ -424,5 +424,22 @@
   "commentMenu.label": "Comment options",
   "commentMenu.delete": "Delete comment",
   "commentMenu.confirm": "Delete this comment? It cannot come back.",
-  "commentMenu.deleted": "Comment deleted."
+  "commentMenu.deleted": "Comment deleted.",
+  "stories.open": "Stories",
+  "stories.title": "Stories",
+  "stories.loading": "Loading stories…",
+  "stories.missing": "No account has this address, or it was deleted.",
+  "stories.none": "{name} has no story right now. A story ends 24 hours after it is published.",
+  "stories.ended": "This story has ended. {name} has no later story right now.",
+  "stories.endedNext": "That story ended. This is the next one.",
+  "stories.failed": "Some stories could not be checked, so they are not shown.",
+  "stories.story": "Story by {name}",
+  "stories.published": "Published {ago}",
+  "stories.shown": "Story published {ago}.",
+  "stories.justNow": "just now",
+  "stories.minutesAgo": "{minutes, plural, one {# minute ago} other {# minutes ago}}",
+  "stories.hoursAgo": "{hours, plural, one {# hour ago} other {# hours ago}}",
+  "stories.previous": "Previous story",
+  "stories.next": "Next story",
+  "stories.close": "Close stories"
 }

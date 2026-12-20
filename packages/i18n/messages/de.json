@@ -424,5 +424,22 @@
   "commentMenu.label": "Optionen für den Kommentar",
   "commentMenu.delete": "Kommentar löschen",
   "commentMenu.confirm": "Diesen Kommentar löschen? Er lässt sich nicht wiederherstellen.",
-  "commentMenu.deleted": "Kommentar gelöscht."
+  "commentMenu.deleted": "Kommentar gelöscht.",
+  "stories.open": "Storys",
+  "stories.title": "Storys",
+  "stories.loading": "Storys werden geladen…",
+  "stories.missing": "Zu dieser Adresse gibt es kein Konto, oder es wurde gelöscht.",
+  "stories.none": "{name} hat gerade keine Story. Eine Story endet 24 Stunden, nachdem sie veröffentlicht wurde.",
+  "stories.ended": "Diese Story ist zu Ende. {name} hat gerade keine spätere Story.",
+  "stories.endedNext": "Die Story ist zu Ende. Das ist die nächste.",
+  "stories.failed": "Einige Storys konnten nicht geprüft werden und werden darum nicht gezeigt.",
+  "stories.story": "Story von {name}",
+  "stories.published": "Veröffentlicht {ago}",
+  "stories.shown": "Story, veröffentlicht {ago}.",
+  "stories.justNow": "gerade eben",
+  "stories.minutesAgo": "{minutes, plural, one {vor # Minute} other {vor # Minuten}}",
+  "stories.hoursAgo": "{hours, plural, one {vor # Stunde} other {vor # Stunden}}",
+  "stories.previous": "Vorherige Story",
+  "stories.next": "Nächste Story",
+  "stories.close": "Storys schließen"
 }

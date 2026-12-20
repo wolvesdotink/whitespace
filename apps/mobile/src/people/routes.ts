@@ -21,3 +21,8 @@ export function likersHref(postId: string): Href {
 export function commentsHref(postId: string): Href {
   return { pathname: "/post-comments/[post]", params: { post: postId } };
 }
+
+/** The live stories of an account, by id. */
+export function storiesHref(account: string): Href {
+  return { pathname: "/account-stories/[account]", params: { account } };
+}

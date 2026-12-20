@@ -168,6 +168,37 @@ export type OwnComments = {
   readonly failed: boolean;
 };
 
+/**
+ * A text story of an account, after the client core verified it against
+ * the account's root key and the hub's signed record (stories protocol
+ * section 9).
+ */
+export type Story = {
+  readonly id: string;
+  readonly account: string;
+  readonly text: string;
+  readonly language: string | null;
+  /** When the hub published it, from its signed record, in seconds since the Unix epoch. */
+  readonly publishedAt: number;
+  /** When it ends: `publishedAt` plus 86400 seconds (section 8.1). */
+  readonly expiresAt: number;
+};
+
+/** An account's live stories that verified, oldest first, and whether any did not. */
+export type AccountStories = {
+  readonly stories: readonly Story[];
+  readonly failed: boolean;
+};
+
+/**
+ * The first reading of `AccountApi.storyTime` at which a verified story no
+ * longer shows: its end less the protocol's clock skew of 300 seconds
+ * (stories protocol sections 8.2 and 8.3).
+ */
+export function storyStopsAt(story: Story): number {
+  return story.expiresAt - 300;
+}
+
 /** A comment signed on this device, or why the client core did not sign it. */
 export type SignedOutcome =
   | { readonly ok: true; readonly comment: SignedComment }
@@ -304,6 +335,20 @@ export interface AccountApi {
    * device's key is left out and sets `failed`.
    */
   readOwnComments(postId: string, signal: AbortSignal): Promise<Outcome<OwnComments>>;
+  /**
+   * The live stories of `account`, each verified on this device, with the
+   * viewer state that verifies other accounts' posts. Unsigned, as the
+   * hub's route is: it names only the account. The hub answers an account
+   * it does not know with no stories. `signal` stops it.
+   */
+  readStories(account: string, signal: AbortSignal): Promise<Outcome<AccountStories>>;
+  /**
+   * The time a story's end is compared with (`storyStopsAt`): the greater of
+   * the device clock and the floor of the viewer state that verified the
+   * stories, which never goes back, so a clock set back does not show an
+   * ended story again.
+   */
+  storyTime(): number;
   /**
    * The post the composer holds as a new pending post (`preparePost` of
    * `@whitespace/crypto`), or, given `from`, as the next value of that one
@@ -457,7 +502,7 @@ export class SessionController {
   #session: Session | undefined;
   #viewer: ViewerState | undefined;
   /**
-   * Verifies other accounts' posts and the comments read, and holds the own
+   * Verifies other accounts' posts and the comments and stories read, and holds the own
    * root key first hand. In memory only: see `#verifyOthers`.
    */
   #othersPins: ViewerState | undefined;
@@ -1600,6 +1645,14 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
+      readStories: (story, signal) =>
+        this.#readStories(env, crypto, hub, { account, story, signal }, live, stored),
+      storyTime: () => {
+        const time = this.#clock(env)();
+        // The state is disposed once the session ended.
+        const floor = (live() ? this.#othersPins?.clockFloor : undefined) ?? time;
+        return Math.max(time, floor);
+      },
       readComments: async (postId, cursor, signal) => {
         if (!isPostId(postId)) return { ok: true, value: null };
         return this.#readComments(
@@ -1954,8 +2007,54 @@ export class SessionController {
   }
 
   /**
-   * The viewer state of other accounts, made on the first read of posts or
-   * comments. It pins the own root key first hand, from this device's store,
+   * Reads an account's live stories with the viewer state of other
+   * accounts, as `#readComments`, so the own account's stories verify only
+   * against the device's root key.
+   */
+  async #readStories(
+    env: Available,
+    crypto: WhitespaceCrypto,
+    hub: ApiClient,
+    { account, story, signal }: { account: string; story: string; signal: AbortSignal },
+    live: () => boolean,
+    stored: () => Promise<boolean>,
+  ): Promise<Outcome<AccountStories>> {
+    const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
+    if (!live() || !isAccountId(story)) return unexpected;
+    try {
+      const viewer =
+        this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
+      if (viewer === null) return unexpected;
+      const list = await env.core.readAccountStories({
+        client: hub,
+        viewer,
+        account: story,
+        signal,
+      });
+      if (!list.ok) return { ok: false, problem: problemOf(list.error) };
+      if (!live() || this.#othersPins !== viewer) return unexpected;
+      const stories = list.stories
+        .map(
+          (verified): Story => ({
+            id: verified.storyIdText,
+            account: verified.accountText,
+            text: verified.text,
+            language: verified.language,
+            publishedAt: verified.publishedAt,
+            expiresAt: verified.expiresAt,
+          }),
+        )
+        // The hub lists them newest first; a person reads them as they came.
+        .reverse();
+      return { ok: true, value: { stories, failed: list.failed > 0 } };
+    } catch {
+      return unexpected;
+    }
+  }
+
+  /**
+   * The viewer state of other accounts, made on the first read of posts,
+   * comments or stories. It pins the own root key first hand, from this device's store,
    * before any read uses it, so a post or comment that claims the own
    * account never takes its key from the hub, whatever was read first.
    * `null` once the session ended, or the store holds another account's
