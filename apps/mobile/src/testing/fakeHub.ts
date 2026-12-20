@@ -196,6 +196,13 @@ export function fakeHub(
           ? answer(404, problem(404, "unknown_account").body)
           : answer(200, { statement });
       }
+      // No post has comments, unless a test queues a page.
+      case "GET /comments/by-post/{post_id}":
+        return answer(200, {
+          comments: [],
+          directory: { key_standings: [], hub_key_certificates: [] },
+          next_cursor: null,
+        });
       case "GET /profiles/by-account/{account}": {
         const profile = profiles.get(pathname.split("/")[3] ?? "");
         return profile === undefined

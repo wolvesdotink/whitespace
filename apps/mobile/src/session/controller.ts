@@ -395,10 +395,11 @@ export class SessionController {
   #ready: Available | undefined;
   #session: Session | undefined;
   #viewer: ViewerState | undefined;
-  /** Verifies other accounts' posts. In memory only: see `#verifyOthers`. */
+  /**
+   * Verifies other accounts' posts and the comments read, and holds the own
+   * root key first hand. In memory only: see `#verifyOthers`.
+   */
   #othersPins: ViewerState | undefined;
-  /** Pins the writers of the comments read, and the own root key, in memory only. */
-  #commentPins: ViewerState | undefined;
   /** Root key statements being fetched, by account. */
   readonly #pinning = new Map<string, Promise<void>>();
   #running = false;
@@ -1402,6 +1403,7 @@ export class SessionController {
           answer.data,
           { own: account, list: other },
           live,
+          stored,
           lookupOf,
         );
       },
@@ -1417,6 +1419,7 @@ export class SessionController {
           answer.data,
           { own: account, list: null },
           live,
+          stored,
           lookupOf,
         );
       },
@@ -1749,10 +1752,9 @@ export class SessionController {
   }
 
   /**
-   * Reads a page of a post's comments with a viewer state of their own,
-   * which lives in memory only, so the device keeps no list of the writers
-   * a person read. It is not the state of other accounts' posts, which
-   * holds no pin of the own account (see `#verifyOthers`).
+   * Reads a page of a post's comments with the viewer state of other
+   * accounts, so a writer whose key the feed pinned verifies against that
+   * pin, and no statement from the hub replaces it.
    */
   async #readComments(
     env: Available,
@@ -1766,7 +1768,7 @@ export class SessionController {
     if (!live()) return unexpected;
     try {
       const viewer =
-        this.#commentPins ?? (await this.#newCommentPins(env, crypto, account, live, stored));
+        this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
       if (viewer === null) return unexpected;
       const page = await env.core.readPostComments({
         client: hub,
@@ -1782,7 +1784,7 @@ export class SessionController {
         }
         return { ok: false, problem: problemOf(error) };
       }
-      if (!live() || this.#commentPins !== viewer) return unexpected;
+      if (!live() || this.#othersPins !== viewer) return unexpected;
       const comments = page.comments.flatMap(({ comment }): PostComment[] =>
         // A published comment carries the hub's record; without its time
         // it counts as one that did not verify.
@@ -1812,13 +1814,14 @@ export class SessionController {
   }
 
   /**
-   * The viewer state of comments, made on the first read. It pins the own
-   * root key first hand, from this device's store, so a comment of the own
-   * account never takes its key from the hub. `null` once the session ended,
-   * or the store holds another account's record, whose root key is not
-   * this account's.
+   * The viewer state of other accounts, made on the first read of posts or
+   * comments. It pins the own root key first hand, from this device's store,
+   * before any read uses it, so a post or comment that claims the own
+   * account never takes its key from the hub, whatever was read first.
+   * `null` once the session ended, or the store holds another account's
+   * record, whose root key is not this account's.
    */
-  async #newCommentPins(
+  async #newOthersPins(
     env: Available,
     crypto: WhitespaceCrypto,
     account: string,
@@ -1842,9 +1845,9 @@ export class SessionController {
       return null;
     }
     // Two first reads at once keep the state of the one that ended first.
-    this.#commentPins ??= made;
-    if (this.#commentPins !== made) made.dispose();
-    return this.#commentPins;
+    this.#othersPins ??= made;
+    if (this.#othersPins !== made) made.dispose();
+    return this.#othersPins;
   }
 
   /**
@@ -1855,9 +1858,10 @@ export class SessionController {
    * the person saw would keep a list of the accounts they looked at on the
    * device (principle 3 of the plan).
    *
-   * The own account's root key never comes from the hub: this device holds
-   * it first hand. A post that claims the own account gets no pin here, so
-   * it shows as unverified, and the own list goes through `readPosts`.
+   * The own account's root key never comes from the hub: the state pins it
+   * first hand when it is made, so a post that claims the own account
+   * verifies only against the device's key, and the own list goes through
+   * `readPosts`.
    *
    * `list` is the account whose list the page is, or `null` for the feed,
    * whose posts name their own authors. A page that does not have the
@@ -1871,13 +1875,15 @@ export class SessionController {
     page: PostPage,
     { own, list }: { own: string; list: string | null },
     live: () => boolean,
+    stored: () => Promise<boolean>,
     lookupOf: (viewer: ViewerState) => ProviderAddresses,
   ): Promise<Outcome<PostsPage>> {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
     if (!live()) return unexpected;
     try {
-      this.#othersPins ??= crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
-      const viewer = this.#othersPins;
+      const viewer =
+        this.#othersPins ?? (await this.#newOthersPins(env, crypto, own, live, stored));
+      if (viewer === null) return unexpected;
       addCertificates(env.core, viewer, page);
       const authors = new Set<string>();
       if (list !== null) authors.add(list);
@@ -1968,8 +1974,6 @@ export class SessionController {
     this.#viewer = undefined;
     this.#othersPins?.dispose();
     this.#othersPins = undefined;
-    this.#commentPins?.dispose();
-    this.#commentPins = undefined;
     this.#pinning.clear();
   }
 
