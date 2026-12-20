@@ -1,0 +1,135 @@
+// The staff routes (crates/modules/staff/README.md, docs/protocol/staff.md)
+// over the generated client, signed by a staff key. A `StaffClient` is not an
+// `ApiClient`, so it cannot be handed to the account calls of this package,
+// and it is made only from a `StaffSigner`, which no account's session gives.
+
+import {
+  type ApiClient,
+  type ApiResult,
+  type components,
+  createApiClient,
+  type FetchFunction,
+  type HttpMethod,
+  type Operation,
+  type PathsWith,
+} from "@whitespace/api-client";
+import type { StaffSigner } from "./core.ts";
+
+/** A staff role, as the hub names it. */
+export type StaffRole = components["schemas"]["Role"];
+
+/** The answer of the generated client for one staff route. */
+type Answer<M extends HttpMethod, P extends PathsWith<M>> = Promise<ApiResult<Operation<P, M>>>;
+
+function withSignal(signal: AbortSignal | undefined): { signal?: AbortSignal } {
+  return signal === undefined ? {} : { signal };
+}
+
+/**
+ * One call per staff route, each signed by `signer` as a staff request. Every
+ * method answers what the generated client answers: `{ ok: true, data }`, or
+ * `{ ok: false, error }` with the hub's code, such as `missing_permission`.
+ * Staff ids are 32 lowercase hex digits, key ids 64, staff keys the text of
+ * `StaffKey.verifyingKeyText`.
+ */
+export class StaffClient {
+  readonly #client: ApiClient;
+
+  constructor(config: {
+    /** The hub's base URL, as for `createApiClient`. */
+    readonly baseUrl: string;
+    readonly signer: StaffSigner;
+    readonly fetch?: FetchFunction;
+    /** As for `createApiClient`: only for a development hub. */
+    readonly allowCleartextSigning?: boolean;
+  }) {
+    const { signer } = config;
+    this.#client = createApiClient({
+      baseUrl: config.baseUrl,
+      signer: (input) => signer.sign(input),
+      ...(config.fetch !== undefined && { fetch: config.fetch }),
+      ...(config.allowCleartextSigning !== undefined && {
+        allowCleartextSigning: config.allowCleartextSigning,
+      }),
+    });
+  }
+
+  /** `GET /staff/me`: the signer's staff id, roles and permissions. */
+  me(signal?: AbortSignal): Answer<"get", "/staff/me"> {
+    return this.#client.get("/staff/me", withSignal(signal));
+  }
+
+  /** `GET /staff/members`: every member, revoked ones too. */
+  members(signal?: AbortSignal): Answer<"get", "/staff/members"> {
+    return this.#client.get("/staff/members", withSignal(signal));
+  }
+
+  /**
+   * `POST /staff/members`: enrols the holder of `key` with `roles`. A key
+   * that is already a current staff key answers its member and changes
+   * nothing.
+   */
+  enrol(
+    key: string,
+    roles: readonly StaffRole[],
+    signal?: AbortSignal,
+  ): Answer<"post", "/staff/members"> {
+    return this.#client.post("/staff/members", {
+      body: { key, roles: [...roles] },
+      ...withSignal(signal),
+    });
+  }
+
+  /** `PUT /staff/members/{staff}/roles`: gives the member exactly `roles`. */
+  setRoles(
+    staff: string,
+    roles: readonly StaffRole[],
+    signal?: AbortSignal,
+  ): Answer<"put", "/staff/members/{staff}/roles"> {
+    return this.#client.put("/staff/members/{staff}/roles", {
+      path: { staff },
+      body: { roles: [...roles] },
+      ...withSignal(signal),
+    });
+  }
+
+  /** `POST /staff/members/{staff}/keys`: adds a staff key to the member. */
+  addKey(
+    staff: string,
+    key: string,
+    signal?: AbortSignal,
+  ): Answer<"post", "/staff/members/{staff}/keys"> {
+    return this.#client.post("/staff/members/{staff}/keys", {
+      path: { staff },
+      body: { key },
+      ...withSignal(signal),
+    });
+  }
+
+  /** `DELETE /staff/members/{staff}`: revokes the member with all their keys. */
+  revokeMember(staff: string, signal?: AbortSignal): Answer<"delete", "/staff/members/{staff}"> {
+    return this.#client.delete("/staff/members/{staff}", {
+      path: { staff },
+      ...withSignal(signal),
+    });
+  }
+
+  /** `DELETE /staff/keys/{key_id}`: revokes one staff key. */
+  revokeKey(keyId: string, signal?: AbortSignal): Answer<"delete", "/staff/keys/{key_id}"> {
+    return this.#client.delete("/staff/keys/{key_id}", {
+      path: { key_id: keyId },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
+   * `GET /staff/log`: up to 100 entries, newest first, before the seq
+   * `before` if given, and the head hash.
+   */
+  log(before?: number, signal?: AbortSignal): Answer<"get", "/staff/log"> {
+    return this.#client.get("/staff/log", {
+      ...(before !== undefined && { query: { before } }),
+      ...withSignal(signal),
+    });
+  }
+}

@@ -6,9 +6,10 @@
 //! message is the error code and nothing else.
 //!
 //! Secret bytes. A secret that goes out ([`RootKey::export`],
-//! [`Session::export`]) is copied into a new JavaScript `Uint8Array` and the
-//! Rust buffer is wiped. A secret that comes in ([`RootKey::restore`],
-//! [`Session::restore`]) arrives as an owned buffer in WebAssembly memory,
+//! [`Session::export`], [`StaffKey::export`]) is copied into a new
+//! JavaScript `Uint8Array` and the Rust buffer is wiped. A secret that
+//! comes in ([`RootKey::restore`], [`Session::restore`],
+//! [`StaffKey::restore`]) arrives as an owned buffer in WebAssembly memory,
 //! which Rust wipes when the call reaches cleanup. The restore glue copies
 //! the public hub key first, so a failure converting that argument occurs
 //! before the secret is copied into WebAssembly memory. Key derivation can
@@ -564,6 +565,70 @@ impl Session {
     #[wasm_bindgen(js_name = signOut)]
     pub fn sign_out(&self, device_time: f64) -> JsResult<SignedStatement> {
         wrap(self.0.sign_out(time(device_time)?)).map(SignedStatement::from)
+    }
+}
+
+/// A staff key.
+#[wasm_bindgen]
+pub struct StaffKey(crate::StaffKey);
+
+#[wasm_bindgen]
+impl StaffKey {
+    /// Generates a new staff key.
+    pub fn generate() -> JsResult<StaffKey> {
+        wrap(crate::StaffKey::generate()).map(Self)
+    }
+
+    /// Loads a staff key from its stored form. The buffer is wiped.
+    pub fn restore(mut stored: Vec<u8>) -> JsResult<StaffKey> {
+        let result = crate::StaffKey::restore(&stored);
+        stored.zeroize();
+        wrap(result).map(Self)
+    }
+
+    /// The stored form of the secret key.
+    #[wasm_bindgen(js_name = exportForDeviceStorage)]
+    pub fn export(&self) -> Uint8Array {
+        secret_out(self.0.export_for_device_storage())
+    }
+
+    /// The encoded verifying key in base64url.
+    #[wasm_bindgen(js_name = verifyingKeyText)]
+    pub fn verifying_key_text(&self) -> String {
+        self.0.verifying_key_text()
+    }
+
+    /// The key id.
+    #[wasm_bindgen(js_name = keyId)]
+    pub fn key_id(&self) -> Vec<u8> {
+        self.0.key_id()
+    }
+
+    /// The value of the `Whitespace-Signature` header for one staff request.
+    #[wasm_bindgen(js_name = signRequest)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per part of the request the signature covers"
+    )]
+    pub fn sign_request(
+        &self,
+        hub_root_key: &[u8],
+        staff: &[u8],
+        method: &str,
+        path: &str,
+        query: &str,
+        body: &[u8],
+        device_time: f64,
+    ) -> JsResult<String> {
+        wrap(self.0.sign_request(
+            hub_root_key,
+            staff,
+            method,
+            path,
+            query,
+            body,
+            time(device_time)?,
+        ))
     }
 }
 

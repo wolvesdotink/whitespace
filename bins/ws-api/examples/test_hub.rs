@@ -32,6 +32,10 @@
 //! the review does: `pass` passes every comment, `rephrase` sends every
 //! comment back with the reason `mockery`. Without it comments wait, as on
 //! a hub without a reviewer; another value refuses to start.
+//! `WS_STAFF_FIRST_OWNER_KEY` is the staff key of the first owner, as for
+//! `ws-api`: the hub enrols it in its fresh database before it serves and
+//! prints the owner's staff id in `first_owner`, where `ws-api` logs it.
+//! Without it `first_owner` is null and the hub has no staff.
 //! The database is named by `WS_TEST_HUB_DATABASE` if
 //! that is set, and otherwise gets a random name; either way it is
 //! `ws_test_hub_` followed by 16 lowercase hex digits. `WS_TEST_HUB_OWNER`
@@ -39,7 +43,7 @@
 //! hub accepts connections it prints one line of JSON to stdout:
 //!
 //! ```json
-//! {"url":"http://127.0.0.1:PORT","hub_root_key":"<base64url>","database":"ws_test_hub_..."}
+//! {"url":"http://127.0.0.1:PORT","hub_root_key":"<base64url>","database":"ws_test_hub_...","first_owner":null}
 //! ```
 //!
 //! `hub_root_key` is the encoded ML-DSA-87 hub root key whose key id is
@@ -349,6 +353,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     let registry = ws_app::registry()?;
     registry.migrate(&pool).await?;
     take_in_costs(&pool).await?;
+    let first_owner = enrol_first_owner(&pool).await?;
 
     // Bound first, so the provider's base URL can name the port.
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -458,6 +463,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         "url": address,
         "hub_root_key": URL_SAFE_NO_PAD.encode(hub_root.verifying_key().as_bytes()),
         "database": database,
+        "first_owner": first_owner,
     });
     println!("{line}");
 
@@ -554,6 +560,31 @@ async fn take_in_costs(pool: &sqlx::PgPool) -> Result<(), Error> {
     let file = ws_costs::ManualFile::new(lines.into_bytes());
     ws_costs::take_in(pool, &file).await?;
     Ok(())
+}
+
+/// Enrols the key of `WS_STAFF_FIRST_OWNER_KEY` as the first owner with
+/// the function `ws-api` starts with, and answers the owner's staff id in
+/// hex, or `None` without the setting.
+async fn enrol_first_owner(pool: &sqlx::PgPool) -> Result<Option<String>, Error> {
+    // An empty value is no setting, as for `ws-api`.
+    let Some(text) = std::env::var("WS_STAFF_FIRST_OWNER_KEY")
+        .ok()
+        .filter(|text| !text.is_empty())
+    else {
+        return Ok(None);
+    };
+    let key = ws_staff::parse_staff_key(&text)
+        .ok_or("WS_STAFF_FIRST_OWNER_KEY is not an encoded ML-DSA-65 key in base64url")?;
+    match ws_staff::enrol_first_owner(pool, &key).await? {
+        ws_staff::FirstOwner::Enrolled(staff) | ws_staff::FirstOwner::Recorded(staff) => Ok(Some(
+            staff
+                .as_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+        )),
+        ws_staff::FirstOwner::StaffExist => Err("the fresh database has staff".into()),
+    }
 }
 
 async fn run() -> Result<(), Error> {
