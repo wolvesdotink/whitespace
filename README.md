@@ -11,6 +11,7 @@ The full product and architecture plan is in [docs/PLAN.md](docs/PLAN.md).
 ```
 apps/
   mobile      Expo app for iOS, Android and web
+  admin       Web app for staff: a device's staff key, and the sections its roles allow
 packages/
   crypto      Client core for the web and Node: ws-ffi as WebAssembly with a typed API
   i18n        Translation layer: message files, locale helpers
@@ -185,7 +186,7 @@ Use ICU syntax for anything that changes with a number: `{count, plural, one {# 
 
 Format prices with `formatCurrency(intl, amount, currency)` from `@whitespace/i18n`. It always takes the currency, because a price on Whitespace always carries its own currency.
 
-The tests fail when the message files do not have the same keys, when a message is not valid ICU, when a translation uses other placeholders than the English text or uses one in another way, such as a date as plain text, or when a component in `apps/mobile/src` or `packages/ui/src` contains text outside the translation layer.
+The tests fail when the message files do not have the same keys, when a message is not valid ICU, when a translation uses other placeholders than the English text or uses one in another way, such as a date as plain text, or when a component in `apps/mobile/src`, `apps/admin/src` or `packages/ui/src` contains text outside the translation layer. The admin app's messages live in `packages/i18n/messages/admin` and load through `@whitespace/i18n/admin`, so the app people post with does not ship them.
 
 ### Add a language
 
@@ -564,7 +565,7 @@ The staff module in `crates/modules/staff` holds the people who run the platform
 | `DELETE /staff/keys/{key_id}` | by an owner | Revoke a staff key |
 | `GET /staff/log` | by an auditor or owner | The staff log, newest first, with its head hash |
 
-A request not signed by a current staff key gets one refusal, `not_staff`, whatever the reason. No change leaves the platform without a current owner. `crates/modules/staff/README.md` lists the roles, each decision and why.
+A request not signed by a current staff key gets one refusal, `not_staff`, whatever the reason. No change leaves the platform without a current owner. `crates/modules/staff/README.md` lists the roles, each decision and why. Staff work in the admin app, `apps/admin`: its README says how to run it and where it keeps the key.
 
 ## Moderation
 
