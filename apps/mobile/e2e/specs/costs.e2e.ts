@@ -80,7 +80,9 @@ const month = (page: Page, id: string) => page.getByTestId(`cost-month-${id}`);
 /**
  * Scrolls the list to its end, where it reads the next page by itself, until
  * the month `id` is there. A click on "Show earlier months" would race that
- * read: the button leaves the page once the list pressed it.
+ * read: the button leaves the page once the list pressed it. So would a
+ * screenshot of the full height with a page still to read: it grows the
+ * viewport to the list's end, and the list grows again.
  */
 async function scrollUntil(page: Page, id: string): Promise<void> {
   const list = await page.getByTestId("costs-timeline").boundingBox();
@@ -185,9 +187,14 @@ test("a signed-in account reaches the costs from the account screen, and the rea
   await page.getByRole("link", { name: text("costs.link") }).click();
   await expect(month(page, "2025-10")).toBeVisible();
   expect(costReads(sent)).toEqual(["GET /costs/months unsigned"]);
-  // The screenshot scrolls to the end, where the list reads the next page.
+  // Every page read before the screenshot, which would otherwise grow the
+  // viewport to the list's end, where the list reads the next page meanwhile.
+  await scrollUntil(page, "2024-08");
   await shoot(page, "costs signed in");
-  expect(costReads(sent).every((read) => read.endsWith(" unsigned"))).toBe(true);
+  expect(costReads(sent)).toEqual([
+    "GET /costs/months unsigned",
+    "GET /costs/months?before=2024-10 unsigned",
+  ]);
 
   // Back on the account screen, which the page came from.
   await page.getByRole("button", { name: text("common.back") }).click();
@@ -219,6 +226,7 @@ test.describe("in German", () => {
     ).toBeVisible();
     await expectNoHorizontalOverflow(page, "costs");
     if (page.viewportSize()?.width === 360) await expectAmountsOnOneLine(page, "costs in German");
+    await scrollUntil(page, "2024-08");
     await shoot(page, "costs");
   });
 });
@@ -250,6 +258,7 @@ test("no amount breaks across lines at 360 wide, nor at 180, where the name keep
   expect(name.width).toBeGreaterThan(box.width / 2);
   expect(amount.y).toBeGreaterThanOrEqual(name.y + name.height);
   expect(amount.x + amount.width).toBeCloseTo(box.x + box.width, 0);
+  await scrollUntil(page, "2024-08");
   await shoot(page, "costs at 180");
 });
 
