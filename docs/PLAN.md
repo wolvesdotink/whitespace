@@ -465,7 +465,7 @@ Every staff action writes an entry to the staff log: who, what, when, on which c
 - **The terms (article 14).** The terms say in plain words how moderation works: that a model reviews comments, that a person decides appeals, and how a complaint is handled.
 - **What moderators cannot see.** End-to-end encrypted messages. A report of a message carries what the reporter chooses to forward, as "Messaging" says.
 - **Care for moderators.** Text comes first, and media stays blurred until a moderator opens it. A creator never has to read abuse to decide whether it is abuse: that stays with moderators.
-- **Signed objects.** The author signs a post, and the hub cannot alter it. A moderation decision changes what the hub serves, not the object, and it is a record of its own. It reaches the module that serves the content as an event through the outbox.
+- **Signed objects.** The author signs a post, and the hub cannot alter it. A moderation decision changes what the hub serves, not the object, and it is a record of its own. The decision's transaction changes what the module that serves the content serves, through a `ws-core` interface that module implements, so the change commits with the decision or not at all; an event through the outbox tells the modules that act on it later, such as the media module, which delists media.
 
 ### Infrastructure in the admin app
 

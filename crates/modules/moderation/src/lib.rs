@@ -229,6 +229,11 @@ impl Module for Moderation {
                 "the choice to delist media",
                 include_str!("../migrations/0003_delist_media.sql"),
             ),
+            Migration::new(
+                4,
+                "whether a decision withheld its post",
+                include_str!("../migrations/0004_withheld.sql"),
+            ),
         ]
     }
 

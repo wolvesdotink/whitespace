@@ -32,7 +32,7 @@
 //!   the outbox. Every module removes its data about a deleted account in
 //!   a handler. [`PostDeleted`] tells the modules that keep records about
 //!   a post that its account deleted it, and [`PostRemoved`] tells the
-//!   posts module that a moderator decided a post is no longer shown.
+//!   media module that a moderator withheld a post.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
 //!   each module contributes its section. [`ExportHeaderSigner`] signs its
 //!   header with the hub directory key that the directory module holds.

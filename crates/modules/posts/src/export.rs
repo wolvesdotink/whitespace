@@ -131,7 +131,10 @@ pub(crate) fn erase_on_deletion() -> Subscription {
     )
 }
 
-/// The handler of `moderation.post_removed`: [`store::withhold`].
+/// The handler of `moderation.post_removed`: [`store::withhold`]. The
+/// decision withholds the post in its own transaction; this handler is
+/// for the events of decisions that a hub of an earlier version recorded
+/// without it, and changes nothing for the others.
 pub(crate) fn withhold_on_removal() -> Subscription {
     Subscription::new(
         "withhold_removed_post",
@@ -139,9 +142,13 @@ pub(crate) fn withhold_on_removal() -> Subscription {
             let event = &delivery.event;
             let post = event.post().ok_or("the removal event names no post")?;
             let case = event.case().ok_or("the removal event names no case")?;
-            store::withhold(state.pool(), &post, case)
-                .await
-                .map_err(handler_error)
+            let withhold = async {
+                let mut tx = store::begin(state.pool()).await?;
+                store::withhold(&mut tx, &post, case).await?;
+                tx.commit().await?;
+                Ok::<_, Failure>(())
+            };
+            withhold.await.map_err(handler_error)
         },
     )
 }

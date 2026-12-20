@@ -470,6 +470,15 @@ impl ws_core::PublishedPosts for TestPosts {
             Ok(post_rows(rows))
         })
     }
+
+    fn withhold<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _post_id: &'a ContentId,
+        _case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Err(ws_core::LookupError::Internal("these tests decide no case")) })
+    }
 }
 
 /// The stand-in account standing, see the module docs.
