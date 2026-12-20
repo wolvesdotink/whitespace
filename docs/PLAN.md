@@ -132,6 +132,14 @@ A story's manifest carries an expiry time. Expiry ends that reference, not the b
 
 S3-compatible buckets as a third option come after `ws-node` works.
 
+## Hosting
+
+Whitespace runs only on hosting powered by renewable energy, and starts on Hetzner. The hub, the worker, the database, the hosted storage and the reviewer's model server run at Hetzner in its data centres in Germany and Finland, which Hetzner states run on electricity from renewable sources. The owner confirms the provider's current statement before launch. The cost page names the provider and links its statement. A later provider must document the same.
+
+The rule covers what the platform hosts. It does not reach storage providers that users connect, which are their own choice; services of others that the platform uses but does not host on, such as payments, the app stores and the build service; or the phones.
+
+The servers are declared in the repository, see "Infrastructure in the admin app".
+
 ## Feeds and discovery
 
 The goal is that users leave when they are done, and that nobody gets sorted into a bubble.
@@ -398,7 +406,7 @@ The operating company is a German UG and the platform is open to the world. None
 
 **Legal form.** The UG runs the platform for now. Becoming non-profit later is worth pursuing, because it turns "costs only" from a promise into a legal duty. Two things to raise with the tax adviser early. First, a UG can apply for non-profit status itself by changing its articles, without first becoming a GmbH. Second, whether a social platform funded by commissions counts as a non-profit purpose is the tax office's call, and the answer shapes how the commission and the reserve are set up. Until then we keep the books as if the status already applied: the cost ledger is complete, and no money leaves except as recorded costs.
 
-**Data protection.** GDPR applies to all users we serve from the EU and is the standard we apply everywhere. Primary hosting is in the EU. The app offers data export and account deletion from the first release. Principle 3 removes most of the tracking questions.
+**Data protection.** GDPR applies to all users we serve from the EU and is the standard we apply everywhere. Primary hosting is in the EU, see "Hosting". The app offers data export and account deletion from the first release. Principle 3 removes most of the tracking questions.
 
 **Platform law.** The EU Digital Services Act sets the baseline: a way to report content, a stated reason for every moderation decision, an appeal path, a public contact point and a yearly transparency report. The comment flow above is built to that shape. Germany adds a legal notice page and youth protection rules. The minimum age is 16.
 
