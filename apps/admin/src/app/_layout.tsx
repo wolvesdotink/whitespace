@@ -1,0 +1,80 @@
+import { PillButton, Screen, Text, ThemeProvider, useTheme } from "@whitespace/ui";
+import { router, Slot } from "expo-router";
+import { View } from "react-native";
+import { DeviceProvider, type Me, useDevice } from "../device/DeviceProvider";
+import { AdminIntl, useText } from "../i18n";
+import { ForgetDevice } from "../screens/ForgetDevice";
+import { Steps } from "../screens/Steps";
+import { sectionsFor } from "../staff/sections";
+
+export default function RootLayout() {
+  return (
+    <AdminIntl>
+      {/* The admin app ships English and German, both left to right. */}
+      <ThemeProvider direction="ltr">
+        <DeviceProvider>
+          <Shell />
+        </DeviceProvider>
+      </ThemeProvider>
+    </AdminIntl>
+  );
+}
+
+/** The steps until the hub accepts this device, then the sections its roles allow. */
+function Shell() {
+  const t = useText();
+  const { step, announcement } = useDevice();
+  return (
+    <>
+      <Screen>
+        {step.kind === "signed_in" ? <SignedIn me={step.me} /> : <Steps step={step} />}
+      </Screen>
+      <View
+        testID="announcement"
+        aria-live="polite"
+        pointerEvents="none"
+        style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", opacity: 0 }}
+      >
+        {announcement !== null && <Text key={announcement.id}>{t(announcement.text)}</Text>}
+      </View>
+    </>
+  );
+}
+
+/**
+ * The navigation holds the overview and each section the member's
+ * permissions allow, from the hub's answer and nothing else. The hub checks
+ * every request anyway: hiding a link guards nothing.
+ */
+function SignedIn({ me }: { me: Me }) {
+  const t = useText();
+  const theme = useTheme();
+  const links = [
+    { href: "/" as const, label: t("home.title") },
+    ...sectionsFor(me.permissions).map((section) => ({
+      href: section.href,
+      label: t(section.label),
+    })),
+  ];
+  return (
+    <>
+      <View
+        role="navigation"
+        aria-label={t("nav.label")}
+        style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
+      >
+        {links.map(({ href, label }) => (
+          <PillButton
+            key={href}
+            role="link"
+            href={href}
+            onPress={() => router.navigate(href)}
+            label={label}
+          />
+        ))}
+      </View>
+      <Slot />
+      <ForgetDevice />
+    </>
+  );
+}

@@ -1,0 +1,182 @@
+// The whole path of a staff member on a new device, against the real hub:
+// a key made in the page, enrolled by an owner in the test's process, a
+// staff id typed in, the navigation that follows the roles, and a device
+// forgotten again. Every step is walked with the keyboard and checked by
+// axe in light and dark, and at 360 wide.
+
+import type { Page } from "@playwright/test";
+import en from "../../../packages/i18n/messages/admin/en.json";
+import { expectAccessible, expectNoHorizontalOverflow } from "../../mobile/e2e/support/checks";
+import { walkScreen } from "../../mobile/e2e/support/keyboard";
+import { expectAnnounced } from "../../mobile/e2e/support/live";
+import { showScheme } from "../../mobile/e2e/support/scheme";
+import { stored } from "../../mobile/e2e/support/storage";
+import { expect, test } from "./fixtures";
+
+declare global {
+  interface Window {
+    wsPolicyViolation(violation: string): void;
+  }
+}
+
+/** Collects every content security policy violation the page reports, across reloads. */
+async function policyViolations(page: Page): Promise<string[]> {
+  const found: string[] = [];
+  await page.exposeFunction("wsPolicyViolation", (violation: string) => found.push(violation));
+  await page.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (event) =>
+      window.wsPolicyViolation(`${event.effectiveDirective} ${event.blockedURI}`),
+    );
+  });
+  return found;
+}
+
+/** Every request `page` sends to the hub's origin, as `METHOD /path`, and whether it was signed. */
+function hubRequests(page: Page, hubUrl: string): { line: string; signed: boolean }[] {
+  const { origin } = new URL(hubUrl);
+  const seen: { line: string; signed: boolean }[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.origin !== origin || request.method() === "OPTIONS") return;
+    const signed = request.headers()["whitespace-signature"] !== undefined;
+    seen.push({ line: `${request.method()} ${url.pathname}`, signed });
+  });
+  return seen;
+}
+
+/** Tab reaches every control, axe passes in both schemes, and nothing overflows at 360 wide. */
+async function checkStep(
+  page: Page,
+  step: string,
+  shoot: (page: Page, name: string) => Promise<void>,
+) {
+  await walkScreen(page, step);
+  for (const scheme of ["light", "dark"] as const) {
+    await showScheme(page, scheme);
+    await expectAccessible(page, `${step} (${scheme})`);
+  }
+  await showScheme(page, null);
+  await shoot(page, step);
+  const viewport = page.viewportSize();
+  if (viewport === null) throw new Error("The page has no viewport.");
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expectNoHorizontalOverflow(page, `${step} at 360 wide`);
+  await shoot(page, `${step} at 360 wide`);
+  await page.setViewportSize(viewport);
+}
+
+const heading = (page: Page, text: string) => page.getByRole("heading", { name: text, level: 1 });
+
+test("a staff member sets up a device, sees what the role allows, and forgets the device", async ({
+  page,
+  admin,
+  shoot,
+}) => {
+  const violations = await policyViolations(page);
+  const sent = hubRequests(page, admin.stack.hubUrl);
+  const staffLink = page.getByRole("navigation").getByRole("link", { name: en["staff.title"] });
+
+  await page.goto("/");
+  await expect(heading(page, en["key.title"])).toBeVisible();
+  await checkStep(page, "no key", shoot);
+  await page.getByRole("button", { name: en["key.make"] }).click();
+  await expectAnnounced(page, "announcement", en["key.made"]);
+
+  await expect(heading(page, en["staff_id.title"])).toBeVisible();
+  const publicKey = (await page.getByTestId("public-key").textContent()) ?? "";
+  await checkStep(page, "staff id", shoot);
+  const field = page.getByRole("textbox", { name: en["staff_id.label"] });
+  const signIn = page.getByRole("button", { name: en["staff_id.submit"] });
+  // A value that is no staff id never reaches the hub.
+  await field.fill("not a staff id");
+  await signIn.click();
+  await expect(page.getByText(en["staff_id.invalid"])).toBeVisible();
+  expect(sent).toEqual([]);
+  // A staff id the hub does not know with this key.
+  await field.fill("0123456789abcdef0123456789abcdef");
+  await signIn.click();
+  await expect(page.getByText(en["refusal.not_staff"])).toBeVisible();
+
+  const enrolled = await admin.owner.enrol(publicKey, ["moderator"]);
+  if (!enrolled.ok) throw new Error(enrolled.error.message);
+  const staffId = enrolled.data.staff;
+  await field.fill(staffId);
+  await signIn.click();
+  await expect(heading(page, en["home.title"])).toBeVisible();
+  await expectAnnounced(page, "announcement", en["signed_in"]);
+  await expect(page.getByTestId("roles")).toHaveText("Your roles: Moderator");
+  await expect(staffLink).toHaveCount(0);
+  await checkStep(page, "moderator", shoot);
+
+  // Opened by hand, the section says the role does not include it, and asks the hub for nothing but who this is.
+  const beforeStaff = sent.length;
+  await page.goto("/staff");
+  await expect(page.getByText(en["staff.not_in_role"])).toBeVisible();
+  expect(sent.slice(beforeStaff).map(({ line }) => line)).toEqual(["GET /staff/me"]);
+
+  const promoted = await admin.owner.setRoles(staffId, ["owner", "moderator"]);
+  if (!promoted.ok) throw new Error(promoted.error.message);
+  await page.goto("/");
+  await expect(page.getByTestId("roles")).toHaveText("Your roles: Owner and Moderator");
+  await staffLink.click();
+  await expect(heading(page, en["staff.title"])).toBeVisible();
+  await expect(page.getByTestId("members").getByRole("listitem")).toHaveText([
+    `•${admin.ownerId}: Owner`,
+    `•${staffId} (you): Owner and Moderator`,
+  ]);
+  await checkStep(page, "staff list", shoot);
+
+  // A key the hub no longer accepts leads back to the staff id, with the reason.
+  const revoked = await admin.owner.revokeMember(staffId);
+  if (!revoked.ok) throw new Error(revoked.error.message);
+  await page.reload();
+  await expect(heading(page, en["staff_id.title"])).toBeVisible();
+  await expect(page.getByText(en["refusal.not_staff"])).toBeVisible();
+
+  await page.getByRole("button", { name: en["forget.ask"] }).click();
+  await expect(page.getByText(en["forget.question"])).toBeVisible();
+  await checkStep(page, "forget question", shoot);
+  await page.getByRole("button", { name: en["forget.confirm"] }).click();
+  await expect(heading(page, en["key.title"])).toBeVisible();
+  await expectAnnounced(page, "announcement", en["forget.done"]);
+  const left = await stored(page);
+  expect([left.keys, left.entries, left.cached]).toEqual([[], [], []]);
+
+  expect(sent.filter((request) => !request.signed)).toEqual([]);
+  expect(violations).toEqual([]);
+});
+
+test("an answer that arrives after the device was forgotten signs nobody in and stores nothing", async ({
+  page,
+  admin,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: en["key.make"] }).click();
+  await expect(heading(page, en["staff_id.title"])).toBeVisible();
+  const publicKey = (await page.getByTestId("public-key").textContent()) ?? "";
+  const enrolled = await admin.owner.enrol(publicKey, ["moderator"]);
+  if (!enrolled.ok) throw new Error(enrolled.error.message);
+
+  // The hub's answer to the sign-in is held until the device is forgotten.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/staff/me", async (route) => {
+    if (route.request().method() === "GET") await held;
+    await route.continue();
+  });
+  const answered = page.waitForResponse(
+    (response) => response.request().method() === "GET" && response.url().endsWith("/staff/me"),
+  );
+  await page.getByRole("textbox", { name: en["staff_id.label"] }).fill(enrolled.data.staff);
+  await page.getByRole("button", { name: en["staff_id.submit"] }).click();
+  await page.getByRole("button", { name: en["forget.ask"] }).click();
+  await page.getByRole("button", { name: en["forget.confirm"] }).click();
+  await expect(heading(page, en["key.title"])).toBeVisible();
+
+  release();
+  await (await answered).finished();
+  expect((await stored(page)).keys).toEqual([]);
+  await expect(heading(page, en["key.title"])).toBeVisible();
+});

@@ -51,9 +51,12 @@ macro_rules! permissions {
     ($($(#[$doc:meta])* $variant:ident = $name:literal,)*) => {
         /// What a staff member may do. The staff module maps each role to
         /// the permissions it holds; a route names the one it requires.
+        // `rename_all` and not a rename on each variant: the API document
+        // reads this attribute, and does not see one a macro passes in.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, ToSchema)]
+        #[serde(rename_all = "snake_case")]
         pub enum Permission {
-            $($(#[$doc])* #[serde(rename = $name)] $variant,)*
+            $($(#[$doc])* $variant,)*
         }
 
         impl Permission {
@@ -409,5 +412,20 @@ impl<R: Requirement> FromRequest<AppState> for StaffRequest<R> {
             query,
             requirement: PhantomData,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Permission;
+
+    #[test]
+    fn a_permission_is_sent_under_its_stable_name() {
+        for permission in Permission::ALL {
+            assert_eq!(
+                serde_json::to_value(permission).ok(),
+                Some(serde_json::Value::from(permission.as_str())),
+            );
+        }
     }
 }

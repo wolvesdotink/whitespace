@@ -1,0 +1,14 @@
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  background: #0e0e0d;
+}
+#root {
+  display: flex;
+  flex: 1;
+}

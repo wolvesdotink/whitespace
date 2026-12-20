@@ -1,0 +1,60 @@
+// What the hub's refusal of a staff request means for the person at the
+// desk. The codes are those of staff protocol section 4 that any staff
+// request can get, and the hub's rate limit.
+
+import {
+  type ApiError,
+  type ApiProblem,
+  knownCode,
+  staffProblemCodes,
+} from "@whitespace/api-client";
+import type { AdminMessageId } from "@whitespace/i18n/admin";
+
+/** The sentence for each refusal. */
+export type Refusal = AdminMessageId &
+  (
+    | "refusal.not_staff"
+    | "refusal.clock"
+    | "refusal.replayed"
+    | "refusal.missing_permission"
+    | "refusal.rate_limited"
+    | "refusal.unreachable"
+    | "refusal.other"
+  );
+
+/** The sentence for `error`. A code this app does not know gets the general one. */
+export function refusalOf(error: ApiError): Refusal {
+  switch (error.kind) {
+    case "network":
+      return "refusal.unreachable";
+    case "problem":
+      return problemRefusal(error);
+    case "response":
+    case "redirect":
+    case "signature":
+    case "request":
+      return "refusal.other";
+  }
+}
+
+function problemRefusal(problem: ApiProblem): Refusal {
+  if (problem.is("rate_limited")) return "refusal.rate_limited";
+  switch (knownCode(problem, staffProblemCodes)) {
+    case "not_staff":
+      return "refusal.not_staff";
+    case "not_yet_valid":
+    case "expired":
+      return "refusal.clock";
+    case "replayed":
+      return "refusal.replayed";
+    case "missing_permission":
+      return "refusal.missing_permission";
+    case "malformed":
+    case "not_found":
+    case "key_unavailable":
+    case "member_revoked":
+    case "last_owner":
+    case null:
+      return "refusal.other";
+  }
+}

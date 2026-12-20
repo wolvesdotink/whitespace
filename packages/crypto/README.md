@@ -456,7 +456,7 @@ The types keep the two kinds of signer apart. A `StaffSigner` is an object with 
 
 Where the secret may live. The plan has the admin app keep the key in its origin's storage, in software unless the browser offers a store for ML-DSA keys that does not give the key out; this package uses none. The key is then only as safe as the browser and as the TLS that serves the admin app's code: script on that origin, or code served in its place, can read the key and sign as the member. Someone who reads the traffic cannot forge a request without the key, but whoever holds the key signs as the member until an owner revokes it, which an owner can do at once.
 
-Not built here: the admin app and any screen, where it stores the key, an invitation flow, helpers to rotate a key, and moderation routes.
+Not built here: any screen and where the key is stored, which `apps/admin` does; an invitation flow, helpers to rotate a key, and moderation routes.
 
 Decisions:
 
