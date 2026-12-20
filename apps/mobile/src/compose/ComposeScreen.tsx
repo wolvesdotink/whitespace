@@ -22,9 +22,10 @@ import {
   type PendingKind,
   type PickRefusal,
 } from "../state/draft";
+import { LanguageChoice } from "./LanguageChoice";
 import { PhotoDraft } from "./PhotoDraft";
 import type { ComposeProblem } from "./refusals";
-import { altRoomOf, deviceLanguages, languageName, roomOf } from "./rules";
+import { altRoomOf, deviceLanguages, roomOf } from "./rules";
 
 const WAIT_REASONS: Record<Extract<Draft["publishing"], { kind: "waiting" }>["reason"], MessageId> =
   {
@@ -118,7 +119,6 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const maxHeight = usePhotoMaxHeight();
   const { draft } = storesFor(api);
   const state = useSnapshot(draft);
-  const [choosing, setChoosing] = useState(false);
   // Whether a pick is open or its copies are being made. A press of "Add
   // photos" meanwhile does nothing: the button stays enabled, because a
   // disabled button loses focus on the web.
@@ -203,30 +203,6 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // a pick's copies are made is of this pick; one refused after a new frame
   // may be of an earlier pick, and is then not in it.
   const lastPick = useRef<readonly string[]>([]);
-
-  // Closes the language choices and gives focus back to "Change language",
-  // which opened them, as the frame choices do with "Frame". On the web,
-  // Escape closes them too, with focus on "Change language" or a choice.
-  const closeLanguages = useCallback(() => {
-    setChoosing(false);
-    setFocusNext("language");
-  }, []);
-  const languagesView = useRef<FocusTarget | null>(null);
-  const languagesRef = (view: FocusTarget | null) => {
-    languagesView.current = view;
-    focusRef("languages")(view);
-  };
-  useEffect(() => {
-    const block = webElement(languagesView.current);
-    if (!choosing || block === null) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      closeLanguages();
-    };
-    block.addEventListener("keydown", onKey);
-    return () => block.removeEventListener("keydown", onKey);
-  }, [choosing, closeLanguages]);
 
   const offered = useMemo(
     () => deviceLanguages(locales.map((locale) => locale.languageTag)),
@@ -318,11 +294,6 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     room.kind === "left"
       ? intl.formatMessage({ id: "compose.left" }, { left: room.left })
       : undefined;
-
-  const languageLabel =
-    language === null
-      ? intl.formatMessage({ id: "compose.languageNone" })
-      : languageName(language, intl.locale);
 
   const publish = async () => {
     const sent = await draft.publish(language);
@@ -539,54 +510,15 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           {...(hint !== undefined && { hint })}
           {...(fieldError !== undefined && { error: fieldError })}
         />
-        <View ref={languagesRef} style={{ gap: theme.space.sm }}>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: theme.space.sm,
-            }}
-          >
-            <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-              <Text tone="muted">
-                {intl.formatMessage({ id: "compose.language" }, { language: languageLabel })}
-              </Text>
-            </View>
-            {editable && (
-              <PillButton
-                ref={focusRef("language")}
-                label={intl.formatMessage({ id: "compose.changeLanguage" })}
-                expanded={choosing}
-                onPress={() => setChoosing((open) => !open)}
-              />
-            )}
-          </View>
-          {choosing && editable && (
-            <View
-              testID="compose-languages"
-              style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
-            >
-              {[...offered, null].map((choice) => (
-                <PillButton
-                  key={choice ?? "none"}
-                  label={
-                    choice === null
-                      ? intl.formatMessage({ id: "compose.languageNone" })
-                      : languageName(choice, intl.locale)
-                  }
-                  onPress={() => {
-                    draft.setLanguage(choice);
-                    closeLanguages();
-                  }}
-                />
-              ))}
-            </View>
-          )}
-          <Text variant="caption" tone="muted">
-            {intl.formatMessage({ id: "compose.languageWhy" })}
-          </Text>
-        </View>
+        <LanguageChoice
+          language={language}
+          offered={offered}
+          editable={editable}
+          why={intl.formatMessage({ id: "compose.languageWhy" })}
+          onChoose={(choice) => draft.setLanguage(choice)}
+          buttonRef={focusRef("language")}
+          blockRef={focusRef("languages")}
+        />
         {photos.map((photo, index) => {
           const photoProblem =
             problem !== null &&

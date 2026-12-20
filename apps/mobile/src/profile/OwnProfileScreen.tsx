@@ -83,7 +83,15 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
   // accepts this device and every read fails.
   const toolbar = (withEdit: boolean) => (
     <View
-      style={{ flexGrow: 1, flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
+      // It may shrink to the header's width, so its buttons wrap inside it.
+      style={{
+        flexGrow: 1,
+        flexShrink: 1,
+        minWidth: 0,
+        flexDirection: "row",
+        flexWrap: "wrap",
+        gap: theme.space.sm,
+      }}
       testID="profile-actions"
     >
       {withEdit && (
@@ -91,6 +99,12 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
           <PillButton
             label={intl.formatMessage({ id: "ownProfile.edit" })}
             onPress={() => router.push("/edit-profile")}
+          />
+          {/* Before the link, which shows only while a story is live, so
+              its coming and going moves nothing else. */}
+          <PillButton
+            label={intl.formatMessage({ id: "ownProfile.newStory" })}
+            onPress={() => router.push("/new-story")}
           />
           <StoriesLink api={api} account={api.account} />
         </>

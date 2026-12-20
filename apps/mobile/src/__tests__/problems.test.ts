@@ -4,7 +4,13 @@
 
 import { createApiClient } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
-import { messageOf, POST_TEXT_CODES, type ProblemContext, problemOf } from "../session/problems";
+import {
+  messageOf,
+  POST_TEXT_CODES,
+  type Problem,
+  type ProblemContext,
+  problemOf,
+} from "../session/problems";
 import { problem } from "../testing/fakeHub";
 
 /** What `problemOf` makes of the hub answering `status` with `code`. */
@@ -85,6 +91,33 @@ describe("commenting", () => {
     [403, "wrong_signer", { kind: "device_not_accepted" }],
   ])("reads the hub's %i %s to a comment", async (status, code, expected) => {
     const found = await refusal(status, code, "comment");
+    expect(found).toEqual(expected);
+    expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
+  });
+});
+
+describe("publishing a story", () => {
+  it.each<[number, string, Problem]>([
+    ...POST_TEXT_CODES.map((code): [number, string, Problem] => [
+      422,
+      code,
+      { kind: "story_text", code },
+    ]),
+    [422, "expired", { kind: "story_stale" }],
+    [422, "not_yet_valid", { kind: "story_stale" }],
+    [401, "expired", { kind: "clock" }],
+    [401, "wrong_signer", { kind: "device_not_accepted" }],
+    [403, "wrong_signer", { kind: "device_not_accepted" }],
+    [410, "account_deleted", { kind: "account_deleted" }],
+    [429, "rate_limited", { kind: "rate_limited" }],
+    [503, "busy", { kind: "server" }],
+    [503, "hub_key_unusable", { kind: "server" }],
+    [409, "story_deleted", { kind: "refused" }],
+    [422, "image_story_not_supported", { kind: "refused" }],
+    [403, "bad_signature", { kind: "refused" }],
+    [400, "a_code_the_app_does_not_know", { kind: "refused" }],
+  ])("reads the hub's %i %s to a story", async (status, code, expected) => {
+    const found = await refusal(status, code, "story");
     expect(found).toEqual(expected);
     expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
   });
