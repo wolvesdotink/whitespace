@@ -713,6 +713,19 @@ async fn the_post_s_author_hides_a_comment_and_shows_it_again_in_its_place(pool:
     site.call("GET", &hidden_list, Some(ada.account))
         .await
         .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    // Each list of the post refuses a cursor of the other.
+    let of_published = format!("cursor=01{}", "00".repeat(8));
+    site.call(
+        "GET",
+        &format!("{hidden_list}?{of_published}"),
+        Some(author),
+    )
+    .await
+    .assert_refused(StatusCode::BAD_REQUEST, "invalid_cursor");
+    let of_hidden = format!("cursor=03{}", "00".repeat(8));
+    site.page(post, &of_hidden)
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "invalid_cursor");
     // Nobody but the post's author hides or shows a comment, and the
     // author none that is not published or hidden: the same 404 as for an
     // id the hub never received.

@@ -322,10 +322,20 @@ fn no_body(body: &[u8]) -> Result<(), Failure> {
 // cursor of the right kind is accepted, one the caller made up included: it
 // only moves the caller through a list it may read anyway.
 
-/// The first byte of a cursor of a post's comments.
+/// The first byte of a cursor of a post's published comments.
 const POST_CURSOR: u8 = 0x01;
 /// The first byte of a cursor of the caller's own list.
 const MINE_CURSOR: u8 = 0x02;
+/// The first byte of a cursor of the comments hidden under a post.
+const HIDDEN_CURSOR: u8 = 0x03;
+
+/// The first byte of a cursor of the list of a post that `listed` names.
+fn post_cursor_kind(listed: Listed) -> u8 {
+    match listed {
+        Listed::Published => POST_CURSOR,
+        Listed::HiddenFor(_) => HIDDEN_CURSOR,
+    }
+}
 
 /// The largest position or time a cursor carries: the largest value of a
 /// `bigint` column.
@@ -338,20 +348,20 @@ fn invalid_cursor() -> Failure {
     )
 }
 
-fn post_cursor(position: u64) -> String {
-    let mut out = vec![POST_CURSOR];
+fn post_cursor(listed: Listed, position: u64) -> String {
+    let mut out = vec![post_cursor_kind(listed)];
     out.extend_from_slice(&position.to_be_bytes());
     text::hex(&out)
 }
 
-fn read_post_cursor(value: Option<&[u8]>) -> Result<u64, Failure> {
+fn read_post_cursor(listed: Listed, value: Option<&[u8]>) -> Result<u64, Failure> {
     let Some(value) = value else {
         return Ok(0);
     };
     let bytes = text::parse_hex::<9>(value).ok_or_else(invalid_cursor)?;
     let (kind, rest) = bytes.split_first().ok_or_else(invalid_cursor)?;
     let position = u64::from_be_bytes(rest.try_into().map_err(|_| invalid_cursor())?);
-    if *kind != POST_CURSOR || position > LARGEST {
+    if *kind != post_cursor_kind(listed) || position > LARGEST {
         return Err(invalid_cursor());
     }
     Ok(position)
@@ -988,7 +998,7 @@ async fn post_page(
     cursor: Option<&[u8]>,
     limit: Option<&[u8]>,
 ) -> Result<Json<CommentPage>, Failure> {
-    let after = read_post_cursor(cursor)?;
+    let after = read_post_cursor(listed, cursor)?;
     let limit = page_limit(limit)?;
     for _ in 0..READ_ATTEMPTS {
         let readers = Readers {
@@ -1007,7 +1017,7 @@ async fn post_page(
                 .following
                 .as_ref()
                 .and(page.comments.last())
-                .map(|last| post_cursor(last.position));
+                .map(|last| post_cursor(listed, last.position));
             return Ok(Json(CommentPage {
                 comments: page.comments.iter().map(published_view).collect(),
                 directory: answers,
@@ -1246,20 +1256,34 @@ mod tests {
 
     #[test]
     fn cursors_read_back_and_refuse_the_other_kind() {
-        let post = post_cursor(41);
-        assert_eq!(read_post_cursor(Some(post.as_bytes())).ok(), Some(41));
+        let (published, hidden) = (
+            Listed::Published,
+            Listed::HiddenFor(ws_protocol::AccountId::from_bytes([7; 16])),
+        );
+        let post = post_cursor(published, 41);
+        assert_eq!(
+            read_post_cursor(published, Some(post.as_bytes())).ok(),
+            Some(41)
+        );
+        assert!(read_post_cursor(hidden, Some(post.as_bytes())).is_err());
+        let of_hidden = post_cursor(hidden, 41);
+        assert_eq!(
+            read_post_cursor(hidden, Some(of_hidden.as_bytes())).ok(),
+            Some(41)
+        );
+        assert!(read_post_cursor(published, Some(of_hidden.as_bytes())).is_err());
         let id = ContentId::of(b"a comment");
         let mine = mine_cursor((UnixTime::from_secs(7), id));
         assert_eq!(
             read_mine_cursor(Some(mine.as_bytes())).ok().flatten(),
             Some((UnixTime::from_secs(7), id))
         );
-        assert!(read_post_cursor(Some(mine.as_bytes())).is_err());
+        assert!(read_post_cursor(published, Some(mine.as_bytes())).is_err());
         assert!(read_mine_cursor(Some(post.as_bytes())).is_err());
         let mut forged = post.clone().into_bytes();
         forged[2] = b'8';
-        assert!(read_post_cursor(Some(&forged)).is_err());
-        assert!(read_post_cursor(Some(b"01")).is_err());
+        assert!(read_post_cursor(published, Some(&forged)).is_err());
+        assert!(read_post_cursor(published, Some(b"01")).is_err());
     }
 
     #[test]
