@@ -7,22 +7,22 @@
 # its firewall lets nothing in from the public side, and Postgres listens on
 # its private address only. That last part is the host's setup, not this.
 locals {
-  # The public ports each role opens. Only the hub's HTTPS port.
+  # Every role gets a firewall: each pool and the database. A role added to
+  # the pools is closed to the public until it is named here.
+  firewall_roles = toset(concat(keys(local.pools), ["database"]))
+  # The public ports a role opens. Only the hub's HTTPS port.
   public_tcp_ports = {
-    hub      = ["443"]
-    worker   = []
-    reviewer = []
-    database = []
+    hub = ["443"]
   }
   everyone = ["0.0.0.0/0", "::/0"]
 }
 
 resource "hcloud_firewall" "role" {
-  for_each = local.public_tcp_ports
+  for_each = local.firewall_roles
   name     = "${var.name_prefix}-${each.key}"
 
   dynamic "rule" {
-    for_each = each.value
+    for_each = lookup(local.public_tcp_ports, each.key, [])
     content {
       description = "The public reaches the hub over HTTPS"
       direction   = "in"

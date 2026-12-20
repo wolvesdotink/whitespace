@@ -31,8 +31,8 @@ variable "hub" {
     error_message = "hub.location must be fsn1, nbg1 or hel1: the hosting rule allows Germany and Finland only."
   }
   validation {
-    condition     = var.hub.min >= 1 && var.hub.min <= var.hub.size && var.hub.size <= var.hub.max && floor(var.hub.size) == var.hub.size
-    error_message = "hub.size must be a whole number with 1 <= hub.min <= hub.size <= hub.max."
+    condition     = var.hub.min >= 1 && var.hub.min <= var.hub.size && var.hub.size <= var.hub.max && floor(var.hub.size) == var.hub.size && floor(var.hub.min) == var.hub.min && floor(var.hub.max) == var.hub.max
+    error_message = "hub.min, hub.size and hub.max must be whole numbers with 1 <= hub.min <= hub.size <= hub.max."
   }
 }
 
@@ -53,8 +53,8 @@ variable "worker" {
     error_message = "worker.location must be fsn1, nbg1 or hel1: the hosting rule allows Germany and Finland only."
   }
   validation {
-    condition     = var.worker.min >= 1 && var.worker.min <= var.worker.size && var.worker.size <= var.worker.max && floor(var.worker.size) == var.worker.size
-    error_message = "worker.size must be a whole number with 1 <= worker.min <= worker.size <= worker.max."
+    condition     = var.worker.min >= 1 && var.worker.min <= var.worker.size && var.worker.size <= var.worker.max && floor(var.worker.size) == var.worker.size && floor(var.worker.min) == var.worker.min && floor(var.worker.max) == var.worker.max
+    error_message = "worker.min, worker.size and worker.max must be whole numbers with 1 <= worker.min <= worker.size <= worker.max."
   }
 }
 
@@ -75,8 +75,8 @@ variable "reviewer" {
     error_message = "reviewer.location must be fsn1, nbg1 or hel1: the hosting rule allows Germany and Finland only."
   }
   validation {
-    condition     = var.reviewer.min >= 0 && var.reviewer.min <= var.reviewer.size && var.reviewer.size <= var.reviewer.max && floor(var.reviewer.size) == var.reviewer.size
-    error_message = "reviewer.size must be a whole number with 0 <= reviewer.min <= reviewer.size <= reviewer.max."
+    condition     = var.reviewer.min >= 0 && var.reviewer.min <= var.reviewer.size && var.reviewer.size <= var.reviewer.max && floor(var.reviewer.size) == var.reviewer.size && floor(var.reviewer.min) == var.reviewer.min && floor(var.reviewer.max) == var.reviewer.max
+    error_message = "reviewer.min, reviewer.size and reviewer.max must be whole numbers with 0 <= reviewer.min <= reviewer.size <= reviewer.max."
   }
 }
 

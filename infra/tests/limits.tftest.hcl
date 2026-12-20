@@ -67,3 +67,13 @@ run "ssh_opens_only_to_the_named_addresses" {
     error_message = "Every role's firewall opens port 22 to the named addresses."
   }
 }
+
+run "a_limit_that_is_not_a_whole_number_is_refused" {
+  command = plan
+
+  variables {
+    reviewer = { min = 0.5, size = 1 }
+  }
+
+  expect_failures = [var.reviewer]
+}

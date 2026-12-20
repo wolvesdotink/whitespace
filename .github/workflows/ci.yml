@@ -417,7 +417,7 @@ jobs:
           tar -xzf "${name}.tar.gz" tofu
           echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
       - run: tofu fmt -check -recursive infra
-      - run: tofu -chdir=infra init -backend=false -input=false
+      - run: tofu -chdir=infra init -backend=false -input=false -lockfile=readonly
       - run: tofu -chdir=infra validate
       - run: tofu -chdir=infra test
 

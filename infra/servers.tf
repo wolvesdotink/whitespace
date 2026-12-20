@@ -42,12 +42,16 @@ resource "hcloud_server" "pool" {
   }
 
   # The provider's documentation: the subnet must exist before the server.
-  depends_on = [hcloud_network_subnet.main]
+  # The firewalls too, so that no server exists for a moment without its
+  # role's firewall.
+  depends_on = [hcloud_network_subnet.main, hcloud_firewall.role]
 }
 
-# The database server and its volume hold the platform's data. OpenTofu
-# refuses any plan that destroys them, and Hetzner's delete protection
-# refuses a deletion through the API or the console until someone lifts it.
+# The database server and its volume hold the platform's data. The guard
+# against OpenTofu is prevent_destroy: it refuses any plan that destroys
+# them, for as long as these blocks stand. Hetzner's delete protection is
+# the second guard, against a deletion by other means; README.md says what
+# the provider does with it.
 resource "hcloud_server" "database" {
   name               = "${var.name_prefix}-database"
   server_type        = var.database.server_type
@@ -68,7 +72,7 @@ resource "hcloud_server" "database" {
     alias_ips  = []
   }
 
-  depends_on = [hcloud_network_subnet.main]
+  depends_on = [hcloud_network_subnet.main, hcloud_firewall.role]
 
   lifecycle {
     prevent_destroy = true
