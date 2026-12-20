@@ -20,6 +20,9 @@ pub(crate) enum Code {
     CaseClosed,
     InvalidComplaint,
     DecisionNotFound,
+    ComplaintNotFound,
+    ComplaintDecided,
+    ReversalNotBuilt,
 }
 
 impl Code {
@@ -36,22 +39,29 @@ impl Code {
             Self::CaseClosed => "case_closed",
             Self::InvalidComplaint => "invalid_complaint",
             Self::DecisionNotFound => "decision_not_found",
+            Self::ComplaintNotFound => "complaint_not_found",
+            Self::ComplaintDecided => "complaint_decided",
+            Self::ReversalNotBuilt => "reversal_not_built",
         }
     }
 
     /// The HTTP status of a refusal with this code: what does not parse is
     /// 400, a report, a decision or a complaint that parses but breaks a
-    /// rule 422, what does not exist 404, a case decided before 409, and a deleted account 410.
+    /// rule 422, as does a reversal this version cannot make, what does not
+    /// exist 404, a case or a complaint decided before 409, and a deleted
+    /// account 410.
     pub(crate) const fn status(self) -> StatusCode {
         match self {
             Self::Malformed | Self::InvalidCursor => StatusCode::BAD_REQUEST,
-            Self::InvalidReport | Self::InvalidDecision | Self::InvalidComplaint => {
-                StatusCode::UNPROCESSABLE_ENTITY
-            }
-            Self::PostNotFound | Self::CaseNotFound | Self::DecisionNotFound => {
-                StatusCode::NOT_FOUND
-            }
-            Self::CaseClosed => StatusCode::CONFLICT,
+            Self::InvalidReport
+            | Self::InvalidDecision
+            | Self::InvalidComplaint
+            | Self::ReversalNotBuilt => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::PostNotFound
+            | Self::CaseNotFound
+            | Self::DecisionNotFound
+            | Self::ComplaintNotFound => StatusCode::NOT_FOUND,
+            Self::CaseClosed | Self::ComplaintDecided => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
         }
     }

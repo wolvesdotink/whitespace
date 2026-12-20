@@ -19,7 +19,8 @@ use crate::store::{
     self, Basis, Decided, Position, Received, Ruling, TimePosition, Verdict, Written,
 };
 use crate::{
-    CaseState, Category, Complaint, ContentKind, Ground, Outcome, Party, Reach, StartedBy, hex,
+    CaseState, Category, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party, Reach,
+    StartedBy, hex,
 };
 
 /// The most characters, Unicode scalar values, an explanation may have.
@@ -39,8 +40,7 @@ const LAW_MAX_CHARS: usize = 200;
 
 /// The routes, with their rate limit classes: a report and a complaint are
 /// `report`, a budget per account, so one person cannot flood the queue;
-/// the staff
-/// routes are `staff`, spent against the client address as every staff
+/// the staff routes are `staff`, spent against the client address as every staff
 /// route; the author's statements and the reporter's reports are
 /// `account_read`, as every signed read of the caller's own records.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
@@ -52,6 +52,8 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(list_statements)))
         .routes(limited(LimitClass::AccountRead, routes!(list_own_reports)))
         .routes(limited(LimitClass::Report, routes!(post_complaint)))
+        .routes(limited(LimitClass::Staff, routes!(list_complaints)))
+        .routes(limited(LimitClass::Staff, routes!(decide_complaint)))
 }
 
 /// A report of a post.
@@ -184,12 +186,70 @@ pub struct CaseView {
 /// never names the complainant's account.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ComplaintView {
+    /// The complaint id, 32 lowercase hex digits, which its decision names.
+    pub complaint_id: String,
     /// Who lodged it: the author of the content, or a reporter of the case.
     pub party: Party,
     /// When the hub received it, in seconds since the Unix epoch.
     pub received_at: i64,
     /// The complainant's reasons, plain text as they wrote it.
     pub explanation: String,
+    /// The moderator's decision of the complaint, or null while it is open.
+    pub decision: Option<ComplaintDecisionView>,
+}
+
+/// An open complaint as the staff list shows it. Its text is in the case
+/// read, which writes the staff log.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ComplaintSummary {
+    /// The complaint id, 32 lowercase hex digits.
+    pub complaint_id: String,
+    /// The case whose decision it contests, 32 lowercase hex digits.
+    pub case_id: String,
+    /// Who lodged it: the author of the content, or a reporter of the case.
+    pub party: Party,
+    /// When the hub received it, in seconds since the Unix epoch.
+    pub received_at: i64,
+}
+
+/// A page of the open complaints.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ComplaintList {
+    /// Open complaints, oldest first. At most 50.
+    pub complaints: Vec<ComplaintSummary>,
+    /// The cursor of the next page, or null on the last page. Treat it as
+    /// opaque.
+    pub next_cursor: Option<String>,
+}
+
+/// A moderator's decision of a complaint (article 20 of the Digital
+/// Services Act).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewComplaintDecision {
+    /// Whether the decision stands or is reversed. Only the author's
+    /// complaint can be reversed in this version.
+    pub outcome: ComplaintOutcome,
+    /// Why, in plain text, for the complainant: 1 to 2000 characters, not
+    /// only white space, no control characters but line feed and tab.
+    pub reasons: String,
+}
+
+/// A complaint's decision as the hub holds it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ComplaintDecisionView {
+    /// Whether the decision stands or was reversed.
+    pub outcome: ComplaintOutcome,
+    /// The moderator's reasons for the complainant.
+    pub reasons: String,
+    /// The staff id of the moderator who decided the complaint, 32
+    /// lowercase hex digits.
+    pub staff: String,
+    /// Whether that moderator also made the decision the complaint
+    /// contests. The hub does not refuse it; see the module README.
+    pub same_moderator: bool,
+    /// When the hub recorded it, in seconds since the Unix epoch.
+    pub decided_at: i64,
 }
 
 /// A complaint against a decision (article 20 of the Digital Services
@@ -334,6 +394,10 @@ pub struct Statement {
     pub media_delisted: bool,
     /// Whether the platform takes a complaint about the decision.
     pub complaint: Complaint,
+    /// When a moderator reversed the decision on a complaint, in seconds
+    /// since the Unix epoch, or null while it stands. A reversed removal no
+    /// longer withholds the post; media it delisted stays delisted.
+    pub reversed_at: Option<i64>,
 }
 
 /// A page of the caller's statements.
@@ -364,6 +428,10 @@ pub struct OwnReportDecision {
     pub automated: bool,
     /// Whether the platform takes a complaint about the decision.
     pub complaint: Complaint,
+    /// When a moderator reversed the decision on a complaint, in seconds
+    /// since the Unix epoch, or null while it stands. It never says who
+    /// complained.
+    pub reversed_at: Option<i64>,
 }
 
 /// A report the caller sent, with the decision of its case.
@@ -794,10 +862,12 @@ async fn get_case(
         complaints: case
             .complaints
             .into_iter()
-            .map(|(party, received_at, explanation)| ComplaintView {
-                party,
-                received_at,
-                explanation,
+            .map(|complaint| ComplaintView {
+                complaint_id: hex(&complaint.complaint_id),
+                party: complaint.party,
+                received_at: complaint.received_at,
+                explanation: complaint.explanation,
+                decision: complaint.decided.map(complaint_decision_view),
             })
             .collect(),
     }))
@@ -929,6 +999,7 @@ fn statement_view(statement: store::Statement) -> Result<Statement, Failure> {
         explanation: decided.decision.explanation,
         media_delisted: decided.decision.ruling.delists_media(),
         complaint: statement.complaint,
+        reversed_at: statement.reversed_at,
     })
 }
 
@@ -978,9 +1049,8 @@ fn own_report_view(report: store::OwnReport) -> OwnReport {
         report_id: hex(&report.received.report_id),
         received_at: report.received.received_at,
         post_id: report.post_id.to_text(),
-        decision: report
-            .decision
-            .map(|(verdict, automated, decided_at, complaint)| {
+        decision: report.decision.map(
+            |(verdict, automated, decided_at, complaint, reversed_at)| {
                 let (outcome, ground) = match verdict {
                     Verdict::NoAction => (Outcome::NoAction, None),
                     Verdict::Removed(ground) => (Outcome::Removed, Some(ground)),
@@ -991,8 +1061,10 @@ fn own_report_view(report: store::OwnReport) -> OwnReport {
                     ground,
                     automated,
                     complaint,
+                    reversed_at,
                 }
-            }),
+            },
+        ),
     }
 }
 
@@ -1107,4 +1179,136 @@ async fn post_complaint(
         received_at: lodged.received_at,
     };
     Ok((status, Json(received)).into_response())
+}
+
+fn complaint_decision_view(decided: store::ComplaintDecided) -> ComplaintDecisionView {
+    ComplaintDecisionView {
+        outcome: decided.outcome,
+        reasons: decided.reasons,
+        staff: hex(decided.staff.as_bytes()),
+        same_moderator: decided.same_moderator,
+        decided_at: decided.decided_at,
+    }
+}
+
+/// The open complaints. Requires `moderate`.
+///
+/// Each complaint not yet decided, oldest first: its id, the case whose
+/// decision it contests and who lodged it, the author or a reporter, never
+/// an account. Read its text in the case, which writes the staff log.
+/// Pass `cursor` from the last page for the next.
+#[utoipa::path(
+    get,
+    path = "/complaints",
+    tag = "moderation",
+    params(("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "A page of open complaints.", body = ComplaintList),
+        (status = 400, description = "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+async fn list_complaints(
+    State(state): State<AppState>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<ComplaintList>, Failure> {
+    let cursors: Vec<&[u8]> = staff.query_values(b"cursor").collect();
+    let after = match cursors.as_slice() {
+        [] => None,
+        [one] => Some(i64::from_be_bytes(parse_hex::<8>(one).ok_or_else(
+            || Failure::refuse(Code::InvalidCursor, "The cursor is malformed."),
+        )?)),
+        _ => return Err(malformed("The query names at most one cursor.")),
+    };
+    let page = store::open_complaints(state.pool(), after).await?;
+    let next_cursor = match page.last() {
+        Some(last) if i64::try_from(page.len()) == Ok(store::PAGE) => {
+            Some(hex(&last.seq.to_be_bytes()))
+        }
+        _ => None,
+    };
+    let complaints = page
+        .into_iter()
+        .map(|complaint| ComplaintSummary {
+            complaint_id: hex(&complaint.complaint_id),
+            case_id: hex(&complaint.case_id),
+            party: complaint.party,
+            received_at: complaint.received_at,
+        })
+        .collect();
+    Ok(Json(ComplaintList {
+        complaints,
+        next_cursor,
+    }))
+}
+
+/// Decide a complaint. Requires `moderate`.
+///
+/// The moderator decides whether the decision the complaint contests
+/// stands (`upheld`) or is reversed (`reversed`), and gives the reasons
+/// the complainant reads. Reversing the author's complaint against a
+/// removal serves the post again from the answer on, where it was served
+/// before; media the removal delisted stays delisted, and a post its
+/// author deleted while it was withheld is deleted instead. A reporter's
+/// complaint can only be upheld in this version. The case and its
+/// decision stay as they are. Each decision writes an entry
+/// `complaint_decide` to the staff log. The same moderator sending the
+/// same decision again gets the first, unchanged; any other decision of a
+/// decided complaint is refused.
+#[utoipa::path(
+    post,
+    path = "/complaints/{complaint_id}/decision",
+    tag = "moderation",
+    params(("complaint_id" = String, Path, description = "The complaint id, 32 lowercase hex digits.")),
+    request_body = NewComplaintDecision,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "The hub recorded the decision now.", body = ComplaintDecisionView),
+        (status = 200, description = "The caller sent this decision of this complaint before: the first, unchanged.", body = ComplaintDecisionView),
+        (status = 400, description = "`malformed`: the complaint id does not parse, or the body is not JSON of this shape or names an unknown outcome.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`complaint_not_found`: no complaint has this id.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: the reasons are empty, too long or hold control characters; `pointer` is `/reasons`. `reversal_not_built`: a reporter's complaint can only be upheld in this version.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+async fn decide_complaint(
+    State(state): State<AppState>,
+    complaint_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Response, Failure> {
+    let complaint_id = complaint_id
+        .ok()
+        .and_then(|Path(text)| parse_hex::<16>(text.as_bytes()))
+        .ok_or_else(|| malformed("A complaint id is 32 lowercase hex digits."))?;
+    let body: NewComplaintDecision = staff.json()?;
+    if !bounded(&body.reasons, EXPLANATION_MAX_CHARS) {
+        return Err(Failure::invalid_decision(
+            "/reasons",
+            "The reasons are 1 to 2000 characters of plain text.",
+        ));
+    }
+    let ruling = store::ComplaintRuling {
+        outcome: body.outcome,
+        reasons: body.reasons,
+    };
+    let posts = wired(state.published_posts(), "the app has no published posts")?;
+    let log = wired(state.staff_log(), "the app has no staff log")?;
+    let written = store::decide_complaint(
+        state.pool(),
+        posts,
+        log,
+        staff.caller(),
+        complaint_id,
+        &ruling,
+    )
+    .await?;
+    let (status, decided) = match written {
+        Written::New(new) => (StatusCode::CREATED, new),
+        Written::Existing(old) => (StatusCode::OK, old),
+    };
+    Ok((status, Json(complaint_decision_view(decided))).into_response())
 }

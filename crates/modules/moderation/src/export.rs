@@ -66,14 +66,28 @@ async fn write(
         let page = store::export_complaints(conn, account, &after)
             .await
             .map_err(export_error)?;
-        for (complaint_id, received_at, party, explanation, case_id, report_id) in &page {
+        for (
+            id,
+            received_at,
+            party,
+            explanation,
+            case_id,
+            report_id,
+            outcome,
+            reasons,
+            decided_at,
+        ) in &page
+        {
             let data = json!({
-                "complaint_id": crate::hex(complaint_id),
+                "complaint_id": crate::hex(id),
                 "received_at": received_at,
                 "party": party,
                 "case_id": case_id.as_deref().map(crate::hex),
                 "report_id": report_id.as_deref().map(crate::hex),
                 "explanation": explanation,
+                "outcome": outcome,
+                "reasons": reasons,
+                "decided_at": decided_at,
             });
             sink.record("complaint", &data).await?;
         }
