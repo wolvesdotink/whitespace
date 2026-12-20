@@ -186,26 +186,36 @@ test("a comment sent back shows to its writer with its reason, and a rephrasing 
     ["I see it differently.", first.commentIdText],
   ]);
 
-  // A comment another device of the account signed, as the hub might serve
-  // it in the writer's list: this device cannot check it.
+  // The writer's list as the hub might change it: a comment another
+  // device of the account signed, which this device cannot check, and the
+  // id of another comment beside this one's bytes.
   const other = crypto.generateSession(writer.session.account, hub.rootKey);
   const forged = other.signComment(fromHex(postId), "Not from this device.", {
     createdAt: systemClock(),
   });
-  const client = createApiClient({
-    baseUrl: hub.url,
-    signer: writer.session.signer(),
-    allowCleartextSigning: true,
-    fetch: editing("/comments/mine", (list) => {
-      for (const entry of list.comments) {
+  const edits: [string, (entry: Listed["comments"][number]) => void][] = [
+    [
+      "another device",
+      (entry) => {
         entry.comment = toBase64Url(forged.envelope);
         entry.comment_id = forged.commentIdText;
-      }
-    }),
-  });
-  expect(await readOwnComments({ ...mine, client })).toMatchObject({
-    ok: true,
-    comments: [],
-    failed: 1,
-  });
+      },
+    ],
+    [
+      "another id",
+      (entry) => {
+        entry.comment_id = first.commentIdText;
+      },
+    ],
+  ];
+  for (const [label, edit] of edits) {
+    const client = createApiClient({
+      baseUrl: hub.url,
+      signer: writer.session.signer(),
+      allowCleartextSigning: true,
+      fetch: editing("/comments/mine", (list) => list.comments.forEach(edit)),
+    });
+    const page = await readOwnComments({ ...mine, client });
+    expect([label, page]).toMatchObject([label, { ok: true, comments: [], failed: 1 }]);
+  }
 });
