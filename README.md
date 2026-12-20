@@ -18,14 +18,14 @@ packages/
 bins/         Rust binaries
   ws-api      HTTP API
   ws-rootkey  Offline tool for the hub root key: generates it and signs hub key certificates
-  ws-worker   Background work: delivers outbox events
+  ws-worker   Background work: delivers outbox events and runs the modules' tasks, such as the review of comments
 crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
   ws-app      Module list and process setup shared by the binaries
   ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS
-  ws-protocol Storage, identity, posts and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, directory answers
+  ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
@@ -35,10 +35,11 @@ crates/       Rust library crates
     posts     Text posts: publishing, reading, deleting, a creator's posts and the following feed
     directory The key directory: hub key certificates and signed key standings, root key statements and provider entries
     costs     Usage metering per account and day, and the cost ledger: what the platform paid per month, for everyone
+    comments  Signed comments under posts: their review, the writer's own view and each post's published list
 api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
-  protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, directory.md
+  protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, directory.md
 assets/       Logo and other static files
 Cargo.toml    Cargo workspace root
 package.json  pnpm workspace root
@@ -316,16 +317,17 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `account_export` | `POST /identity/accounts/{account}/export` | 6000/60 | 3/3600 | An export reads every record of the account. The four export slots and one export per account bound how many run at once, not how often one account starts one; three an hour leave room for a retry after a broken download. An export over budget is refused after its signature check and before it takes its own pool connection or a slot. Only an export that holds its slot counts, so 409 `export_in_progress`, 429 `export_busy` and 503 cost nothing |
 | `handle_lookup` | `GET /profiles/{handle}`, `GET /profiles/by-account/{account}` | 3000/60 | | 50 a second per address serves the users of a carrier address opening profiles, and slows one address that walks the handle space. It cannot stop probing spread across many addresses |
 | `profile_write` | `PUT` and `DELETE /profiles/me` | 6000/60 | 10/600 | A 409 tells whether a handle is taken or held, so writes are probes. 10 tries per account, then one a minute, is enough to pick a handle. Many accounts can still probe together |
-| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
+| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/mine` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
 | `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}` | 6000/60 | 60/600 | Follows send events to other accounts. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
 | `like` | `PUT` and `DELETE /social/post-likes/{post_id}` | 6000/60 | 120/600 | A like writes two rows and sends no event. 120, then one every 5 seconds, covers liking while scrolling a feed, whose pages come at most one a second, and bounds the rows one account adds |
 | `post_write` | `PUT` and `DELETE /posts/{post_id}` | 6000/60 | 30/600 | Each publication verifies a signature and is signed by the hub media key. 30, then one every 20 seconds per account |
-| `post_read` | `GET /posts/{post_id}`, `GET /posts/by-account/{account}` | 6000/60 | | Public reads that a scrolling viewer makes many of, without signing in. 100 a second per address serves many viewers of one carrier address |
+| `post_read` | `GET /posts/{post_id}`, `GET /posts/by-account/{account}`, `GET /comments/by-post/{post_id}` | 6000/60 | | Public reads that a scrolling viewer makes many of, without signing in. 100 a second per address serves many viewers of one carrier address |
 | `feed` | `GET /posts/feed` | 6000/60 | 60/60 | One page a second per account, with a burst for fast scrolling |
 | `key_directory` | every `GET /directory/...` | 6000/60 | | A viewer checks the keys of every author it shows, so a shared address needs many. The directory also caps the lookups that run at once (503 `busy`) and caches signed answers; this budget caps one address on top |
 | `media_grant` | `POST /media/grants` | 6000/60 | 120/600 | The media module allows an account at most 64 unexpired grants, each at least 900 seconds long, but counts only the grants it issues. The account budget also bounds the requests it refuses, each a signature check and a database read: 120, then one every 5 seconds |
 | `media_manifest` | `PUT` and `DELETE /media/manifests/{manifest_id}` | 6000/60 | 30/600 | A registration verifies the manifest signature, fetches every object without a kept verdict and scans it with ws-imaging |
 | `cost_read` | `GET /costs/months` | 600/60 | | The cost page reads one page as it opens, and its answer may be cached for an hour, so 10 a second per address is plenty for a shared address. Each read sums the entries of at most 120 months in the database and reads one row per month, category, day and kind |
+| `comment_write` | `PUT` and `DELETE /comments/{comment_id}` | 6000/60 | 20/600 | Each comment sent verifies a signature, is signed by the hub media key and costs a call to the reviewer, the hub's main cost per comment. 20, then one every 30 seconds per account, covers a lively conversation and bounds what one account costs in reviews. A retried send of a comment the hub holds costs no review but spends the budget |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
 
@@ -487,6 +489,20 @@ The posts module in `crates/modules/posts` publishes, serves and deletes text po
 | `GET /posts/feed` | yes | The posts of the accounts the caller follows, newest first, in pages, with a mark that tells, on a later walk, which posts are new |
 
 The hub checks a post in the order of section 12.1, with its own receipt time and its own record of the signing key, and signs the publication record with the hub media key in the same transaction. Both lists are newest first in the hub's publication order, in which the publication time never decreases, and nothing is inserted. A feed page costs one bounded index read per followed account. No answer holds a count. Every answer that serves posts carries, in `directory`, the signed key standings of the posts' device keys and the certificates of the media keys that signed the records and of the directory key, so a viewer that holds the hub root key and has pinned the account's root key verifies the posts from the answer alone. A post with images names a manifest the media module accepted after it scanned every image; the hub checks the post with it, checks each image's pixel size against its block's aspect ratio, and serves the manifest and the images' display hints with the post. `crates/modules/posts/README.md` lists each decision and why.
+
+## Comments
+
+The comments module in `crates/modules/comments` keeps signed comments under posts by [the comment protocol](docs/protocol/comments.md), in the Postgres schema `comments`.
+
+| Route | Signed | Does |
+|---|---|---|
+| `PUT /comments/{comment_id}` | yes | Sends a comment of the caller, or a rephrasing in place of one sent back. A retry gets the comment as the hub holds it |
+| `GET /comments/{comment_id}` | yes | One of the caller's comments, in any state, with the reviewer's reason |
+| `DELETE /comments/{comment_id}` | yes | Deletes one of the caller's comments, in any state. Idempotent. The comment id is never accepted again |
+| `GET /comments/mine` | yes | The caller's comments that wait, were sent back or were held, newest first, in pages |
+| `GET /comments/by-post/{post_id}` | no | A post's published comments, oldest first, in pages, the same for every caller |
+
+The hub checks a comment as it checks a post, signs a comment record with the hub media key at receipt, and keeps the comment waiting. The review runs in `ws-worker`: it asks a reviewer about the manner of the text, never its opinion, and publishes the comment, sends it back with a reason from a closed list, or holds it. Without a reviewer, comments wait. Only the writer sees a comment that is not published, and no answer holds a count. A comment goes with its writer's account and with its post. `crates/modules/comments/README.md` lists each decision and why.
 
 ## Costs
 

@@ -18,7 +18,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Rule | Enforced by |
 | --- | --- |
 | No module crate depends on another | test `crates/ws-app/tests/module_boundaries.rs` |
-| Counts only for their owner | tests `apps/mobile/src/__tests__/no-counts.test.ts`, `crates/modules/profiles/tests/no_counts.rs`, `crates/modules/social/tests/privacy.rs` (follows and likes) |
+| Counts only for their owner | tests `apps/mobile/src/__tests__/no-counts.test.ts`, `crates/modules/profiles/tests/no_counts.rs`, `crates/modules/social/tests/privacy.rs` (follows and likes), `crates/modules/comments/tests/privacy.rs` (comments) |
 | Every user-facing string goes through the translation layer, in English and German | tests `apps/mobile/src/__tests__/no-hardcoded-strings.test.ts`, `apps/mobile/src/__tests__/messages.test.ts` |
 | `api/openapi.json` matches the code | test `bins/ws-api/tests/openapi.rs` |
 | The generated client matches `api/openapi.json` | test `packages/api-client/test/generated.test.ts` |
@@ -51,7 +51,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Plain words, active voice, no filler | review |
 | Expo packages added with `npx expo install`; no analytics or tracking SDKs | review |
 | Tests claim behaviour; state changes converge | review, see `docs/engineering.md` |
-| A `Problem` code changes only together with the client that reads it (`packages/api-client/src/errors.ts`) | review; for the media and posts codes, test `packages/api-client/test/codes.test.ts` |
+| A `Problem` code changes only together with the client that reads it (`packages/api-client/src/errors.ts`) | review; for the media, posts and comments codes, test `packages/api-client/test/codes.test.ts` |
 | Each piece of state has one owner; no copy kept in a second place that can drift | review |
 | Tests assert what a caller sees, not which internal functions were called | review |
 | An owner decision states the alternative it rejected (`docs/engineering.md`, "Decisions") | review |

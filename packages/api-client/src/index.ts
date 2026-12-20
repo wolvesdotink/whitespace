@@ -12,6 +12,8 @@ export {
   ApiRequestError,
   ApiResponseError,
   ApiSignatureError,
+  type CommentProblemCode,
+  commentProblemCodes,
   knownCode,
   type MediaProblemCode,
   mediaProblemCodes,

@@ -462,6 +462,39 @@ export const postProblemCodes = [
 export type PostProblemCode = (typeof postProblemCodes)[number];
 
 /**
+ * Every `code` the hub's comments module sends, in the order of
+ * `crates/modules/comments/src/error.rs`, checked against it by a test.
+ */
+export const commentProblemCodes = [
+  "malformed",
+  "over_limit",
+  "unknown_version",
+  "unknown_critical_extension",
+  "unsupported_algorithm",
+  "wrong_structure_type",
+  "wrong_signer",
+  "bad_signature",
+  "not_yet_valid",
+  "wrong_account",
+  "invalid_characters",
+  "not_normalized",
+  "invalid_format",
+  "cluster_too_long",
+  "too_long",
+  "comment_id_mismatch",
+  "comment_deleted",
+  "not_replaceable",
+  "comment_not_found",
+  "post_not_found",
+  "invalid_cursor",
+  "invalid_limit",
+  "account_deleted",
+] as const;
+
+/** A `code` of the comments module, for `/comments/...`. */
+export type CommentProblemCode = (typeof commentProblemCodes)[number];
+
+/**
  * The code of `problem` if it is one of `codes`, otherwise null: a code
  * this client does not know, such as one a newer hub sends, or none.
  */

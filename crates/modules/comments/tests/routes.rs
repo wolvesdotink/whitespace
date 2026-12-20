@@ -1,0 +1,471 @@
+//! The routes of a writer: sending a comment, what the writer gets while
+//! it waits, reading and listing its own comments, and deleting them. The
+//! collaborators are the stand-ins of `tests/common`.
+
+mod common;
+
+use axum::http::StatusCode;
+use common::*;
+use serde_json::json;
+use ws_protocol::ContentId;
+
+#[sqlx::test(migrations = false)]
+async fn a_sent_comment_waits_and_only_its_writer_sees_it(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let envelope = ada.comment(post, "The light is lovely.");
+    let id = comment_id(&envelope);
+
+    let sent = site.comment(ada.account, &envelope).await;
+    let body = sent.assert_status(StatusCode::ACCEPTED);
+    assert_eq!(
+        sent.header("location"),
+        Some(format!("/comments/{id}").as_str())
+    );
+    assert_eq!(sent.header("cache-control"), Some("no-store"));
+    assert_eq!(
+        *body,
+        json!({
+            "comment_id": id,
+            "post_id": post.to_text(),
+            "state": "waiting",
+            "reason": null,
+            "received_at": START,
+            "published_at": null,
+            "replaces": null,
+            "comment": b64(&envelope),
+            "record": null,
+        })
+    );
+    // The writer reads it back, in the same shape.
+    let own = site.own(ada.account, &id).await;
+    assert_eq!(own.assert_status(StatusCode::OK), body);
+    // The post's author and a stranger see nothing of it.
+    for other in [account(9), account(2)] {
+        site.own(other, &id)
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+    }
+    assert!(site.page(post, "").await.comment_ids().is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn sending_twice_answers_with_the_first_receipt(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let envelope = ada.comment(post, "Lovely.");
+    site.comment(ada.account, &envelope)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    // Later, and after the review, the same comment answers 200 with
+    // the state now and the first receipt time.
+    site.set_time(START + 50).await;
+    let again = site.comment(ada.account, &envelope).await;
+    assert_eq!(again.assert_status(StatusCode::OK)["received_at"], START);
+    assert_eq!(again.body["state"], "waiting");
+    site.review().await;
+    let after = site.comment(ada.account, &envelope).await;
+    let body = after.assert_status(StatusCode::OK);
+    assert_eq!(body["state"], "published");
+    assert_eq!(body["received_at"], START);
+    assert!(body["record"].is_string());
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM comments.comments")
+        .fetch_one(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(rows, 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_sends_at_once_make_one_comment(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let envelope = ada.comment(post, "Lovely.");
+    let (a, b) = tokio::join!(
+        site.comment(ada.account, &envelope),
+        site.comment(ada.account, &envelope)
+    );
+    let mut statuses = [a.status, b.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::ACCEPTED]);
+    assert_eq!(a.body["received_at"], b.body["received_at"]);
+    assert_eq!(a.body["comment"], b.body["comment"]);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM comments.comments")
+        .fetch_one(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(rows, 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_record_names_the_comment_the_post_the_writer_and_the_receipt(pool: sqlx::PgPool) {
+    use ws_protocol::comment::PublishedComment;
+    use ws_protocol::post::{DirectoryAnswers, KeyStatus};
+
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    site.set_time(START + 7).await;
+    let envelope = ada.comment(post, "Lovely.");
+    site.comment(ada.account, &envelope)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    site.review().await;
+    let own = site.own(ada.account, &comment_id(&envelope)).await;
+    let record = unb64(own.body["record"].as_str().unwrap_or_default());
+    let media = ws_core::HubMediaKey::from_seed(&MEDIA_SEED);
+    let directory = DirectoryAnswers::from_hub_records()
+        .with_device_key(ada.key.verifying_key(), ada.account, KeyStatus::Active)
+        .with_hub_media_key(media.verifying_key(), KeyStatus::Active);
+    let now = ws_protocol::UnixTime::from_secs(START + 7);
+    let shown = PublishedComment::verify_bytes(&record, &envelope, &directory, Some(&post), now)
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(shown.record().contents().received_at().as_secs(), START + 7);
+    assert_eq!(shown.record().contents().account(), ada.account);
+}
+
+#[sqlx::test(migrations = false)]
+async fn every_refusal_of_a_send_has_its_code(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let bob = site.writer(account(2), 2).await;
+    let good = ada.comment(post, "Lovely.");
+    let id = comment_id(&good);
+
+    // The body and the path.
+    site.put_raw(ada.account, &id, &json!({"comment": "***"}))
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    site.put_raw(
+        ada.account,
+        &id,
+        &json!({"comment": b64(&good), "extra": 1}),
+    )
+    .await
+    .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    site.put_raw(ada.account, "not-an-id", &json!({"comment": b64(&good)}))
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    let other = comment_id(&ada.comment(post, "Other."));
+    site.put_raw(ada.account, &other, &json!({"comment": b64(&good)}))
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "comment_id_mismatch");
+    let short = &good[..10];
+    site.comment(ada.account, short)
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    site.put_raw(
+        ada.account,
+        &id,
+        &json!({"comment": b64(&good), "replaces": "nope"}),
+    )
+    .await
+    .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    // Unsigned.
+    site.send(request(
+        "PUT",
+        &format!("/comments/{id}"),
+        None,
+        axum::body::Body::from(json!({"comment": b64(&good)}).to_string()),
+    ))
+    .await
+    .assert_refused(StatusCode::UNAUTHORIZED, "missing_signature");
+
+    // The post.
+    let elsewhere = ada.comment(ContentId::of(b"no such post"), "Lovely.");
+    site.comment(ada.account, &elsewhere)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    // The signer and the account: a comment of ada sent by bob.
+    site.comment(bob.account, &good)
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
+    // A comment that names bob, signed with ada's key.
+    let forged = ws_protocol::comment::Comment::new(
+        bob.account,
+        post,
+        ws_protocol::UnixTime::from_secs(START),
+        "Forged.",
+    )
+    .and_then(|c| c.sign(&ada.key))
+    .unwrap_or_else(|err| panic!("{err}"));
+    site.comment(ada.account, forged.as_bytes())
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "wrong_account");
+    // A key the hub has no record of.
+    let stranger = Writer {
+        account: ada.account,
+        key: device_key(77),
+    };
+    site.comment(ada.account, &stranger.comment(post, "Hi."))
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
+    // Bytes changed after signing.
+    let mut changed = good.clone();
+    let at = changed.windows(6).position(|w| w == b"Lovely").unwrap_or(0);
+    changed[at] = b'M';
+    site.comment(ada.account, &changed)
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "bad_signature");
+    // The time.
+    let ahead = ada.comment_at(post, "From the future.", START + 301);
+    site.comment(ada.account, &ahead)
+        .await
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_yet_valid");
+    let within = ada.comment_at(post, "Just in time.", START + 300);
+    site.comment(ada.account, &within)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    // The publish rule, at and one past the limit.
+    let longest = ada.comment(post, &"a".repeat(2000));
+    site.comment(ada.account, &longest)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let too_long = ada.comment(post, &"a".repeat(2001));
+    site.comment(ada.account, &too_long)
+        .await
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "too_long");
+    let spaced = ada.comment(post, "Trailing space ");
+    site.comment(ada.account, &spaced)
+        .await
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "invalid_format");
+    let decomposed = ada.comment(post, "Cafe\u{301}");
+    site.comment(ada.account, &decomposed)
+        .await
+        .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_normalized");
+    // A revoked key.
+    site.set_time(START + 10).await;
+    site.revoke(&bob).await;
+    site.comment(bob.account, &bob.comment(post, "After the theft."))
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
+    // A deleted writer.
+    let cy = site.writer(account(3), 3).await;
+    let late = cy.comment(post, "Hello.");
+    site.delete_account(cy.account).await;
+    site.comment(cy.account, &late)
+        .await
+        .assert_refused(StatusCode::GONE, "account_deleted");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deleted_writer_is_refused_before_its_key_is_checked(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let envelope = ada.comment(post, "Hello.");
+    // The account is deleted, its key still recorded: the standing decides.
+    sqlx::query("INSERT INTO test_identity.deleted (account) VALUES ($1)")
+        .bind(&ada.account.as_bytes()[..])
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("DELETE FROM test_identity.accounts WHERE account = $1")
+        .bind(&ada.account.as_bytes()[..])
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    site.comment(ada.account, &envelope)
+        .await
+        .assert_refused(StatusCode::GONE, "account_deleted");
+    site.delete(ada.account, &comment_id(&envelope))
+        .await
+        .assert_refused(StatusCode::GONE, "account_deleted");
+    site.mine(ada.account, "")
+        .await
+        .assert_refused(StatusCode::GONE, "account_deleted");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_comment_on_a_deleted_post_or_of_a_deleted_author_is_refused(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let gone = post("gone");
+    let orphan = post("orphan");
+    site.publish_post(gone, account(9)).await;
+    site.publish_post(orphan, account(8)).await;
+    let ada = site.writer(account(1), 1).await;
+    site.delete_post(gone).await;
+    sqlx::query("INSERT INTO test_identity.deleted (account) VALUES ($1)")
+        .bind(&account(8).as_bytes()[..])
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("DELETE FROM test_identity.accounts WHERE account = $1")
+        .bind(&account(8).as_bytes()[..])
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    for post in [gone, orphan] {
+        site.comment(ada.account, &ada.comment(post, "Hello."))
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+        site.page(post, "")
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_writer_deletes_its_comment_in_every_state_and_never_sends_it_again(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let waiting = ada.comment(post, "Waiting.");
+    let published = ada.comment(post, "Published.");
+    let rephrase = ada.comment(post, "rephrase this.");
+    let held = ada.comment(post, "hold this.");
+    for envelope in [&published, &rephrase, &held] {
+        site.comment(ada.account, envelope)
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+    }
+    site.review().await;
+    site.comment(ada.account, &waiting)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    assert_eq!(
+        site.page(post, "").await.comment_ids(),
+        [comment_id(&published)]
+    );
+
+    for envelope in [&waiting, &published, &rephrase, &held] {
+        let id = comment_id(envelope);
+        // Another account cannot delete it, and learns nothing.
+        site.delete(account(9), &id)
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+        site.delete(ada.account, &id)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        site.delete(ada.account, &id)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        site.own(ada.account, &id)
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+        site.comment(ada.account, envelope)
+            .await
+            .assert_refused(StatusCode::CONFLICT, "comment_deleted");
+    }
+    assert!(site.page(post, "").await.comment_ids().is_empty());
+    assert!(site.mine(ada.account, "").await.comment_ids().is_empty());
+    // A deleted waiting comment never reaches the reviewer.
+    let before = site.reviewer.inputs().len();
+    assert_eq!(site.review().await, ws_comments::Round::default());
+    assert_eq!(site.reviewer.inputs().len(), before);
+    site.delete(ada.account, &comment_id(&ada.comment(post, "Never sent.")))
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_writer_s_list_holds_what_is_not_published_newest_first(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let mut ids = Vec::new();
+    for (i, text) in ["Published.", "rephrase one.", "hold one."]
+        .iter()
+        .enumerate()
+    {
+        site.set_time(START + i as u64).await;
+        let envelope = ada.comment(post, text);
+        site.comment(ada.account, &envelope)
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+        ids.push(comment_id(&envelope));
+    }
+    site.review().await;
+    let mut waiting = Vec::new();
+    for i in 0..3u64 {
+        site.set_time(START + 10 + i).await;
+        let envelope = ada.comment(post, &format!("Waiting {i}."));
+        site.comment(ada.account, &envelope)
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+        waiting.push(comment_id(&envelope));
+    }
+    let expected = [
+        waiting[2].clone(),
+        waiting[1].clone(),
+        waiting[0].clone(),
+        ids[2].clone(),
+        ids[1].clone(),
+    ];
+    let first = site.mine(ada.account, "limit=2").await;
+    assert_eq!(first.comment_ids(), expected[..2]);
+    let cursor = first.cursor().unwrap_or_else(|| panic!("no cursor"));
+    let second = site
+        .mine(ada.account, &format!("limit=2&cursor={cursor}"))
+        .await;
+    assert_eq!(second.comment_ids(), expected[2..4]);
+    let cursor = second.cursor().unwrap_or_else(|| panic!("no cursor"));
+    let third = site
+        .mine(ada.account, &format!("limit=2&cursor={cursor}"))
+        .await;
+    assert_eq!(third.comment_ids(), expected[4..]);
+    assert_eq!(third.cursor(), None);
+    let all = site.mine(ada.account, "").await;
+    let states: Vec<&str> = all.body["comments"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .map(|c| c["state"].as_str().unwrap_or_default())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        states,
+        ["waiting", "waiting", "waiting", "held", "rephrase"]
+    );
+    assert_eq!(all.body["comments"][3]["reason"], "threat");
+    assert_eq!(all.body["comments"][4]["reason"], "mockery");
+    // Another account's list is its own, and empty.
+    assert!(site.mine(account(9), "").await.comment_ids().is_empty());
+    // Bad queries.
+    site.mine(ada.account, "limit=0")
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "invalid_limit");
+    site.mine(ada.account, "cursor=zz")
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "invalid_cursor");
+    site.mine(ada.account, "other=1")
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    let post_cursor = format!("01{}", "00".repeat(8));
+    site.mine(ada.account, &format!("cursor={post_cursor}"))
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "invalid_cursor");
+}
+
+#[sqlx::test(migrations = false)]
+async fn signed_reads_take_no_body_and_no_query(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let id = ContentId::of(b"x").to_text();
+    site.call("GET", &format!("/comments/{id}?a=1"), Some(account(1)))
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    site.send(request(
+        "DELETE",
+        &format!("/comments/{id}"),
+        Some(account(1)),
+        axum::body::Body::from("x"),
+    ))
+    .await
+    .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    site.call("GET", "/comments/nope", Some(account(1)))
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+}

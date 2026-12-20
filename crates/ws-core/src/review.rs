@@ -23,7 +23,7 @@ pub enum ReviewReason {
     Threat,
     /// An unwanted sexual remark about a person.
     SexualRemark,
-    /// Promotion or repetition, not an answer.
+    /// Promotion or repetition unrelated to the post.
     Spam,
 }
 

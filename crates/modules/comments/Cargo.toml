@@ -1,0 +1,34 @@
+[package]
+name = "ws-comments"
+description = "The comments module of Whitespace: signed comments on posts, their review and who sees them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["json"] }
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+# The review loop waits between rounds and bounds each call to the
+# reviewer.
+tokio = { workspace = true, features = ["time"] }
+tracing.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+ws-core.workspace = true
+ws-crypto.workspace = true
+ws-protocol.workspace = true
+
+[dev-dependencies]
+# sqlx::test needs "migrate" even with `migrations = false`. Tests only.
+sqlx = { workspace = true, features = ["macros", "migrate"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tower = { workspace = true, features = ["util"] }
+
+[lints]
+workspace = true
