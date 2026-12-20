@@ -928,7 +928,9 @@ async fn a_decision_closes_its_case_once_withholds_the_post_and_logs(pool: PgPoo
         .execute(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    let (status, decided) = site.decide(&gone_case, "staff moderate", &delisting()).await;
+    let (status, decided) = site
+        .decide(&gone_case, "staff moderate", &delisting())
+        .await;
     assert_eq!(
         (status, &decided["delist_media"], &decided["withheld"]),
         (StatusCode::CREATED, &json!(true), &json!(false)),
@@ -1202,8 +1204,16 @@ async fn a_report_and_a_decision_of_its_case_at_once_both_end(pool: PgPool) {
     let site = Site::start(pool).await;
     let reporter = account(11);
     for (label, report_first, expected) in [
-        ("report first", true, [StatusCode::CREATED, StatusCode::CREATED]),
-        ("decision first", false, [StatusCode::NOT_FOUND, StatusCode::CREATED]),
+        (
+            "report first",
+            true,
+            [StatusCode::CREATED, StatusCode::CREATED],
+        ),
+        (
+            "decision first",
+            false,
+            [StatusCode::NOT_FOUND, StatusCode::CREATED],
+        ),
     ] {
         let reported = post(label);
         site.publish(reported, account(1)).await;
@@ -1215,8 +1225,7 @@ async fn a_report_and_a_decision_of_its_case_at_once_both_end(pool: PgPool) {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let hold = match report_first {
-            true => sqlx::query(STANDING_LOCK_EXCLUSIVE)
-                .bind(&reporter.as_bytes()[..]),
+            true => sqlx::query(STANDING_LOCK_EXCLUSIVE).bind(&reporter.as_bytes()[..]),
             false => sqlx::query("LOCK TABLE test_staff.log IN EXCLUSIVE MODE"),
         };
         hold.execute(&mut *holder)
