@@ -24,6 +24,8 @@ export {
   type ResponseErrorData,
   type ResponseErrorReason,
   type SignatureErrorReason,
+  type StaffProblemCode,
+  staffProblemCodes,
 } from "./errors.ts";
 export {
   type SealedExport,

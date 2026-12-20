@@ -3,7 +3,12 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { commentProblemCodes, mediaProblemCodes, postProblemCodes } from "../src/index";
+import {
+  commentProblemCodes,
+  mediaProblemCodes,
+  postProblemCodes,
+  staffProblemCodes,
+} from "../src/index";
 
 const repo = join(__dirname, "..", "..", "..");
 
@@ -30,4 +35,10 @@ test("the comment codes are those of the comments module", () => {
   const rust = codesOf("crates/modules/comments/src/error.rs");
   expect(rust.length).toBeGreaterThan(20);
   expect([...commentProblemCodes]).toEqual(rust);
+});
+
+test("the staff codes are those of the staff module", () => {
+  const rust = codesOf("crates/modules/staff/src/error.rs");
+  expect(rust.length).toBeGreaterThan(4);
+  expect([...staffProblemCodes]).toEqual(rust);
 });

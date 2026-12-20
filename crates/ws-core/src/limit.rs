@@ -136,6 +136,9 @@ classes! {
     CostRead = "cost_read",
     /// Sending and deleting comments. Each comment sent costs a review.
     CommentWrite = "comment_write",
+    /// Staff requests. Staff are not accounts, so only the client budget
+    /// applies.
+    Staff = "staff",
 }
 
 impl LimitClass {
@@ -175,7 +178,8 @@ impl LimitClass {
             | LimitClass::HandleLookup
             | LimitClass::PostRead
             | LimitClass::KeyDirectory
-            | LimitClass::CostRead => false,
+            | LimitClass::CostRead
+            | LimitClass::Staff => false,
         }
     }
 }

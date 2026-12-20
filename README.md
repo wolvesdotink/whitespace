@@ -36,10 +36,11 @@ crates/       Rust library crates
     directory The key directory: hub key certificates and signed key standings, root key statements and provider entries
     costs     Usage metering per account and day, and the cost ledger: what the platform paid per month, for everyone
     comments  Signed comments under posts: their review, the writer's own view and each post's published list
+    staff     The people who run the platform: their staff keys, roles and permissions, and the check of staff requests
 api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
-  protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, directory.md
+  protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, directory.md, staff.md
 assets/       Logo and other static files
 Cargo.toml    Cargo workspace root
 package.json  pnpm workspace root
@@ -266,6 +267,7 @@ Both processes read their settings from environment variables:
 | `WS_API_TRUSTED_PROXY_HOPS` | `0` | ws-api | How many proxies in front of the hub append the address they got the connection from to `X-Forwarded-For`, 0 to 16. With 0 the header is ignored and the rate limit counts by the peer address. See "Rate limits" below before you change it |
 | `WS_API_RATE_LIMIT_MAX_KEYS` | `100000` | ws-api | Most keys each of the two rate limit tables (clients, accounts) holds, 1000 to 10000000, split over up to 32 shards as "A full table" below says. A key is one class for one client address, IPv6 prefix or account |
 | `WS_API_RATE_LIMIT_<CLASS>` | see "Rate limits" | ws-api | The budgets of one rate limit class, with the class name in upper case, such as `WS_API_RATE_LIMIT_PROFILE_WRITE=client=6000/60,account=10/600`. Each budget is `<requests>/<seconds>`, requests 1 to 1000000 and seconds 1 to 86400, or `off`. A budget the value leaves out keeps its default, and a plain `off` turns both off. An `account=` budget for a class whose routes never spend one stops the start |
+| `WS_STAFF_FIRST_OWNER_KEY` | unset | ws-api | The staff key of the first owner: the encoded ML-DSA-65 verifying key in base64url without padding, as an account's device key is encoded. Public. At start the hub enrols it as an owner while it has no staff member, and changes nothing once any exists. See [the staff module](crates/modules/staff/README.md) |
 | `WS_REVIEWER_URL` | unset: comments wait | ws-worker | Base URL of the comment reviewer's model server, such as `http://127.0.0.1:8000`, without `/v1`. The worker asks it at `/v1/chat/completions`, the chat completions API that vLLM, llama.cpp's server and Ollama serve (see `crates/ws-reviewer-http`). Plain `http` only. The worker sends the comment text and the token unencrypted: keep the model server on the same host or a private network, or end TLS in a proxy on the worker's host. Without it, the worker hands no reviewer in and comments wait |
 | `WS_REVIEWER_MODEL` | required with `WS_REVIEWER_URL` | ws-worker | The model's name, as the server knows it |
 | `WS_REVIEWER_TOKEN` | unset | ws-worker | Optional bearer token the model server asks for. Never shown in messages or logs |
@@ -331,6 +333,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `media_manifest` | `PUT` and `DELETE /media/manifests/{manifest_id}` | 6000/60 | 30/600 | A registration verifies the manifest signature, fetches every object without a kept verdict and scans it with ws-imaging |
 | `cost_read` | `GET /costs/months` | 600/60 | | The cost page reads one page as it opens, and its answer may be cached for an hour, so 10 a second per address is plenty for a shared address. Each read sums the entries of at most 120 months in the database and reads one row per month, category, day and kind |
 | `comment_write` | `PUT` and `DELETE /comments/{comment_id}` | 6000/60 | 20/600 | Each comment sent verifies a signature, is signed by the hub media key and costs a call to the reviewer, the hub's main cost per comment. 20, then one every 30 seconds per account, covers a lively conversation and bounds what one account costs in reviews. A retried send of a comment the hub holds costs no review but spends the budget, and so does a refused one |
+| `staff` | `GET /staff/me` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
 
@@ -525,6 +528,16 @@ The command needs only `DATABASE_URL` and the other shared settings, and a datab
 | `GET /costs/months` | no | The platform's costs per finished month, the same for everyone, newest first, in pages |
 
 An account deletion removes the account's rows. The platform's daily totals, the ledger and the closed months name no account and stay. `crates/modules/costs/README.md` lists each decision and why, the file format and the fields of the public read.
+
+## Staff
+
+The staff module in `crates/modules/staff` holds the people who run the platform, in the Postgres schema `staff`. Staff are not accounts. A staff member signs every request with a staff key by [staff requests](docs/protocol/staff.md): the canonical form of an account's request under a signing context of its own, so neither signature passes for the other. A role is a named set of permissions, and a route of any module requires one through `ws_core::StaffRequest`. The first owner comes from `WS_STAFF_FIRST_OWNER_KEY`.
+
+| Route | Signed | Does |
+|---|---|---|
+| `GET /staff/me` | by staff | The signer's staff id, roles and permissions |
+
+A request not signed by a current staff key gets one refusal, `not_staff`, whatever the reason. `crates/modules/staff/README.md` lists the roles, each decision and why.
 
 ## Key directory
 
