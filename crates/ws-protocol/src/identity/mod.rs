@@ -128,8 +128,8 @@ pub use export::{
 };
 pub use request::{
     Audience, CanonicalQuery, HttpRequest, REQUEST_CONTEXT, REQUEST_MAGIC, REQUEST_VERSION,
-    RequestNonce, RequestSignature, SIGNATURE_BLOCK_HEADER_LEN, SIGNATURE_HEADER, VerifiedRequest,
-    canonical_request,
+    RequestDomain, RequestNonce, RequestSignature, SIGNATURE_BLOCK_HEADER_LEN, SIGNATURE_HEADER,
+    STAFF_REQUEST_CONTEXT, VerifiedRequest, canonical_request,
 };
 pub use revocation::{
     DEVICE_REVOCATION_VERSION, DeviceRevocation, SIGN_OUT_VERSION, SignOut, SignedDeviceRevocation,

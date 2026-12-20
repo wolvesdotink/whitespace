@@ -343,7 +343,8 @@ pub fn openapi_json(
 }
 
 /// The state the routes share: the pool, the identity module's verifier
-/// of signed requests for `audience`, the identity module's key directory
+/// of signed requests for `audience` and the staff module's verifier of
+/// staff requests for the same audience, the identity module's key directory
 /// and key records and its account standing, the social module's follow
 /// graph, the sections of the account export of the modules in
 /// `registry`, the directory module's signing directory and its directory
@@ -362,6 +363,7 @@ pub fn state(
     let export_signer = directory.export_signer();
     AppState::new(pool)
         .with_request_verifier(IdentityVerifier::new(audience))
+        .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
         .with_key_directory(IdentityDirectory::new())
         .with_key_records(IdentityDirectory::new())
         .with_account_standing(IdentityDirectory::new())
@@ -818,6 +820,21 @@ pub async fn serve_until(
     }
 }
 
+/// Applies `WS_STAFF_FIRST_OWNER_KEY`: enrols its key as the first owner
+/// while the hub has no staff member, and changes nothing after that.
+async fn enrol_first_owner(pool: &PgPool, key: &VerifyingKey) -> Result<(), RunError> {
+    match ws_staff::enrol_first_owner(pool, key).await? {
+        ws_staff::FirstOwner::Enrolled(_) => info!("the first owner is enrolled"),
+        ws_staff::FirstOwner::Recorded(_) => {}
+        ws_staff::FirstOwner::StaffExist => {
+            warn!(
+                "WS_STAFF_FIRST_OWNER_KEY names a key that is not a staff key, and staff exist: it enrols nobody"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Runs the API server until SIGTERM or Ctrl-C.
 ///
 /// Connects to the database, migrates it for the production registry,
@@ -867,6 +884,13 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         close_pool(&pool).await;
         info!("stopped");
         return Ok(());
+    }
+
+    if let Some(key) = &config.first_owner
+        && let Err(err) = enrol_first_owner(&pool, key).await
+    {
+        close_pool(&pool).await;
+        return Err(err);
     }
 
     let settings = HubKeySettings {

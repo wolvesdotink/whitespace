@@ -18,6 +18,7 @@
 //! | `WS_API_TRUSTED_PROXY_HOPS` | 0 | How many proxies in front of the hub append to `X-Forwarded-For`, 0 to 16. See [`RateLimits::trusted_proxy_hops`] |
 //! | `WS_API_RATE_LIMIT_MAX_KEYS` | 100000 | Most keys each rate limit table tracks, 1000 to 10000000. See [`RateLimits::max_keys`] |
 //! | `WS_API_RATE_LIMIT_<CLASS>` | per class | The budgets of one rate limit class, such as `client=6000/60,account=10/600`, or `off`. See [`RateLimits`] |
+//! | `WS_STAFF_FIRST_OWNER_KEY` | unset | The staff key of the first owner. See [`Config::first_owner`] |
 
 //!
 //! Hosted storage, see [`HostedConfig`]. With none of the twelve settings
@@ -288,6 +289,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::CostRead => "WS_API_RATE_LIMIT_COST_READ",
         LimitClass::CommentWrite => "WS_API_RATE_LIMIT_COMMENT_WRITE",
         LimitClass::CommentHide => "WS_API_RATE_LIMIT_COMMENT_HIDE",
+        LimitClass::Staff => "WS_API_RATE_LIMIT_STAFF",
     }
 }
 
@@ -319,6 +321,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::CostRead => (Some(Quota::of(600, 60)), None),
         LimitClass::CommentWrite => (SIGNED, Some(Quota::of(20, 600))),
         LimitClass::CommentHide => (SIGNED, Some(Quota::of(120, 600))),
+        LimitClass::Staff => (Some(Quota::of(600, 60)), None),
     };
     ClassLimits { client, account }
 }
@@ -456,6 +459,10 @@ pub struct Config {
     pub shutdown_timeout: Duration,
     /// Hosted storage, or `None` when it is off.
     pub hosted: Option<HostedConfig>,
+    /// `WS_STAFF_FIRST_OWNER_KEY`: the staff key of the first owner, as
+    /// [`ws_staff::parse_staff_key`] reads it. The hub enrols it at start
+    /// while it has no staff member, see [`ws_staff::enrol_first_owner`].
+    pub first_owner: Option<VerifyingKey>,
 }
 
 /// The path the hub serves its hosted provider under. The base URL must
@@ -594,8 +601,22 @@ impl Config {
                 "WS_API_SHUTDOWN_TIMEOUT_SECS",
                 Self::DEFAULT_SHUTDOWN_TIMEOUT,
             )?,
+            first_owner: first_owner(vars)?,
         })
     }
+}
+
+const FIRST_OWNER_KEY: &str = "WS_STAFF_FIRST_OWNER_KEY";
+
+fn first_owner(vars: &Vars<'_>) -> Result<Option<VerifyingKey>, ConfigError> {
+    vars.get(FIRST_OWNER_KEY)
+        .map(|text| {
+            ws_staff::parse_staff_key(&text).ok_or_else(|| ConfigError {
+                var: FIRST_OWNER_KEY,
+                reason: "is not an ML-DSA-65 verifying key in base64url without padding".to_owned(),
+            })
+        })
+        .transpose()
 }
 
 const STORAGE_DIR: &str = "WS_STORAGE_DIR";

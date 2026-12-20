@@ -11,8 +11,8 @@ use ws_protocol::{
     identity::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
         HttpRequest, REQUEST_CONTEXT, RequestNonce, RequestSignature, SIGNATURE_BLOCK_HEADER_LEN,
-        SignOut, SignedAccountDeletion, SignedDeviceCertificate, SignedDeviceRevocation,
-        SignedSignOut, VerifiedRequest, canonical_request,
+        STAFF_REQUEST_CONTEXT, SignOut, SignedAccountDeletion, SignedDeviceCertificate,
+        SignedDeviceRevocation, SignedSignOut, VerifiedRequest, canonical_request,
     },
     limits::{MAX_EXTENSION_LEN, MAX_SIGNATURE_HEADER_LEN},
 };
@@ -203,9 +203,10 @@ fn identity_type_codes_contexts_and_parameter_sets() {
     );
     let mut contexts: Vec<&[u8]> = table.iter().map(|t| t.3.as_bytes()).collect();
     contexts.push(REQUEST_CONTEXT.as_bytes());
+    contexts.push(STAFF_REQUEST_CONTEXT.as_bytes());
     contexts.sort_unstable();
     contexts.dedup();
-    assert_eq!(contexts.len(), 10);
+    assert_eq!(contexts.len(), 11);
 }
 
 #[test]

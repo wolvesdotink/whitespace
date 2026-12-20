@@ -638,9 +638,13 @@ fn every_documented_route_has_a_class_and_documents_429() {
                 spending.insert(class);
             }
             // A signed route outside such a class is account creation,
-            // whose account does not exist yet.
+            // whose account does not exist yet, or a staff route, whose
+            // signer is no account.
             if signed && !spends {
-                assert_eq!(class, LimitClass::AccountCreation, "{method} {path}");
+                assert!(
+                    matches!(class, LimitClass::AccountCreation | LimitClass::Staff),
+                    "{method} {path}"
+                );
             }
         }
     }

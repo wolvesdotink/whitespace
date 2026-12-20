@@ -113,6 +113,7 @@ ws-imaging = { path = "crates/ws-imaging" }
 ws-media = { path = "crates/modules/media" }
 ws-profiles = { path = "crates/modules/profiles" }
 ws-social = { path = "crates/modules/social" }
+ws-staff = { path = "crates/modules/staff" }
 ws-posts = { path = "crates/modules/posts" }
 ws-directory = { path = "crates/modules/directory" }
 ws-comments = { path = "crates/modules/comments" }

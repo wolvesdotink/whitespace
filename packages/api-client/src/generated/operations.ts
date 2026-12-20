@@ -397,5 +397,13 @@ export const operationTable = {
         "200": "json"
       }
     }
+  },
+  "/staff/me": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
   }
 } as const;
