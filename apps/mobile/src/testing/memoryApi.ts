@@ -45,6 +45,7 @@ type Method = Exclude<
   | "abandonPost"
   | "pendingStore"
   | "signComment"
+  | "signStory"
   | "storyTime"
 >;
 
@@ -212,6 +213,8 @@ export function memoryApi(
   const signedComments = new Map<string, { postId: string; text: string }>();
   /** The signal of each read of comments, in order. */
   const commentSignals: AbortSignal[] = [];
+  /** What each signed story says, by its id. */
+  const signedStories = new Map<string, { text: string; language: string | null }>();
   /** The signal of each read of stories, in order. */
   const storySignals: AbortSignal[] = [];
   /** The addresses of decoded images the app released, in order. */
@@ -408,6 +411,50 @@ export function memoryApi(
       return { ok: true, value: { stories, failed: false } };
     },
     storyTime: () => state.time,
+    signStory: (text, language) => {
+      // The id stands for the signed bytes: the same text signed twice is
+      // two stories, as with a real signature's creation time.
+      const id = `story-${signedStories.size + 1}`;
+      signedStories.set(id, { text: constructText(text), language });
+      return {
+        ok: true,
+        value: {
+          envelope: new Uint8Array(),
+          storyId: new Uint8Array(33),
+          storyIdText: id,
+          body: { story: id },
+        },
+      };
+    },
+    publishStory: async (signed) => {
+      const id = signed.storyIdText;
+      requests.push(`PUT /stories/${id}`);
+      // A queued refusal comes before the hub holds the story.
+      const answer = await queued<null>("publishStory");
+      if (answer?.ok === false) return answer;
+      const own = state.stories.get(OWN) ?? [];
+      const { text, language } = signedStories.get(id) ?? { text: "", language: null };
+      if (!own.some((story) => story.id === id)) {
+        const at = state.time;
+        state.stories.set(OWN, [
+          ...own,
+          { id, account: OWN, text, language, publishedAt: at, expiresAt: at + 86400 },
+        ]);
+      }
+      return { ok: true, value: null };
+    },
+    deleteStory: async (storyId) => {
+      requests.push(`DELETE /stories/${storyId}`);
+      const answer = queued<null>("deleteStory");
+      if (answer !== undefined) return answer;
+      for (const [account, stories] of state.stories) {
+        state.stories.set(
+          account,
+          stories.filter((story) => story.id !== storyId),
+        );
+      }
+      return { ok: true, value: null };
+    },
     readComments: async (postId, cursor, signal) => {
       if (!isPostId(postId)) return { ok: true, value: null };
       requests.push(`GET /comments/by-post/${postId}`);
