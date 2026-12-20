@@ -506,9 +506,17 @@ export const staffProblemCodes = [
   "expired",
   "replayed",
   "missing_permission",
+  "malformed",
+  "not_found",
+  "key_unavailable",
+  "member_revoked",
+  "last_owner",
 ] as const;
 
-/** A `code` of a staff request, for `/staff/...` and every route that takes one. */
+/**
+ * A `code` of a staff request, for `/staff/...` and every route that takes one.
+ * The first five can answer any staff request; the rest only the staff routes.
+ */
 export type StaffProblemCode = (typeof staffProblemCodes)[number];
 
 /**

@@ -364,6 +364,7 @@ pub fn state(
     AppState::new(pool)
         .with_request_verifier(IdentityVerifier::new(audience))
         .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
+        .with_staff_log(ws_staff::Log)
         .with_key_directory(IdentityDirectory::new())
         .with_key_records(IdentityDirectory::new())
         .with_account_standing(IdentityDirectory::new())
@@ -486,11 +487,14 @@ pub struct Started {
 /// Starts the hub's keys and, with `hosted`, hosted storage, in the order
 /// [`run`] needs before it serves:
 ///
-/// 1. With `hosted`, it claims the provider state with [`hosted::claim`],
+/// 1. With `first_owner`, the key of `WS_STAFF_FIRST_OWNER_KEY`, it enrols
+///    the first owner while the hub has no staff member, and changes
+///    nothing after that.
+/// 2. With `hosted`, it claims the provider state with [`hosted::claim`],
 ///    on the provider pool `hosted` gives. If another process holds the
 ///    claim, the start fails here, before it changes anything of the key
 ///    directory, so the process that holds the claim keeps serving.
-/// 2. It checks the hub's keys and activates the configuration as
+/// 3. It checks the hub's keys and activates the configuration as
 ///    [`load_hub_keys`] does. With `hosted`, the activation transaction
 ///    also runs [`hosted::grant_key_check`] before it activates, so a
 ///    refused grant key leaves the last working keys and the superseded
@@ -498,20 +502,25 @@ pub struct Started {
 ///    start stored a new certificate, which marks it unusable as every
 ///    working-key refusal that stores one does. On a refusal it releases
 ///    the claim.
-/// 3. With `hosted`, it starts the provider with [`hosted::Claimed::start`]:
+/// 4. With `hosted`, it starts the provider with [`hosted::Claimed::start`]:
 ///    a metering step, restart recovery, then the sweep. A metering step
 ///    that fails every try is logged and does not stop the start.
 ///
 /// # Errors
 ///
-/// What [`load_hub_keys`] fails with, and [`RunError::Hosted`] if hosted
-/// storage fails to claim or to start.
+/// What [`load_hub_keys`] fails with, [`RunError::Database`] if the first
+/// owner cannot be enrolled, and [`RunError::Hosted`] if hosted storage
+/// fails to claim or to start.
 pub async fn start_hub(
     pool: &PgPool,
     clock: &dyn KeyDirectory,
     settings: HubKeySettings,
+    first_owner: Option<&VerifyingKey>,
     hosted: Option<(&HostedConfig, PgPool)>,
 ) -> Result<Started, RunError> {
+    if let Some(key) = first_owner {
+        enrol_first_owner(pool, key).await?;
+    }
     let claimed = match hosted {
         None => None,
         Some((config, provider_pool)) => {
@@ -821,11 +830,26 @@ pub async fn serve_until(
 }
 
 /// Applies `WS_STAFF_FIRST_OWNER_KEY`: enrols its key as the first owner
-/// while the hub has no staff member, and changes nothing after that.
+/// while the hub has no staff member, and changes nothing after that. It
+/// logs the staff id of the key's member, which the owner signs with.
 async fn enrol_first_owner(pool: &PgPool, key: &VerifyingKey) -> Result<(), RunError> {
+    let hex = |staff: ws_core::StaffId| -> String {
+        staff
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
     match ws_staff::enrol_first_owner(pool, key).await? {
-        ws_staff::FirstOwner::Enrolled(_) => info!("the first owner is enrolled"),
-        ws_staff::FirstOwner::Recorded(_) => {}
+        ws_staff::FirstOwner::Enrolled(staff) => {
+            info!(staff = hex(staff), "the first owner is enrolled");
+        }
+        ws_staff::FirstOwner::Recorded(staff) => {
+            info!(
+                staff = hex(staff),
+                "WS_STAFF_FIRST_OWNER_KEY is a staff key"
+            );
+        }
         ws_staff::FirstOwner::StaffExist => {
             warn!(
                 "WS_STAFF_FIRST_OWNER_KEY names a key that is not a staff key, and staff exist: it enrols nobody"
@@ -886,13 +910,6 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         return Ok(());
     }
 
-    if let Some(key) = &config.first_owner
-        && let Err(err) = enrol_first_owner(&pool, key).await
-    {
-        close_pool(&pool).await;
-        return Err(err);
-    }
-
     let settings = HubKeySettings {
         root_key: config.root_key,
         certificates: config.certificates,
@@ -915,7 +932,15 @@ pub async fn run(config: Config) -> Result<(), RunError> {
                 Some((hosted_config, provider_pool))
             }
         };
-        start_hub(&pool, &IdentityDirectory::new(), settings, hosted).await
+        let first_owner = config.first_owner.as_ref();
+        start_hub(
+            &pool,
+            &IdentityDirectory::new(),
+            settings,
+            first_owner,
+            hosted,
+        )
+        .await
     };
     let started = tokio::select! {
         () = shutdown.cancelled() => None,

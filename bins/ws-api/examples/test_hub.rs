@@ -418,8 +418,14 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         .connect(&url)
         .await?;
     let clock = ws_identity::IdentityDirectory::new();
-    let started =
-        ws_api::start_hub(&pool, &clock, settings, Some((&hosted, provider_pool))).await?;
+    let started = ws_api::start_hub(
+        &pool,
+        &clock,
+        settings,
+        None,
+        Some((&hosted, provider_pool)),
+    )
+    .await?;
     let stored = started.hosted.ok_or("hosted storage did not start")?;
     let reviewer = comment_reviewer()?;
     let state = ws_api::with_hosted_media(

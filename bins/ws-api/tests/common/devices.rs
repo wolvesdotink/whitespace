@@ -138,6 +138,7 @@ impl Setup {
             Some((config, provider_pool)),
             None,
             Some((clock, costs_clock)),
+            None,
         )
         .await;
         (
@@ -152,7 +153,14 @@ impl Setup {
         hosted: Option<(&HostedConfig, PgPool)>,
         limit_clock: Option<Arc<dyn ws_api::rate_limit::Clock>>,
     ) -> (Self, Option<Hosted>) {
-        Self::build_with(pool, limits, hosted, limit_clock, None).await
+        Self::build_with(pool, limits, hosted, limit_clock, None, None).await
+    }
+
+    /// An app started with `WS_STAFF_FIRST_OWNER_KEY` set to `owner`.
+    pub async fn start_with_owner(pool: PgPool, owner: &ws_crypto::VerifyingKey) -> Self {
+        Self::build_with(pool, Limits::default(), None, None, None, Some(owner))
+            .await
+            .0
     }
 
     async fn build_with(
@@ -161,6 +169,7 @@ impl Setup {
         hosted: Option<(&HostedConfig, PgPool)>,
         limit_clock: Option<Arc<dyn ws_api::rate_limit::Clock>>,
         clocks: Option<(ws_storage::ManualClock, Arc<ws_costs::ManualClock>)>,
+        first_owner: Option<&ws_crypto::VerifyingKey>,
     ) -> (Self, Option<Hosted>) {
         let (provider_clock, costs) = match clocks {
             Some((provider, costs)) => (Some(provider), ws_costs::Costs::with_clock(costs)),
@@ -200,7 +209,7 @@ impl Setup {
             media_key,
             directory,
             hosted,
-        } = ws_api::start_hub(&pool, &clock, settings, hosted)
+        } = ws_api::start_hub(&pool, &clock, settings, first_owner, hosted)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let hosted = match manual {

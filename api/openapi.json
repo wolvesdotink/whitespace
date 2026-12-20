@@ -5039,6 +5039,176 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/staff/keys/{key_id}": {
+      "delete": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Revokes a staff key, at once. Revoking it again changes nothing.\nRequires `manage_staff`.",
+        "operationId": "revoke_key",
+        "parameters": [
+          {
+            "name": "key_id",
+            "in": "path",
+            "description": "The key id, 64 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The key is revoked."
+          },
+          "400": {
+            "description": "`malformed`: the key id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no staff key has this key id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_owner`: no current owner would remain.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/staff/log": {
+      "get": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "A page of the staff log, newest first, with the hash of the newest\nentry. Requires `read_staff_log`.",
+        "operationId": "read_log",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only entries with a smaller seq: the seq of the last entry of the page before.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 100 entries, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the query does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/staff/me": {
       "get": {
         "tags": [
@@ -5059,6 +5229,448 @@
           },
           "401": {
             "description": "`not_staff`: the request is not signed by a current staff key, one answer whatever the reason. `not_yet_valid`, `expired`: the signature's time is outside the clock skew. `replayed`: the hub accepted this request already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/staff/members": {
+      "get": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Every staff member with their roles and keys. Requires `manage_staff`.",
+        "operationId": "members",
+        "responses": {
+          "200": {
+            "description": "Every staff member.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      },
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Enrols a staff member with one staff key and a set of roles. Enrolling\na current key again answers its member and changes nothing. Requires\n`manage_staff`.",
+        "operationId": "enrol",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMember"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The member's staff id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Enrolled"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body or its key does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`key_unavailable`: the key was revoked.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/staff/members/{staff}": {
+      "delete": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Revokes a staff member with all their keys, at once. Revoking them\nagain changes nothing. Requires `manage_staff`.",
+        "operationId": "revoke_member",
+        "parameters": [
+          {
+            "name": "staff",
+            "in": "path",
+            "description": "The staff id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The member is revoked."
+          },
+          "400": {
+            "description": "`malformed`: the staff id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no member has this staff id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_owner`: no current owner would remain.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/staff/members/{staff}/keys": {
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Adds a staff key to a member: a second device, or a replacement.\nAdding a key the member holds already changes nothing. Requires\n`manage_staff`.",
+        "operationId": "add_key",
+        "parameters": [
+          {
+            "name": "staff",
+            "in": "path",
+            "description": "The staff id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The key id of the key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyAdded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the staff id, the body or its key does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no member has this staff id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`member_revoked`: the member is revoked. `key_unavailable`: the key belongs to another member or was revoked.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/staff/members/{staff}/roles": {
+      "put": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Sets every role of a staff member, effective for their next request.\nRequires `manage_staff`.",
+        "operationId": "set_roles",
+        "parameters": [
+          {
+            "name": "staff",
+            "in": "path",
+            "description": "The staff id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Roles"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The member holds exactly these roles."
+          },
+          "400": {
+            "description": "`malformed`: the staff id or the body does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no member has this staff id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`member_revoked`: the member is revoked. `last_owner`: no current owner would remain.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5606,6 +6218,19 @@
           }
         }
       },
+      "Enrolled": {
+        "type": "object",
+        "description": "The answer to an enrolment.",
+        "required": [
+          "staff"
+        ],
+        "properties": {
+          "staff": {
+            "type": "string",
+            "description": "The staff id of the member, 32 lowercase hex digits."
+          }
+        }
+      },
       "EntryKind": {
         "type": "string",
         "description": "What an entry is: a cost, or a correction of one.",
@@ -5812,6 +6437,19 @@
           }
         }
       },
+      "KeyAdded": {
+        "type": "object",
+        "description": "The answer to adding a staff key.",
+        "required": [
+          "key_id"
+        ],
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "The key id of the key, 64 lowercase hex digits."
+          }
+        }
+      },
       "KeyStandingView": {
         "type": "object",
         "description": "The key standing answer of one device key.",
@@ -5912,6 +6550,33 @@
           }
         }
       },
+      "ListedKey": {
+        "type": "object",
+        "description": "A staff key of a member.",
+        "required": [
+          "key_id",
+          "enrolled_at"
+        ],
+        "properties": {
+          "enrolled_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the key was enrolled, in seconds since the Unix epoch."
+          },
+          "key_id": {
+            "type": "string",
+            "description": "The key id, 64 lowercase hex digits."
+          },
+          "revoked_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the key was revoked, or null."
+          }
+        }
+      },
       "LocationView": {
         "type": "object",
         "description": "A provider that serves an object.",
@@ -5927,6 +6592,71 @@
           "provider_id": {
             "type": "string",
             "description": "The provider id, 64 lowercase hex digits."
+          }
+        }
+      },
+      "LogEntry": {
+        "type": "object",
+        "description": "An entry of the staff log.",
+        "required": [
+          "seq",
+          "at",
+          "action",
+          "resource",
+          "hash"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/StaffAction",
+            "description": "What they did."
+          },
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The staff id of who acted, or null for the hub itself."
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub wrote it, in seconds since the Unix epoch."
+          },
+          "hash": {
+            "type": "string",
+            "description": "The hash of the entry, 64 lowercase hex digits."
+          },
+          "resource": {
+            "type": "string",
+            "description": "The staff id or the key id the action was done to, in hex."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The entry's place in the chain, from 1."
+          }
+        }
+      },
+      "LogPage": {
+        "type": "object",
+        "description": "A page of the staff log.",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogEntry"
+            },
+            "description": "Up to 100 entries, newest first."
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The hash of the newest entry of the log, 64 lowercase hex digits,\nor null while the log is empty."
           }
         }
       },
@@ -6003,6 +6733,65 @@
           "staff": {
             "type": "string",
             "description": "The staff id, 32 lowercase hex digits."
+          }
+        }
+      },
+      "Member": {
+        "type": "object",
+        "description": "A staff member. The hub stores no name or other personal data of\nstaff.",
+        "required": [
+          "staff",
+          "roles",
+          "enrolled_at",
+          "keys"
+        ],
+        "properties": {
+          "enrolled_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the member was enrolled, in seconds since the Unix epoch."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListedKey"
+            },
+            "description": "The member's staff keys, in the order they were enrolled."
+          },
+          "revoked_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the member was revoked, or null."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            },
+            "description": "The roles, in role order."
+          },
+          "staff": {
+            "type": "string",
+            "description": "The staff id, 32 lowercase hex digits."
+          }
+        }
+      },
+      "MemberList": {
+        "type": "object",
+        "description": "The staff members.",
+        "required": [
+          "members"
+        ],
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            },
+            "description": "Every member, revoked ones too, in the order they were enrolled."
           }
         }
       },
@@ -6107,6 +6896,20 @@
           }
         }
       },
+      "NewKey": {
+        "type": "object",
+        "description": "The body that adds a staff key to a member.",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The staff key, encoded as in an enrolment."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewManifest": {
         "type": "object",
         "description": "A manifest to register.",
@@ -6117,6 +6920,28 @@
           "manifest": {
             "type": "string",
             "description": "The manifest envelope the creator's device key signed, structure\ntype 1 of docs/protocol/storage.md, in base64url without padding."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewMember": {
+        "type": "object",
+        "description": "The body of an enrolment.",
+        "required": [
+          "key",
+          "roles"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The new member's staff key, which they made on their own device: the\nencoded ML-DSA-65 verifying key in base64url without padding."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            },
+            "description": "The roles they get."
           }
         },
         "additionalProperties": false
@@ -6790,6 +7615,23 @@
           "auditor"
         ]
       },
+      "Roles": {
+        "type": "object",
+        "description": "The body that sets a member's roles.",
+        "required": [
+          "roles"
+        ],
+        "properties": {
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            },
+            "description": "Every role the member holds from now on."
+          }
+        },
+        "additionalProperties": false
+      },
       "RootKeyView": {
         "type": "object",
         "description": "The root key statement of an account.",
@@ -6814,6 +7656,18 @@
         "type": "string",
         "format": "binary",
         "description": "The body of a sealed export in the API description: bytes, not text.\nThe requesting device decrypts the sealed records with its\ndecapsulation key."
+      },
+      "StaffAction": {
+        "type": "string",
+        "description": "What a staff action did: the closed set of action names of the staff\nlog. A module that logs a new kind of action adds it here.",
+        "enum": [
+          "enrol_first_owner",
+          "enrol_member",
+          "add_key",
+          "set_roles",
+          "revoke_key",
+          "revoke_member"
+        ]
       },
       "UsageDay": {
         "type": "object",
