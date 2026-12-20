@@ -8,7 +8,7 @@
 //!   body and signs device certificates, revocations and the deletion of
 //!   the account.
 //! - [`Session`]: one device key, fixed to one account and one hub. Signs
-//!   API requests, media manifests, posts and its own sign-out.
+//!   API requests, media manifests, posts, comments and its own sign-out.
 //! - [`ViewerState`]: what a viewer keeps across restarts to verify what
 //!   the hub serves: hub keys, root key pins, revocation evidence and a
 //!   time floor.
@@ -120,6 +120,47 @@ pub struct SignedManifest {
     pub manifest_id_text: String,
     /// The JSON body: `{"manifest":"<base64url>"}`.
     pub body: String,
+}
+
+/// A signed comment: the envelope, its comment id and the JSON body of
+/// `PUT /comments/{comment_id}` without `replaces`, which the hub keeps
+/// outside the signed bytes (comments section 5.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedComment {
+    /// The envelope bytes.
+    pub envelope: Vec<u8>,
+    /// The comment id: the content id of the envelope, 33 bytes.
+    pub comment_id: Vec<u8>,
+    /// The comment id as the hub's paths write it: 66 lowercase hex digits.
+    pub comment_id_text: String,
+    /// The JSON body: `{"comment":"<base64url>"}`.
+    pub body: String,
+}
+
+/// A comment that passed its checks, with what a client shows of it: every
+/// check of comments section 9 for a published comment
+/// ([`ViewerState::verify_comment`]), or the signature of this device for
+/// one of its own ([`Session::open_own_comment`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedComment {
+    /// The comment id, 66 lowercase hex digits.
+    pub comment_id_text: String,
+    /// The post id of the post it answers, 66 lowercase hex digits.
+    pub post_id_text: String,
+    /// The writer's account id, 32 lowercase hex digits.
+    pub account_text: String,
+    /// The key id of the device key that signed the comment.
+    pub signer_key_id: Vec<u8>,
+    /// When the writer's device says it made the comment.
+    pub created_at: u64,
+    /// When the hub first received the comment, from the signed record.
+    /// `None` for one of this device's own comments, which carries no
+    /// record.
+    pub received_at: Option<u64>,
+    /// The language of the text, a lowercase BCP 47 tag.
+    pub language: Option<String>,
+    /// The text.
+    pub text: String,
 }
 
 /// What a block of a verified post is.

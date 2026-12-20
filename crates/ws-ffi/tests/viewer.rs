@@ -5,7 +5,9 @@ mod support;
 
 use std::path::PathBuf;
 
-use support::{Boundary, Fixture, MAX_JS_TIME, NOW};
+use serde_json::Value;
+use support::{Boundary, CommentAnswers, Fixture, MAX_JS_TIME, NOW, unhex};
+use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_ffi::{BlockKind, ErrorCode, ViewerState};
 
 fn code<T: core::fmt::Debug>(result: ws_ffi::Result<T>) -> ErrorCode {
@@ -394,4 +396,113 @@ fn a_post_with_an_image_verifies_with_its_manifest_only() {
         NOW,
     );
     assert!(without.is_err());
+}
+
+/// One case of the record vectors of the comments protocol: what the hub
+/// served and what a viewer must conclude.
+struct CommentCase {
+    name: String,
+    case: Value,
+    record: Vec<u8>,
+    comment: Vec<u8>,
+}
+
+#[test]
+fn comments_verify_as_the_vectors_say_against_signed_answers() {
+    const VECTORS: &str = include_str!("../../ws-protocol/tests/vectors/comments-v1.json");
+    let v: Value = serde_json::from_str(VECTORS).unwrap();
+    let key = |name: &str| {
+        let seed: [u8; 32] = unhex(v["keys"][name]["seed"].as_str().unwrap())
+            .try_into()
+            .unwrap();
+        SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &seed)
+    };
+    let (media, device) = (key("hub-media"), key("creator"));
+    let named = |list: &str, name: &Value| {
+        v[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == *name)
+            .unwrap()
+            .clone()
+    };
+    let revoked_at = |case: &Value, key: &str| {
+        let answers = case["directory"].as_array().unwrap().iter();
+        answers.clone().find(|a| a["key"] == key).unwrap()["revoked_at"].as_u64()
+    };
+    let cases: Vec<CommentCase> = v["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| CommentCase {
+            name: case["name"].as_str().unwrap().to_owned(),
+            record: unhex(case["record"].as_str().unwrap()),
+            comment: unhex(
+                named("comments", &case["comment"])["envelope"]
+                    .as_str()
+                    .unwrap(),
+            ),
+            case: case.clone(),
+        })
+        .collect();
+    for CommentCase {
+        name,
+        case,
+        record,
+        comment,
+    } in cases
+    {
+        let now = case["now"].as_u64().unwrap();
+        // A viewer always asks for the comments of one post.
+        let requested = case["requested_post"].as_str().unwrap_or("post");
+        let requested = unhex(v["posts"][requested]["id"].as_str().unwrap());
+        let answers = CommentAnswers::build(
+            &media,
+            revoked_at(&case, "hub-media"),
+            &device,
+            revoked_at(&case, "creator"),
+            now,
+        );
+        let state = ViewerState::new(&answers.hub_root_key).unwrap();
+        for certificate in &answers.hub_key_certificates {
+            state.add_hub_key_certificate(certificate, now).unwrap();
+        }
+        state
+            .pin_root_key(answers.account.as_bytes(), &answers.root_key_statement, now)
+            .unwrap();
+        let result =
+            state.verify_comment(&record, &comment, vec![answers.standing], &requested, now);
+        let expected = &case["expected"];
+        if expected["result"] == "error" {
+            assert_eq!(
+                Some(code(result).as_str()),
+                expected["code"].as_str(),
+                "{name}"
+            );
+            continue;
+        }
+        let shown = result.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (record, fields) = (&expected["contents"], &expected["comment"]);
+        assert_eq!(shown.comment_id_text, record["comment"], "{name}");
+        assert_eq!(shown.post_id_text, fields["post"], "{name}");
+        assert_eq!(shown.account_text, fields["account"], "{name}");
+        assert_eq!(shown.text, fields["text"], "{name}");
+        assert_eq!(
+            shown.language.as_deref(),
+            fields["language"].as_str(),
+            "{name}"
+        );
+        assert_eq!(
+            Some(shown.created_at),
+            fields["created_at"].as_u64(),
+            "{name}"
+        );
+        assert_eq!(shown.received_at, record["received_at"].as_u64(), "{name}");
+        assert_eq!(
+            shown.signer_key_id,
+            ws_protocol::KeyId::of(device.verifying_key()).as_bytes(),
+            "{name}"
+        );
+    }
 }

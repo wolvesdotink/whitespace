@@ -761,6 +761,22 @@ export class Session {
         return ret !== 0;
     }
     /**
+     * Opens a comment this device signed.
+     * @param {Uint8Array | number[]} envelope
+     * @param {number} device_time
+     * @returns {VerifiedComment}
+     */
+    openOwnComment(envelope, device_time) {
+        const val2 = +device_time;
+        const ptr0 = passArray8ToWasm0(envelope, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.session_openOwnComment(this.__wbg_ptr, ptr0, len0, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return VerifiedComment.__wrap(ret[0]);
+    }
+    /**
      * Loads a session from its stored form. The buffer is wiped.
      *
      * The public hub key comes first. The generated glue copies the
@@ -788,6 +804,36 @@ export class Session {
             throw takeFromExternrefTable0(ret[1]);
         }
         return Session.__wrap(ret[0]);
+    }
+    /**
+     * Signs a comment on a post.
+     * @param {Uint8Array | number[]} post_id
+     * @param {string} text
+     * @param {string | null | undefined} language
+     * @param {number} created_at
+     * @returns {SignedComment}
+     */
+    signComment(post_id, text, language, created_at) {
+        const val4 = +created_at;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(post_id, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = isLikeNone(language) ? 0 : passStringToWasm0(language, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.session_signComment(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SignedComment.__wrap(ret[0]);
     }
     /**
      * Signs the media manifest of the draft's originals at `provider`.
@@ -884,6 +930,81 @@ export class Session {
     }
 }
 if (Symbol.dispose) Session.prototype[Symbol.dispose] = Session.prototype.free;
+
+/**
+ * A signed comment.
+ */
+export class SignedComment {
+    static __wrap(ptr) {
+        const obj = Object.create(SignedComment.prototype);
+        obj.__wbg_ptr = ptr;
+        SignedCommentFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        SignedCommentFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_signedcomment_free(ptr, 0);
+    }
+    /**
+     * The JSON body.
+     * @returns {string}
+     */
+    get body() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.signedcomment_body(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The comment id in hex.
+     * @returns {string}
+     */
+    get commentIdText() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.signedcomment_commentIdText(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The comment id, 33 bytes.
+     * @returns {Uint8Array}
+     */
+    get commentId() {
+        const ret = wasm.signedcomment_commentId(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The envelope.
+     * @returns {Uint8Array}
+     */
+    get envelope() {
+        const ret = wasm.signedcomment_envelope(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+}
+if (Symbol.dispose) SignedComment.prototype[Symbol.dispose] = SignedComment.prototype.free;
 
 /**
  * A signed media manifest.
@@ -1083,6 +1204,132 @@ export class SignedStatement {
     }
 }
 if (Symbol.dispose) SignedStatement.prototype[Symbol.dispose] = SignedStatement.prototype.free;
+
+/**
+ * A verified comment, with its times checked by [`number`].
+ */
+export class VerifiedComment {
+    static __wrap(ptr) {
+        const obj = Object.create(VerifiedComment.prototype);
+        obj.__wbg_ptr = ptr;
+        VerifiedCommentFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        VerifiedCommentFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_verifiedcomment_free(ptr, 0);
+    }
+    /**
+     * The writer's account id in hex.
+     * @returns {string}
+     */
+    get accountText() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.verifiedcomment_accountText(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The comment id in hex.
+     * @returns {string}
+     */
+    get commentIdText() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.verifiedcomment_commentIdText(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * When the writer's device says it made the comment.
+     * @returns {number}
+     */
+    get createdAt() {
+        const ret = wasm.verifiedcomment_createdAt(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The language tag, if any.
+     * @returns {string | undefined}
+     */
+    get language() {
+        const ret = wasm.verifiedcomment_language(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * The post id in hex.
+     * @returns {string}
+     */
+    get postIdText() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.verifiedcomment_postIdText(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * When the hub first received the comment, from its record.
+     * @returns {number | undefined}
+     */
+    get receivedAt() {
+        const ret = wasm.verifiedcomment_receivedAt(this.__wbg_ptr);
+        return ret[0] === 0 ? undefined : ret[1];
+    }
+    /**
+     * The key id of the signing device key.
+     * @returns {Uint8Array}
+     */
+    get signerKeyId() {
+        const ret = wasm.verifiedcomment_signerKeyId(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The text.
+     * @returns {string}
+     */
+    get text() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.verifiedcomment_text(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) VerifiedComment.prototype[Symbol.dispose] = VerifiedComment.prototype.free;
 
 /**
  * A verified post, with its times checked by [`number`].
@@ -1426,6 +1673,40 @@ export class ViewerState {
         return ViewerState.__wrap(ret[0]);
     }
     /**
+     * Verifies a published comment.
+     * @param {Uint8Array | number[]} record
+     * @param {Uint8Array | number[]} comment
+     * @param {Uint8Array[]} standings
+     * @param {Uint8Array | number[]} requested_post
+     * @param {number} system_time
+     * @returns {VerifiedComment}
+     */
+    verifyComment(record, comment, standings, requested_post, system_time) {
+        const val5 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+        try {
+            ptr0 = passArray8ToWasm0(record, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(comment, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArray8ToWasm0(requested_post, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyComment(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, val5);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return VerifiedComment.__wrap(ret[0]);
+    }
+    /**
      * Verifies a published post.
      * @param {Uint8Array | number[]} record
      * @param {Uint8Array | number[]} post
@@ -1726,6 +2007,9 @@ const RootKeyFinalization = (typeof FinalizationRegistry === 'undefined')
 const SessionFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_session_free(ptr, 1));
+const SignedCommentFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_signedcomment_free(ptr, 1));
 const SignedManifestFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_signedmanifest_free(ptr, 1));
@@ -1735,6 +2019,9 @@ const SignedPostFinalization = (typeof FinalizationRegistry === 'undefined')
 const SignedStatementFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_signedstatement_free(ptr, 1));
+const VerifiedCommentFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_verifiedcomment_free(ptr, 1));
 const VerifiedPostFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_verifiedpost_free(ptr, 1));

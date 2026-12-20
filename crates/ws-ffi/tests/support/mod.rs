@@ -633,3 +633,80 @@ impl Boundary {
         })
     }
 }
+
+/// The signed directory answers a viewer needs for one case of the
+/// comments vectors, made around keys of those vectors: the hub's
+/// certificates of its directory key and of `media`, revoked at
+/// `media_revoked_at` if given, and a standing of `device` for the
+/// fixture's account, revoked at `device_revoked_at` if given, answered at
+/// `now`.
+pub struct CommentAnswers {
+    pub hub_root_key: Vec<u8>,
+    pub hub_key_certificates: Vec<Vec<u8>>,
+    pub account: AccountId,
+    pub root_key_statement: Vec<u8>,
+    pub standing: Vec<u8>,
+}
+
+impl CommentAnswers {
+    pub fn build(
+        media: &SigningKey,
+        media_revoked_at: Option<u64>,
+        device: &SigningKey,
+        device_revoked_at: Option<u64>,
+        now: u64,
+    ) -> Self {
+        let k = Keys::new();
+        let certificate = |role, key: &SigningKey, state| {
+            let certificate = HubKeyCertificate::new(
+                role,
+                key.verifying_key(),
+                at(now, -86_400),
+                at(now, 30 * 86_400),
+                state,
+            )
+            .unwrap();
+            envelope(
+                StructureType::HubKeyCertificate,
+                &certificate.to_payload_bytes().unwrap(),
+                &k.hub_root,
+            )
+        };
+        let media_state = media_revoked_at.map_or(HubKeyState::Active, |r| {
+            HubKeyState::Revoked(UnixTime::from_secs(r))
+        });
+        let revocation = device_revoked_at.map(|r| {
+            let revocation =
+                DeviceRevocation::new(k.account, KeyId::of(device.verifying_key()), at(r, -10));
+            let signed = SignedDeviceRevocation::from_bytes(&envelope(
+                StructureType::DeviceRevocation,
+                &revocation.to_payload_bytes().unwrap(),
+                &k.account_root,
+            ))
+            .unwrap();
+            (UnixTime::from_secs(r), Revocation::Device(signed))
+        });
+        let standing = KeyStanding::new(
+            k.account,
+            at(now, 0),
+            at(now, -2_900),
+            k.certificate(now, device),
+            revocation,
+        )
+        .unwrap();
+        Self {
+            hub_root_key: k.hub_root.verifying_key().as_bytes().to_vec(),
+            hub_key_certificates: vec![
+                certificate(HubKeyRole::Directory, &k.directory, HubKeyState::Active),
+                certificate(HubKeyRole::Media, media, media_state),
+            ],
+            account: k.account,
+            root_key_statement: k.root_key_statement(now),
+            standing: envelope(
+                StructureType::KeyStanding,
+                &standing.to_payload_bytes().unwrap(),
+                &k.directory,
+            ),
+        }
+    }
+}
