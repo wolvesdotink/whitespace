@@ -5,5 +5,5 @@
     "lib": ["ES2023"],
     "types": []
   },
-  "include": ["src/**/*.ts", "messages/*.json"]
+  "include": ["src/**/*.ts", "messages/*.json", "messages/admin/*.json"]
 }
