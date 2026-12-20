@@ -24,7 +24,7 @@ One monorepo with a Cargo workspace for Rust and a pnpm workspace for the app.
 
 ```
 crates/
-  ws-core         Module trait, migrations, outbox, problem details, signed request interface
+  ws-core         Module trait, migrations, outbox, problem details, signed request interface, staff permission interface
   ws-app          the list of modules and the process setup both binaries share
   ws-crypto       ML-KEM, ML-DSA, AEAD, hashing behind one interface
   ws-protocol     storage, identity and posts protocols: manifests, grants, device certificates, signed requests, posts
