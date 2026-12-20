@@ -1,6 +1,6 @@
 # Whitespace moderation requests, version 1
 
-What a client sends to report content, what staff who moderate read and decide, and what the author of removed content reads. A report and a read of the statements are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report and case ids 32 digits, post ids 66. Times are seconds since the Unix epoch.
+What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, and what the reporter reads of the decision. A report, a read of the statements and a read of one's own reports are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report and case ids 32 digits, post ids 66. Times are seconds since the Unix epoch.
 
 ## 1. Reporting a post
 
@@ -23,6 +23,8 @@ The answer, 201 for a new report and 200 when the account reported this post in 
 ```json
 {"report_id": "3f0c...a1", "received_at": 1767225600}
 ```
+
+Section 7 gives what became of the report.
 
 | Code | Status | When |
 |---|---|---|
@@ -142,3 +144,24 @@ Letter (f) has no member for out-of-court settlement and the courts, which are t
 A statement never holds anything of the reports: not their number, text, category or time, a reporter's account, name or email address. It never names the moderator. A decision of no action is not listed, since it restricted nothing and would tell the author that someone reported them; nor is a removal with `withheld` false, which restricted nothing the author had not removed. Reading writes nothing, and no staff log entry.
 
 `invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one. A request signed by a key of a deleted account is refused as section 10 of [the identity protocol](identity.md) says, so an account deletion ends the reading.
+
+## 7. One's own reports and their decisions
+
+`GET /moderation/reports`, signed by an account, with the optional query `cursor`, the `next_cursor` of the page before. Each report the signer sent, newest first, reports of the same second by report id, 50 a page, with the decision of its case. The route names no account and answers only about the signer.
+
+```json
+{"reports": [{"report_id": "3f0c...a1", "received_at": 1767225600, "post_id": "01a4...9e",
+              "decision": {"decided_at": 1767229200, "outcome": "removed", "ground": "illegal",
+                           "automated": false, "complaint": "not_yet"}}],
+ "next_cursor": null}
+```
+
+`report_id` and `received_at` are what the confirmation of section 1 gave, `post_id` the post the report named. `decision` is null while the report's case is open. Once a moderator decides it: `decided_at`, `outcome` and `automated` as section 4 answers them; `ground`, for `removed`, whether the post was removed as illegal or as against the guideline, and null for `no_action`; `complaint` as in section 6, `not_yet` while the platform takes no complaint.
+
+This is the decision article 16(5) of the Digital Services Act asks the platform to send the reporter, with `complaint` for the redress and `automated` for article 16(6). As for a statement, a client MUST show beside each decided report that the reporter can turn to a certified out-of-court dispute settlement body (article 21) and to the courts; no client shows the list yet, and the hub tells no reporter that a decision arrived.
+
+A report the same account sends again while its case is open answers its first report (section 1), so each listed report has its own case. A report after a decision opens a new case, which gets a decision of its own. Every reporter of a case reads its decision on their own report.
+
+An entry never holds the post's author, another report of the case or their number, the case id, the moderator, the law, the rule, the moderator's explanation, whether the media was delisted, or the report's category, ground, explanation, name or email address. Reading writes nothing, and no staff log entry.
+
+`invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one. An account deletion takes the account off its reports, so nothing is left to list, and a request signed by a key of a deleted account is refused as section 10 of [the identity protocol](identity.md) says.
