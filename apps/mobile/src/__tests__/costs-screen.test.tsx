@@ -226,9 +226,13 @@ describe("a read that fails", () => {
   });
 
   it("at the rate limit, says how long to wait", async () => {
-    // The hub's Retry-After of 120 seconds, read when the answer arrived.
-    const retryAt = Math.floor(Date.now() / 1000) + 120;
-    await renderCosts(() => ({ kind: "rate_limited", retryAt }));
+    // The hub's Retry-After of 120 seconds, read when the answer arrived,
+    // on the fake clock that renderRouter turned on.
+    const now = Date.UTC(2026, 11, 1);
+    await renderCosts(() => {
+      jest.setSystemTime(now);
+      return { kind: "rate_limited", retryAt: now / 1000 + 120 };
+    });
     expect(await screen.findByText(/Try again in 2 minutes\.$/)).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: en["common.tryAgain"] })).toBeOnTheScreen();
   });
