@@ -389,6 +389,38 @@ jobs:
       - name: Export the web bundle
         run: pnpm --filter @whitespace/mobile export:web
 
+  # The servers declared in infra/: formatted, valid, and the validations
+  # of the pools' limits and the locations refuse what they should. No
+  # account and no token: `tofu test` plans against a mock of the provider.
+  # `tofu init` checks the provider against the hashes in the lock file.
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Keep in step with required_version in infra/versions.tf. The digest
+      # is the SHA-256 of the release archive, as the release's
+      # SHA256SUMS file gives it.
+      TOFU_VERSION: 1.13.12
+      TOFU_SHA256: febcebe26ebe2929634b30af516666aa37ca41a96d327c05282180e3f135eaa7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install OpenTofu from its checked release archive
+        run: |
+          name="tofu_${TOFU_VERSION}_linux_amd64"
+          mkdir -p "$RUNNER_TEMP/tofu"
+          cd "$RUNNER_TEMP/tofu"
+          curl --proto '=https' --tlsv1.2 -sSfLO \
+            "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/${name}.tar.gz"
+          echo "${TOFU_SHA256}  ${name}.tar.gz" | sha256sum --check --strict
+          tar -xzf "${name}.tar.gz" tofu
+          echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
+      - run: tofu fmt -check -recursive infra
+      - run: tofu -chdir=infra init -backend=false -input=false -lockfile=readonly
+      - run: tofu -chdir=infra validate
+      - run: tofu -chdir=infra test
+
   # The rules of scripts/rules.mjs and Biome: writing rules, literals the
   # secret scan rejects, clocks in tests, escape hatches. This is the only job
   # that runs Biome. The `rust` job runs rustfmt and clippy, so this runs the
