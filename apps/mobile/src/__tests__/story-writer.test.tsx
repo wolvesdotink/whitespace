@@ -59,24 +59,12 @@ it("signs once on a double press, says it is publishing, and opens the own stori
   expect(memory.requests).toEqual(["PUT /stories/story-1"]);
 });
 
-it("sends the same signed story again after a lost answer", async () => {
-  const memory = memoryApi();
-  memory.queue("publishStory", refused({ kind: "unreachable" }));
-  await renderWriter(memory);
-  await write();
-  await fireEvent.press(publishButton(en["storyWriter.publish"]));
-  expect(await screen.findByTestId("story-problem")).toHaveTextContent(en["problem.unreachable"]);
-  expect(screen.getByLabelText(en["storyWriter.label"])).toHaveDisplayValue(WORDS);
-  await fireEvent.press(publishButton(en["common.tryAgain"]));
-  expect(await screen.findByText("stories screen")).toBeOnTheScreen();
-  expect(memory.requests).toEqual(["PUT /stories/story-1", "PUT /stories/story-1"]);
-});
-
 it.each<[string, Problem, boolean]>([
   ["the text", { kind: "story_text", code: "invalid_characters" }, false],
   ["a story signed too long ago", { kind: "story_stale" }, false],
   ["a device the hub no longer accepts", { kind: "device_not_accepted" }, false],
   ["a deleted account", { kind: "account_deleted" }, false],
+  ["a lost answer", { kind: "unreachable" }, true],
   ["the clock of the request", { kind: "clock" }, true],
   ["the rate limit", { kind: "rate_limited", retryAt: Date.now() / 1000 + 120 }, true],
   ["a failing hub", { kind: "server" }, true],
@@ -90,9 +78,8 @@ it.each<[string, Problem, boolean]>([
     await write();
     await fireEvent.press(publishButton(en["storyWriter.publish"]));
     const { id, values } = messageOf(problem);
-    expect(await screen.findByTestId("announcements")).toHaveTextContent(
-      intl.formatMessage({ id }, values),
-    );
+    // On the screen, and said by the announcements.
+    expect(await screen.findAllByText(intl.formatMessage({ id }, values))).toHaveLength(2);
     expect(screen.getByLabelText(en["storyWriter.label"])).toHaveDisplayValue(WORDS);
     await fireEvent.press(publishButton(en[keeps ? "common.tryAgain" : "storyWriter.publish"]));
     expect(await screen.findByText("stories screen")).toBeOnTheScreen();
