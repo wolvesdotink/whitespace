@@ -107,7 +107,10 @@ export function Welcome({
         {problem !== null && <ProblemNotice problem={problem} />}
       </Panel>
       <View style={{ flexDirection: "row" }}>
-        <PillButton label={intl.formatMessage({ id: "costs.link" })} {...linkTo("/costs")} />
+        <PillButton
+          label={intl.formatMessage({ id: "costs.link" })}
+          {...linkTo("/platform-costs")}
+        />
       </View>
     </ActionScreen>
   );

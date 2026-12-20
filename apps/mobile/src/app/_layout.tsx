@@ -210,7 +210,7 @@ function Navigation() {
   // The cost page reads nothing of this device, so the cover leaves it be:
   // a link to it does not wait for the client core.
   const pathname = usePathname();
-  const loading = state.status === "loading" && pathname !== "/costs";
+  const loading = state.status === "loading" && pathname !== "/platform-costs";
   const covered = useRef<ComponentRef<typeof View>>(null);
   // `aria-hidden` hides the tabs from screen readers but leaves their links
   // in the focus order. `inert` takes them out of both. React Native Web
@@ -329,9 +329,13 @@ function Routes({
         />
       </Stack.Protected>
       {/* The platform's costs are public: open in every state. A guard
-          that closes falls back to the first open route by name, which
-          would be this one, so the guards above name "/" instead. */}
-      <Stack.Screen name="costs" options={{ title: intl.formatMessage({ id: "costs.title" }) }} />
+          that closes would fall back to the first open route in the
+          router's order of names, which can be this one, so the guards
+          above name "/" instead. */}
+      <Stack.Screen
+        name="platform-costs"
+        options={{ title: intl.formatMessage({ id: "costs.title" }) }}
+      />
     </Stack>
   );
 }

@@ -9,13 +9,13 @@ import HomeScreen from "../app/(tabs)/index";
 import MessagesScreen from "../app/(tabs)/messages";
 import ProfileScreen from "../app/(tabs)/profile";
 import AccountScreen from "../app/account";
-import CostsScreen from "../app/costs";
 import DeleteAccountScreen from "../app/delete-account";
 import EditProfileScreen from "../app/edit-profile";
 import ExportDataScreen from "../app/export-data";
 import FollowersScreen from "../app/followers";
 import FollowingScreen from "../app/following";
 import LikersScreen from "../app/likes/[post]";
+import CostsScreen from "../app/platform-costs";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
 
@@ -33,7 +33,7 @@ export const ROUTES = {
   "u/[handle]": AccountPageScreen,
   "likes/[post]": LikersScreen,
   account: AccountScreen,
-  costs: CostsScreen,
+  "platform-costs": CostsScreen,
   "export-data": ExportDataScreen,
   "delete-account": DeleteAccountScreen,
   welcome: WelcomeScreen,

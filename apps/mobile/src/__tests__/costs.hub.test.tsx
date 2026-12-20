@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 import { parseCostPage } from "../costs/months";
 import { publicCosts } from "../costs/store";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
+import type { WireMonths } from "../testing/costs";
 import { nodeFetch } from "../testing/nodeFetch";
 import { ROUTES } from "../testing/routes";
 
@@ -124,7 +125,7 @@ it("shows a signed-in device the months the hub serves, read without its account
   expect(screen.getByText("No costs were entered for April 2025.")).toBeOnTheScreen();
 
   // The page holds what the hub serves, month by month.
-  const raw: unknown = await (await nodeFetch(`${hub.url}/costs/months`, {})).json();
+  const raw: WireMonths = await (await nodeFetch(`${hub.url}/costs/months`, {})).json();
   expect(raw).toMatchObject({
     currency: "EUR",
     currency_digits: 2,

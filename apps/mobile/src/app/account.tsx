@@ -116,7 +116,10 @@ function SignedInDevice({
           {intl.formatMessage({ id: "costs.accountTitle" })}
         </Text>
         <Text>{intl.formatMessage({ id: "costs.accountBody" })}</Text>
-        <PillButton label={intl.formatMessage({ id: "costs.link" })} {...linkTo("/costs")} />
+        <PillButton
+          label={intl.formatMessage({ id: "costs.link" })}
+          {...linkTo("/platform-costs")}
+        />
       </Panel>
     </ActionScreen>
   );
