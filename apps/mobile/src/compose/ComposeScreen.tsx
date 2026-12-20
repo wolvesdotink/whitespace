@@ -161,8 +161,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
 
   // Where focus goes when the control that holds it leaves the screen or
   // turns off: the README's table "The composer by keyboard" lists each
-  // case. Controls are named "add", "bar:<control>" for the action bar, and
-  // "<photo key>:<control>", with "<photo key>:card" for a photo's card.
+  // case. Controls are named "add", "language", "bar:<control>" for the
+  // action bar, and "<photo key>:<control>", with "<photo key>:card" for a
+  // photo's card.
   const focusRefs = useRef(new Map<string, FocusTarget>());
   const [focusNext, setFocusNext] = useState<string | null>(null);
   useEffect(() => {
@@ -218,6 +219,26 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // The photos of the last pick, in the order picked. Picks never overlap,
   // so the copies refused while a pick's copies are made are of this pick.
   const lastPick = useRef<readonly string[]>([]);
+
+  // Closes the language choices and gives focus back to "Change language",
+  // which opened them, as the frame choices do with "Frame". On the web,
+  // Escape closes them too, with focus on "Change language" or a choice.
+  const closeLanguages = useCallback(() => {
+    setChoosing(false);
+    setFocusNext("language");
+  }, []);
+  const languagesView = useRef<FocusTarget | null>(null);
+  useEffect(() => {
+    const block = webElement(languagesView.current);
+    if (!choosing || block === null) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      closeLanguages();
+    };
+    block.addEventListener("keydown", onKey);
+    return () => block.removeEventListener("keydown", onKey);
+  }, [choosing, closeLanguages]);
 
   const offered = useMemo(
     () => deviceLanguages(locales.map((locale) => locale.languageTag)),
@@ -484,7 +505,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           {...(hint !== undefined && { hint })}
           {...(fieldError !== undefined && { error: fieldError })}
         />
-        <View style={{ gap: theme.space.sm }}>
+        <View ref={languagesView} style={{ gap: theme.space.sm }}>
           <View
             style={{
               flexDirection: "row",
@@ -500,6 +521,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             </View>
             {editable && (
               <PillButton
+                ref={focusRef("language")}
                 label={intl.formatMessage({ id: "compose.changeLanguage" })}
                 expanded={choosing}
                 onPress={() => setChoosing((open) => !open)}
@@ -521,7 +543,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
                   }
                   onPress={() => {
                     draft.setLanguage(choice);
-                    setChoosing(false);
+                    closeLanguages();
                   }}
                 />
               ))}

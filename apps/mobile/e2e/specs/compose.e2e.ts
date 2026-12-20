@@ -295,3 +295,33 @@ test("a post the hub takes while the person is on another tab is announced, and 
     "the app took the person away from the tab they chose",
   ).toHaveAttribute("aria-selected", "true");
 });
+
+test("the language choices give focus back to Change language, after a choice and on Escape", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  const change = page.getByRole("button", { name: text("compose.changeLanguage"), exact: true });
+  const choices = page.getByTestId("compose-languages");
+  await change.focus();
+  await page.keyboard.press("Enter");
+  await expect(choices).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(choices.getByRole("button").first()).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(choices).toHaveCount(0);
+  await expect(change).toBeFocused();
+
+  // Escape closes them, from a choice and from "Change language".
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(choices.getByRole("button").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(choices).toHaveCount(0);
+  await expect(change).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(choices).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(choices).toHaveCount(0);
+  await expect(change).toBeFocused();
+});
