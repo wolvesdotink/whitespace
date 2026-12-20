@@ -111,7 +111,14 @@ async fn only_an_answer_of_the_closed_set_gives_a_verdict() {
             ok(r#"{"reason":"threat","verdict":"hold"}"#),
             Some(Verdict::Hold(ReviewReason::Threat)),
         ),
-        ("another status", (500, b"{}".to_vec()), None),
+        (
+            "another status",
+            (
+                500,
+                completion(r#"{"verdict":"pass","reason":null}"#, "stop"),
+            ),
+            None,
+        ),
         ("a body over the bound", (200, too_long), None),
         ("not JSON", (200, b"x-model-words".to_vec()), None),
         ("no choice", (200, br#"{"choices":[]}"#.to_vec()), None),
