@@ -775,6 +775,13 @@ fn removal() -> Value {
            "explanation": "The post calls for violence against a group."})
 }
 
+/// [`removal`] with the choice to delist the post's media.
+fn delisting() -> Value {
+    let mut body = removal();
+    body["delist_media"] = json!(true);
+    body
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_decision_closes_its_case_once_logs_and_tells_the_posts_module(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -792,29 +799,33 @@ async fn a_decision_closes_its_case_once_logs_and_tells_the_posts_module(pool: P
             StatusCode::UNAUTHORIZED,
         ),
     ] {
-        let (got, answer) = site.decide(&case_id, signature, &removal()).await;
+        let (got, answer) = site.decide(&case_id, signature, &delisting()).await;
         assert_eq!(got, status, "{signature}: {answer}");
     }
     assert_eq!(site.queue().await.len(), 1);
     assert_eq!((site.events().await, site.logged().await), (vec![], vec![]));
 
-    let (status, decided) = site.decide(&case_id, "staff moderate", &removal()).await;
+    let (status, decided) = site.decide(&case_id, "staff moderate", &delisting()).await;
     assert_eq!(status, StatusCode::CREATED, "{decided}");
     let decided_at = decided["decided_at"].clone();
     assert!(decided_at.as_i64().is_some_and(|at| at > 0), "{decided}");
     assert_eq!(
         decided,
         json!({"outcome": "removed", "ground": "illegal",
-               "law": "Section 130 of the Criminal Code", "rule": null,
+               "law": "Section 130 of the Criminal Code", "rule": null, "delist_media": true,
                "explanation": "The post calls for violence against a group.",
                "started_by": "report", "automated": false, "reach": "platform",
                "ends_at": null, "staff": hex(&MODERATOR), "decided_at": decided_at})
     );
     // The same decision again converges; any other is refused.
-    let (status, again) = site.decide(&case_id, "staff moderate", &removal()).await;
+    let (status, again) = site.decide(&case_id, "staff moderate", &delisting()).await;
     assert_eq!((status, &again), (StatusCode::OK, &decided));
     let no_action = json!({"outcome": "no_action", "explanation": "Satire."});
-    for (signature, body) in [("staff moderate", &no_action), ("staff second", &removal())] {
+    for (signature, body) in [
+        ("staff moderate", &no_action),
+        ("staff moderate", &removal()),
+        ("staff second", &delisting()),
+    ] {
         let (status, answer) = site.decide(&case_id, signature, body).await;
         assert_eq!(
             (status, answer["code"].as_str()),
@@ -839,13 +850,18 @@ async fn a_decision_closes_its_case_once_logs_and_tells_the_posts_module(pool: P
                 "case_decide".to_owned(),
                 case_bytes.clone()
             ),
+            (
+                MODERATOR.to_vec(),
+                "media_delist".to_owned(),
+                case_bytes.clone()
+            ),
             (MODERATOR.to_vec(), "case_read".to_owned(), case_bytes),
         ]
     );
     assert_eq!(
         site.events().await,
         [json!({"case_id": case_id, "post_id": reported.to_text(),
-                "account": hex(author.as_bytes())})]
+                "account": hex(author.as_bytes()), "delist_media": true})]
     );
 
     // A new report of the post opens a new case; no action tells nobody.
@@ -970,6 +986,29 @@ async fn a_decision_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPoo
             Some("/rule"),
         ),
         (
+            "delist_media not a boolean",
+            with(json!({"delist_media": "yes"})),
+            StatusCode::BAD_REQUEST,
+            Some("malformed"),
+            None,
+        ),
+        (
+            "guideline that delists media",
+            with(json!({"ground": "guideline", "law": null, "rule": "spam", "delist_media": true})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/delist_media"),
+        ),
+        (
+            "no action that delists media",
+            with(
+                json!({"outcome": "no_action", "ground": null, "law": null, "delist_media": true}),
+            ),
+            invalid,
+            Some("invalid_decision"),
+            Some("/delist_media"),
+        ),
+        (
             "unknown case",
             removal(),
             StatusCode::NOT_FOUND,
@@ -984,6 +1023,13 @@ async fn a_decision_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPoo
             None,
         ),
         ("guideline", with(by_rule), StatusCode::CREATED, None, None),
+        (
+            "illegal that delists media",
+            delisting(),
+            StatusCode::CREATED,
+            None,
+            None,
+        ),
         ("no action", with(none), StatusCode::CREATED, None, None),
     ];
     for (i, (label, body, status, code, pointer)) in cases.into_iter().enumerate() {

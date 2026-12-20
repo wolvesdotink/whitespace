@@ -192,6 +192,13 @@ pub struct NewDecision {
     /// characters, not only white space, no control characters but line
     /// feed and tab.
     pub explanation: String,
+    /// For the ground `illegal` only: delist every object of the removed
+    /// post's media, at once and for good. The hosted provider stops
+    /// serving the bytes and never stores them again, also for every
+    /// other post that holds the same bytes, of any account. Version 1
+    /// cannot undo it. Absent means false.
+    #[serde(default)]
+    pub delist_media: bool,
 }
 
 /// A decision as the hub holds it: what the moderator gave, and what the
@@ -206,6 +213,8 @@ pub struct DecisionView {
     pub law: Option<String>,
     /// For the ground `guideline`, the rule; otherwise null.
     pub rule: Option<Category>,
+    /// Whether the decision delists the removed post's media.
+    pub delist_media: bool,
     /// The moderator's explanation.
     pub explanation: String,
     /// What started the case.
@@ -379,7 +388,10 @@ fn parse_decision(body: NewDecision) -> Result<store::Decision, Failure> {
         (Outcome::Removed, Some(Ground::Illegal), Some(law), None)
             if one_line(&law, LAW_MAX_CHARS) =>
         {
-            Ruling::Removed(Basis::Illegal(law))
+            Ruling::Removed(Basis::Illegal {
+                law,
+                delist_media: body.delist_media,
+            })
         }
         (Outcome::Removed, Some(Ground::Illegal), _, None) => {
             return Err(Failure::invalid_decision(
@@ -403,6 +415,12 @@ fn parse_decision(body: NewDecision) -> Result<store::Decision, Failure> {
             ));
         }
     };
+    if body.delist_media && !ruling.delists_media() {
+        return Err(Failure::invalid_decision(
+            "/delist_media",
+            "Only a removal of illegal content delists its media.",
+        ));
+    }
     Ok(store::Decision {
         ruling,
         explanation: body.explanation,
@@ -416,6 +434,7 @@ fn decision_view(decided: Decided) -> DecisionView {
         ground,
         law: law.map(str::to_owned),
         rule,
+        delist_media: decided.decision.ruling.delists_media(),
         explanation: decided.decision.explanation,
         started_by: decided.started_by,
         automated: decided.automated,
@@ -632,8 +651,11 @@ fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Fai
 /// that a report started the case, that a person decided, that the
 /// decision reaches the whole platform with no end, who decided and when.
 /// The decision closes the case. A removal stops the hub serving the post
-/// on every route; the hub keeps the post. Each decision writes an entry
-/// `case_decide` to the staff log. The same moderator sending the same
+/// on every route; the hub keeps the post. A removal of illegal content
+/// with `delist_media` also delists every object of the post's media,
+/// for good and for every post that holds the same bytes, shortly after
+/// the answer. Each decision writes an entry `case_decide` to the staff
+/// log, and one that delists media a second entry, `media_delist`. The same moderator sending the same
 /// decision again gets the first, unchanged; any other decision of a
 /// closed case is refused.
 #[utoipa::path(
@@ -651,7 +673,7 @@ fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Fai
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`case_closed`: a moderator decided this case before, other than this.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content.", body = Problem, content_type = PROBLEM),
     ),
 )]
 async fn decide_case(

@@ -2502,6 +2502,16 @@
               }
             }
           },
+          "403": {
+            "description": "`delisted`: the hub delisted this content id and issues no grant for it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`storage_full`: the object would take the account above the bytes it may store at the hosted provider.",
             "content": {
@@ -3124,7 +3134,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer\nshown, and gives what a statement of reasons holds: for a removal the\nground and the law or guideline rule it rests on, and for every\noutcome an explanation for the person who will read it. The hub adds\nthat a report started the case, that a person decided, that the\ndecision reaches the whole platform with no end, who decided and when.\nThe decision closes the case. A removal stops the hub serving the post\non every route; the hub keeps the post. Each decision writes an entry\n`case_decide` to the staff log. The same moderator sending the same\ndecision again gets the first, unchanged; any other decision of a\nclosed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer\nshown, and gives what a statement of reasons holds: for a removal the\nground and the law or guideline rule it rests on, and for every\noutcome an explanation for the person who will read it. The hub adds\nthat a report started the case, that a person decided, that the\ndecision reaches the whole platform with no end, who decided and when.\nThe decision closes the case. A removal stops the hub serving the post\non every route; the hub keeps the post. A removal of illegal content\nwith `delist_media` also delists every object of the post's media,\nfor good and for every post that holds the same bytes, shortly after\nthe answer. Each decision writes an entry `case_decide` to the staff\nlog, and one that delists media a second entry, `media_delist`. The same moderator sending the same\ndecision again gets the first, unchanged; any other decision of a\nclosed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -3219,7 +3229,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6974,6 +6984,7 @@
         "description": "A decision as the hub holds it: what the moderator gave, and what the\nhub adds.",
         "required": [
           "outcome",
+          "delist_media",
           "explanation",
           "started_by",
           "automated",
@@ -6990,6 +7001,10 @@
             "type": "integer",
             "format": "int64",
             "description": "When the hub recorded the decision, in seconds since the Unix\nepoch."
+          },
+          "delist_media": {
+            "type": "boolean",
+            "description": "Whether the decision delists the removed post's media."
           },
           "ends_at": {
             "type": [
@@ -7861,6 +7876,10 @@
           "explanation"
         ],
         "properties": {
+          "delist_media": {
+            "type": "boolean",
+            "description": "For the ground `illegal` only: delist every object of the removed\npost's media, at once and for good. The hosted provider stops\nserving the bytes and never stores them again, also for every\nother post that holds the same bytes, of any account. Version 1\ncannot undo it. Absent means false."
+          },
           "explanation": {
             "type": "string",
             "description": "Why, in plain text, for the person who will read it: 1 to 2000\ncharacters, not only white space, no control characters but line\nfeed and tab."
@@ -8078,19 +8097,24 @@
           "role",
           "locations",
           "lost",
-          "unconfirmed"
+          "unconfirmed",
+          "delisted"
         ],
         "properties": {
           "content_id": {
             "type": "string",
             "description": "The content id, 66 lowercase hex digits."
           },
+          "delisted": {
+            "type": "boolean",
+            "description": "The hub delisted the object (section 16 of docs/protocol/storage.md):\nno provider the hub runs serves it, and the hub issues no grant for\nit. A delisted object has no location. A viewer does not show it\nand deletes its cached copies."
+          },
           "locations": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/LocationView"
             },
-            "description": "Where to fetch the object. A viewer verifies the bytes against the\ncontent id and size, wherever they come from. Empty for an object\nthat is lost or unconfirmed."
+            "description": "Where to fetch the object. A viewer verifies the bytes against the\ncontent id and size, wherever they come from. Empty for an object\nthat is lost, unconfirmed or delisted."
           },
           "lost": {
             "type": "boolean",
@@ -8330,9 +8354,17 @@
           "post_id",
           "post",
           "publication",
-          "display_hints"
+          "display_hints",
+          "delisted"
         ],
         "properties": {
+          "delisted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Hub data, outside every signature: the content ids, 66 lowercase\nhex digits each, of the manifest's objects that the hub delisted,\nas of this answer (section 16 of docs/protocol/storage.md). A\nviewer does not show them and deletes its cached copies. Empty for\na post without media."
+          },
           "display_hints": {
             "type": "array",
             "items": {
@@ -8829,7 +8861,8 @@
           "revoke_key",
           "revoke_member",
           "case_read",
-          "case_decide"
+          "case_decide",
+          "media_delist"
         ]
       },
       "StartedBy": {

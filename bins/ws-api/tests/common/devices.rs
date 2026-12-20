@@ -157,6 +157,23 @@ impl Setup {
         Self::build_with(pool, limits, hosted, limit_clock, None, None).await
     }
 
+    /// As [`start_hosted`](Self::start_hosted), with default limits and
+    /// `WS_STAFF_FIRST_OWNER_KEY` set to `owner`.
+    pub async fn start_hosted_with_owner(
+        pool: PgPool,
+        config: &HostedConfig,
+        provider_pool: PgPool,
+        owner: &ws_crypto::VerifyingKey,
+    ) -> (Self, Hosted) {
+        let hosted = Some((config, provider_pool));
+        let (setup, hosted) =
+            Self::build_with(pool, Limits::default(), hosted, None, None, Some(owner)).await;
+        (
+            setup,
+            hosted.unwrap_or_else(|| panic!("hosted storage did not start")),
+        )
+    }
+
     /// An app started with `WS_STAFF_FIRST_OWNER_KEY` set to `owner`.
     pub async fn start_with_owner(pool: PgPool, owner: &ws_crypto::VerifyingKey) -> Self {
         Self::build_with(pool, Limits::default(), None, None, None, Some(owner))

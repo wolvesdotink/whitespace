@@ -330,6 +330,9 @@ pub(crate) struct ServedPost {
     /// The display hints of the manifest's originals, in the manifest's
     /// order. Empty for a post without media.
     pub(crate) hints: Vec<(ContentId, ImageHints)>,
+    /// The objects of the manifest that the hub delisted, in no
+    /// particular order.
+    pub(crate) delisted: Vec<ContentId>,
 }
 
 /// The manifest of a post the store may serve.
@@ -1063,13 +1066,22 @@ async fn servable(
     Ok(kept)
 }
 
-/// The display hints of the originals of the manifests of `rows`, by
-/// manifest id, read in the caller's snapshot.
-async fn hints(
+/// What the media module holds about the manifests of a page: the display
+/// hints of their originals, and their delisted objects, each by manifest
+/// id.
+#[derive(Default)]
+struct MediaData {
+    hints: Vec<ws_core::ObjectHints>,
+    delisted: Vec<(ContentId, ContentId)>,
+}
+
+/// The [`MediaData`] of the manifests of `rows`, read in the caller's
+/// snapshot.
+async fn media_data(
     conn: &mut PgConnection,
     records: &dyn ManifestRecords,
     rows: &[Row],
-) -> Result<Vec<ws_core::ObjectHints>, Failure> {
+) -> Result<MediaData, Failure> {
     let mut ids: Vec<ContentId> = rows
         .iter()
         .filter_map(|row| row.manifest.as_ref().map(|manifest| manifest.id))
@@ -1077,14 +1089,17 @@ async fn hints(
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok(MediaData::default());
     }
-    Ok(records.image_hints(conn, &ids).await?)
+    Ok(MediaData {
+        hints: records.image_hints(conn, &ids).await?,
+        delisted: records.delisted(conn, &ids).await?,
+    })
 }
 
-/// The posts of `rows`, which [`servable`] passed, with the display hints
-/// of their manifests' originals from `hints`.
-fn served(rows: Vec<Row>, hints: &[ws_core::ObjectHints]) -> Result<Served, Failure> {
+/// The posts of `rows`, which [`servable`] passed, with what `media`
+/// holds about their manifests.
+fn served(rows: Vec<Row>, media: &MediaData) -> Result<Served, Failure> {
     let posts = rows
         .into_iter()
         .map(|row| {
@@ -1102,10 +1117,17 @@ fn served(rows: Vec<Row>, hints: &[ws_core::ObjectHints]) -> Result<Served, Fail
                 account: row.account,
                 received_at: row.received_at,
                 manifest: row.manifest,
-                hints: hints
+                hints: media
+                    .hints
                     .iter()
                     .filter(|object| Some(object.manifest_id) == own)
                     .map(|object| (object.content_id, object.hints.clone()))
+                    .collect(),
+                delisted: media
+                    .delisted
+                    .iter()
+                    .filter(|(manifest, _)| Some(*manifest) == own)
+                    .map(|(_, object)| *object)
                     .collect(),
             })
         })
@@ -1145,12 +1167,12 @@ pub(crate) async fn read(
         return Ok(None);
     }
     let rows = servable(&mut tx, directory, hub, records, vec![found]).await?;
-    let hints = hints(&mut tx, records, &rows).await?;
+    let media = media_data(&mut tx, records, &rows).await?;
     tx.commit().await?;
     if rows.is_empty() {
         return Ok(None);
     }
-    served(rows, &hints).map(Some)
+    served(rows, &media).map(Some)
 }
 
 /// The query of a page of a creator's posts or of the feed. For each
@@ -1266,7 +1288,7 @@ async fn page(
             .map(|manifest| (manifest.signer_key_id, manifest.received_at)),
     });
     rows.truncate(take);
-    let hints = hints(conn, records, &rows).await?;
+    let media = media_data(conn, records, &rows).await?;
 
     // The rule's function decides the order of what was selected.
     let ordered = RULE.order(OrderingInput {
@@ -1292,7 +1314,7 @@ async fn page(
         }
     }
     Ok(Page {
-        served: served(sorted, &hints)?,
+        served: served(sorted, &media)?,
         following,
         following_post,
     })
@@ -1400,6 +1422,26 @@ pub(crate) async fn feed_page(
     .await?;
     tx.commit().await?;
     Ok((page, mark))
+}
+
+/// The manifest that the post `post_id` names, if it is not deleted,
+/// also a post withheld for a moderation decision. Locks nothing.
+pub(crate) async fn post_manifest(
+    conn: &mut PgConnection,
+    post_id: &ContentId,
+) -> Result<Option<ContentId>, Failure> {
+    let id: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT manifest_id FROM posts.posts WHERE post_id = $1 AND NOT deleted",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?
+    .flatten();
+    id.map(|id| {
+        ContentId::from_bytes(&id)
+            .map_err(|_| Failure::Internal("a manifest id that does not parse"))
+    })
+    .transpose()
 }
 
 /// Whether a post that is not deleted names `manifest_id`, also a post

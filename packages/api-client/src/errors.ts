@@ -407,6 +407,7 @@ export const mediaProblemCodes = [
   "hosted_storage_off",
   "unavailable",
   "account_deleted",
+  "delisted",
   "media_type_not_supported",
   "image_type_mismatch",
   "image_over_limit",
