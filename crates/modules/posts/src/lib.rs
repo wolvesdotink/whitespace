@@ -258,6 +258,11 @@ impl Module for Posts {
                 "the manifest a post names",
                 include_str!("../migrations/0003_manifests.sql"),
             ),
+            Migration::new(
+                4,
+                "posts withheld by a moderation decision",
+                include_str!("../migrations/0004_withheld.sql"),
+            ),
         ]
     }
 
@@ -266,7 +271,7 @@ impl Module for Posts {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![export::erase_on_deletion()]
+        vec![export::erase_on_deletion(), export::withhold_on_removal()]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
@@ -296,7 +301,8 @@ impl ManifestUsers for PostsManifests {
 
 /// The module's answer to modules that keep records about a post, such as
 /// the likes of the social module: whether a post id names a post the hub
-/// published and did not delete, and whose it is. The app puts it into
+/// published, did not delete and does not withhold for a moderation
+/// decision, and whose it is. The app puts it into
 /// the [`AppState`] with [`AppState::with_published_posts`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PostsRecords;
