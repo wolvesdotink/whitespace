@@ -322,7 +322,11 @@ async fn a_request_not_signed_by_a_current_staff_key_gets_one_refusal(pool: PgPo
         ("unknown key", "/staff/me", Some(stranger)),
         ("revoked key", "/staff/me", Some(revoked_key)),
         ("revoked member", "/staff/me", Some(revoked_member)),
-        ("malformed path, unsigned", "/staff/members/zz", None),
+        (
+            "path that is not UTF-8, unsigned",
+            "/staff/members/%FF",
+            None,
+        ),
     ] {
         let method = if target.starts_with("/staff/members") {
             "DELETE"
