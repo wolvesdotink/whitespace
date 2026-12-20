@@ -1,6 +1,6 @@
 # Whitespace moderation requests, version 1
 
-What a client sends to report content, and what staff who moderate read and decide. A report is an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report and case ids 32 digits, post ids 66. Times are seconds since the Unix epoch.
+What a client sends to report content, what staff who moderate read and decide, and what the author of removed content reads. A report and a read of the statements are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report and case ids 32 digits, post ids 66. Times are seconds since the Unix epoch.
 
 ## 1. Reporting a post
 
@@ -108,3 +108,37 @@ The hub puts the objects on its delist list as it records the decision: from the
 A removal without `delist_media` leaves the post's media at the provider, served to anyone who knows a content id, for as long as its manifest lives. Stopping the leases of a withheld post's manifest, so that its media goes when its lease ends, is a later change. So is telling a provider the hub does not run: such a provider learns delistings only from the delist feed (section 7.1 of the HTTP binding), which the hub does not serve yet.
 
 No answer lists the content ids the hub delisted, apart from those of the manifest it serves. A provider answers for a delisted object as for an absent one.
+
+## 6. The statements of reasons about one's own content
+
+`GET /moderation/statements`, signed by an account, with the optional query `cursor`, the `next_cursor` of the page before. The statement of reasons (article 17 of the Digital Services Act) of each decision that restricts content the signer wrote: today each removal that withheld a post of theirs (section 4, `withheld` true). Newest first, 50 a page. The route names no account and answers only about the signer.
+
+```json
+{"statements": [{"case_id": "9a3e...0c",
+                 "content": {"kind": "post", "author": "5f0c...21", "post_id": "01a4...9e"},
+                 "outcome": "removed", "reach": "platform", "ends_at": null,
+                 "decided_at": 1767229200, "started_by": "report", "automated": false,
+                 "ground": "illegal", "law": "Section 130 of the Criminal Code", "rule": null,
+                 "explanation": "The post calls for violence against a group.",
+                 "media_delisted": true, "complaint": "not_yet"}],
+ "next_cursor": null}
+```
+
+Each member is what the decision of section 4 stores: `case_id` names the decision, and a complaint will name it; `content` the post, whose `author` is the signer; `outcome`, `reach`, `ends_at`, `decided_at`, `started_by`, `automated`, `ground`, `law`, `rule` and `explanation` as section 4 answers them; `media_delisted` the decision's `delist_media`, true when every object of the post's media is delisted (section 5), so the author knows the bytes cannot be uploaded again; `complaint` whether the platform takes a complaint about the decision, `not_yet` while it takes none. A later version adds a value for when complaints open.
+
+Which member answers which letter of article 17(3):
+
+| Letter | What it asks | Members |
+|---|---|---|
+| (a) | The measure, its territorial scope and its duration | `outcome`, `media_delisted`, `reach`, `ends_at`; `content` names what it applies to and `decided_at` when |
+| (b) | The facts and circumstances, whether a notice or the platform's own investigation started it, and the notifier's identity where strictly necessary | `started_by`, `explanation`; the notifier is never named, see below |
+| (c) | The use of automated means, also to detect the content | `automated`; `started_by` `report` says a report, not the platform's own detection, started it |
+| (d) | For illegal content, the legal ground and why the content is illegal on it | `ground` `illegal`, `law`, `explanation` |
+| (e) | For the terms, the contractual ground and why the content breaks it | `ground` `guideline`, `rule`, `explanation` |
+| (f) | The redress: internal complaints, out-of-court dispute settlement, the courts | `complaint`, for the internal path only |
+
+Letter (f) has no member for out-of-court settlement and the courts, which are the same for every decision. A client MUST show beside each statement that the author can turn to a certified out-of-court dispute settlement body (article 21) and to the courts. The hub sends nothing for these, and no client shows a statement yet, so letter (f) is not served until one does. The internal path has only `not_yet` until complaints (article 20) are built. No case needs the notifier's identity yet: a decision on the report of an authority, where the law could ask for it, is not built. A removal recorded before the hub stored `withheld` counts as one that withheld. If its post was deleted before the hub acted on it, the author still gets a statement, although nothing of theirs was restricted; that can only happen on a hub with decisions from before that version.
+
+A statement never holds anything of the reports: not their number, text, category or time, a reporter's account, name or email address. It never names the moderator. A decision of no action is not listed, since it restricted nothing and would tell the author that someone reported them; nor is a removal with `withheld` false, which restricted nothing the author had not removed. Reading writes nothing, and no staff log entry.
+
+`invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one. A request signed by a key of a deleted account is refused as section 10 of [the identity protocol](identity.md) says, so an account deletion ends the reading.

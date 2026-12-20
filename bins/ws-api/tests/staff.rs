@@ -4,7 +4,8 @@
 //! staff, who as a moderator read and decide a case into the log, and the
 //! decision withholds the reported post and lists its media at once, and
 //! the outbox takes the bytes off the provider, also after the author's
-//! account was deleted. The staff, moderation, posts and media modules' own tests cover
+//! account was deleted. The author reads the statement of reasons until
+//! that deletion. The staff, moderation, posts and media modules' own tests cover
 //! the rest.
 
 mod common;
@@ -234,6 +235,14 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
         (refused.status, &refused.json()["code"]),
         (StatusCode::FORBIDDEN, &json!("delisted"))
     );
+    // The author reads the statement of the removal, by a signature of
+    // their device, until their account is deleted.
+    let statements = || setup.call(&author, "GET", "/moderation/statements");
+    let read = statements().await;
+    assert_eq!(
+        (read.status, &read.json()["statements"][0]["case_id"]),
+        (StatusCode::OK, &json!(case_id))
+    );
     // The author's account is deleted and every module erases it before
     // the removal reaches the media module.
     let account = hex(author.account.as_bytes());
@@ -245,6 +254,7 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     let path = format!("/identity/accounts/{account}/deletion");
     let reply = setup.send(request("POST", &path, body, None)).await;
     assert!(reply.status.is_success(), "{:?}", reply.body);
+    assert_eq!(statements().await.status, StatusCode::UNAUTHORIZED);
     let delivery = |due: &'static str| {
         sqlx::query(
             "UPDATE ws_core.deliveries SET next_attempt_at = now() + $1::interval

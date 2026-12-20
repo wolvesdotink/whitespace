@@ -1274,6 +1274,125 @@ async fn a_report_and_a_decision_of_its_case_at_once_both_end(pool: PgPool) {
     }
 }
 
+/// Every statement `author` reads, page by page.
+async fn statements(site: &Site, author: AccountId) -> Vec<Value> {
+    let signature = format!("test {}", hex(author.as_bytes()));
+    let (mut all, mut path) = (Vec::new(), "/moderation/statements".to_owned());
+    loop {
+        let (status, page) = site.send("GET", &path, &signature, Vec::new()).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        all.extend(page["statements"].as_array().cloned().unwrap_or_default());
+        match page["next_cursor"].as_str() {
+            Some(cursor) => path = format!("/moderation/statements?cursor={cursor}"),
+            None => return all,
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_author_reads_the_statement_of_each_removal_and_nothing_of_the_reports(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (author, reporter) = (account(1), account(10));
+    let (removed, kept, gone) = (post("removed"), post("kept"), post("gone"));
+    for post_id in [removed, kept, gone] {
+        site.publish(post_id, author).await;
+        site.report(reporter, &illegal(post_id)).await;
+    }
+    let mut cases = Vec::new();
+    for _ in 0..3 {
+        cases.push(site.first_case().await);
+        let no_action = json!({"outcome": "no_action", "explanation": "Satire."});
+        let body = match cases.len() {
+            1 => delisting(),
+            2 => no_action,
+            _ => removal(),
+        };
+        if cases.len() == 3 {
+            // The post is gone before the decision: it withholds nothing.
+            sqlx::query("DELETE FROM test_posts.posts WHERE post_id = $1")
+                .bind(&gone.to_bytes()[..])
+                .execute(&site.pool)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        let (status, decided) = site
+            .decide(&cases[cases.len() - 1], "staff moderate", &body)
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{decided}");
+    }
+    let (logged, events) = (site.logged().await, site.events().await);
+
+    let read = statements(&site, author).await;
+    let decided_at = read[0]["decided_at"].clone();
+    assert_eq!(
+        read,
+        [json!({"case_id": cases[0],
+                "content": {"kind": "post", "author": hex(author.as_bytes()),
+                            "post_id": removed.to_text()},
+                "outcome": "removed", "reach": "platform", "ends_at": null,
+                "decided_at": decided_at, "started_by": "report", "automated": false,
+                "ground": "illegal", "law": "Section 130 of the Criminal Code", "rule": null,
+                "explanation": "The post calls for violence against a group.",
+                "media_delisted": true, "complaint": "not_yet"})]
+    );
+    // Nothing of the reports or the moderator: no reporter, name, address,
+    // report text or category.
+    let text = read[0].to_string();
+    for needle in [
+        hex(reporter.as_bytes()),
+        hex(&MODERATOR),
+        "Rowan".to_owned(),
+        "rowan@example.org".to_owned(),
+        "Calls for".to_owned(),
+        "hate".to_owned(),
+    ] {
+        assert!(!text.contains(&needle), "{needle} in {text}");
+    }
+    // Nobody else reads them, the reporter included, and reading writes
+    // nothing.
+    assert_eq!(statements(&site, reporter).await, Vec::<Value>::new());
+    assert_eq!(statements(&site, account(2)).await, Vec::<Value>::new());
+    assert_eq!((site.logged().await, site.events().await), (logged, events));
+
+    // Newest first in pages, with decisions of the same second by case id.
+    for seed in 0..50 {
+        let post_id = post(&format!("more {seed}"));
+        site.publish(post_id, author).await;
+        site.report(reporter, &guideline(post_id)).await;
+        let rule = json!({"outcome": "removed", "ground": "guideline", "rule": "spam",
+                          "explanation": "The same advert again."});
+        site.decide(&site.first_case().await, "staff moderate", &rule)
+            .await;
+    }
+    let read = statements(&site, author).await;
+    let order: Vec<(i64, String)> = read
+        .iter()
+        .map(|s| {
+            (
+                s["decided_at"].as_i64().unwrap_or_default(),
+                s["case_id"].to_string(),
+            )
+        })
+        .collect();
+    let mut sorted = order.clone();
+    sorted.sort_by(|a, b| b.cmp(a));
+    sorted.dedup();
+    assert_eq!((read.len(), &order), (51, &sorted));
+    let signature = format!("test {}", hex(author.as_bytes()));
+    let (status, refused) = site
+        .send(
+            "GET",
+            "/moderation/statements?cursor=00",
+            &signature,
+            Vec::new(),
+        )
+        .await;
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_cursor"))
+    );
+}
+
 #[sqlx::test(migrations = false)]
 async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_account(pool: PgPool) {
     let site = Site::start(pool).await;

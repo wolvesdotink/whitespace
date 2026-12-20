@@ -15,8 +15,8 @@ use ws_core::{AppState, LimitClass, Problem, SignedRequest, StaffRequest, limite
 use ws_protocol::ContentId;
 
 use crate::error::{Code, Failure};
-use crate::store::{self, Basis, Decided, Position, Received, Ruling, Written};
-use crate::{CaseState, Category, ContentKind, Ground, Outcome, Reach, StartedBy, hex};
+use crate::store::{self, Basis, Decided, Position, Received, Ruling, StatementPosition, Written};
+use crate::{CaseState, Category, Complaint, ContentKind, Ground, Outcome, Reach, StartedBy, hex};
 
 /// The most characters, Unicode scalar values, an explanation may have.
 pub const EXPLANATION_MAX_CHARS: usize = 2000;
@@ -36,13 +36,15 @@ const LAW_MAX_CHARS: usize = 200;
 /// The routes, with their rate limit classes: a report is `report`, a
 /// budget per account, so one person cannot flood the queue; the staff
 /// routes are `staff`, spent against the client address as every staff
-/// route.
+/// route; the author's statements are `account_read`, as every signed read
+/// of the caller's own records.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::Report, routes!(post_report)))
         .routes(limited(LimitClass::Staff, routes!(list_cases)))
         .routes(limited(LimitClass::Staff, routes!(get_case)))
         .routes(limited(LimitClass::Staff, routes!(decide_case)))
+        .routes(limited(LimitClass::AccountRead, routes!(list_statements)))
 }
 
 /// A report of a post.
@@ -236,6 +238,61 @@ pub struct DecisionView {
     /// When the hub recorded the decision, in seconds since the Unix
     /// epoch.
     pub decided_at: i64,
+}
+
+/// A statement of reasons (article 17(3) of the Digital Services Act)
+/// about content the caller wrote: what the decision stores, without
+/// anything about the reports or the moderator.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Statement {
+    /// The case id, 32 lowercase hex digits: the decision's name, which a
+    /// complaint will give.
+    pub case_id: String,
+    /// The content the decision restricts.
+    pub content: ContentRef,
+    /// What was decided.
+    pub outcome: Outcome,
+    /// How far the decision reaches.
+    pub reach: Reach,
+    /// When the decision's effect ends, in seconds since the Unix epoch,
+    /// or null for no end.
+    pub ends_at: Option<i64>,
+    /// When the hub recorded the decision, in seconds since the Unix
+    /// epoch.
+    pub decided_at: i64,
+    /// What started the case: `report`, a person's report, not the
+    /// platform's own check.
+    pub started_by: StartedBy,
+    /// Whether automated means decided, or found the content. Always
+    /// false: a person reported it and a person decided.
+    pub automated: bool,
+    /// Illegal or against the guideline.
+    pub ground: Ground,
+    /// For the ground `illegal`, the law the content breaks; otherwise
+    /// null.
+    pub law: Option<String>,
+    /// For the ground `guideline`, the rule the content breaks; otherwise
+    /// null.
+    pub rule: Option<Category>,
+    /// The moderator's explanation of why the content breaks the law or
+    /// the rule.
+    pub explanation: String,
+    /// Whether the decision delisted the post's media: the hub issues no
+    /// grant for the bytes, in any post, and its provider stops serving
+    /// them and never stores them again.
+    pub media_delisted: bool,
+    /// Whether the platform takes a complaint about the decision.
+    pub complaint: Complaint,
+}
+
+/// A page of the caller's statements.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StatementList {
+    /// Newest first. At most 50.
+    pub statements: Vec<Statement>,
+    /// The cursor of the next page, or null on the last page. Treat it as
+    /// opaque.
+    pub next_cursor: Option<String>,
 }
 
 /// `N` bytes from `2 * N` lowercase hex digits.
@@ -715,4 +772,92 @@ async fn decide_case(
             Written::Existing(old) => (StatusCode::OK, Json(decision_view(old))).into_response(),
         },
     )
+}
+
+/// The 8 bytes of the time and the 16 of the case id of the last
+/// statement a page served, in hex.
+fn statement_cursor((decided_at, case_id): StatementPosition) -> String {
+    let mut bytes = decided_at.to_be_bytes().to_vec();
+    bytes.extend_from_slice(&case_id);
+    hex(&bytes)
+}
+
+fn read_statement_cursor(value: &[u8]) -> Result<StatementPosition, Failure> {
+    let invalid = || Failure::refuse(Code::InvalidCursor, "The cursor is malformed.");
+    let (at, case_id) = value.split_at_checked(16).ok_or_else(invalid)?;
+    let at = parse_hex::<8>(at).ok_or_else(invalid)?;
+    let case_id = parse_hex::<16>(case_id).ok_or_else(invalid)?;
+    Ok((i64::from_be_bytes(at), case_id))
+}
+
+fn statement_view(statement: store::Statement) -> Result<Statement, Failure> {
+    let decided = statement.decided;
+    let (outcome, ground, law, rule) = decided.decision.ruling.columns();
+    Ok(Statement {
+        case_id: hex(&statement.case_id),
+        content: content_ref(&statement.content),
+        outcome,
+        reach: decided.reach,
+        ends_at: decided.ends_at,
+        decided_at: decided.decided_at,
+        started_by: decided.started_by,
+        automated: decided.automated,
+        ground: ground.ok_or(Failure::Internal("a removal without a ground"))?,
+        law: law.map(str::to_owned),
+        rule,
+        explanation: decided.decision.explanation,
+        media_delisted: decided.decision.ruling.delists_media(),
+        complaint: Complaint::NotYet,
+    })
+}
+
+/// The statements of reasons about the caller's own content.
+///
+/// Each decision of a moderator that restricts content the caller wrote,
+/// newest first: today a removal that withheld a post. A statement says
+/// which post, what was decided, how far it reaches and until when, when,
+/// what started the case and that a person decided, the ground with the
+/// law or the guideline rule, the moderator's explanation, whether the
+/// post's media was delisted, and whether the platform takes a complaint
+/// about it. It never says who reported, how often, or what a report
+/// said, and never names the moderator. A decision of no action is not
+/// listed. Reading writes nothing. Pass `cursor` from the last page for
+/// the next.
+#[utoipa::path(
+    get,
+    path = "/statements",
+    tag = "moderation",
+    params(("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "A page of the caller's statements, newest first.", body = StatementList),
+        (status = 400, description = "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+async fn list_statements(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<StatementList>, Failure> {
+    let cursors: Vec<&[u8]> = signed.query_values(b"cursor").collect();
+    let after = match cursors.as_slice() {
+        [] => None,
+        [one] => Some(read_statement_cursor(one)?),
+        _ => return Err(malformed("The query names at most one cursor.")),
+    };
+    let page = store::statements(state.pool(), &signed.caller().account(), after).await?;
+    let next_cursor = match page.last() {
+        Some(last) if i64::try_from(page.len()) == Ok(store::PAGE) => {
+            Some(statement_cursor((last.decided.decided_at, last.case_id)))
+        }
+        _ => None,
+    };
+    let statements = page
+        .into_iter()
+        .map(statement_view)
+        .collect::<Result<_, _>>()?;
+    Ok(Json(StatementList {
+        statements,
+        next_cursor,
+    }))
 }
