@@ -291,7 +291,7 @@
   "costs.title": "Was Whitespace kostet",
   "costs.intro": "Was die Plattform Monat für Monat für ihren Betrieb bezahlt hat, so wie ihr Betreiber es eingetragen hat. Alle sehen dieselben Zahlen, und du brauchst dafür kein Konto.",
   "costs.months": "Ein Monat erscheint, sobald er vorbei ist. Ein Monat, für den niemand Kosten eingetragen hat, fehlt hier. Das heißt nicht, dass er nichts gekostet hat.",
-  "costs.notYet": "Einnahmen aus Provisionen, Unterstützung für Whitespace, was nach den Kosten übrig bleibt, und den Anteil der Medien aus selbst betriebenen Speichern zeigt diese Seite noch nicht. Whitespace erfasst sie noch nicht.",
+  "costs.notYet": "Einnahmen aus Provisionen, Unterstützung für Whitespace, was nach den Kosten übrig bleibt, und den Anteil der Medien aus selbst betriebenen Speichern zeigt diese Seite nicht, weil Whitespace sie noch nicht erfasst.",
   "costs.rule": "Neuester Monat zuerst",
   "costs.loading": "Die Kosten werden geladen…",
   "costs.loadMore": "Frühere Monate zeigen",
