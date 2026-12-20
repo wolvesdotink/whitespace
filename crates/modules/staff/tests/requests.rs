@@ -699,16 +699,41 @@ async fn the_staff_log_is_an_append_only_chain_read_newest_first(pool: PgPool) {
         let refused = sqlx::query(statement).execute(&pool).await;
         assert!(refused.is_err(), "{statement}");
     }
-    // A login that may drop the trigger changes an entry; the chain shows it.
-    for statement in [
-        "ALTER TABLE staff.log DISABLE TRIGGER log_append_only",
-        "UPDATE staff.log SET action = 'revoke_member' WHERE seq = 2",
-    ] {
-        sqlx::query(statement)
-            .execute(&pool)
+    // A login that may drop the trigger changes entries; the chain shows
+    // it, first an entry whose hash no longer fits, then one rewritten
+    // with its hash by the encoding of the README.
+    let run = |statement: &'static str| sqlx::query(statement).execute(&pool);
+    run("ALTER TABLE staff.log DISABLE TRIGGER log_append_only")
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    run("UPDATE staff.log SET at = at + 1 WHERE seq = 3")
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        ws_staff::check_log(&pool).await.ok(),
+        Some(Chain::Broken { seq: 3 })
+    );
+    let (at, resource): (i64, Vec<u8>) =
+        sqlx::query_as("SELECT at + 1, resource FROM staff.log WHERE seq = 1")
+            .fetch_one(&pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-    }
+    let mut hasher = ws_crypto::ContentHasher::new();
+    hasher
+        .update(b"whitespace/staff/v1/log-entry")
+        .update(&1_i64.to_be_bytes())
+        .update(&at.to_be_bytes())
+        .update(&[0; 32])
+        .update(&[0, 17])
+        .update(b"enrol_first_owner")
+        .update(&[16])
+        .update(&resource);
+    sqlx::query("UPDATE staff.log SET at = $1, hash = $2 WHERE seq = 1")
+        .bind(at)
+        .bind(hasher.finalize().as_bytes().to_vec())
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
         ws_staff::check_log(&pool).await.ok(),
         Some(Chain::Broken { seq: 2 })
