@@ -533,26 +533,28 @@ async fn enrolment_converges_and_a_revoked_key_or_member_stays_out(pool: PgPool)
     }
     let (status, list) = call(&app, by_owner, "GET", "/staff/members", None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
-    let listed = &list["members"][1];
-    assert_eq!(listed["staff"], json!(member));
-    assert_eq!(listed["roles"], json!(["moderator"]));
-    assert!(listed["revoked_at"].is_i64(), "{listed}");
-    let standing: Vec<(Value, bool)> = listed["keys"]
+    let listed = list["members"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|key| (key["key_id"].clone(), key["revoked_at"].is_null()))
+        .find(|listed| listed["staff"] == json!(member))
+        .unwrap_or_else(|| panic!("{list}"));
+    assert_eq!(listed["roles"], json!(["moderator"]));
+    assert!(listed["revoked_at"].is_i64(), "{listed}");
+    let mut standing: Vec<(String, bool)> = listed["keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|key| (key["key_id"].to_string(), key["revoked_at"].is_null()))
         .collect();
-    assert_eq!(
-        standing,
-        [
-            (json!(first_id), false),
-            (
-                json!(hex(KeyId::of(second.verifying_key()).as_bytes())),
-                true
-            )
-        ]
-    );
+    standing.sort();
+    let second_id = hex(KeyId::of(second.verifying_key()).as_bytes());
+    let mut expected = [
+        (json!(first_id).to_string(), false),
+        (json!(second_id).to_string(), true),
+    ];
+    expected.sort();
+    assert_eq!(standing, expected);
     assert_eq!(
         actions(&app, by_owner).await,
         [
