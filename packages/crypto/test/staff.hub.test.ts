@@ -137,7 +137,11 @@ test("an owner, who may moderate, reads the queue, the case a report opened, and
   ]);
   const log = await owners.log();
   if (!log.ok) throw new Error(log.error.message);
-  expect(log.data.entries[0]).toMatchObject({ action: "case_read", actor: owner, resource: caseId });
+  expect(log.data.entries[0]).toMatchObject({
+    action: "case_read",
+    actor: owner,
+    resource: caseId,
+  });
 
   // The post, through the public route, as anyone reads it.
   const reader = createApiClient({ baseUrl: hub.url });
