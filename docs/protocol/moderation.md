@@ -68,31 +68,43 @@ The answer, 201 for a new report and 200 when the account reported this post in 
 
 ```json
 {"outcome": "removed", "ground": "illegal", "law": "Section 130 of the Criminal Code",
- "explanation": "The post calls for violence against a group."}
+ "delist_media": true, "explanation": "The post calls for violence against a group."}
 ```
 
 - `outcome` is `no_action` or `removed`, the content is no longer shown.
 - `ground` is sent with `removed` only, and is then required: `illegal` or `guideline`.
 - `law` is sent with the ground `illegal` only, and is then required: the law the content breaks, 1 to 200 characters on one line, not only white space, with no control character and no line or paragraph separator.
 - `rule` is sent with the ground `guideline` only, and is then required: the guideline rule the content breaks, one of the categories of section 1.
+- `delist_media` is true only with the ground `illegal`, and absent or false otherwise; absent means false. True delists every object of the removed post's media (section 5).
 - `explanation` is required for every outcome, written for the person who will read it, with the rule of a report's explanation: 1 to 2000 characters, not only white space, with no control character but line feed and tab.
 
 The answer, 201 for a new decision and 200 when the same moderator sent this same decision of this case before (the first, unchanged):
 
 ```json
 {"outcome": "removed", "ground": "illegal", "law": "Section 130 of the Criminal Code",
- "rule": null, "explanation": "The post calls for violence against a group.",
+ "rule": null, "delist_media": true,
+ "explanation": "The post calls for violence against a group.",
  "started_by": "report", "automated": false, "reach": "platform", "ends_at": null,
  "staff": "7d21...e4", "decided_at": 1767229200}
 ```
 
-The hub adds what it knows without being told: `started_by`, what started the case, `report` for now; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, no end; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served once the hub has delivered the decision to the module that serves posts, which happens shortly after the answer and not within it. From then on a report of it is refused with `post_not_found`.
+The hub adds what it knows without being told: `started_by`, what started the case, `report` for now; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, no end; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served once the hub has delivered the decision to the module that serves posts, which happens shortly after the answer and not within it. From then on a report of it is refused with `post_not_found`. A decision with `delist_media` delists the post's media at the same time, also after the answer.
 
 | Code | Status | When |
 |---|---|---|
 | `malformed` | 400 | The case id does not parse, or the body is not JSON of this shape, has another member, or names an unknown outcome, ground or rule |
 | `case_not_found` | 404 | No case has this id |
-| `case_closed` | 409 | A moderator decided this case before, and this is not the same decision of the same moderator |
-| `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/ground`, `/law` or `/rule` |
+| `case_closed` | 409 | A moderator decided this case before, and this is not the same decision of the same moderator; a decision that differs only in `delist_media` is another decision |
+| `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/ground`, `/law`, `/rule` or `/delist_media` |
 
-Each decision writes an entry `case_decide` to the staff log; a repeated decision writes none. The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.
+Each decision writes an entry `case_decide` to the staff log, and one with `delist_media` a second entry, `media_delist`, both naming the case; a repeated decision writes none. The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.
+
+## 5. Delisting a removed post's media
+
+A removal on the ground `illegal` with `delist_media` delists every object of the manifest the post names, as section 16 of [the storage protocol](storage.md) defines it: the hub's hosted provider stops serving the bytes and never stores them again, whatever its leases; the hub issues no grant for them; and every answer that serves a manifest naming one of them lists it as delisted (section 7.2 of [the HTTP binding](storage-http.md)): `delisted` in each post of the posts routes, and in each object of `GET /media/manifests/{manifest_id}`. A content id names bytes, not a post, so this reaches every other post that shows the same bytes, of any account. Version 1 has no relisting: lifting the decision later could bring back the post, never its media.
+
+The hub delists when it delivers the decision to the media module, shortly after the answer, as it withholds the post. A post its author deleted before that delivery names no manifest any more, and nothing is delisted.
+
+A removal without `delist_media` leaves the post's media at the provider, served to anyone who knows a content id, for as long as its manifest lives. Stopping the leases of a withheld post's manifest, so that its media goes when its lease ends, is a later change. So is telling a provider the hub does not run: such a provider learns delistings only from the delist feed (section 7.1 of the HTTP binding), which the hub does not serve yet.
+
+No answer lists the content ids the hub delisted, apart from those of the manifest it serves. A provider answers for a delisted object as for an absent one.
