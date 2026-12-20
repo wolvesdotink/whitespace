@@ -38,7 +38,7 @@ crates/       Rust library crates
     costs     Usage metering per account and day, and the cost ledger: what the platform paid per month, for everyone
     comments  Signed comments under posts: their review, the writer's own view and each post's published list
     staff     The people who run the platform: their staff keys, roles and permissions, and the check of staff requests
-    stories   Text stories: publishing, an account's live stories until each ends, deleting
+    stories   Text stories: publishing, an account's live stories until each ends, the followed accounts with one, deleting
     moderation Reports of posts, the cases moderators work on and their decisions
 api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
@@ -331,7 +331,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `like` | `PUT` and `DELETE /social/post-likes/{post_id}` | 6000/60 | 120/600 | A like writes two rows and sends no event. 120, then one every 5 seconds, covers liking while scrolling a feed, whose pages come at most one a second, and bounds the rows one account adds |
 | `post_write` | `PUT` and `DELETE /posts/{post_id}`, `PUT` and `DELETE /stories/{story_id}` | 6000/60 | 30/600 | Each publication verifies a signature and is signed by the hub media key. 30, then one every 20 seconds per account |
 | `post_read` | `GET /posts/{post_id}`, `GET /posts/by-account/{account}`, `GET /comments/by-post/{post_id}`, `GET /stories/by-account/{account}` | 6000/60 | | Public reads that a scrolling viewer makes many of, without signing in. 100 a second per address serves many viewers of one carrier address |
-| `feed` | `GET /posts/feed` | 6000/60 | 60/60 | One page a second per account, with a burst for fast scrolling |
+| `feed` | `GET /posts/feed`, `GET /stories/following` | 6000/60 | 60/60 | One page a second per account, with a burst for fast scrolling. The story row is read with the feed and shares its budget |
 | `key_directory` | every `GET /directory/...` | 6000/60 | | A viewer checks the keys of every author it shows, so a shared address needs many. The directory also caps the lookups that run at once (503 `busy`) and caches signed answers; this budget caps one address on top |
 | `media_grant` | `POST /media/grants` | 6000/60 | 120/600 | The media module allows an account at most 64 unexpired grants, each at least 900 seconds long, but counts only the grants it issues. The account budget also bounds the requests it refuses, each a signature check and a database read: 120, then one every 5 seconds |
 | `media_manifest` | `PUT` and `DELETE /media/manifests/{manifest_id}` | 6000/60 | 30/600 | A registration verifies the manifest signature, fetches every object without a kept verdict and scans it with ws-imaging |
@@ -528,6 +528,7 @@ The stories module in `crates/modules/stories` publishes, serves and deletes tex
 | `PUT /stories/{story_id}` | yes | Publishes a text story of the caller and answers with the publication record. A retry of a live story gets the first record |
 | `DELETE /stories/{story_id}` | yes | Deletes a story of the caller. Idempotent. The story id is never published again |
 | `GET /stories/by-account/{account}` | no | The account's live stories, newest first, at most 50 |
+| `GET /stories/following` | yes | The accounts the caller follows that have a live story, each with its newest story id, newest story first, at most 500. The app's hint for the story row |
 
 The hub checks a story by section 10 with its own clock as the publication time, and signs the publication record of posts with the hub media key in the same transaction. A story ends 24 hours after that time: from then on no route but the owner's own export serves it or its record, and a task of `ws-worker` removes its row at its next round, every five minutes. The answer carries the signed directory answers a viewer needs, as for posts, and no count. Image stories are refused until the hub checks their media. `crates/modules/stories/README.md` lists each decision and why.
 

@@ -6197,6 +6197,104 @@
         "x-whitespace-limit-class": "post_read"
       }
     },
+    "/stories/following": {
+      "get": {
+        "tags": [
+          "stories"
+        ],
+        "summary": "The accounts you follow that have a live story.",
+        "description": "Each account the caller follows of which `GET\n/stories/by-account/{account}` would serve at least one story by the\nsame reading of the hub clock, with the story id of the newest of them,\nnewest first by that story's publication time, and among stories of\nthe same second by story id, highest first. At most 500. The caller's\nown stories are not in it. The answer holds no story: the app reads and\nverifies an account's stories by account when the person opens them,\nso this answer is a hint. The hub stores nothing about the call.",
+        "operationId": "following_stories",
+        "responses": {
+          "200": {
+            "description": "The followed accounts with a live story, newest story first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowedStories"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `feed`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A database failure.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "feed"
+      }
+    },
     "/stories/{story_id}": {
       "put": {
         "tags": [
@@ -7289,6 +7387,45 @@
           "following": {
             "type": "boolean",
             "description": "Whether the caller follows it."
+          }
+        }
+      },
+      "FollowedStories": {
+        "type": "object",
+        "description": "The accounts the caller follows that have a live story.",
+        "required": [
+          "accounts",
+          "rule"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FollowedStory"
+            },
+            "description": "The accounts, in the order of `rule` by their newest live story, at\nmost 500."
+          },
+          "rule": {
+            "$ref": "#/components/schemas/StoryOrder",
+            "description": "How the list is sorted."
+          }
+        }
+      },
+      "FollowedStory": {
+        "type": "object",
+        "description": "A followed account with a live story.",
+        "required": [
+          "account",
+          "newest_story_id"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits."
+          },
+          "newest_story_id": {
+            "type": "string",
+            "description": "The story id of the account's newest live story, 66 lowercase hex\ndigits, for the app to tell whether the person has opened it."
           }
         }
       },
@@ -8898,7 +9035,7 @@
       },
       "StoryOrder": {
         "type": "string",
-        "description": "How the stories of an answer are sorted.",
+        "description": "How the stories of an answer, or the accounts by their newest story,\nare sorted.",
         "enum": [
           "newest_first"
         ]
