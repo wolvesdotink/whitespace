@@ -3,6 +3,7 @@
 
 import type { ApiError } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
+import { Platform } from "react-native";
 
 /** A profile field the hub can refuse, by its name in the request body. */
 export type ProfileField = "handle" | "display_name" | "bio";
@@ -324,7 +325,9 @@ export function messageOf(problem: Problem): {
     case "post_text":
       return postTextMessage(problem.code);
     case "costs_unreadable":
-      return { id: "costs.unreadable" };
+      // A browser tab gets the newest version by a reload; an installed app
+      // only by an update.
+      return { id: Platform.OS === "web" ? "costs.unreadableWeb" : "costs.unreadableApp" };
     case "storage":
       return { id: "problem.storage" };
     case "unexpected":

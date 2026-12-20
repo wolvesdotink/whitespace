@@ -6,6 +6,7 @@ import { ThemeProvider } from "@whitespace/ui";
 import { Stack } from "expo-router";
 import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { IntlProvider } from "react-intl";
+import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { CostsScreen } from "../costs/CostsScreen";
 import { type CostPage, readCostPage } from "../costs/months";
@@ -265,13 +266,27 @@ describe("a read that fails", () => {
     expect(screen.getByRole("button", { name: en["common.tryAgain"] })).toBeOnTheScreen();
   });
 
-  it("with an answer this version cannot read, says to update the app, without another try", async () => {
+  it("on iOS and Android, says to update the app for an answer this version cannot read, without another try", async () => {
     const unknown = JSON.parse(JSON.stringify(page([november()])));
     unknown.months[0].categories[0].category = "marketing";
     await renderCosts(() => unknown);
-    expect(await screen.findByText(en["costs.unreadable"])).toBeOnTheScreen();
+    expect(await screen.findByText(en["costs.unreadableApp"])).toBeOnTheScreen();
     expect(screen.queryByText(en["problem.server"])).toBeNull();
     expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+  });
+
+  it("on the web, says to reload the page for an answer this version cannot read", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "web");
+    try {
+      const unknown = JSON.parse(JSON.stringify(page([november()])));
+      unknown.months[0].categories[0].category = "marketing";
+      await renderCosts(() => unknown);
+      expect(await screen.findByText(en["costs.unreadableWeb"])).toBeOnTheScreen();
+      expect(screen.queryByText(en["costs.unreadableApp"])).toBeNull();
+      expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+    } finally {
+      platform.restore();
+    }
   });
 
   it("with a next page this version cannot read, keeps the months and offers no other try", async () => {
@@ -280,7 +295,7 @@ describe("a read that fails", () => {
     await renderCosts((before) => (before === null ? page([november()], "2026-11") : unknown));
     await screen.findByTestId("cost-month-2026-11");
     await fireEvent.press(screen.getByRole("button", { name: en["costs.loadMore"] }));
-    expect(await screen.findByText(en["costs.unreadable"])).toBeOnTheScreen();
+    expect(await screen.findByText(en["costs.unreadableApp"])).toBeOnTheScreen();
     expect(screen.getByTestId("cost-month-2026-11")).toBeOnTheScreen();
     expect(screen.queryByTestId("cost-month-2026-10")).toBeNull();
     expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
@@ -290,7 +305,7 @@ describe("a read that fails", () => {
     await renderCosts(() => page([november()], "2026-11"));
     await screen.findByTestId("cost-month-2026-11");
     await fireEvent.press(screen.getByRole("button", { name: en["costs.loadMore"] }));
-    expect(await screen.findByText(en["costs.unreadable"])).toBeOnTheScreen();
+    expect(await screen.findByText(en["costs.unreadableApp"])).toBeOnTheScreen();
     expect(screen.getAllByTestId("cost-month-2026-11")).toHaveLength(1);
   });
 

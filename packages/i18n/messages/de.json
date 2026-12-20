@@ -325,6 +325,7 @@
   "costs.accountTitle": "Kosten",
   "costs.accountBody": "Sieh dir an, was der Betrieb von Whitespace jeden Monat kostet. Die Seite ist für alle gleich.",
   "costs.link": "Was Whitespace kostet",
-  "costs.unreadable": "Diese Version der App kann die Kosten, die Whitespace ausliefert, nicht lesen. Aktualisiere die App, um sie zu sehen.",
+  "costs.unreadableWeb": "Diese Version der Seite kann die Kosten von Whitespace nicht lesen. Lade die Seite neu, um die neueste Version zu bekommen.",
+  "costs.unreadableApp": "Diese Version der App kann die Kosten von Whitespace nicht lesen. Aktualisiere die App, um sie zu sehen.",
   "costs.refresh": "Kosten aktualisieren"
 }
