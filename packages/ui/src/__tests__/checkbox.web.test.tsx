@@ -30,7 +30,13 @@ afterEach(async () => {
   container = null;
 });
 
-function Controlled({ onChange }: { onChange: (checked: boolean) => void }) {
+function Controlled({
+  onChange,
+  disabled,
+}: {
+  onChange: (checked: boolean) => void;
+  disabled: boolean;
+}) {
   const [checked, setChecked] = useState(false);
   return (
     <Checkbox
@@ -40,12 +46,13 @@ function Controlled({ onChange }: { onChange: (checked: boolean) => void }) {
         onChange(next);
         setChecked(next);
       }}
+      disabled={disabled}
       testID="box"
     />
   );
 }
 
-async function show(): Promise<{ onChange: jest.Mock; box: HTMLElement }> {
+async function show(disabled = false): Promise<{ onChange: jest.Mock; box: HTMLElement }> {
   const onChange = jest.fn();
   container = document.createElement("div");
   document.body.append(container);
@@ -54,7 +61,7 @@ async function show(): Promise<{ onChange: jest.Mock; box: HTMLElement }> {
     root?.render(
       <SafeAreaProvider initialMetrics={PHONE_METRICS}>
         <ThemeProvider>
-          <Controlled onChange={onChange} />
+          <Controlled onChange={onChange} disabled={disabled} />
         </ThemeProvider>
       </SafeAreaProvider>,
     ),
@@ -119,5 +126,18 @@ describe("Checkbox on the web", () => {
     const { onChange, box } = await show();
     await act(async () => box.click());
     expect(onChange.mock.calls).toEqual([[true]]);
+  });
+
+  it("takes no change when disabled, and says that it is", async () => {
+    const { onChange, box } = await show(true);
+    expect(box.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => box.click());
+    await act(async () => {
+      box.dispatchEvent(
+        new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(box.getAttribute("aria-checked")).toBe("false");
   });
 });

@@ -5,18 +5,20 @@
 
 import { createApiClient } from "@whitespace/api-client";
 import { loadCrypto, type PostRead, readPost } from "@whitespace/crypto";
-import { Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { Notice, Panel, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { useDevice } from "../../device/DeviceProvider";
 import type { Hub } from "../../device/hub";
 import { useText } from "../../i18n";
+import { DecisionForm } from "../../moderation/DecisionForm";
 import { useQueue } from "../../moderation/queue";
 import {
   type CaseView,
   type Decision,
+  decisionNotes,
   plain,
   postNotice,
   postParts,
@@ -34,13 +36,18 @@ export default function Case() {
 
 function CaseScreen({ caseId }: { caseId: string }) {
   const t = useText();
-  const intl = useIntl();
-  const { step } = useDevice();
-  const { leave } = useQueue();
+  const { step, announce } = useDevice();
+  const { leave, drop } = useQueue();
   const [read, setRead] = useState<CaseView | Refusal | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // Set once this screen's decision stands, or another moderator's stood first.
+  const [decided, setDecided] = useState<"here" | "first" | null>(null);
   const client = step.kind === "signed_in" ? step.client : null;
   useEffect(() => leave(caseId), [leave, caseId]);
+  const isClosed = read !== null && typeof read !== "string" && closed(read);
+  useEffect(() => {
+    if (isClosed) drop(caseId);
+  }, [isClosed, drop, caseId]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` starts a new read.
   useEffect(() => {
     if (client === null) return;
@@ -73,38 +80,85 @@ function CaseScreen({ caseId }: { caseId: string }) {
           action={{ label: t("moderation.retry"), onPress: () => setAttempt(attempt + 1) }}
         />
       )}
+      {decided === "first" && <Notice text={t("decide.closed_first")} />}
       {read !== null && typeof read !== "string" && (
-        <>
+        <CaseBody
+          view={read}
+          hub={step.hub}
+          form={
+            closed(read)
+              ? null
+              : (post) => (
+                  <DecisionForm
+                    client={step.client}
+                    caseId={caseId}
+                    post={post}
+                    onDecided={(decision) => {
+                      // The hub's answer is the decision the case now holds:
+                      // no second read, which the staff log would record.
+                      setRead({ ...read, state: "closed", decision });
+                      setDecided("here");
+                      announce("decide.done");
+                    }}
+                    onClosedFirst={() => {
+                      setDecided("first");
+                      setAttempt(attempt + 1);
+                    }}
+                  />
+                )
+          }
+          focusDecision={decided !== null}
+        />
+      )}
+    </>
+  );
+}
+
+/** The reports, a closed case's decision, the reported post and, for an open case, the form. */
+function CaseBody({
+  view,
+  hub,
+  form,
+  focusDecision,
+}: {
+  view: CaseView;
+  hub: Hub;
+  /** The form for an open case, given the read of the post it decides on. */
+  form: ((post: PostRead | null) => ReactNode) | null;
+  focusDecision: boolean;
+}) {
+  const t = useText();
+  const intl = useIntl();
+  const post = usePost(hub, view);
+  return (
+    <>
+      <Text>
+        {t(closed(view) ? "case.closed" : "case.open", { opened: when(intl, view.opened_at) })}
+      </Text>
+      <Text variant="title" level={2}>
+        {t("case.reports")}
+      </Text>
+      {view.reports.map((report) => (
+        <Panel key={report.report_id}>
           <Text>
-            {t(closed(read) ? "case.closed" : "case.open", {
-              opened: when(intl, read.opened_at),
+            {t("case.report", {
+              received: when(intl, report.received_at),
+              category: word(t, "category", report.category),
+              ground: word(t, "ground", report.ground),
             })}
           </Text>
-          <Text variant="title" level={2}>
-            {t("case.reports")}
-          </Text>
-          {read.reports.map((report) => (
-            <Panel key={report.report_id}>
-              <Text>
-                {t("case.report", {
-                  received: when(intl, report.received_at),
-                  category: word(t, "category", report.category),
-                  ground: word(t, "ground", report.ground),
-                })}
-              </Text>
-              <Quoted label={t("case.explanation")} text={report.explanation} />
-              {report.contact != null && (
-                <>
-                  <Quoted label={t("case.name")} text={report.contact.name} />
-                  <Quoted label={t("case.email")} text={report.contact.email} />
-                </>
-              )}
-            </Panel>
-          ))}
-          {read.decision != null && <DecisionPanel decision={read.decision} />}
-          <ReportedPost hub={step.hub} view={read} />
-        </>
-      )}
+          <Quoted label={t("case.explanation")} text={report.explanation} />
+          {report.contact != null && (
+            <>
+              <Quoted label={t("case.name")} text={report.contact.name} />
+              <Quoted label={t("case.email")} text={report.contact.email} />
+            </>
+          )}
+        </Panel>
+      ))}
+      {view.decision != null && <DecisionPanel decision={view.decision} focus={focusDecision} />}
+      <ReportedPost view={view} post={post} />
+      {form?.(post)}
     </>
   );
 }
@@ -143,14 +197,21 @@ function Quoted({ label, text }: { label: string; text: string }) {
   );
 }
 
-function DecisionPanel({ decision }: { decision: Decision }) {
+/** A closed case's decision. `focus` puts focus on its heading, once the decision made here stands. */
+function DecisionPanel({ decision, focus }: { decision: Decision; focus: boolean }) {
   const t = useText();
   const intl = useIntl();
+  const heading = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (focus) webElement(heading.current)?.focus();
+  }, [focus]);
   return (
     <>
-      <Text variant="title" level={2}>
-        {t("case.decision")}
-      </Text>
+      <View ref={heading} tabIndex={-1}>
+        <Text variant="title" level={2}>
+          {t("case.decision")}
+        </Text>
+      </View>
       <Panel>
         <Text>{t("case.outcome", { outcome: word(t, "outcome", decision.outcome) })}</Text>
         {decision.ground != null && (
@@ -160,7 +221,9 @@ function DecisionPanel({ decision }: { decision: Decision }) {
         {decision.rule != null && (
           <Text>{t("case.rule", { rule: word(t, "category", decision.rule) })}</Text>
         )}
-        {decision.delist_media && <Text>{t("case.delist_media")}</Text>}
+        {decisionNotes(decision).map(([id, values]) => (
+          <Text key={id}>{t(id, values)}</Text>
+        ))}
         <Quoted label={t("case.explanation")} text={decision.explanation} />
         <Text>
           {t("case.decided", { decided: when(intl, decision.decided_at), staff: decision.staff })}
@@ -172,12 +235,10 @@ function DecisionPanel({ decision }: { decision: Decision }) {
 
 /**
  * The post the case names, read through the public route, unsigned, and
- * verified as its author's. Images are counted, never fetched: the page's
- * policy allows no image.
+ * verified as its author's; `null` while the read runs. Images are counted,
+ * never fetched: the page's policy allows no image.
  */
-function ReportedPost({ hub, view }: { hub: Hub; view: CaseView }) {
-  const t = useText();
-  const theme = useTheme();
+function usePost(hub: Hub, view: CaseView): PostRead | null {
   const [post, setPost] = useState<PostRead | null>(null);
   const { post_id: postId, author } = view.content;
   useEffect(() => {
@@ -202,6 +263,13 @@ function ReportedPost({ hub, view }: { hub: Hub; view: CaseView }) {
     });
     return () => abort.abort();
   }, [hub, postId, author]);
+  return post;
+}
+
+function ReportedPost({ view, post }: { view: CaseView; post: PostRead | null }) {
+  const t = useText();
+  const theme = useTheme();
+  const { author } = view.content;
   const notice = post === null ? null : postNotice(post, view.decision ?? null);
   const { texts, images, unsupported } = postParts(
     post?.kind === "verified" ? post.post.blocks : [],

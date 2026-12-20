@@ -145,6 +145,23 @@ export class StaffClient {
   }
 
   /**
+   * `POST /moderation/cases/{case_id}/decision`: decides an open case and
+   * closes it. The same moderator sending the same decision again gets the
+   * first one back; any other decision of a closed case gets `case_closed`.
+   */
+  decide(
+    caseId: string,
+    decision: components["schemas"]["NewDecision"],
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/cases/{case_id}/decision"> {
+    return this.#client.post("/moderation/cases/{case_id}/decision", {
+      path: { case_id: caseId },
+      body: decision,
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `GET /staff/log`: up to 100 entries, newest first, before the seq
    * `before` if given, and the head hash.
    */
