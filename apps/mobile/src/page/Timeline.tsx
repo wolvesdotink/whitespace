@@ -122,8 +122,11 @@ export type TimelineProps = {
   more: TimelineMore;
   /** What the list shows when the page has no posts. */
   empty: TimelineEmpty;
-  /** Pull to refresh. The header offers a button for the same, for those who cannot pull. */
-  refresh: { refreshing: boolean; onRefresh: () => void };
+  /**
+   * Pull to refresh, if the list offers it. The header offers a button for
+   * the same, for those who cannot pull.
+   */
+  refresh?: { refreshing: boolean; onRefresh: () => void };
   /** For screen readers. */
   label: string;
   readMore: string;
@@ -349,13 +352,15 @@ export function Timeline({
           if (more.kind === "idle") more.load.onPress();
         }}
         refreshControl={
-          <RefreshControl
-            refreshing={refresh.refreshing}
-            onRefresh={refresh.onRefresh}
-            tintColor={theme.colors.onFrame}
-            colors={[theme.colors.onPanel]}
-            progressBackgroundColor={theme.colors.panel}
-          />
+          refresh === undefined ? undefined : (
+            <RefreshControl
+              refreshing={refresh.refreshing}
+              onRefresh={refresh.onRefresh}
+              tintColor={theme.colors.onFrame}
+              colors={[theme.colors.onPanel]}
+              progressBackgroundColor={theme.colors.panel}
+            />
+          )
         }
         contentContainerStyle={{
           flexGrow: 1,

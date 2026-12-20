@@ -90,7 +90,10 @@ test("the feed shows two accounts' posts newest first, the next page on request,
   ]);
   await expect(older).toHaveCount(0);
   await shoot(page, "feed with two authors");
-  await walkScreen(page, "feed");
+  // 21 posts of three stops each (byline, like, comments), the refresh
+  // button and the tab bar: more than the walk's usual 60. The app README's
+  // Known gaps names the missing way to skip to the next post.
+  await walkScreen(page, "feed", 90);
 
   // A new post shows after a refresh.
   await writePost(ben.page, "Ben, after the refresh.");

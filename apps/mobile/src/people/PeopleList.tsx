@@ -13,7 +13,7 @@ import { listMore, listStatus } from "../page/lists";
 import { BylineView, Timeline, type TimelineByline, type TimelineStatus } from "../page/Timeline";
 import type { AccountApi, PeopleList as ListKind, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
-import { type Byline, inBatches, storesFor, useSnapshot } from "../state/accountStores";
+import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { type Page, PagedList } from "../state/pagedList";
 import { pageHref } from "./routes";
 import { useLeave } from "./useLeave";
@@ -103,7 +103,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
         kind: "row" as const,
         row: (
           <PersonRow
-            byline={bylineOf(person, intl, (handle) => linkTo(pageHref(handle, person.id)))}
+            byline={bylineOf(person.byline, intl, (handle) => linkTo(pageHref(handle, person.id)))}
             {...(kind === "followers" && {
               remove: async (name: string) => {
                 const answer = await api.removeFollower(person.id);
@@ -196,35 +196,24 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
   );
 }
 
-/** Reads the profile of each account of a page, a few at once, for its row. */
+/** Reads the profile of each account of a page for its row. */
 async function withBylines(
   api: AccountApi,
   page: { readonly accounts: readonly string[]; readonly nextCursor: string | null },
 ): Promise<Outcome<Page<Person>>> {
-  const bylines = new Map<string, Byline>();
-  await inBatches(page.accounts, 4, async (account) => {
-    const read = await api.readProfileOf(account);
-    bylines.set(
-      account,
-      !read.ok
-        ? { kind: "unknown" }
-        : read.value === null
-          ? { kind: "none" }
-          : { kind: "profile", profile: read.value },
-    );
-  });
+  const bylines = await bylinesOf(api, page.accounts);
   const people = page.accounts.map(
     (account): Person => ({ id: account, byline: bylines.get(account) ?? { kind: "unknown" } }),
   );
   return { ok: true, value: { items: people, nextCursor: page.nextCursor } };
 }
 
-function bylineOf(
-  person: Person,
+/** The line that names an account of a list, leading to its page when it has a handle. */
+export function bylineOf(
+  byline: Byline,
   intl: IntlShape,
   open: (handle: string) => LinkTarget,
 ): TimelineByline {
-  const { byline } = person;
   switch (byline.kind) {
     case "profile": {
       const { profile } = byline;

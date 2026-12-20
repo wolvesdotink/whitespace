@@ -18,6 +18,7 @@ export const ICON_LIST = {
   checkbox: { source: "checkbox" },
   checked: { source: "checkbox-checked" },
   close: { source: "close" },
+  comments: { source: "chat-circle" },
   compass: { source: "compass" },
   create: { source: "square-plus" },
   edit: { source: "pencil" },

@@ -16,6 +16,7 @@ import FollowersScreen from "../app/followers";
 import FollowingScreen from "../app/following";
 import LikersScreen from "../app/likes/[post]";
 import CostsScreen from "../app/platform-costs";
+import CommentsScreen from "../app/post-comments/[post]";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
 
@@ -32,6 +33,7 @@ export const ROUTES = {
   following: FollowingScreen,
   "u/[handle]": AccountPageScreen,
   "likes/[post]": LikersScreen,
+  "post-comments/[post]": CommentsScreen,
   account: AccountScreen,
   "platform-costs": CostsScreen,
   "export-data": ExportDataScreen,
