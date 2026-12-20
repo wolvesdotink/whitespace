@@ -242,7 +242,7 @@ While the composer stays on screen and focus came from the keyboard, by Tab or a
 |---|---|---|---|
 | "Add photos" while the chooser is open or the pick's copies are made | Stays on; a press does nothing | Stays on "Add photos" | `compose-photos.test.tsx` "keeps Add photos on…", e2e "picking by keyboard…" |
 | "Add photos" when a pick fills the post to 31 | Turns off | The description of the first photo the pick added | e2e "picking by keyboard…" |
-| A photo's card (its description, "Frame", a frame or a button) when its copy is refused | The card leaves | The description of the next photo of the same pick still in the draft, else "Add photos", which the refusal turns on again if the post was full | e2e "a refused file whose description held focus…" |
+| A photo's card (its description, "Frame", a frame or a button) when its copy is refused | The card leaves | The description of the next photo of the same pick still in the draft; else, also for a photo of an earlier pick refused after a new frame, "Add photos", which the refusal turns on again if the post was full | e2e "a refused file whose description held focus…", "a photo of an earlier pick refused after a new frame…" |
 | "Remove" | The card leaves | "Add photos", on again if the post was full | `compose.web.test.tsx` "stays on the moved photo…" |
 | "Move earlier" or "Move later" that takes the photo to an end | The button leaves | The photo's other move button | `compose.web.test.tsx` "stays on the moved photo…" |
 | A frame choice, or Escape on the choices or on "Frame" | The choices close | "Frame" | e2e "the frame choices work by keyboard…", `compose.web.test.tsx` "gives focus back to Frame…" |

@@ -221,8 +221,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
       document.removeEventListener("pointerdown", onPointerDown, true);
     };
   }, [holders]);
-  // The photos of the last pick, in the order picked. Picks never overlap,
-  // so the copies refused while a pick's copies are made are of this pick.
+  // The photos of the last pick, in the order picked. A copy refused while
+  // a pick's copies are made is of this pick; one refused after a new frame
+  // may be of an earlier pick, and is then not in it.
   const lastPick = useRef<readonly string[]>([]);
 
   // Closes the language choices and gives focus back to "Change language",
@@ -293,7 +294,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     const kept = (key: string) => photos.some((photo) => photo.key === key);
     if (kept(gone)) return null;
     const pick = lastPick.current;
-    const next = pick.slice(pick.indexOf(gone) + 1).find(kept);
+    const next = pick.includes(gone) ? pick.slice(pick.indexOf(gone) + 1).find(kept) : undefined;
     return next === undefined ? "add" : `${next}:alt`;
   };
   useEffect(() => {

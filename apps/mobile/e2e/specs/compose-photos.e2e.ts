@@ -623,6 +623,32 @@ test("a refused file whose description held focus hands it on to the next photo 
 
 });
 
+test("a photo of an earlier pick refused after a new frame hands focus to Add more photos", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  // One plain colour: cropped to 4:3, the wide file's copy is the other's.
+  await pick(page, [plain("wide.jpg", 800, 480)]);
+  await expectDrawn(page, "compose", "Photo 1 of 1, no description yet");
+  await pick(page, [plain("standard.jpg", 640, 480)]);
+  await expectDrawn(page, "compose", "Photo 2 of 2, no description yet");
+
+  await page.getByRole("button", { name: "Frame of photo 1", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await page
+    .getByTestId("compose-frames-1")
+    .getByRole("button", { name: "4:3", exact: true })
+    .focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page
+      .getByTestId("compose-refused")
+      .getByText(text("compose.refused.duplicate", { name: "wide.jpg" })),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("compose-add-photos")).toBeFocused();
+});
+
 test("a run that starts by itself keeps focus from the keyboard: on Stop, then in the text field once the post is published", async ({
   page,
 }) => {
@@ -832,6 +858,17 @@ test("the action bar keeps focus from the keyboard as its buttons change, and a 
     await page.unroute(isGrant);
   }
 });
+
+/** A JPEG of `width` by `height` in one plain colour. */
+function plain(
+  name: string,
+  width: number,
+  height: number,
+): { name: string; mimeType: string; buffer: Buffer } {
+  const rgb = new Uint8Array(width * height * 3);
+  for (let at = 0; at < rgb.length; at += 3) rgb.set([120, 140, 160], at);
+  return { name, mimeType: "image/jpeg", buffer: Buffer.from(encodeJpeg({ width, height, rgb })) };
+}
 
 /** `count` different photos of several shapes, drawn in code. */
 function views(count: number): { name: string; mimeType: string; buffer: Buffer }[] {
