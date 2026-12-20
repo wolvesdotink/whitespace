@@ -302,6 +302,36 @@ async fn until_the_loop_sleeps(pool: &sqlx::PgPool, turns: usize) -> bool {
     false
 }
 
+/// What a test of the loop counts, see [`until_all_or_asleep`].
+#[derive(Clone, Copy)]
+enum Progress {
+    /// Comments published.
+    Published,
+    /// Calls the reviewer got.
+    Asked,
+}
+
+/// Lets the loop run until `progress` reaches 1000, or until the loop
+/// sleeps twice with no progress in between: the clock stands still, so it
+/// sleeps for good. Answers what `progress` reached. The bound on the
+/// steps ends a loop that neither sleeps nor gets on.
+async fn until_all_or_asleep(site: &Site, progress: Progress) -> usize {
+    let mut reached = 0;
+    let mut slept_at = None;
+    for _ in 0..2_000 {
+        let slept = until_the_loop_sleeps(&site.pool, 100_000).await;
+        reached = match progress {
+            Progress::Published => published(&site.pool).await,
+            Progress::Asked => site.reviewer.inputs().len(),
+        };
+        if reached >= 1000 || (slept && slept_at == Some(reached)) {
+            break;
+        }
+        slept_at = slept.then_some(reached);
+    }
+    reached
+}
+
 /// The module's review task, running on tokio's paused clock beside a
 /// task that is always ready, so the clock moves only when the test
 /// advances it, also while the test waits on the database.
@@ -362,21 +392,38 @@ async fn after_a_full_round_the_loop_starts_the_next_at_once(pool: sqlx::PgPool)
     )
     .await;
     let review = Loop::start(&site);
-    // Until all are published, or the loop sleeps twice with no comment
-    // published in between: the clock stands still, so it sleeps for good.
-    let mut decided = 0;
-    let mut slept_at = None;
-    while decided < 1000 {
-        let slept = until_the_loop_sleeps(&site.pool, 100_000).await;
-        decided = published(&site.pool).await;
-        if slept && slept_at == Some(decided) {
-            break;
-        }
-        slept_at = slept.then_some(decided);
-    }
+    let decided = until_all_or_asleep(&site, Progress::Published).await;
     review.stop().await;
     assert_eq!(decided, 1000);
     assert_eq!(site.reviewer.inputs().len(), 1000);
+}
+
+/// A full round goes on to the next at once also when every review of it
+/// failed: with 1000 comments due and a reviewer that fails every call,
+/// the reviewer is asked about all 1000 before tokio's paused clock moves.
+#[sqlx::test(migrations = false)]
+async fn after_a_full_round_of_failures_the_loop_starts_the_next_at_once(pool: sqlx::PgPool) {
+    let site = Site::start(quiet_pool(&pool).await).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let envelope = ada.comment(post, "Lovely light.");
+    insert_copies(
+        &site.pool,
+        &envelope,
+        ada.account,
+        post,
+        account(9),
+        1,
+        1000,
+    )
+    .await;
+    site.reviewer.fail();
+    let review = Loop::start(&site);
+    let asked = until_all_or_asleep(&site, Progress::Asked).await;
+    review.stop().await;
+    assert_eq!(asked, 1000);
+    assert_eq!(published(&site.pool).await, 0);
 }
 
 /// After a round that was not full the loop waits 2 seconds: on an idle
