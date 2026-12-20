@@ -11,6 +11,7 @@ import { useIntl } from "react-intl";
 import type { Pressable, TextInput } from "react-native";
 import { View } from "react-native";
 import { focus } from "../components/focus";
+import { NAMED_LABELS } from "../i18n/namedLabels";
 import { ASPECT_CODES, ASPECTS } from "../photos/plan";
 import { ratioOf } from "../session/controller";
 import { postTextMessage } from "../session/problems";
@@ -147,8 +148,8 @@ export function PhotoDraft({
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             <PillButton
               ref={frameRef}
-              label={intl.formatMessage({ id: "compose.photo.frame" })}
-              accessibleName={intl.formatMessage({ id: "compose.photo.frameName" }, { place })}
+              label={intl.formatMessage({ id: NAMED_LABELS.photoFrame.label })}
+              name={intl.formatMessage({ id: NAMED_LABELS.photoFrame.name }, { place })}
               expanded={framesShown}
               // Never disabled: focus comes back here after a choice, while
               // the new copy is made, and a disabled button loses it on the
@@ -158,22 +159,22 @@ export function PhotoDraft({
             {place > 1 && (
               <PillButton
                 {...(earlierRef !== undefined && { ref: earlierRef })}
-                label={intl.formatMessage({ id: "compose.photo.earlier" })}
-                accessibleName={intl.formatMessage({ id: "compose.photo.earlierName" }, { place })}
+                label={intl.formatMessage({ id: NAMED_LABELS.photoEarlier.label })}
+                name={intl.formatMessage({ id: NAMED_LABELS.photoEarlier.name }, { place })}
                 onPress={() => onMove(-1)}
               />
             )}
             {place < of && (
               <PillButton
                 {...(laterRef !== undefined && { ref: laterRef })}
-                label={intl.formatMessage({ id: "compose.photo.later" })}
-                accessibleName={intl.formatMessage({ id: "compose.photo.laterName" }, { place })}
+                label={intl.formatMessage({ id: NAMED_LABELS.photoLater.label })}
+                name={intl.formatMessage({ id: NAMED_LABELS.photoLater.name }, { place })}
                 onPress={() => onMove(1)}
               />
             )}
             <PillButton
-              label={intl.formatMessage({ id: "compose.photo.remove" })}
-              accessibleName={intl.formatMessage({ id: "compose.photo.removeName" }, { place })}
+              label={intl.formatMessage({ id: NAMED_LABELS.photoRemove.label })}
+              name={intl.formatMessage({ id: NAMED_LABELS.photoRemove.name }, { place })}
               onPress={onRemove}
             />
           </View>

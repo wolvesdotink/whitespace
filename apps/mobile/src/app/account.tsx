@@ -3,6 +3,8 @@ import { useRouter } from "expo-router";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { COSTS_PATH } from "../costs/routes";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { SessionState } from "../session/controller";
 import { needsOnboarding, useSession } from "../session/SessionProvider";
@@ -41,6 +43,7 @@ function SignedInDevice({
 }) {
   const intl = useIntl();
   const router = useRouter();
+  const linkTo = useLinkTo();
   // A post the composer began to publish. Signing out gives it up at the
   // hub first, so the question says so, and closes if that changes while
   // it is open.
@@ -132,6 +135,13 @@ function SignedInDevice({
             />
           </>
         )}
+      </Panel>
+      <Panel gap="lg">
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "costs.accountTitle" })}
+        </Text>
+        <Text>{intl.formatMessage({ id: "costs.accountBody" })}</Text>
+        <PillButton label={intl.formatMessage({ id: "costs.link" })} {...linkTo(COSTS_PATH)} />
       </Panel>
     </ActionScreen>
   );

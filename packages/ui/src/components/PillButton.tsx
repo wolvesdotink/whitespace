@@ -9,12 +9,13 @@ type PillButtonCommon = {
   /** What the button does, already translated. */
   label: string;
   /**
-   * The name screen readers and speech input use, when the visible label
-   * alone is not enough, such as which of several photos the button acts
-   * on. It must contain the words of `label`, so a person who says what
-   * they see reaches the button (WCAG 2.5.3). Defaults to `label`.
+   * What screen readers hear, when it says more than the label, such as
+   * which month a toggle opens. It holds the label's words as they show,
+   * so speech input finds the button by what it shows. The app checks its
+   * pairs of messages in its tests; a name without the label's words only
+   * warns, in development, and never stops the screen.
    */
-  accessibleName?: string;
+  name?: string;
   /**
    * `primary` fills the pill with the surface's foreground colour, for the
    * one main action of a screen. `outline` draws only its edge, for the
@@ -57,7 +58,18 @@ export type PillButtonProps = PillButtonCommon &
  * 44 pt, and its label wraps instead of being cut off.
  */
 export function PillButton(props: PillButtonProps) {
-  const { label, onPress, variant = "outline", disabled = false, testID, ref } = props;
+  const {
+    label,
+    name = label,
+    onPress,
+    variant = "outline",
+    disabled = false,
+    testID,
+    ref,
+  } = props;
+  if (__DEV__ && !name.includes(label)) {
+    console.warn(`PillButton "${label}" has a name without its label's words.`);
+  }
   const theme = useTheme();
   const surface = useSurface();
   const primary = variant === "primary";
@@ -76,7 +88,7 @@ export function PillButton(props: PillButtonProps) {
       ref={ref}
       testID={testID}
       {...(props.role === "link" ? linkPressable(props) : { role: "button" as const, onPress })}
-      aria-label={props.accessibleName ?? label}
+      aria-label={name}
       {...toggleState}
       {...(expanded !== undefined && { "aria-expanded": expanded })}
       aria-disabled={disabled}

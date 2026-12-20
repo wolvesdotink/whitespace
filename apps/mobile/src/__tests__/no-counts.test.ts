@@ -39,6 +39,14 @@
 // `likes`) pass only in the files that list them. How many accounts like a
 // post, and who, is the author's alone: `readLikers` is an owner-only slot,
 // and `total` passes only where the author's list reads and shows it.
+//
+// The cost page is the one screen that shows a number of accounts, and it
+// is no account's count: the hub publishes the accounts it held when it
+// closed each month, a platform total that names nobody (costs module
+// README, "The platform's costs"). The names that carry it, and the hub's
+// `total_cost_minor`, pass only in the files of PLATFORM_TOTALS, each with
+// its reason; any other file that names them fails, so no other screen can
+// pick the number up unseen.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -356,10 +364,61 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
   },
 ];
 
-/** Whether `found` is an owner-only name in the file the list allows it in. */
+// Names that carry the platform's own totals from GET /costs/months: the
+// accounts at a month's close and the cost per account. Flagged anywhere
+// but in the files of PLATFORM_TOTALS.
+const PLATFORM_SLOTS = new Set([
+  "accounts_at_close",
+  "atClose",
+  "cost_per_account_minor",
+  "perAccount",
+]);
+
+/** The platform's totals by file, each with its reason, for the public cost page only. */
+const PLATFORM_TOTALS: readonly { file: string; name: string; reason: string }[] = [
+  {
+    file: "apps/mobile/src/costs/months.ts",
+    name: "total_cost_minor",
+    reason: "The hub's sum of a month's ledger entries: what the platform paid, not a count.",
+  },
+  {
+    file: "apps/mobile/src/costs/months.ts",
+    name: "accounts_at_close",
+    reason: "Reads the platform's number of accounts at a month's close, which the hub publishes.",
+  },
+  {
+    file: "apps/mobile/src/costs/months.ts",
+    name: "atClose",
+    reason: "Holds that platform total for the cost page; it names no account.",
+  },
+  {
+    file: "apps/mobile/src/costs/months.ts",
+    name: "cost_per_account_minor",
+    reason: "Reads the hub's cost per account, the month's total divided once by the hub.",
+  },
+  {
+    file: "apps/mobile/src/costs/months.ts",
+    name: "perAccount",
+    reason: "Holds the hub's cost per account for the cost page.",
+  },
+  {
+    file: "apps/mobile/src/costs/CostsScreen.tsx",
+    name: "atClose",
+    reason: "The public cost page shows the platform's accounts at a month's close.",
+  },
+  {
+    file: "apps/mobile/src/costs/CostsScreen.tsx",
+    name: "perAccount",
+    reason: "The public cost page shows the hub's cost per account.",
+  },
+];
+
+/** Whether `found` is an owner-only name, or a platform total, in the file its list allows it in. */
 function ownerOnly({ name, where }: Found): boolean {
   const file = where.replace(/:\d+$/, "");
-  return OWNER_ONLY.some((entry) => entry.file === file && entry.name === name);
+  return [...OWNER_ONLY, ...PLATFORM_TOTALS].some(
+    (entry) => entry.file === file && entry.name === name,
+  );
 }
 
 function countNamesIn(found: Found[]): string[] {
@@ -369,6 +428,7 @@ function countNamesIn(found: Found[]): string[] {
     .filter(
       ({ name, slotOnly }) =>
         OWNER_SLOTS.has(name) ||
+        PLATFORM_SLOTS.has(name) ||
         (slotOnly !== true && wordsOf(name).some((word) => COUNT_WORDS.has(word))),
     )
     .map(({ name, where }) => `${where}: ${name}`);
@@ -398,6 +458,7 @@ const DIRECTORIES = [
   join(src, "state"),
   join(src, "people"),
   join(src, "compose"),
+  join(src, "costs"),
   join(src, "../../../packages/ui/src/components"),
 ];
 const FILES = DIRECTORIES.flatMap(sourcesUnder);
@@ -428,6 +489,8 @@ describe("no counts in feed types or component props", () => {
       "apps/mobile/src/session/controller.ts",
       "packages/ui/src/components/MediaCard.tsx",
       "packages/ui/src/components/TabBar.tsx",
+      "apps/mobile/src/costs/CostsScreen.tsx",
+      "apps/mobile/src/costs/months.ts",
     ]) {
       expect(read).toContain(file);
     }
@@ -544,6 +607,21 @@ describe("no counts in feed types or component props", () => {
     expect(found.map((entry) => entry.replace(/:\d+:/, ":"))).toEqual([
       `apps/mobile/src/page/Public.tsx: ${name}`,
     ]);
+  });
+
+  it("lets the platform's totals through only on the cost page", () => {
+    for (const entry of PLATFORM_TOTALS) expect(entry.reason).not.toBe("");
+    const source = "const shown = { accounts: month.accounts_at_close, per: perAccount };";
+    expect(countNamesIn(namesIn("apps/mobile/src/costs/months.ts", source))).toEqual([]);
+    expect(countNamesIn(namesIn("apps/mobile/src/page/PageHeader.tsx", source))).toEqual([
+      "apps/mobile/src/page/PageHeader.tsx:1: accounts_at_close",
+      "apps/mobile/src/page/PageHeader.tsx:1: perAccount",
+    ]);
+    expect(
+      countNamesIn(
+        namesIn("apps/mobile/src/costs/CostsScreen.tsx", "const n = m.total_cost_minor;"),
+      ),
+    ).toEqual(["apps/mobile/src/costs/CostsScreen.tsx:1: total_cost_minor"]);
   });
 
   it("lets through the platform names it lists, and only those", () => {

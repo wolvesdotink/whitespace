@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type MessageFormatElement, parse, TYPE } from "@formatjs/icu-messageformat-parser";
 import { SUPPORTED_LOCALES } from "@whitespace/i18n";
+import { createIntl } from "react-intl";
+import { NAMED_LABELS } from "../i18n/namedLabels";
 
 const dir = join(__dirname, "../../../../packages/i18n/messages");
 const read = (file: string) =>
@@ -58,6 +60,26 @@ function compareArguments(source: string, translation: string) {
 describe("message files", () => {
   it("has one file per supported locale and no others", () => {
     expect(Object.keys(catalogs).sort()).toEqual([...SUPPORTED_LOCALES].sort());
+  });
+
+  it("gives each button a name for screen readers that holds the words of its label, in every language", () => {
+    const missing: string[] = [];
+    for (const [locale, messages] of Object.entries(catalogs)) {
+      const intl = createIntl({ locale, messages });
+      for (const { label, name } of Object.values(NAMED_LABELS)) {
+        // Every argument of the name stands for a value the screen passes.
+        const values = Object.fromEntries(
+          [...argumentsOf(parse(source[name] ?? ""))].map((argument) => [
+            argument.split(":")[0],
+            "VALUE",
+          ]),
+        );
+        const shown = intl.formatMessage({ id: label });
+        const heard = intl.formatMessage({ id: name }, values);
+        if (!heard.includes(shown)) missing.push(`${locale} ${name}: "${heard}" lacks "${shown}"`);
+      }
+    }
+    expect(missing).toEqual([]);
   });
 
   it.each(Object.keys(catalogs))("%s has exactly the keys of en", (locale) => {

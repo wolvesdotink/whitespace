@@ -93,7 +93,8 @@ export type TimelineMore =
   | { readonly kind: "end" }
   | { readonly kind: "idle"; readonly load: Action }
   | { readonly kind: "loading"; readonly label: string }
-  | { readonly kind: "error"; readonly message: string; readonly retry: Action };
+  /** `retry` is left out where reading again cannot help. */
+  | { readonly kind: "error"; readonly message: string; readonly retry?: Action };
 
 type Action = {
   readonly label: string;
@@ -312,7 +313,7 @@ export function Timeline({
         {more.label}
       </Text>
     ) : (
-      <Notice text={more.message} action={more.retry} />
+      <Notice text={more.message} {...(more.retry !== undefined && { action: more.retry })} />
     );
 
   return (

@@ -8,7 +8,7 @@ import {
   useTheme,
   webElement,
 } from "@whitespace/ui";
-import { ThemeProvider as NavigationThemeProvider, Stack } from "expo-router";
+import { ThemeProvider as NavigationThemeProvider, Stack, usePathname } from "expo-router";
 import { useLocale } from "expo-router/react-navigation";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
@@ -26,6 +26,7 @@ import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from "react-n
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
 import { UnloadGuard } from "../compose/UnloadGuard";
+import { COSTS_PATH } from "../costs/routes";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { DocumentTitle } from "../navigation/DocumentTitle";
 import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
@@ -208,7 +209,10 @@ function Navigation() {
   // plain cover lies over the tabs, so they do not flash up before onboarding.
   const onboarding = needsOnboarding(state);
   const signedIn = state.status === "signed_in" && !onboarding;
-  const loading = state.status === "loading";
+  // The cost page reads nothing of this device, so the cover leaves it be:
+  // a link to it does not wait for the client core.
+  const pathname = usePathname();
+  const loading = state.status === "loading" && pathname !== COSTS_PATH;
   const covered = useRef<ComponentRef<typeof View>>(null);
   // `aria-hidden` hides the tabs from screen readers but leaves their links
   // in the focus order. `inert` takes them out of both. React Native Web
@@ -327,6 +331,14 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "deleteAccount.title" }) }}
         />
       </Stack.Protected>
+      {/* The platform's costs are public: open in every state. A guard
+          that closes falls back to the first open route in the router's
+          order (groups, then shorter names), so a public route needs a
+          name longer than "welcome". */}
+      <Stack.Screen
+        name="platform-costs"
+        options={{ title: intl.formatMessage({ id: "costs.title" }) }}
+      />
     </Stack>
   );
 }

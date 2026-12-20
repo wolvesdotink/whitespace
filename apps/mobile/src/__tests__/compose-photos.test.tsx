@@ -382,5 +382,5 @@ it("speaks German", async () => {
   await fireEvent.press(screen.getByRole("button", { name: de["compose.addPhotos"] }));
   expect(await screen.findByLabelText("Foto 1 von 1, noch ohne Beschreibung")).toBeOnTheScreen();
   expect(screen.getByLabelText("Beschreibung von Foto 1 von 1")).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Foto 1 entfernen" })).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Entfernen, Foto 1" })).toBeOnTheScreen();
 });
