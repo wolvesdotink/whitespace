@@ -16,10 +16,11 @@ import { useSnapshot } from "../state/accountStores";
 import { formatDay, formatMoney, formatMonth } from "./format";
 import {
   CATEGORY_NAMES,
-  type CalendarMonth,
   type CostMonth,
   type Entered,
   KIND_NAMES,
+  monthAt,
+  monthIndex,
 } from "./months";
 import type { CostSnapshot, CostStore } from "./store";
 
@@ -158,15 +159,6 @@ function moreOf(snapshot: CostSnapshot, store: CostStore, intl: IntlShape): Time
   }
 }
 
-/** A month's place in a count of months, to find the months between two rows. */
-function indexOf({ year, month }: CalendarMonth): number {
-  return year * 12 + month - 1;
-}
-
-function monthAt(index: number): CalendarMonth {
-  return { year: Math.floor(index / 12), month: (index % 12) + 1 };
-}
-
 /**
  * The months as rows, with a line between two months that are not next to
  * each other: the hub leaves out a month nobody entered costs for, and the
@@ -182,10 +174,10 @@ function itemsOf(
   months.forEach((month, at) => {
     const newer = months[at - 1];
     if (newer !== undefined) {
-      const missing = indexOf(newer.month) - indexOf(month.month) - 1;
+      const missing = monthIndex(newer.month) - monthIndex(month.month) - 1;
       if (missing > 0) {
-        const from = formatMonth(intl, monthAt(indexOf(month.month) + 1));
-        const to = formatMonth(intl, monthAt(indexOf(newer.month) - 1));
+        const from = formatMonth(intl, monthAt(monthIndex(month.month) + 1));
+        const to = formatMonth(intl, monthAt(monthIndex(newer.month) - 1));
         items.push({
           id: `gap-${month.id}`,
           kind: "row",

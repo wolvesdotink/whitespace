@@ -39,7 +39,7 @@ Refusals are problem details with a `code`:
 
 `GET /costs/months` is unsigned and the same for every caller. Rate limit class of `ws-api`: `cost_read`, limited per client only. A 200 carries `Cache-Control: public, max-age=3600`: the answer changes only when the operator takes entries in or a month ends, so a cache may keep it for an hour. A refusal gets the hub's `no-store`.
 
-Query: `before=YYYY-MM` gives the months before that month, and `limit` the number of months per page, 1 to 120, 12 by default. Pass `next_before` as `before` for the next page.
+Query: `before=YYYY-MM` gives the months before that month, and `limit` the number of months per page, 1 to 120, 12 by default. `next_before` is the page's last month, or null on the last page: pass it as `before` for the next page.
 
 Which months it serves:
 

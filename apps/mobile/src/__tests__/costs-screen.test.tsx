@@ -35,7 +35,7 @@ async function renderCosts(reply: (before: string | null) => Reply, locale: "en"
     seen.push(before);
     const answer = reply(before);
     if ("kind" in answer) return { ok: false, problem: answer };
-    return readCostPage(answer);
+    return readCostPage(answer, before);
   });
   await renderRouter(
     {
@@ -261,6 +261,14 @@ describe("a read that fails", () => {
     expect(screen.getByTestId("cost-month-2026-11")).toBeOnTheScreen();
     expect(screen.queryByTestId("cost-month-2026-10")).toBeNull();
     expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+  });
+
+  it("with a next page that repeats a month on screen, keeps the months once", async () => {
+    await renderCosts(() => page([november()], "2026-11"));
+    await screen.findByTestId("cost-month-2026-11");
+    await fireEvent.press(screen.getByRole("button", { name: en["costs.loadMore"] }));
+    expect(await screen.findByText(en["costs.unreadable"])).toBeOnTheScreen();
+    expect(screen.getAllByTestId("cost-month-2026-11")).toHaveLength(1);
   });
 
   it("refused by the hub, offers no other try", async () => {

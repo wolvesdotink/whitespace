@@ -8,7 +8,12 @@ const HUB = "https://hub.example";
 
 describe("the request for the platform's costs", () => {
   it("names no reader: no signature, no cookie, no account, nothing but the month to start before", async () => {
-    const { fetch, seen } = costFetch(() => ({ status: 200, body: page([november()], "2026-11") }));
+    const { fetch, seen } = costFetch((url) => ({
+      status: 200,
+      body: url.searchParams.has("before")
+        ? page([plainMonth("2026-10", "1")])
+        : page([november()], "2026-11"),
+    }));
     const read = costReader(HUB, fetch);
     expect((await read(null)).ok).toBe(true);
     expect((await read("2026-11")).ok).toBe(true);
@@ -176,6 +181,11 @@ describe("an answer of the hub", () => {
         ],
       },
     ],
+    ["an amount as a JSON number", { ...november(), total_cost_minor: 538240 }],
+    [
+      "an amount of a category as a JSON number",
+      { ...november(), categories: [{ category: "other", amount_minor: 538240 }] },
+    ],
     ["accounts without a day", { ...november(), accounts_counted_on: null }],
     ["accounts that are no whole number", { ...november(), accounts_at_close: 1.5 }],
     [
@@ -200,6 +210,29 @@ describe("an answer of the hub", () => {
     ["a next page of an empty ledger", { ...EMPTY_LEDGER, next_before: "2026-11" }],
   ])("refuses %s", (_, wire) => {
     expect(parseCostPage(wire)).toBeNull();
+  });
+
+  it.each([
+    ["a month twice", page([plainMonth("2026-10", "1"), plainMonth("2026-10", "1")])],
+    ["months oldest first", page([plainMonth("2026-09", "1"), plainMonth("2026-10", "1")])],
+    ["a next page after the page's last month", page([november()], "2026-12")],
+    [
+      "a next page that is not the page's last month",
+      page([november(), plainMonth("2026-10", "1")], "2026-11"),
+    ],
+    ["a next page of a page without months", page([], "2026-11")],
+  ])("refuses %s", (_, wire) => {
+    expect(parseCostPage(wire)).toBeNull();
+  });
+
+  it("reads a next page only when its months lie before the month it was asked for", () => {
+    const earlier = page([plainMonth("2026-10", "1"), plainMonth("2025-12", "1")]);
+    expect(parseCostPage(earlier, "2026-11")?.months.map((month) => month.id)).toEqual([
+      "2026-10",
+      "2025-12",
+    ]);
+    expect(parseCostPage(page([november()]), "2026-11")).toBeNull();
+    expect(parseCostPage(page([plainMonth("2026-12", "1")]), "2026-11")).toBeNull();
   });
 
   it.each([

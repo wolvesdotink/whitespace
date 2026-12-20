@@ -130,16 +130,17 @@ export function costReader(baseUrl: string, fetch: FetchFunction): CostReader {
     // A body that is no JSON, such as a proxy's error page, fails in the
     // client and reads as a problem of Whitespace.
     if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
-    return readCostPage(answer.data);
+    return readCostPage(answer.data, before);
   };
 }
 
 /**
- * A page of the hub's JSON, or the problem `costs_unreadable` when this
- * version of the app cannot read it: another try gets the same answer.
+ * A page of the hub's JSON, read with `before` as its `before`, or the
+ * problem `costs_unreadable` when this version of the app cannot read it:
+ * another try gets the same answer.
  */
-export function readCostPage(wire: Wire): Outcome<CostPage> {
-  const page = parseCostPage(wire);
+export function readCostPage(wire: Wire, before: string | null): Outcome<CostPage> {
+  const page = parseCostPage(wire, before);
   return page === null
     ? { ok: false, problem: { kind: "costs_unreadable" } }
     : { ok: true, value: page };
@@ -156,11 +157,14 @@ const CURRENCY = /^[A-Z]{3}$/;
 const MAX_DIGITS = 4;
 
 /**
- * Checks the hub's answer and turns it into a page, or null when any part
- * of it is not what the API describes: the screen then says that this
- * version cannot read it, rather than show a number it cannot trust.
+ * Checks the hub's answer to a read with `before` and turns it into a page,
+ * or null when any part of it is not what the API describes: the screen
+ * then says that this version cannot read it, rather than show a number it
+ * cannot trust. The months fall strictly and lie before `before`, and
+ * `next_before` is the page's last month, as the hub pages them, so pages
+ * read one after the other never repeat a month.
  */
-export function parseCostPage(wire: Wire): CostPage | null {
+export function parseCostPage(wire: Wire, before: string | null = null): CostPage | null {
   // The types describe the API; the checks hold for any JSON.
   if (!isObject(wire) || !Array.isArray(wire.months)) return null;
   const currency = wire.currency ?? null;
@@ -177,14 +181,22 @@ export function parseCostPage(wire: Wire): CostPage | null {
   if (!CURRENCY.test(currency) || !Number.isInteger(digits) || digits < 0 || digits > MAX_DIGITS) {
     return null;
   }
+  // A number in JSON was already read as a double, which rounds above 2^53.
   const money = (text: string): Money | null =>
-    AMOUNT.test(text) ? { minor: BigInt(text), currency, digits } : null;
+    typeof text === "string" && AMOUNT.test(text)
+      ? { minor: BigInt(text), currency, digits }
+      : null;
+  const bound = before === null ? null : monthOf(before);
+  if (before !== null && bound === null) return null;
+  let above = bound === null ? Number.POSITIVE_INFINITY : monthIndex(bound);
   const months: CostMonth[] = [];
   for (const month of wire.months) {
     const parsed = isObject(month) ? parseMonth(month, money) : null;
-    if (parsed === null) return null;
+    if (parsed === null || monthIndex(parsed.month) >= above) return null;
+    above = monthIndex(parsed.month);
     months.push(parsed);
   }
+  if (next !== null && next !== months.at(-1)?.id) return null;
   return { ledger: "open", months, next };
 }
 
@@ -235,6 +247,16 @@ function parseMonth(
 
 function isObject(value: unknown): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A month's place in a count of months: the month after has the next number. */
+export function monthIndex({ year, month }: CalendarMonth): number {
+  return year * 12 + month - 1;
+}
+
+/** The month at a place that `monthIndex` gave. */
+export function monthAt(index: number): CalendarMonth {
+  return { year: Math.floor(index / 12), month: (index % 12) + 1 };
 }
 
 /** `YYYY-MM` as a calendar month, or null. */
