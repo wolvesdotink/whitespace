@@ -462,6 +462,7 @@ const DIRECTORIES = [
   join(src, "compose"),
   join(src, "costs"),
   join(src, "comments"),
+  join(src, "stories"),
   join(src, "../../../packages/ui/src/components"),
 ];
 const FILES = DIRECTORIES.flatMap(sourcesUnder);

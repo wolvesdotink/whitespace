@@ -305,6 +305,10 @@ function Routes({
           name="post-comments/[post]"
           options={{ title: intl.formatMessage({ id: "comments.title" }) }}
         />
+        <Stack.Screen
+          name="account-stories/[account]"
+          options={{ title: intl.formatMessage({ id: "stories.title" }) }}
+        />
       </Stack.Protected>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen

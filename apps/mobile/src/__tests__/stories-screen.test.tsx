@@ -1,0 +1,215 @@
+// An account's stories through the screens: the way in from a page, the
+// viewer with its steps and its end, a story that stops on a set clock,
+// and the states of the read.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { Stack } from "expo-router";
+import { act, fireEvent, screen } from "expo-router/testing-library";
+import { Text } from "react-native";
+import { OwnProfileScreen } from "../profile/OwnProfileScreen";
+import type { AccountStories, Outcome, Story } from "../session/controller";
+import { StoriesScreen } from "../stories/StoriesScreen";
+import { inSentence } from "../testing/fixtures";
+import { deferred, memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
+import { renderScreens } from "../testing/screens";
+
+const en = MESSAGES.en;
+const B = "b".repeat(32);
+const NOW = 1_800_000_000;
+/** A story the hub published `ago` seconds before `NOW`. */
+function story(id: string, text: string, ago: number): Story {
+  const publishedAt = NOW - ago;
+  return { id, account: B, text, language: "en", publishedAt, expiresAt: publishedAt + 86400 };
+}
+const FIRST = story("s1", "Fog over the bay.", 3 * 3600);
+const SECOND = story("s2", "The fog lifted.", 600);
+
+function world(stories: Story[] = [FIRST, SECOND]) {
+  return {
+    profiles: new Map([
+      [OWN, profileOf(OWN, "quill", "Quill")],
+      [B, profileOf(B, "aurelia", "Aurelia")],
+    ]),
+    stories: new Map([
+      [B, stories],
+      [OWN, [{ ...FIRST, account: OWN }]],
+    ]),
+    time: NOW,
+  };
+}
+
+type Memory = ReturnType<typeof memoryApi>;
+
+/** Opens the viewer by its address; closing it then goes to the home screen. */
+async function renderStories(memory: Memory, account = B) {
+  await renderScreens(
+    memory.api,
+    {
+      _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+      index: () => <Text>home screen</Text>,
+      "account-stories/[account]": () => <StoriesScreen api={memory.api} account={account} />,
+    },
+    `/account-stories/${account}`,
+  );
+}
+
+it.each([
+  ["the account's page", "/u/aurelia", B],
+  ["the own profile", "/", OWN],
+])("leads from %s to the account's stories", async (_, url, account) => {
+  const memory = memoryApi(world());
+  const own = profileOf(OWN, "quill", "Quill");
+  memory.queue("readProfile", {
+    ok: true,
+    value: { ...own, updated_at: own.created_at, held_handles: [] },
+  });
+  const { api } = memory;
+  await renderScreens(
+    api,
+    {
+      _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+      index: () => <OwnProfileScreen api={api} />,
+      "account-stories/[account]": () => <Text>stories screen</Text>,
+    },
+    url,
+  );
+  await fireEvent.press(await screen.findByRole("link", { name: en["stories.open"] }));
+  expect(screen).toHavePathname(`/account-stories/${account}`);
+});
+
+it.each([
+  ["no live story", { ok: true, value: { stories: [], failed: false } }],
+  ["only stories that failed", { ok: true, value: { stories: [], failed: true } }],
+  ["a read that failed", refused({ kind: "unreachable" })],
+  [
+    "only a story that stopped by the clock",
+    { ok: true, value: { stories: [story("old", "Old.", 86100)], failed: false } },
+  ],
+] as const)("shows no way in for an account with %s", async (_, answer) => {
+  const memory = memoryApi(world());
+  memory.queue("readStories", answer as Outcome<AccountStories>);
+  await renderScreens(memory.api, {}, "/u/aurelia");
+  expect(await screen.findByText("Aurelia")).toBeOnTheScreen();
+  await act(async () => {});
+  expect(memory.count(`GET /stories/by-account/${B}`)).toBe(1);
+  expect(screen.queryByRole("link", { name: en["stories.open"] })).toBeNull();
+});
+
+it("shows the stories oldest first, steps both ways by button and by tap, sends nothing more, and closes after the last", async () => {
+  const memory = memoryApi(world());
+  await renderStories(memory);
+  expect(await screen.findByText(FIRST.text)).toBeOnTheScreen();
+  expect(screen.getByRole("heading", { name: "Aurelia" })).toBeOnTheScreen();
+  expect(screen.getByText("Published 3 hours ago")).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: en["stories.previous"] })).toBeDisabled();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+  expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+  expect(screen.getByText("Published 10 minutes ago")).toBeOnTheScreen();
+  expect(screen.getByTestId("announcements")).toHaveTextContent("Story published 10 minutes ago.");
+  // A tap on the start half goes back, on the end half on.
+  const frame = screen.getByTestId("story");
+  await fireEvent(frame, "layout", { nativeEvent: { layout: { width: 300, height: 533 } } });
+  await fireEvent.press(screen.getByText(SECOND.text), { nativeEvent: { locationX: 10 } });
+  expect(screen.getByText(FIRST.text)).toBeOnTheScreen();
+  await fireEvent.press(screen.getByText(FIRST.text), { nativeEvent: { locationX: 290 } });
+  expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.previous"] }));
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+  expect(await screen.findByText("home screen")).toBeOnTheScreen();
+  expect(memory.requests).toEqual([
+    `GET /profiles/by-account/${B}`,
+    `GET /stories/by-account/${B}`,
+  ]);
+});
+
+it("moves on when the story on screen stops by the clock, and says the last one ended", async () => {
+  jest.useFakeTimers({ doNotFake: ["Date", "performance"] });
+  try {
+    const memory = memoryApi(world());
+    await renderStories(memory);
+    expect(await screen.findByText(FIRST.text)).toBeOnTheScreen();
+    // One second before the first stops, it still shows.
+    const firstStops = FIRST.expiresAt - 300 - NOW;
+    memory.world.time = NOW + firstStops - 1;
+    await act(async () => {
+      jest.advanceTimersByTime((firstStops - 1) * 1000);
+    });
+    expect(screen.getByText(FIRST.text)).toBeOnTheScreen();
+    memory.world.time = NOW + firstStops;
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(screen.queryByText(FIRST.text)).toBeNull();
+    expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+    expect(screen.getByTestId("announcements")).toHaveTextContent(en["stories.endedNext"]);
+    // A device clock behind the moment the timer fires only delays the end.
+    const secondStops = SECOND.expiresAt - 300 - memory.world.time;
+    await act(async () => {
+      jest.advanceTimersByTime(secondStops * 1000);
+    });
+    expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+    memory.world.time = SECOND.expiresAt - 300;
+    await act(async () => {
+      jest.advanceTimersByTime(secondStops * 1000);
+    });
+    expect(screen.queryByText(SECOND.text)).toBeNull();
+    expect(screen.getByTestId("stories-none")).toHaveTextContent(
+      `This story has ended. ${inSentence("Aurelia")} has no later story right now.`,
+    );
+    expect(screen.queryByRole("button", { name: en["stories.next"] })).toBeNull();
+    expect(memory.count("GET /stories/")).toBe(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it.each([
+  ["loading", deferred<Outcome<AccountStories>>().promise, null, en["stories.loading"]],
+  [
+    "without a live story",
+    { ok: true, value: { stories: [], failed: false } },
+    null,
+    `${inSentence("Aurelia")} has no story right now. A story ends 24 hours after it is published.`,
+  ],
+  ["for an account that does not exist", null, "c".repeat(32), en["stories.missing"]],
+  ["for an address that holds no account id", null, "abc", en["stories.missing"]],
+] as const)("says when the account's stories are %s", async (_, answer, account, words) => {
+  const memory = memoryApi(world());
+  if (answer !== null) memory.queue("readStories", answer as Promise<Outcome<AccountStories>>);
+  await renderStories(memory, account ?? B);
+  expect(await screen.findByText(words)).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: en["stories.close"] })).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["stories.next"] })).toBeNull();
+  expect(memory.count("GET /stories/")).toBe(account === "abc" ? 0 : 1);
+});
+
+it("says, without a number, that some stories could not be checked, and shows the rest", async () => {
+  const memory = memoryApi(world());
+  memory.queue("readStories", { ok: true, value: { stories: [SECOND], failed: true } });
+  await renderStories(memory);
+  expect(await screen.findByTestId("stories-failed")).toHaveTextContent(en["stories.failed"]);
+  expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+});
+
+it("says why the stories did not load and tries again", async () => {
+  const memory = memoryApi(world());
+  memory.queue("readStories", refused({ kind: "unreachable" }));
+  await renderStories(memory);
+  expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+  expect(await screen.findByText(FIRST.text)).toBeOnTheScreen();
+});
+
+it("stops its read when the person leaves, and a late answer changes nothing", async () => {
+  const memory = memoryApi(world());
+  const answer = deferred<Outcome<AccountStories>>();
+  memory.queue("readStories", answer.promise);
+  await renderStories(memory);
+  await screen.findByText(en["stories.loading"]);
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.close"] }));
+  expect(await screen.findByText("home screen")).toBeOnTheScreen();
+  expect(memory.storySignals.map((signal) => signal.aborted)).toEqual([true]);
+  await act(async () => answer.resolve({ ok: true, value: { stories: [FIRST], failed: false } }));
+  expect(screen.queryByText(FIRST.text)).toBeNull();
+});
