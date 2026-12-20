@@ -408,7 +408,7 @@ function dialogs(page: Page): string[] {
   return seen;
 }
 
-test("closing the tab after Stop, with the photos' manifest registered, asks first", async ({
+test("closing the tab after Stop, with the photos' manifest registered and the photo removed, asks first", async ({
   page,
 }) => {
   await signedInAccount(page);
@@ -434,6 +434,9 @@ test("closing the tab after Stop, with the photos' manifest registered, asks fir
     expect(registered).toBe(1);
     await page.getByRole("button", { name: text("compose.stop"), exact: true }).click();
     await expect(postButton(page)).toBeEnabled();
+    // With the photo gone, only the pending post can raise the question.
+    await page.getByRole("button", { name: /^Remove/ }).click();
+    await expect(page.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
 
     const asked = dialogs(page);
     await page.close({ runBeforeUnload: true });
