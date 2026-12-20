@@ -32,7 +32,7 @@ export function useHasStories(api: AccountApi, account: string): boolean {
   useEffect(() => {
     const stop = new AbortController();
     void api.readStories(account, stop.signal).then((answer) => {
-      if (answer.ok && !stop.signal.aborted) setStories(answer.value.stories);
+      if (answer.ok) setStories(answer.value.stories);
     });
     return () => stop.abort();
   }, [api, account]);
