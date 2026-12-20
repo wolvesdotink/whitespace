@@ -130,7 +130,7 @@ export function questionOf(t: Format, body: NewDecision): string {
 
 /** What the hub's answer to a decision means for the form. */
 export type Sent =
-  /** No answer: the hub may hold the decision, so a retry sends the same body. */
+  /** No answer, or one that is not the hub's: the hub may hold the decision, so a retry sends the same body. */
   | { readonly kind: "lost" }
   /** `case_closed`: another moderator decided first, or this one decided otherwise before. */
   | { readonly kind: "closed" }
