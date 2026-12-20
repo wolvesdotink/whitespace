@@ -237,6 +237,9 @@ async fn the_export_pages_through_many_comments_oldest_first(pool: sqlx::PgPool)
             .await
             .assert_status(StatusCode::ACCEPTED);
         ids.push((START + i / 2, comment_id(&envelope)));
+        // A writer has at most 20 waiting comments: publish them as they
+        // come.
+        site.review_until_idle().await;
     }
     ids.sort();
     let records = site.export(ada.account).await;

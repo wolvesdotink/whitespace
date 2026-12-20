@@ -2,22 +2,27 @@
 //! comments to the [`CommentReviewer`] of the app state and records its
 //! verdicts.
 //!
-//! # The queue
+//! # The queue's data
 //!
-//! The queue is the waiting rows of `comments.comments`, with two columns
-//! that belong to the review:
+//! There is no queue apart from the comments. The review reads and writes
+//! these columns of `comments.comments` and the rows of one table:
 //!
-//! - `review_after`: the hub clock time before which no worker asks the
-//!   reviewer about the comment. A claim sets it [`LEASE`] ahead, so it is
-//!   also the claim: a comment claimed by a worker is not due for another.
-//! - `review_attempts`: how many failed reviews count against the comment.
+//! | Data | Means | Written by |
+//! |---|---|---|
+//! | `state = 'waiting'` | The comment is in the queue | a send inserts it; a verdict ([`store::apply`]), the last failure ([`store::fail`]), a deletion by the writer and the erasure handlers take it out |
+//! | `received_at` | When the hub received the comment; the review reads it for the hour before it gives up | a send |
+//! | `review_after` | The hub clock time before which no loop asks the reviewer: the comment is due from then on, and the queue's order is the order comments became due | a send (the receipt time); a claim ([`store::claim`], now plus [`LEASE`]); a failure (now plus the back-off); a deferral for a deleted writer, post or post's account (now plus an hour) |
+//! | `failed_reviews` | Every failed review of the comment, counted or not; it sets the back-off ([`back_off`]) | a failure, by the loop that holds the claim |
+//! | `counted_failures` | The failures that count against the comment: those that came while the reviewer was healthy | a failure, by the loop that holds the claim |
+//! | `comments.reviewer_health`, one row per minute of the hub clock | How many reviews gave a verdict and how many failed in that minute, over every loop | every round adds its numbers in one statement, which deletes the rows older than [`HEALTH_WINDOW_MINUTES`] ([`store::record_health`]) |
 //!
 //! # A round
 //!
 //! 1. Claim up to [`ROUND_SIZE`] due comments in one short statement
-//!    ([`store::claim`]), taking turns across accounts: the oldest due
-//!    comment of each account first, then the second of each, and so on.
-//!    Rows another worker is claiming are skipped, not waited for.
+//!    ([`store::claim`]). It reads only the first [`CANDIDATES`] due
+//!    comments in the order they became due, takes each account's first
+//!    among them before any account's second, and skips rows another loop
+//!    is claiming.
 //! 2. Ask the reviewer about all of them at once, each bounded by the
 //!    timeout ([`REVIEW_TIMEOUT`] by default). No transaction, row lock or
 //!    connection is held while the reviewer answers. A reviewer that
@@ -25,28 +30,40 @@
 //! 3. Record the verdicts in the order the hub received the comments,
 //!    each in its own transaction ([`store::apply`]), which changes the
 //!    comment only if it still waits.
-//! 4. Record the failures. A failure counts against its comment only if
-//!    the reviewer gave a verdict about another comment in the same round:
-//!    then the reviewer was up, and the fault lies with this comment. A
-//!    counted failure waits [`store::retry_delay`], and after
-//!    [`MAX_FAILED_REVIEWS`] counted failures the comment leaves the queue
-//!    as `unreviewable`, which its writer sees. A failure in a round
-//!    without any verdict is an outage: it is not counted, and the comment
-//!    is due again after [`OUTAGE_RETRY`].
+//! 4. Add the round's verdicts and failures to the reviewer's health, and
+//!    read the health of the last [`HEALTH_WINDOW_MINUTES`] minutes, every
+//!    loop's rounds included.
+//! 5. Record the failures ([`store::fail`]). Each makes its comment wait
+//!    [`back_off`] of its failed reviews. It counts against the comment
+//!    only while the reviewer is healthy: at least
+//!    [`HEALTH_MIN_VERDICTS`] verdicts in the window, and at most one
+//!    review in [`HEALTH_ONE_FAILURE_IN`] failed. After
+//!    [`MAX_COUNTED_FAILURES`] counted failures, and no sooner than
+//!    [`GIVE_UP_AFTER`] seconds after the hub received it, the comment
+//!    leaves the queue as `unreviewable`, which its writer sees.
 //!
 //! # What this gives
 //!
-//! - No account stalls another: a round asks about each account's oldest
-//!   due comment before anyone's second, all at once, so a due comment of
-//!   one of fewer than [`ROUND_SIZE`] accounts with due comments is decided
-//!   in the next round, within one timeout of its start, however many
-//!   comments another account has waiting.
-//! - One review per comment at a time: the claim. A worker that dies
-//!   leaves its claims, which run out after [`LEASE`].
-//! - An outage loses nothing: comments wait however long it takes, and
-//!   after the reviewer recovers a comment is asked again at most
-//!   [`OUTAGE_RETRY`] or the longest [`store::retry_delay`] after its last
-//!   failure, whichever is longer.
+//! The crate README states each property with its numbers and how they
+//! follow from the constants here. In short:
+//!
+//! - No account stalls another: while fewer than [`ROUND_SIZE`] accounts
+//!   have due comments, every round asks about each one's first due
+//!   comment, however many another account has waiting. A due comment
+//!   waits at most ⌈N / [`ROUND_SIZE`]⌉ + 2 rounds: the one in progress,
+//!   those that take the N comments that became due before it, at most
+//!   [`MAX_WAITING`] of each other account, and its own.
+//! - One review per comment at a time, while a round's queries take less
+//!   than [`LEASE_MARGIN`]. A round that takes longer can let another loop
+//!   ask about the same comment again, which converges: the first verdict
+//!   recorded stays. A worker that dies leaves its claims, which run out
+//!   after [`LEASE`].
+//! - A reviewer whose failures do not depend on the comment uses up no
+//!   comment, but with a probability of at most 0.1 to the power of
+//!   [`MAX_COUNTED_FAILURES`].
+//! - An outage loses nothing, and after it ends a waiting comment is asked
+//!   again within [`FIRST_RETRY`] plus the time from its first failed
+//!   review to the end, and never later than [`MAX_RETRY`] after the end.
 //! - Converges: a comment reviewed twice keeps the first verdict recorded,
 //!   and a loop stopped mid-review recorded nothing for its comments,
 //!   which are due again once the claim runs out.
@@ -73,26 +90,91 @@ use crate::store::{self, Applied, Due, Failed, MAX_REVIEW_DELAY};
 /// a reviewer needs another bound.
 pub const ROUND_SIZE: i64 = 10;
 
+/// How many comments of one account may wait for review at once. A send
+/// that would make it one more is refused with `too_many_waiting`.
+pub const MAX_WAITING: i64 = 20;
+
+/// How many due comments a claim reads at most: [`ROUND_SIZE`] times
+/// [`MAX_WAITING`]. Since no account has more than [`MAX_WAITING`] waiting
+/// comments, these rows hold at least [`ROUND_SIZE`] accounts whenever
+/// that many accounts have due comments.
+pub const CANDIDATES: i64 = ROUND_SIZE * MAX_WAITING;
+
 /// How long one call to the reviewer may take before the loop counts it
 /// as failed.
 pub const REVIEW_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How long, in seconds of the hub clock, a claim keeps other workers
-/// from a comment: the timeout and a margin for the round's queries.
-pub const LEASE: u64 = 60;
+/// The seconds a claim lasts beyond [`REVIEW_TIMEOUT`]: the time a round
+/// has for its publish checks before the calls and for recording the
+/// verdicts and failures after them.
+pub const LEASE_MARGIN: u64 = 30;
 
-/// How many counted failures move a comment from the queue to
-/// `unreviewable`.
-pub const MAX_FAILED_REVIEWS: u32 = 3;
+/// How long, in seconds of the hub clock, a claim keeps other loops from a
+/// comment: [`REVIEW_TIMEOUT`] and [`LEASE_MARGIN`].
+pub const LEASE: u64 = REVIEW_TIMEOUT.as_secs() + LEASE_MARGIN;
 
-/// How long, in seconds of the hub clock, a comment waits after a failure
-/// that is not counted against it, and how long the loop pauses after a
-/// round in which the reviewer gave no verdict.
-pub const OUTAGE_RETRY: u64 = 30;
+const _: () = assert!(
+    LEASE > REVIEW_TIMEOUT.as_secs(),
+    "a claim must outlast the review it covers"
+);
+
+/// The seconds a comment waits after its first failed review. Each
+/// further failure doubles the wait, up to [`MAX_RETRY`].
+pub const FIRST_RETRY: u64 = 30;
+
+/// The longest wait, in seconds, between two reviews of one comment.
+pub const MAX_RETRY: u64 = 900;
+
+/// How many counted failures a comment needs before it leaves the queue
+/// as `unreviewable`.
+pub const MAX_COUNTED_FAILURES: u32 = 5;
+
+/// How many seconds after the hub received a comment it may leave the
+/// queue as `unreviewable`, at the earliest.
+pub const GIVE_UP_AFTER: u64 = 3600;
+
+/// How many minutes of the hub clock the reviewer's health covers: the
+/// current minute and the ones before it.
+pub const HEALTH_WINDOW_MINUTES: u64 = 5;
+
+/// How many verdicts the window needs before a failure can count.
+pub const HEALTH_MIN_VERDICTS: u64 = 20;
+
+/// The reviewer is healthy while at most one review in this many failed
+/// over the window.
+pub const HEALTH_ONE_FAILURE_IN: u64 = 10;
 
 /// How long the loop waits after a round that claimed less than a full
 /// batch, before it looks again.
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+/// The seconds a comment with `failed` failed reviews waits before it is
+/// due again: [`FIRST_RETRY`] after the first, doubled after each further
+/// one, at most [`MAX_RETRY`].
+pub(crate) fn back_off(failed: u32) -> u64 {
+    2u64.checked_pow(failed.saturating_sub(1))
+        .and_then(|factor| factor.checked_mul(FIRST_RETRY))
+        .map_or(MAX_RETRY, |delay| delay.min(MAX_RETRY))
+}
+
+/// The reviews of the last [`HEALTH_WINDOW_MINUTES`] minutes of every
+/// loop: how many gave a verdict and how many failed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Health {
+    pub(crate) verdicts: u64,
+    pub(crate) failures: u64,
+}
+
+impl Health {
+    /// Whether a failure now says something about its comment: enough
+    /// verdicts to judge, and at most one review in
+    /// [`HEALTH_ONE_FAILURE_IN`] failed.
+    pub(crate) fn healthy(self) -> bool {
+        self.verdicts >= HEALTH_MIN_VERDICTS
+            && self.failures.saturating_mul(HEALTH_ONE_FAILURE_IN)
+                <= self.verdicts.saturating_add(self.failures)
+    }
+}
 
 /// What one round of the review did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -116,11 +198,6 @@ impl Round {
             .saturating_add(self.failed)
             .saturating_add(self.unreviewable)
             .saturating_add(self.unchanged)
-    }
-
-    /// A round that asked the reviewer and got no verdict.
-    fn outage(self) -> bool {
-        self.decided == 0 && self.failed.saturating_add(self.unreviewable) > 0
     }
 }
 
@@ -196,7 +273,7 @@ pub async fn review_round_within(state: &AppState, timeout: Duration) -> Result<
     let lease = UnixTime::from_secs(now.as_secs().saturating_add(LEASE));
     let mut round = Round::default();
     let mut asked = Vec::new();
-    for due in store::claim(pool, now, lease, ROUND_SIZE).await? {
+    for due in store::claim(pool, now, lease, ROUND_SIZE, CANDIDATES).await? {
         if store::may_publish(pool, posts, standing, &due.account, &due.post_id).await? {
             asked.push(due);
         } else {
@@ -206,7 +283,7 @@ pub async fn review_round_within(state: &AppState, timeout: Duration) -> Result<
         }
     }
     let verdicts = ask_all(state, &asked, timeout).await;
-    let any_verdict = verdicts.iter().any(Option::is_some);
+    let answered = verdicts.iter().filter(|verdict| verdict.is_some()).count();
     let mut failed = Vec::new();
     for (due, verdict) in asked.iter().zip(verdicts) {
         let Some(verdict) = verdict else {
@@ -220,10 +297,15 @@ pub async fn review_round_within(state: &AppState, timeout: Duration) -> Result<
             }
         }
     }
+    if asked.is_empty() {
+        return Ok(round);
+    }
+    let now = store::clock(pool, directory).await?;
+    let health = store::record_health(pool, now, answered, failed.len()).await?;
     if !failed.is_empty() {
-        let now = store::clock(pool, directory).await?;
+        let counted = health.healthy();
         for due in failed {
-            match store::fail(pool, due, now, any_verdict).await? {
+            match store::fail(pool, due, now, counted).await? {
                 Failed::Waiting => round.failed = round.failed.saturating_add(1),
                 Failed::Unreviewable => round.unreviewable = round.unreviewable.saturating_add(1),
                 Failed::Gone => round.unchanged = round.unchanged.saturating_add(1),
@@ -304,7 +386,6 @@ async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
             round = review_round(&state) => round,
         };
         let pause = match round {
-            Ok(round) if round.outage() => Duration::from_secs(OUTAGE_RETRY),
             Ok(round) if round.total() >= usize::try_from(ROUND_SIZE).unwrap_or(usize::MAX) => {
                 continue;
             }

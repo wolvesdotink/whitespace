@@ -64,6 +64,9 @@ pub enum Code {
     /// `not_replaceable`: the comment named in `replaces` is neither sent
     /// back nor unreviewable, or answers another post.
     NotReplaceable,
+    /// `too_many_waiting`: the writer has as many comments waiting for
+    /// review as the hub allows.
+    TooManyWaiting,
     /// `comment_not_found`: the caller has no comment of this id.
     CommentNotFound,
     /// `post_not_found`: the hub serves no post of this id, deleted it, or
@@ -82,7 +85,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -102,6 +105,7 @@ impl Code {
         Self::CommentIdMismatch,
         Self::CommentDeleted,
         Self::NotReplaceable,
+        Self::TooManyWaiting,
         Self::CommentNotFound,
         Self::PostNotFound,
         Self::InvalidCursor,
@@ -131,6 +135,7 @@ impl Code {
             Self::CommentIdMismatch => "comment_id_mismatch",
             Self::CommentDeleted => "comment_deleted",
             Self::NotReplaceable => "not_replaceable",
+            Self::TooManyWaiting => "too_many_waiting",
             Self::CommentNotFound => "comment_not_found",
             Self::PostNotFound => "post_not_found",
             Self::InvalidCursor => "invalid_cursor",
@@ -145,8 +150,8 @@ impl Code {
     /// whose signer, signature or account does not hold up is 403, a
     /// comment that verifies but breaks the publish rule is 422, and so is
     /// a created at ahead of the hub clock, and a comment with an extension.
-    /// A comment id the writer deleted
-    /// and a replacement the hub's records rule out are 409. An unknown
+    /// A comment id the writer deleted, a replacement the hub's records
+    /// rule out and a writer with too many waiting comments are 409. An unknown
     /// post or comment is 404. A request for a deleted account is 410.
     pub const fn status(self) -> StatusCode {
         match self {
@@ -167,7 +172,9 @@ impl Code {
             | Self::ClusterTooLong
             | Self::TooLong
             | Self::UnreviewedExtension => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::CommentDeleted | Self::NotReplaceable => StatusCode::CONFLICT,
+            Self::CommentDeleted | Self::NotReplaceable | Self::TooManyWaiting => {
+                StatusCode::CONFLICT
+            }
             Self::CommentNotFound | Self::PostNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }

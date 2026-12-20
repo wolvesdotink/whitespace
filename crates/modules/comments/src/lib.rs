@@ -7,9 +7,9 @@
 //! ([`review_round`]) hands waiting comments to the
 //! [`ws_core::CommentReviewer`] of the app state and records the verdicts:
 //! pass publishes the comment, rephrase and hold keep it for its writer
-//! with a reason, and a comment the reviewer cannot answer leaves the
-//! queue as unreviewable. The crate README lists the routes, the states and who
-//! sees which, and the decisions.
+//! with a reason, and a comment the reviewer cannot answer while it is
+//! healthy leaves the queue as unreviewable. The crate README lists the
+//! routes, the states and who sees which, and the decisions.
 //!
 //! The module depends on no other module crate and reads no other
 //! module's tables. It asks the identity module for device keys, the hub
@@ -42,8 +42,9 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription, Task};
 
 pub use error::Code;
 pub use review::{
-    LEASE, MAX_FAILED_REVIEWS, OUTAGE_RETRY, REVIEW_TIMEOUT, ROUND_SIZE, Round, RoundError,
-    review_round, review_round_within,
+    CANDIDATES, FIRST_RETRY, GIVE_UP_AFTER, HEALTH_MIN_VERDICTS, HEALTH_ONE_FAILURE_IN,
+    HEALTH_WINDOW_MINUTES, LEASE, LEASE_MARGIN, MAX_COUNTED_FAILURES, MAX_RETRY, MAX_WAITING,
+    REVIEW_TIMEOUT, ROUND_SIZE, Round, RoundError, review_round, review_round_within,
 };
 pub use routes::{
     BODY_LIMIT_BYTES, CommentDirectory, CommentPage, CommentReason, CommentState,

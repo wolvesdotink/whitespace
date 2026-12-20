@@ -1,16 +1,15 @@
 //! The review: each verdict, what happens without a reviewer or when it
-//! fails, and that a review repeated, cut off or run twice at once leaves
-//! one outcome. And the queue's four properties: no account stalls
-//! another, one review per comment at a time, an outage loses nothing, and
-//! a comment the reviewer cannot answer leaves the queue. The stand-in
-//! reviewer of `tests/common` passes every text except those that start
-//! with "rephrase", "hold", "hang", "fail" or "panic".
+//! panics, and that a review repeated, cut off or run twice at once leaves
+//! one outcome. `tests/queue.rs` holds the queue's properties under
+//! failing reviewers, the bound of waiting comments and the claim. The
+//! stand-in reviewer of `tests/common` passes every text except those that
+//! start with "rephrase", "hold", "hang", "fail" or "panic".
 
 mod common;
 
 use axum::http::StatusCode;
 use common::*;
-use ws_comments::{LEASE, OUTAGE_RETRY, ROUND_SIZE, Round};
+use ws_comments::{FIRST_RETRY, LEASE, ROUND_SIZE, Round};
 use ws_core::ReviewInput;
 
 fn round(decided: usize, failed: usize, unchanged: usize) -> Round {
@@ -18,14 +17,6 @@ fn round(decided: usize, failed: usize, unchanged: usize) -> Round {
         decided,
         failed,
         unchanged,
-        ..Round::default()
-    }
-}
-
-fn unreviewable(decided: usize, unreviewable: usize) -> Round {
-    Round {
-        decided,
-        unreviewable,
         ..Round::default()
     }
 }
@@ -158,138 +149,6 @@ async fn without_a_reviewer_comments_wait_until_one_comes(pool: sqlx::PgPool) {
         site.page(post, "").await.comment_ids(),
         [comment_id(&envelope)]
     );
-}
-
-/// While the reviewer answers no one, comments wait however long it takes
-/// and none is used up: a failure in a round without any verdict is an
-/// outage, not counted against the comment. Once the reviewer recovers, a
-/// waiting comment is asked again at most `OUTAGE_RETRY` seconds after its
-/// last failure.
-#[sqlx::test(migrations = false)]
-async fn an_outage_uses_up_no_comment_and_a_recovered_reviewer_answers_within_the_retry(
-    pool: sqlx::PgPool,
-) {
-    let site = Site::start(pool).await;
-    let post = post("a photo");
-    site.publish_post(post, account(9)).await;
-    let ada = site.writer(account(1), 1).await;
-    let bob = site.writer(account(2), 2).await;
-    let first = ada.comment(post, "Lovely.");
-    let second = bob.comment(post, "Agreed.");
-    for (writer, envelope) in [(ada.account, &first), (bob.account, &second)] {
-        site.comment(writer, envelope)
-            .await
-            .assert_status(StatusCode::ACCEPTED);
-    }
-    site.reviewer.fail();
-    // A day of outage: every round fails both, and neither is used up.
-    let mut now = START;
-    for _ in 0..50 {
-        assert_eq!(site.review().await, round(0, 2, 0));
-        // Not due again before the retry.
-        site.set_time(now + OUTAGE_RETRY - 1).await;
-        assert_eq!(site.review().await, Round::default());
-        now += OUTAGE_RETRY;
-        site.set_time(now).await;
-    }
-    site.set_time(now + 86_400).await;
-    now += 86_400;
-    assert_eq!(site.review().await, round(0, 2, 0));
-    assert_eq!(site.state_of(ada.account, &first).await, "waiting");
-    assert_eq!(site.state_of(bob.account, &second).await, "waiting");
-    assert!(site.page(post, "").await.comment_ids().is_empty());
-
-    // The reviewer recovers just after that round failed.
-    site.reviewer.recover();
-    site.set_time(now + OUTAGE_RETRY - 1).await;
-    assert_eq!(site.review().await, Round::default());
-    site.set_time(now + OUTAGE_RETRY).await;
-    assert_eq!(site.review().await, round(2, 0, 0));
-    // Both were received in one second, so they are published by comment
-    // id.
-    let mut both = [comment_id(&first), comment_id(&second)];
-    both.sort();
-    assert_eq!(site.page(post, "").await.comment_ids(), both);
-}
-
-/// A comment whose reviews fail while the reviewer answers about other
-/// comments leaves the queue after three such failures, as unreviewable:
-/// its writer sees it, with no reason, and may send it again in its place.
-/// A failure in a round with no other verdict does not count.
-#[sqlx::test(migrations = false)]
-async fn a_comment_the_reviewer_cannot_answer_becomes_unreviewable_and_can_be_sent_again(
-    pool: sqlx::PgPool,
-) {
-    let site = Site::start(pool).await;
-    let post = post("a photo");
-    site.publish_post(post, account(9)).await;
-    let ada = site.writer(account(1), 1).await;
-    let bob = site.writer(account(2), 2).await;
-    let stuck = ada.comment(post, "fail on this one.");
-    site.comment(ada.account, &stuck)
-        .await
-        .assert_status(StatusCode::ACCEPTED);
-    // Alone in its rounds, its failures look like an outage and count not.
-    let mut now = START;
-    for _ in 0..5 {
-        assert_eq!(site.review().await, round(0, 1, 0));
-        now += OUTAGE_RETRY;
-        site.set_time(now).await;
-    }
-    assert_eq!(site.state_of(ada.account, &stuck).await, "waiting");
-
-    // Beside comments the reviewer answers, they count: retried after 30,
-    // then 60 seconds, and the third makes it unreviewable.
-    for (i, wait) in [30, 60, 0].iter().enumerate() {
-        let fine = bob.comment_at(post, &format!("Fine {i}."), now);
-        site.comment(bob.account, &fine)
-            .await
-            .assert_status(StatusCode::ACCEPTED);
-        if *wait > 0 {
-            assert_eq!(site.review().await, round(1, 1, 0));
-            site.set_time(now + wait - 1).await;
-            assert_eq!(site.review().await, Round::default());
-            now += wait;
-            site.set_time(now).await;
-        } else {
-            assert_eq!(site.review().await, unreviewable(1, 1));
-        }
-    }
-    let seen = site.own(ada.account, &comment_id(&stuck)).await;
-    let body = seen.assert_status(StatusCode::OK);
-    assert_eq!(body["state"], "unreviewable");
-    assert_eq!(body["reason"], serde_json::Value::Null);
-    assert_eq!(body["record"], serde_json::Value::Null);
-    assert_eq!(
-        site.mine(ada.account, "").await.comment_ids(),
-        [comment_id(&stuck)]
-    );
-    // It left the queue: no round asks about it again.
-    let asked = site.reviewer.inputs().len();
-    site.set_time(now + 86_400).await;
-    assert_eq!(site.review().await, Round::default());
-    assert_eq!(site.reviewer.inputs().len(), asked);
-    // Nobody else sees it.
-    site.own(account(9), &comment_id(&stuck))
-        .await
-        .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
-    assert!(
-        !site
-            .page(post, "")
-            .await
-            .comment_ids()
-            .contains(&comment_id(&stuck))
-    );
-
-    // The writer sends it again, worded anew, in its place.
-    let again = ada.comment_at(post, "Worded anew.", now + 86_400);
-    site.replace(ada.account, &again, &comment_id(&stuck))
-        .await
-        .assert_status(StatusCode::ACCEPTED);
-    site.own(ada.account, &comment_id(&stuck))
-        .await
-        .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
-    assert_eq!(site.review().await, round(1, 0, 0));
 }
 
 /// A reviewer that panics on one text fails that review only: the other
@@ -461,7 +320,7 @@ async fn a_failure_after_the_claim_ran_out_records_nothing(pool: sqlx::PgPool) {
     assert_eq!(rounds, [round(0, 0, 1), round(0, 1, 0)]);
     assert_eq!(site.state_of(ada.account, &envelope).await, "waiting");
     // The newer claim's failure decides when it is due again.
-    site.set_time(START + LEASE + OUTAGE_RETRY - 1).await;
+    site.set_time(START + LEASE + FIRST_RETRY - 1).await;
     assert_eq!(site.review().await, Round::default());
 }
 

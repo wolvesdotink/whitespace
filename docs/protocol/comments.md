@@ -214,7 +214,8 @@ The hub MUST require an identity section 10 signed request from the writer's acc
 4. Verifies the comment by steps 4 to 9 of section 9, with the request's account in place of the record's, the receipt time it records now, the key standing it recorded, and its own clock: the codes of those steps. A comment that names another account than the request is `wrong_account`.
 5. The comment carries no extension: otherwise `unreviewed_extension`. The reviewer reads the text and its language and nothing else, so the hub publishes nothing else. An optional extension of any type is refused here; a reply, extension type 2, is refused earlier, at parsing in step 4, with `unknown_critical_extension`, and a later hub that parses replies refuses them here until its review reads them.
 6. The publish rule of posts section 9.1 on the text, then the limits of section 8: `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long`.
-7. Signs the record of section 7 with the hub media key, and stores the comment as waiting for review.
+7. The writer has fewer comments waiting for review than the hub allows, 20 for the reference hub: otherwise `too_many_waiting`. The bound is the hub's, and keeps one writer's comments from filling the review.
+8. Signs the record of section 7 with the hub media key, and stores the comment as waiting for review.
 
 After step 4, a comment the hub already holds is answered with what the hub holds, not received again: step 4 uses the first receipt time, and it stays. A comment the writer deleted stays deleted: the hub refuses to receive the same comment id again with `comment_deleted`.
 
@@ -306,7 +307,7 @@ The codes of posts section 18.1, with these meanings for comments:
 
 ### 14.2 Receiving
 
-The publish codes of posts section 18.2 that apply to text, with `too_long` for a text above 2000 grapheme clusters or 10000 bytes, and the hub codes of section 10, among them `unreviewed_extension` for a comment with an extension.
+The publish codes of posts section 18.2 that apply to text, with `too_long` for a text above 2000 grapheme clusters or 10000 bytes, and the hub codes of section 10, among them `unreviewed_extension` for a comment with an extension and `too_many_waiting` for a writer with as many comments waiting for review as the hub allows.
 
 ## 15. Test vectors
 

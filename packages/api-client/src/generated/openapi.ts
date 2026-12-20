@@ -96,7 +96,8 @@ export interface paths {
          *     7. `unreviewed_extension` for a comment with any extension. Then the
          *        publish rule: `invalid_characters`, `not_normalized`,
          *        `invalid_format`, `cluster_too_long`, `too_long` above 2000
-         *        grapheme clusters or 10000 bytes.
+         *        grapheme clusters or 10000 bytes. Then `too_many_waiting` if the
+         *        caller has 20 comments waiting for review; a replacement counts.
          *     8. With `replaces`: `comment_not_found` if the caller has no comment
          *        of that id, `not_replaceable` unless it was sent back or is
          *        unreviewable, and answers the same post. The hub deletes it.
@@ -2771,7 +2772,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. */
+            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. */
             409: {
                 headers: {
                     [name: string]: unknown;

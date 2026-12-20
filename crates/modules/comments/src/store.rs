@@ -25,21 +25,24 @@
 //!    exclusively;
 //! 3. the directory's configuration row, shared, through
 //!    [`HubDirectory::check_configuration`], for a send, which signs;
-//! 4. rows of `comments`, with `SELECT ... FOR UPDATE` or by inserting
+//! 4. the writer's sending lock, an advisory lock of class
+//!    [`WRITER_LOCK_CLASS`], for a send;
+//! 5. rows of `comments`, with `SELECT ... FOR UPDATE` or by inserting
 //!    them;
-//! 5. the signing key's record, shared, through
+//! 6. the signing key's record, shared, through
 //!    [`KeyDirectory::lock_device_key`], which a revocation takes
 //!    exclusively;
-//! 6. the post's row of `commented_posts`, for a publication;
-//! 7. the hub clock row, through [`KeyDirectory::hub_clock_at_least`] or
+//! 7. the post's row of `commented_posts`, for a publication;
+//! 8. the hub clock row, through [`KeyDirectory::hub_clock_at_least`] or
 //!    [`KeyDirectory::hub_clock`].
 //!
 //! | Transaction | Locks |
 //! |---|---|
-//! | [`send`] | 1; 2 writer and post's account; 3; 4 the comment it replaces, then its own row by inserting it; 5; 7 |
-//! | [`apply`] of a verdict | 1; 2 writer and post's account; 4; 6 for a pass; 7 for a pass |
-//! | [`claim`], [`fail`], [`defer`] in the review | 4, with `SKIP LOCKED` for a claim |
-//! | [`delete`] | 2 the writer; 4 |
+//! | [`send`] | 1; 2 writer and post's account; 3; 4; 5 the comment it replaces, then its own row by inserting it; 6; 8 |
+//! | [`apply`] of a verdict | 1; 2 writer and post's account; 5; 7 for a pass; 8 for a pass |
+//! | [`claim`], [`fail`], [`defer`] in the review | 5, with `SKIP LOCKED` for a claim |
+//! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
+//! | [`delete`] | 2 the writer; 5 |
 //! | [`erase`], [`remove_post`], one batch | the rows they delete, nothing else |
 //!
 //! The posts module takes the post id first and then the account's
@@ -84,6 +87,7 @@ use ws_protocol::post::{DirectoryAnswers, KeyStatus};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::error::{Code, Failure};
+use crate::review::Health;
 use crate::text;
 
 /// The state of a comment. Section 11 of `docs/protocol/comments.md`.
@@ -216,16 +220,6 @@ pub(crate) enum Applied {
 /// How long, in seconds, the review leaves a comment whose writer, post or
 /// post's account is deleted, until the deletion's handler removes it.
 pub(crate) const MAX_REVIEW_DELAY: u64 = 3600;
-
-/// How many seconds the review waits before it asks again about a comment
-/// with `attempts` counted failures: 30 after the first, 60 after the
-/// second. The third moves it to `unreviewable`
-/// ([`MAX_FAILED_REVIEWS`](crate::review::MAX_FAILED_REVIEWS)).
-pub(crate) fn retry_delay(attempts: u32) -> u64 {
-    2u64.checked_pow(attempts.saturating_sub(1))
-        .and_then(|factor| factor.checked_mul(crate::review::OUTAGE_RETRY))
-        .unwrap_or(u64::MAX)
-}
 
 /// Begins a writing transaction at `READ COMMITTED`, see the module docs.
 pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
@@ -432,7 +426,8 @@ pub(crate) struct Collaborators<'a> {
 ///    it.
 /// 2. Lock the standing of the writer and the post's account:
 ///    `account_deleted` for the writer, `post_not_found` for the author.
-/// 3. Check the hub key configuration.
+/// 3. Check the hub key configuration, and take the writer's sending
+///    lock ([`lock_writer`]).
 /// 4. With `replaces`, lock that comment's row.
 /// 5. Lock the signing key's record and read the receipt time: the one
 ///    stored for a comment the hub holds, else the hub clock.
@@ -440,7 +435,9 @@ pub(crate) struct Collaborators<'a> {
 ///    if it is deleted, else its state.
 /// 7. No extension: `unreviewed_extension`. The reviewer reads only the
 ///    text and its language, so the hub publishes nothing else.
-///    Then the publish rule.
+///    Then the publish rule. Then the writer's waiting comments: with
+///    [`MAX_WAITING`](crate::review::MAX_WAITING) of them,
+///    `too_many_waiting`.
 /// 8. With `replaces`: that comment must be the caller's
 ///    (`comment_not_found`), sent back for rephrasing or unreviewable,
 ///    and on the same post (`not_replaceable`). It becomes deleted.
@@ -448,9 +445,10 @@ pub(crate) struct Collaborators<'a> {
 ///    `hub_key_unusable`. Sign the record, insert the comment as waiting
 ///    and store the clock reading.
 ///
-/// Two sends of one comment at once: the second waits at its insert for
-/// the first to commit, inserts nothing, and answers with the first's
-/// row.
+/// Two sends of one writer at once: the second waits at the writer's
+/// sending lock until the first commits, and then sees its row. So it
+/// answers with that row if it sends the same comment, and counts it if
+/// it sends another.
 pub(crate) async fn send(
     pool: &PgPool,
     with: &Collaborators<'_>,
@@ -474,6 +472,7 @@ pub(crate) async fn send(
         post = Some((comment.post(), author));
     }
     with.hub.check_configuration(&mut tx).await?;
+    lock_writer(&mut tx, account).await?;
     let replaced = match replaces {
         Some(id) => lock_replaced(&mut tx, id).await?,
         None => None,
@@ -515,6 +514,12 @@ pub(crate) async fn send(
         .contents()
         .check_publishable()
         .map_err(Failure::publish)?;
+    if waiting_of(&mut tx, account).await? >= crate::review::MAX_WAITING {
+        return Err(Failure::refuse(
+            Code::TooManyWaiting,
+            "The writer has as many comments waiting for review as the hub allows. Delete one, or wait until one is reviewed.",
+        ));
+    }
     if let Some(id) = replaces {
         replace(&mut tx, replaced, id, account, &post_id).await?;
     }
@@ -533,8 +538,8 @@ pub(crate) async fn send(
     let inserted = sqlx::query(
         "INSERT INTO comments.comments (comment_id, account, post_id, post_account, state,
                                         received_at, envelope, signer_key_id, record,
-                                        media_key_id, replaces)
-         VALUES ($1, $2, $3, $4, 'waiting', $5, $6, $7, $8, $9, $10)
+                                        media_key_id, replaces, review_after)
+         VALUES ($1, $2, $3, $4, 'waiting', $5, $6, $7, $8, $9, $10, $5)
          ON CONFLICT (comment_id) DO NOTHING",
     )
     .bind(&comment_id.to_bytes()[..])
@@ -572,6 +577,37 @@ pub(crate) async fn send(
         .ok_or(Failure::Internal("a comment vanished after its insert"))?;
     tx.commit().await?;
     Ok(Sent::New(sent))
+}
+
+/// The class of the advisory lock a send takes for its writer, see
+/// [`lock_writer`].
+pub(crate) const WRITER_LOCK_CLASS: i32 = 0x636d_7473;
+
+/// Takes the writer's sending lock for the rest of the transaction: an
+/// advisory lock of class [`WRITER_LOCK_CLASS`] keyed by the first four
+/// bytes of the account. Every send takes it, and only a send adds a
+/// waiting comment, so the count a send reads under it stays exact until
+/// it commits. Two accounts that share a key only wait for each other.
+async fn lock_writer(conn: &mut PgConnection, account: &AccountId) -> Result<(), Failure> {
+    let bytes = account.as_bytes();
+    let key = i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(WRITER_LOCK_CLASS)
+        .bind(key)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// How many comments of `account` wait for review, from the index
+/// `comments_waiting_by_account`.
+async fn waiting_of(conn: &mut PgConnection, account: &AccountId) -> Result<i64, Failure> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM comments.comments WHERE account = $1 AND state = 'waiting'",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 /// The row of the comment a send replaces: its account, post and state.
@@ -632,7 +668,7 @@ async fn tombstone(conn: &mut PgConnection, id: &ContentId) -> Result<(), Failur
         "UPDATE comments.comments
          SET state = 'deleted', envelope = NULL, signer_key_id = NULL, record = NULL,
              media_key_id = NULL, reason = NULL, position = NULL, published_at = NULL,
-             replaces = NULL, review_attempts = 0, review_after = 0
+             replaces = NULL, review_after = 0, failed_reviews = 0, counted_failures = 0
          WHERE comment_id = $1",
     )
     .bind(&id.to_bytes()[..])
@@ -938,11 +974,16 @@ type DueRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>, i64);
 /// `until`, and returns them in the order the hub received them. One
 /// statement, so one short transaction, and no lock outlives it.
 ///
-/// The comments are taken in turns across accounts: each account's oldest
-/// due comment by due time, then each account's second, and so on, so no
-/// account's backlog keeps another account's comment out of a round. Rows
-/// another statement is claiming are skipped, not waited for, and the
-/// next rows in turn are taken instead. A row claimed since this
+/// The statement reads the first `candidates` due comments in the order
+/// they became due, from the index `comments_waiting`, and nothing else
+/// of the queue: how many comments wait and are not due does not change
+/// its cost. Among those rows it takes each account's first before any
+/// account's second, and within one turn the order they became due. With
+/// `candidates` at [`CANDIDATES`](crate::review::CANDIDATES), the rows
+/// hold at least `limit` accounts whenever that many have due comments.
+///
+/// Rows another statement is claiming are skipped, not waited for, and
+/// the next rows in turn are taken instead. A row claimed since this
 /// statement's snapshot fails the check of `review_after` that the lock
 /// repeats on the row's newest version. So two loops never claim one
 /// comment while a claim lasts.
@@ -951,30 +992,15 @@ pub(crate) async fn claim(
     now: UnixTime,
     until: UnixTime,
     limit: i64,
+    candidates: i64,
 ) -> Result<Vec<Due>, Failure> {
-    let rows: Vec<DueRow> = sqlx::query_as(
-        "WITH turns AS (
-             SELECT comment_id,
-                    row_number() OVER (PARTITION BY account
-                                       ORDER BY review_after, received_at, comment_id) AS turn
-             FROM comments.comments
-             WHERE state = 'waiting' AND review_after <= $1
-         ), locked AS (
-             SELECT c.comment_id FROM comments.comments c JOIN turns USING (comment_id)
-             WHERE c.state = 'waiting' AND c.review_after <= $1
-             ORDER BY turns.turn, c.review_after, c.received_at, c.comment_id
-             LIMIT $3
-             FOR UPDATE OF c SKIP LOCKED
-         )
-         UPDATE comments.comments c SET review_after = $2
-         FROM locked WHERE c.comment_id = locked.comment_id
-         RETURNING c.comment_id, c.post_id, c.account, c.envelope, c.received_at",
-    )
-    .bind(text::u64_to_db(now.as_secs())?)
-    .bind(text::u64_to_db(until.as_secs())?)
-    .bind(limit)
-    .fetch_all(pool)
-    .await?;
+    let rows: Vec<DueRow> = sqlx::query_as(CLAIM)
+        .bind(text::u64_to_db(now.as_secs())?)
+        .bind(text::u64_to_db(until.as_secs())?)
+        .bind(limit)
+        .bind(candidates)
+        .fetch_all(pool)
+        .await?;
     let mut claimed = rows
         .into_iter()
         .map(|(comment_id, post_id, account, envelope, received_at)| {
@@ -998,6 +1024,30 @@ pub(crate) async fn claim(
     });
     Ok(claimed.into_iter().map(|(_, due)| due).collect())
 }
+
+/// The statement of [`claim`]: `$1` now, `$2` the claim's end, `$3` the
+/// round size, `$4` how many due rows it reads.
+pub(crate) const CLAIM: &str = "WITH due AS (
+         SELECT comment_id, account, review_after, received_at
+         FROM comments.comments
+         WHERE state = 'waiting' AND review_after <= $1
+         ORDER BY review_after, received_at, comment_id
+         LIMIT $4
+     ), turns AS (
+         SELECT comment_id, review_after, received_at,
+                row_number() OVER (PARTITION BY account
+                                   ORDER BY review_after, received_at, comment_id) AS turn
+         FROM due
+     ), locked AS (
+         SELECT c.comment_id FROM comments.comments c JOIN turns USING (comment_id)
+         WHERE c.state = 'waiting' AND c.review_after <= $1
+         ORDER BY turns.turn, turns.review_after, turns.received_at, turns.comment_id
+         LIMIT $3
+         FOR UPDATE OF c SKIP LOCKED
+     )
+     UPDATE comments.comments c SET review_after = $2
+     FROM locked WHERE c.comment_id = locked.comment_id
+     RETURNING c.comment_id, c.post_id, c.account, c.envelope, c.received_at";
 
 /// Records `verdict` for the comment `due`, if it still waits.
 ///
@@ -1094,48 +1144,55 @@ pub(crate) async fn apply(
 }
 
 /// Records a failed review of `due` at `now`, if `due`'s claim still
-/// holds: counted against the comment if `counted`, see the docs of
-/// [`crate::review`]. A counted failure waits [`retry_delay`], or moves the
-/// comment to `unreviewable` once it reaches
-/// [`MAX_FAILED_REVIEWS`](crate::review::MAX_FAILED_REVIEWS). A failure
-/// not counted waits [`OUTAGE_RETRY`](crate::review::OUTAGE_RETRY).
+/// holds, see the docs of [`crate::review`]. The comment waits
+/// [`back_off`](crate::review::back_off) of its failed reviews, counted or
+/// not; `counted` also counts the failure against it. It leaves the queue
+/// as `unreviewable` once it has
+/// [`MAX_COUNTED_FAILURES`](crate::review::MAX_COUNTED_FAILURES) counted
+/// failures and the hub received it at least
+/// [`GIVE_UP_AFTER`](crate::review::GIVE_UP_AFTER) seconds before `now`.
 pub(crate) async fn fail(
     pool: &PgPool,
     due: &Due,
     now: UnixTime,
     counted: bool,
 ) -> Result<Failed, Failure> {
-    let row: Option<(String, i32)> = sqlx::query_as(
-        "SELECT state, review_attempts FROM comments.comments
+    use crate::review::{GIVE_UP_AFTER, MAX_COUNTED_FAILURES, back_off};
+    let row: Option<(i64, i32, i32)> = sqlx::query_as(
+        "SELECT received_at, failed_reviews, counted_failures FROM comments.comments
          WHERE comment_id = $1 AND state = 'waiting' AND review_after = $2",
     )
     .bind(&due.comment_id.to_bytes()[..])
     .bind(text::u64_to_db(due.claimed_until.as_secs())?)
     .fetch_optional(pool)
     .await?;
-    let Some((_, attempts)) = row else {
+    let Some((received_at, failed, counted_before)) = row else {
         return Ok(Failed::Gone);
     };
-    let attempts = u32::try_from(attempts)
-        .map_err(|_| Failure::Internal("a negative count in the database"))?
-        .saturating_add(u32::from(counted));
-    let (state, delay) = if attempts >= crate::review::MAX_FAILED_REVIEWS {
-        (State::Unreviewable, 0)
-    } else if counted {
-        (State::Waiting, retry_delay(attempts))
+    let count = |value: i32| {
+        u32::try_from(value).map_err(|_| Failure::Internal("a negative count in the database"))
+    };
+    let failed = count(failed)?.saturating_add(1);
+    let counted = count(counted_before)?.saturating_add(u32::from(counted));
+    let old_enough = now.as_secs() >= text::u64_from_db(received_at)?.saturating_add(GIVE_UP_AFTER);
+    let state = if counted >= MAX_COUNTED_FAILURES && old_enough {
+        State::Unreviewable
     } else {
-        (State::Waiting, crate::review::OUTAGE_RETRY)
+        State::Waiting
     };
     let changed = sqlx::query(
         "UPDATE comments.comments
-         SET state = $3, review_attempts = $4, review_after = $5
+         SET state = $3, failed_reviews = $4, counted_failures = $5, review_after = $6
          WHERE comment_id = $1 AND state = 'waiting' AND review_after = $2",
     )
     .bind(&due.comment_id.to_bytes()[..])
     .bind(text::u64_to_db(due.claimed_until.as_secs())?)
     .bind(state.as_str())
-    .bind(i32::try_from(attempts).unwrap_or(i32::MAX))
-    .bind(text::u64_to_db(now.as_secs().saturating_add(delay))?)
+    .bind(i32::try_from(failed).unwrap_or(i32::MAX))
+    .bind(i32::try_from(counted).unwrap_or(i32::MAX))
+    .bind(text::u64_to_db(
+        now.as_secs().saturating_add(back_off(failed)),
+    )?)
     .execute(pool)
     .await?
     .rows_affected();
@@ -1143,6 +1200,49 @@ pub(crate) async fn fail(
         (0, _) => Failed::Gone,
         (_, State::Unreviewable) => Failed::Unreviewable,
         _ => Failed::Waiting,
+    })
+}
+
+/// Adds a round's `verdicts` and `failures` at `now` to the reviewer's
+/// health, deletes the rows older than the window, and answers the health
+/// of the window with this round's numbers: the current minute and the
+/// [`HEALTH_WINDOW_MINUTES`](crate::review::HEALTH_WINDOW_MINUTES) minus
+/// one before it, every loop's rounds included. One statement: its
+/// snapshot does not see its own changes, so it adds this round's numbers
+/// to the sums it reads.
+pub(crate) async fn record_health(
+    pool: &PgPool,
+    now: UnixTime,
+    verdicts: usize,
+    failures: usize,
+) -> Result<Health, Failure> {
+    let minute = now.as_secs() / 60;
+    let oldest = minute.saturating_sub(crate::review::HEALTH_WINDOW_MINUTES.saturating_sub(1));
+    let verdicts = i64::try_from(verdicts).unwrap_or(i64::MAX);
+    let failures = i64::try_from(failures).unwrap_or(i64::MAX);
+    let (seen_verdicts, seen_failures): (i64, i64) = sqlx::query_as(
+        "WITH added AS (
+             INSERT INTO comments.reviewer_health (minute, verdicts, failures)
+             VALUES ($1, $3, $4)
+             ON CONFLICT (minute) DO UPDATE
+             SET verdicts = comments.reviewer_health.verdicts + EXCLUDED.verdicts,
+                 failures = comments.reviewer_health.failures + EXCLUDED.failures
+         ), dropped AS (
+             DELETE FROM comments.reviewer_health WHERE minute < $2
+         )
+         SELECT (COALESCE(sum(verdicts), 0) + $3)::bigint,
+                (COALESCE(sum(failures), 0) + $4)::bigint
+         FROM comments.reviewer_health WHERE minute BETWEEN $2 AND $1",
+    )
+    .bind(text::u64_to_db(minute)?)
+    .bind(text::u64_to_db(oldest)?)
+    .bind(verdicts)
+    .bind(failures)
+    .fetch_one(pool)
+    .await?;
+    Ok(Health {
+        verdicts: text::u64_from_db(seen_verdicts)?,
+        failures: text::u64_from_db(seen_failures)?,
     })
 }
 

@@ -24,13 +24,15 @@
 //!   gets hold with `threat`, every other one passes. It never answers a
 //!   text that starts with `hang`, fails on one that starts with `fail`,
 //!   and panics on one that starts with `panic`. It can be set to fail
-//!   every review, and to wait at a gate the test opens.
+//!   every review, to fail some of its calls by a fixed pattern, to give
+//!   one verdict to every text, and to wait at a gate the test opens,
+//!   for every text or only for those that start with `slow`.
 //!
 //! The tests in `bins/ws-api` run the routes with the real collaborators.
 
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -572,6 +574,29 @@ struct ReviewerState {
     answers_outside: AtomicBool,
     inputs: Mutex<Vec<ReviewInput>>,
     gate: Mutex<Option<Arc<Gate>>>,
+    slow_gate: Mutex<Option<Arc<Gate>>>,
+    calls: AtomicU64,
+    /// `(k, m)`: of every m calls, the first k fail.
+    pattern: Mutex<Option<(u64, u64)>>,
+    verdict: Mutex<Option<Verdict>>,
+    hung_for: Mutex<Vec<std::time::Duration>>,
+}
+
+/// Records, when a review that never answers is dropped, how long on
+/// tokio's clock it waited.
+struct Hanging<'a> {
+    started: tokio::time::Instant,
+    state: &'a ReviewerState,
+}
+
+impl Drop for Hanging<'_> {
+    fn drop(&mut self) {
+        self.state
+            .hung_for
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(self.started.elapsed());
+    }
 }
 
 /// The stand-in reviewer, see the module docs.
@@ -610,16 +635,73 @@ impl TestReviewer {
 
     /// Makes every later review wait at a gate.
     pub fn gate(&self) -> GateHandle {
-        let (arrived, receiver) = mpsc::unbounded_channel();
-        let gate = Arc::new(Gate {
-            arrived,
-            open: Notify::new(),
-            opened: AtomicBool::new(false),
-        });
-        *self.state.gate.lock().unwrap_or_else(|e| e.into_inner()) = Some(gate.clone());
+        let (handle, gate) = new_gate();
+        *self.state.gate.lock().unwrap_or_else(|e| e.into_inner()) = Some(gate);
+        handle
+    }
+
+    /// Makes every later review of a text that starts with `slow` wait at
+    /// a gate.
+    pub fn slow_gate(&self) -> GateHandle {
+        let (handle, gate) = new_gate();
+        *self
+            .state
+            .slow_gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(gate);
+        handle
+    }
+
+    /// Makes the first `k` of every `m` calls from now on fail, whatever
+    /// the text, as a reviewer under load does.
+    pub fn fail_calls(&self, k: u64, m: u64) {
+        self.state.calls.store(0, Ordering::SeqCst);
+        *self.state.pattern.lock().unwrap_or_else(|e| e.into_inner()) = Some((k, m));
+    }
+
+    /// Gives `verdict` to every text the reviewer answers.
+    pub fn always(&self, verdict: Verdict) {
+        *self.state.verdict.lock().unwrap_or_else(|e| e.into_inner()) = Some(verdict);
+    }
+
+    /// How long, on tokio's clock, each review that never answers waited
+    /// until the loop dropped it.
+    pub fn hung_for(&self) -> Vec<std::time::Duration> {
+        self.state
+            .hung_for
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// How many times the reviewer was asked about `text`.
+    pub fn calls_about(&self, text: &str) -> usize {
+        self.inputs().iter().filter(|i| i.text == text).count()
+    }
+}
+
+fn new_gate() -> (GateHandle, Arc<Gate>) {
+    let (arrived, receiver) = mpsc::unbounded_channel();
+    let gate = Arc::new(Gate {
+        arrived,
+        open: Notify::new(),
+        opened: AtomicBool::new(false),
+    });
+    (
         GateHandle {
             arrived: receiver,
-            gate,
+            gate: gate.clone(),
+        },
+        gate,
+    )
+}
+
+async fn pass_gate(gate: Option<Arc<Gate>>) {
+    if let Some(gate) = gate {
+        let opened = gate.open.notified();
+        if !gate.opened.load(Ordering::SeqCst) {
+            let _ = gate.arrived.send(());
+            opened.await;
         }
     }
 }
@@ -638,17 +720,33 @@ impl CommentReviewer for TestReviewer {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone();
-            if let Some(gate) = gate {
-                let opened = gate.open.notified();
-                if !gate.opened.load(Ordering::SeqCst) {
-                    let _ = gate.arrived.send(());
-                    opened.await;
-                }
+            pass_gate(gate).await;
+            if input.text.starts_with("slow") {
+                let gate = self
+                    .state
+                    .slow_gate
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                pass_gate(gate).await;
             }
             if self.state.failing.load(Ordering::SeqCst) {
                 return Err(ReviewError("the stand-in reviewer is down".to_owned()));
             }
+            let call = self.state.calls.fetch_add(1, Ordering::SeqCst);
+            let pattern = *self.state.pattern.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((k, m)) = pattern
+                && call % m < k
+            {
+                return Err(ReviewError(
+                    "the stand-in reviewer is overloaded".to_owned(),
+                ));
+            }
             if input.text.starts_with("hang") {
+                let _hanging = Hanging {
+                    started: tokio::time::Instant::now(),
+                    state: &self.state,
+                };
                 std::future::pending::<()>().await;
             }
             if input.text.starts_with("fail") {
@@ -660,6 +758,10 @@ impl CommentReviewer for TestReviewer {
                 !input.text.starts_with("panic"),
                 "the stand-in reviewer panics on this text"
             );
+            let verdict = *self.state.verdict.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(verdict) = verdict {
+                return Ok(verdict);
+            }
             Ok(if input.text.starts_with("rephrase") {
                 Verdict::Rephrase(ReviewReason::Mockery)
             } else if input.text.starts_with("hold") {
@@ -959,6 +1061,22 @@ impl Site {
         ws_comments::review_round(&self.state)
             .await
             .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// Rounds of the review until one finds nothing due, and what they
+    /// did together.
+    pub async fn review_until_idle(&self) -> Round {
+        let mut all = Round::default();
+        loop {
+            let round = self.review().await;
+            if round == Round::default() {
+                return all;
+            }
+            all.decided += round.decided;
+            all.failed += round.failed;
+            all.unreviewable += round.unreviewable;
+            all.unchanged += round.unchanged;
+        }
     }
 
     /// One round of the review whose calls to the reviewer time out after

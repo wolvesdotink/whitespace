@@ -584,8 +584,9 @@ async fn no_answer_tells_moss_or_a_stranger_about_others_unpublished_comments(po
     }
 }
 
-/// A comment's id, state, position, review attempts and next review.
-type StoredRow = (Vec<u8>, String, Option<i64>, i32, i64);
+/// A comment's id, state, position, next review and failed reviews, all
+/// and counted.
+type StoredRow = (Vec<u8>, String, Option<i64>, i64, i32, i32);
 
 #[sqlx::test(migrations = false)]
 async fn the_module_stores_nothing_about_reads(pool: PgPool) {
@@ -594,7 +595,7 @@ async fn the_module_stores_nothing_about_reads(pool: PgPool) {
     build(&site, &e, 2).await;
     let snapshot = |site: Site| async move {
         let rows: Vec<StoredRow> = sqlx::query_as(
-            "SELECT comment_id, state, position, review_attempts, review_after
+            "SELECT comment_id, state, position, review_after, failed_reviews, counted_failures
              FROM comments.comments ORDER BY comment_id",
         )
         .fetch_all(&site.pool)
@@ -606,11 +607,17 @@ async fn the_module_stores_nothing_about_reads(pool: PgPool) {
         .fetch_all(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+        let health: Vec<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT minute, verdicts, failures FROM comments.reviewer_health ORDER BY minute",
+        )
+        .fetch_all(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
         let events: i64 = sqlx::query_scalar("SELECT count(*) FROM ws_core.events")
             .fetch_one(&site.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        (rows, posts, events)
+        (rows, posts, health, events)
     };
     let before = snapshot(site.clone()).await;
     for caller in [
