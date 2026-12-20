@@ -25,6 +25,7 @@ const POSTS: &str = include_str!("../../ws-protocol/tests/vectors/posts-v1.json"
 /// so any ML-DSA-87 key serves to make a session.
 const POSTS_HUB: &str = "creator-ml-dsa-87";
 const COMMENTS: &str = include_str!("../../ws-protocol/tests/vectors/comments-v1.json");
+const STORIES: &str = include_str!("../../ws-protocol/tests/vectors/stories-v1.json");
 const STORAGE: &str = include_str!("../../ws-protocol/tests/vectors/storage-v1.json");
 
 fn json(text: &str) -> Value {
@@ -597,6 +598,52 @@ fn comments_match_the_vectors_and_only_publishable_ones_are_signed() {
     assert_eq!(
         code(device.open_own_comment(&unhex(s(other, "envelope")), u(other, "now"))),
         ErrorCode::WrongSigner
+    );
+}
+
+#[test]
+fn a_text_story_matches_the_vector_and_only_a_publishable_one_is_signed() {
+    let v = json(STORIES);
+    let case = v["stories"].as_array().unwrap().iter();
+    let case = case.clone().find(|c| c["name"] == "text").unwrap();
+    let contents = &case["expected"]["contents"];
+    // The stories vectors share the creator's seed with the posts vectors,
+    // which hold an ML-DSA-87 key to make a session with.
+    let device = session(
+        &json(POSTS),
+        "creator",
+        &unhex(s(contents, "account")),
+        POSTS_HUB,
+    );
+    let text = s(&contents["content"], "text");
+    let language = contents["language"].as_str().map(str::to_owned);
+    let mine = device
+        .sign_story(text, language.clone(), false, u(contents, "created_at"))
+        .unwrap();
+    assert_eq!(
+        signed_part(&mine.envelope),
+        signed_part(&unhex(s(case, "story")))
+    );
+    assert_eq!(mine.story_id_text, crate::content_id_text(&mine.envelope));
+    assert_eq!(mine.story_id, crate::content_id(&mine.envelope));
+    assert_eq!(
+        mine.body,
+        format!(
+            "{{\"story\":\"{}\"}}",
+            crate::encoding::base64url(&mine.envelope)
+        )
+    );
+    // The label is the payload's byte after the version, the account, the
+    // created at and the language "en" (stories section 7).
+    let label = ENVELOPE_HEADER_LEN + 1 + 16 + 8 + 1 + 2;
+    let paid = device
+        .sign_story(text, language.clone(), true, u(contents, "created_at"))
+        .unwrap();
+    assert_eq!((mine.envelope[label], paid.envelope[label]), (0, 1));
+    // The hub's publish rule refuses a text that ends in a space.
+    assert_eq!(
+        code(device.sign_story("Off to the lake. ", language, false, 0)),
+        ErrorCode::InvalidFormat
     );
 }
 

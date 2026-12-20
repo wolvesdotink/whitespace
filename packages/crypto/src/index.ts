@@ -49,6 +49,7 @@ export {
   type NewPostBody,
   type NewRevocationBody,
   type NewSignOutBody,
+  type NewStoryBody,
   type PostBlock,
   type PostDraft,
   type PostToVerify,
@@ -59,12 +60,15 @@ export {
   type SignedManifest,
   type SignedPost,
   type SignedStatement,
+  type SignedStory,
+  type StoryToVerify,
   systemClock,
   type UnixSeconds,
   unixSeconds,
   unixSecondsFromMillis,
   type VerifiedComment,
   type VerifiedPost,
+  type VerifiedStory,
   ViewerState,
   WhitespaceCrypto,
 } from "./core.ts";
@@ -115,3 +119,4 @@ export {
   type StoreName,
   saveViewerState,
 } from "./store.ts";
+export { deleteStory, publishStory, readAccountStories, type StoryList } from "./stories.ts";
