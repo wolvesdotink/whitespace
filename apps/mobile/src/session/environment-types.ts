@@ -39,6 +39,9 @@ export type CryptoCore = Pick<
   | "publishPost"
   | "abandonPost"
   | "readPostComments"
+  | "readOwnComments"
+  | "sendComment"
+  | "deleteComment"
   | "MemoryPendingStore"
 >;
 

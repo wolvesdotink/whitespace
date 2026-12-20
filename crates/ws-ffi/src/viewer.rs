@@ -7,13 +7,14 @@ use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::SignedProviderEntry;
 use ws_protocol::directory::{DirectoryState, HubKeyring, RootKeyPins, SignedRootKeyStatement};
 use ws_protocol::post::Block;
+use ws_protocol::story::{SignedStory, StoryContent};
 use ws_protocol::{
     AccountId, ContentId, KeyId, Manifest, ObjectEntry, ProviderId, TimeFloor, UnixTime,
 };
 
 use crate::encoding::{self, hex};
 use crate::error::{ErrorCode, Result};
-use crate::{BlockKind, PostBlock, VerifiedComment, VerifiedPost};
+use crate::{BlockKind, PostBlock, VerifiedComment, VerifiedPost, VerifiedStory};
 
 /// The key directory state of one viewer of one hub: the hub key
 /// certificates it learned, the root keys it pinned, the device
@@ -403,6 +404,80 @@ impl ViewerState {
             published.comment(),
             Some(published.record().contents().received_at()),
         ))
+    }
+
+    /// Verifies one text story of an account's list from the bytes the
+    /// hub served, the one entry point for a viewer (stories section 9):
+    /// the publication record, the story envelope, and the key standing
+    /// answers the hub serves beside the list. `requested_account` is the
+    /// account whose stories the viewer asked for, 16 bytes.
+    ///
+    /// The story must not have ended by this call's reading of the floor:
+    /// it ends at the record's publication time plus 86400 seconds, and the
+    /// skew of 300 seconds counts against it (stories section 8). The floor
+    /// never goes back, so a clock set back does not make an ended story
+    /// live again. Only what this returns may be shown. Persist the state
+    /// afterwards, as for [`verify_post`](Self::verify_post).
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an account of the
+    /// wrong length, the envelope layout errors of the story,
+    /// [`ImageStoryNotSupported`](ErrorCode::ImageStoryNotSupported) for a
+    /// story that shows an image, read before anything is verified, then
+    /// the errors of stories section 9 in its order:
+    /// [`Expired`](ErrorCode::Expired) for a story that ended or a record
+    /// published 300 seconds or more after the story's created at,
+    /// [`WrongAccount`](ErrorCode::WrongAccount) for a story or record of
+    /// another account, [`PublicationMismatch`](ErrorCode::PublicationMismatch)
+    /// for a record of other bytes, [`WrongSigner`](ErrorCode::WrongSigner)
+    /// for a signer without standing that counts at the receipt time, and
+    /// the envelope and signature errors of the record and the story.
+    pub fn verify_story(
+        &self,
+        record: &[u8],
+        story: &[u8],
+        standings: Vec<Vec<u8>>,
+        requested_account: &[u8],
+        system_time: u64,
+    ) -> Result<VerifiedStory> {
+        let requested_account = encoding::account(requested_account)?;
+        // The hub serves no manifest beside a story yet, so an image story
+        // cannot pass step 12 of section 9: say why instead.
+        if SignedStory::from_bytes(story)?
+            .unverified_manifest()?
+            .is_some()
+        {
+            return Err(ErrorCode::ImageStoryNotSupported.into());
+        }
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let published = inner.state.verify_published_story(
+            record,
+            story,
+            None,
+            standings.iter().map(Vec::as_slice),
+            None,
+            Some(&requested_account),
+            now,
+        )?;
+        let record = published.publication().contents();
+        let contents = published.story();
+        let text = match contents.content() {
+            StoryContent::Text(text) => text.text().to_owned(),
+            StoryContent::Image { .. } => return Err(ErrorCode::ImageStoryNotSupported.into()),
+        };
+        Ok(VerifiedStory {
+            story_id_text: published.id().to_text(),
+            account_text: hex(contents.account().as_bytes()),
+            created_at: contents.created_at().as_secs(),
+            received_at: record.received_at().as_secs(),
+            published_at: record.published_at().as_secs(),
+            expires_at: published.expires_at().as_secs(),
+            language: contents.language().map(|l| l.as_str().to_owned()),
+            paid_partnership: contents.paid_partnership(),
+            text,
+        })
     }
 
     /// Verifies the provider entry `envelope` the hub's directory served

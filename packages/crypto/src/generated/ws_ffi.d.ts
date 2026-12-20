@@ -259,6 +259,10 @@ export class Session {
      * The value of the `Whitespace-Signature` header for one request.
      */
     signRequest(method: string, path: string, query: string, body: Uint8Array | number[], device_time: number): string;
+    /**
+     * Signs a text story.
+     */
+    signStory(text: string, language: string | null | undefined, paid_partnership: boolean, created_at: number): SignedStory;
 }
 
 /**
@@ -351,6 +355,31 @@ export class SignedStatement {
      * The envelope.
      */
     readonly envelope: Uint8Array;
+}
+
+/**
+ * A signed text story.
+ */
+export class SignedStory {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The JSON body.
+     */
+    readonly body: string;
+    /**
+     * The envelope.
+     */
+    readonly envelope: Uint8Array;
+    /**
+     * The story id in hex.
+     */
+    readonly storyIdText: string;
+    /**
+     * The story id, 33 bytes.
+     */
+    readonly storyId: Uint8Array;
 }
 
 /**
@@ -452,6 +481,51 @@ export class VerifiedPost {
 }
 
 /**
+ * A verified text story, with its times checked by [`number`].
+ */
+export class VerifiedStory {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The creator's account id in hex.
+     */
+    readonly accountText: string;
+    /**
+     * When the creator's device says it made the story.
+     */
+    readonly createdAt: number;
+    /**
+     * When the story ends.
+     */
+    readonly expiresAt: number;
+    /**
+     * The language tag, if any.
+     */
+    readonly language: string | undefined;
+    /**
+     * Whether the story carries the paid-partnership label.
+     */
+    readonly paidPartnership: boolean;
+    /**
+     * When the hub published the story, from its record.
+     */
+    readonly publishedAt: number;
+    /**
+     * When the hub received the story, from its record.
+     */
+    readonly receivedAt: number;
+    /**
+     * The story id in hex.
+     */
+    readonly storyIdText: string;
+    /**
+     * The text.
+     */
+    readonly text: string;
+}
+
+/**
  * The directory state of one viewer.
  */
 export class ViewerState {
@@ -512,6 +586,10 @@ export class ViewerState {
      * Verifies a key standing answer.
      */
     verifyStanding(envelope: Uint8Array | number[], system_time: number): void;
+    /**
+     * Verifies one text story of an account's list.
+     */
+    verifyStory(record: Uint8Array | number[], story: Uint8Array | number[], standings: Uint8Array[], requested_account: Uint8Array | number[], system_time: number): VerifiedStory;
 }
 
 /**
@@ -579,8 +657,10 @@ export interface InitOutput {
     readonly __wbg_signedmanifest_free: (a: number, b: number) => void;
     readonly __wbg_signedpost_free: (a: number, b: number) => void;
     readonly __wbg_signedstatement_free: (a: number, b: number) => void;
+    readonly __wbg_signedstory_free: (a: number, b: number) => void;
     readonly __wbg_verifiedcomment_free: (a: number, b: number) => void;
     readonly __wbg_verifiedpost_free: (a: number, b: number) => void;
+    readonly __wbg_verifiedstory_free: (a: number, b: number) => void;
     readonly __wbg_viewerstate_free: (a: number, b: number) => void;
     readonly checkPostDraft: (a: number) => number;
     readonly contentId: (a: number, b: number) => [number, number];
@@ -639,6 +719,7 @@ export interface InitOutput {
     readonly session_signOut: (a: number, b: number) => [number, number, number];
     readonly session_signPost: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly session_signRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
+    readonly session_signStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly signedcomment_body: (a: number) => [number, number];
     readonly signedcomment_commentId: (a: number) => [number, number];
     readonly signedcomment_commentIdText: (a: number) => [number, number];
@@ -653,6 +734,10 @@ export interface InitOutput {
     readonly signedpost_postIdText: (a: number) => [number, number];
     readonly signedstatement_body: (a: number) => [number, number];
     readonly signedstatement_envelope: (a: number) => [number, number];
+    readonly signedstory_body: (a: number) => [number, number];
+    readonly signedstory_envelope: (a: number) => [number, number];
+    readonly signedstory_storyId: (a: number) => [number, number];
+    readonly signedstory_storyIdText: (a: number) => [number, number];
     readonly verifiedcomment_accountText: (a: number) => [number, number];
     readonly verifiedcomment_commentIdText: (a: number) => [number, number];
     readonly verifiedcomment_createdAt: (a: number) => number;
@@ -673,6 +758,15 @@ export interface InitOutput {
     readonly verifiedpost_publishedAt: (a: number) => number;
     readonly verifiedpost_receivedAt: (a: number) => number;
     readonly verifiedpost_signerKeyId: (a: number) => [number, number];
+    readonly verifiedstory_accountText: (a: number) => [number, number];
+    readonly verifiedstory_createdAt: (a: number) => number;
+    readonly verifiedstory_expiresAt: (a: number) => number;
+    readonly verifiedstory_language: (a: number) => [number, number];
+    readonly verifiedstory_paidPartnership: (a: number) => number;
+    readonly verifiedstory_publishedAt: (a: number) => number;
+    readonly verifiedstory_receivedAt: (a: number) => number;
+    readonly verifiedstory_storyIdText: (a: number) => [number, number];
+    readonly verifiedstory_text: (a: number) => [number, number];
     readonly viewerstate_addHubKeyCertificate: (a: number, b: number, c: number, d: number) => [number, number];
     readonly viewerstate_clockFloor: (a: number) => [number, number, number];
     readonly viewerstate_exportForDeviceStorage: (a: number) => [number, number];
@@ -686,6 +780,7 @@ export interface InitOutput {
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly viewerstate_verifyStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;

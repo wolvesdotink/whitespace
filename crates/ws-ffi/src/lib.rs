@@ -8,7 +8,8 @@
 //!   body and signs device certificates, revocations and the deletion of
 //!   the account.
 //! - [`Session`]: one device key, fixed to one account and one hub. Signs
-//!   API requests, media manifests, posts, comments and its own sign-out.
+//!   API requests, media manifests, posts, comments, text stories and its
+//!   own sign-out.
 //! - [`ViewerState`]: what a viewer keeps across restarts to verify what
 //!   the hub serves: hub keys, root key pins, revocation evidence and a
 //!   time floor.
@@ -135,6 +136,49 @@ pub struct SignedComment {
     pub comment_id_text: String,
     /// The JSON body: `{"comment":"<base64url>"}`.
     pub body: String,
+}
+
+/// A signed text story: the envelope, its story id and the JSON body of
+/// `PUT /stories/{story_id}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedStory {
+    /// The envelope bytes.
+    pub envelope: Vec<u8>,
+    /// The story id: the content id of the envelope, 33 bytes.
+    pub story_id: Vec<u8>,
+    /// The story id as the hub's paths write it: 66 lowercase hex digits.
+    pub story_id_text: String,
+    /// The JSON body: `{"story":"<base64url>"}`.
+    pub body: String,
+}
+
+/// A text story that passed every check of stories section 9 at one
+/// reading of the viewer's time floor, with what a viewer shows.
+///
+/// The story ends at `expires_at`. A viewer stops showing it once the
+/// greater of its clock and its time floor, plus 300 seconds, reaches
+/// that time (stories section 8), or verifies it again before it shows
+/// it later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedStory {
+    /// The story id, 66 lowercase hex digits.
+    pub story_id_text: String,
+    /// The creator's account id, 32 lowercase hex digits.
+    pub account_text: String,
+    /// When the creator's device says it made the story.
+    pub created_at: u64,
+    /// When the hub received the story, from the signed record.
+    pub received_at: u64,
+    /// When the hub published the story, from the signed record.
+    pub published_at: u64,
+    /// When the story ends: `published_at` plus 86400 seconds.
+    pub expires_at: u64,
+    /// The language of the text, a lowercase BCP 47 tag.
+    pub language: Option<String>,
+    /// Whether the story carries the paid-partnership label.
+    pub paid_partnership: bool,
+    /// The text of the card.
+    pub text: String,
 }
 
 /// A comment that passed its checks, with what a client shows of it: every

@@ -44,6 +44,7 @@ export const errorCodes = [
   "missing_partnership_label",
   "aspect_mismatch",
   "media_type_not_supported",
+  "image_story_not_supported",
   "invalid_input",
   "wrong_key_kind",
   "wrong_hub",

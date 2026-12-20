@@ -1,5 +1,6 @@
-// The hub's refusals of following and posting, as the sentences a person
-// reads. Each case goes through the API client, as the app reads answers.
+// The hub's refusals of following, posting and commenting, as the
+// sentences a person reads. Each case goes through the API client, as the
+// app reads answers.
 
 import { createApiClient } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
@@ -69,5 +70,22 @@ describe("posting", () => {
       expect(MESSAGES.de[id]).not.toBe("");
       expect(MESSAGES.de[id]).not.toBe(MESSAGES.en[id]);
     }
+  });
+});
+
+describe("commenting", () => {
+  it.each<[number, string, Parameters<typeof messageOf>[0]]>([
+    [422, "too_long", { kind: "comment_text", code: "too_long" }],
+    [422, "invalid_characters", { kind: "comment_text", code: "invalid_characters" }],
+    [422, "not_normalized", { kind: "comment_text", code: "not_normalized" }],
+    [422, "invalid_format", { kind: "comment_text", code: "invalid_format" }],
+    [422, "cluster_too_long", { kind: "comment_text", code: "cluster_too_long" }],
+    [409, "too_many_waiting", { kind: "too_many_waiting" }],
+    [401, "wrong_signer", { kind: "device_not_accepted" }],
+    [403, "wrong_signer", { kind: "device_not_accepted" }],
+  ])("reads the hub's %i %s to a comment", async (status, code, expected) => {
+    const found = await refusal(status, code, "comment");
+    expect(found).toEqual(expected);
+    expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
   });
 });
