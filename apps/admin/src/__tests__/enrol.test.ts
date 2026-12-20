@@ -88,7 +88,7 @@ test.each([
   ["the same roles in another order", ["moderator", "auditor"], ["auditor", "moderator"], false],
   ["a role fewer", ["moderator", "auditor"], ["moderator"], true],
   ["another role", ["moderator"], ["owner"], true],
-] as const)("a member who holds %s differs: %s", (_, sent, held, expected) => {
+] as const)("a member who holds %s is told apart or not", (_, sent, held, expected) => {
   expect(rolesDiffer(sent, held)).toBe(expected);
 });
 
@@ -122,6 +122,6 @@ test.each<[string, ApiError, Sent]>([
   ["a server error with no code", problem(500, null), { kind: "lost" }],
   ["no answer", new ApiNetworkError(false), { kind: "lost" }],
   ["a gateway's page", new ApiResponseError(504, "not_a_problem", new Headers()), { kind: "lost" }],
-])("the hub's %s means %j for the form", (_, error, expected) => {
+])("the hub's %s has its meaning for the form", (_, error, expected) => {
   expect(sentOf(error)).toEqual(expected);
 });
