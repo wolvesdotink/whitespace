@@ -1085,6 +1085,7 @@ async fn start_hub(
         pool,
         &ws_identity::IdentityDirectory::new(),
         settings,
+        None,
         Some((&config, provider_pool(pool).await)),
     )
     .await

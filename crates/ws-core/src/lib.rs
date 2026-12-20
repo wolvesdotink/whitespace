@@ -10,7 +10,8 @@
 //!   module implements the verifier, so no module depends on it.
 //! - [`StaffRequest`] and [`StaffRequestVerifier`]: a route requires a
 //!   request signed by a staff key that holds a [`Permission`]. The staff
-//!   module implements the verifier.
+//!   module implements the verifier. [`StaffLog`]: how a module writes a
+//!   staff action to the staff log, on the transaction of the change.
 //! - [`KeyDirectory`], [`KeyRecords`], [`FollowGraph`],
 //!   [`ManifestRecords`], [`ManifestUsers`], [`PublishedPosts`] and
 //!   [`AccountStanding`]: how a module reads the device keys and envelopes
@@ -159,8 +160,8 @@ pub use records::{
 };
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
 pub use staff::{
-    Permission, Requirement, StaffCaller, StaffId, StaffRequest, StaffRequestVerifier,
-    StaffVerifyFuture, require,
+    Permission, Requirement, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffLogFuture, StaffRequest, StaffRequestVerifier, StaffResource, StaffVerifyFuture, require,
 };
 pub use task::{Task, TaskExit};
 pub use usage::{

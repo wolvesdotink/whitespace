@@ -398,11 +398,65 @@ export const operationTable = {
       }
     }
   },
+  "/staff/keys/{key_id}": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/staff/log": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/staff/me": {
     "get": {
       "signed": true,
       "success": {
         "200": "json"
+      }
+    }
+  },
+  "/staff/members": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/staff/members/{staff}": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/staff/members/{staff}/keys": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/staff/members/{staff}/roles": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
       }
     }
   },
