@@ -744,11 +744,23 @@ async fn a_round_claims_exactly_the_due_comments_in_order(pool: sqlx::PgPool) {
     assert_eq!(site.review().await, Round::default());
 }
 
+/// A second comment that the round of [`fail_the_fifth_time`] reviews:
+/// its text, its failed reviews and counted failures before the round,
+/// and the state it is left in.
+#[derive(Clone, Copy)]
+struct Beside {
+    text: &'static str,
+    failed_reviews: i64,
+    counted_failures: i64,
+    left: &'static str,
+}
+
 /// Sends a comment the reviewer never answers, gives it 4 failed reviews
 /// that counted, a receipt `age` seconds before `now`, and the health rows
 /// `rows` of (minute, verdicts, failures) in place of any others, and
-/// reviews it at `now`. Answers its state: `unreviewable` when this
-/// failure counted, `waiting` when it did not, and then deletes it.
+/// reviews it at `now`, in one round with the comment `beside` if there
+/// is one. Answers its state: `unreviewable` when this failure counted,
+/// `waiting` when it did not, and then deletes both comments.
 async fn fail_the_fifth_time(
     site: &Site,
     writer: &Writer,
@@ -756,6 +768,7 @@ async fn fail_the_fifth_time(
     now: u64,
     age: u64,
     rows: &[(u64, i64, i64)],
+    beside: Option<Beside>,
 ) -> serde_json::Value {
     site.set_time(now).await;
     let envelope = writer.comment_at(post, &format!("fail: at {now}."), now);
@@ -763,17 +776,39 @@ async fn fail_the_fifth_time(
         .await
         .assert_status(StatusCode::ACCEPTED);
     let db = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
-    sqlx::query(
-        "UPDATE comments.comments
-         SET received_at = $2, failed_reviews = 4, counted_failures = 4, review_after = $3
-         WHERE comment_id = $1",
-    )
-    .bind(&unhex(&comment_id(&envelope))[..])
-    .bind(db(now - age))
-    .bind(db(now))
-    .execute(&site.pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
+    let set = |envelope: Vec<u8>, received_at: u64, failed_reviews: i64, counted: i64| async move {
+        sqlx::query(
+            "UPDATE comments.comments
+             SET received_at = $2, failed_reviews = $3, counted_failures = $4, review_after = $5
+             WHERE comment_id = $1",
+        )
+        .bind(&unhex(&comment_id(&envelope))[..])
+        .bind(db(received_at))
+        .bind(i32::try_from(failed_reviews).unwrap_or(i32::MAX))
+        .bind(i32::try_from(counted).unwrap_or(i32::MAX))
+        .bind(db(now))
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    };
+    set(envelope.clone(), now - age, 4, 4).await;
+    let second = match beside {
+        Some(beside) => {
+            let other = writer.comment_at(post, &format!("{} At {now}.", beside.text), now);
+            site.comment(writer.account, &other)
+                .await
+                .assert_status(StatusCode::ACCEPTED);
+            set(
+                other.clone(),
+                now,
+                beside.failed_reviews,
+                beside.counted_failures,
+            )
+            .await;
+            Some((other, beside.left))
+        }
+        None => None,
+    };
     sqlx::query("DELETE FROM comments.reviewer_health")
         .execute(&site.pool)
         .await
@@ -791,11 +826,16 @@ async fn fail_the_fifth_time(
         .unwrap_or_else(|err| panic!("{err}"));
     }
     let round = site.review().await;
-    assert_eq!(round.failed + round.unreviewable, 1, "{round:?}");
+    let reviewed = round.decided + round.failed + round.unreviewable;
+    assert_eq!(reviewed, 1 + usize::from(second.is_some()), "{round:?}");
     let state = site.state_of(writer.account, &envelope).await;
-    // A comment left waiting goes, so no later case asks about it.
-    if state == "waiting" {
-        site.delete(writer.account, &comment_id(&envelope))
+    // Both comments go, so no later case asks about them.
+    site.delete(writer.account, &comment_id(&envelope))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    if let Some((other, left)) = second {
+        assert_eq!(site.state_of(writer.account, &other).await, left);
+        site.delete(writer.account, &comment_id(&other))
             .await
             .assert_status(StatusCode::NO_CONTENT);
     }
@@ -804,14 +844,22 @@ async fn fail_the_fifth_time(
 
 /// A case of the health rule: health rows of (minutes back from the
 /// current one, verdicts, failures), the second within the current minute,
-/// and the state the comment is left in.
-type Case = (&'static [(u64, i64, i64)], u64, &'static str);
+/// the comment reviewed in the same round if any, and the state the
+/// comment is left in.
+type Case = (
+    &'static [(u64, i64, i64)],
+    u64,
+    Option<Beside>,
+    &'static str,
+);
 
 /// The health rule at its bounds, as the README states it: a failure
 /// counts while the window holds at least 20 first-review verdicts and at
 /// most one failure in ten first reviews, and the window is the current
-/// minute of the hub clock and the four before it. The failing review is
-/// a retry, so it adds nothing to the health itself.
+/// minute of the hub clock and the four before it. Only first reviews,
+/// of comments with no failed review, add to the health: the failing
+/// review is a retry, so it adds nothing itself, and neither does a
+/// retry beside it that passes or fails.
 #[sqlx::test(migrations = false)]
 async fn a_failure_counts_exactly_while_the_window_shows_the_reviewer_healthy(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
@@ -820,25 +868,45 @@ async fn a_failure_counts_exactly_while_the_window_shows_the_reviewer_healthy(po
     let ada = site.writer(account(1), 1).await;
     let old = 7200;
     let mut minute = START / 60 + 100;
-    let cases: [Case; 6] = [
+    // A retry that passes: its verdict is not a 20th.
+    let passing_retry = Beside {
+        text: "Lovely light.",
+        failed_reviews: 1,
+        counted_failures: 0,
+        left: "published",
+    };
+    // A retry that fails again, of a comment whose one failure did not
+    // count: its failure is not a fourth in 30.
+    let failing_retry = Beside {
+        text: "fail: again.",
+        failed_reviews: 1,
+        counted_failures: 0,
+        left: "waiting",
+    };
+    let cases: [Case; 8] = [
         // Exactly one failure in ten first reviews counts; one more does not.
-        (&[(0, 27, 3)], 30, "unreviewable"),
-        (&[(0, 26, 3)], 30, "waiting"),
+        (&[(0, 27, 3)], 30, None, "unreviewable"),
+        (&[(0, 26, 3)], 30, None, "waiting"),
         // 20 verdicts count; 19 do not.
-        (&[(0, 20, 0)], 30, "unreviewable"),
-        (&[(0, 19, 0)], 30, "waiting"),
+        (&[(0, 20, 0)], 30, None, "unreviewable"),
+        (&[(0, 19, 0)], 30, None, "waiting"),
         // The oldest minute of the window counts at the last second of
         // the current one; a minute older does not at its first.
-        (&[(4, 20, 0)], 59, "unreviewable"),
-        (&[(5, 20, 0)], 0, "waiting"),
+        (&[(4, 20, 0)], 59, None, "unreviewable"),
+        (&[(5, 20, 0)], 0, None, "waiting"),
+        // A retry adds nothing, whatever its outcome.
+        (&[(0, 19, 0)], 30, Some(passing_retry), "waiting"),
+        (&[(0, 27, 3)], 30, Some(failing_retry), "unreviewable"),
     ];
-    for (i, (rows, second, expected)) in cases.into_iter().enumerate() {
+    for (i, (rows, second, beside, expected)) in cases.into_iter().enumerate() {
         minute += 10;
         let rows: Vec<(u64, i64, i64)> = rows
             .iter()
             .map(|&(back, verdicts, failures)| (minute - back, verdicts, failures))
             .collect();
-        let state = fail_the_fifth_time(&site, &ada, post, minute * 60 + second, old, &rows).await;
+        let state =
+            fail_the_fifth_time(&site, &ada, post, minute * 60 + second, old, &rows, beside)
+                .await;
         assert_eq!(state, expected, "case {i}");
     }
 }
@@ -856,11 +924,11 @@ async fn a_comment_leaves_no_sooner_than_an_hour_after_receipt(pool: sqlx::PgPoo
     let healthy = [(minute, 20, 0)];
     let at = minute * 60 + 30;
     assert_eq!(
-        fail_the_fifth_time(&site, &ada, post, at, 3599, &healthy).await,
+        fail_the_fifth_time(&site, &ada, post, at, 3599, &healthy, None).await,
         "waiting"
     );
     assert_eq!(
-        fail_the_fifth_time(&site, &ada, post, at + 1, 3600, &healthy).await,
+        fail_the_fifth_time(&site, &ada, post, at + 1, 3600, &healthy, None).await,
         "unreviewable"
     );
 }
