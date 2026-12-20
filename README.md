@@ -42,6 +42,7 @@ api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
   protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, stories.md, directory.md, staff.md
+infra/        The servers of the hosted platform, declared with OpenTofu for Hetzner Cloud: see infra/README.md
 assets/       Logo and other static files
 Cargo.toml    Cargo workspace root
 package.json  pnpm workspace root
