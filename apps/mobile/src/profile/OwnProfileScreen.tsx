@@ -92,6 +92,12 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
             label={intl.formatMessage({ id: "ownProfile.edit" })}
             onPress={() => router.push("/edit-profile")}
           />
+          {/* Before the link, which shows only while a story is live, so
+              its coming and going moves nothing else. */}
+          <PillButton
+            label={intl.formatMessage({ id: "ownProfile.newStory" })}
+            onPress={() => router.push("/new-story")}
+          />
           <StoriesLink api={api} account={api.account} />
         </>
       )}
