@@ -802,6 +802,11 @@ async fn fail_the_fifth_time(
     state
 }
 
+/// A case of the health rule: health rows of (minutes back from the
+/// current one, verdicts, failures), the second within the current minute,
+/// and the state the comment is left in.
+type Case = (&'static [(u64, i64, i64)], u64, &'static str);
+
 /// The health rule at its bounds, as the README states it: a failure
 /// counts while the window holds at least 20 first-review verdicts and at
 /// most one failure in ten first reviews, and the window is the current
@@ -815,8 +820,7 @@ async fn a_failure_counts_exactly_while_the_window_shows_the_reviewer_healthy(po
     let ada = site.writer(account(1), 1).await;
     let old = 7200;
     let mut minute = START / 60 + 100;
-    // (rows relative to the minute, second within the minute, expected)
-    let cases: [(&[(u64, i64, i64)], u64, &str); 6] = [
+    let cases: [Case; 6] = [
         // Exactly one failure in ten first reviews counts; one more does not.
         (&[(0, 27, 3)], 30, "unreviewable"),
         (&[(0, 26, 3)], 30, "waiting"),
