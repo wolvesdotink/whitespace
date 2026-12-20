@@ -19,8 +19,8 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::Notify;
 use ws_media::{
-    Apply, Fetched, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits, ProviderStorage,
-    ScanSize, StorageFailure, StorageFuture,
+    Apply, Delister, Fetched, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits,
+    ProviderStorage, ScanSize, StorageFailure, StorageFuture,
 };
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, UPLOAD_HOLD_SECS};
 use ws_protocol::{ContentId, MediaType, ObjectRole, UnixTime};
@@ -1302,6 +1302,69 @@ async fn a_removal_that_delists_takes_the_bytes_off_every_manifest(pool: PgPool)
         .grant(other.account, photo_id, size, 1, 1)
         .await
         .assert_refused(StatusCode::FORBIDDEN, "delisted");
+}
+
+/// Two decisions that list the media of two posts sharing an object, at
+/// once, both end: the second waits for the first's entry of the shared
+/// object, then finds it and goes on. Every object of both posts is then
+/// listed, and the hub grants them to nobody.
+#[sqlx::test(migrations = false)]
+async fn two_decisions_that_list_a_shared_object_at_once_both_end(pool: PgPool) {
+    use ws_core::MediaDelisting;
+    let world = World::new(pool).await;
+    let (quill, other) = (
+        world.site.creator(account(1), 1).await,
+        world.site.creator(account(2), 2).await,
+    );
+    let (photo, unrelated) = (object(1, 2500), object(2, 2600));
+    let photo_id = world.upload(&quill, &photo).await;
+    let unrelated_id = world.upload(&other, &unrelated).await;
+    world.upload(&other, &photo).await;
+    let (mine, theirs) = (
+        quill.manifest(&[&photo]),
+        other.manifest(&[&unrelated, &photo]),
+    );
+    for (creator, envelope) in [(&quill, &mine), (&other, &theirs)] {
+        world
+            .site
+            .register(creator, envelope)
+            .await
+            .assert_status(StatusCode::CREATED);
+    }
+    let first_post = world.site.post_naming(b"one", &ContentId::of(&mine)).await;
+    let second_post = world
+        .site
+        .post_naming(b"two", &ContentId::of(&theirs))
+        .await;
+
+    let mut first = world.pool.begin().await.unwrap_or_else(|e| panic!("{e}"));
+    Delister(TestPosts)
+        .delist_post_media(&mut first, &first_post)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let second = {
+        let pool = world.pool.clone();
+        tokio::spawn(async move {
+            let mut tx = pool.begin().await?;
+            Delister(TestPosts)
+                .delist_post_media(&mut tx, &second_post)
+                .await
+                .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+            tx.commit().await
+        })
+    };
+    world.site.wait_for_lock_waiters(1).await;
+    first.commit().await.unwrap_or_else(|e| panic!("{e}"));
+    let ended = second.await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(ended.is_ok(), "{ended:?}");
+    for (id, bytes) in [(photo_id, &photo), (unrelated_id, &unrelated)] {
+        let size = u64::try_from(bytes.len()).unwrap_or(0);
+        world
+            .site
+            .grant(quill.account, id, size, 1, 1)
+            .await
+            .assert_refused(StatusCode::FORBIDDEN, "delisted");
+    }
 }
 
 /// Registers `envelope` as `creator` with the next lease delivery held at

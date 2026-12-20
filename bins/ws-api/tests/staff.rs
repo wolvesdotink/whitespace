@@ -2,8 +2,9 @@
 //! device key and a staff key signs for each only in its own domain, and a
 //! hub started with `WS_STAFF_FIRST_OWNER_KEY` lets its first owner enrol
 //! staff, who as a moderator read and decide a case into the log, and the
-//! decision withholds the reported post at once and delists its media
-//! through the outbox. The staff, moderation, posts and media modules' own tests cover
+//! decision withholds the reported post and lists its media at once, and
+//! the outbox takes the bytes off the provider, also after the author's
+//! account was deleted. The staff, moderation, posts and media modules' own tests cover
 //! the rest.
 
 mod common;
@@ -221,20 +222,68 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
         .send(setup.signed(&author, "DELETE", &post_path, ""))
         .await;
     assert_eq!(deletion.status, StatusCode::NO_CONTENT);
+    // The decision listed the photo in its own transaction: with no
+    // delivery yet, the hub grants the bytes to nobody.
+    let grant_body = json!({"content_id": ContentId::of(&photo).to_text(), "size": photo.len(),
+                            "media_type": 1, "role": 1})
+    .to_string();
+    let refused = setup
+        .send(setup.signed(&reporter, "POST", "/media/grants", &grant_body))
+        .await;
     assert_eq!(
-        setup.send(common::get(&object)).await.status,
-        StatusCode::OK
+        (refused.status, &refused.json()["code"]),
+        (StatusCode::FORBIDDEN, &json!("delisted"))
     );
+    // The author's account is deleted and every module erases it before
+    // the removal reaches the media module.
+    let account = hex(author.account.as_bytes());
+    let erasure =
+        ws_protocol::identity::AccountDeletion::new(author.account, setup.audience, now())
+            .sign(&author.root)
+            .unwrap_or_else(|err| panic!("{err}"));
+    let body = json!({"deletion": URL_SAFE_NO_PAD.encode(erasure.as_bytes())}).to_string();
+    let path = format!("/identity/accounts/{account}/deletion");
+    let reply = setup.send(request("POST", &path, body, None)).await;
+    assert!(reply.status.is_success(), "{:?}", reply.body);
+    let delivery = |due: &'static str| {
+        sqlx::query(
+            "UPDATE ws_core.deliveries SET next_attempt_at = now() + $1::interval
+             WHERE handler = 'media.delist_removed_media'",
+        )
+        .bind(due)
+        .execute(setup.state.pool())
+    };
     let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
-    Dispatcher::new(
+    let dispatcher = Dispatcher::new(
         ws_app::handler_state(setup.state.pool().clone()),
         &registry,
         DispatcherConfig::default(),
     )
-    .unwrap_or_else(|err| panic!("{err}"))
-    .run_until_idle()
-    .await
     .unwrap_or_else(|err| panic!("{err}"));
+    let run = || async {
+        dispatcher
+            .run_until_idle()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    };
+    delivery("1 day")
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    run().await;
+    let erased: i64 = sqlx::query_scalar("SELECT count(*) FROM media.manifests WHERE account = $1")
+        .bind(&author.account.as_bytes()[..])
+        .fetch_one(setup.state.pool())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(erased, 0);
+    assert_eq!(
+        setup.send(common::get(&object)).await.status,
+        StatusCode::OK
+    );
+    delivery("0 seconds")
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    run().await;
     // The provider no longer serves the photo, and the other post that
     // shows the same bytes tells its viewers so, without the photo's hints.
     assert_eq!(

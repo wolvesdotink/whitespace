@@ -32,8 +32,8 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, LookupFuture, ModuleRegistry, Problem, PublishedPosts,
-    RequestVerifier, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
+    AccountStanding, AppState, Caller, LookupFuture, MediaDelisting, ModuleRegistry, Problem,
+    PublishedPosts, RequestVerifier, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
     StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
@@ -49,6 +49,8 @@ const TEST_SCHEMA: &str = "
         post_id bytea PRIMARY KEY, account bytea NOT NULL, withheld_by bytea);
     CREATE SCHEMA test_identity;
     CREATE TABLE test_identity.deleted (account bytea PRIMARY KEY);
+    CREATE SCHEMA test_media;
+    CREATE TABLE test_media.delisted (post_id bytea);
     CREATE SCHEMA test_staff;
     CREATE TABLE test_staff.log (
         seq bigint GENERATED ALWAYS AS IDENTITY, actor bytea, action text, resource bytea);
@@ -195,6 +197,26 @@ impl PublishedPosts for Posts {
     }
 }
 
+/// Records each post whose media a decision lists, on the decision's
+/// connection.
+struct Delisting;
+
+impl MediaDelisting for Delisting {
+    fn delist_post_media<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            sqlx::query("INSERT INTO test_media.delisted (post_id) VALUES ($1)")
+                .bind(&post_id.to_bytes()[..])
+                .execute(conn)
+                .await?;
+            Ok(())
+        })
+    }
+}
+
 struct Standings;
 
 impl AccountStanding for Standings {
@@ -290,6 +312,7 @@ impl Site {
             .with_staff_verifier(Staff)
             .with_staff_log(Log)
             .with_published_posts(Posts)
+            .with_media_delisting(Delisting)
             .with_account_standing(Standings);
         let (router, _) = registry.router().split_for_parts();
         Self {
@@ -395,6 +418,14 @@ impl Site {
         sqlx::query_scalar("SELECT withheld_by FROM test_posts.posts WHERE post_id = $1")
             .bind(&post_id.to_bytes()[..])
             .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// The posts whose media decisions listed, in no particular order.
+    async fn delisted(&self) -> Vec<Vec<u8>> {
+        sqlx::query_scalar("SELECT post_id FROM test_media.delisted")
+            .fetch_all(&self.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"))
     }
@@ -846,6 +877,8 @@ async fn a_decision_closes_its_case_once_withholds_the_post_and_logs(pool: PgPoo
     assert_eq!(site.queue().await.len(), 1);
     assert_eq!((site.events().await, site.logged().await), (vec![], vec![]));
     assert_eq!(site.withheld(reported).await, None);
+    // A decision that does not commit lists nothing.
+    assert_eq!(site.delisted().await, Vec::<Vec<u8>>::new());
 
     let (status, decided) = site.decide(&case_id, "staff moderate", &delisting()).await;
     assert_eq!(status, StatusCode::CREATED, "{decided}");
@@ -876,6 +909,8 @@ async fn a_decision_closes_its_case_once_withholds_the_post_and_logs(pool: PgPoo
         );
     }
     assert!(site.queue().await.is_empty());
+    // The decision listed the post's media on its own transaction, once.
+    assert_eq!(site.delisted().await, [reported.to_bytes().to_vec()]);
     let (_, case) = site
         .staff_get(&format!("/moderation/cases/{case_id}"), "staff moderate")
         .await;
@@ -915,7 +950,7 @@ async fn a_decision_closes_its_case_once_withholds_the_post_and_logs(pool: PgPoo
     );
 
     // A removal of a post that its author deleted after the report still
-    // decides the case, but withholds, tells and delists nothing.
+    // decides the case, but withholds, tells and lists nothing.
     let gone = post("gone");
     site.publish(gone, author).await;
     site.report(account(10), &illegal(gone)).await;
@@ -935,6 +970,7 @@ async fn a_decision_closes_its_case_once_withholds_the_post_and_logs(pool: PgPoo
     );
     let logged: Vec<_> = site.logged().await.into_iter().skip(3).collect();
     assert_eq!(site.events().await.len(), 1);
+    assert_eq!(site.delisted().await.len(), 1);
     assert_eq!(
         logged,
         [(

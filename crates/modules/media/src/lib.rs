@@ -90,7 +90,7 @@
 //! - Display hints and previews from the scan, for posts section 10.4.
 //! - Providers other than the hosted one. An entry that lists another
 //!   provider is refused with `unsupported_location`.
-//! - Delisting, derivations and usage metering.
+//! - Derivations and usage metering.
 //! - Telling a provider the hub does not run that an account was deleted.
 //! - Application-layer confidentiality for unpublished media. An observer
 //!   who can read the application messages can learn content ids from
@@ -157,7 +157,7 @@ pub use hosted::{
     MIN_LEASE_TERM_SECS, ProviderStorage, ScanSize, SettingsError, StorageFailure, StorageFuture,
 };
 pub use keys::{GrantKey, parse_grant_verifying_key};
-pub use records::MediaRecords;
+pub use records::{Delister, MediaRecords};
 pub use routes::{
     BODY_LIMIT_BYTES, GrantBody, GrantView, LocationView, ManifestView, NO_STORE, NewManifest,
     ObjectView, ReceiptView,
@@ -227,6 +227,11 @@ impl Module for Media {
                 5,
                 "the delist list",
                 include_str!("../migrations/0005_delisted.sql"),
+            ),
+            Migration::new(
+                6,
+                "whether the provider was told of a delisting",
+                include_str!("../migrations/0006_provider_told.sql"),
             ),
         ]
     }

@@ -17,8 +17,11 @@ use crate::Event;
 /// decision and withholds the post through
 /// [`PublishedPosts::withhold`](crate::PublishedPosts::withhold), so the
 /// event exists if and only if a decision withheld a post. When
-/// `delist_media` is set, the media module delists every object of the
-/// manifest the post names (section 16 of `docs/protocol/storage.md`).
+/// `delist_media` is set, the decision also put every object of the
+/// post's manifest on the hub's delist list through
+/// [`MediaDelisting`](crate::MediaDelisting), and the media module tells
+/// its hosted provider of every listed object it has not told yet
+/// (section 16 of `docs/protocol/storage.md`).
 /// The posts module's handler withholds the post for an event that a hub
 /// of an earlier version published without withholding it, and changes
 /// nothing for the others.

@@ -313,6 +313,7 @@ impl Setup {
             .with_manifest_records(ws_media::MediaRecords)
             .with_manifest_users(ws_posts::PostsManifests)
             .with_published_posts(ws_posts::PostsRecords)
+            .with_media_delisting(ws_media::Delister(ws_posts::PostsManifests))
             .with_record_signer(media_key.clone());
         // These tests move the hub clock and repeat requests of one account,
         // such as exports, more often than the rate limits allow.

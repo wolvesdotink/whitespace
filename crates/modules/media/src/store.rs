@@ -33,7 +33,9 @@
 //!    [`KeyDirectory::hub_clock_at_least`], which lock it until the commit
 //!    when they move the stored clock forward;
 //! 5. the module's own rows and the rows of the event in the outbox,
-//!    which no transaction holds while it waits for a lock.
+//!    which no transaction holds while it waits for a lock, except the
+//!    rows of the delist list that a moderation decision holds, see
+//!    below.
 //!
 //! The transactions, and the locks each takes, in this order:
 //!
@@ -74,6 +76,20 @@
 //!   module ever waits for.
 //! - A deletion asks [`ws_core::ManifestUsers::names_manifest`] under 1
 //!   (exclusive): a read of the posts module's rows that locks nothing.
+//! - A moderation decision lists a removed post's media through
+//!   [`ws_core::MediaDelisting`] after the post id's lock and before its
+//!   case row and the staff log, which no transaction of this module
+//!   takes. It reads the post and the manifest's objects without a lock,
+//!   and takes rows of `media.delisted` in the order of the content ids,
+//!   holding them until it commits. The handler of
+//!   `moderation.post_removed` takes the same rows in the same order in a
+//!   transaction that takes nothing else, then marks each told in a
+//!   statement of its own. A registration, a deletion, a renewal and the
+//!   erasure write `media.manifest_objects`, which the listing reads
+//!   without waiting, and never touch `media.delisted`; a grant and every
+//!   manifest read read it without a lock. So two decisions that list a
+//!   shared object take it in one order: the second waits for the first
+//!   to end, then finds the entry and goes on.
 //!
 //! Every transaction takes the locks it needs in that order and holds each
 //! until it commits. So a transaction waits only for a lock later in the
@@ -1519,56 +1535,74 @@ pub(crate) async fn delisted(
         .collect()
 }
 
-/// Delists every object of the manifest that the post `post_id` names
-/// (section 16), for a moderator's removal that chose it:
+/// Puts the content id of every object of the manifest that `post_id`
+/// names on the hub's delist list, untold, on the caller's transaction,
+/// for [`ws_core::MediaDelisting`]. An entry already on the list stays as
+/// it is. Inserts in the order of the content ids, so two transactions
+/// that list a shared object wait for each other in one order. Takes no
+/// other lock: the post and the manifest's objects are read without one.
+pub(crate) async fn list_post_media(
+    conn: &mut PgConnection,
+    users: &dyn ManifestUsers,
+    post_id: &ContentId,
+) -> Result<(), Failure> {
+    let Some(manifest) = users.post_manifest(conn, post_id).await? else {
+        return Ok(());
+    };
+    sqlx::query(
+        "INSERT INTO media.delisted (content_id)
+         SELECT DISTINCT content_id FROM media.manifest_objects WHERE manifest_id = $1
+         ORDER BY content_id
+         ON CONFLICT (content_id) DO NOTHING",
+    )
+    .bind(&manifest.to_bytes()[..])
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// The delivery of a removal that delists media (section 16): tells the
+/// hosted provider of every content id on the list it was not told of,
+/// with [`ws_storage::delist_content`], which stops serving the object
+/// and lists its bytes for deletion, whatever its leases, and marks each
+/// told once the provider's step committed. With no provider state in the
+/// database the provider step does nothing and the entry stays untold,
+/// for a provider that starts later.
 ///
-/// 1. Puts each object's content id on the hub's delist list, in one
-///    transaction, so the hub issues no grant for it and every answer that
-///    serves a manifest that lists it names it.
-/// 2. Delists each at the hosted provider with
-///    [`ws_storage::delist_content`], which stops serving it and lists its
-///    bytes for deletion, whatever its leases. With no provider state in
-///    the database it does nothing.
+/// A decision of this version listed the post's media in its own
+/// transaction, and the list names no account, so an account deletion
+/// before the delivery changes nothing here. An event of a decision
+/// recorded before decisions listed the media is listed first, from the
+/// manifest the post still names; for any other event that adds nothing.
 ///
-/// It converges: a post without media, or that its author deleted before,
-/// delists nothing, and a second delivery adds nothing to the list and
-/// delists again at the provider, which changes nothing. A failure at the
-/// provider fails the delivery, and its retry finds the list and delists
-/// at the provider again. The manifest's objects stay listed in
-/// `media.manifest_objects` while the manifest lives, so a retry finds
-/// them.
+/// It converges: a second delivery finds nothing untold, a failure at the
+/// provider fails the delivery and its retry finds the entry untold.
 pub(crate) async fn delist_post_media(
     pool: &PgPool,
     users: &dyn ManifestUsers,
     post_id: &ContentId,
 ) -> Result<(), Failure> {
     let mut tx = begin(pool).await?;
-    let Some(manifest) = users.post_manifest(&mut tx, post_id).await? else {
-        return Ok(());
-    };
-    let objects: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT DISTINCT content_id FROM media.manifest_objects WHERE manifest_id = $1
-         ORDER BY content_id",
-    )
-    .bind(&manifest.to_bytes()[..])
-    .fetch_all(&mut *tx)
-    .await?;
-    sqlx::query(
-        "INSERT INTO media.delisted (content_id)
-         SELECT c FROM unnest($1::bytea[]) AS c ORDER BY c
-         ON CONFLICT (content_id) DO NOTHING",
-    )
-    .bind(&objects)
-    .execute(&mut *tx)
-    .await?;
+    list_post_media(&mut tx, users, post_id).await?;
     tx.commit().await?;
-    for object in &objects {
-        ws_storage::delist_content(pool, text::content_id_from_db(object)?)
+    let untold: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT content_id FROM media.delisted WHERE NOT provider_told ORDER BY content_id",
+    )
+    .fetch_all(pool)
+    .await?;
+    for object in &untold {
+        let told = ws_storage::delist_content(pool, text::content_id_from_db(object)?)
             .await
             .map_err(|error| match error {
                 ws_storage::StorageError::Database(error) => Failure::Database(error),
                 other => Failure::Storage(other.to_string()),
             })?;
+        if told {
+            sqlx::query("UPDATE media.delisted SET provider_told = true WHERE content_id = $1")
+                .bind(object)
+                .execute(pool)
+                .await?;
+        }
     }
     Ok(())
 }

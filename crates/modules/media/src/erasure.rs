@@ -40,9 +40,9 @@ pub(crate) fn erase_on_deletion() -> Subscription {
 }
 
 /// The handler of `moderation.post_removed`: for a decision with
-/// `delist_media`, [`store::delist_post_media`]. A removal without it, a
-/// post without media and a post its author deleted before change
-/// nothing.
+/// `delist_media`, [`store::delist_post_media`], which tells the hosted
+/// provider of every listed object it was not told of. A removal without
+/// it changes nothing.
 pub(crate) fn delist_on_removal() -> Subscription {
     Subscription::new(
         "delist_removed_media",

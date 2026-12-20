@@ -1,8 +1,12 @@
 //! [`ManifestRecords`] for other modules: the receipts of the manifests
-//! the hub accepted, and the display hints of their images.
+//! the hub accepted, and the display hints of their images; and
+//! [`MediaDelisting`], the hub's delist list.
 
 use sqlx::PgConnection;
-use ws_core::{LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ObjectHints};
+use ws_core::{
+    LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting,
+    ObjectHints,
+};
 use ws_protocol::ContentId;
 
 use crate::error::Failure;
@@ -60,5 +64,26 @@ impl ManifestRecords for MediaRecords {
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<(ContentId, ContentId)>> {
         Box::pin(async move { store::delisted(conn, manifest_ids).await.map_err(lookup) })
+    }
+}
+
+/// The media module's [`MediaDelisting`], which finds the manifest a post
+/// names through the posts module's [`ManifestUsers`] in `U`. The binary
+/// puts it into the [`ws_core::AppState`] with
+/// [`with_media_delisting`](ws_core::AppState::with_media_delisting).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Delister<U>(pub U);
+
+impl<U: ManifestUsers> MediaDelisting for Delister<U> {
+    fn delist_post_media<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            store::list_post_media(conn, &self.0, post_id)
+                .await
+                .map_err(lookup)
+        })
     }
 }

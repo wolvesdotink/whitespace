@@ -158,8 +158,8 @@ pub use record_signer::HubRecordSigner;
 pub use records::{
     AccountCount, AccountStanding, AnsweredStanding, BUSY, DeviceKeyRecord, FollowGraph,
     HUB_KEY_UNUSABLE, HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError,
-    LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, ObjectHints, PublishedPosts,
-    RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
+    LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints,
+    PublishedPosts, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
 };
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
 pub use staff::{

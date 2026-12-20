@@ -18,10 +18,10 @@
 //! module's [`SocialGraph`], the account export sections of every module,
 //! the directory module's [`SignedDirectory`] and its directory key as the
 //! signer of export headers, the hub media key, the media module's
-//! [`MediaRecords`], and the posts module's answer to the media module,
-//! [`ws_posts::PostsManifests`]. This is the one place that connects the
-//! interfaces in ws-core with their implementations, so no module depends
-//! on another.
+//! [`MediaRecords`] and its delist list [`Delister`], and the posts
+//! module's answer to the media module, [`ws_posts::PostsManifests`]. This
+//! is the one place that connects the interfaces in ws-core with their
+//! implementations, so no module depends on another.
 //!
 //! # Rate limits
 //!
@@ -174,7 +174,7 @@ use ws_directory::{
     StartError, StartSettings,
 };
 use ws_identity::{IdentityDirectory, IdentityVerifier};
-use ws_media::{HostedMedia, MediaRecords};
+use ws_media::{Delister, HostedMedia, MediaRecords};
 use ws_protocol::directory::HubKeyRole;
 use ws_protocol::identity::Audience;
 use ws_social::SocialGraph;
@@ -384,6 +384,7 @@ pub fn state(
         .with_manifest_records(MediaRecords)
         .with_manifest_users(ws_posts::PostsManifests)
         .with_published_posts(ws_posts::PostsRecords)
+        .with_media_delisting(Delister(ws_posts::PostsManifests))
         .with_record_signer(media_key)
 }
 
