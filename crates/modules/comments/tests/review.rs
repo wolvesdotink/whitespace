@@ -237,6 +237,95 @@ async fn the_default_round_gives_up_on_a_review_that_never_answers_after_thirty_
     );
 }
 
+/// Inserts `count` waiting copies of `envelope`, a comment of `writer` on
+/// `post` of `author`, each under a comment id of its own and due at
+/// [`START`]: more waiting comments than sends could make, past the bound
+/// per account.
+async fn insert_copies(
+    pool: &sqlx::PgPool,
+    envelope: &[u8],
+    writer: ws_protocol::AccountId,
+    post: ws_protocol::ContentId,
+    author: ws_protocol::AccountId,
+    count: i64,
+) {
+    sqlx::query(
+        "INSERT INTO comments.comments (comment_id, account, post_id, post_account, state,
+                                        received_at, envelope, signer_key_id, record,
+                                        media_key_id, review_after)
+         SELECT '\\x01'::bytea || decode(lpad(to_hex(i), 64, '0'), 'hex'), $2, $3, $4,
+                'waiting', $5, $6, decode(repeat('ab', 32), 'hex'), '\\x00',
+                decode(repeat('cd', 32), 'hex'), $5
+         FROM generate_series(1, $1::bigint) AS i",
+    )
+    .bind(count)
+    .bind(&writer.as_bytes()[..])
+    .bind(post.to_bytes().to_vec())
+    .bind(&author.as_bytes()[..])
+    .bind(i64::try_from(START).unwrap_or(0))
+    .bind(envelope)
+    .execute(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// Lets every other task run until the loop waits on its timer: until no
+/// connection of `pool` is in use for 1000 turns of the scheduler in a
+/// row. The test task stays ready all the while, so a paused clock never
+/// jumps ahead on its own.
+async fn until_the_loop_sleeps(pool: &sqlx::PgPool) {
+    let mut quiet = 0;
+    while quiet < 1000 {
+        tokio::task::yield_now().await;
+        if pool.num_idle() == usize::try_from(pool.size()).unwrap_or(usize::MAX) {
+            quiet += 1;
+        } else {
+            quiet = 0;
+        }
+    }
+}
+
+/// A reviewer that is down and answers every call at once with an error
+/// gets at most one round of calls every 2 seconds from the loop, however
+/// many comments wait: at most 310 calls in a minute, 31 rounds of 10. The loop
+/// runs on tokio's paused clock, with 1000 comments due, and the test
+/// moves the clock on by one second at a time once the loop sleeps.
+#[sqlx::test(migrations = false)]
+async fn the_loop_pauses_after_a_round_in_which_reviews_failed_and_none_decided(
+    pool: sqlx::PgPool,
+) {
+    use ws_core::Module;
+    let site = Site::start(quiet_pool(&pool).await).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let envelope = ada.comment(post, "Down for everyone.");
+    insert_copies(&site.pool, &envelope, ada.account, post, account(9), 1000).await;
+    site.reviewer.fail();
+    let tasks = ws_comments::Comments::new().tasks();
+    let [review] = &tasks[..] else {
+        panic!("the module has one task");
+    };
+    let shutdown = ws_core::CancellationToken::new();
+    tokio::time::pause();
+    let running = tokio::spawn(review.run(site.state.clone(), shutdown.clone()));
+    let mut calls = Vec::new();
+    for _ in 0..=60 {
+        until_the_loop_sleeps(&site.pool).await;
+        calls.push(site.reviewer.inputs().len());
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    }
+    shutdown.cancel();
+    running.await.unwrap_or_else(|err| panic!("{err}"));
+    // At most one round in each 2 seconds: after s seconds, at most
+    // s / 2 + 1 rounds of 10 calls.
+    for (second, &asked) in calls.iter().enumerate() {
+        assert!(asked <= (second / 2 + 1) * 10, "{calls:?}");
+    }
+    // And it kept asking all minute.
+    assert!(calls[60] >= 200, "{calls:?}");
+}
+
 /// One account's backlog of comments the reviewer never answers does not
 /// delay another account's comment: a round takes each account's oldest
 /// due comment before anyone's second and asks about all at once, so the
