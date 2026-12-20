@@ -399,7 +399,7 @@ fn a_post_with_an_image_verifies_with_its_manifest_only() {
 }
 
 /// One case of the record vectors of the comments protocol: what the hub
-#[derive(Clone)]
+/// served and what a viewer must conclude.
 struct CommentCase {
     name: String,
     case: Value,
