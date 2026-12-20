@@ -1,14 +1,16 @@
 // Writing a text story: one press makes one story, a lost answer sends the
-// same signed story again, each refusal keeps the text and says why, and
+// same signed story again, each refusal keeps the text and says why, the
+// story stays while the person is elsewhere and ends with the session, and
 // the sentences about expiry show until this device published once.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { Stack } from "expo-router";
+import { router, Stack } from "expo-router";
 import { act, fireEvent, screen } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
 import { Text } from "react-native";
-import type { Outcome } from "../session/controller";
+import type { AccountApi, Outcome } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
+import { endStores } from "../state/accountStores";
 import { storedFlag } from "../stories/publishedHere";
 import { StoryWriter } from "../stories/StoryWriter";
 import { deferred, memoryApi, OWN, refused } from "../testing/memoryApi";
@@ -19,9 +21,15 @@ const intl = createIntl({ locale: "en", messages: en });
 const WORDS = "Fog over the bay.";
 const NOW = 1_800_000_000;
 
-afterEach(() => jest.restoreAllMocks());
+const rendered: AccountApi[] = [];
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  for (const api of rendered.splice(0)) endStores(api);
+});
 
 async function renderWriter(memory = memoryApi(), published = storedFlag(undefined)) {
+  rendered.push(memory.api);
   await renderScreens(
     memory.api,
     {
@@ -39,6 +47,16 @@ async function write(words = WORDS) {
 }
 
 const publishButton = (name: string) => screen.getByRole("button", { name });
+const field = () => screen.getByLabelText(en["storyWriter.label"]);
+
+/** Leaves the writer for another screen, which unmounts it, and comes back. */
+async function leave() {
+  await act(() => router.replace("/profile"));
+  expect(screen.getByText("profile screen")).toBeOnTheScreen();
+}
+async function comeBack() {
+  await act(() => router.replace("/new-story"));
+}
 
 it("signs once on a double press, says it is publishing, and opens the own stories after the hub took it", async () => {
   const memory = memoryApi();
@@ -123,4 +141,99 @@ it("says it short once this device published a story, and in full on request", a
   expect(screen.queryByText(en["storyWriter.expiry.screenshot"])).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: en["storyWriter.expiry.read"] }));
   expect(screen.getByText(en["storyWriter.expiry.screenshot"])).toBeOnTheScreen();
+});
+
+it("keeps the text and the language while the person is elsewhere, and empties once the hub took the story, also when it answers after the person left", async () => {
+  const memory = memoryApi();
+  const answer = deferred<Outcome<null>>();
+  memory.queue("publishStory", answer.promise);
+  await renderWriter(memory);
+  await write();
+  await fireEvent.press(publishButton(en["compose.changeLanguage"]));
+  await fireEvent.press(publishButton(en["compose.languageNone"]));
+  await leave();
+  await comeBack();
+  expect(field()).toHaveDisplayValue(WORDS);
+  await fireEvent.press(publishButton(en["storyWriter.publish"]));
+  await leave();
+  await act(async () => answer.resolve({ ok: true, value: null }));
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["storyWriter.published"]);
+  expect(screen).toHavePathname("/profile");
+  expect(memory.world.stories.get(OWN)?.map(({ text, language }) => ({ text, language }))).toEqual([
+    { text: WORDS, language: null },
+  ]);
+  await comeBack();
+  expect(field()).toHaveDisplayValue("");
+});
+
+it("after a lost answer, says the story may be published also after leaving, sends the same story on Try again, and warns before a changed story is signed anew", async () => {
+  const memory = memoryApi();
+  memory.queue("publishStory", refused({ kind: "unreachable" }));
+  memory.queue("publishStory", refused({ kind: "unreachable" }));
+  memory.queue("publishStory", refused({ kind: "rate_limited" }));
+  await renderWriter(memory);
+  await write();
+  await fireEvent.press(publishButton(en["storyWriter.publish"]));
+  await leave();
+  await comeBack();
+  expect(screen.getByTestId("story-unanswered")).toHaveTextContent(
+    en["storyWriter.mayBePublished"],
+  );
+  // A refusal of the request alone after a lost answer leaves it open.
+  await fireEvent.press(publishButton(en["common.tryAgain"]));
+  await fireEvent.press(publishButton(en["common.tryAgain"]));
+  expect(screen.getByTestId("story-unanswered")).toHaveTextContent(
+    en["storyWriter.mayBePublished"],
+  );
+  await write(`${WORDS} Again.`);
+  expect(screen.getByTestId("story-unanswered")).toHaveTextContent(en["storyWriter.secondStory"]);
+  // The new story's own refusal says nothing about the first one.
+  memory.queue("publishStory", refused({ kind: "rate_limited" }));
+  await fireEvent.press(publishButton(en["storyWriter.publish"]));
+  expect(screen.queryByTestId("story-unanswered")).toBeNull();
+  await fireEvent.press(publishButton(en["common.tryAgain"]));
+  expect(await screen.findByText("stories screen")).toBeOnTheScreen();
+  expect(memory.requests).toEqual([
+    "PUT /stories/story-1",
+    "PUT /stories/story-1",
+    "PUT /stories/story-1",
+    "PUT /stories/story-2",
+    "PUT /stories/story-2",
+  ]);
+});
+
+it.each<[string, (memory: ReturnType<typeof memoryApi>) => Promise<void>]>([
+  [
+    "a retry the hub refuses as too old, which it never does for a story it published",
+    async (memory) => {
+      memory.queue("publishStory", refused({ kind: "story_stale" }));
+      await fireEvent.press(publishButton(en["common.tryAgain"]));
+    },
+  ],
+  [
+    "the end of the session",
+    async (memory) => {
+      endStores(memory.api);
+      await leave();
+      await comeBack();
+      expect(field()).toHaveDisplayValue("");
+    },
+  ],
+])("after a lost answer, stops saying the story may be published after %s", async (_, end) => {
+  const memory = memoryApi();
+  memory.queue("publishStory", refused({ kind: "unreachable" }));
+  await renderWriter(memory);
+  await write();
+  await fireEvent.press(publishButton(en["storyWriter.publish"]));
+  expect(screen.getByTestId("story-unanswered")).toBeOnTheScreen();
+  await end(memory);
+  expect(screen.queryByTestId("story-unanswered")).toBeNull();
+});
+
+it("shows another account none of the story the last one wrote", async () => {
+  const first = await renderWriter();
+  await write();
+  endStores(first.api);
+  await renderWriter();
+  expect(field()).toHaveDisplayValue("");
 });
