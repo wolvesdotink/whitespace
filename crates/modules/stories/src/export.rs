@@ -1,0 +1,103 @@
+//! The stories section of the account export, and the handler of an
+//! account deletion.
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::json;
+use sqlx::PgConnection;
+use ws_core::{
+    AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
+    ExportSink, Subscription,
+};
+use ws_protocol::{AccountId, ContentId};
+
+use crate::error::{Failure, loggable};
+use crate::store;
+
+/// Writes every row the module holds for the account, oldest first: each
+/// story that is not deleted, live or ended but not yet removed, and each
+/// deleted story id. The format is in the crate README.
+pub(crate) struct StoriesExport;
+
+fn export_error(failure: Failure) -> ExportError {
+    match failure {
+        Failure::Database(err) => ExportError::Database(err),
+        Failure::Internal(what) => ExportError::Internal(what),
+        Failure::Refused { .. } | Failure::HubKeyUnusable(_) | Failure::Busy => {
+            ExportError::Internal("a read of the export failed otherwise")
+        }
+    }
+}
+
+async fn write(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    sink: &mut ExportSink,
+) -> Result<(), ExportError> {
+    let mut after = (-1, Vec::new());
+    loop {
+        let page = store::export_page(conn, account, after.clone())
+            .await
+            .map_err(export_error)?;
+        for (story_id, published_at, envelope, record) in &page {
+            let id = ContentId::from_bytes(story_id)
+                .map_err(|_| ExportError::Internal("a story id that does not parse"))?
+                .to_text();
+            let (kind, data) = match (envelope, record) {
+                (Some(envelope), Some(record)) => (
+                    "story",
+                    json!({
+                        "story_id": id,
+                        "published_at": published_at,
+                        "envelope": URL_SAFE_NO_PAD.encode(envelope),
+                        "record": URL_SAFE_NO_PAD.encode(record),
+                    }),
+                ),
+                _ => (
+                    "deleted_story",
+                    json!({"story_id": id, "published_at": published_at}),
+                ),
+            };
+            sink.record(kind, &data).await?;
+        }
+        match page.last() {
+            Some((id, at, ..)) if i64::try_from(page.len()) == Ok(store::BATCH) => {
+                after = (*at, id.clone());
+            }
+            _ => return Ok(()),
+        }
+    }
+}
+
+impl AccountExport for StoriesExport {
+    fn section(&self) -> &'static str {
+        "stories"
+    }
+
+    fn export<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        _standing: &'a dyn AccountStanding,
+        account: &'a AccountId,
+        sink: &'a mut ExportSink,
+    ) -> ExportFuture<'a> {
+        Box::pin(write(conn, account, sink))
+    }
+}
+
+/// The handler of `identity.account_deleted`: removes every row of the
+/// account.
+pub(crate) fn erase_on_deletion() -> Subscription {
+    Subscription::new(
+        "erase_account",
+        |state: AppState, delivery: Delivery<AccountDeleted>| async move {
+            let account = delivery
+                .event
+                .account_id()
+                .ok_or("the deletion event names no account")?;
+            store::erase(state.pool(), &account)
+                .await
+                .map_err(|failure| loggable(&failure).into())
+        },
+    )
+}

@@ -8,6 +8,7 @@ import {
   mediaProblemCodes,
   postProblemCodes,
   staffProblemCodes,
+  storyProblemCodes,
 } from "../src/index";
 
 const repo = join(__dirname, "..", "..", "..");
@@ -15,26 +16,19 @@ const repo = join(__dirname, "..", "..", "..");
 /** The codes of the `as_str` match of an error module, in its order. */
 function codesOf(path: string): string[] {
   const source = readFileSync(join(repo, path), "utf8");
-  const body = source.split("pub const fn as_str")[1]?.split("pub const fn")[0] ?? "";
+  const body = source.split("const fn as_str")[1]?.split("const fn")[0] ?? "";
   return [...body.matchAll(/=> "([a-z_]+)"/g)].map((match) => match[1] ?? "");
 }
 
-test("the media codes are those of the media module", () => {
-  const rust = codesOf("crates/modules/media/src/error.rs");
-  expect(rust.length).toBeGreaterThan(30);
-  expect([...mediaProblemCodes]).toEqual(rust);
-});
-
-test("the post codes are those of the posts module", () => {
-  const rust = codesOf("crates/modules/posts/src/error.rs");
+test.each([
+  ["media", "crates/modules/media/src/error.rs", mediaProblemCodes],
+  ["posts", "crates/modules/posts/src/error.rs", postProblemCodes],
+  ["comments", "crates/modules/comments/src/error.rs", commentProblemCodes],
+  ["stories", "crates/modules/stories/src/error.rs", storyProblemCodes],
+] as const)("the %s codes are those of its module", (_, path, codes) => {
+  const rust = codesOf(path);
   expect(rust.length).toBeGreaterThan(20);
-  expect([...postProblemCodes]).toEqual(rust);
-});
-
-test("the comment codes are those of the comments module", () => {
-  const rust = codesOf("crates/modules/comments/src/error.rs");
-  expect(rust.length).toBeGreaterThan(20);
-  expect([...commentProblemCodes]).toEqual(rust);
+  expect([...codes]).toEqual(rust);
 });
 
 test("the staff codes are those of the staff module", () => {

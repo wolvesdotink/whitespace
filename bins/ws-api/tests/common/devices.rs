@@ -79,6 +79,7 @@ pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
         .and_then(|r| r.register(ws_media::Media::new()))
         .and_then(|r| r.register(ws_directory::Directory::new()))
         .and_then(|r| r.register(ws_costs::Costs::new()))
+        .and_then(|r| r.register(ws_stories::Stories::new()))
         .unwrap_or_else(|err| panic!("{err}"));
     registry
 }

@@ -56,7 +56,7 @@ describe("generated files", () => {
     // before any device key exists, or are public reads. The directory's
     // answers are signed envelopes a verifier checks itself. The platform's
     // costs are the same for everyone, and so are a post's published
-    // comments. A new unsigned operation fails here on
+    // comments and an account's live stories. A new unsigned operation fails here on
     // purpose, so that someone looks at it.
     expect(
       Object.keys(actual)
@@ -77,6 +77,7 @@ describe("generated files", () => {
       "get /profiles/by-account/{account}",
       "get /profiles/{handle}",
       "get /readyz",
+      "get /stories/by-account/{account}",
       "post /identity/accounts/{account}/deletion",
       "post /identity/accounts/{account}/revocations",
       "post /identity/accounts/{account}/sign-outs",

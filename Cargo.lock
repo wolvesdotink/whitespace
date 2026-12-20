@@ -3936,6 +3936,7 @@ dependencies = [
  "ws-staff",
  "ws-storage",
  "ws-storage-http",
+ "ws-stories",
  "zeroize",
 ]
 
@@ -3960,6 +3961,7 @@ dependencies = [
  "ws-reviewer-http",
  "ws-social",
  "ws-staff",
+ "ws-stories",
 ]
 
 [[package]]
@@ -4295,6 +4297,24 @@ dependencies = [
  "ws-crypto",
  "ws-protocol",
  "ws-storage",
+]
+
+[[package]]
+name = "ws-stories"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
+ "ws-crypto",
+ "ws-protocol",
 ]
 
 [[package]]
