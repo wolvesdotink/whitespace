@@ -1,0 +1,223 @@
+// The platform's costs per finished month, as the hub serves them at
+// `GET /costs/months` (costs module README, "The platform's costs"). The
+// answer is checked once, here, and turned into values the screen shows as
+// they are: the app adds, rounds and estimates nothing of its own.
+
+import { type components, createApiClient, type FetchFunction } from "@whitespace/api-client";
+import type { Outcome } from "../session/controller";
+import { problemOf } from "../session/problems";
+
+type Wire = components["schemas"]["CostMonths"];
+
+/** What a cost was for, in the order the hub lists them. */
+export type Category = components["schemas"]["Category"];
+
+const CATEGORIES: readonly Category[] = [
+  "infrastructure",
+  "comment_review",
+  "payment_fees",
+  "app_store_fees",
+  "salaries",
+  "other",
+];
+
+/**
+ * An amount of the ledger: whole minor units of `currency`, with `digits`
+ * digits after the point. A sum can pass 2^53, so it stays a `bigint` and
+ * never becomes a `number`.
+ */
+export type Money = {
+  readonly minor: bigint;
+  readonly currency: string;
+  readonly digits: number;
+};
+
+/** A month of the calendar, as the hub writes it: `YYYY-MM`, in UTC. */
+export type CalendarMonth = { readonly year: number; readonly month: number };
+
+/** A day of the calendar, as the hub writes it: `YYYY-MM-DD`, in UTC. */
+export type CalendarDay = CalendarMonth & { readonly day: number };
+
+/** The entries of one category and kind entered on one day, summed by the hub. */
+export type Entered = {
+  readonly category: Category;
+  /** `correction` for entries that change a cost entered before. */
+  readonly kind: "cost" | "correction";
+  readonly on: CalendarDay;
+  readonly amount: Money;
+  /** How many ledger entries the hub summed into `amount`. */
+  readonly entries: number;
+};
+
+/**
+ * One finished month. Every number is one the hub served, the cost per
+ * account included: the hub divides once, from the exact sum.
+ */
+export type CostMonth = {
+  /** The month as the hub wrote it, `YYYY-MM`: the list's key and the `before` of a page. */
+  readonly id: string;
+  readonly month: CalendarMonth;
+  /** What the month cost, corrections included. */
+  readonly cost: Money;
+  /** Each category with at least one entry, in the hub's order. */
+  readonly categories: readonly { readonly category: Category; readonly amount: Money }[];
+  /** Oldest day first, then costs before corrections, as the hub orders them. */
+  readonly entered: readonly Entered[];
+  readonly lastEnteredOn: CalendarDay;
+  /**
+   * The accounts the hub held when it closed the month, the day it counted
+   * them, and the cost per account, which is null when there were none.
+   * Null when the hub did not close the month.
+   */
+  readonly accounts: {
+    readonly atClose: number;
+    readonly countedOn: CalendarDay;
+    readonly perAccount: Money | null;
+  } | null;
+};
+
+/** One page of months, newest first. */
+export type CostPage = {
+  /**
+   * `empty` while the ledger holds no entry at all, as the hub says by a
+   * null currency. `open` once it holds one, also when no month with an
+   * entry is over yet.
+   */
+  readonly ledger: "empty" | "open";
+  readonly months: readonly CostMonth[];
+  /** The month to pass as `before` for the next page, or null after the last. */
+  readonly next: string | null;
+};
+
+/** Reads one page: the newest months with `before` null, else the months before it. */
+export type CostReader = (before: string | null) => Promise<Outcome<CostPage>>;
+
+/**
+ * The reader of the hub's public costs. It sends `GET /costs/months`
+ * without a signer, so the API client sends no signature and no cookie:
+ * the request is the same for every reader, signed in or not, and names
+ * none.
+ */
+export function costReader(baseUrl: string, fetch: FetchFunction): CostReader {
+  const hub = createApiClient({ baseUrl, fetch });
+  return async (before) => {
+    const answer = await hub.get("/costs/months", {
+      ...(before !== null && { query: { before } }),
+    });
+    if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+    const page = parseCostPage(answer.data);
+    return page === null ? { ok: false, problem: { kind: "server" } } : { ok: true, value: page };
+  };
+}
+
+const AMOUNT = /^-?(?:0|[1-9][0-9]*)$/;
+const MONTH = /^([0-9]{4})-(0[1-9]|1[0-2])$/;
+const DAY = /^([0-9]{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
+const CURRENCY = /^[A-Z]{3}$/;
+/**
+ * ISO 4217 gives a currency 0 to 4 minor digits (the hub's four currencies
+ * have 2). A value outside is not a currency the formatter can show.
+ */
+const MAX_DIGITS = 4;
+
+/**
+ * Checks the hub's answer and turns it into a page, or null when any part
+ * of it is not what the API describes: the screen then says that
+ * Whitespace has a problem, rather than show a number it cannot trust.
+ */
+export function parseCostPage(wire: Wire): CostPage | null {
+  const currency = wire.currency ?? null;
+  const digits = wire.currency_digits ?? null;
+  const next = wire.next_before ?? null;
+  if (next !== null && monthOf(next) === null) return null;
+  if (currency === null || digits === null) {
+    // An empty ledger has no currency, and so no month and no next page.
+    if (currency !== null || digits !== null || wire.months.length > 0 || next !== null) {
+      return null;
+    }
+    return { ledger: "empty", months: [], next: null };
+  }
+  if (!CURRENCY.test(currency) || !Number.isInteger(digits) || digits < 0 || digits > MAX_DIGITS) {
+    return null;
+  }
+  const money = (text: string): Money | null =>
+    AMOUNT.test(text) ? { minor: BigInt(text), currency, digits } : null;
+  const months: CostMonth[] = [];
+  for (const month of wire.months) {
+    const parsed = parseMonth(month, money);
+    if (parsed === null) return null;
+    months.push(parsed);
+  }
+  return { ledger: "open", months, next };
+}
+
+function parseMonth(
+  wire: Wire["months"][number],
+  money: (text: string) => Money | null,
+): CostMonth | null {
+  const month = monthOf(wire.month);
+  const cost = money(wire.total_cost_minor);
+  const lastEnteredOn = dayOf(wire.last_entered_on);
+  if (month === null || cost === null || lastEnteredOn === null) return null;
+  const categories: { category: Category; amount: Money }[] = [];
+  for (const row of wire.categories) {
+    const amount = money(row.amount_minor);
+    if (amount === null || !CATEGORIES.includes(row.category)) return null;
+    categories.push({ category: row.category, amount });
+  }
+  const entered: Entered[] = [];
+  for (const row of wire.entered) {
+    const amount = money(row.amount_minor);
+    const on = dayOf(row.entered_on);
+    if (amount === null || on === null || !CATEGORIES.includes(row.category)) return null;
+    if (row.kind !== "cost" && row.kind !== "correction") return null;
+    if (!Number.isSafeInteger(row.entries) || row.entries < 1) return null;
+    entered.push({ category: row.category, kind: row.kind, on, amount, entries: row.entries });
+  }
+  const atClose = wire.accounts_at_close ?? null;
+  const countedOn = wire.accounts_counted_on ?? null;
+  const perAccount = wire.cost_per_account_minor ?? null;
+  let accounts: CostMonth["accounts"] = null;
+  if (atClose !== null || countedOn !== null) {
+    const counted = countedOn === null ? null : dayOf(countedOn);
+    if (atClose === null || counted === null) return null;
+    if (!Number.isSafeInteger(atClose) || atClose < 0) return null;
+    const per = perAccount === null ? null : money(perAccount);
+    if (perAccount !== null && per === null) return null;
+    // The hub serves a cost per account exactly when there were accounts.
+    if ((per === null) !== (atClose === 0)) return null;
+    accounts = { atClose, countedOn: counted, perAccount: per };
+  } else if (perAccount !== null) {
+    return null;
+  }
+  return { id: wire.month, month, cost, categories, entered, lastEnteredOn, accounts };
+}
+
+/** `YYYY-MM` as a calendar month, or null. */
+export function monthOf(text: string): CalendarMonth | null {
+  const match = MONTH.exec(text);
+  if (match === null) return null;
+  return { year: Number(match[1]), month: Number(match[2]) };
+}
+
+/** `YYYY-MM-DD` as a calendar day that exists, or null. */
+export function dayOf(text: string): CalendarDay | null {
+  const match = DAY.exec(text);
+  if (match === null) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  // 31 February passes the pattern; the calendar refuses it.
+  if (utcDate({ year, month, day }).getUTCMonth() !== month - 1) return null;
+  return { year, month, day };
+}
+
+/**
+ * Midnight UTC of a calendar day. `Date.UTC` reads the years 0 to 99 as
+ * 1900 to 1999, and the ledger accepts months back to 0001-01.
+ */
+export function utcDate({ year, month, day = 1 }: CalendarMonth & { day?: number }): Date {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date;
+}
