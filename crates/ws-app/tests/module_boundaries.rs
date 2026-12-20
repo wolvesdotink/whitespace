@@ -132,6 +132,29 @@ fn signers(metadata: &Value) -> Vec<String> {
     found
 }
 
+/// Whether the sources of the package `name` of a workspace define a
+/// function `record_signer`.
+fn defines_record_signer(metadata: &Value, name: &str) -> bool {
+    let manifest = metadata["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|package| package["name"] == name)
+        .and_then(|package| package["manifest_path"].as_str())
+        .map(Path::new)
+        .unwrap_or_else(|| panic!("no package {name}"));
+    let mut files = Vec::new();
+    rust_files(
+        &manifest.parent().unwrap_or(manifest).join("src"),
+        &mut files,
+    );
+    files.iter().any(|file| {
+        std::fs::read_to_string(file)
+            .unwrap_or_else(|err| panic!("{}: {err}", file.display()))
+            .contains("fn record_signer(")
+    })
+}
+
 fn workspace_manifest() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml")
 }
@@ -164,7 +187,14 @@ fn no_module_crate_depends_on_another() {
 
 #[test]
 fn only_the_modules_that_sign_records_ask_for_the_signer() {
-    let found = signers(&metadata(&workspace_manifest()));
+    let metadata = metadata(&workspace_manifest());
+    // The scan below looks for this name, so the name must still be the
+    // accessor's: a rename would leave it finding nothing that matters.
+    assert!(
+        defines_record_signer(&metadata, "ws-core"),
+        "ws-core no longer defines record_signer; rename it in this test too"
+    );
+    let found = signers(&metadata);
     let others: Vec<&String> = found
         .iter()
         .filter(|name| !RECORD_SIGNERS.contains(&name.as_str()))
