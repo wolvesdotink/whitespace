@@ -31,6 +31,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | The crypto crates build for iOS, Android and the web, and pass there | CI jobs `crypto-targets`, `crypto-wasm` |
 | The native projects that `expo prebuild` makes for the app compile: Android for arm64, iOS for the arm64 simulator without signing | CI workflows `android.yml`, `ios.yml`, see "Native builds in CI" in `CONTRIBUTING.md` |
 | The screens the browser suite opens work in Chromium against a real hub: Tab reaches each enabled control, axe finds no serious or critical violation apart from the defects listed in `apps/mobile/e2e/README.md`, and the page sends no request beyond 127.0.0.1 | CI job `client-e2e`: `pnpm --filter @whitespace/mobile test:e2e` |
+| The declared infrastructure is formatted and valid, and its validations refuse a pool outside its limits and a location outside Germany and Finland | CI job `infra`: `tofu fmt -check`, `tofu validate`, `tofu test` in `infra/` |
 | Formatting | `cargo fmt --all --check`, Biome (`pnpm check`) |
 | No clippy warnings | `cargo clippy ... -D warnings` (`pnpm check`, CI job `rust`) |
 | No panic or wrap-around on bytes from strangers | clippy lints for indexing, arithmetic, casts and unwraps, and the calls listed in `clippy.toml`, at the top of `lib.rs` in `ws-crypto`, `ws-protocol`, `ws-storage-http`, `ws-core`, `ws-imaging`, `ws-reviewer-http`, `ws-staff`, `ws-stories` (not every panic, see docs/engineering.md); `scripts/rules.mjs`: `hostile-lints` |
