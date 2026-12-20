@@ -17,6 +17,7 @@ import { Timeline } from "../page/Timeline";
 import type { AccountApi, Post, PublicProfile } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
+import { StoriesLink } from "../stories/StoriesLink";
 import { FollowControl } from "./FollowControl";
 import { type PageTarget, resolvePage } from "./resolvePage";
 import { pageHref } from "./routes";
@@ -233,13 +234,16 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
             identifier={intl.formatMessage({ id: "ownProfile.handle" }, { handle: profile.handle })}
             {...(profile.bio !== null && profile.bio !== undefined && { description: profile.bio })}
             actions={
-              <View style={{ marginStart: "auto" }}>
-                <IconButton
-                  icon="refresh"
-                  label={intl.formatMessage({ id: "accountPage.refresh" })}
-                  onPress={() => void list.refresh()}
-                />
-              </View>
+              <>
+                <StoriesLink api={api} account={profile.account} />
+                <View style={{ marginStart: "auto" }}>
+                  <IconButton
+                    icon="refresh"
+                    label={intl.formatMessage({ id: "accountPage.refresh" })}
+                    onPress={() => void list.refresh()}
+                  />
+                </View>
+              </>
             }
           />
         }
