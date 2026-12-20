@@ -612,16 +612,22 @@ async fn the_post_s_list_leaves_out_a_deleted_writer_whose_keys_still_answer(poo
     site.comment(ada.account, &adas)
         .await
         .assert_status(StatusCode::ACCEPTED);
+    site.set_time(START + 1).await;
     site.comment(bob.account, &bobs)
         .await
         .assert_status(StatusCode::ACCEPTED);
     site.review().await;
-    assert_eq!(site.all_published(post, 50).await.len(), 2);
+    assert_eq!(
+        site.all_published(post, 50).await,
+        [comment_id(&adas), comment_id(&bobs)]
+    );
 
-    site.delete_account_keeping_its_keys(ada.account).await;
-    assert_eq!(site.all_published(post, 1).await, [comment_id(&bobs)]);
-    let page = site.page(post, "limit=1").await;
-    assert_eq!(page.comment_ids(), [comment_id(&bobs)]);
+    // The second writer, in the order of the list and of the accounts, so
+    // that a filter that looks only at the first writer fails.
+    site.delete_account_keeping_its_keys(bob.account).await;
+    assert_eq!(site.all_published(post, 50).await, [comment_id(&adas)]);
+    let page = site.page(post, "").await;
+    assert_eq!(page.comment_ids(), [comment_id(&adas)]);
     assert_eq!(page.cursor(), None);
 }
 
