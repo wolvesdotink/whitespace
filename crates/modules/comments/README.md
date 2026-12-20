@@ -179,6 +179,7 @@ Comments of others on the account's posts are not in its export: they are their 
 - `bins/ws-api/tests/comment_logs.rs`: no log line and no event names a comment, a post or an account.
 - `bins/ws-api/tests/deletion.rs`: the column search after an account deletion, and the export section.
 - `bins/ws-worker/tests/process.rs`: the worker runs the review task, which says that comments wait without a reviewer.
+- `crates/ws-protocol/tests/comment_vectors.rs`: the test vectors of a comment and its record (section 15 of the comments protocol), which it regenerates and checks.
 
 ## Not here yet
 
@@ -189,4 +190,3 @@ Comments of others on the account's posts are not in its export: they are their 
 - Notifications of comments.
 - Comments on stories, and likes of comments.
 - Signing comments in `crates/ws-ffi`, and comments in the app.
-- JSON test vectors of a comment and its record.

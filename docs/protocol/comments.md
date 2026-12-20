@@ -22,7 +22,8 @@ It does not cover the HTTP API that moves comments between the app and the hub, 
 12. Revocation and time
 13. Versioning and extension
 14. Error codes
-15. Open questions
+15. Test vectors
+16. Open questions
 
 ## 1. Conventions
 
@@ -307,7 +308,30 @@ The codes of posts section 18.1, with these meanings for comments:
 
 The publish codes of posts section 18.2 that apply to text, with `too_long` for a text above 2000 grapheme clusters or 10000 bytes, and the hub codes of section 10, among them `unreviewed_extension` for a comment with an extension.
 
-## 15. Open questions
+## 15. Test vectors
 
-1. Test vectors. The comment uses the encodings of posts, which have vectors; vectors of their own for comments are left for the first client that signs comments.
-2. Removal by the post's author. The data the hub keeps leaves room for it (the comments module README), the protocol needs nothing new for it.
+The file `crates/ws-protocol/tests/vectors/comments-v1.json` holds machine-readable test vectors. As for the posts vectors, the vectors decide when this document and the reference implementation disagree, and the reference tests check every vector and regenerate the file on each change.
+
+The file is JSON with these members:
+
+- `keys`: the signing keys by name, as in the posts vectors: `algorithm`, `seed`, `verifying_key` and `key_id`. `creator-ml-dsa-87` is an ML-DSA-87 key of `account`, which a comment cannot use: its case fails with `unsupported_algorithm`.
+- `accounts`: account ids by name, in hex.
+- `posts`: the posts comments answer, by name, each with its envelope `bytes` (hex) and its post `id` in text form. The vectors only need their ids.
+- `comments`: the checks the hub runs when it receives a comment, step 4 of section 10 (steps 4 to 9 of section 9) and then steps 5 and 6. Each case has `name`, `description`, `envelope` (hex), `directory` (the directory's answers, see below), `account` (the account of the request, by name), `received_at` (the receipt time the hub records), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the comment id and every parsed field. A case that verifies also has `receive`: the outcome of steps 5 and 6, as `{"result": "ok"}` or `{"result": "error", "code": ...}`.
+- `records`: the whole procedure of section 9 for a viewer. Each case has `name`, `description`, `record` (the comment record envelope in hex), `comment` (the name of the case of `comments` whose `envelope` the viewer has), `directory`, `requested_post` (the name of the post whose comments the viewer asked for, or `null`), `now`, and `expected`: an error code, or `{"result": "ok", "id": ..., "contents": ..., "comment": ...}` with the content id of the record, its parsed fields, and the parsed fields of the comment.
+
+The `directory` of each case holds one answer per key, each with `key` (by name), `role` (`device` or `hub-media`), `account` (for a device key, the account it acts for, by name, else `null`) and `revoked_at` (when the hub recorded the key's revocation, or `null`). A key the list does not name has no answer, and a lookup of it fails with `wrong_signer`. Each answer stands for one that meets the freshness rule of posts section 11.
+
+To test an implementation, run each case with the inputs it lists, on the bytes, in the order of sections 9 and 10, and compare with `expected` and `receive`. Some cases fail in two ways at once, and only that order gives their expected code. The signatures were made in the deterministic mode of FIPS 204, so an implementation can reproduce every envelope byte for byte from the seeds. The publish outcomes depend on Unicode data, as posts section 19 says for its texts.
+
+The command that regenerates the file is in its `regenerate` member:
+
+```sh
+WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test comment_vectors
+```
+
+Regenerating is only for deliberate changes to the format. A change that alters the vectors is a change to the protocol, and this document changes with it.
+
+## 16. Open questions
+
+1. Removal by the post's author. The data the hub keeps leaves room for it (the comments module README), the protocol needs nothing new for it.
