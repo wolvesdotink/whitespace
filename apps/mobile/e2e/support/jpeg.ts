@@ -146,6 +146,44 @@ export function ijgTables(quality: number): Buffer[] {
 }
 
 /**
+ * The class and number (0x00, 0x01 DC; 0x10, 0x11 AC) of each Huffman
+ * table a DHT payload holds, which must be whole tables and
+ * nothing else. Chromium's encoder optimises its tables for each photo, so
+ * their bytes differ from copy to copy; each must still be a table a
+ * baseline scan can use: class DC or AC, number 0 or 1, a prefix code
+ * (Kraft sum at most 1), distinct symbols, DC symbols up to 11 and AC
+ * symbols a run of up to 15 zeros with a size from 1 to 10, end of block
+ * or a run of 16 zeros. Anything else, such as bytes appended to a table,
+ * throws.
+ */
+export function huffmanTables(payload: Buffer): number[] {
+  const ids: number[] = [];
+  let at = 0;
+  while (at < payload.length) {
+    const id = payload.readUInt8(at);
+    if (![0x00, 0x01, 0x10, 0x11].includes(id)) throw new Error(`no Huffman table ${id} at ${at}`);
+    if (at + 17 > payload.length) throw new Error(`Huffman table ${id} cut off at ${at}`);
+    const counts = [...payload.subarray(at + 1, at + 17)];
+    const total = counts.reduce((sum, n) => sum + n, 0);
+    const kraft = counts.reduce((sum, n, i) => sum + n / 2 ** (i + 1), 0);
+    if (total === 0 || kraft > 1) throw new Error(`Huffman table ${id} is no prefix code`);
+    if (at + 17 + total > payload.length) throw new Error(`Huffman table ${id} cut off at ${at}`);
+    const symbols = [...payload.subarray(at + 17, at + 17 + total)];
+    const valid =
+      id >> 4 === 0
+        ? (symbol: number) => symbol <= 11
+        : (symbol: number) =>
+            symbol === 0x00 || symbol === 0xf0 || ((symbol & 0x0f) >= 1 && (symbol & 0x0f) <= 10);
+    if (new Set(symbols).size !== total || !symbols.every(valid)) {
+      throw new Error(`Huffman table ${id} holds symbols no baseline scan uses`);
+    }
+    ids.push(id);
+    at += 17 + total;
+  }
+  return ids;
+}
+
+/**
  * A JPEG of 256 by 256 stored pixels in four quadrants, red top left,
  * green top right, blue bottom left, yellow bottom right, with an EXIF
  * block that gives the `orientation` to show it in.

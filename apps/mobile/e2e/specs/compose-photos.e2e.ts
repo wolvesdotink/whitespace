@@ -47,6 +47,7 @@ import {
   type Colour,
   cameraFile,
   halfTransparent,
+  huffmanTables,
   iccProfile,
   ijgTables,
   quadrants,
@@ -172,7 +173,8 @@ test("picked photos show as the post will, and reach the profile and a follower'
 /**
  * Asserts that `body` holds only what Chromium's encoder writes at
  * `PUBLISH_QUALITY`: the segments of `COPY_MARKERS`, a JFIF header, the
- * browser's sRGB profile and no other, and the IJG tables of quality 90.
+ * browser's sRGB profile and no other, the IJG tables of quality 90, and
+ * four whole Huffman tables.
  */
 function expectBrowserCopy(body: Buffer): void {
   const found = segments(body);
@@ -191,6 +193,13 @@ function expectBrowserCopy(body: Buffer): void {
   expect(Buffer.concat(of(0xdb).map(({ payload }) => payload))).toEqual(
     Buffer.concat(ijgTables(90)),
   );
+  // The four Huffman tables of a baseline YCbCr scan, each written once
+  // and with no byte after it.
+  expect(
+    of(0xc4)
+      .flatMap(({ payload }) => huffmanTables(payload))
+      .sort((a, b) => a - b),
+  ).toEqual([0x00, 0x01, 0x10, 0x11]);
 }
 
 /** The colour nearest to `rgb` among the quadrants' colours, white and black. */
