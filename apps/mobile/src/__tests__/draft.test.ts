@@ -1,0 +1,585 @@
+// The draft store, the one owner of the post being written: its photos and
+// their copies, the pending post, and the schedule of the next run after a
+// retry. It runs against the account API in memory with a clock the test
+// moves, and each test checks what the hub and the provider received.
+
+import { png } from "@whitespace/crypto/test-png";
+import type { MessageId } from "@whitespace/i18n";
+import type { PhotoPrep } from "../photos/prepare";
+import type { PhotoKit } from "../session/controller";
+import {
+  AUTO_RETRIES,
+  backoff,
+  type DraftClock,
+  type DraftEvents,
+  DraftStore,
+  MAX_PHOTOS,
+} from "../state/draft";
+import { type AbandonStep, memoryApi, OWN, type PublishStep } from "../testing/memoryApi";
+import { memoryPhotos } from "../testing/memoryPhotos";
+
+/** A clock the test moves by hand, with the timers the store set. */
+function manualClock() {
+  let now = 1_800_000_000_000;
+  let timers: { at: number; run: () => void }[] = [];
+  const clock: DraftClock = {
+    now: () => now,
+    after: (ms, run) => {
+      const timer = { at: now + ms, run };
+      timers.push(timer);
+      return () => {
+        timers = timers.filter((other) => other !== timer);
+      };
+    },
+  };
+  return {
+    clock,
+    /** The waits of the timers that are set, from now, in milliseconds. */
+    pending: () => timers.map((timer) => timer.at - now),
+    /** Moves the clock by `ms` and runs each timer that falls due. */
+    async advance(ms: number) {
+      now += ms;
+      const due = timers.filter((timer) => timer.at <= now);
+      timers = timers.filter((timer) => timer.at > now);
+      for (const timer of due) timer.run();
+      await flush();
+    },
+  };
+}
+
+const flush = async () => {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+};
+
+function setup({ photos = false } = {}) {
+  const kit = memoryPhotos();
+  const memory = memoryApi({}, photos ? { photos: kit.kit } : {});
+  const time = manualClock();
+  const said: MessageId[] = [];
+  let published = 0;
+  let mayHold = 0;
+  const events: DraftEvents = {
+    published: () => {
+      published += 1;
+    },
+    mayHold: () => {
+      mayHold += 1;
+    },
+    say: (message) => said.push(message),
+  };
+  const draft = new DraftStore(memory.api, events, memory.api.pendingStore(), time.clock);
+  return {
+    memory,
+    kit,
+    time,
+    draft,
+    said,
+    counts: () => ({ published, mayHold }),
+  };
+}
+
+const picked = (name: string, seed: number, width = 40, height = 30) => ({
+  name,
+  blob: new Blob([png(width, height, seed)]),
+});
+
+describe("publishing", () => {
+  it("publishes the text and empties the draft but keeps the language", async () => {
+    const { memory, draft, counts } = setup();
+    draft.setText("  Hello\r\n\r\n\r\nthere  ");
+    expect(await draft.publish("de")).toBe(true);
+    expect(memory.world.posts.get(OWN)?.[0]).toMatchObject({
+      parts: [{ kind: "text", text: "Hello\n\nthere" }],
+    });
+    expect(draft.getSnapshot()).toMatchObject({
+      text: "",
+      language: "de",
+      photos: [],
+      publishing: { kind: "published" },
+      pending: "none",
+    });
+    expect(counts().published).toBe(1);
+    draft.setText("Next");
+    expect(draft.getSnapshot().publishing).toEqual({ kind: "open", problem: null });
+  });
+
+  it("sends nothing for an empty draft", async () => {
+    const { memory, draft } = setup();
+    draft.setText("  \n ");
+    expect(await draft.publish(null)).toBe(false);
+    expect(memory.calls().runs).toBe(0);
+  });
+
+  it("opens the draft with the refusal when the hub refuses it before it holds a post", async () => {
+    const { memory, draft } = setup();
+    memory.publishSteps({ kind: "refused", code: "invalid_characters", block: 0 });
+    draft.setText("Text");
+    expect(await draft.publish(null)).toBe(false);
+    expect(draft.getSnapshot()).toMatchObject({
+      text: "Text",
+      publishing: {
+        kind: "open",
+        problem: { at: "text", problem: { kind: "post_text", code: "invalid_characters" } },
+      },
+      pending: "unsigned",
+    });
+    // The next try is the next value of the same pending post.
+    draft.setText("Text, fixed");
+    expect(await draft.publish(null)).toBe(true);
+    expect(memory.prepared.map((post) => post.blocks)).toEqual([
+      [{ kind: "text", text: "Text" }],
+      [{ kind: "text", text: "Text, fixed" }],
+    ]);
+  });
+
+  it("keeps a post the hub may hold after a refusal, and locks the draft", async () => {
+    const { memory, draft, counts } = setup();
+    memory.publishSteps({ kind: "refused", code: "unexpected", signed: true });
+    draft.setText("Kept");
+    await draft.publish(null);
+    expect(draft.getSnapshot()).toMatchObject({
+      publishing: { kind: "kept", problem: { at: "screen", problem: { kind: "unexpected" } } },
+      pending: "signed",
+    });
+    expect(counts().mayHold).toBe(1);
+    draft.setText("Changed");
+    expect(draft.getSnapshot().text).toBe("Kept");
+    // Sending again sends the same signed post.
+    expect(await draft.publish(null)).toBe(true);
+    expect(memory.publications).toEqual(["post-1", "post-1"]);
+  });
+
+  it("empties the draft and says so when the post was published and deleted since", async () => {
+    const { memory, draft } = setup();
+    memory.publishSteps({ kind: "stored_then_lost" });
+    draft.setText("Gone");
+    await draft.publish(null);
+    await memory.api.deletePost("post-1");
+    expect(await draft.tryNow()).toBe(false);
+    expect(draft.getSnapshot()).toMatchObject({
+      text: "",
+      publishing: { kind: "open", problem: { at: "screen", problem: { kind: "post_deleted" } } },
+      pending: "none",
+    });
+  });
+
+  it("stops a run while nothing is signed, and keeps the draft for the next try", async () => {
+    const { memory, draft } = setup();
+    memory.publishSteps({ kind: "hang" });
+    draft.setText("Text");
+    const run = draft.publish(null);
+    await flush();
+    expect(draft.getSnapshot().pending).toBe("unsigned");
+    draft.stop();
+    expect(await run).toBe(false);
+    expect(draft.getSnapshot()).toMatchObject({ publishing: { kind: "open" }, text: "Text" });
+    expect(await draft.publish(null)).toBe(true);
+  });
+});
+
+describe("the schedule after a retry", () => {
+  it("waits 5, 10, 20, 40 and 60 seconds, then waits for the person", async () => {
+    const { memory, draft, time, said } = setup();
+    const lost: PublishStep = { kind: "retry", reason: "network", after: null };
+    memory.publishSteps(lost, lost, lost, lost, lost, lost);
+    draft.setText("Offline");
+    await draft.publish(null);
+    const waits: number[] = [];
+    for (let run = 1; run <= AUTO_RETRIES; run += 1) {
+      const publishing = draft.getSnapshot().publishing;
+      if (publishing.kind !== "waiting" || publishing.dueAt === null) throw new Error("no wait");
+      waits.push(publishing.dueAt - time.clock.now());
+      expect(time.pending()).toEqual([waits.at(-1)]);
+      await time.advance(waits.at(-1) ?? 0);
+    }
+    expect(waits).toEqual([5_000, 10_000, 20_000, 40_000, 60_000]);
+    expect(waits).toEqual([1, 2, 3, 4, 5].map(backoff));
+    expect(memory.calls().runs).toBe(AUTO_RETRIES + 1);
+    expect(draft.getSnapshot().publishing).toEqual({
+      kind: "waiting",
+      reason: "network",
+      dueAt: null,
+    });
+    expect(time.pending()).toEqual([]);
+    // Said once, at the first stop, not at each run.
+    expect(said.filter((message) => message === "compose.paused")).toHaveLength(1);
+    // The person's try starts a new streak.
+    expect(await draft.tryNow()).toBe(true);
+  });
+
+  it("waits as long as the hub asks, and no longer", async () => {
+    const { memory, draft, time } = setup();
+    memory.publishSteps({ kind: "retry", reason: "rate_limited", after: 90 });
+    draft.setText("Busy hub");
+    await draft.publish(null);
+    expect(time.pending()).toEqual([90_000]);
+    await time.advance(89_999);
+    expect(memory.calls().runs).toBe(1);
+    await time.advance(1);
+    expect(memory.calls().runs).toBe(2);
+    expect(draft.getSnapshot().publishing).toEqual({ kind: "published" });
+  });
+
+  it("schedules no wait longer than 15 minutes", async () => {
+    const { memory, draft, time } = setup();
+    memory.publishSteps({ kind: "retry", reason: "rate_limited", after: 15 * 60 + 1 });
+    draft.setText("Much later");
+    await draft.publish(null);
+    expect(time.pending()).toEqual([]);
+    expect(draft.getSnapshot().publishing).toMatchObject({ kind: "waiting", dueAt: null });
+  });
+
+  it("stops the wait when the person stops, while nothing is signed", async () => {
+    const { memory, draft, time } = setup();
+    memory.publishSteps({ kind: "retry", reason: "unavailable", after: null });
+    draft.setText("Stop me");
+    await draft.publish(null);
+    draft.stop();
+    expect(time.pending()).toEqual([]);
+    expect(draft.getSnapshot().publishing).toEqual({ kind: "open", problem: null });
+    await time.advance(60_000);
+    expect(memory.calls().runs).toBe(1);
+  });
+
+  it("keeps a signed post's wait: only an edit gives it up", async () => {
+    const { memory, draft, time } = setup();
+    memory.publishSteps({ kind: "stored_then_lost" });
+    draft.setText("Signed");
+    await draft.publish(null);
+    draft.stop();
+    expect(time.pending()).toEqual([5_000]);
+    expect(draft.getSnapshot().pending).toBe("signed");
+  });
+});
+
+describe("an edit of a kept post", () => {
+  const kept = async (step?: AbandonStep) => {
+    const context = setup();
+    context.memory.publishSteps({ kind: "refused", code: "unexpected", signed: true });
+    if (step !== undefined) context.memory.abandonSteps(step);
+    context.draft.setText("Kept");
+    await context.draft.publish(null);
+    await context.draft.edit();
+    return context;
+  };
+
+  it("opens the draft as it was when the hub holds nothing", async () => {
+    const { draft, said } = await kept();
+    expect(draft.getSnapshot()).toMatchObject({
+      text: "Kept",
+      publishing: { kind: "open", problem: null },
+      pending: "none",
+    });
+    expect(said).toContain("compose.absent");
+  });
+
+  it("takes the post as published when the hub has it", async () => {
+    const context = setup();
+    context.memory.publishSteps({ kind: "stored_then_lost" });
+    context.draft.setText("Stored");
+    await context.draft.publish(null);
+    await context.draft.edit();
+    expect(context.draft.getSnapshot()).toMatchObject({
+      text: "",
+      publishing: { kind: "published" },
+    });
+    expect(context.time.pending()).toEqual([]);
+  });
+
+  it.each([
+    [
+      { kind: "in_flight", after: 120 },
+      { kind: "post_settling", retryAt: 1_800_000_120 },
+    ],
+    [{ kind: "retry" }, { kind: "unreachable" }],
+    [{ kind: "device_not_accepted" }, { kind: "device_not_accepted" }],
+  ] as const)("keeps the post given up and says why: %j", async (step, problem) => {
+    const { draft } = await kept(step);
+    expect(draft.getSnapshot()).toMatchObject({
+      text: "Kept",
+      publishing: { kind: "kept", problem: { at: "screen", problem } },
+      pending: "abandoning",
+    });
+    // Sending again is over: the value is given up.
+    expect(await draft.publish(null)).toBe(false);
+  });
+});
+
+describe("before a sign-out", () => {
+  const unfinished = async () => {
+    const context = setup();
+    context.memory.publishSteps({ kind: "stored_then_lost" });
+    context.draft.setText("Unfinished");
+    await context.draft.publish(null);
+    return context;
+  };
+
+  it("lets a sign-out go on when nothing is pending, and asks the hub nothing", async () => {
+    const { memory, draft } = setup();
+    draft.setText("Only a draft");
+    expect(await draft.beforeSignOut()).toEqual({ ok: true });
+    expect(memory.calls().abandons).toBe(0);
+  });
+
+  it("gives the pending post up, stops the timer, and lets the sign-out go on", async () => {
+    const { memory, draft, time } = setup();
+    memory.publishSteps({ kind: "retry", reason: "network", after: null });
+    draft.setText("Not signed yet");
+    await draft.publish(null);
+    expect(await draft.beforeSignOut()).toEqual({ ok: true });
+    expect(memory.calls().abandons).toBe(1);
+    expect(time.pending()).toEqual([]);
+    expect(draft.getSnapshot().pending).toBe("none");
+  });
+
+  it("stops a run first, then gives the post up", async () => {
+    const { memory, draft } = setup();
+    memory.publishSteps({ kind: "hang" });
+    draft.setText("In flight");
+    void draft.publish(null);
+    await flush();
+    expect(await draft.beforeSignOut()).toEqual({ ok: true });
+    expect(memory.calls()).toEqual({ runs: 1, abandons: 1 });
+    expect(memory.publications).toEqual([]);
+  });
+
+  it("lets the sign-out go on when the hub has the post", async () => {
+    const { draft } = await unfinished();
+    expect(await draft.beforeSignOut()).toEqual({ ok: true });
+    expect(draft.getSnapshot()).toMatchObject({ text: "", publishing: { kind: "published" } });
+  });
+
+  it("lets the sign-out go on when the hub no longer accepts the device", async () => {
+    const { memory, draft } = setup();
+    memory.publishSteps({ kind: "refused", code: "unexpected", signed: true });
+    memory.abandonSteps({ kind: "device_not_accepted" });
+    draft.setText("Too late");
+    await draft.publish(null);
+    expect(await draft.beforeSignOut()).toEqual({ ok: true });
+  });
+
+  it.each([
+    [
+      { kind: "in_flight", after: 300 },
+      { kind: "post_settling", retryAt: 1_800_000_300 },
+    ],
+    [{ kind: "retry" }, { kind: "unreachable" }],
+  ] as const)(
+    "stops the sign-out and keeps the post when the abandon answers %j",
+    async (step, problem) => {
+      const { memory, draft } = setup();
+      memory.publishSteps({ kind: "refused", code: "unexpected", signed: true });
+      memory.abandonSteps(step);
+      draft.setText("Stays");
+      await draft.publish(null);
+      expect(await draft.beforeSignOut()).toEqual({ ok: false, problem });
+      expect(draft.getSnapshot()).toMatchObject({
+        text: "Stays",
+        publishing: { kind: "kept", problem: { at: "screen", problem } },
+      });
+      // The composer acts again: asking once more gives the post up.
+      expect(await draft.beforeSignOut()).toEqual({ ok: true });
+    },
+  );
+});
+
+describe("photos", () => {
+  it("makes a copy of each picked photo and uploads nothing before the person publishes", async () => {
+    const { memory, kit, draft } = setup({ photos: true });
+    await draft.addPhotos([picked("hill.png", 1, 40, 30), picked("lake.png", 2, 30, 40)]);
+    expect(draft.getSnapshot().photos).toMatchObject([
+      { name: "hill.png", copy: { kind: "ready", aspect: 5, width: 40, height: 30 } },
+      { name: "lake.png", copy: { kind: "ready", aspect: 3, width: 30, height: 40 } },
+    ]);
+    expect(memory.uploaded).toEqual([]);
+    expect(memory.requests).toEqual([]);
+    expect(kit.written).toHaveLength(2);
+  });
+
+  it("uploads only the copies, never a picked file's bytes", async () => {
+    const { memory, kit, draft } = setup({ photos: true });
+    const files = [picked("hill.png", 1), picked("lake.png", 2)];
+    await draft.addPhotos(files);
+    draft.setAltText("photo-1", "A green hill.");
+    expect(await draft.publish(null)).toBe(true);
+    const sent = await Promise.all(
+      memory.uploaded.map(async ({ bytes }) =>
+        bytes instanceof Blob ? new Uint8Array(await bytes.arrayBuffer()) : bytes,
+      ),
+    );
+    const copies = await Promise.all(
+      kit.written.map(async (blob) => new Uint8Array(await blob.arrayBuffer())),
+    );
+    const originals = await Promise.all(
+      files.map(async ({ blob }) => new Uint8Array(await blob.arrayBuffer())),
+    );
+    expect(sent).toEqual(copies);
+    for (const original of originals) expect(sent).not.toContainEqual(original);
+    expect(memory.world.posts.get(OWN)?.[0]).toMatchObject({
+      parts: [
+        { kind: "image", image: { altText: "A green hill." } },
+        { kind: "image", image: { altText: "" } },
+      ],
+    });
+  });
+
+  it("puts the photos first, in the order the person set, then the text", async () => {
+    const { memory, draft } = setup({ photos: true });
+    await draft.addPhotos([picked("a.png", 1), picked("b.png", 2), picked("c.png", 3)]);
+    draft.movePhoto("photo-3", -1);
+    draft.movePhoto("photo-1", 1);
+    draft.movePhoto("photo-1", 1);
+    // A move past either end changes nothing.
+    draft.movePhoto("photo-3", -1);
+    draft.movePhoto("photo-1", 1);
+    const photos = draft.getSnapshot().photos;
+    expect(photos.map((photo) => photo.name)).toEqual(["c.png", "b.png", "a.png"]);
+    const ids = photos.map((photo) => (photo.copy.kind === "ready" ? photo.copy.contentId : ""));
+    draft.setText("Three views.");
+    await draft.publish(null);
+    expect(memory.prepared[0]?.blocks).toEqual([
+      ...ids.map((contentId) => ({ kind: "image", image: expect.objectContaining({ contentId }) })),
+      { kind: "text", text: "Three views." },
+    ]);
+  });
+
+  it("frees the address of a removed photo's copy, and of a copy in another frame", async () => {
+    const { kit, draft } = setup({ photos: true });
+    await draft.addPhotos([picked("a.png", 1), picked("b.png", 2)]);
+    expect(kit.made).toEqual(["memory-copy:1", "memory-copy:2"]);
+    await draft.setAspect("photo-1", 1);
+    expect(kit.revoked).toEqual(["memory-copy:1"]);
+    expect(draft.getSnapshot().photos[0]?.copy).toMatchObject({ aspect: 1, uri: "memory-copy:3" });
+    draft.removePhoto("photo-2");
+    expect(kit.revoked).toEqual(["memory-copy:1", "memory-copy:2"]);
+    expect(draft.getSnapshot().photos.map((photo) => photo.key)).toEqual(["photo-1"]);
+  });
+
+  it("frees every address once the post is published, and when the store ends", async () => {
+    const published = setup({ photos: true });
+    await published.draft.addPhotos([picked("a.png", 1)]);
+    await published.draft.publish(null);
+    expect(published.kit.revoked).toEqual(["memory-copy:1"]);
+
+    const ended = setup({ photos: true });
+    await ended.draft.addPhotos([picked("a.png", 1), picked("b.png", 2)]);
+    ended.draft.end();
+    expect(ended.kit.revoked).toEqual(["memory-copy:1", "memory-copy:2"]);
+  });
+
+  it("frees a copy that arrives after its photo left the draft", async () => {
+    let finish: (prep: PhotoPrep) => void = () => {};
+    const released: string[] = [];
+    const kit: PhotoKit = {
+      pick: async () => [],
+      prepare: () =>
+        new Promise<PhotoPrep>((resolve) => {
+          finish = resolve;
+        }),
+    };
+    const memory = memoryApi({}, { photos: kit });
+    const draft = new DraftStore(
+      memory.api,
+      { published: () => {}, mayHold: () => {}, say: () => {} },
+      memory.api.pendingStore(),
+      manualClock().clock,
+    );
+    const adding = draft.addPhotos([picked("a.png", 1)]);
+    await flush();
+    draft.removePhoto("photo-1");
+    finish({
+      ok: true,
+      photo: {
+        contentId: "c".repeat(64),
+        size: 4,
+        mediaType: "image/jpeg",
+        width: 4,
+        height: 3,
+        aspect: 5,
+        blob: new Blob(["copy"]),
+        uri: "memory-copy:late",
+        release: () => released.push("memory-copy:late"),
+      },
+    });
+    await adding;
+    expect(released).toEqual(["memory-copy:late"]);
+    expect(draft.getSnapshot().photos).toEqual([]);
+  });
+
+  it("names each refused file and why, and the same photo twice", async () => {
+    const { draft } = setup({ photos: true });
+    await draft.addPhotos([
+      picked("a.png", 1),
+      { name: "notes.txt", blob: new Blob(["A list"]) },
+      { name: "loop.gif", blob: new Blob(["GIF89a......"]) },
+      picked("again.png", 1),
+    ]);
+    expect(draft.getSnapshot().photos.map((photo) => photo.name)).toEqual(["a.png"]);
+    expect(draft.getSnapshot().refused).toEqual([
+      { key: "photo-2", name: "notes.txt", refusal: { kind: "not_image" } },
+      { key: "photo-3", name: "loop.gif", refusal: { kind: "format", format: "GIF" } },
+      { key: "photo-4", name: "again.png", refusal: { kind: "duplicate" } },
+    ]);
+  });
+
+  it("leaves out picked files past the limit, so one block stays for the text", async () => {
+    const { draft } = setup({ photos: true });
+    const files = Array.from({ length: MAX_PHOTOS + 2 }, (_, i) => picked(`${i}.png`, i + 1, 8, 8));
+    await draft.addPhotos(files);
+    expect(draft.getSnapshot().photos).toHaveLength(MAX_PHOTOS);
+    expect(draft.getSnapshot().leftOut).toBe(2);
+    expect(MAX_PHOTOS).toBe(31);
+  });
+
+  it("keeps the uploads the provider holds when a photo is removed after a stop", async () => {
+    const { memory, draft } = setup({ photos: true });
+    memory.publishSteps({ kind: "retry", reason: "network", after: null });
+    await draft.addPhotos([picked("a.png", 1), picked("b.png", 2)]);
+    await draft.publish(null);
+    expect(memory.uploaded).toHaveLength(2);
+    draft.stop();
+    draft.removePhoto("photo-2");
+    expect(await draft.publish(null)).toBe(true);
+    // The second try revised the same pending post: nothing went up again.
+    expect(memory.uploaded).toHaveLength(2);
+    expect(
+      memory.world.posts.get(OWN)?.[0]?.kind === "text" && memory.world.posts.get(OWN)?.[0],
+    ).toMatchObject({
+      parts: [{ kind: "image" }],
+    });
+  });
+
+  it("does not publish while a copy is being made", async () => {
+    const { memory, draft } = setup({ photos: true });
+    const adding = draft.addPhotos([picked("a.png", 1)]);
+    expect(await draft.publish(null)).toBe(false);
+    await adding;
+    expect(memory.calls().runs).toBe(0);
+  });
+
+  it("places a refusal of a photo at the photo, and of its alt text at its field", async () => {
+    const { memory, draft } = setup({ photos: true });
+    await draft.addPhotos([picked("a.png", 1), picked("b.png", 2)]);
+    const second = draft.getSnapshot().photos[1]?.copy;
+    if (second?.kind !== "ready") throw new Error("no copy");
+    memory.publishSteps(
+      {
+        kind: "refused",
+        code: "image_location_metadata",
+        objects: [second.contentId],
+        at: "upload",
+      },
+      { kind: "refused", code: "invalid_characters", block: 0 },
+    );
+    await draft.publish(null);
+    expect(draft.getSnapshot().publishing).toEqual({
+      kind: "open",
+      problem: { at: "photo", photo: "photo-2", fault: "metadata" },
+    });
+    await draft.publish(null);
+    expect(draft.getSnapshot().publishing).toEqual({
+      kind: "open",
+      problem: { at: "alt", photo: "photo-1", code: "invalid_characters" },
+    });
+  });
+});

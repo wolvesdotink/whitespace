@@ -3,13 +3,7 @@
 
 import { createApiClient } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
-import {
-  messageOf,
-  POST_TEXT_CODES,
-  type ProblemContext,
-  problemOf,
-  problemOfSigning,
-} from "../session/problems";
+import { messageOf, POST_TEXT_CODES, type ProblemContext, problemOf } from "../session/problems";
 import { problem } from "../testing/fakeHub";
 
 /** What `problemOf` makes of the hub answering `status` with `code`. */
@@ -67,17 +61,6 @@ describe("posting", () => {
     const found = await refusal(409, "post_deleted", "post");
     expect(found).toEqual({ kind: "post_deleted" });
     expect(sentence(found)).toBe(MESSAGES.en["problem.postDeleted"]);
-  });
-
-  it("reads the client core's refusal before anything is sent", () => {
-    const refused = Object.assign(new Error("text"), {
-      name: "CryptoError",
-      code: "cluster_too_long",
-    });
-    expect(problemOfSigning(refused)).toEqual({ kind: "post_text", code: "cluster_too_long" });
-    const tooBig = Object.assign(new Error("text"), { name: "CryptoError", code: "over_limit" });
-    expect(problemOfSigning(tooBig)).toEqual({ kind: "post_text", code: "too_long" });
-    expect(problemOfSigning(new Error("other"))).toEqual({ kind: "unexpected" });
   });
 
   it("has a German sentence for each refusal of the text", () => {

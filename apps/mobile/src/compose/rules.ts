@@ -19,14 +19,26 @@ export type Room =
   | { readonly kind: "left"; readonly left: number }
   | { readonly kind: "over"; readonly over: number };
 
+/** The most grapheme clusters the alt text of one image may hold (section 9.5). */
+export const ALT_MAX = 1500;
+
 /** How much room the text leaves, counted as the hub counts it, after construction. */
 export function roomOf(text: string): Room {
+  return roomIn(text, POST_MAX);
+}
+
+/** How much room an image's alt text leaves, counted as for the text, after construction. */
+export function altRoomOf(text: string): Room {
+  return roomIn(text, ALT_MAX);
+}
+
+function roomIn(text: string, max: number): Room {
   const constructed = constructText(text);
   if (constructed === "") return { kind: "empty" };
   const used = graphemes(constructed).length;
-  if (used > POST_MAX) return { kind: "over", over: used - POST_MAX };
-  if (POST_MAX - used >= ROOM_SHOWN_BELOW) return { kind: "plenty" };
-  return { kind: "left", left: POST_MAX - used };
+  if (used > max) return { kind: "over", over: used - max };
+  if (max - used >= ROOM_SHOWN_BELOW) return { kind: "plenty" };
+  return { kind: "left", left: max - used };
 }
 
 /**

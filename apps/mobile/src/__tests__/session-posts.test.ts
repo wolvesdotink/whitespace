@@ -7,10 +7,8 @@
 import * as core from "@whitespace/crypto";
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import type { SessionState } from "../session/controller";
-import { PUBLISH_TIMEOUT_MS, REQUEST_TIMEOUT_MS, timedFetch } from "../session/transport";
 import { storesFor } from "../state/accountStores";
-import { DraftStore } from "../state/draft";
-import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
+import { type FakeHub, fakeHub } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import {
   type EnvironmentExtras,
@@ -214,105 +212,6 @@ describe("posts that claim the own account", () => {
     expect(await api.readPostsOf(AUTHOR, null)).toEqual(unverified);
     expect(await api.readPosts(null)).toEqual(unverified);
     expect(rootKeyRequests(hub, AUTHOR)).toBe(0);
-  });
-});
-
-describe("reading one of the own posts by its id", () => {
-  const id = () => signedPage().posts[0]?.post_id ?? "";
-
-  it("answers that the hub has none when it says so", async () => {
-    const { hub, api } = await signedIn({ own: AUTHOR });
-    expect(await api.readOwnPost(id())).toEqual({ ok: true, value: null });
-    expect(hub.requests.filter((r) => r.path === `/posts/${id()}`)).toEqual([
-      { method: "GET", path: `/posts/${id()}`, signed: false },
-    ]);
-  });
-
-  it("takes a 404 with another code for a problem, not for an answer that the hub has none", async () => {
-    // A 404 from a proxy or from a hub that does not know the route says
-    // nothing about the post.
-    const { hub, api } = await signedIn({ own: AUTHOR });
-    hub.queue(`GET /posts/{post_id}`, problem(404, "not_found"));
-    expect(await api.readOwnPost(id())).toEqual({ ok: false, problem: { kind: "refused" } });
-  });
-
-  it("takes a post that does not verify against the own key for a problem, not for the post", async () => {
-    // The hub serves the fixture's post under the own account id, signed
-    // by a root key that is not this device's.
-    const { hub, api } = await signedIn({ own: AUTHOR });
-    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
-    hub.pages.set(AUTHOR, signedPage());
-    expect(await api.readOwnPost(id())).toEqual({ ok: false, problem: { kind: "unexpected" } });
-    expect(rootKeyRequests(hub, AUTHOR)).toBe(0);
-  });
-
-  it("says why when the read fails", async () => {
-    const { hub, api } = await signedIn({ own: AUTHOR });
-    hub.queue(`GET /posts/{post_id}`, problem(429, "rate_limited"));
-    expect(await api.readOwnPost(id())).toMatchObject({
-      ok: false,
-      problem: { kind: "rate_limited" },
-    });
-  });
-});
-
-describe("publishing a post", () => {
-  /**
-   * The fake hub behind the app's time limits, with a hub that answers a
-   * publication after `delay` milliseconds, or never for `null`.
-   */
-  const slowPublication =
-    (delay: number | null) =>
-    (hub: FakeHub): FakeHub["fetch"] =>
-      timedFetch(undefined, (input, init) => {
-        if ((init.method ?? "GET").toUpperCase() !== "PUT" || !input.includes("/posts/")) {
-          return hub.fetch(input, init);
-        }
-        return new Promise((resolve, reject) => {
-          const abort = () => reject(new DOMException("The operation was aborted.", "AbortError"));
-          init.signal?.addEventListener("abort", abort);
-          if (delay !== null) {
-            // check-allow(test-clock): the fake hub answers late; each test advances jest's fake timers.
-            setTimeout(
-              () => resolve(new Response("{}", { status: 201, headers: JSON_TYPE })),
-              delay,
-            );
-          }
-        });
-      });
-  const JSON_TYPE = { "Content-Type": "application/json" };
-
-  afterEach(() => {
-    jest.useRealTimers();
-  });
-
-  it("waits longer than the hub's own limit for its answer, and says it is sending meanwhile", async () => {
-    const { api } = await signedIn({ fetch: slowPublication(30_000) });
-    jest.useFakeTimers();
-    const draft = new DraftStore(api, () => {});
-    draft.setText("Slow but stored");
-    const sent = draft.send(null);
-    await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
-    expect(draft.getSnapshot().sending.kind).toBe("sending");
-    await jest.advanceTimersByTimeAsync(30_000 - REQUEST_TIMEOUT_MS);
-    expect(await sent).toBe(true);
-    expect(draft.getSnapshot().sending).toEqual({ kind: "published" });
-  });
-
-  it("takes the answer for lost when none came within 35 seconds", async () => {
-    const { api } = await signedIn({ fetch: slowPublication(null) });
-    jest.useFakeTimers();
-    const draft = new DraftStore(api, () => {});
-    draft.setText("Never answered");
-    const sent = draft.send(null);
-    await jest.advanceTimersByTimeAsync(PUBLISH_TIMEOUT_MS - 1);
-    expect(draft.getSnapshot().sending.kind).toBe("sending");
-    await jest.advanceTimersByTimeAsync(1);
-    expect(await sent).toBe(false);
-    expect(draft.getSnapshot()).toMatchObject({
-      text: "Never answered",
-      sending: { kind: "unknown", problem: { kind: "unreachable" } },
-    });
   });
 });
 

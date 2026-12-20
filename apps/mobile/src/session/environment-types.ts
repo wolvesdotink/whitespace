@@ -6,6 +6,7 @@ import type { FetchFunction } from "@whitespace/api-client";
 import type * as Core from "@whitespace/crypto";
 import type { SecretStore } from "@whitespace/crypto";
 import type { ImageDecoder } from "../images/read";
+import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
 import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
 import type { ProgressStore } from "./progress";
@@ -33,6 +34,11 @@ export type CryptoCore = Pick<
   | "directoryAddresses"
   | "downloadImage"
   | "hintsFit"
+  | "preparePost"
+  | "revisePost"
+  | "publishPost"
+  | "abandonPost"
+  | "MemoryPendingStore"
 >;
 
 /** Why this build cannot hold an account. */
@@ -113,6 +119,19 @@ export type SessionEnvironment =
        * for now, a post's images say that this build cannot show them.
        */
       readonly decodeImage?: ImageDecoder;
+      /**
+       * Lets the person pick photos for a post, and resolves the files in
+       * the order chosen, or none. The web build's is the browser's file
+       * input. Without it and `encodePhoto`, as in the native builds for
+       * now, the composer offers no photos. A native one should use the
+       * system's photo picker, which needs no permission to the library.
+       */
+      readonly pickPhotos?: () => Promise<readonly PickedPhoto[]>;
+      /**
+       * Writes the copy of a picked photo that the composer publishes: a
+       * new JPEG from decoded pixels (`PhotoEncoder`).
+       */
+      readonly encodePhoto?: PhotoEncoder;
       /** The device clock in milliseconds. Defaults to `Date.now`. */
       readonly now?: () => number;
     };

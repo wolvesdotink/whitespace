@@ -24,11 +24,31 @@ export const PUBLISH_TIMEOUT_MS = 35_000;
  */
 export const EXPORT_TIMEOUT_MS = 16 * 60_000;
 
-/** The time limit of one request: longer for the publication of a post and the account export. */
+/**
+ * How long an upload of a photo to a provider, `POST {base}/v1/uploads`,
+ * may take: 30 seconds, and the body's size at 8 KiB/s on top, the rule the
+ * client's downloads follow (`downloadLimits` in `packages/crypto`). 8 KiB/s
+ * is 64 kbit/s, so a copy of 1.5 MB gets about 3.6 minutes. The upload
+ * finds out after a lost answer whether the provider holds the object, so
+ * a limit that ends a slow upload costs only the time it ran.
+ */
+export function uploadTimeout(bytes: number): number {
+  return 30_000 + Math.ceil((bytes / (8 * 1024)) * 1000);
+}
+
+/** The size of a request body, where it is bytes. */
+function bodySize(body: RequestInit["body"]): number {
+  if (body instanceof Blob) return body.size;
+  if (body instanceof Uint8Array || body instanceof ArrayBuffer) return body.byteLength;
+  return 0;
+}
+
+/** The time limit of one request: longer for the publication of a post, an upload and the account export. */
 export function timeoutOf(input: string, init: RequestInit): number {
   const path = input.split(/[?#]/, 1)[0] ?? "";
   const method = init.method?.toUpperCase();
   if (method === "PUT" && /\/posts\/[^/]+$/.test(path)) return PUBLISH_TIMEOUT_MS;
+  if (method === "POST" && /\/v1\/uploads$/.test(path)) return uploadTimeout(bodySize(init.body));
   if (method === "POST" && /\/identity\/accounts\/[^/]+\/export$/.test(path)) {
     return EXPORT_TIMEOUT_MS;
   }

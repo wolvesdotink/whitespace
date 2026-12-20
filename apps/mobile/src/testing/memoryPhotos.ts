@@ -1,0 +1,85 @@
+// The photo kit of the memory API: the app's own `preparePhoto` over an
+// encoder that writes no pixels. It reads the size the picked file's header
+// states, asks for the crop as the platform's encoder does, and writes a
+// small JPEG-shaped file that names its source and crop, so two photos or
+// two frames give two content ids. It records every copy it wrote and every
+// address the composer freed. Test images come from `png` of
+// `@whitespace/crypto/test-png`.
+
+import { createHash } from "node:crypto";
+import { headerSize } from "../images/header";
+import {
+  type EncodedPhoto,
+  type PhotoEncoder,
+  type PickedPhoto,
+  preparePhoto,
+} from "../photos/prepare";
+import type { PhotoKit } from "../session/controller";
+
+export function memoryPhotos() {
+  /** The copies the encoder wrote, in order. */
+  const written: Blob[] = [];
+  /** The addresses of copies, in the order they were made. */
+  const made: string[] = [];
+  /** The addresses the composer freed, in order. */
+  const revoked: string[] = [];
+  /** What the next pick answers, in order; each pick takes one entry. */
+  const picks: (readonly PickedPhoto[] | Promise<readonly PickedPhoto[]>)[] = [];
+  /** Sources the encoder fails on, as a platform that cannot decode them. */
+  const failing = new Set<Blob>();
+  let copies = 0;
+
+  const encode: PhotoEncoder = async (source, mediaType, crop) => {
+    const bytes = new Uint8Array(await source.arrayBuffer());
+    if ([...failing].some((blob) => blob.size === source.size)) return null;
+    const size = headerSize(bytes, mediaType);
+    if (size === null) return null;
+    const plan = crop(size.width, size.height);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const body = new TextEncoder().encode(
+      `copy of ${digest} at ${plan.x},${plan.y} ${plan.width}x${plan.height} to ${plan.outWidth}x${plan.outHeight}`,
+    );
+    const blob = new Blob([Uint8Array.of(0xff, 0xd8, 0xff, 0xe0), body], { type: "image/jpeg" });
+    written.push(blob);
+    copies += 1;
+    const uri = `memory-copy:${copies}`;
+    made.push(uri);
+    let freed = false;
+    const photo: EncodedPhoto = {
+      blob,
+      width: plan.outWidth,
+      height: plan.outHeight,
+      uri,
+      release: () => {
+        if (freed) return;
+        freed = true;
+        revoked.push(uri);
+      },
+    };
+    return photo;
+  };
+
+  const kit: PhotoKit = {
+    pick: async () => (await picks.shift()) ?? [],
+    prepare: (source, aspect) =>
+      preparePhoto(source, aspect, {
+        encode,
+        contentId: (bytes) => createHash("sha256").update(bytes).digest("hex"),
+      }),
+  };
+
+  return {
+    kit,
+    written,
+    made,
+    revoked,
+    /** Answers the next pick with these files. */
+    pick(...files: PickedPhoto[]) {
+      picks.push(files);
+    },
+    /** Makes the encoder fail on a source of this size, as a decoder that gives up. */
+    fail(source: Blob) {
+      failing.add(source);
+    },
+  };
+}

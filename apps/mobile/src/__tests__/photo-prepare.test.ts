@@ -9,7 +9,9 @@ import { type PhotoEncoder, type PhotoTools, preparePhoto } from "../photos/prep
 const contentId = (data: Uint8Array) => `id-${data.length}-${data[data.length - 1] ?? 0}`;
 
 /** An encoder that records what it got and writes what `write` makes of the crop. */
-function encoder(write: (crop: Crop) => { bytes: Uint8Array; width: number; height: number }) {
+function encoder(
+  write: (crop: Crop) => { bytes: Uint8Array<ArrayBuffer>; width: number; height: number },
+) {
   const got: { mediaType: string; size: number }[] = [];
   const released: number[] = [];
   const encode: PhotoEncoder = async (source, mediaType, crop) => {

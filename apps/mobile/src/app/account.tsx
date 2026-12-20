@@ -17,7 +17,17 @@ import { storesFor, useSnapshot } from "../state/accountStores";
 export default function AccountScreen() {
   const { state, actions } = useSession();
   if (state.status !== "signed_in") return null;
-  return <SignedInDevice state={state} signOut={() => void actions.signOut()} />;
+  const signOut = async () => {
+    const { draft } = storesFor(state.api);
+    // The composer's pending post is given up first, while the hub still
+    // accepts this device's deletions.
+    await actions.signOut(async () => {
+      const gate = await draft.beforeSignOut();
+      return gate.ok ? null : gate.problem;
+    });
+    if (actions.getState().status === "signed_in") draft.signOutFailed();
+  };
+  return <SignedInDevice state={state} signOut={() => void signOut()} />;
 }
 
 function SignedInDevice({
@@ -29,11 +39,10 @@ function SignedInDevice({
 }) {
   const intl = useIntl();
   const router = useRouter();
-  // A signed post whose fate the hub has not told yet. Signing out drops
-  // it with the account's stores, so the question says so, and closes if
-  // that changes while it is open.
-  const { kind } = useSnapshot(storesFor(state.api).draft).sending;
-  const atStake = kind !== "idle" && kind !== "published";
+  // A post the composer began to publish. Signing out gives it up at the
+  // hub first, so the question says so, and closes if that changes while
+  // it is open.
+  const atStake = useSnapshot(storesFor(state.api).draft).pending !== "none";
   const { confirming, ask, cancel, trigger } = useConfirmation(atStake);
   const running = state.busy;
   const busy = running !== null;

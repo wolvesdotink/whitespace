@@ -1,30 +1,117 @@
 // The post being written. It lives in memory for as long as the account is
 // signed in on this tab, so leaving the create tab keeps it; a reload loses
-// it (see the app README, "Decisions").
+// it (see the app README, "Decisions"). This store is the one owner of the
+// draft the person edits, of the copies of its photos and their addresses,
+// and of the pending post that `publishPost` advances.
 
-import type { AccountApi, SignedText } from "../session/controller";
-import type { Problem } from "../session/problems";
+import type {
+  AspectRatioCode,
+  PendingPost,
+  PublishProgress,
+  PublishResult,
+  RetryReason,
+  SavePending,
+} from "@whitespace/crypto";
+import type { MessageId } from "@whitespace/i18n";
+import { type ComposeProblem, type NamedPhoto, placeOf } from "../compose/refusals";
+import type { PhotoPrep, PhotoRefusal, PickedPhoto } from "../photos/prepare";
+import type { AccountApi, ComposedPhoto } from "../session/controller";
+import { type Problem, problemOf } from "../session/problems";
 
-export type Sending =
-  /** Nothing in flight. `problem` is why the last send was refused, until the text changes. */
-  | { readonly kind: "idle"; readonly problem: Problem | null }
-  /** A post signed now and sent for the first time. */
-  | { readonly kind: "sending"; readonly post: SignedText }
+/**
+ * The most photos a post holds: the posts protocol allows 32 blocks
+ * (section 16), and one stays free for the text, so a person who picked
+ * the most photos can still write. Picked files past it are left out.
+ */
+export const MAX_PHOTOS = 31;
+
+/**
+ * How many runs in a row the store starts by itself after `retry`. Then it
+ * waits for the person ("Try again"), so a device that stays offline does
+ * not send for ever.
+ */
+export const AUTO_RETRIES = 5;
+
+/**
+ * The longest wait the store schedules by itself. A hub that asks for more,
+ * as a rate limit of many minutes does, gets a "Try again" instead of a
+ * timer the person cannot see end.
+ */
+export const MAX_AUTO_WAIT_MS = 15 * 60_000;
+
+/**
+ * The wait before the `streak`-th automatic run after a retry without a
+ * time of its own, such as a lost connection: 5 seconds, doubling, at most
+ * a minute. The five runs of `AUTO_RETRIES` take 5 + 10 + 20 + 40 + 60
+ * seconds, a little over two minutes, before the store stops by itself.
+ */
+export function backoff(streak: number): number {
+  return Math.min(60_000, 5_000 * 2 ** Math.max(0, streak - 1));
+}
+
+/** The copy of a photo that the post publishes, once the platform made it. */
+export type PhotoCopy =
+  | { readonly kind: "making" }
+  | {
+      readonly kind: "ready";
+      readonly contentId: string;
+      readonly size: number;
+      readonly mediaType: string;
+      readonly width: number;
+      readonly height: number;
+      /** The frame the copy has: the one chosen, or the nearest one. */
+      readonly aspect: AspectRatioCode;
+      /** Where the screen draws the copy, until the photo leaves the draft. */
+      readonly uri: string;
+    };
+
+export type DraftPhoto = {
+  /** The photo's own name in this draft, for lists and focus. */
+  readonly key: string;
+  /** The picked file's name, for what the composer says about it. */
+  readonly name: string;
+  /** The frame the person chose, or `null` for the one nearest to the photo's shape. */
+  readonly aspect: AspectRatioCode | null;
+  /** As typed; the session constructs it before it signs. */
+  readonly altText: string;
+  readonly copy: PhotoCopy;
+};
+
+/** A picked file that did not become a photo of the post. */
+export type PickRefusal = {
+  /** The key the file had as a photo of the draft. */
+  readonly key: string;
+  readonly name: string;
+  readonly refusal: PhotoRefusal | { readonly kind: "duplicate" };
+};
+
+export type Publishing =
+  /** Nothing runs, and the draft is open. `problem` is why the last try ended, until the draft changes. */
+  | { readonly kind: "open"; readonly problem: ComposeProblem | null }
+  /** A run of `publishPost` is under way. */
+  | { readonly kind: "sending"; readonly progress: PublishProgress | null }
   /**
-   * The answer was lost: the hub may or may not have the post. The signed
-   * post is kept, and sending again sends exactly it, so the hub publishes
-   * it at most once. Only the hub taking the post, the hub saying it
-   * deleted it, or the hub answering that it has no post with the kept
-   * post's id leaves this state; any other refusal keeps the post and
-   * replaces `problem`. The text stays as it was signed until then.
+   * A run stopped and can go on unchanged. The store starts the next one
+   * by itself at `dueAt` (milliseconds of its clock), or, once `dueAt` is
+   * `null`, when the person asks.
    */
-  | { readonly kind: "unknown"; readonly post: SignedText; readonly problem: Problem }
-  /** The kept post of `unknown`, sent again. */
-  | { readonly kind: "resending"; readonly post: SignedText }
-  /** The person chose to edit: the app asks the hub whether it has the kept post. */
-  | { readonly kind: "checking"; readonly post: SignedText }
-  /** The hub took the last post, and the text is empty again. Typing leaves this state. */
+  | { readonly kind: "waiting"; readonly reason: RetryReason; readonly dueAt: number | null }
+  /**
+   * The hub refused, or the person stopped, while it may hold the signed
+   * post: only sending the same post again or giving it up goes on.
+   */
+  | { readonly kind: "kept"; readonly problem: ComposeProblem | null }
+  /** The person chose to edit: the app gives the pending post up at the hub first. */
+  | { readonly kind: "checking" }
+  /** The hub took the last post, and the draft is empty again. Editing leaves this state. */
   | { readonly kind: "published" };
+
+/**
+ * What the pending post holds, read from it whenever it changes:
+ * nothing; a value with no signed post; a signed post the hub may hold;
+ * or a value given up whose abandon has not finished.
+ */
+export type PendingKind = "none" | "unsigned" | "signed" | "abandoning";
 
 export type Draft = {
   readonly text: string;
@@ -33,36 +120,98 @@ export type Draft = {
    * the person chooses: the composer then offers the device's language.
    */
   readonly language: string | null | undefined;
-  readonly sending: Sending;
+  /** The photos in the post's order. */
+  readonly photos: readonly DraftPhoto[];
+  /** The files of the last pick that did not become photos. */
+  readonly refused: readonly PickRefusal[];
+  /** How many files of the last pick were left out past `MAX_PHOTOS`. */
+  readonly leftOut: number;
+  readonly publishing: Publishing;
+  readonly pending: PendingKind;
 };
 
-const EMPTY: Draft = { text: "", language: undefined, sending: { kind: "idle", problem: null } };
+/** The one pending post, with the compare and set of `SavePending` (`MemoryPendingStore`). */
+export type PendingStore = {
+  readonly value: PendingPost | null;
+  put(pending: PendingPost): PendingPost;
+  clear(): void;
+  readonly save: SavePending;
+};
 
-/** Problems after which the hub may hold the post: nothing or no readable answer came back. */
-function outcomeUnknown(problem: Problem): boolean {
-  return problem.kind === "unreachable" || problem.kind === "server";
-}
+/** What the store tells the rest of the account's screens. */
+export type DraftEvents = {
+  /** The hub took a post. */
+  readonly published: () => void;
+  /** The hub may hold a post this device sent: the own timeline should read again. */
+  readonly mayHold: () => void;
+  /** Says something to screen readers once. */
+  readonly say: (message: MessageId) => void;
+};
 
-/**
- * Where a refused send leaves the post. A post sent for the first time
- * that the hub refused with a readable answer is not on the hub. A post
- * whose outcome was unknown stays unknown: a refusal of the copy says
- * nothing about the first send.
- */
-function afterRefusal(from: "sending" | "resending", post: SignedText, problem: Problem): Sending {
-  if (from === "sending" && !outcomeUnknown(problem)) return { kind: "idle", problem };
-  return { kind: "unknown", post, problem };
-}
+/** The store's clock and timer, the platform's by default and fakes in tests. */
+export type DraftClock = {
+  readonly now: () => number;
+  /** Calls `run` after `ms` milliseconds, unless the returned function is called first. */
+  readonly after: (ms: number, run: () => void) => () => void;
+};
+
+const platformClock: DraftClock = {
+  now: () => Date.now(),
+  after: (ms, run) => {
+    const handle = setTimeout(run, ms);
+    return () => clearTimeout(handle);
+  },
+};
+
+const EMPTY: Omit<Draft, "pending"> = {
+  text: "",
+  language: undefined,
+  photos: [],
+  refused: [],
+  leftOut: 0,
+  publishing: { kind: "open", problem: null },
+};
+
+const OPEN: Publishing = { kind: "open", problem: null };
+
+/** What a sign-out learns from giving up the pending post first. */
+export type SignOutGate = { readonly ok: true } | { readonly ok: false; readonly problem: Problem };
 
 export class DraftStore {
-  #draft: Draft = EMPTY;
+  #draft: Draft = { ...EMPTY, pending: "none" };
   readonly #listeners = new Set<() => void>();
   readonly #api: AccountApi;
-  readonly #onPublished: () => void;
+  readonly #events: DraftEvents;
+  readonly #clock: DraftClock;
+  readonly #pending: PendingStore;
+  /** The picked file of each photo, for a copy in another frame. Never uploaded. */
+  readonly #sources = new Map<string, Blob>();
+  /** The copy of each photo by key: the bytes `publishPost` asks for, and the address to free. */
+  readonly #copies = new Map<string, { readonly blob: Blob; readonly release: () => void }>();
+  /** The copy each photo waits for: a newer request for the same photo wins. */
+  readonly #making = new Map<string, number>();
+  #copyQueue: Promise<void> = Promise.resolve();
+  #made = 0;
+  #keys = 0;
+  #abort: AbortController | null = null;
+  #running: Promise<void> = Promise.resolve();
+  #cancelTimer: (() => void) | null = null;
+  /** Automatic runs in a row since the person last acted. */
+  #streak = 0;
+  /** A sign-out is giving the pending post up: nothing new may start. */
+  #signingOut = false;
+  #ended = false;
 
-  constructor(api: AccountApi, onPublished: () => void) {
+  constructor(
+    api: AccountApi,
+    events: DraftEvents,
+    pending: PendingStore,
+    clock: DraftClock = platformClock,
+  ) {
     this.#api = api;
-    this.#onPublished = onPublished;
+    this.#events = events;
+    this.#pending = pending;
+    this.#clock = clock;
   }
 
   getSnapshot = (): Draft => this.#draft;
@@ -72,99 +221,544 @@ export class DraftStore {
     return () => this.#listeners.delete(listener);
   };
 
-  #set(draft: Draft): void {
-    this.#draft = draft;
+  #set(next: Omit<Draft, "pending">): void {
+    const value = this.#pending.value;
+    const pending: PendingKind =
+      value === null
+        ? "none"
+        : value.abandoned
+          ? "abandoning"
+          : value.post !== null
+            ? "signed"
+            : "unsigned";
+    this.#draft = { ...next, pending };
     for (const listener of this.#listeners) listener();
   }
 
-  /** Whether the text is open to change: nothing is in flight or kept. */
-  #open(): boolean {
-    const { kind } = this.#draft.sending;
-    return kind === "idle" || kind === "published";
+  #publishing(publishing: Publishing): void {
+    this.#set({ ...this.#draft, publishing });
   }
 
-  /** Changes the text. Ignored while a post is in flight or its outcome is unknown. */
+  /** Whether the person may change the draft: nothing runs, waits or is kept. */
+  #open(): boolean {
+    const { kind } = this.#draft.publishing;
+    return !this.#ended && !this.#signingOut && (kind === "open" || kind === "published");
+  }
+
+  /** The draft with a change of the person's: the last problem and "published" go. */
+  #edit(change: Partial<Omit<Draft, "pending" | "publishing">>): void {
+    this.#set({ ...this.#draft, ...change, publishing: OPEN });
+  }
+
   setText(text: string): void {
-    if (!this.#open()) return;
-    this.#set({ ...this.#draft, text, sending: { kind: "idle", problem: null } });
+    if (this.#open()) this.#edit({ text });
   }
 
   setLanguage(language: string | null): void {
+    if (this.#open()) this.#edit({ language });
+  }
+
+  setAltText(key: string, altText: string): void {
     if (!this.#open()) return;
-    this.#set({ ...this.#draft, language });
+    this.#edit({ photos: this.#draft.photos.map((p) => (p.key === key ? { ...p, altText } : p)) });
   }
 
   /**
-   * After a lost answer: asks the hub for the kept post before the text
-   * opens, since an edited post would be a second one. If the hub has it,
-   * it is published and the draft empties (`readOwnPost` answers only with
-   * the verified post asked for); if the hub answers that it has
-   * no such post, the text opens. Any other answer says nothing about the
-   * post: the draft stays `unknown` with the problem.
+   * Adds picked files after the photos the draft holds, up to
+   * `MAX_PHOTOS`, and makes their copies one at a time, in the order
+   * picked: a file the copy refuses leaves the draft and joins `refused`.
+   * Nothing is sent: the copies stay on this device until the person
+   * publishes.
    */
-  async edit(): Promise<void> {
-    const { sending } = this.#draft;
-    if (sending.kind !== "unknown") return;
-    const { post } = sending;
-    this.#set({ ...this.#draft, sending: { kind: "checking", post } });
-    const answer = await this.#api.readOwnPost(post.postId);
-    if (!answer.ok) {
-      this.#set({ ...this.#draft, sending: { kind: "unknown", post, problem: answer.problem } });
-    } else if (answer.value === null) {
-      this.#set({ ...this.#draft, sending: { kind: "idle", problem: null } });
-    } else {
-      this.#published();
+  addPhotos(picked: readonly PickedPhoto[]): Promise<void> {
+    if (!this.#open() || this.#api.photos === undefined) return Promise.resolve();
+    const room = Math.max(0, MAX_PHOTOS - this.#draft.photos.length);
+    const taken = picked.slice(0, room);
+    const added = taken.map((file): DraftPhoto => {
+      this.#keys += 1;
+      const key = `photo-${this.#keys}`;
+      this.#sources.set(key, file.blob);
+      return { key, name: file.name, aspect: null, altText: "", copy: { kind: "making" } };
+    });
+    this.#edit({
+      photos: [...this.#draft.photos, ...added],
+      refused: [],
+      leftOut: picked.length - taken.length,
+    });
+    return Promise.all(added.map((photo) => this.#queueCopy(photo.key))).then(() => {});
+  }
+
+  /** Makes the photo's copy in the frame `aspect` instead, from the picked file. */
+  setAspect(key: string, aspect: AspectRatioCode): Promise<void> {
+    const photo = this.#draft.photos.find((p) => p.key === key);
+    if (!this.#open() || photo === undefined) return Promise.resolve();
+    if (photo.copy.kind === "ready" && photo.copy.aspect === aspect && photo.aspect === aspect) {
+      return Promise.resolve();
     }
+    this.#release(key);
+    this.#edit({
+      photos: this.#draft.photos.map((p) =>
+        p.key === key ? { ...p, aspect, copy: { kind: "making" } } : p,
+      ),
+    });
+    return this.#queueCopy(key);
   }
 
-  #published(): void {
-    this.#set({ ...EMPTY, language: this.#draft.language, sending: { kind: "published" } });
-    this.#onPublished();
+  /** Moves a photo one place towards the start (`-1`) or the end (`1`) of the post. */
+  movePhoto(key: string, step: -1 | 1): void {
+    if (!this.#open()) return;
+    const photos = [...this.#draft.photos];
+    const from = photos.findIndex((p) => p.key === key);
+    const to = from + step;
+    const moved = photos[from];
+    const other = photos[to];
+    if (moved === undefined || other === undefined) return;
+    photos[from] = other;
+    photos[to] = moved;
+    this.#edit({ photos });
+  }
+
+  removePhoto(key: string): void {
+    if (!this.#open()) return;
+    this.#release(key);
+    this.#sources.delete(key);
+    this.#making.delete(key);
+    this.#edit({ photos: this.#draft.photos.filter((p) => p.key !== key) });
+  }
+
+  #queueCopy(key: string): Promise<void> {
+    this.#made += 1;
+    const ticket = this.#made;
+    this.#making.set(key, ticket);
+    this.#copyQueue = this.#copyQueue.then(() => this.#makeCopy(key, ticket));
+    return this.#copyQueue;
+  }
+
+  async #makeCopy(key: string, ticket: number): Promise<void> {
+    const source = this.#sources.get(key);
+    const kit = this.#api.photos;
+    const wanted = () =>
+      !this.#ended &&
+      this.#making.get(key) === ticket &&
+      this.#draft.photos.some((p) => p.key === key);
+    if (source === undefined || kit === undefined || !wanted()) return;
+    const aspect = this.#draft.photos.find((p) => p.key === key)?.aspect ?? null;
+    let prep: PhotoPrep;
+    try {
+      prep = await kit.prepare(source, aspect);
+    } catch {
+      prep = { ok: false, refusal: { kind: "undecodable" } };
+    }
+    if (!wanted()) {
+      if (prep.ok) prep.photo.release();
+      return;
+    }
+    this.#making.delete(key);
+    const photo = this.#draft.photos.find((p) => p.key === key);
+    if (photo === undefined) return;
+    const duplicate =
+      prep.ok &&
+      this.#draft.photos.some(
+        (p) =>
+          p.key !== key && p.copy.kind === "ready" && p.copy.contentId === prep.photo.contentId,
+      );
+    if (!prep.ok || duplicate) {
+      if (prep.ok) prep.photo.release();
+      this.#sources.delete(key);
+      const refusal: PickRefusal["refusal"] = prep.ok ? { kind: "duplicate" } : prep.refusal;
+      // Not an edit: a refusal the platform found does not clear the last
+      // problem, nor the published state, which only the person's changes do.
+      this.#set({
+        ...this.#draft,
+        photos: this.#draft.photos.filter((p) => p.key !== key),
+        refused: [...this.#draft.refused, { key, name: photo.name, refusal }],
+      });
+      return;
+    }
+    const made = prep.photo;
+    this.#copies.set(key, { blob: made.blob, release: made.release });
+    this.#set({
+      ...this.#draft,
+      photos: this.#draft.photos.map((p) =>
+        p.key === key
+          ? {
+              ...p,
+              copy: {
+                kind: "ready",
+                contentId: made.contentId,
+                size: made.size,
+                mediaType: made.mediaType,
+                width: made.width,
+                height: made.height,
+                aspect: made.aspect,
+                uri: made.uri,
+              },
+            }
+          : p,
+      ),
+    });
+  }
+
+  #release(key: string): void {
+    this.#copies.get(key)?.release();
+    this.#copies.delete(key);
+  }
+
+  /** The bytes `publishPost` asks for: the copy with this content id, never a picked file. */
+  #bytesOf = async (contentId: string): Promise<Blob> => {
+    for (const photo of this.#draft.photos) {
+      if (photo.copy.kind === "ready" && photo.copy.contentId === contentId) {
+        const copy = this.#copies.get(photo.key);
+        if (copy !== undefined) return copy.blob;
+      }
+    }
+    throw new Error("no copy holds these bytes");
+  };
+
+  #named(): NamedPhoto[] {
+    return this.#draft.photos.flatMap((p) =>
+      p.copy.kind === "ready" ? [{ key: p.key, contentId: p.copy.contentId }] : [],
+    );
+  }
+
+  #composed(): ComposedPhoto[] {
+    return this.#draft.photos.flatMap((p) =>
+      p.copy.kind === "ready"
+        ? [
+            {
+              contentId: p.copy.contentId,
+              size: p.copy.size,
+              mediaType: p.copy.mediaType,
+              width: p.copy.width,
+              height: p.copy.height,
+              aspect: p.copy.aspect,
+              altText: p.altText,
+            },
+          ]
+        : [],
+    );
   }
 
   /**
-   * Signs the text with `language` and sends it, or sends the kept post
-   * again after a lost answer. Resolves `true` once the hub has the post.
+   * Publishes the draft with `language`, or goes on with the pending post
+   * after a wait or a refusal while the hub may hold it ("Send again").
+   * The first time it makes the pending post; after a refusal that left no
+   * signed post it makes the next value of the same one (`revisePost`), so
+   * what the provider holds of the photos that stay is not uploaded again.
+   * Resolves `true` once the hub took the post.
    */
-  async send(language: string | null): Promise<boolean> {
-    const { sending, text } = this.#draft;
-    let next: Extract<Sending, { kind: "sending" | "resending" }>;
-    switch (sending.kind) {
-      case "unknown":
-        next = { kind: "resending", post: sending.post };
-        break;
-      case "idle":
+  async publish(language: string | null): Promise<boolean> {
+    const { publishing } = this.#draft;
+    switch (publishing.kind) {
+      case "open":
       case "published": {
-        const signed = this.#api.signText(text, language);
-        if (!signed.ok) {
-          this.#set({ ...this.#draft, sending: { kind: "idle", problem: signed.problem } });
+        if (!this.#open()) return false;
+        if (this.#draft.photos.some((p) => p.copy.kind === "making")) return false;
+        const held = this.#pending.value;
+        const from = held !== null && !held.abandoned ? held : null;
+        const prepared = this.#api.preparePost(
+          { text: this.#draft.text, language, photos: this.#composed() },
+          from,
+        );
+        if (!prepared.ok) {
+          const { code, block } = prepared.fault;
+          this.#publishing({ kind: "open", problem: placeOf(code, block, [], this.#named()) });
           return false;
         }
-        next = { kind: "sending", post: signed.value };
+        if (from === null) this.#pending.put(prepared.pending);
+        else if (!(await this.#pending.save(prepared.pending))) {
+          this.#publishing({
+            kind: "open",
+            problem: { at: "screen", problem: { kind: "unexpected" } },
+          });
+          return false;
+        }
         this.#set({ ...this.#draft, language });
         break;
       }
+      case "waiting":
+      case "kept":
+        if (this.#ended || this.#signingOut || this.#draft.pending === "abandoning") return false;
+        break;
       case "sending":
-      case "resending":
       case "checking":
         return false;
     }
-    this.#set({ ...this.#draft, sending: next });
-    const answer = await this.#api.publish(next.post);
-    if (answer.ok) {
-      this.#published();
-      return true;
+    this.#streak = 0;
+    return this.#run();
+  }
+
+  /** While a run waits for its time: starts it now. */
+  tryNow(): Promise<boolean> {
+    if (this.#draft.publishing.kind !== "waiting") return Promise.resolve(false);
+    // The pending post carries its language; a run does not read it again.
+    return this.publish(null);
+  }
+
+  /**
+   * Stops a run, or the wait for the next one, while the hub cannot hold
+   * the post yet. The draft opens again, and the uploads the provider holds
+   * count for the next try.
+   */
+  stop(): void {
+    const { publishing } = this.#draft;
+    if (this.#draft.pending === "signed") return;
+    if (publishing.kind === "sending") this.#abort?.abort();
+    if (publishing.kind === "waiting") {
+      this.#stopTimer();
+      this.#publishing(OPEN);
     }
-    if (answer.problem.kind === "post_deleted") {
-      // The post was published and deleted since: nothing is left to send.
-      this.#set({
-        ...EMPTY,
-        language: this.#draft.language,
-        sending: { kind: "idle", problem: answer.problem },
-      });
-      return false;
+  }
+
+  async #run(): Promise<boolean> {
+    const pending = this.#pending.value;
+    if (pending === null) return false;
+    this.#stopTimer();
+    const controller = new AbortController();
+    this.#abort = controller;
+    this.#publishing({ kind: "sending", progress: null });
+    const run = this.#api.publishPost({
+      pending,
+      save: this.#pending.save,
+      bytes: this.#bytesOf,
+      signal: controller.signal,
+      onProgress: (progress) => {
+        if (this.#abort === controller && !this.#ended) {
+          this.#publishing({ kind: "sending", progress });
+        }
+      },
+    });
+    this.#running = run.then(
+      () => {},
+      () => {},
+    );
+    let result: PublishResult;
+    try {
+      result = await run;
+    } catch {
+      result = {
+        kind: "refused",
+        pending: this.#pending.value ?? pending,
+        refusal: { code: "unexpected", objects: [], block: null },
+      };
+    } finally {
+      if (this.#abort === controller) this.#abort = null;
     }
-    this.#set({ ...this.#draft, sending: afterRefusal(next.kind, next.post, answer.problem) });
-    return false;
+    if (this.#ended || this.#signingOut) return false;
+    return this.#after(result);
+  }
+
+  #after(result: PublishResult): boolean {
+    switch (result.kind) {
+      case "published":
+        this.#published();
+        return true;
+      case "retry": {
+        if (result.pending.post !== null) this.#events.mayHold();
+        this.#streak += 1;
+        const wait = result.after === null ? backoff(this.#streak) : result.after * 1000;
+        const automatic = this.#streak <= AUTO_RETRIES && wait <= MAX_AUTO_WAIT_MS;
+        if (this.#streak === 1) this.#events.say("compose.paused");
+        const dueAt = automatic ? this.#clock.now() + wait : null;
+        if (automatic) {
+          this.#cancelTimer = this.#clock.after(wait, () => {
+            this.#cancelTimer = null;
+            if (this.#draft.publishing.kind === "waiting") void this.#run();
+          });
+        }
+        this.#publishing({ kind: "waiting", reason: result.reason, dueAt });
+        return false;
+      }
+      case "refused": {
+        const { code, block, objects } = result.refusal;
+        const problem = placeOf(code, block, objects, this.#named());
+        if (code === "post_deleted") {
+          // Published once and deleted since: nothing is left to send.
+          this.#clear();
+          this.#publishing({ kind: "open", problem });
+        } else if (result.pending.post !== null) {
+          this.#events.mayHold();
+          this.#publishing({ kind: "kept", problem });
+        } else {
+          this.#publishing({ kind: "open", problem });
+        }
+        return false;
+      }
+      case "aborted":
+        this.#publishing(result.pending.post !== null ? { kind: "kept", problem: null } : OPEN);
+        return false;
+      case "abandoned":
+        // The hub deleted the manifest of this value: the next try starts anew.
+        this.#pending.clear();
+        this.#publishing({
+          kind: "open",
+          problem: { at: "screen", problem: { kind: "unexpected" } },
+        });
+        return false;
+      case "superseded":
+        // An abandon took the value; it sets the state.
+        return false;
+    }
+  }
+
+  #stopTimer(): void {
+    this.#cancelTimer?.();
+    this.#cancelTimer = null;
+  }
+
+  /** Empties the draft and frees every copy, keeping the language the person chose. */
+  #clear(): void {
+    this.#pending.clear();
+    for (const key of this.#copies.keys()) this.#release(key);
+    this.#sources.clear();
+    this.#making.clear();
+    this.#set({ ...EMPTY, language: this.#draft.language });
+  }
+
+  #published(): void {
+    this.#clear();
+    this.#publishing({ kind: "published" });
+    this.#events.published();
+  }
+
+  /**
+   * "Edit the post", while the hub may hold the signed post: gives the
+   * pending post up first (`abandonPost`), since an edited post would be a
+   * second one. If the hub has the post, it stays published and the draft
+   * empties. If the hub holds none and no copy can still arrive, the draft
+   * opens as it was. Otherwise the post stays kept with the reason.
+   */
+  async edit(): Promise<void> {
+    const { publishing } = this.#draft;
+    if (
+      (publishing.kind !== "waiting" && publishing.kind !== "kept") ||
+      this.#draft.pending === "none" ||
+      this.#signingOut
+    ) {
+      return;
+    }
+    const pending = this.#pending.value;
+    if (pending === null) return;
+    this.#stopTimer();
+    this.#publishing({ kind: "checking" });
+    const answer = await this.#api.abandonPost({ pending, save: this.#pending.save });
+    if (this.#ended || this.#signingOut) return;
+    switch (answer.kind) {
+      case "abandoned":
+        this.#pending.clear();
+        this.#publishing(OPEN);
+        // The warning leaves and the fields unlock, which nothing says aloud.
+        this.#events.say("compose.absent");
+        return;
+      case "published":
+        this.#published();
+        return;
+      case "in_flight":
+        this.#publishing({
+          kind: "kept",
+          problem: { at: "screen", problem: this.#settling(answer.after) },
+        });
+        return;
+      case "retry":
+        this.#publishing({
+          kind: "kept",
+          problem: {
+            at: "screen",
+            problem:
+              answer.error === null ? { kind: "unreachable" } : problemOf(answer.error, "signed"),
+          },
+        });
+        return;
+      case "device_not_accepted":
+        this.#publishing({
+          kind: "kept",
+          problem: { at: "screen", problem: { kind: "device_not_accepted" } },
+        });
+        return;
+      case "superseded":
+        this.#publishing({
+          kind: "kept",
+          problem: { at: "screen", problem: { kind: "unexpected" } },
+        });
+        return;
+    }
+  }
+
+  #settling(after: number): Problem {
+    return { kind: "post_settling", retryAt: Math.ceil(this.#clock.now() / 1000) + after };
+  }
+
+  /**
+   * Before this device signs out: stops a run and gives the pending post up
+   * at the hub, since after the sign-out the hub refuses this device's
+   * deletions and a registered manifest would stay at the hub. Answers
+   * whether the sign-out may go on: it may when nothing is pending, when
+   * the abandon ended, when the hub has the post, and when the hub no
+   * longer accepts this device, which then can give up nothing anyway. A
+   * copy that may still arrive, or an abandon that failed, stops the
+   * sign-out with the reason, and the composer keeps the post.
+   */
+  async beforeSignOut(): Promise<SignOutGate> {
+    if (this.#ended) return { ok: true };
+    this.#signingOut = true;
+    this.#stopTimer();
+    this.#abort?.abort();
+    await this.#running;
+    // A run stopped here ends unread, so the state is set from what is left.
+    const stay = (problem: Problem): SignOutGate => {
+      this.#signingOut = false;
+      this.#publishing({ kind: "kept", problem: { at: "screen", problem } });
+      return { ok: false, problem };
+    };
+    const go = (): SignOutGate => {
+      this.#publishing(OPEN);
+      return { ok: true };
+    };
+    // A save that answers false means a newer value: abandon that one.
+    for (let tries = 0; tries < 3; tries += 1) {
+      const pending = this.#pending.value;
+      if (pending === null) return go();
+      const answer = await this.#api.abandonPost({ pending, save: this.#pending.save });
+      switch (answer.kind) {
+        case "abandoned":
+          this.#pending.clear();
+          return go();
+        case "published":
+          this.#clear();
+          this.#publishing({ kind: "published" });
+          return { ok: true };
+        case "device_not_accepted":
+          return go();
+        case "in_flight":
+          return stay(this.#settling(answer.after));
+        case "retry":
+          return stay(
+            answer.error === null ? { kind: "unreachable" } : problemOf(answer.error, "signed"),
+          );
+        case "superseded":
+          break;
+      }
+    }
+    return stay({ kind: "unexpected" });
+  }
+
+  /** A sign-out that did not go through: the composer acts again. */
+  signOutFailed(): void {
+    this.#signingOut = false;
+    this.#set({ ...this.#draft });
+  }
+
+  /**
+   * Ends the store with the session that made it: stops any run and timer
+   * and frees every copy's address. The pending post leaves with the
+   * page's memory.
+   */
+  end(): void {
+    this.#ended = true;
+    this.#stopTimer();
+    this.#abort?.abort();
+    for (const key of this.#copies.keys()) this.#release(key);
+    this.#sources.clear();
+    this.#making.clear();
   }
 }

@@ -230,34 +230,6 @@ it("turns a taken handle into a field problem", async () => {
   second.dispose();
 });
 
-it("refuses another post of the account served for the one asked for", async () => {
-  const browser = newBrowser();
-  const env = environment(browser);
-  // A hub that answers the read of one post with another verified post of
-  // the same account.
-  let swap: { asked: string; served: string } | null = null;
-  const controller = new SessionController({
-    ...env,
-    fetch: (input, init) =>
-      env.fetch(swap === null ? input : input.replace(swap.asked, swap.served), init),
-  });
-  await controller.start();
-  await controller.create();
-  const state = controller.getState();
-  if (state.status !== "signed_in") throw new Error(state.status);
-  const asked = state.api.signText("The one asked for.", "en");
-  const served = state.api.signText("Another one.", "en");
-  if (!asked.ok || !served.ok) throw new Error("signing failed");
-  expect(await state.api.publish(asked.value)).toEqual({ ok: true, value: null });
-  expect(await state.api.publish(served.value)).toEqual({ ok: true, value: null });
-  swap = { asked: `/posts/${asked.value.postId}`, served: `/posts/${served.value.postId}` };
-  expect(await state.api.readOwnPost(asked.value.postId)).toEqual({
-    ok: false,
-    problem: { kind: "unexpected" },
-  });
-  controller.dispose();
-});
-
 it("publishes the same signed post once, however often it is sent, and never after a deletion", async () => {
   const browser = newBrowser();
   const statuses: number[] = [];
@@ -276,30 +248,34 @@ it("publishes the same signed post once, however often it is sent, and never aft
   await controller.create();
   const state = controller.getState();
   if (state.status !== "signed_in") throw new Error(state.status);
-  const signed = state.api.signText("Sent twice, published once.", "en");
-  if (!signed.ok) throw new Error(signed.problem.kind);
+  const store = state.api.pendingStore();
+  const prepared = state.api.preparePost(
+    { text: "Sent twice, published once.", language: "en", photos: [] },
+    null,
+  );
+  if (!prepared.ok) throw new Error(prepared.fault.code);
+  store.put(prepared.pending);
+  const run = () => {
+    const pending = store.value;
+    if (pending === null) throw new Error("the pending post is gone");
+    return state.api.publishPost({
+      pending,
+      save: store.save,
+      bytes: async () => {
+        throw new Error("a text post asks for no bytes");
+      },
+    });
+  };
 
-  expect(await state.api.publish(signed.value)).toEqual({ ok: true, value: null });
-  expect(await state.api.publish(signed.value)).toEqual({ ok: true, value: null });
+  const first = await run();
+  if (first.kind !== "published") throw new Error(first.kind);
+  expect(await run()).toMatchObject({ kind: "published", postId: first.postId });
   // 201 for the first, 200 with the first record for the copy.
   expect(statuses).toEqual([201, 200]);
   const posts = await state.api.readPosts(null);
-  expect(posts.ok && posts.value.posts.map((post) => post.id)).toEqual([signed.value.postId]);
-  // The read "Edit the post" makes after a lost answer finds it, verified.
-  expect(await state.api.readOwnPost(signed.value.postId)).toMatchObject({
-    ok: true,
-    value: {
-      kind: "text",
-      id: signed.value.postId,
-      parts: [{ kind: "text", text: "Sent twice, published once." }],
-    },
-  });
+  expect(posts.ok && posts.value.posts.map((post) => post.id)).toEqual([first.postId]);
 
-  expect(await state.api.deletePost(signed.value.postId)).toEqual({ ok: true, value: null });
-  expect(await state.api.readOwnPost(signed.value.postId)).toEqual({ ok: true, value: null });
-  expect(await state.api.publish(signed.value)).toEqual({
-    ok: false,
-    problem: { kind: "post_deleted" },
-  });
+  expect(await state.api.deletePost(first.postId)).toEqual({ ok: true, value: null });
+  expect(await run()).toMatchObject({ kind: "refused", refusal: { code: "post_deleted" } });
   controller.dispose();
 });

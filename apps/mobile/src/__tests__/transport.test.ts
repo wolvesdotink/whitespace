@@ -10,6 +10,7 @@ import {
   PUBLISH_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
   timedFetch,
+  uploadTimeout,
 } from "../session/transport";
 
 /** A fetch that never answers, and rejects as browsers do when its signal aborts. */
@@ -53,6 +54,7 @@ describe("timedFetch", () => {
     ["DELETE", "https://hub.example/posts/abc", REQUEST_TIMEOUT_MS],
     ["PUT", "https://hub.example/profiles/me", REQUEST_TIMEOUT_MS],
     ["PUT", "https://hub.example/posts/abc", PUBLISH_TIMEOUT_MS],
+    ["POST", "https://provider.example/v1/uploads", uploadTimeout(0)],
     ["POST", `https://hub.example/identity/accounts/${"a".repeat(32)}/export`, EXPORT_TIMEOUT_MS],
     [
       "POST",
@@ -63,6 +65,25 @@ describe("timedFetch", () => {
     const { fetch, signals } = hanging();
     const outcome = timedFetch(undefined, fetch)(url, { method }).catch((error: unknown) => error);
     await jest.advanceTimersByTimeAsync(limit - 1);
+    expect(signals[0]?.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(await outcome).toMatchObject({ name: "AbortError" });
+  });
+
+  it("gives an upload 30 seconds and one more second for each 8 KiB of its body", async () => {
+    expect(uploadTimeout(0)).toBe(30_000);
+    expect(uploadTimeout(8192)).toBe(31_000);
+    expect(uploadTimeout(8193)).toBe(31_001);
+    // A copy of the longest side, about 2 MB, still has over four minutes.
+    expect(uploadTimeout(2_000_000)).toBeGreaterThan(4 * 60_000);
+    const { fetch, signals } = hanging();
+    const body = new Uint8Array(81_920);
+    const outcome = timedFetch(undefined, fetch)("https://provider.example/v1/uploads", {
+      method: "POST",
+      body,
+    }).catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(40_000 - 1);
     expect(signals[0]?.aborted).toBe(false);
     await jest.advanceTimersByTimeAsync(1);
     expect(signals[0]?.aborted).toBe(true);

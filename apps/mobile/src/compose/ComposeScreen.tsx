@@ -1,25 +1,68 @@
-import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import type { MessageId } from "@whitespace/i18n";
+import { Notice, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useMemo, useRef, useState } from "react";
-import { useIntl } from "react-intl";
-import { View } from "react-native";
+import {
+  type ComponentRef,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { type IntlShape, useIntl } from "react-intl";
+import { type Pressable, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
+import { focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
+import { usePhotoMaxHeight } from "../page/PostImages";
 import type { AccountApi } from "../session/controller";
-import { messageOf, type Problem } from "../session/problems";
+import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
-import { deviceLanguages, languageName, roomOf } from "./rules";
+import { type Draft, MAX_PHOTOS, type PickRefusal } from "../state/draft";
+import { PhotoDraft } from "./PhotoDraft";
+import type { ComposeProblem } from "./refusals";
+import { altRoomOf, deviceLanguages, languageName, roomOf } from "./rules";
+
+type ButtonRef = ComponentRef<typeof Pressable>;
+
+const WAIT_REASONS: Record<Extract<Draft["publishing"], { kind: "waiting" }>["reason"], MessageId> =
+  {
+    network: "compose.wait.network",
+    rate_limited: "compose.wait.rateLimited",
+    unavailable: "compose.wait.unavailable",
+    upload_running: "compose.wait.uploadRunning",
+    unexpected: "compose.wait.unexpected",
+    in_flight: "compose.wait.inFlight",
+  };
+
+function refusalText(intl: IntlShape, refused: PickRefusal): string {
+  const { name, refusal } = refused;
+  switch (refusal.kind) {
+    case "not_image":
+      return intl.formatMessage({ id: "compose.refused.notImage" }, { name });
+    case "format":
+      return intl.formatMessage({ id: "compose.refused.format" }, { name, format: refusal.format });
+    case "too_large":
+      return intl.formatMessage({ id: "compose.refused.tooLarge" }, { name });
+    case "undecodable":
+      return intl.formatMessage({ id: "compose.refused.undecodable" }, { name });
+    case "duplicate":
+      return intl.formatMessage({ id: "compose.refused.duplicate" }, { name });
+  }
+}
 
 /**
- * Writes a text post. The draft lives in the account's `DraftStore`, so
- * leaving the tab keeps it. The post button sits at the bottom, above the
- * tab bar. After the hub took the post, the profile tab opens, where it is
- * the newest post, if the person is still here; if they went elsewhere
- * meanwhile, they stay there, and the app says that the post is published.
- * After a lost answer, "Edit the post" first asks the hub for the post.
+ * Writes a post of text, photos or both. The draft lives in the account's
+ * `DraftStore`, so leaving the tab keeps it. Nothing leaves the device
+ * before "Post": picked photos become copies here, and the copies wait.
+ * The post button sits at the bottom, above the tab bar. After the hub
+ * took the post, the profile tab opens, where it is the newest post, if
+ * the person is still here; if they went elsewhere meanwhile, they stay
+ * there, and the app says that the post is published.
  */
 export function ComposeScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
@@ -28,9 +71,11 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const tabBar = useTabBarSpace();
   const scroll = useTabBarScroll();
   const locales = useLocales();
+  const maxHeight = usePhotoMaxHeight();
   const { draft } = storesFor(api);
   const state = useSnapshot(draft);
   const [choosing, setChoosing] = useState(false);
+  const [picking, setPicking] = useState(false);
   // Whether this tab is the one on screen. A send can end after the person
   // left it, and then must not take them anywhere.
   const here = useRef(false);
@@ -43,6 +88,22 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     }, []),
   );
 
+  // Focus after a change of the photo list: on the moved photo's button,
+  // or, after a removal, on "Add photos", since the removed card is gone.
+  const addRef = useRef<ButtonRef>(null);
+  const moveRefs = useRef(new Map<string, ButtonRef>());
+  const [focusNext, setFocusNext] = useState<string | null>(null);
+  useEffect(() => {
+    if (focusNext === null) return;
+    setFocusNext(null);
+    const target = focusNext === "add" ? addRef.current : moveRefs.current.get(focusNext);
+    focus(target ?? null);
+  }, [focusNext]);
+  const moveRef = (name: string) => (view: ButtonRef | null) => {
+    if (view === null) moveRefs.current.delete(name);
+    else moveRefs.current.set(name, view);
+  };
+
   const offered = useMemo(
     () => deviceLanguages(locales.map((locale) => locale.languageTag)),
     [locales],
@@ -50,22 +111,20 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // Until the person chooses, the post carries the device's first language.
   const language = state.language === undefined ? (offered[0] ?? null) : state.language;
   const room = roomOf(state.text);
-  const { sending } = state;
-  const locked = sending.kind !== "idle" && sending.kind !== "published";
+  const { publishing, photos } = state;
+  const editable = publishing.kind === "open" || publishing.kind === "published";
+  const making = photos.some((photo) => photo.copy.kind === "making");
+  const altOver = photos.some((photo) => altRoomOf(photo.altText).kind === "over");
+  const nothing = room.kind === "empty" && photos.length === 0;
+  const withoutAlt = photos.filter((photo) => photo.altText.trim() === "").length;
 
-  const send = async () => {
-    const sent = await draft.send(language);
-    if (sent && here.current) router.navigate("/profile");
-  };
-
-  // A refusal of the text belongs to the field; anything else to the screen.
-  const problem: Problem | null =
-    sending.kind === "idle" || sending.kind === "unknown" ? sending.problem : null;
-  const fieldProblem = problem?.kind === "post_text" ? problem : null;
-  const screenProblem = problem !== null && problem.kind !== "post_text" ? problem : null;
+  const problem: ComposeProblem | null =
+    publishing.kind === "open" || publishing.kind === "kept" ? publishing.problem : null;
+  const textProblem = problem?.at === "text" ? problem.problem : null;
+  const screenProblem = problem?.at === "screen" ? problem.problem : null;
   const fieldError =
-    fieldProblem !== null
-      ? intl.formatMessage(messageOf(fieldProblem))
+    textProblem !== null
+      ? intl.formatMessage(messageOf(textProblem))
       : room.kind === "over"
         ? intl.formatMessage({ id: "compose.over" }, { over: room.over })
         : undefined;
@@ -79,52 +138,204 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
       ? intl.formatMessage({ id: "compose.languageNone" })
       : languageName(language, intl.locale);
 
-  return (
-    <ActionScreen
-      testID="compose"
-      endSpace={tabBar}
-      scroll={scroll}
-      actions={
-        sending.kind === "unknown" ? (
-          <>
+  const publish = async () => {
+    const sent = await draft.publish(language);
+    if (sent && here.current) router.navigate("/profile");
+  };
+  const tryNow = async () => {
+    const sent = await draft.tryNow();
+    if (sent && here.current) router.navigate("/profile");
+  };
+  const pick = async (kit: NonNullable<AccountApi["photos"]>) => {
+    setPicking(true);
+    try {
+      const picked = await kit.pick();
+      await draft.addPhotos(picked);
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  // Stop is there while no signed post exists; once one may be at the hub,
+  // only sending it again or giving it up ("Edit the post") goes on.
+  const signed = state.pending === "signed";
+  const stopOrEdit = signed ? (
+    <PillButton
+      label={intl.formatMessage({ id: "compose.edit" })}
+      onPress={() => void draft.edit()}
+    />
+  ) : (
+    <PillButton label={intl.formatMessage({ id: "compose.stop" })} onPress={() => draft.stop()} />
+  );
+
+  let actions: ReactNode;
+  switch (publishing.kind) {
+    case "open":
+    case "published":
+      actions = (
+        <PillButton
+          variant="primary"
+          label={intl.formatMessage({ id: "compose.post" })}
+          disabled={nothing || room.kind === "over" || altOver || making}
+          onPress={() => void publish()}
+        />
+      );
+      break;
+    case "sending":
+      actions = (
+        <>
+          {!signed && (
             <PillButton
-              label={intl.formatMessage({ id: "compose.edit" })}
-              onPress={() => void draft.edit()}
+              label={intl.formatMessage({ id: "compose.stop" })}
+              onPress={() => draft.stop()}
             />
-            <PillButton
-              variant="primary"
-              label={intl.formatMessage({ id: "compose.sendAgain" })}
-              onPress={() => void send()}
-            />
-          </>
-        ) : (
+          )}
+          <PillButton
+            variant="primary"
+            label={intl.formatMessage({ id: "compose.posting" })}
+            disabled
+            onPress={() => {}}
+          />
+        </>
+      );
+      break;
+    case "waiting":
+      actions = (
+        <>
+          {stopOrEdit}
           <PillButton
             variant="primary"
             label={intl.formatMessage({
-              id:
-                sending.kind === "checking"
-                  ? "compose.checking"
-                  : locked
-                    ? "compose.posting"
-                    : "compose.post",
+              id: publishing.dueAt === null ? "compose.tryAgain" : "compose.tryNow",
             })}
-            disabled={locked || room.kind === "empty" || room.kind === "over"}
-            onPress={() => void send()}
+            onPress={() => void tryNow()}
           />
-        )
-      }
-    >
+        </>
+      );
+      break;
+    case "kept":
+      actions = (
+        <>
+          <PillButton
+            label={intl.formatMessage({ id: "compose.edit" })}
+            disabled={state.pending === "none"}
+            onPress={() => void draft.edit()}
+          />
+          {state.pending !== "abandoning" && (
+            <PillButton
+              variant="primary"
+              label={intl.formatMessage({ id: "compose.sendAgain" })}
+              onPress={() => void publish()}
+            />
+          )}
+        </>
+      );
+      break;
+    case "checking":
+      actions = (
+        <PillButton
+          variant="primary"
+          label={intl.formatMessage({ id: "compose.checking" })}
+          disabled
+          onPress={() => {}}
+        />
+      );
+      break;
+  }
+
+  const progress = publishing.kind === "sending" ? publishing.progress : null;
+  const kit = api.photos;
+
+  return (
+    <ActionScreen testID="compose" endSpace={tabBar} scroll={scroll} actions={actions}>
       <Panel gap="lg">
         <Text variant="title" role="heading">
           {intl.formatMessage({ id: "compose.title" })}
         </Text>
+        {photos.map((photo, index) => {
+          const photoProblem =
+            problem !== null &&
+            (problem.at === "alt" || problem.at === "photo") &&
+            problem.photo === photo.key
+              ? problem
+              : null;
+          return (
+            <PhotoDraft
+              key={photo.key}
+              photo={photo}
+              place={index + 1}
+              of={photos.length}
+              editable={editable}
+              maxHeight={maxHeight}
+              problem={photoProblem}
+              onAltText={(text) => draft.setAltText(photo.key, text)}
+              onAspect={(aspect) => void draft.setAspect(photo.key, aspect)}
+              onMove={(step) => {
+                draft.movePhoto(photo.key, step);
+                // At the start or the end the button that moved it is gone:
+                // focus the other one, which the photo still has.
+                const at = index + step;
+                const towards = step === -1 ? "earlier" : "later";
+                const edge = step === -1 ? at === 0 : at === photos.length - 1;
+                const other = step === -1 ? "later" : "earlier";
+                setFocusNext(`${photo.key}:${edge ? other : towards}`);
+              }}
+              onRemove={() => {
+                draft.removePhoto(photo.key);
+                setFocusNext("add");
+              }}
+              earlierRef={moveRef(`${photo.key}:earlier`)}
+              laterRef={moveRef(`${photo.key}:later`)}
+            />
+          );
+        })}
+        {kit !== undefined && (
+          <View style={{ gap: theme.space.sm }}>
+            {editable && (
+              <View style={{ flexDirection: "row" }}>
+                <PillButton
+                  ref={addRef}
+                  testID="compose-add-photos"
+                  label={intl.formatMessage({
+                    id: photos.length === 0 ? "compose.addPhotos" : "compose.addMorePhotos",
+                  })}
+                  disabled={picking || photos.length >= MAX_PHOTOS}
+                  onPress={() => void pick(kit)}
+                />
+              </View>
+            )}
+            <Text variant="caption" tone="muted">
+              {intl.formatMessage({ id: "compose.photosPrivacy" }, { max: MAX_PHOTOS })}
+            </Text>
+            {withoutAlt > 0 && editable && (
+              <Text variant="caption" tone="muted">
+                {intl.formatMessage({ id: "compose.altMissing" }, { photos: withoutAlt })}
+              </Text>
+            )}
+          </View>
+        )}
+        {(state.refused.length > 0 || state.leftOut > 0) && (
+          <View testID="compose-refused" role="alert" style={{ gap: theme.space.xs }}>
+            {state.refused.map((refused) => (
+              <Text key={refused.key}>{refusalText(intl, refused)}</Text>
+            ))}
+            {state.leftOut > 0 && (
+              <Text>
+                {intl.formatMessage(
+                  { id: "compose.leftOut" },
+                  { photos: state.leftOut, max: MAX_PHOTOS },
+                )}
+              </Text>
+            )}
+          </View>
+        )}
         <TextField
           testID="compose-text"
           label={intl.formatMessage({ id: "compose.label" })}
           value={state.text}
           onChangeText={(text) => draft.setText(text)}
           multiline
-          disabled={locked}
+          disabled={!editable}
           {...(hint !== undefined && { hint })}
           {...(fieldError !== undefined && { error: fieldError })}
         />
@@ -142,7 +353,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
                 {intl.formatMessage({ id: "compose.language" }, { language: languageLabel })}
               </Text>
             </View>
-            {!locked && (
+            {editable && (
               <PillButton
                 label={intl.formatMessage({ id: "compose.changeLanguage" })}
                 expanded={choosing}
@@ -150,7 +361,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
               />
             )}
           </View>
-          {choosing && !locked && (
+          {choosing && editable && (
             <View
               testID="compose-languages"
               style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
@@ -175,11 +386,36 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             {intl.formatMessage({ id: "compose.languageWhy" })}
           </Text>
         </View>
-        {sending.kind === "published" && (
+        {publishing.kind === "published" && (
           <Text aria-live="polite">{intl.formatMessage({ id: "compose.published" })}</Text>
         )}
-        {(sending.kind === "unknown" || sending.kind === "checking") && (
-          <Text role="alert">{intl.formatMessage({ id: "compose.unknown" })}</Text>
+        {progress !== null && (
+          // Not live: the store says once that the post is on its way, and
+          // a line read at each upload would talk over the person.
+          <Text testID="compose-progress" tone="muted">
+            {progress.stage === "uploading"
+              ? intl.formatMessage(
+                  { id: "compose.progress.uploading" },
+                  { held: progress.held, photos: progress.total },
+                )
+              : intl.formatMessage({ id: "compose.progress.publishing" })}
+          </Text>
+        )}
+        {publishing.kind === "waiting" && (
+          <View testID="compose-waiting" style={{ gap: theme.space.xs }}>
+            <Text>{intl.formatMessage({ id: WAIT_REASONS[publishing.reason] })}</Text>
+            <Text tone="muted">
+              {publishing.dueAt === null
+                ? intl.formatMessage({ id: "compose.wait.stopped" })
+                : intl.formatMessage(
+                    { id: "compose.wait.at" },
+                    { time: intl.formatTime(publishing.dueAt, { timeStyle: "short" }) },
+                  )}
+            </Text>
+          </View>
+        )}
+        {(publishing.kind === "kept" || publishing.kind === "checking") && (
+          <Notice text={intl.formatMessage({ id: "compose.unknown" })} />
         )}
         {screenProblem !== null && <ProblemNotice problem={screenProblem} />}
       </Panel>

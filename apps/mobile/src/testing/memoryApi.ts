@@ -2,10 +2,18 @@
 // accounts, profiles, posts and follows that the API reads and changes,
 // with a record of every request it got, as the hub would see it. A test
 // can queue answers for the next calls of a method, such as a lost answer
-// or a refusal. Posts here are already "verified": the flow test against the
-// real hub covers signing and verification.
+// or a refusal, and steps for the next runs of `publishPost` and
+// `abandonPost`. Posts here are already "verified": the flow test against
+// the real hub covers signing and verification.
 
-import type { ProviderAddresses } from "@whitespace/crypto";
+import {
+  MemoryPendingStore,
+  type PendingPost,
+  type ProviderAddresses,
+  type PublishResult,
+  type Refusal,
+  type RetryReason,
+} from "@whitespace/crypto";
 import type { ImageRead, PostImage } from "../images/read";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
@@ -14,25 +22,59 @@ import {
   isPostId,
   type Outcome,
   type OwnProfile,
+  type PhotoKit,
   type Post,
   type PublicProfile,
-  type VerifiedPost,
 } from "../session/controller";
 import type { Problem } from "../session/problems";
 
 export const OWN = "a".repeat(32);
 
-type Method = Exclude<keyof AccountApi, "account">;
+type Method = Exclude<
+  keyof AccountApi,
+  "account" | "photos" | "preparePost" | "publishPost" | "abandonPost" | "pendingStore"
+>;
+
+/** What a queued call answers: an outcome, or a promise the test settles itself. */
+type Queued = Outcome<unknown> | Promise<Outcome<unknown>>;
 
 /**
- * What a queued call answers: an outcome, a promise the test settles
- * itself, or, for `publish`, `STORED_THEN_LOST`: the hub stores the post and
- * the answer is lost on the way back.
+ * How the next run of `publishPost` ends. Without a step, or with
+ * `published`, it uploads every copy the provider does not hold, signs the
+ * post and the hub publishes it.
+ *
+ * - `stored_then_lost`: the hub publishes the post and its answer is lost:
+ *   `retry` with the signed post.
+ * - `retry`: a stop after the uploads, with its reason and wait: before
+ *   the signing if no post is signed yet, otherwise after the post was sent.
+ * - `refused`: a refusal with `code`, at `block` or the `objects`: of an
+ *   upload before anything is sent with `at: "upload"`, otherwise of the
+ *   post, which then stays signed only if `signed`.
+ * - `hang`: the run waits until its signal stops it.
+ * - a promise: the run waits for it, then ends as the step it gives.
  */
-type Queued = Outcome<unknown> | Promise<Outcome<unknown>> | typeof STORED_THEN_LOST;
+export type PublishStep =
+  | { readonly kind: "published" }
+  | { readonly kind: "stored_then_lost" }
+  | { readonly kind: "retry"; readonly reason: RetryReason; readonly after: number | null }
+  | {
+      readonly kind: "refused";
+      readonly code: Refusal["code"];
+      readonly block?: number | null;
+      readonly objects?: readonly string[];
+      readonly at?: "upload" | "post";
+      readonly signed?: boolean;
+    }
+  | { readonly kind: "hang" };
 
-/** For `queue("publish", …)`: the hub stores the post, and its answer never arrives. */
-export const STORED_THEN_LOST = Symbol("stored then lost");
+/**
+ * How the next `abandonPost` ends. Without a step it answers as the hub
+ * would: `published` if the hub has the signed post, otherwise `abandoned`.
+ */
+export type AbandonStep =
+  | { readonly kind: "in_flight"; readonly after: number }
+  | { readonly kind: "retry" }
+  | { readonly kind: "device_not_accepted" };
 
 export type World = {
   profiles: Map<string, PublicProfile>;
@@ -120,7 +162,11 @@ export function imagePost(
  * The API over a world. `pageSize` is how many items each page holds, so a
  * test can walk pages with few items.
  */
-export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
+export function memoryApi(
+  world: Partial<World> = {},
+  options: { readonly pageSize?: number; readonly photos?: PhotoKit } = {},
+) {
+  const pageSize = options.pageSize ?? 20;
   const state: World = {
     profiles: world.profiles ?? new Map(),
     posts: world.posts ?? new Map(),
@@ -137,14 +183,24 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
   /** The post ids of every publication the hub received, retries included. */
   const publications: string[] = [];
   const queue: Partial<Record<Method, Queued[]>> = {};
+  const publishSteps: (PublishStep | Promise<PublishStep>)[] = [];
+  const abandonSteps: (AbandonStep | Promise<AbandonStep>)[] = [];
+  const prepareAnswers: ReturnType<AccountApi["preparePost"]>[] = [];
+  /** Every post the client core took, as it took it. */
+  const prepared_: { blocks: PendingPost["blocks"]; language: string | null }[] = [];
+  /** The bytes of every upload, retries included, in order. */
+  const uploaded: { contentId: string; bytes: Uint8Array | Blob }[] = [];
+  /** The originals whose manifests an abandon deleted. */
+  const released_: string[] = [];
   let signed = 0;
+  let runs = 0;
+  let abandons = 0;
 
   /** Post ids the account deleted: the hub never publishes them again. */
   const deletedPosts = new Set<string>();
 
   const queued = <T>(method: Method): Promise<Outcome<T>> | undefined => {
     const next = queue[method]?.shift();
-    if (next === STORED_THEN_LOST) throw new Error(`${method} cannot lose a stored answer`);
     return next === undefined ? undefined : (Promise.resolve(next) as Promise<Outcome<T>>);
   };
 
@@ -191,14 +247,6 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
       if (answer !== undefined) return answer;
       const { items, nextCursor } = page(state.posts.get(OWN) ?? [], cursor);
       return { ok: true, value: { posts: items, nextCursor } };
-    },
-    readOwnPost: async (postId) => {
-      requests.push(`GET /posts/${postId}`);
-      const answer = queued<VerifiedPost | null>("readOwnPost");
-      if (answer !== undefined) return answer;
-      const found = (state.posts.get(OWN) ?? []).find((post) => post.id === postId);
-      if (found?.kind === "unverified") return { ok: false, problem: { kind: "unexpected" } };
-      return { ok: true, value: found ?? null };
     },
     readPostsOf: async (account, cursor) => {
       requests.push(`GET /posts/by-account/${account}`);
@@ -310,41 +358,167 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
       );
       return { ok: true, value: { total: all.length, accounts: items, nextCursor } };
     },
-    signText: (text, language) => {
-      const answer = queue.signText?.shift();
-      if (answer !== undefined && answer !== STORED_THEN_LOST && !(answer instanceof Promise)) {
-        return answer as Outcome<{ postId: string; body: { post: string } }>;
+    preparePost: (post, from) => {
+      if (from !== null && (from.abandoned || from.post !== null)) {
+        return {
+          ok: false,
+          fault: { code: from.abandoned ? "abandoned" : "post_signed", block: null },
+        };
       }
-      signed += 1;
-      const constructed = constructText(text);
-      return {
-        ok: true,
-        value: {
-          postId: `post-${signed}`,
-          body: { post: JSON.stringify({ text: constructed, language }) },
+      const prepared = prepareAnswers.shift();
+      if (prepared !== undefined) return prepared;
+      const blocks: PendingPost["blocks"][number][] = post.photos.map((photo) => ({
+        kind: "image",
+        image: {
+          contentId: photo.contentId,
+          size: photo.size,
+          mediaType: photo.mediaType,
+          width: photo.width,
+          height: photo.height,
+          aspectRatio: photo.aspect,
+          altText: constructText(photo.altText),
         },
+      }));
+      const text = constructText(post.text);
+      if (text !== "") blocks.push({ kind: "text", text });
+      if (blocks.length === 0) return { ok: false, fault: { code: "empty", block: null } };
+      prepared_.push({ blocks, language: post.language });
+      const pending: PendingPost = {
+        format: 1,
+        revision: from === null ? 0 : from.revision + 1,
+        abandoned: false,
+        blocks,
+        language: post.language,
+        provider: null,
+        uploads: from?.uploads ?? {},
+        manifest: null,
+        post: null,
+        retired: [],
       };
+      return { ok: true, pending };
     },
-    publish: async (post) => {
-      requests.push(`PUT /posts/${post.postId}`);
-      publications.push(post.postId);
-      const lost = queue.publish?.[0] === STORED_THEN_LOST;
-      if (lost) queue.publish?.shift();
-      else {
-        const answer = queued<null>("publish");
-        if (answer !== undefined) return answer;
+    publishPost: async (run) => {
+      runs += 1;
+      let pending = run.pending;
+      const next = async (change: Partial<PendingPost>): Promise<boolean> => {
+        const value = { ...pending, ...change, revision: pending.revision + 1 };
+        if (!(await run.save(value))) return false;
+        pending = value;
+        return true;
+      };
+      if (pending.abandoned) return { kind: "abandoned", pending };
+      if (!(await next({}))) return { kind: "superseded" };
+      const step = await publishSteps.shift();
+      const aborted = (): PublishResult => ({ kind: "aborted", pending });
+      const refusal = (code: Refusal["code"], objects: readonly string[], block: number | null) =>
+        ({ kind: "refused", pending, refusal: { code, objects, block } }) as const;
+      if (step?.kind === "hang") {
+        const signal = run.signal;
+        await new Promise<void>((settle) => {
+          if (signal === undefined) return;
+          if (signal.aborted) settle();
+          signal.addEventListener("abort", () => settle(), { once: true });
+        });
+        return aborted();
+      }
+      if (run.signal?.aborted) return aborted();
+      if (step?.kind === "refused" && step.at === "upload") {
+        return refusal(step.code, step.objects ?? [], step.block ?? null);
+      }
+      // Uploads: every original the provider does not hold yet.
+      const images = pending.blocks.flatMap((block) =>
+        block.kind === "image" ? [block.image] : [],
+      );
+      let held = 0;
+      const totalBytes = images.reduce((sum, image) => sum + image.size, 0);
+      let heldBytes = 0;
+      for (const image of images) {
+        if (pending.uploads[image.contentId]?.step !== "held") {
+          requests.push(`POST /v1/uploads ${image.contentId}`);
+          const bytes = await run.bytes(image.contentId);
+          uploaded.push({ contentId: image.contentId, bytes });
+          if (run.signal?.aborted) return aborted();
+          const uploads = { ...pending.uploads, [image.contentId]: { step: "held" as const } };
+          if (!(await next({ uploads }))) return { kind: "superseded" };
+        }
+        held += 1;
+        heldBytes += image.size;
+        run.onProgress?.({ stage: "uploading", held, total: images.length, heldBytes, totalBytes });
+      }
+      // A stop before anything is signed: the uploads stay held.
+      if (step?.kind === "retry" && pending.post === null) {
+        return { kind: "retry", pending, reason: step.reason, after: step.after };
+      }
+      if (pending.post === null) {
+        signed += 1;
+        const id = `post-${signed}`;
+        if (!(await next({ post: { envelope: id, id, sentAt: null } })))
+          return { kind: "superseded" };
+      }
+      const post = pending.post;
+      if (post === null) return aborted();
+      run.onProgress?.({ stage: "publishing", held, total: images.length, heldBytes, totalBytes });
+      requests.push(`PUT /posts/${post.id}`);
+      publications.push(post.id);
+      if (step?.kind === "retry") {
+        return { kind: "retry", pending, reason: step.reason, after: step.after };
+      }
+      if (step?.kind === "refused") {
+        // A refusal of the post proves the hub holds none, unless the step
+        // says the post stays signed, as after a lost answer.
+        if (step.signed !== true && !(await next({ post: null }))) return { kind: "superseded" };
+        return refusal(step.code, step.objects ?? [], step.block ?? null);
       }
       // As the hub: a deleted id is never published again, and the same
       // signed post sent again is answered with the first record.
-      if (deletedPosts.has(post.postId)) return refused({ kind: "post_deleted" });
+      if (deletedPosts.has(post.id)) return refusal("post_deleted", [], null);
       const own = state.posts.get(OWN) ?? [];
-      if (!own.some((existing) => existing.id === post.postId)) {
-        const { text } = JSON.parse(post.body.post) as { text: string };
+      if (!own.some((existing) => existing.id === post.id)) {
         const newest = Math.max(1_800_000_000, ...own.map(publishedOf)) + 60;
-        state.posts.set(OWN, [textPost(post.postId, OWN, text, newest), ...own]);
+        const parts = pending.blocks.map((block) =>
+          block.kind === "text"
+            ? block.text
+            : photo(
+                block.image.contentId,
+                block.image.width / block.image.height,
+                block.image.altText,
+              ),
+        );
+        state.posts.set(OWN, [imagePost(post.id, OWN, parts, newest), ...own]);
       }
-      return lost ? refused({ kind: "unreachable" }) : { ok: true, value: null };
+      if (step?.kind === "stored_then_lost") {
+        await next({ post: { ...post, sentAt: 1_800_000_000 } });
+        return { kind: "retry", pending, reason: "network", after: null };
+      }
+      return { kind: "published", pending, postId: post.id, publication: new Uint8Array(0) };
     },
+    abandonPost: async (run) => {
+      abandons += 1;
+      const pending = run.pending;
+      const value: PendingPost = { ...pending, abandoned: true, revision: pending.revision + 1 };
+      if (!(await run.save(value))) return { kind: "superseded" };
+      const step = await abandonSteps.shift();
+      switch (step?.kind) {
+        case "in_flight":
+          return { kind: "in_flight", pending: value, after: step.after };
+        case "retry":
+          return { kind: "retry", pending: value, error: null };
+        case "device_not_accepted":
+          return { kind: "device_not_accepted", pending: value };
+        case undefined:
+          break;
+      }
+      const post = pending.post;
+      if (post !== null && authorOfPost(post.id) === OWN) {
+        return { kind: "published", postId: post.id };
+      }
+      for (const block of pending.blocks) {
+        if (block.kind === "image") released_.push(block.image.contentId);
+      }
+      return { kind: "abandoned" };
+    },
+    pendingStore: () => new MemoryPendingStore(),
+    ...(options.photos !== undefined && { photos: options.photos }),
     deletePost: async (postId) => {
       requests.push(`DELETE /posts/${postId}`);
       const answer = queued<null>("deletePost");
@@ -392,9 +566,28 @@ export function memoryApi(world: Partial<World> = {}, { pageSize = 20 } = {}) {
     requests,
     publications,
     released,
+    uploaded,
+    /** The posts the client core took, in order. */
+    prepared: prepared_,
+    /** The originals whose uploads an abandon gave up. */
+    givenUp: released_,
+    /** How many runs of `publishPost` and calls of `abandonPost` came. */
+    calls: () => ({ runs, abandons }),
     /** Answers the next calls of `method` with these outcomes, in order. */
     queue(method: Method, ...answers: Queued[]) {
       queue[method] = [...(queue[method] ?? []), ...answers];
+    },
+    /** Ends the next runs of `publishPost` with these steps, in order. */
+    publishSteps(...steps: (PublishStep | Promise<PublishStep>)[]) {
+      publishSteps.push(...steps);
+    },
+    /** Ends the next calls of `abandonPost` with these steps, in order. */
+    abandonSteps(...steps: (AbandonStep | Promise<AbandonStep>)[]) {
+      abandonSteps.push(...steps);
+    },
+    /** Answers the next `preparePost` with this, as the client core's check would. */
+    prepareAnswer(answer: ReturnType<AccountApi["preparePost"]>) {
+      prepareAnswers.push(answer);
     },
     /** How many requests matched `prefix`. */
     count(prefix: string) {

@@ -3,20 +3,10 @@
 // the account API in memory, and each test checks what the hub received.
 
 import type { Outcome, Post } from "../session/controller";
-import type { Problem } from "../session/problems";
-import { authorOf, inBatches, storesFor } from "../state/accountStores";
-import { DraftStore } from "../state/draft";
+import { authorOf, endStores, inBatches, storesFor } from "../state/accountStores";
 import { FollowStore } from "../state/follows";
 import { PagedList } from "../state/pagedList";
-import {
-  deferred,
-  memoryApi,
-  OWN,
-  profileOf,
-  refused,
-  STORED_THEN_LOST,
-  textPost,
-} from "../testing/memoryApi";
+import { deferred, memoryApi, profileOf, refused, textPost } from "../testing/memoryApi";
 
 const B = "b".repeat(32);
 const C = "c".repeat(32);
@@ -283,207 +273,6 @@ describe("FollowStore", () => {
   });
 });
 
-describe("DraftStore", () => {
-  it("signs the text, sends it, and empties the draft but keeps the language", async () => {
-    const memory = memoryApi();
-    let published = 0;
-    const draft = new DraftStore(memory.api, () => {
-      published += 1;
-    });
-    draft.setText("  Hello\r\n\r\n\r\nthere  ");
-    expect(await draft.send("de")).toBe(true);
-    expect(memory.world.posts.get(OWN)?.[0]).toMatchObject({
-      parts: [{ kind: "text", text: "Hello\n\nthere" }],
-    });
-    expect(draft.getSnapshot()).toEqual({
-      text: "",
-      language: "de",
-      sending: { kind: "published" },
-    });
-    expect(published).toBe(1);
-    draft.setText("Next");
-    expect(draft.getSnapshot().sending).toEqual({ kind: "idle", problem: null });
-  });
-
-  it.each([["unreachable"], ["server"]] as const)(
-    "after a lost answer (%s) sends the same signed post again, never a new one",
-    async (kind) => {
-      const memory = memoryApi();
-      memory.queue("publish", refused({ kind }));
-      const draft = new DraftStore(memory.api, () => {});
-      draft.setText("Once");
-      expect(await draft.send(null)).toBe(false);
-      expect(draft.getSnapshot().sending).toMatchObject({ kind: "unknown", problem: { kind } });
-      // The text is locked while the outcome is unknown.
-      draft.setText("Changed");
-      expect(draft.getSnapshot().text).toBe("Once");
-      expect(await draft.send(null)).toBe(true);
-      expect(memory.publications).toEqual(["post-1", "post-1"]);
-      expect(memory.world.posts.get(OWN)).toHaveLength(1);
-    },
-  );
-
-  it("publishes once when a send again after a lost answer is refused, and the person taps on", async () => {
-    const memory = memoryApi();
-    memory.queue("publish", STORED_THEN_LOST, refused({ kind: "rate_limited" }));
-    const draft = new DraftStore(memory.api, () => {});
-    draft.setText("Only once");
-    expect(await draft.send(null)).toBe(false);
-    expect(await draft.send(null)).toBe(false);
-    // The refusal says nothing about whether the hub has the post: the
-    // signed post stays, and so does the warning.
-    expect(draft.getSnapshot()).toMatchObject({
-      text: "Only once",
-      sending: { kind: "unknown", problem: { kind: "rate_limited" } },
-    });
-    draft.setText("Only once, changed");
-    expect(await draft.send(null)).toBe(true);
-    expect(memory.publications).toEqual(["post-1", "post-1", "post-1"]);
-    expect(memory.world.posts.get(OWN)).toHaveLength(1);
-  });
-
-  it.each<Problem>([
-    { kind: "rate_limited" },
-    { kind: "clock" },
-    { kind: "device_not_accepted" },
-    { kind: "refused" },
-    { kind: "unexpected" },
-    { kind: "post_text", code: "not_normalized" },
-  ])("keeps the signed post after a lost answer when sending again gets $kind", async (problem) => {
-    const memory = memoryApi();
-    memory.queue("publish", refused({ kind: "unreachable" }), refused(problem));
-    const draft = new DraftStore(memory.api, () => {});
-    draft.setText("Kept");
-    await draft.send(null);
-    const kept = draft.getSnapshot().sending;
-    expect(await draft.send(null)).toBe(false);
-    expect(draft.getSnapshot()).toEqual({
-      text: "Kept",
-      language: null,
-      sending: { kind: "unknown", post: kept.kind === "unknown" && kept.post, problem },
-    });
-  });
-
-  it("empties the draft and says so when the post was published and deleted since", async () => {
-    const memory = memoryApi();
-    memory.queue("publish", STORED_THEN_LOST);
-    let published = 0;
-    const draft = new DraftStore(memory.api, () => {
-      published += 1;
-    });
-    draft.setText("Gone");
-    await draft.send(null);
-    expect(await memory.api.deletePost("post-1")).toEqual({ ok: true, value: null });
-    expect(await draft.send(null)).toBe(false);
-    expect(draft.getSnapshot()).toEqual({
-      text: "",
-      language: null,
-      sending: { kind: "idle", problem: { kind: "post_deleted" } },
-    });
-    expect(published).toBe(0);
-    expect(memory.publications).toEqual(["post-1", "post-1"]);
-  });
-
-  it("asks the hub for the kept post before an edit, and takes it as published when it is there", async () => {
-    const memory = memoryApi();
-    memory.queue("publish", STORED_THEN_LOST);
-    let published = 0;
-    const draft = new DraftStore(memory.api, () => {
-      published += 1;
-    });
-    draft.setText("Only once please");
-    await draft.send(null);
-    const editing = draft.edit();
-    expect(draft.getSnapshot().sending.kind).toBe("checking");
-    draft.setText("Changed");
-    await editing;
-    expect(draft.getSnapshot()).toEqual({
-      text: "",
-      language: null,
-      sending: { kind: "published" },
-    });
-    expect(published).toBe(1);
-    expect(memory.requests).toEqual(["PUT /posts/post-1", "GET /posts/post-1"]);
-    expect(memory.world.posts.get(OWN)).toHaveLength(1);
-  });
-
-  it("opens the text for editing only when the hub answers that it has no such post", async () => {
-    const memory = memoryApi();
-    memory.queue("publish", refused({ kind: "unreachable" }));
-    const draft = new DraftStore(memory.api, () => {});
-    draft.setText("Not there");
-    await draft.send(null);
-    await draft.edit();
-    expect(draft.getSnapshot()).toEqual({
-      text: "Not there",
-      language: null,
-      sending: { kind: "idle", problem: null },
-    });
-    draft.setText("Not there, changed");
-    expect(draft.getSnapshot().text).toBe("Not there, changed");
-  });
-
-  it.each<[string, Problem]>([
-    ["fails", { kind: "rate_limited" }],
-    ["is lost", { kind: "unreachable" }],
-    ["is not the post asked for", { kind: "unexpected" }],
-  ])("keeps the signed post and the text locked when the read %s", async (_, problem) => {
-    const memory = memoryApi();
-    memory.queue("publish", refused({ kind: "unreachable" }));
-    memory.queue("readOwnPost", refused(problem));
-    const draft = new DraftStore(memory.api, () => {});
-    draft.setText("Kept");
-    await draft.send(null);
-    const kept = draft.getSnapshot().sending;
-    await draft.edit();
-    expect(draft.getSnapshot()).toEqual({
-      text: "Kept",
-      language: null,
-      sending: { kind: "unknown", post: kept.kind === "unknown" && kept.post, problem },
-    });
-    draft.setText("Changed");
-    expect(draft.getSnapshot().text).toBe("Kept");
-    // Sending again still sends the same signed post.
-    expect(await draft.send(null)).toBe(true);
-    expect(memory.publications).toEqual(["post-1", "post-1"]);
-  });
-
-  it("signs a new post only after the person chooses to edit", async () => {
-    const memory = memoryApi();
-    memory.queue("publish", refused({ kind: "unreachable" }));
-    const draft = new DraftStore(memory.api, () => {});
-    draft.setText("Once");
-    await draft.send(null);
-    await draft.edit();
-    draft.setText("Once more");
-    await draft.send(null);
-    expect(memory.publications).toEqual(["post-1", "post-2"]);
-  });
-
-  it("keeps the text and says why when the hub refuses it", async () => {
-    const memory = memoryApi();
-    memory.queue("publish", refused({ kind: "post_text", code: "not_normalized" }));
-    const draft = new DraftStore(memory.api, () => {});
-    draft.setText("Text");
-    expect(await draft.send(null)).toBe(false);
-    expect(draft.getSnapshot()).toMatchObject({
-      text: "Text",
-      sending: { kind: "idle", problem: { kind: "post_text", code: "not_normalized" } },
-    });
-    draft.setText("Text!");
-    expect(draft.getSnapshot().sending).toEqual({ kind: "idle", problem: null });
-  });
-
-  it("sends nothing when signing refuses the text", async () => {
-    const memory = memoryApi();
-    memory.queue("signText", refused({ kind: "post_text", code: "too_long" }));
-    const draft = new DraftStore(memory.api, () => {});
-    draft.setText("x");
-    expect(await draft.send(null)).toBe(false);
-    expect(memory.publications).toEqual([]);
-  });
-});
-
 describe("the stores of one account", () => {
   const world = () => ({
     profiles: new Map([
@@ -588,7 +377,7 @@ describe("the stores of one account", () => {
     draft.getSnapshot();
     await ownPosts.load();
     draft.setText("Fresh");
-    await draft.send(null);
+    await draft.publish(null);
     await flush();
     expect(ownPosts.getSnapshot().items.map((post) => post.kind === "text" && post.parts)).toEqual([
       [{ kind: "text", text: "Fresh" }],
@@ -597,23 +386,25 @@ describe("the stores of one account", () => {
 
   it("read the own timeline again on its next load after a send whose answer was lost", async () => {
     const memory = memoryApi();
-    memory.queue("publish", STORED_THEN_LOST);
+    memory.publishSteps({ kind: "stored_then_lost" });
     const { ownPosts, draft } = storesFor(memory.api);
     await ownPosts.load();
     expect(ownPosts.getSnapshot().items).toEqual([]);
     draft.setText("Stored");
-    await draft.send(null);
+    await draft.publish(null);
     expect(ownPosts.getSnapshot().stale).toBe(true);
     await ownPosts.load();
     expect(ownPosts.getSnapshot().items.map((post) => post.id)).toEqual(["post-1"]);
     expect(memory.count("GET /posts/by-account/")).toBe(2);
+    // The store would send again by itself: ending it stops its timer.
+    endStores(memory.api);
   });
 
   it("do not read the own timeline after a post if nothing showed it yet", async () => {
     const memory = memoryApi();
     const { draft } = storesFor(memory.api);
     draft.setText("Fresh");
-    await draft.send(null);
+    await draft.publish(null);
     expect(memory.count("GET /posts/by-account/")).toBe(0);
   });
 });

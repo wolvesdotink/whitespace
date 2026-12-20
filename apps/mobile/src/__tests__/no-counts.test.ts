@@ -348,6 +348,12 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     name: "likers",
     reason: "The own profile gives each own post's menu the way to the author's list.",
   },
+  {
+    file: "apps/mobile/src/compose/ComposeScreen.tsx",
+    name: "total",
+    reason:
+      "How many photos of the post being sent are uploaded, shown to its author while it sends.",
+  },
 ];
 
 /** Whether `found` is an owner-only name in the file the list allows it in. */
