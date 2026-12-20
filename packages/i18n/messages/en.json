@@ -520,7 +520,7 @@
   "statements.reference": "Reference: {caseId}",
   "complaint.open": "Complain about this decision",
   "complaint.openName": "Complain about this decision of {date, date, long}",
-  "complaint.intro": "A complaint asks Whitespace to look at this decision again. A person at Whitespace will read it, and it costs nothing.",
+  "complaint.intro": "A complaint asks Whitespace to look at this decision again. Whitespace keeps it with the decision, only Whitespace staff can read it, and it costs nothing.",
   "complaint.waits": "This version of Whitespace does not decide complaints yet, so your complaint will wait.",
   "complaint.label": "Why you disagree",
   "complaint.hint": "In your own words, up to {max} characters.",

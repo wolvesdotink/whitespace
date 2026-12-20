@@ -520,7 +520,7 @@
   "statements.reference": "Aktenzeichen: {caseId}",
   "complaint.open": "Gegen diese Entscheidung beschweren",
   "complaint.openName": "Gegen diese Entscheidung beschweren, Entscheidung vom {date, date, long}",
-  "complaint.intro": "Mit einer Beschwerde bittest du Whitespace, sich diese Entscheidung noch einmal anzusehen. Ein Mensch bei Whitespace wird sie lesen, und sie kostet nichts.",
+  "complaint.intro": "Mit einer Beschwerde bittest du Whitespace, sich diese Entscheidung noch einmal anzusehen. Whitespace bewahrt sie bei der Entscheidung auf, nur Mitarbeitende von Whitespace können sie lesen, und sie kostet nichts.",
   "complaint.waits": "Diese Version von Whitespace entscheidet noch nicht über Beschwerden, deine Beschwerde wird also warten.",
   "complaint.label": "Warum du nicht einverstanden bist",
   "complaint.hint": "In deinen eigenen Worten, bis zu {max} Zeichen.",
