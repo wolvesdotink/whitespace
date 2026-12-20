@@ -16,7 +16,10 @@ import { sectionsFor } from "../staff/sections";
 
 type Member = components["schemas"]["Member"];
 
-/** The last enrolment of this visit: the staff id the hub answered and the roles sent. */
+/**
+ * The last enrolment of this visit: the staff id the hub answered and the
+ * roles last sent for that member, at enrolment or by a change since.
+ */
 interface Enrolled {
   readonly staff: string;
   readonly roles: readonly StaffRole[];
@@ -103,7 +106,11 @@ function Members({ me, client }: { me: Me; client: StaffClient }) {
     setReads((n) => n + 1);
     setFocus({ staff, to: "row" });
     if ("stale" in result) return setStale({ staff, refusal: result.stale });
-    const after = afterOf(result.change, me.staff);
+    const { change } = result;
+    if (change.kind === "roles" && enrolled?.staff === staff) {
+      setEnrolled({ ...enrolled, roles: change.roles });
+    }
+    const after = afterOf(change, me.staff);
     announce(after.announce);
     if (after.readMe) void readMe();
   };
