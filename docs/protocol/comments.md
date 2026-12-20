@@ -334,4 +334,4 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 
 ## 16. Open questions
 
-1. Removal by the post's author. The data the hub keeps leaves room for it (the comments module README), the protocol needs nothing new for it.
+1. Removal by the post's author. The hub would need a new state and a migration of the checks on its table (the comments module README); the protocol needs nothing new for it.

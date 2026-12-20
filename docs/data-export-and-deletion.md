@@ -4,7 +4,7 @@ This page says what a person can get out of the hub, what happens when they dele
 
 ## What a person gets
 
-A person can download the identity, profile, social, post, manifest and usage records listed below; the bundle excludes internal outbox history, social counters and positions, the directory's stored answers, and the media records other than manifests. The app asks for the account export with a request signed by one of the account's devices. After validating the signed request and obtaining an export slot, the hub streams the records in the export inventory. The hub does not store a completed export file. The request names a fresh ML-KEM-1024 encapsulation key. The requesting device retains the corresponding decapsulation key.
+A person can download the identity, profile, social, post, comment, manifest and usage records listed below; the bundle excludes internal outbox history, social counters and positions, the directory's stored answers, and the media records other than manifests. The app asks for the account export with a request signed by one of the account's devices. After validating the signed request and obtaining an export slot, the hub streams the records in the export inventory. The hub does not store a completed export file. The request names a fresh ML-KEM-1024 encapsulation key. The requesting device retains the corresponding decapsulation key.
 
 The hub signs a header with its directory key that names the account, the request and that key, and seals the bundle in chunks. It is the directory key that the directory module loads from `WS_HUB_DIRECTORY_KEY_SEED` and checks at start, and the answer carries the certificates of that key that the hub holds, at most eight. The device checks the header with the hub root key it already knows, decrypts the chunks, and accepts the file only if the stream ends with the chunk marked last. A network observer can see the export request, the signed header, the certificate frames and ciphertext lengths, but not the records. The device authenticates the signed header and chunks, with or without TLS. Section 10.9 of the [identity protocol](protocol/identity.md) gives the details. The TypeScript client checks only the framing and hands the sealed bytes to the caller; the app must open them with the Rust code in `ws-protocol` before it uses any of it.
 
@@ -14,6 +14,7 @@ Inside, the file is JSON Lines: one JSON object per line. The first line names t
 - **Profiles**: the profile (handle, display name, bio, when it was created and changed), when the handle last changed, and the handles held for the account after it gave them up.
 - **Social**: the accounts the person follows and the accounts that follow them, newest first; the posts the person likes; and for each of the person's posts, the accounts that like it, newest like first. Deleted accounts are left out.
 - **Posts**: every post as the person signed it, with the hub's publication record and times, and the publication request the hub stored with it. A deleted post shows its id, its times and its request, without the content.
+- **Comments**: every comment the person wrote, in every state but deleted, as their device signed it, with its state, the reason when it was sent back or held, its receipt and publication times, the comment it replaced, and the hub's record; a comment the person deleted or replaced shows only its id, its post and its receipt time. Oldest first by receipt time, and by comment id within one second. Other people's comments on the person's posts are not in it: they are their writers'.
 - **Media**: every manifest the hub accepted for the account, as the person signed it, with the time the hub received it and its expiry time for a story. A deleted manifest shows its id and times, without the envelope.
 - **Costs**: what the account used of the hub per UTC day: bytes kept on the hub's storage in byte-seconds, bytes served of the objects it uploaded and holds alone, and milliseconds of transcoding, oldest day first. The current UTC day is left out until it is over.
 
@@ -46,6 +47,7 @@ Then each other module removes its data in the background:
 - **Profiles**: the profile and everything linked to the account.
 - **Social**: every follow of and to the account, in both directions, every like the account gave, and every like of its posts. The counts of the other accounts and the like totals of other accounts' posts go down to match.
 - **Posts**: every post, its publication record and request, and the ids of deleted posts.
+- **Comments**: every comment the account wrote, in every state, the rows that keep deleted comment ids included, and every comment under the account's posts, those of other writers included. Deleting a single post removes the comments under it in the same way. Those other writers lose their comments without being asked; an export they took before still lists them.
 - **Costs**: the account's usage per day. Usage measured before the deletion and delivered after it is dropped, so no row comes back. The platform's daily totals stay unchanged: they name no account.
 - **Directory**: the key standing answers and root key statements it stored about the account. From the moment the hub accepts the deletion, the directory serves no answer about the account's root key or device keys, as section 9.5 of the identity protocol requires.
 - **Media**: the account's registered manifests with their signed envelopes, the lists of their objects, their leases, and the account's upload grants. The record that the hub verified a content id and size names no account and stays, because other manifests may name the same bytes. The hub's own storage provider ends the account: it refuses every upload under the account's grants, also one already running, and every lease of the account, also one the hub signed before the deletion that arrives late; it drops the account's holds and its name from its records, so the account is charged nothing, and stops serving at once each object of the account that no other account keeps. An object another account also holds stays, served and charged to that account. This works with hosted storage off and while the API process is down. With hosted storage off and no provider state in the database there is nothing to end. Otherwise the provider's rows are ended at once. The bytes of the objects that no other account keeps go at the provider's next sweep, within the hour the storage protocol allows, or, while the API process is down or hosted storage is off, at the first sweep after the API process starts again with hosted storage on. The provider's list entries go when the table below says.
@@ -111,6 +113,7 @@ The statement changes exactly one row, or none if the delivery is not dead. A ru
 | Profiles: removal and export | [`crates/modules/profiles`](../crates/modules/profiles/README.md) |
 | Social: removal and export of follows and likes, and removal of the likes of a deleted post | [`crates/modules/social`](../crates/modules/social/README.md) |
 | Posts: removal and export | [`crates/modules/posts`](../crates/modules/posts/README.md) |
+| Comments: removal and export, and removal of the comments of a deleted post | [`crates/modules/comments`](../crates/modules/comments/README.md) |
 | Costs: removal and export | [`crates/modules/costs`](../crates/modules/costs/README.md) |
 | Waiting until every module is done | `crates/ws-core/src/erasure.rs` |
 | The interfaces each module implements | `crates/ws-core/src/export.rs` and `crates/ws-core/src/records.rs` |
@@ -130,6 +133,7 @@ These are not covered yet:
 ## Decisions to confirm
 
 - The root key alone can delete an account, and a device cannot.
+- When a post or its author is deleted, the comments under it go too, those of other writers included. Keeping them without their post would leave answers to nothing; handing them back to their writers would need a place to show them.
 - No waiting period and no undo.
 - A handle stays reserved for nobody for 30 days.
 - The account id and the device key ids stay for good.
