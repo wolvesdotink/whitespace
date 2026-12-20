@@ -9,6 +9,11 @@ export type CheckboxProps = {
   label: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
+  /**
+   * Shows the state and takes no change, by press or by key. Screen
+   * readers hear it as disabled, and it leaves the Tab order.
+   */
+  disabled?: boolean;
   testID?: string;
 };
 
@@ -18,7 +23,7 @@ export type CheckboxProps = {
  * hear it as a checkbox with its state. It draws no box of its own behind
  * the row, so it stays one surface on a panel.
  */
-export function Checkbox({ label, checked, onChange, testID }: CheckboxProps) {
+export function Checkbox({ label, checked, onChange, disabled = false, testID }: CheckboxProps) {
   const theme = useTheme();
   const surface = useSurface();
   // A native checkbox toggles once per press of Space, also when the key is
@@ -45,8 +50,10 @@ export function Checkbox({ label, checked, onChange, testID }: CheckboxProps) {
       role="checkbox"
       aria-checked={checked}
       aria-label={label}
+      aria-disabled={disabled}
+      disabled={disabled}
       onPress={() => onChange(!checked)}
-      {...(Platform.OS === "web" && { onKeyDownCapture })}
+      {...(Platform.OS === "web" && !disabled && { onKeyDownCapture })}
       style={({ pressed }) => ({
         minHeight: theme.touch.min,
         flexDirection: "row",
@@ -60,7 +67,7 @@ export function Checkbox({ label, checked, onChange, testID }: CheckboxProps) {
     >
       <Icon name={checked ? "checked" : "checkbox"} decorative />
       <View style={{ flexShrink: 1 }}>
-        <Text>{label}</Text>
+        <Text tone={disabled ? "muted" : "default"}>{label}</Text>
       </View>
     </Pressable>
   );

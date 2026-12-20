@@ -1,4 +1,9 @@
-import { type ApiError, ApiNetworkError, ApiProblem } from "@whitespace/api-client";
+import {
+  type ApiError,
+  ApiNetworkError,
+  ApiProblem,
+  ApiResponseError,
+} from "@whitespace/api-client";
 import type { PostBlock, PostRead, VerifiedPost } from "@whitespace/crypto";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
@@ -135,6 +140,11 @@ function problem(status: number, code: string, pointer: string | null = null): A
 
 test.each<[string, ApiError, Sent]>([
   ["no answer", new ApiNetworkError(false), { kind: "lost" }],
+  [
+    "answer that is not the hub's, as a gateway's timeout page",
+    new ApiResponseError(504, "unexpected_content_type", new Headers()),
+    { kind: "lost" },
+  ],
   ["case_closed", problem(409, "case_closed"), { kind: "closed" }],
   ...(["explanation", "ground", "law", "rule", "delist_media"] as const).map(
     (field): [string, ApiError, Sent] => [

@@ -147,7 +147,10 @@ const POINTERS = new Map<string | null, Field>([
 ]);
 
 export function sentOf(error: ApiError): Sent {
-  if (error.kind === "network") return { kind: "lost" };
+  // An answer that is no problem document of the hub (a gateway's timeout
+  // page, a body that does not parse) says nothing of whether the hub
+  // recorded the decision, so it counts as lost, as no answer does.
+  if (error.kind === "network" || error.kind === "response") return { kind: "lost" };
   if (error.kind === "problem") {
     switch (knownCode(error, moderationProblemCodes)) {
       case "case_closed":

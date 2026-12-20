@@ -159,9 +159,8 @@ export function DecisionForm({
                 <Checkbox
                   label={t("decide.delist")}
                   checked={draft.delist}
-                  onChange={(delist) => {
-                    if (!locked) change({ delist }, "delist_media");
-                  }}
+                  onChange={(delist) => change({ delist }, "delist_media")}
+                  disabled={locked}
                 />
                 <Text variant="caption">{t("decide.delist_facts")}</Text>
                 {images > 0 && <Text variant="caption">{t("decide.delist_unseen")}</Text>}
