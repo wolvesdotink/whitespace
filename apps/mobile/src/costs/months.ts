@@ -281,14 +281,14 @@ export function monthAt(index: number): CalendarMonth {
 }
 
 /** `YYYY-MM` as a calendar month, or null. */
-export function monthOf(text: string): CalendarMonth | null {
+function monthOf(text: string): CalendarMonth | null {
   const match = MONTH.exec(text);
   if (match === null) return null;
   return { year: Number(match[1]), month: Number(match[2]) };
 }
 
 /** `YYYY-MM-DD` as a calendar day that exists, or null. */
-export function dayOf(text: string): CalendarDay | null {
+function dayOf(text: string): CalendarDay | null {
   const match = DAY.exec(text);
   if (match === null) return null;
   const year = Number(match[1]);

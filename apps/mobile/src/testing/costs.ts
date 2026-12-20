@@ -96,7 +96,7 @@ export const EMPTY_LEDGER: WireMonths = {
 };
 
 /** One request as the fetch saw it. */
-export type SeenRequest = { url: string; init: RequestInit };
+type SeenRequest = { url: string; init: RequestInit };
 
 /**
  * A fetch that answers each request with `answer(url)`, a JSON body and a
