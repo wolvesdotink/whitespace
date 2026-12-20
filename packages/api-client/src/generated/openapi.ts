@@ -920,7 +920,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * The open complaints. Requires `moderate`.
+         * @description Each complaint not yet decided, oldest first: its id, the case whose
+         *     decision it contests and who lodged it, the author or a reporter, never
+         *     an account. Read its text in the case, which writes the staff log.
+         *     Pass `cursor` from the last page for the next.
+         */
+        get: operations["list_complaints"];
         put?: never;
         /**
          * Complain about a decision.
@@ -934,6 +941,36 @@ export interface paths {
          *     waits.
          */
         post: operations["post_complaint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/complaints/{complaint_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide a complaint. Requires `moderate`.
+         * @description The moderator decides whether the decision the complaint contests
+         *     stands (`upheld`) or is reversed (`reversed`), and gives the reasons
+         *     the complainant reads. Reversing the author's complaint against a
+         *     removal serves the post again from the answer on, where it was served
+         *     before; media the removal delisted stays delisted, and a post its
+         *     author deleted while it was withheld is deleted instead. A reporter's
+         *     complaint can only be upheld in this version. The case and its
+         *     decision stay as they are. Each decision writes an entry
+         *     `complaint_decide` to the staff log. The same moderator sending the
+         *     same decision again gets the first, unchanged; any other decision of a
+         *     decided complaint is refused.
+         */
+        post: operations["decide_complaint"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1987,7 +2024,68 @@ export interface components {
             lodged_at: number;
             /** @enum {string} */
             state: "lodged";
+        } | {
+            /**
+             * @description The complaint id, 32 lowercase hex digits, as the confirmation
+             *     gave it.
+             */
+            complaint_id: string;
+            /**
+             * Format: int64
+             * @description When the moderator decided the complaint, in seconds since the
+             *     Unix epoch.
+             */
+            decided_at: number;
+            /**
+             * Format: int64
+             * @description When the hub received the complaint, in seconds since the Unix
+             *     epoch.
+             */
+            lodged_at: number;
+            /** @description Whether the decision stands or was reversed. */
+            outcome: components["schemas"]["ComplaintOutcome"];
+            /** @description The moderator's reasons, plain text as they wrote it. */
+            reasons: string;
+            /** @enum {string} */
+            state: "decided";
         };
+        /** @description A complaint's decision as the hub holds it. */
+        ComplaintDecisionView: {
+            /**
+             * Format: int64
+             * @description When the hub recorded it, in seconds since the Unix epoch.
+             */
+            decided_at: number;
+            /** @description Whether the decision stands or was reversed. */
+            outcome: components["schemas"]["ComplaintOutcome"];
+            /** @description The moderator's reasons for the complainant. */
+            reasons: string;
+            /**
+             * @description Whether that moderator also made the decision the complaint
+             *     contests. The hub does not refuse it; see the module README.
+             */
+            same_moderator: boolean;
+            /**
+             * @description The staff id of the moderator who decided the complaint, 32
+             *     lowercase hex digits.
+             */
+            staff: string;
+        };
+        /** @description A page of the open complaints. */
+        ComplaintList: {
+            /** @description Open complaints, oldest first. At most 50. */
+            complaints: components["schemas"]["ComplaintSummary"][];
+            /**
+             * @description The cursor of the next page, or null on the last page. Treat it as
+             *     opaque.
+             */
+            next_cursor?: string | null;
+        };
+        /**
+         * @description What a moderator decided of a complaint.
+         * @enum {string}
+         */
+        ComplaintOutcome: "upheld" | "reversed";
         /**
          * @description The complainant's confirmation: the complaint's id and when the hub
          *     received it.
@@ -2003,10 +2101,30 @@ export interface components {
             received_at: number;
         };
         /**
+         * @description An open complaint as the staff list shows it. Its text is in the case
+         *     read, which writes the staff log.
+         */
+        ComplaintSummary: {
+            /** @description The case whose decision it contests, 32 lowercase hex digits. */
+            case_id: string;
+            /** @description The complaint id, 32 lowercase hex digits. */
+            complaint_id: string;
+            /** @description Who lodged it: the author of the content, or a reporter of the case. */
+            party: components["schemas"]["Party"];
+            /**
+             * Format: int64
+             * @description When the hub received it, in seconds since the Unix epoch.
+             */
+            received_at: number;
+        };
+        /**
          * @description A complaint against a case's decision, as a moderator reads it. It
          *     never names the complainant's account.
          */
         ComplaintView: {
+            /** @description The complaint id, 32 lowercase hex digits, which its decision names. */
+            complaint_id: string;
+            decision?: components["schemas"]["ComplaintDecisionView"] | null;
             /** @description The complainant's reasons, plain text as they wrote it. */
             explanation: string;
             /** @description Who lodged it: the author of the content, or a reporter of the case. */
@@ -2760,6 +2878,22 @@ export interface components {
             report_id?: string | null;
         };
         /**
+         * @description A moderator's decision of a complaint (article 20 of the Digital
+         *     Services Act).
+         */
+        NewComplaintDecision: {
+            /**
+             * @description Whether the decision stands or is reversed. Only the author's
+             *     complaint can be reversed in this version.
+             */
+            outcome: components["schemas"]["ComplaintOutcome"];
+            /**
+             * @description Why, in plain text, for the complainant: 1 to 2000 characters, not
+             *     only white space, no control characters but line feed and tab.
+             */
+            reasons: string;
+        };
+        /**
          * @description A moderator's decision of a case: the facts of a statement of reasons
          *     (article 17(3) of the Digital Services Act) that the moderator gives.
          */
@@ -3051,6 +3185,13 @@ export interface components {
             ground?: components["schemas"]["Ground"] | null;
             /** @description What was decided. */
             outcome: components["schemas"]["Outcome"];
+            /**
+             * Format: int64
+             * @description When a moderator reversed the decision on a complaint, in seconds
+             *     since the Unix epoch, or null while it stands. It never says who
+             *     complained.
+             */
+            reversed_at?: number | null;
         };
         /** @description A page of the caller's reports. */
         OwnReportList: {
@@ -3475,7 +3616,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "complaint_decide";
         /**
          * @description What started a case.
          * @enum {string}
@@ -3535,6 +3676,13 @@ export interface components {
             outcome: components["schemas"]["Outcome"];
             /** @description How far the decision reaches. */
             reach: components["schemas"]["Reach"];
+            /**
+             * Format: int64
+             * @description When a moderator reversed the decision on a complaint, in seconds
+             *     since the Unix epoch, or null while it stands. A reversed removal no
+             *     longer withholds the post; media it delisted stays delisted.
+             */
+            reversed_at?: number | null;
             rule?: components["schemas"]["ReportCategory"] | null;
             /**
              * @description What started the case: `report`, a person's report, not the
@@ -6142,6 +6290,65 @@ export interface operations {
             };
         };
     };
+    list_complaints: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of open complaints. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintList"];
+                };
+            };
+            /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     post_complaint: {
         parameters: {
             query?: never;
@@ -6219,6 +6426,105 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `report`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    decide_complaint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The complaint id, 32 lowercase hex digits. */
+                complaint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewComplaintDecision"];
+            };
+        };
+        responses: {
+            /** @description The caller sent this decision of this complaint before: the first, unchanged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintDecisionView"];
+                };
+            };
+            /** @description The hub recorded the decision now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintDecisionView"];
+                };
+            };
+            /** @description `malformed`: the complaint id does not parse, or the body is not JSON of this shape or names an unknown outcome. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `complaint_not_found`: no complaint has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `complaint_decided`: a moderator decided this complaint before, other than this. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_decision`: the reasons are empty, too long or hold control characters; `pointer` is `/reasons`. `reversal_not_built`: a reporter's complaint can only be upheld in this version. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
