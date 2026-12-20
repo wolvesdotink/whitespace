@@ -184,7 +184,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     if (Platform.OS !== "web") return;
     const holders = (target: EventTarget | null) =>
       [...focusRefs.current]
-        .filter(([, view]) => target instanceof Node && webElement(view)?.contains(target) === true)
+        .filter(
+          ([, holder]) => target instanceof Node && webElement(holder)?.contains(target) === true,
+        )
         .map(([name]) => name);
     const inBar = (target: EventTarget | null) =>
       holders(target).some((name) => name.startsWith("bar:"));
