@@ -8,7 +8,14 @@ import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { loadCrypto, StaffClient } from "@whitespace/crypto";
+import {
+  createAccount,
+  loadCrypto,
+  MemorySecretStore,
+  StaffClient,
+  systemClock,
+  type WhitespaceCrypto,
+} from "@whitespace/crypto";
 import { startHub } from "@whitespace/crypto/test-hub";
 import { test as base } from "../../mobile/e2e/fixtures";
 import { serveApp } from "../../mobile/e2e/harness/server";
@@ -24,6 +31,33 @@ export interface Admin {
   readonly ownerId: string;
   /** The admin app's origin and the hub's, for the harness of apps/mobile/e2e. */
   readonly stack: Stack;
+  /**
+   * A new account publishes a post of `text`, and another reports it with
+   * the ground illegal, through the hub's routes. Answers the case it opened.
+   */
+  report(
+    text: string,
+    notice: Notice,
+  ): Promise<{ readonly caseId: string; readonly author: string; readonly postId: string }>;
+}
+
+/** What an illegal report says, besides its category. */
+export interface Notice {
+  readonly explanation: string;
+  readonly name: string;
+  readonly email: string;
+}
+
+/** An account of its own at the hub, signing in this process. */
+async function account(crypto: WhitespaceCrypto, hub: { url: string; rootKey: Uint8Array }) {
+  const made = await createAccount(crypto, {
+    baseUrl: hub.url,
+    hubRootKey: hub.rootKey,
+    store: new MemorySecretStore(),
+    allowCleartextSigning: true,
+  });
+  if (!made.ok) throw new Error(`${made.step}: ${made.error.message}`);
+  return made;
 }
 
 /** Exports the admin app for the hub at `hubUrl` and fills in its policy. */
@@ -75,7 +109,41 @@ export const test = base.extend<object, { admin: Admin }>({
             coreChunk: "",
             stop: async () => {},
           };
-          await use({ owner, ownerId, stack });
+          const report: Admin["report"] = async (text, notice) => {
+            const author = await account(crypto, hub);
+            const post = author.session.signPost(
+              { blocks: [{ kind: "text", text }], language: "en" },
+              { createdAt: systemClock() },
+            );
+            const published = await author.client.put("/posts/{post_id}", {
+              path: { post_id: post.postIdText },
+              body: post.body,
+            });
+            if (!published.ok) throw new Error(published.error.message);
+            const reporter = await account(crypto, hub);
+            const sent = await reporter.client.post("/moderation/reports", {
+              body: {
+                post_id: post.postIdText,
+                category: "other",
+                ground: "illegal",
+                good_faith: true,
+                ...notice,
+              },
+            });
+            if (!sent.ok) throw new Error(sent.error.message);
+            const queue = await owner.cases();
+            if (!queue.ok) throw new Error(queue.error.message);
+            const opened = queue.data.cases.find(
+              (entry) => entry.content.post_id === post.postIdText,
+            );
+            if (opened === undefined) throw new Error("The report opened no case.");
+            return {
+              caseId: opened.case_id,
+              author: author.session.accountText,
+              postId: post.postIdText,
+            };
+          };
+          await use({ owner, ownerId, stack, report });
         } finally {
           await server.close();
         }

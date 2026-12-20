@@ -1,0 +1,111 @@
+// What the moderation screens say about a case, as pure functions of the
+// hub's answers, so the logic has cases of its own without a browser.
+
+import type { components } from "@whitespace/api-client";
+import type { PostBlock, PostRead } from "@whitespace/crypto";
+import { ADMIN_MESSAGES, type AdminMessageId } from "@whitespace/i18n/admin";
+import type { IntlShape } from "react-intl";
+import { type Refusal, refusalOf } from "../staff/refusal";
+
+export type CaseSummary = components["schemas"]["CaseSummary"];
+export type CaseView = components["schemas"]["CaseView"];
+export type Decision = components["schemas"]["DecisionView"];
+
+/** A time of the hub, seconds since the Unix epoch, in the reader's words. */
+export function when(intl: IntlShape, seconds: number): string {
+  return intl.formatDate(seconds * 1000, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** What a row of the queue says: when the case opened, how many reports, whether one says illegal. */
+export function caseRow(intl: IntlShape, summary: CaseSummary): string {
+  const id = summary.illegal ? "moderation.row_illegal" : "moderation.row";
+  return intl.formatMessage(
+    { id },
+    { opened: when(intl, summary.opened_at), count: summary.report_count },
+  );
+}
+
+/**
+ * The message for a closed-set value of the hub, such as a category, as
+ * `prefix.value`, or `null` for a value this version does not know. The
+ * value is taken as a string, since a newer hub can send a value this
+ * version has no word for.
+ */
+export function wordFor(
+  prefix: "category" | "ground" | "outcome",
+  value: string,
+): AdminMessageId | null {
+  const id = `${prefix}.${value}`;
+  return isMessageId(id) ? id : null;
+}
+
+function isMessageId(id: string): id is AdminMessageId {
+  return Object.hasOwn(ADMIN_MESSAGES.en, id);
+}
+
+/**
+ * The sentence that stands in place of the post, or `null` when the post
+ * verified and shows. The hub answers a deleted and a withheld post alike;
+ * only a removal decided in this case tells them apart.
+ */
+export function postNotice(
+  read: PostRead,
+  decision: Decision | null,
+): AdminMessageId | Refusal | null {
+  switch (read.kind) {
+    case "verified":
+      return null;
+    case "not_found":
+      return outcomeOf(decision) === "removed" ? "case.post_withheld" : "case.post_not_found";
+    case "unverified":
+      return "case.post_unverified";
+    case "failed":
+      return refusalOf(read.error);
+  }
+}
+
+function outcomeOf(decision: Decision | null): string | null {
+  return decision === null ? null : decision.outcome;
+}
+
+/**
+ * What the case screen shows of a verified post's blocks: its texts in
+ * order, how many images it has, and how many parts this version cannot
+ * show. Every block is in one of the three, so a moderator is told of
+ * each part they do not see.
+ */
+export function postParts(blocks: readonly PostBlock[]): {
+  readonly texts: readonly string[];
+  readonly images: number;
+  readonly unsupported: number;
+} {
+  const texts = blocks.flatMap((block) =>
+    block.kind === "text" && block.text !== null ? [block.text] : [],
+  );
+  const images = blocks.filter((block) => block.kind === "image").length;
+  return { texts, images, unsupported: blocks.length - texts.length - images };
+}
+
+/**
+ * Characters that do not show and can hide or reorder the text around
+ * them: controls, format characters (the bidirectional marks, embeddings,
+ * overrides and isolates, zero-width spaces, the soft hyphen, tag
+ * characters) and the line and paragraph separators. Tab and line feed
+ * are kept as they are, and so are the zero-width joiner and non-joiner,
+ * which emoji and several scripts need to be read at all.
+ */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+const KEPT = new Set(["\t", "\n", "\u200C", "\u200D"]);
+
+/**
+ * `text` from a report or a post, made safe to show as plain text: each
+ * hidden character becomes a visible `[U+XXXX]`, so a moderator sees it is
+ * there and it cannot turn the text, or the app's words beside it, around.
+ */
+export function plain(text: string): string {
+  return text.replace(HIDDEN, (char) =>
+    KEPT.has(char)
+      ? char
+      : `[U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`,
+  );
+}

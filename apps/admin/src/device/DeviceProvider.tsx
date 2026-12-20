@@ -38,7 +38,13 @@ export type Step =
       readonly tried: string;
       readonly refusal: Refusal | null;
     }
-  | { readonly kind: "signed_in"; readonly me: Me; readonly client: StaffClient };
+  | {
+      readonly kind: "signed_in";
+      readonly me: Me;
+      readonly client: StaffClient;
+      /** The hub, for its public routes and its root key. */
+      readonly hub: Hub;
+    };
 
 /** A sentence for screen readers, with an id so the same sentence said twice is spoken twice. */
 export interface Announcement {
@@ -78,7 +84,7 @@ async function check(hub: Hub, key: StaffKey, staffId: StaffId): Promise<Step> {
     allowCleartextSigning: hub.cleartext,
   });
   const me = await client.me();
-  if (me.ok) return { kind: "signed_in", me: me.data, client };
+  if (me.ok) return { kind: "signed_in", me: me.data, client, hub };
   return {
     kind: "staff_id",
     keyText: key.verifyingKeyText,

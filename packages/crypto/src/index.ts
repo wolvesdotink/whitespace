@@ -90,6 +90,7 @@ export {
 } from "./download.ts";
 export { CryptoError, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
 export { loadCrypto } from "./load.ts";
+export { type PostRead, readPost } from "./post.ts";
 export {
   type Abandoned,
   type AbandonOptions,
