@@ -4,7 +4,7 @@
 // its address, in English and German. It reads the hub without the
 // account, also while one is signed in, and no amount breaks across lines.
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import { openAccount, openApp, openProfile, signedInAccount } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
@@ -142,6 +142,10 @@ async function expectAmountsWhole(page: Page, screen: string): Promise<number> {
   return measured.length;
 }
 
+/** The font size of `locator`'s element, in pixels. */
+const fontSize = (locator: Locator) =>
+  locator.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
+
 /** The cost requests among `sent`, as method, path and whether signed. */
 const costReads = (sent: readonly HubRequest[]) =>
   sent
@@ -259,13 +263,16 @@ test.describe("in German", () => {
       // 200 percent zoom of 360: September's nine-digit total, 1.239.940,29 €,
       // goes below its month in body type and stays inside the panel.
       await page.setViewportSize({ width: 180, height: 780 });
+      const september = month(page, "2025-09");
       await expect(
-        month(page, "2025-09").getByRole("heading", {
-          level: 2,
-          name: "September 2025 1.239.940,29 €",
-        }),
+        september.getByRole("heading", { level: 2, name: "September 2025 1.239.940,29 €" }),
       ).toBeVisible();
       await expectAmountsWhole(page, "costs in German at 180");
+      // In body type, as large as a row's name, not set smaller.
+      const total = september.getByRole("heading", { level: 2 }).getByTestId("cost-amount");
+      expect(await fontSize(total), "September's total at 180").toBe(
+        await fontSize(september.getByTestId("cost-name").first()),
+      );
       await expectNoHorizontalOverflow(page, "costs in German at 180");
       await shoot(page, "costs at 180");
       await page.setViewportSize({ width: 360, height: 780 });
@@ -529,10 +536,9 @@ async function expectLargeAmountsWhole(
         ? `${currency === "EUR" ? "€" : "CHF\u00a0"}9,223,372,036,854,775.80`
         : `9.223.372.036.854.775,80\u00a0${currency === "EUR" ? "€" : "CHF"}`,
     );
-    const size = await total.evaluate((element) =>
-      Number.parseFloat(getComputedStyle(element).fontSize),
+    expect(await fontSize(total), `the total of 18 digits in ${currency} at 180`).toBeLessThan(
+      await fontSize(month(page, "2026-10").getByTestId("cost-name").first()),
     );
-    expect(size, `the total of 18 digits in ${currency} at 180`).toBeLessThan(17);
     if (locale === "en") {
       // The device's language changes while the page is open: each amount
       // gets German text, as wide as the English or wider, and fits again.
