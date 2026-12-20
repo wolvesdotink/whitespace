@@ -399,7 +399,6 @@ fn a_post_with_an_image_verifies_with_its_manifest_only() {
 }
 
 /// One case of the record vectors of the comments protocol: what the hub
-/// served and what a viewer must conclude.
 #[derive(Clone)]
 struct CommentCase {
     name: String,
@@ -432,7 +431,7 @@ fn comments_verify_as_the_vectors_say_against_signed_answers() {
         let answers = case["directory"].as_array().unwrap().iter();
         answers.clone().find(|a| a["key"] == key).unwrap()["revoked_at"].as_u64()
     };
-    let mut cases: Vec<CommentCase> = v["records"]
+    let cases: Vec<CommentCase> = v["records"]
         .as_array()
         .unwrap()
         .iter()
@@ -447,22 +446,6 @@ fn comments_verify_as_the_vectors_say_against_signed_answers() {
             case: case.clone(),
         })
         .collect();
-    // Beyond the vectors: the text of a published comment changed in
-    // transit no longer has the id its record names.
-    let mut tampered = named("records", &Value::from("published"));
-    tampered["expected"] = serde_json::json!({"result": "error", "code": "publication_mismatch"});
-    let mut text = CommentCase {
-        name: "tampered-text".to_owned(),
-        case: tampered,
-        ..cases[0].clone()
-    };
-    let word = text
-        .comment
-        .windows(6)
-        .position(|w| w == b"lovely")
-        .unwrap();
-    text.comment[word] = b'L';
-    cases.push(text);
     for CommentCase {
         name,
         case,

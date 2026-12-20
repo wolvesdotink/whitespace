@@ -17,9 +17,9 @@ export type CommentReason = Schemas["CommentReason"];
 /** One of the writer's own comments: what this device checked, and the hub's word on its review. */
 export interface OwnComment {
   readonly comment: VerifiedComment;
+  /** Hub data, unsigned, as are the reason, the receipt time and `replaces`. */
   readonly state: CommentState;
   readonly reason: CommentReason | null;
-  /** Hub data, unsigned. */
   readonly receivedAt: number;
   /** The comment this one replaced, hex, if any. */
   readonly replaces: string | null;
