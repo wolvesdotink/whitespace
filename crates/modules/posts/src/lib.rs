@@ -27,6 +27,7 @@
 //! | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller |
 //! | `GET /posts/by-account/{account}` | no | A creator's posts, in pages |
 //! | `GET /posts/feed` | yes | The caller's following feed, in pages |
+//! | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed |
 //!
 //! # No key standing, for now
 //!
@@ -164,9 +165,10 @@
 //!
 //! The moderation module withholds a post a moderator removed through
 //! [`PostsRecords`] (`PublishedPosts::withhold`), in the transaction of
-//! the decision: every route and [`PostsRecords`] treat it as deleted, to
-//! its author too, and the hub keeps it with the case id so that a later
-//! change can lift the decision. The handler of `moderation.post_removed`
+//! the decision: every other route and [`PostsRecords`] treat it as
+//! deleted, to its author too, and the hub keeps it with the case id so
+//! that a later change can lift the decision. Its author alone reads it,
+//! with the case id, at `GET /posts/withheld/{post_id}`. The handler of `moderation.post_removed`
 //! ([`ws_core::PostRemoved`]) does the same for the events of decisions
 //! an earlier version recorded without withholding. See the README.
 //!
