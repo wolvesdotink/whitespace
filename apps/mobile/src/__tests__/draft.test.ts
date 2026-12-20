@@ -7,6 +7,7 @@ import { png } from "@whitespace/crypto/test-png";
 import type { MessageId } from "@whitespace/i18n";
 import type { PhotoPrep } from "../photos/prepare";
 import type { PhotoKit } from "../session/controller";
+import { endStores, storesFor } from "../state/accountStores";
 import {
   AUTO_RETRIES,
   backoff,
@@ -649,12 +650,39 @@ describe("photos", () => {
     expect(seen).toEqual(CORE_PROGRESS);
   });
 
-  it("does not publish while a copy is being made", async () => {
-    const { memory, draft } = setup({ photos: true });
-    const adding = draft.addPhotos([picked("a.png", 1)]);
+  it("does not publish while any copy is being made, so no photo on screen is left out", async () => {
+    // The first copy is ready at once, the second when the test says.
+    const kit = memoryPhotos();
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let calls = 0;
+    const slow: PhotoKit = {
+      pick: kit.kit.pick,
+      prepare: async (source, aspect) => {
+        calls += 1;
+        if (calls === 2) await held;
+        return kit.kit.prepare(source, aspect);
+      },
+    };
+    const memory = memoryApi({}, { photos: slow });
+    const draft = new DraftStore(
+      memory.api,
+      { published: () => {}, mayHold: () => {}, say: () => {} },
+      memory.api.pendingStore(),
+      manualClock().clock,
+    );
+    draft.setText("Two photos.");
+    const adding = draft.addPhotos([picked("a.png", 1), picked("b.png", 2)]);
+    await flush();
+    expect(draft.getSnapshot().photos.map((photo) => photo.copy.kind)).toEqual(["ready", "making"]);
     expect(await draft.publish(null)).toBe(false);
-    await adding;
     expect(memory.calls().runs).toBe(0);
+    finish();
+    await adding;
+    expect(await draft.publish(null)).toBe(true);
+    expect(memory.uploaded).toHaveLength(2);
   });
 
   it("places a refusal of a photo at the photo, and of its alt text at its field", async () => {
@@ -681,5 +709,26 @@ describe("photos", () => {
       kind: "open",
       problem: { at: "alt", photo: "photo-1", code: "invalid_characters" },
     });
+  });
+});
+
+describe("the account's stores", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("end the draft store with them: no timer is left and no run starts afterwards", async () => {
+    jest.useFakeTimers();
+    const memory = memoryApi();
+    memory.publishSteps({ kind: "retry", reason: "network", after: null });
+    const { draft } = storesFor(memory.api);
+    draft.setText("Waits for its next run.");
+    await draft.publish(null);
+    expect(draft.getSnapshot().publishing).toMatchObject({ kind: "waiting" });
+    expect(jest.getTimerCount()).toBe(1);
+    endStores(memory.api);
+    expect(jest.getTimerCount()).toBe(0);
+    await jest.advanceTimersByTimeAsync(20 * 60_000);
+    expect(memory.calls().runs).toBe(1);
   });
 });
