@@ -1,11 +1,12 @@
 // The statements of reasons about the own posts: the sentences of each
-// member, a value this version has no words for, and the page with the
-// removed post in each of its states.
+// member, a value this version has no words for, the page with the
+// removed post in each of its states, and the complaint beside each.
 
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
 import type { Post, Statement } from "../session/controller";
+import type { Problem } from "../session/problems";
 import { StatementsScreen } from "../statements/StatementsScreen";
 import { RULES, statementText } from "../statements/sentences";
 import { memoryApi, OWN, photo, refused, textPost } from "../testing/memoryApi";
@@ -64,11 +65,8 @@ describe("the sentences of a statement", () => {
       en["statements.byPerson"],
       en["statements.mediaDelisted"],
     ]);
-    expect(say(text.redress)).toEqual([
-      en["statements.complaintPossible"],
-      en["statements.disputeBody"],
-      en["statements.courts"],
-    ]);
+    expect(text.complaint?.id).toBe("statements.complaintPossible");
+    expect(say(text.redress)).toEqual([en["statements.disputeBody"], en["statements.courts"]]);
     expect(text.complete).toBe(true);
   });
 
@@ -95,7 +93,12 @@ describe("the sentences of a statement", () => {
     ],
   ])("say %s", (_, change, present, absent) => {
     const text = statementText(statement(change));
-    const all = ids([...text.decision, ...text.facts, ...text.redress]);
+    const all = ids([
+      ...text.decision,
+      ...text.facts,
+      ...(text.complaint === null ? [] : [text.complaint]),
+      ...text.redress,
+    ]);
     expect(all).toEqual(expect.arrayContaining(present));
     for (const id of absent) expect(all).not.toContain(id);
   });
@@ -119,7 +122,12 @@ describe("the sentences of a statement", () => {
     ["content", { content: { kind: "comment", author: OWN, post_id: POST } }, REMOVAL],
   ])("show an unknown %s as nothing else, and say the decision is not whole", (_, change, gone) => {
     const text = statementText(statement(change));
-    const all = ids([...text.decision, ...text.facts, ...text.redress]);
+    const all = ids([
+      ...text.decision,
+      ...text.facts,
+      ...(text.complaint === null ? [] : [text.complaint]),
+      ...text.redress,
+    ]);
     for (const id of gone) expect(all).not.toContain(id);
     expect(all.some((id) => id.startsWith("statements.rule."))).toBe(false);
     expect(all).toEqual(expect.arrayContaining(["statements.disputeBody", "statements.courts"]));
@@ -250,5 +258,96 @@ describe("the page", () => {
     expect(await screen.findByText(`Reference: 01${"2".repeat(64)}`)).toBeOnTheScreen();
     expect(screen.getAllByTestId("statement")).toHaveLength(2);
     expect(screen.queryByText(en["statements.empty"])).toBeNull();
+  });
+});
+
+describe("a complaint", () => {
+  const LODGED = { state: "lodged", complaint_id: "c".repeat(32), lodged_at: DECIDED + 86_400 };
+  const lodgedSentence =
+    "Whitespace received your complaint about this decision on January 16, 2027. This version of Whitespace does not decide complaints yet, so your complaint waits.";
+  const complain = { name: "Complain about this decision of January 15, 2027" };
+  const REASONS = "The post quotes the call in order to criticise it.";
+
+  async function open(memory: ReturnType<typeof memoryApi>) {
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    await fireEvent.press(await screen.findByRole("button", complain));
+    return screen.getByLabelText(en["complaint.label"]);
+  }
+
+  it.each<[string, Partial<Record<keyof Statement, unknown>>, string, boolean]>([
+    ["possible", {}, en["statements.complaintPossible"], true],
+    ["lodged", { complaint: LODGED }, lodgedSentence, false],
+  ])(
+    "offers the form beside a statement whose complaint is %s",
+    async (_, change, said, offered) => {
+      const memory = memoryApi({ statements: [statement(change)] });
+      await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+      expect(await screen.findByTestId("statement-complaint")).toHaveTextContent(said);
+      expect(screen.queryAllByRole("button", complain)).toHaveLength(offered ? 1 : 0);
+    },
+  );
+
+  it("counts the limit as the hub does and keeps the text when the form closes", async () => {
+    const memory = memoryApi({ statements: [statement()] });
+    const field = await open(memory);
+    expect(screen.getByText(en["complaint.waits"])).toBeOnTheScreen();
+    expect(screen.getByText("In your own words, up to 2000 characters.")).toBeOnTheScreen();
+    const send = () => screen.getByRole("button", { name: en["complaint.send"] });
+    expect(send()).toBeDisabled();
+    // A thumb with a skin tone is one grapheme cluster and two code points.
+    await fireEvent.changeText(field, "\u{1F44D}\u{1F3FD}".repeat(1000));
+    expect(send()).toBeEnabled();
+    await fireEvent.changeText(field, `${"\u{1F44D}\u{1F3FD}".repeat(1000)}.`);
+    expect(screen.getByText(/^1 character too many\./)).toBeOnTheScreen();
+    expect(send()).toBeDisabled();
+    await fireEvent.changeText(field, REASONS);
+    await fireEvent.press(screen.getByRole("button", { name: en["common.cancel"] }));
+    expect(screen.queryByTestId("complaint-form")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", complain));
+    expect(screen.getByLabelText(en["complaint.label"])).toHaveProp("value", REASONS);
+    expect(memory.complaints).toEqual([]);
+  });
+
+  it.each<[string, Problem | null, readonly string[], boolean]>([
+    ["received", null, [lodgedSentence], false],
+    ["lost", { kind: "unreachable" }, [en["problem.unreachable"], en["complaint.lost"]], true],
+    ["refused for its text", { kind: "complaint_text" }, [en["complaint.error.text"]], true],
+    ["refused as gone", { kind: "decision_gone" }, [en["complaint.error.gone"]], false],
+    [
+      "refused for a deleted account",
+      { kind: "account_deleted" },
+      [en["problem.accountDeleted"]],
+      true,
+    ],
+    ["rate limited", { kind: "rate_limited" }, [en["problem.rateLimited"]], true],
+  ])(
+    "sends the case id and the text once, and says what the answer %s means",
+    async (_, problem, said, kept) => {
+      const memory = memoryApi({ statements: [statement()], time: DECIDED + 86_400 });
+      if (problem !== null) memory.queue("lodgeComplaint", refused(problem));
+      await fireEvent.changeText(await open(memory), REASONS);
+      await fireEvent.press(screen.getByRole("button", { name: en["complaint.send"] }));
+      const panel = screen.getByTestId("statement");
+      for (const sentence of said)
+        expect(await within(panel).findByText(sentence)).toBeOnTheScreen();
+      expect(memory.complaints).toEqual([{ caseId: "9".repeat(32), explanation: REASONS }]);
+      expect(
+        screen.queryAllByLabelText(en["complaint.label"]).map((field) => field.props.value),
+      ).toEqual(kept ? [REASONS] : []);
+      expect(screen.queryAllByRole("button", complain)).toHaveLength(0);
+    },
+  );
+
+  it("sends the same body again after a lost answer and shows the complaint the hub holds", async () => {
+    const memory = memoryApi({ statements: [statement()], time: DECIDED + 86_400 });
+    memory.queue("lodgeComplaint", refused({ kind: "server" }));
+    await fireEvent.changeText(await open(memory), REASONS);
+    await fireEvent.press(screen.getByRole("button", { name: en["complaint.send"] }));
+    await fireEvent.press(await screen.findByRole("button", { name: en["common.tryAgain"] }));
+    expect(await screen.findByTestId("statement-complaint")).toHaveTextContent(lodgedSentence);
+    const [first, second] = memory.complaints;
+    expect(second).toEqual(first);
+    expect(memory.complaints).toHaveLength(2);
+    expect(screen.getByTestId("announcements")).toHaveTextContent(en["complaint.received"]);
   });
 });
