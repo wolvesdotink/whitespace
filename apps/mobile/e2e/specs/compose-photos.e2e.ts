@@ -1,0 +1,234 @@
+// Photos from the composer, in Chromium with its own decoder and encoder:
+// the files picked through the browser's file chooser, drawn in code, one
+// of them a JPEG with GPS coordinates in its EXIF block. The composer shows
+// each as the post will, takes a description for each, uploads nothing
+// before Post, and uploads only its own copies, which carry no EXIF block;
+// the post shows on the profile and in a follower's feed. A file the
+// composer does not take is named with the reason, and a sign-out while a
+// photo is still uploading gives the post up first.
+//
+// The hosted provider answers on the hub's own origin, so the app calls the
+// hub there too and the guard lets exactly those two origins through.
+
+import type { Page, Request, Route } from "@playwright/test";
+import { scene } from "@whitespace/crypto/test-png";
+import { decodePng, encodeJpeg, hasApp1, jpegWithLocation } from "../../src/testing/nodePhotos";
+import { expect, test } from "../fixtures";
+import {
+  findByHandle,
+  follow,
+  newProfile,
+  openAccount,
+  openApp,
+  openComposer,
+  openFeed,
+  openProfile,
+  postButton,
+  secondAccount,
+  signedInAccount,
+} from "../support/app";
+import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
+import { recordHubRequests } from "../support/hub";
+import { walkScreen } from "../support/keyboard";
+import { text } from "../support/messages";
+
+test.use({ hubOrigin: "other" });
+
+/** A photo as a phone's camera writes it: a JPEG with the place it was taken. */
+function withLocation(): Buffer {
+  const pixels = decodePng(scene(640, 480, 0));
+  if (pixels === null) throw new Error("the scene did not decode");
+  return Buffer.from(jpegWithLocation(encodeJpeg(pixels)));
+}
+
+const CAMERA = { name: "IMG_0042.jpg", mimeType: "image/jpeg", buffer: withLocation() };
+const RIDGE = { name: "ridge.png", mimeType: "image/png", buffer: Buffer.from(scene(480, 600, 2)) };
+/** The EXIF header of the camera file's APP1 segment, which no copy may carry. */
+const EXIF = Buffer.from("Exif\0\0");
+
+const ALT_CAMERA = "Hills under a pale sun, seen from the valley.";
+const ALT_RIDGE = "A ridge at dusk with a light in the sky.";
+
+/** Every upload's body the page sent to a provider, in order. */
+function uploads(page: Page): Buffer[] {
+  const bodies: Buffer[] = [];
+  page.on("request", (request: Request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/v1/uploads")) {
+      bodies.push(request.postDataBuffer() ?? Buffer.alloc(0));
+    }
+  });
+  return bodies;
+}
+
+/** Picks `files` through the browser's chooser, which "Add photos" opens. */
+async function pick(
+  page: Page,
+  files: readonly { name: string; mimeType: string; buffer: Buffer }[],
+): Promise<void> {
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByTestId("compose-add-photos").click();
+  await (await chooser).setFiles([...files]);
+}
+
+/** Waits until the photo named `name` in `scope` draws a decoded `blob:` image. */
+async function expectDrawn(page: Page, scope: string, name: string): Promise<void> {
+  const photo = page.getByTestId(scope).getByRole("img", { name, exact: true });
+  await expect(photo).toBeVisible({ timeout: 20_000 });
+  await expect
+    .poll(() =>
+      photo.evaluate((element) =>
+        [...element.querySelectorAll("img")].some(
+          (img) => img.complete && img.naturalWidth > 0 && img.src.startsWith("blob:"),
+        ),
+      ),
+    )
+    .toBe(true);
+}
+
+test("picked photos show as the post will, and reach the profile and a follower's feed without their location @desktop", async ({
+  page,
+  newContext,
+  shoot,
+}) => {
+  const author = newProfile("Pat Painter");
+  const follower = await secondAccount(newContext);
+  await signedInAccount(page, author);
+  await findByHandle(follower.page, author.handle);
+  await follow(follower.page, author);
+
+  await openComposer(page);
+  const sent = uploads(page);
+  await pick(page, [CAMERA, RIDGE]);
+  await expectDrawn(page, "compose", "Photo 1 of 2, no description yet");
+  await expectDrawn(page, "compose", "Photo 2 of 2, no description yet");
+  await expect(page.getByText(text("compose.altMissing", { photos: 2 }))).toBeVisible();
+  await shoot(page, "composer with two photos");
+  await walkScreen(page, "composer with two photos");
+  await expectAccessible(page, "composer with two photos");
+  await expectNoHorizontalOverflow(page, "composer with two photos");
+
+  await page.getByLabel("Description of Photo 1 of 2", { exact: true }).fill(ALT_CAMERA);
+  await page.getByLabel("Description of Photo 2 of 2", { exact: true }).fill(ALT_RIDGE);
+  await page.getByTestId("compose-text").fill("Two views, and no place in them.");
+  await expect(page.getByRole("img", { name: `Photo 1 of 2: ${ALT_CAMERA}` })).toBeVisible();
+  // Nothing left the device yet.
+  expect(sent).toEqual([]);
+
+  await postButton(page).click();
+  const timeline = page.getByTestId("own-timeline");
+  await expect(timeline.getByText("Two views, and no place in them.")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expectDrawn(page, "own-timeline", ALT_CAMERA);
+  await shoot(page, "profile with the photo post");
+
+  // The provider got two copies the composer wrote: JPEGs without an EXIF
+  // block, neither of them a picked file.
+  expect(sent).toHaveLength(2);
+  for (const body of sent) {
+    expect(body.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+    expect(hasApp1(body)).toBe(false);
+    expect(body.includes(EXIF)).toBe(false);
+    expect(body.equals(CAMERA.buffer)).toBe(false);
+    expect(body.equals(RIDGE.buffer)).toBe(false);
+  }
+
+  await openApp(follower.page);
+  await openFeed(follower.page);
+  await expect(
+    follower.page.getByTestId("home-feed").getByText("Two views, and no place in them."),
+  ).toBeVisible({ timeout: 20_000 });
+  await expectDrawn(follower.page, "home-feed", ALT_CAMERA);
+  await shoot(follower.page, "follower's feed with the photo post");
+});
+
+test("a file the composer does not take is named with the reason, and nothing is sent", async ({
+  page,
+  shoot,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  const hub = recordHubRequests(page);
+  const sent = uploads(page);
+  await pick(page, [
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("A shopping list") },
+    { name: "loop.gif", mimeType: "image/gif", buffer: Buffer.from("GIF89a\x01\x00\x01\x00") },
+    {
+      name: "drawing.svg",
+      mimeType: "image/svg+xml",
+      buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>'),
+    },
+  ]);
+  const refused = page.getByTestId("compose-refused");
+  await expect(
+    refused.getByText(text("compose.refused.notImage", { name: "notes.txt" })),
+  ).toBeVisible();
+  await expect(
+    refused.getByText(text("compose.refused.format", { name: "loop.gif", format: "GIF" })),
+  ).toBeVisible();
+  await expect(
+    refused.getByText(text("compose.refused.format", { name: "drawing.svg", format: "SVG" })),
+  ).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Photo 1 of/ })).toHaveCount(0);
+  await expect(postButton(page)).toBeDisabled();
+  await shoot(page, "composer with refused files");
+  await walkScreen(page, "composer with refused files");
+  await expectAccessible(page, "composer with refused files");
+  expect(sent).toEqual([]);
+  expect(hub).toEqual([]);
+});
+
+test("a sign-out while a photo is still uploading gives the post up first, and registers nothing", async ({
+  page,
+  shoot,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  await pick(page, [RIDGE]);
+  await expectDrawn(page, "compose", "Photo 1 of 1, no description yet");
+
+  // The provider takes the upload and never answers.
+  const held: Route[] = [];
+  let arrived = () => {};
+  const uploading = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  const isUpload = (url: URL) => url.pathname.endsWith("/v1/uploads");
+  await page.route(isUpload, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.fallback();
+      return;
+    }
+    held.push(route);
+    arrived();
+  });
+  const hub = recordHubRequests(page);
+  try {
+    await postButton(page).click();
+    await uploading;
+    await expect(postButton(page, "compose.posting")).toBeDisabled();
+
+    await openProfile(page);
+    await openAccount(page);
+    await page.getByRole("button", { name: text("account.signOut") }).click();
+    await expect(page.getByText(text("account.confirmUnsent"))).toBeVisible();
+    await shoot(page, "sign-out question with a post on its way");
+    await page
+      .getByTestId("confirm")
+      .getByRole("button", { name: text("account.signOut") })
+      .click();
+    await expect(page.getByTestId("signed-out")).toBeVisible({ timeout: 20_000 });
+    await shoot(page, "signed out after giving the post up");
+
+    // The post never got as far as a manifest or a publication, and the
+    // sign-out reached the hub.
+    const writes = hub
+      .filter(({ method }) => method !== "GET")
+      .map(({ method, path }) => `${method} ${path}`);
+    expect(writes.filter((line) => /manifests|\/posts\//.test(line))).toEqual([]);
+    expect(writes.at(-1)).toMatch(/^POST \/identity\/accounts\/[0-9a-f]{32}\/sign-outs$/);
+  } finally {
+    await page.unroute(isUpload);
+    await Promise.all(held.map((route) => route.abort("connectionreset").catch(() => {})));
+  }
+});
