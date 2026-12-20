@@ -86,8 +86,9 @@ test.each<[string, ApiError, Refusal, boolean, boolean]>([
 );
 
 test.each([
-  ["an owner", ["manage_staff", "moderate", "read_staff_log"], ["/staff", "/moderation"]],
+  ["an owner", ["manage_staff", "moderate", "read_staff_log"], ["/staff", "/moderation", "/log"]],
   ["a moderator", ["moderate"], ["/moderation"]],
+  ["an auditor", ["read_staff_log"], ["/log"]],
   ["a member with no role", [], []],
 ] as const)("the navigation of %s holds %j", (_, permissions, expected) => {
   expect(sectionsFor(permissions).map((section) => section.href)).toEqual(expected);
