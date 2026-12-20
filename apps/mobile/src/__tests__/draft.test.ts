@@ -14,6 +14,7 @@ import {
   type DraftEvents,
   DraftStore,
   MAX_PHOTOS,
+  unfinished,
 } from "../state/draft";
 import { type AbandonStep, memoryApi, OWN, type PublishStep } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
@@ -382,6 +383,75 @@ describe("before a sign-out", () => {
       expect(await draft.beforeSignOut()).toEqual({ ok: true });
     },
   );
+});
+
+describe("unfinished work", () => {
+  const ask = (draft: DraftStore) => unfinished(draft.getSnapshot());
+
+  it("is none for an empty draft, text alone, and a published post", async () => {
+    const { draft } = setup();
+    expect(ask(draft)).toBe(false);
+    draft.setText("Quick to write again");
+    expect(ask(draft)).toBe(false);
+    await draft.publish(null);
+    expect(draft.getSnapshot().publishing.kind).toBe("published");
+    expect(ask(draft)).toBe(false);
+  });
+
+  it("is a photo the person picked", async () => {
+    const { draft } = setup({ photos: true });
+    await draft.addPhotos([picked("a.png", 1)]);
+    expect(ask(draft)).toBe(true);
+    draft.removePhoto("photo-1");
+    expect(ask(draft)).toBe(false);
+  });
+
+  it("is a run, its wait, and a kept post", async () => {
+    const { memory, draft } = setup();
+    memory.publishSteps(
+      { kind: "hang" },
+      { kind: "retry", reason: "network", after: null },
+      { kind: "refused", code: "unexpected", signed: true },
+    );
+    draft.setText("On its way");
+    void draft.publish(null);
+    await flush();
+    expect(draft.getSnapshot().publishing.kind).toBe("sending");
+    expect(ask(draft)).toBe(true);
+    draft.stop();
+    await flush();
+    await draft.publish(null);
+    expect(draft.getSnapshot().publishing.kind).toBe("waiting");
+    expect(ask(draft)).toBe(true);
+    await draft.tryNow();
+    expect(draft.getSnapshot().publishing.kind).toBe("kept");
+    expect(ask(draft)).toBe(true);
+  });
+
+  it("is a pending post in an open draft, after Stop and after a refusal", async () => {
+    const stopped = setup();
+    stopped.memory.publishSteps({ kind: "hang" });
+    stopped.draft.setText("Stopped");
+    void stopped.draft.publish(null);
+    await flush();
+    stopped.draft.stop();
+    await flush();
+    expect(stopped.draft.getSnapshot()).toMatchObject({
+      publishing: { kind: "open" },
+      pending: "unsigned",
+    });
+    expect(ask(stopped.draft)).toBe(true);
+
+    const refused = setup();
+    refused.memory.publishSteps({ kind: "refused", code: "invalid_characters", block: 0 });
+    refused.draft.setText("Refused");
+    await refused.draft.publish(null);
+    expect(refused.draft.getSnapshot()).toMatchObject({
+      publishing: { kind: "open" },
+      pending: "unsigned",
+    });
+    expect(ask(refused.draft)).toBe(true);
+  });
 });
 
 describe("photos", () => {

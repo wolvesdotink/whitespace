@@ -169,7 +169,7 @@ describe("closing the tab", () => {
     return event.defaultPrevented;
   };
 
-  it("asks first only while a post is on its way", async () => {
+  it("asks first while a post is on its way, also after Stop, and not for text alone", async () => {
     const memory = memoryApi();
     memory.publishSteps({ kind: "hang" });
     await show(memory);
@@ -181,11 +181,20 @@ describe("closing the tab", () => {
       set?.call(field, "On its way");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    // A draft alone stays in memory and asks nothing.
+    // A draft of text alone stays in memory and asks nothing.
     expect(unload()).toBe(false);
     await press(await findButton(en["compose.post"]));
     expect(unload()).toBe(true);
+    // Stopped, the pending post stays, and its manifest may be registered.
     await press(await findButton(en["compose.stop"]));
+    expect(unload()).toBe(true);
+  });
+
+  it("asks first while the draft holds a photo", async () => {
+    const memory = memoryApi({}, { photos: quickKit() });
+    await show(memory);
     expect(unload()).toBe(false);
+    await press(await findButton(en["compose.addPhotos"]));
+    expect(unload()).toBe(true);
   });
 });

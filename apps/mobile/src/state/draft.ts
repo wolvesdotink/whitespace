@@ -164,6 +164,21 @@ const platformClock: DraftClock = {
   },
 };
 
+/**
+ * Whether closing the tab would lose work or leave something behind: a
+ * pending post in any state, also an open draft after Stop or a refusal,
+ * whose manifest may be registered at the hub; a run or its wait; or
+ * photos the person picked, with their frames and descriptions. A draft of
+ * text alone is not: it is quick to write again, and nothing of it left
+ * the device. The tab's unload guard asks before closing while this holds.
+ */
+export function unfinished(draft: Draft): boolean {
+  const { kind } = draft.publishing;
+  return (
+    draft.pending !== "none" || (kind !== "open" && kind !== "published") || draft.photos.length > 0
+  );
+}
+
 /** Whether the pending post was given up, so only finishing the abandon goes on. */
 export function givenUp(pending: PendingKind): boolean {
   return pending === "abandoning" || pending === "abandoning_signed";

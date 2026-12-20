@@ -232,3 +232,70 @@ test("a sign-out while a photo is still uploading gives the post up first, and r
     await Promise.all(held.map((route) => route.abort("connectionreset").catch(() => {})));
   }
 });
+
+/** Records the type of each dialog `page` opens, and dismisses it, so the page stays. */
+function dialogs(page: Page): string[] {
+  const seen: string[] = [];
+  page.on("dialog", (dialog) => {
+    seen.push(dialog.type());
+    void dialog.dismiss();
+  });
+  return seen;
+}
+
+test("closing the tab after Stop, with the photos' manifest registered, asks first", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  await pick(page, [RIDGE]);
+  await expectDrawn(page, "compose", "Photo 1 of 1, no description yet");
+
+  // The hub registers the manifest, and its answer never reaches the page.
+  let registered = 0;
+  const isManifest = (url: URL) => /\/media\/manifests\/[0-9a-f]+$/.test(url.pathname);
+  await page.route(isManifest, async (route) => {
+    if (route.request().method() !== "PUT") {
+      await route.fallback();
+      return;
+    }
+    const answer = await route.fetch();
+    if (answer.ok()) registered += 1;
+    await route.abort("connectionreset");
+  });
+  try {
+    await postButton(page).click();
+    await expect(page.getByText(text("compose.wait.network"))).toBeVisible({ timeout: 20_000 });
+    expect(registered).toBe(1);
+    await page.getByRole("button", { name: text("compose.stop"), exact: true }).click();
+    await expect(postButton(page)).toBeEnabled();
+
+    const asked = dialogs(page);
+    await page.close({ runBeforeUnload: true });
+    await expect.poll(() => asked).toEqual(["beforeunload"]);
+    expect(page.isClosed()).toBe(false);
+  } finally {
+    // Without the question the page is gone, and the assertion above says so.
+    if (!page.isClosed()) await page.unroute(isManifest);
+  }
+});
+
+test("closing the tab asks first while the draft holds a photo, and not for text alone", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  await pick(page, [RIDGE]);
+  await expectDrawn(page, "compose", "Photo 1 of 1, no description yet");
+  const asked = dialogs(page);
+  await page.close({ runBeforeUnload: true });
+  await expect.poll(() => asked).toEqual(["beforeunload"]);
+  expect(page.isClosed()).toBe(false);
+
+  await page.getByRole("button", { name: /^Remove/ }).click();
+  await page.getByTestId("compose-text").fill("Quick to write again.");
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toEqual(["beforeunload"]);
+});
