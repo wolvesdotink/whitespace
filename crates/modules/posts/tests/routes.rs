@@ -225,7 +225,7 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
     for (case, by_event) in [([1; 16], true), ([2; 16], false)] {
         match by_event {
             true => remove(&site, case, &id, &quill).await,
-            false => assert_eq!(withhold(&site, post, case).await, true),
+            false => assert!(withhold(&site, post, case).await),
         }
         site.read(&id)
             .await
@@ -262,7 +262,7 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
         .await
         .assert_status(StatusCode::NO_CONTENT);
     let deleted = ContentId::from_text(&post_id(&deleted)).unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(withhold(&site, deleted, [3; 16]).await, false);
+    assert!(!withhold(&site, deleted, [3; 16]).await);
 }
 
 /// Withholds `post` for `case` through `PublishedPosts`, as a decision
