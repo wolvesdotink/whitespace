@@ -17,7 +17,8 @@
 //! [`ws_core::AccountStanding`], the posts module whether a post is
 //! published and whose it is through [`ws_core::PublishedPosts`], and the
 //! directory module for signed answers through [`ws_core::HubDirectory`].
-//! It signs records with the [`ws_core::HubMediaKey`] of the app state.
+//! It has records signed with the hub media key through the
+//! [`ws_core::HubRecordSigner`] of the app state, which holds the key.
 //!
 //! # Tests
 //!

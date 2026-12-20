@@ -21,8 +21,9 @@
 //!   declares for each route, which the API server limits by, and
 //!   [`RateLimited`], the refusal of every rate limit.
 //! - [`HubDirectory`]: how a module gets the signed answers of the key
-//!   directory module for what it serves. [`HubMediaKey`]: the key that
-//!   signs the records of posts and comments.
+//!   directory module for what it serves. [`HubRecordSigner`]: how the
+//!   posts and comments modules get their records signed with the hub
+//!   media key, which only the binary holds.
 //! - [`erase_account`] and [`AccountDeleted`]: account deletion through
 //!   the outbox. Every module removes its data about a deleted account in
 //!   a handler. [`PostDeleted`] tells the modules that keep records about
@@ -111,12 +112,12 @@ mod error;
 mod event;
 mod export;
 mod limit;
-mod media_key;
 mod migrate;
 mod module;
 mod name;
 mod posts;
 mod problem;
+mod record_signer;
 mod records;
 mod review;
 mod task;
@@ -140,12 +141,12 @@ pub use limit::{
     AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, RATE_LIMITED, RateLimited, UnknownLimitClass,
     classify, limited, operation_class, operations,
 };
-pub use media_key::HubMediaKey;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
+pub use record_signer::HubRecordSigner;
 pub use records::{
     AccountCount, AccountStanding, AnsweredStanding, BUSY, DeviceKeyRecord, FollowGraph,
     HUB_KEY_UNUSABLE, HubDirectory, ImageHints, KeyDirectory, KeyRecords, LookupError,

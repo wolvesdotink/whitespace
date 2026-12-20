@@ -13,6 +13,7 @@ use crate::dispatch::Subscription;
 use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
+use crate::record_signer::HubRecordSigner;
 use crate::records::{
     AccountStanding, FollowGraph, HubDirectory, KeyDirectory, KeyRecords, ManifestRecords,
     ManifestUsers, PublishedPosts,
@@ -41,6 +42,7 @@ pub struct AppState {
     account_standing: Option<Arc<dyn AccountStanding>>,
     account_exports: Arc<[Arc<dyn AccountExport>]>,
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
+    record_signer: Option<Arc<dyn HubRecordSigner>>,
     manifest_records: Option<Arc<dyn ManifestRecords>>,
     manifest_users: Option<Arc<dyn ManifestUsers>>,
     published_posts: Option<Arc<dyn PublishedPosts>>,
@@ -62,6 +64,7 @@ impl AppState {
             account_standing: None,
             account_exports: Arc::new([]),
             export_signer: None,
+            record_signer: None,
             manifest_records: None,
             manifest_users: None,
             published_posts: None,
@@ -112,6 +115,13 @@ impl AppState {
     /// export route refuses every export.
     pub fn with_export_signer(mut self, signer: impl ExportHeaderSigner) -> Self {
         self.export_signer = Some(Arc::new(signer));
+        self
+    }
+
+    /// Sets the signer of publication and comment records, which holds the
+    /// hub media key. Without one, a route that would sign answers 500.
+    pub fn with_record_signer(mut self, signer: impl HubRecordSigner) -> Self {
+        self.record_signer = Some(Arc::new(signer));
         self
     }
 
@@ -191,6 +201,11 @@ impl AppState {
     /// The signer of the headers of sealed exports, if one is set.
     pub fn export_signer(&self) -> Option<&dyn ExportHeaderSigner> {
         self.export_signer.as_deref()
+    }
+
+    /// The signer of publication and comment records, if one is set.
+    pub fn record_signer(&self) -> Option<&dyn HubRecordSigner> {
+        self.record_signer.as_deref()
     }
 
     /// The records of media manifests, if they are set.

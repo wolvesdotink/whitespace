@@ -47,12 +47,12 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::HubMediaKey;
 use ws_app::config::{CommonConfig, ConfigError, Vars};
 use ws_core::LimitClass;
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_media::GrantKey;
-use ws_posts::HubMediaKey;
 use ws_protocol::identity::Audience;
 use ws_protocol::{KeyId, ProviderId, UnixTime, check_base_url};
 use zeroize::Zeroizing;

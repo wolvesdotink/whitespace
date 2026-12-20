@@ -288,7 +288,7 @@ use crate::events::{PostDeleted, PostPublished};
 use crate::hooks::hook;
 use crate::ordering::{OrderingInput, PostAttributes, Rule};
 use crate::text;
-use ws_core::HubMediaKey;
+use ws_core::HubRecordSigner;
 
 /// The first key of every advisory lock of this module, "post" in ASCII.
 /// The second key comes from the post id, see [`post_lock_key`]. Other
@@ -517,7 +517,7 @@ pub(crate) async fn publish(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
-    media_key: &HubMediaKey,
+    media_key: &dyn HubRecordSigner,
     caller: &Caller,
     request: &SignedParts<'_>,
     signed: &SignedPost,
@@ -669,7 +669,7 @@ pub(crate) async fn publish(
         Receipts::new(received_at, manifest_received),
         now,
     )
-    .and_then(|record| record.sign(media_key.signing_key()))
+    .and_then(|record| media_key.sign_publication(&record))
     .map_err(|_| Failure::Internal("signing a publication record failed"))?;
     let received = text::time_to_db(received_at.as_secs())?;
     let at = text::time_to_db(now.as_secs())?;

@@ -4,16 +4,20 @@
 
 use std::fmt;
 
+use ws_core::HubRecordSigner;
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, VerifyingKey};
+use ws_protocol::comment::{CommentRecord, SignedCommentRecord};
+use ws_protocol::post::{Publication, SignedPublication};
 use ws_protocol::{KeyId, UnixTime};
 use zeroize::Zeroizing;
 
-/// The current hub media key. The binary builds it from its configuration
-/// and puts it into the app state with
-/// [`AppState::with_extension`](crate::AppState::with_extension). The
-/// posts module signs every new publication record with it, the comments
-/// module every comment record. A route that would sign and finds no key
-/// in the state answers 500 and logs the wiring mistake.
+/// The current hub media key. The hub builds it from its configuration
+/// and puts it into the app state as the [`HubRecordSigner`], with
+/// [`AppState::with_record_signer`](ws_core::AppState::with_record_signer).
+/// The posts module signs every new publication record through it, the
+/// comments module every comment record, and neither can reach the key:
+/// this type lives in the binary, which no module depends on, and the
+/// state hands modules only the interface.
 ///
 /// The key comes from a 32-byte seed, the seed of FIPS 204 key generation.
 /// The seed is the secret: whoever holds it can sign records. Neither
@@ -104,11 +108,33 @@ impl HubMediaKey {
     pub fn key_id(&self) -> KeyId {
         KeyId::of(self.key.verifying_key())
     }
+}
 
-    /// The signing key, for a module that signs a record after
-    /// [`check_signing`](Self::check_signing) passed.
-    pub fn signing_key(&self) -> &SigningKey {
-        &self.key
+impl HubRecordSigner for HubMediaKey {
+    fn key_id(&self) -> KeyId {
+        Self::key_id(self)
+    }
+
+    fn verifying_key(&self) -> &VerifyingKey {
+        Self::verifying_key(self)
+    }
+
+    fn check_signing(&self, at: UnixTime) -> Result<(), String> {
+        Self::check_signing(self, at)
+    }
+
+    fn sign_publication(
+        &self,
+        record: &Publication,
+    ) -> Result<SignedPublication, ws_protocol::Error> {
+        record.sign(&self.key)
+    }
+
+    fn sign_comment_record(
+        &self,
+        record: &CommentRecord,
+    ) -> Result<SignedCommentRecord, ws_protocol::Error> {
+        record.sign(&self.key)
     }
 }
 

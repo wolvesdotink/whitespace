@@ -40,7 +40,7 @@ use crate::error::{Code, Failure};
 use crate::ordering::Rule;
 use crate::store::{self, Eligibility, Outcome, Served};
 use crate::text;
-use ws_core::HubMediaKey;
+use ws_core::HubRecordSigner;
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
@@ -569,10 +569,10 @@ fn graph(state: &AppState) -> Result<&dyn FollowGraph, Failure> {
         .ok_or(Failure::Internal("the app has no follow graph"))
 }
 
-fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
+fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
     state
-        .extension::<HubMediaKey>()
-        .ok_or(Failure::Internal("the app has no hub media key"))
+        .record_signer()
+        .ok_or(Failure::Internal("the app has no signer of records"))
 }
 
 // Handlers.

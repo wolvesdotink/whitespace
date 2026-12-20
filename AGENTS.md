@@ -47,6 +47,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | No em dashes, sentence-case headings | `scripts/rules.mjs`: `em-dash`, `heading-case` |
 | No home paths or personal email addresses in files | `scripts/rules.mjs`: `home-path`, `email` |
 | Every tool CI downloads is pinned by version and checksum or commit | review |
+| Only the hub binary holds the hub media key; a module signs only publication and comment records with it | type system: `HubMediaKey` lives in `bins/ws-api`, which no module can depend on, and modules get only `ws_core::HubRecordSigner` |
 | Errors are `ws_core::Problem`; routes use `#[utoipa::path]` | review |
 | Plain words, active voice, no filler | review |
 | Expo packages added with `npx expo install`; no analytics or tracking SDKs | review |

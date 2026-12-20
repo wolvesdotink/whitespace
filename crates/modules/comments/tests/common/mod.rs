@@ -46,12 +46,13 @@ use utoipa::openapi::OpenApi;
 use ws_comments::{Comments, Round};
 use ws_core::{
     AnsweredStanding, AppState, Caller, CommentReviewer, DeviceKeyRecord, HubDirectory,
-    HubMediaKey, KeyDirectory, LookupError, LookupFuture, ModuleRegistry, Problem, RequestVerifier,
-    ReviewError, ReviewFuture, ReviewInput, ReviewReason, SignedAnswers, UnverifiedRequest,
-    Verdict, VerifyFuture,
+    HubRecordSigner, KeyDirectory, LookupError, LookupFuture, ModuleRegistry, Problem,
+    RequestVerifier, ReviewError, ReviewFuture, ReviewInput, ReviewReason, SignedAnswers,
+    UnverifiedRequest, Verdict, VerifyFuture,
 };
-use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_protocol::comment::Comment;
+use ws_protocol::post::SignedPublication;
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 /// The hub clock when a site starts.
@@ -62,6 +63,78 @@ pub const REQUEST_KEY_ID: [u8; 32] = [0x5a; 32];
 
 /// The seed of the hub media key of every site.
 pub const MEDIA_SEED: [u8; 32] = [0x6d; 32];
+
+/// The stand-in for the hub media key, which only the hub binary holds: a
+/// key from a seed, with an optional signing window, that signs the two
+/// records of the [`HubRecordSigner`] as the hub's key does.
+#[derive(Clone)]
+pub struct TestMediaKey {
+    key: Arc<SigningKey>,
+    window: Option<(UnixTime, UnixTime)>,
+}
+
+impl TestMediaKey {
+    /// The ML-DSA-65 key that `seed` generates, with no window.
+    pub fn from_seed(seed: &[u8; 32]) -> Self {
+        Self {
+            key: Arc::new(SigningKey::from_random_seed(
+                SignatureAlgorithm::MlDsa65,
+                seed,
+            )),
+            window: None,
+        }
+    }
+
+    /// The key that may sign from `from` up to, but not at, `until`.
+    #[must_use]
+    pub fn with_signing_window(mut self, from: UnixTime, until: UnixTime) -> Self {
+        self.window = Some((from, until));
+        self
+    }
+
+    /// The key id of the verifying key.
+    pub fn key_id(&self) -> KeyId {
+        KeyId::of(self.key.verifying_key())
+    }
+
+    /// The verifying key.
+    pub fn verifying_key(&self) -> &VerifyingKey {
+        self.key.verifying_key()
+    }
+}
+
+impl HubRecordSigner for TestMediaKey {
+    fn key_id(&self) -> KeyId {
+        Self::key_id(self)
+    }
+
+    fn verifying_key(&self) -> &VerifyingKey {
+        Self::verifying_key(self)
+    }
+
+    fn check_signing(&self, at: UnixTime) -> Result<(), String> {
+        match self.window {
+            Some((from, until)) if at < from || at >= until => {
+                Err("the test media key is outside its window".to_owned())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn sign_publication(
+        &self,
+        record: &ws_protocol::post::Publication,
+    ) -> Result<SignedPublication, ws_protocol::Error> {
+        record.sign(&self.key)
+    }
+
+    fn sign_comment_record(
+        &self,
+        record: &ws_protocol::comment::CommentRecord,
+    ) -> Result<ws_protocol::comment::SignedCommentRecord, ws_protocol::Error> {
+        record.sign(&self.key)
+    }
+}
 
 /// An account id from a seed byte.
 pub fn account(seed: u8) -> AccountId {
@@ -725,7 +798,7 @@ impl Site {
             .with_published_posts(TestPosts)
             .with_hub_directory(hub.clone())
             .with_account_exports(registry.account_exports())
-            .with_extension(HubMediaKey::from_seed(&MEDIA_SEED));
+            .with_record_signer(TestMediaKey::from_seed(&MEDIA_SEED));
         if with_reviewer {
             state = state.with_comment_reviewer(reviewer.clone());
         }

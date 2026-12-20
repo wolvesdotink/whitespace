@@ -371,7 +371,7 @@ fn signed_contents(mut reply: Reply) -> Reply {
 fn record_contents(text: &str) -> String {
     use ws_protocol::comment::SignedCommentRecord;
     use ws_protocol::post::{DirectoryAnswers, KeyStatus};
-    let media = ws_core::HubMediaKey::from_seed(&MEDIA_SEED);
+    let media = TestMediaKey::from_seed(&MEDIA_SEED);
     let directory = DirectoryAnswers::from_hub_records()
         .with_hub_media_key(media.verifying_key(), KeyStatus::Active);
     let verified = SignedCommentRecord::from_bytes(&unb64(text))

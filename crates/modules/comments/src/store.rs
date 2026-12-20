@@ -75,7 +75,7 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, DeviceKeyRecord, HubDirectory, HubMediaKey, KeyDirectory, PublishedPosts,
+    AccountStanding, DeviceKeyRecord, HubDirectory, HubRecordSigner, KeyDirectory, PublishedPosts,
     ReviewReason, Standing, Verdict,
 };
 use ws_crypto::VerifyingKey;
@@ -417,7 +417,7 @@ pub(crate) struct Collaborators<'a> {
     pub(crate) hub: &'a dyn HubDirectory,
     pub(crate) posts: &'a dyn PublishedPosts,
     pub(crate) standing: &'a dyn AccountStanding,
-    pub(crate) media_key: &'a HubMediaKey,
+    pub(crate) media_key: &'a dyn HubRecordSigner,
 }
 
 /// Accepts `signed` from `account`, or answers with the comment the hub
@@ -521,8 +521,14 @@ pub(crate) async fn send(
     if let Err(why) = with.media_key.check_signing(received_at) {
         return Err(Failure::HubKeyUnusable(why));
     }
-    let record = CommentRecord::new(comment_id, post_id, *account, received_at)
-        .sign(with.media_key.signing_key())
+    let record = with
+        .media_key
+        .sign_comment_record(&CommentRecord::new(
+            comment_id,
+            post_id,
+            *account,
+            received_at,
+        ))
         .map_err(|_| Failure::Internal("signing a comment record failed"))?;
     let inserted = sqlx::query(
         "INSERT INTO comments.comments (comment_id, account, post_id, post_account, state,

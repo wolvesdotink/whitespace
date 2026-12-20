@@ -120,7 +120,7 @@ async fn the_record_names_the_comment_the_post_the_writer_and_the_receipt(pool: 
     site.review().await;
     let own = site.own(ada.account, &comment_id(&envelope)).await;
     let record = unb64(own.body["record"].as_str().unwrap_or_default());
-    let media = ws_core::HubMediaKey::from_seed(&MEDIA_SEED);
+    let media = TestMediaKey::from_seed(&MEDIA_SEED);
     let directory = DirectoryAnswers::from_hub_records()
         .with_device_key(ada.key.verifying_key(), ada.account, KeyStatus::Active)
         .with_hub_media_key(media.verifying_key(), KeyStatus::Active);

@@ -230,7 +230,7 @@ async fn a_publication_that_waits_for_a_revocation_is_refused(pool: PgPool) {
 /// The record a publication answered with verifies and gets served, as
 /// `PublishedPost::verify_bytes` checks it, at `now`.
 async fn assert_served(site: &Site, envelope: &[u8], now: u64) {
-    let media_key = ws_posts::HubMediaKey::from_seed(&MEDIA_SEED);
+    let media_key = TestMediaKey::from_seed(&MEDIA_SEED);
     let read = site.read(&post_id(envelope)).await;
     site.verify_read(&read, media_key.verifying_key(), now)
         .await;

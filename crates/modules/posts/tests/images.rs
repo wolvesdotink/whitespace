@@ -15,14 +15,13 @@ use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_crypto::VerifyingKey;
-use ws_posts::HubMediaKey;
 use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
 use ws_protocol::post::{AspectRatio, Block};
 use ws_protocol::{AccountId, ContentId, MediaType, ObjectRole};
 
 /// The verifying key of the hub media key the sites sign with.
 fn media_key() -> VerifyingKey {
-    HubMediaKey::from_seed(&MEDIA_SEED).verifying_key().clone()
+    TestMediaKey::from_seed(&MEDIA_SEED).verifying_key().clone()
 }
 
 /// A text block.

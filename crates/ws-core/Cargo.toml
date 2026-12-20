@@ -24,7 +24,6 @@ utoipa-axum.workspace = true
 uuid.workspace = true
 ws-crypto.workspace = true
 ws-protocol.workspace = true
-zeroize.workspace = true
 
 [dev-dependencies]
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.

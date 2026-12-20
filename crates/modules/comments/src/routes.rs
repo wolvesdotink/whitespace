@@ -22,7 +22,7 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AnsweredStanding, AppState, HubDirectory, HubMediaKey, KeyDirectory,
+    AccountStanding, AnsweredStanding, AppState, HubDirectory, HubRecordSigner, KeyDirectory,
     LimitClass, Problem, PublishedPosts, ReviewReason, SignedRequest, limited,
 };
 use ws_protocol::comment::SignedComment;
@@ -496,10 +496,10 @@ fn posts(state: &AppState) -> Result<&dyn PublishedPosts, Failure> {
         .ok_or(Failure::Internal("the app has no published posts"))
 }
 
-fn media_key(state: &AppState) -> Result<&HubMediaKey, Failure> {
+fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
     state
-        .extension::<HubMediaKey>()
-        .ok_or(Failure::Internal("the app has no hub media key"))
+        .record_signer()
+        .ok_or(Failure::Internal("the app has no signer of records"))
 }
 
 // Handlers.

@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use common::*;
 use serde_json::Value;
 use sqlx::PgPool;
-use ws_posts::{Code, HubMediaKey};
+use ws_posts::Code;
 
 #[sqlx::test(migrations = false)]
 async fn unknown_and_deleted_posts_read_the_same(pool: PgPool) {
@@ -87,7 +87,7 @@ async fn a_post_whose_key_was_revoked_at_its_receipt_time_is_not_served(pool: Pg
     let read = site.read(&post_id(&at_r)).await;
     let body = read.assert_status(StatusCode::OK);
     assert!(body.get("keys").is_none(), "{body:#}");
-    let configured = HubMediaKey::from_seed(&MEDIA_SEED);
+    let configured = TestMediaKey::from_seed(&MEDIA_SEED);
     site.verify_read(&read, configured.verifying_key(), START + 1)
         .await;
     site.read(&post_id(&later))
@@ -197,14 +197,14 @@ fn id_of(creator: &Creator) -> String {
 async fn a_rotated_media_key_signs_new_records_and_old_ones_still_verify(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
     let quill = site.creator(account(1), 1).await;
-    let first = HubMediaKey::from_seed(&MEDIA_SEED);
+    let first = TestMediaKey::from_seed(&MEDIA_SEED);
     let old = quill.post("Signed by the first key.");
     site.publish(&quill, &old)
         .await
         .assert_status(StatusCode::CREATED);
 
     // The operator rotates the key.
-    let second = HubMediaKey::from_seed(&[0x77; 32]);
+    let second = TestMediaKey::from_seed(&[0x77; 32]);
     let rotated = Site::build(pool, |posts| posts, Some(second.clone())).await;
 
     // The old post still reads and verifies with the first key, and a new
