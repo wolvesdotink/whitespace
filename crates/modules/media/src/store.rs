@@ -1554,7 +1554,8 @@ pub(crate) async fn delist_post_media(
     .fetch_all(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO media.delisted (content_id) SELECT unnest($1::bytea[])
+        "INSERT INTO media.delisted (content_id)
+         SELECT c FROM unnest($1::bytea[]) AS c ORDER BY c
          ON CONFLICT (content_id) DO NOTHING",
     )
     .bind(&objects)
