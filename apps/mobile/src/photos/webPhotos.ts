@@ -48,8 +48,9 @@ export function webPickPhotos(): Promise<readonly PickedPhoto[]> {
  * draws the crop on a canvas of the copy's size over white, so a
  * transparent part shows as on a light page, and encodes it with the
  * browser's JPEG encoder at `PUBLISH_QUALITY`. A canvas holds pixels only,
- * so the copy carries no metadata. Animated PNG and WebP files give their
- * first frame.
+ * so the copy carries nothing of the picked file's metadata; Chromium's
+ * encoder adds its own sRGB profile. Animated PNG and WebP files give
+ * their first frame.
  */
 export const webPhotoEncoder: PhotoEncoder = async (source, _mediaType, crop) => {
   let bitmap: ImageBitmap;

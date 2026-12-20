@@ -40,7 +40,7 @@ export type EncodedPhoto = {
  * Decodes `source` as `mediaType`, turned by its orientation as viewers
  * turn it, asks `crop` for the part to keep from the size it decoded, and
  * writes that part as a new JPEG (`PUBLISH_TYPE`) of `outWidth` by
- * `outHeight`, with no metadata. Resolves `null` when it cannot decode or
+ * `outHeight`, with no metadata of the source. Resolves `null` when it cannot decode or
  * encode. The web build's is in `webPhotos.ts`; the native builds have
  * none yet, and then the composer offers no photos.
  */
