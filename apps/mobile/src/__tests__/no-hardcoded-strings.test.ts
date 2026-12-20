@@ -1,8 +1,8 @@
 // Guards against user-facing text written straight into components. Every
 // string a user sees must come from the translation layer.
 //
-// The check parses each .tsx file under src/ and packages/ui/src (tests
-// excluded) and reports:
+// The check parses each .tsx file under src/, apps/admin/src and
+// packages/ui/src (tests excluded) and reports:
 // - text between JSX tags, such as <Text>Hello</Text>
 // - string literals as JSX children, such as <Text>{"Hello"}</Text>
 // - string literals in props that users see or hear, such as accessibilityLabel
@@ -147,10 +147,11 @@ function tsxFiles(dir: string): string[] {
 }
 
 describe("hardcoded user-facing strings", () => {
-  // The app, and the design system it builds on. The design system must hold no
-  // user-facing text at all: callers pass it in, translated.
+  // The app, the admin app, and the design system both build on. The design
+  // system must hold no user-facing text at all: callers pass it in, translated.
   const roots = {
     app: join(__dirname, ".."),
+    "admin app": join(__dirname, "../../../admin/src"),
     "design system": join(__dirname, "../../../../packages/ui/src"),
   };
 
