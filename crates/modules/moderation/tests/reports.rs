@@ -195,11 +195,6 @@ impl PublishedPosts for Posts {
     }
 }
 
-/// The statement that takes the reporter's standing in a report, shared,
-/// and the one with which a test holds it as an account deletion would.
-const STANDING_LOCK: &str = "SELECT pg_advisory_xact_lock_shared(hashtext(encode($1, 'hex')))";
-const STANDING_LOCK_EXCLUSIVE: &str = "SELECT pg_advisory_xact_lock(hashtext(encode($1, 'hex')))";
-
 struct Standings;
 
 impl AccountStanding for Standings {
@@ -210,7 +205,9 @@ impl AccountStanding for Standings {
     ) -> LookupFuture<'a, Vec<Standing>> {
         Box::pin(async move {
             for account in accounts {
-                sqlx::query(STANDING_LOCK)
+                // Shared, as the real standing; an account deletion takes it
+                // exclusively.
+                sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtext(encode($1, 'hex')))")
                     .bind(&account.as_bytes()[..])
                     .execute(&mut *conn)
                     .await?;
@@ -936,17 +933,15 @@ async fn a_decision_closes_its_case_once_withholds_the_post_and_logs(pool: PgPoo
         (StatusCode::CREATED, &json!(true), &json!(false)),
         "{decided}"
     );
+    let logged: Vec<_> = site.logged().await.into_iter().skip(3).collect();
     assert_eq!(site.events().await.len(), 1);
-    let logged = site.logged().await;
     assert_eq!(
-        logged.get(3..),
-        Some(
-            &[(
-                MODERATOR.to_vec(),
-                "case_decide".to_owned(),
-                unhex(&gone_case).unwrap_or_default()
-            )][..]
-        )
+        logged,
+        [(
+            MODERATOR.to_vec(),
+            "case_decide".to_owned(),
+            unhex(&gone_case).unwrap_or_default()
+        )]
     );
 }
 
@@ -1203,34 +1198,21 @@ async fn two_decisions_of_a_case_at_once_leave_one(pool: PgPool) {
 async fn a_report_and_a_decision_of_its_case_at_once_both_end(pool: PgPool) {
     let site = Site::start(pool).await;
     let reporter = account(11);
-    for (label, report_first, expected) in [
-        (
-            "report first",
-            true,
-            [StatusCode::CREATED, StatusCode::CREATED],
-        ),
-        (
-            "decision first",
-            false,
-            [StatusCode::NOT_FOUND, StatusCode::CREATED],
-        ),
-    ] {
-        let reported = post(label);
+    let (created, gone) = (StatusCode::CREATED, StatusCode::NOT_FOUND);
+    for (report_first, expected) in [(true, [created, created]), (false, [gone, created])] {
+        let reported = post(&format!("report first: {report_first}"));
         site.publish(reported, account(1)).await;
         site.report(account(10), &illegal(reported)).await;
         let case_id = site.first_case().await;
-        let mut holder = site
-            .pool
-            .begin()
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
+        let mut holder = site.pool.begin().await.unwrap_or_else(|e| panic!("{e}"));
         let hold = match report_first {
-            true => sqlx::query(STANDING_LOCK_EXCLUSIVE).bind(&reporter.as_bytes()[..]),
+            true => sqlx::query("SELECT pg_advisory_xact_lock(hashtext(encode($1, 'hex')))")
+                .bind(&reporter.as_bytes()[..]),
             false => sqlx::query("LOCK TABLE test_staff.log IN EXCLUSIVE MODE"),
         };
         hold.execute(&mut *holder)
             .await
-            .unwrap_or_else(|err| panic!("{err}"));
+            .unwrap_or_else(|e| panic!("{e}"));
         let report = async {
             if !report_first {
                 lock_waiters(&site.pool, 1).await;
@@ -1245,10 +1227,14 @@ async fn a_report_and_a_decision_of_its_case_at_once_both_end(pool: PgPool) {
         };
         let release = async {
             lock_waiters(&site.pool, 2).await;
-            holder.commit().await.unwrap_or_else(|err| panic!("{err}"));
+            holder.commit().await.unwrap_or_else(|e| panic!("{e}"));
         };
-        let (reported_status, decided_status, ()) = tokio::join!(report, decision, release);
-        assert_eq!([reported_status, decided_status], expected, "{label}");
+        let (reported, decided, ()) = tokio::join!(report, decision, release);
+        assert_eq!(
+            [reported, decided],
+            expected,
+            "report first: {report_first}"
+        );
     }
 }
 
