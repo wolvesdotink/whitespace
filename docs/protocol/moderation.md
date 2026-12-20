@@ -75,7 +75,7 @@ The answer, 201 for a new report and 200 when the account reported this post in 
 - `ground` is sent with `removed` only, and is then required: `illegal` or `guideline`.
 - `law` is sent with the ground `illegal` only, and is then required: the law the content breaks, 1 to 200 characters on one line, not only white space, with no control character and no line or paragraph separator.
 - `rule` is sent with the ground `guideline` only, and is then required: the guideline rule the content breaks, one of the categories of section 1.
-- `delist_media` is true only with the ground `illegal`, and absent or false otherwise; absent means false. True delists every object of the removed post's media (section 5).
+- `delist_media` is true only with the ground `illegal`, and absent or false otherwise; absent means false. True on a removal that withheld the post delists every object of the post's media (section 5).
 - `explanation` is required for every outcome, written for the person who will read it, with the rule of a report's explanation: 1 to 2000 characters, not only white space, with no control character but line feed and tab.
 
 The answer, 201 for a new decision and 200 when the same moderator sent this same decision of this case before (the first, unchanged):
