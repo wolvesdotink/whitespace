@@ -2720,8 +2720,9 @@ async fn delist_locked(
 /// It needs no claim, and runs in any process that can reach the
 /// database, such as the worker, while the claimed provider serves. It
 /// takes the ownership fence as [`end_account`] does. It cannot reach the
-/// claimed process's open downloads, which [`Provider::delist`] ends: a
-/// download that started before the commit reads to its end.
+/// claimed process's open downloads, which
+/// [`Provider::delist`](crate::Provider::delist) ends: a download that
+/// started before the commit reads to its end.
 ///
 /// It is idempotent: a second call finds the content id on the list and
 /// nothing attached.
