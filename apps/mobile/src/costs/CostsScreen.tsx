@@ -430,8 +430,8 @@ function Row({
  * An amount, whole and on one line, at the end of the line of a row or a
  * heading whose width is `column`. Its box neither shrinks nor wraps, so no
  * line breaks inside it. It is set in `variant` when that fits the column,
- * else in body type, which fits nine digits in euros at 180 wide (200
- * percent zoom of 360). An amount too wide even for that is set in body
+ * else in body type, which fits a positive amount of nine digits in euros
+ * at 180 wide (200 percent zoom of 360). An amount too wide even for that is set in body
  * type made just small enough to fit: a smaller amount is still the amount,
  * while one cut at the column's edge, or scrolled out of view, reads as
  * another. The parent gives it a new `key` when the column changes, so it
