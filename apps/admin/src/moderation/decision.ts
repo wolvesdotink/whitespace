@@ -1,0 +1,183 @@
+// A moderator's decision of a case, as pure functions: the body the form
+// sends for what the moderator chose, what the question before it says,
+// what the hub's refusal means for the form, and what the moderator was
+// not shown of the post. The rules are those of section 4 of
+// docs/protocol/moderation.md.
+
+import {
+  type ApiError,
+  type components,
+  knownCode,
+  moderationProblemCodes,
+} from "@whitespace/api-client";
+import type { PostRead } from "@whitespace/crypto";
+import type { AdminMessageId } from "@whitespace/i18n/admin";
+import { type Refusal, refusalOf } from "../staff/refusal";
+import { postParts } from "./words";
+
+export type NewDecision = components["schemas"]["NewDecision"];
+export type Outcome = components["schemas"]["Outcome"];
+export type Ground = components["schemas"]["Ground"];
+export type Rule = components["schemas"]["ReportCategory"];
+
+/** The outcomes, grounds and rules the form offers, in the protocol's order. */
+export const OUTCOMES = ["no_action", "removed"] as const satisfies readonly Outcome[];
+export const GROUNDS = ["illegal", "guideline"] as const satisfies readonly Ground[];
+export const RULES = [
+  "violence_or_threat",
+  "harassment",
+  "hate",
+  "sexual_content",
+  "child_sexual_abuse",
+  "self_harm",
+  "fraud",
+  "intellectual_property",
+  "privacy",
+  "spam",
+  "other",
+] as const satisfies readonly Rule[];
+
+/**
+ * The hub's limits of section 4, counted in characters (code points) as
+ * the hub counts them. Neither the generated client nor
+ * `@whitespace/crypto` exports them, so they live here, and the hub's
+ * refusal with its pointer stays the last word.
+ */
+export const EXPLANATION_MAX = 2000;
+export const LAW_MAX = 200;
+
+/** What the moderator has chosen and typed so far. */
+export interface Draft {
+  readonly outcome: Outcome | null;
+  readonly ground: Ground | null;
+  readonly law: string;
+  readonly rule: Rule | null;
+  readonly delist: boolean;
+  readonly explanation: string;
+}
+
+export const EMPTY_DRAFT: Draft = {
+  outcome: null,
+  ground: null,
+  law: "",
+  rule: null,
+  delist: false,
+  explanation: "",
+};
+
+/** A part of the form that a sentence can stand at. */
+export type Field = "outcome" | "ground" | "law" | "rule" | "delist_media" | "explanation";
+
+/** The sentence at each field, for the form's own check and for the hub's pointer alike. */
+export const FIELD_ERRORS = {
+  outcome: "decide.error.outcome",
+  ground: "decide.error.ground",
+  law: "decide.error.law",
+  rule: "decide.error.rule",
+  delist_media: "decide.error.delist_media",
+  explanation: "decide.error.explanation",
+} as const satisfies Record<Field, AdminMessageId>;
+
+const CONTROL = /\p{Cc}/u;
+const CONTROL_BUT_LINES = /[^\P{Cc}\n\t]/u;
+const SEPARATOR = /[\u2028\u2029]/;
+
+function fits(text: string, max: number): boolean {
+  return text.trim() !== "" && [...text].length <= max;
+}
+
+/**
+ * The body for `draft`, holding only the members its outcome and ground
+ * take, since the hub refuses a member that does not belong; or the
+ * fields that break a rule of section 4.
+ */
+export function bodyOf(
+  draft: Draft,
+):
+  | { readonly ok: true; readonly body: NewDecision }
+  | { readonly ok: false; readonly fields: Field[] } {
+  const fields: Field[] = [];
+  const { outcome, ground, rule, law, explanation } = draft;
+  if (outcome === null) fields.push("outcome");
+  if (outcome === "removed" && ground === null) fields.push("ground");
+  const lawOk = fits(law, LAW_MAX) && !CONTROL.test(law) && !SEPARATOR.test(law);
+  if (outcome === "removed" && ground === "illegal" && !lawOk) fields.push("law");
+  if (outcome === "removed" && ground === "guideline" && rule === null) fields.push("rule");
+  if (!fits(explanation, EXPLANATION_MAX) || CONTROL_BUT_LINES.test(explanation)) {
+    fields.push("explanation");
+  }
+  if (fields.length > 0 || outcome === null) return { ok: false, fields };
+  if (outcome === "no_action") return { ok: true, body: { outcome, explanation } };
+  if (ground === "illegal") {
+    return { ok: true, body: { outcome, ground, law, delist_media: draft.delist, explanation } };
+  }
+  return { ok: true, body: { outcome, ground, rule, explanation } };
+}
+
+/** Formats an admin message, as `useText` does. */
+export type Format = (id: AdminMessageId, values?: Record<string, string | number>) => string;
+
+/** What the question before the decision says: the decision in words, then that it is final. */
+export function questionOf(t: Format, body: NewDecision): string {
+  const decision =
+    body.outcome === "no_action"
+      ? t("decide.question_no_action")
+      : body.ground === "guideline"
+        ? t("decide.question_guideline", { rule: t(`category.${body.rule ?? "other"}`) })
+        : t(body.delist_media === true ? "decide.question_delist" : "decide.question_illegal");
+  return `${decision} ${t("decide.question_once")}`;
+}
+
+/** What the hub's answer to a decision means for the form. */
+export type Sent =
+  /** No answer: the hub may hold the decision, so a retry sends the same body. */
+  | { readonly kind: "lost" }
+  /** `case_closed`: another moderator decided first, or this one decided otherwise before. */
+  | { readonly kind: "closed" }
+  /** `invalid_decision` with a pointer the form has a field for. */
+  | { readonly kind: "field"; readonly field: Field }
+  | { readonly kind: "refused"; readonly refusal: Refusal };
+
+const POINTERS = new Map<string | null, Field>([
+  ["/explanation", "explanation"],
+  ["/ground", "ground"],
+  ["/law", "law"],
+  ["/rule", "rule"],
+  ["/delist_media", "delist_media"],
+]);
+
+export function sentOf(error: ApiError): Sent {
+  if (error.kind === "network") return { kind: "lost" };
+  if (error.kind === "problem") {
+    switch (knownCode(error, moderationProblemCodes)) {
+      case "case_closed":
+        return { kind: "closed" };
+      case "invalid_decision": {
+        const field = POINTERS.get(error.read().pointer);
+        if (field !== undefined) return { kind: "field", field };
+        break;
+      }
+      case "malformed":
+      case "invalid_report":
+      case "invalid_cursor":
+      case "post_not_found":
+      case "case_not_found":
+      case "account_deleted":
+      case null:
+        break;
+    }
+  }
+  return { kind: "refused", refusal: refusalOf(error) };
+}
+
+/**
+ * What the moderator decides without having seen here, as one message
+ * with its values, or `null` when the post verified and every part of it
+ * showed.
+ */
+export function unseenOf(t: Format, post: PostRead): string | null {
+  if (post.kind !== "verified") return t("decide.unseen_post");
+  const { images, unsupported } = postParts(post.post.blocks);
+  if (images === 0 && unsupported === 0) return null;
+  return t("decide.unseen_parts", { images, parts: unsupported });
+}
