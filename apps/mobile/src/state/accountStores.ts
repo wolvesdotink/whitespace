@@ -11,6 +11,7 @@ import { FollowStore } from "./follows";
 import { ImageStore } from "./images";
 import { LikeStore } from "./likes";
 import { type Page, PagedList } from "./pagedList";
+import { StoryDraftStore } from "./storyDraft";
 import { StoryRowStore } from "./storyRow";
 
 /** Who wrote a post of the feed, as far as the app could tell. */
@@ -39,6 +40,8 @@ export type AccountStores = {
    */
   readonly likes: LikeStore;
   readonly draft: DraftStore;
+  /** The story being written, with the signed story kept for "Try again". */
+  readonly storyDraft: StoryDraftStore;
   /** What the screens say after an action, which one region reads out. */
   readonly announcer: Announcer;
   /** The images of posts, by what their author signed of them: the one owner of their bytes. */
@@ -111,7 +114,19 @@ export function storesFor(api: AccountApi): AccountStores {
     api.pendingStore(),
   );
   const images = new ImageStore(api.readImage);
-  const made = { feed, ownPosts, followStore, likes, draft, announcer, images, storyRow, opened };
+  const storyDraft = new StoryDraftStore(api, announcer);
+  const made = {
+    feed,
+    ownPosts,
+    followStore,
+    likes,
+    draft,
+    storyDraft,
+    announcer,
+    images,
+    storyRow,
+    opened,
+  };
   stores.set(api, made);
   return made;
 }
@@ -120,8 +135,8 @@ export function storesFor(api: AccountApi): AccountStores {
  * Ends what the stores of `api` hold beyond the page's memory, once the
  * session no longer hands `api` out: after a sign-out, a deletion, or
  * another account. The images stop downloading and release their bytes
- * and addresses, and the draft stops publishing and frees its photos'
- * copies. The rest is memory the page drops with the stores: the
+ * and addresses, the draft stops publishing and frees its photos'
+ * copies, and the story draft stops its request and drops its text. The rest is memory the page drops with the stores: the
  * likes hold no download and no address, and a like's answer that arrives
  * after the end lands in a store no screen reads.
  */
@@ -129,6 +144,7 @@ export function endStores(api: AccountApi): void {
   const ended = stores.get(api);
   ended?.images.end();
   ended?.draft.end();
+  ended?.storyDraft.end();
 }
 
 export function authorOf(post: Post): string | null {
