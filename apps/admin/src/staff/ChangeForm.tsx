@@ -16,6 +16,7 @@ import {
   type ChangeRefusal,
   type Checked,
   checkedOf,
+  dropsOwnOwner,
   questionOf,
   rolesChange,
   sentOf,
@@ -173,6 +174,7 @@ export function ChangeForm({
       )}
       {note?.kind === "unread" && <Notice text={`${t("change.unread")} ${t(note.refusal)}`} />}
       {kept !== null && <Notice text={t("change.lost")} />}
+      {kept !== null && dropsOwnOwner(kept, self) && <Notice text={t("change.lost_self")} />}
       {refusal !== null && <Notice text={t(refusal)} />}
       {stage.kind === "asking" || (stage.kind === "sending" && stage.asked) ? (
         <>

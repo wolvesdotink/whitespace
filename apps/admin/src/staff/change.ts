@@ -77,8 +77,17 @@ export function questionOf(
     ...(lost.length > 0 ? [t("change.loses", { roles: names(lost) })] : []),
     ...(roles.length === 0 ? [t("change.no_role")] : []),
     t("change.next"),
-    ...(self && lost.includes("owner") ? [t("change.self_owner")] : []),
+    ...(dropsOwnOwner(change, self) ? [t("change.self_owner")] : []),
   ].join(" ");
+}
+
+/**
+ * Whether `change`, on the owner's own row when `self`, takes their right
+ * to manage staff: a revocation, or their owner role lost. Once it holds,
+ * the hub refuses the same request sent again.
+ */
+export function dropsOwnOwner(change: Change, self: boolean): boolean {
+  return self && (change.kind === "revoke" || change.lost.includes("owner"));
 }
 
 /** The sentence for a refusal of a change. */
