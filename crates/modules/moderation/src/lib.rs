@@ -61,8 +61,8 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use routes::{
-    CaseList, CaseSummary, CaseView, Contact, ContentRef, EXPLANATION_MAX_CHARS, NewReport,
-    ReportReceived, ReportView,
+    CaseList, CaseSummary, CaseView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
+    NewDecision, NewReport, ReportReceived, ReportView,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -135,10 +135,39 @@ closed_set! {
 }
 
 closed_set! {
-    /// Where a case stands. Decisions, a later change, add states.
+    /// Where a case stands.
     CaseState {
         /// No decision yet.
         Open = "open",
+        /// A moderator decided the case.
+        Closed = "closed",
+    }
+}
+
+closed_set! {
+    /// What a moderator decided. Suspending and closing accounts are later
+    /// changes, which add outcomes.
+    Outcome {
+        /// The content stays as it is.
+        NoAction = "no_action",
+        /// The content is no longer shown.
+        Removed = "removed",
+    }
+}
+
+closed_set! {
+    /// What started a case.
+    StartedBy {
+        /// A report of a person.
+        Report = "report",
+    }
+}
+
+closed_set! {
+    /// How far a decision reaches.
+    Reach {
+        /// The whole platform, in every country.
+        Platform = "platform",
     }
 }
 
@@ -148,6 +177,11 @@ closed_set! {
         /// A post, named by its author and its post id.
         Post = "post",
     }
+}
+
+/// Bytes as lowercase hex digits.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The moderation module.
@@ -167,11 +201,18 @@ impl Module for Moderation {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "moderation",
-            include_str!("../migrations/0001_moderation.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "moderation",
+                include_str!("../migrations/0001_moderation.sql"),
+            ),
+            Migration::new(
+                2,
+                "decisions",
+                include_str!("../migrations/0002_decisions.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {

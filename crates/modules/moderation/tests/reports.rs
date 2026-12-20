@@ -1,14 +1,17 @@
-//! Reports and cases through the module's routes, on a real database:
-//! who may report and read what, how reports gather in cases, the queue,
-//! the staff log entry of a case read, the export and account deletion.
+//! Reports, cases and decisions through the module's routes, on a real
+//! database: who may report, read and decide what, how reports gather in
+//! cases, the queue, the staff log entries of a case read and a decision,
+//! the export and account deletion.
 //!
 //! This crate may not depend on the identity, posts or staff module, so
 //! those are stand-ins:
 //!
 //! - An account request signed `test <account>` is that account's.
 //! - A staff request signed `staff moderate` is the staff member
-//!   [`MODERATOR`] with `moderate`, `staff none` a member without it, and
-//!   any other is `not_staff`.
+//!   [`MODERATOR`] with `moderate`, `staff second` another moderator,
+//!   `staff revoked` the moderator [`REVOKED`], whom the log refuses as
+//!   revoked since the request was accepted, `staff none` a member without
+//!   `moderate`, and any other is `not_staff`.
 //! - The staff log is a table of `test_staff`, written on the caller's
 //!   transaction.
 //! - Published posts are rows of `test_posts.posts`; deleted accounts rows
@@ -31,6 +34,8 @@ use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
 
 const MODERATOR: [u8; 16] = [0x99; 16];
+const SECOND: [u8; 16] = [0x98; 16];
+const REVOKED: [u8; 16] = [0x97; 16];
 
 const TEST_SCHEMA: &str = "
     CREATE SCHEMA test_posts;
@@ -89,6 +94,8 @@ impl StaffRequestVerifier for Staff {
                 "staff moderate" => {
                     Ok((StaffId::from_bytes(MODERATOR), KeyId::from_bytes([2; 32])))
                 }
+                "staff second" => Ok((StaffId::from_bytes(SECOND), KeyId::from_bytes([4; 32]))),
+                "staff revoked" => Ok((StaffId::from_bytes(REVOKED), KeyId::from_bytes([5; 32]))),
                 // Staff without `moderate`: refused only where a route asks
                 // for it, as the real verifier does.
                 "staff none" if permission == Some(ws_core::Permission::Moderate) => {
@@ -111,6 +118,9 @@ impl StaffLog for Log {
         entry: StaffLogEntry,
     ) -> StaffLogFuture<'a> {
         Box::pin(async move {
+            if caller.staff() == StaffId::from_bytes(REVOKED) {
+                return Err(refused(StatusCode::UNAUTHORIZED, "not_staff"));
+            }
             sqlx::query("INSERT INTO test_staff.log (actor, action, resource) VALUES ($1, $2, $3)")
                 .bind(&caller.staff().as_bytes()[..])
                 .bind(entry.action.as_str())
@@ -316,6 +326,28 @@ impl Site {
                 None => return cases,
             }
         }
+    }
+
+    async fn decide(&self, case_id: &str, signature: &str, body: &Value) -> (StatusCode, Value) {
+        let path = format!("/moderation/cases/{case_id}/decision");
+        self.send("POST", &path, signature, body.to_string().into_bytes())
+            .await
+    }
+
+    /// The id of the first case of the queue.
+    async fn first_case(&self) -> String {
+        self.queue().await[0]["case_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// The payloads of the events of the outbox.
+    async fn events(&self) -> Vec<Value> {
+        sqlx::query_scalar("SELECT payload FROM ws_core.events ORDER BY id")
+            .fetch_all(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
     }
 
     async fn logged(&self) -> Vec<(Vec<u8>, String, Vec<u8>)> {
@@ -728,6 +760,271 @@ async fn a_case_read_shows_the_notice_never_the_reporter_and_writes_the_log(pool
             unhex(&case_id).unwrap_or_default()
         )]
     );
+}
+
+fn removal() -> Value {
+    json!({"outcome": "removed", "ground": "illegal", "law": "Section 130 of the Criminal Code",
+           "explanation": "The post calls for violence against a group."})
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_decision_closes_its_case_once_logs_and_tells_the_posts_module(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (reported, author) = (post("reported"), account(1));
+    site.publish(reported, author).await;
+    site.report(account(10), &illegal(reported)).await;
+    let case_id = site.first_case().await;
+    // Refused callers change nothing, also one the log refuses as revoked
+    // after the request was accepted.
+    for (signature, status) in [
+        ("staff none", StatusCode::FORBIDDEN),
+        ("staff revoked", StatusCode::UNAUTHORIZED),
+        (
+            &*format!("test {}", hex(author.as_bytes())),
+            StatusCode::UNAUTHORIZED,
+        ),
+    ] {
+        let (got, answer) = site.decide(&case_id, signature, &removal()).await;
+        assert_eq!(got, status, "{signature}: {answer}");
+    }
+    assert_eq!(site.queue().await.len(), 1);
+    assert_eq!((site.events().await, site.logged().await), (vec![], vec![]));
+
+    let (status, decided) = site.decide(&case_id, "staff moderate", &removal()).await;
+    assert_eq!(status, StatusCode::CREATED, "{decided}");
+    let decided_at = decided["decided_at"].clone();
+    assert!(decided_at.as_i64().is_some_and(|at| at > 0), "{decided}");
+    assert_eq!(
+        decided,
+        json!({"outcome": "removed", "ground": "illegal",
+               "law": "Section 130 of the Criminal Code", "rule": null,
+               "explanation": "The post calls for violence against a group.",
+               "started_by": "report", "automated": false, "reach": "platform",
+               "ends_at": null, "staff": hex(&MODERATOR), "decided_at": decided_at})
+    );
+    // The same decision again converges; any other is refused.
+    let (status, again) = site.decide(&case_id, "staff moderate", &removal()).await;
+    assert_eq!((status, &again), (StatusCode::OK, &decided));
+    let no_action = json!({"outcome": "no_action", "explanation": "Satire."});
+    for (signature, body) in [("staff moderate", &no_action), ("staff second", &removal())] {
+        let (status, answer) = site.decide(&case_id, signature, body).await;
+        assert_eq!(
+            (status, answer["code"].as_str()),
+            (StatusCode::CONFLICT, Some("case_closed")),
+            "{signature}"
+        );
+    }
+    assert!(site.queue().await.is_empty());
+    let (_, case) = site
+        .staff_get(&format!("/moderation/cases/{case_id}"), "staff moderate")
+        .await;
+    assert_eq!(
+        (&case["state"], &case["decision"]),
+        (&json!("closed"), &decided)
+    );
+    let case_bytes = unhex(&case_id).unwrap_or_default();
+    assert_eq!(
+        site.logged().await,
+        [
+            (
+                MODERATOR.to_vec(),
+                "case_decide".to_owned(),
+                case_bytes.clone()
+            ),
+            (MODERATOR.to_vec(), "case_read".to_owned(), case_bytes),
+        ]
+    );
+    assert_eq!(
+        site.events().await,
+        [json!({"case_id": case_id, "post_id": reported.to_text(),
+                "account": hex(author.as_bytes())})]
+    );
+
+    // A new report of the post opens a new case; no action tells nobody.
+    site.report(account(11), &guideline(reported)).await;
+    let second_case = site.first_case().await;
+    assert_ne!(second_case, case_id);
+    let (status, _) = site.decide(&second_case, "staff second", &no_action).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(site.events().await.len(), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_decision_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let with = |change: Value| {
+        let mut body = removal();
+        for (key, value) in change.as_object().into_iter().flatten() {
+            match value {
+                Value::Null => body.as_object_mut().map(|o| o.remove(key)),
+                _ => body
+                    .as_object_mut()
+                    .map(|o| o.insert(key.clone(), value.clone())),
+            };
+        }
+        body
+    };
+    let by_rule = json!({"ground": "guideline", "law": null, "rule": "spam"});
+    let none = json!({"outcome": "no_action", "ground": null, "law": null});
+    // A label, the body, and the status, code and pointer of the answer.
+    type Case<'a> = (&'a str, Value, StatusCode, Option<&'a str>, Option<&'a str>);
+    let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+    let cases: Vec<Case> = vec![
+        (
+            "unknown member",
+            with(json!({"extra": 1})),
+            StatusCode::BAD_REQUEST,
+            Some("malformed"),
+            None,
+        ),
+        (
+            "unknown outcome",
+            with(json!({"outcome": "ban"})),
+            StatusCode::BAD_REQUEST,
+            Some("malformed"),
+            None,
+        ),
+        (
+            "unknown rule",
+            with(json!({"ground": "guideline", "law": null, "rule": "rude"})),
+            StatusCode::BAD_REQUEST,
+            Some("malformed"),
+            None,
+        ),
+        (
+            "empty explanation",
+            with(json!({"explanation": " "})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/explanation"),
+        ),
+        (
+            "explanation of 2001",
+            with(json!({"explanation": "a".repeat(2001)})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/explanation"),
+        ),
+        (
+            "no action with a ground",
+            with(json!({"outcome": "no_action", "law": null})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/ground"),
+        ),
+        (
+            "removal without a ground",
+            with(json!({"ground": null})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/ground"),
+        ),
+        (
+            "illegal without a law",
+            with(json!({"law": null})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/law"),
+        ),
+        (
+            "law of 201",
+            with(json!({"law": "a".repeat(201)})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/law"),
+        ),
+        (
+            "law on two lines",
+            with(json!({"law": "a\nb"})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/law"),
+        ),
+        (
+            "illegal with a rule",
+            with(json!({"rule": "hate"})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/rule"),
+        ),
+        (
+            "guideline with a law",
+            with(json!({"ground": "guideline", "rule": "spam"})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/law"),
+        ),
+        (
+            "guideline without a rule",
+            with(json!({"ground": "guideline", "law": null})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/rule"),
+        ),
+        (
+            "unknown case",
+            removal(),
+            StatusCode::NOT_FOUND,
+            Some("case_not_found"),
+            None,
+        ),
+        (
+            "explanation of 2000 and law of 200",
+            with(json!({"explanation": "ä".repeat(2000), "law": "§".repeat(200)})),
+            StatusCode::CREATED,
+            None,
+            None,
+        ),
+        ("guideline", with(by_rule), StatusCode::CREATED, None, None),
+        ("no action", with(none), StatusCode::CREATED, None, None),
+    ];
+    for (i, (label, body, status, code, pointer)) in cases.into_iter().enumerate() {
+        let reported = post(&format!("post {i}"));
+        site.publish(reported, account(1)).await;
+        site.report(account(10), &guideline(reported)).await;
+        let case_id = match code {
+            Some("case_not_found") => hex(&[7; 16]),
+            _ => site.first_case().await,
+        };
+        let (got, answer) = site.decide(&case_id, "staff moderate", &body).await;
+        assert_eq!(got, status, "{label}: {answer}");
+        assert_eq!(answer["code"].as_str(), code, "{label}: {answer}");
+        assert_eq!(answer["pointer"].as_str(), pointer, "{label}: {answer}");
+        if status != StatusCode::CREATED {
+            // Close the case, so the next case is first in the queue.
+            let none = json!({"outcome": "no_action", "explanation": "Fine."});
+            site.decide(&site.first_case().await, "staff moderate", &none)
+                .await;
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_decisions_of_a_case_at_once_leave_one(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let reported = post("reported");
+    site.publish(reported, account(1)).await;
+    site.report(account(10), &illegal(reported)).await;
+    let case_id = site.first_case().await;
+    let (removed, no_action) = (
+        removal(),
+        json!({"outcome": "no_action", "explanation": "Satire."}),
+    );
+    let ((first, _), (second, _)) = tokio::join!(
+        site.decide(&case_id, "staff moderate", &removed),
+        site.decide(&case_id, "staff second", &no_action),
+    );
+    let mut statuses = [first, second];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM moderation.decisions")
+        .fetch_one(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(rows, 1);
+    assert_eq!(site.logged().await.len(), 1);
+    let removal_stood = first == StatusCode::CREATED;
+    assert_eq!(site.events().await.len(), usize::from(removal_stood));
 }
 
 #[sqlx::test(migrations = false)]
