@@ -1,0 +1,475 @@
+//! The HTTP routes of the moderation module: the report route, which an
+//! account signs, and the staff routes under `/moderation`, which require
+//! the permission `moderate`.
+
+use axum::Json;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_core::{AppState, LimitClass, Problem, SignedRequest, StaffRequest, limited, require};
+use ws_protocol::ContentId;
+
+use crate::error::{Code, Failure};
+use crate::store::{self, Outcome, Position, Received};
+use crate::{CaseState, Category, ContentKind, Ground};
+
+/// The most characters, Unicode scalar values, an explanation may have.
+pub const EXPLANATION_MAX_CHARS: usize = 2000;
+
+/// The most characters of a reporter's name: room for any personal name,
+/// and a bound on what a report stores.
+const NAME_MAX_CHARS: usize = 200;
+
+/// The most characters of an email address: the longest path of RFC 5321,
+/// section 4.5.3.1.3.
+const EMAIL_MAX_CHARS: usize = 254;
+
+/// The routes, with their rate limit classes: a report is `report`, a
+/// budget per account, so one person cannot flood the queue; the staff
+/// routes are `staff`, spent against the client address as every staff
+/// route.
+pub(crate) fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::default()
+        .routes(limited(LimitClass::Report, routes!(post_report)))
+        .routes(limited(LimitClass::Staff, routes!(list_cases)))
+        .routes(limited(LimitClass::Staff, routes!(get_case)))
+}
+
+/// A report of a post.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewReport {
+    /// The post id, 66 lowercase hex digits, as the posts routes name a
+    /// post.
+    pub post_id: String,
+    /// What the report says is wrong.
+    pub category: Category,
+    /// Whether the reporter holds the post to be illegal or against the
+    /// guideline.
+    pub ground: Ground,
+    /// Why, in plain text: 1 to 2000 characters, not only white space, no
+    /// control characters but line feed and tab.
+    pub explanation: String,
+    /// For the ground `illegal` only, and then required and true: the
+    /// reporter believes the report accurate and complete, in good faith.
+    #[serde(default)]
+    pub good_faith: Option<bool>,
+    /// For the ground `illegal` outside the category `child_sexual_abuse`
+    /// only, and then required: the reporter's name, 1 to 200 characters.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Required with `name`, and only with it: the reporter's email
+    /// address, at most 254 characters, with one `@` and text on both
+    /// sides. The hub sends it no mail yet.
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+/// The reporter's confirmation: the report's id and when the hub received
+/// it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReportReceived {
+    /// The report id, 32 lowercase hex digits.
+    pub report_id: String,
+    /// When the hub received the report, in seconds since the Unix epoch.
+    pub received_at: i64,
+}
+
+/// The content a case names.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ContentRef {
+    /// What kind of content.
+    pub kind: ContentKind,
+    /// The account id of the post's author, 32 lowercase hex digits.
+    pub author: String,
+    /// The post id, 66 lowercase hex digits. Read the post through
+    /// `GET /posts/{post_id}`.
+    pub post_id: String,
+}
+
+/// An open case as the queue lists it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseSummary {
+    /// The case id, 32 lowercase hex digits.
+    pub case_id: String,
+    /// What the case names.
+    pub content: ContentRef,
+    /// When the case opened, in seconds since the Unix epoch.
+    pub opened_at: i64,
+    /// How many reports the case holds. Only the queue, which requires
+    /// `moderate`, shows it.
+    pub report_count: i64,
+    /// Whether a report of the case says `illegal`.
+    pub illegal: bool,
+}
+
+/// A page of the queue.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseList {
+    /// Open cases, those with an `illegal` report first, then oldest
+    /// first. At most 50.
+    pub cases: Vec<CaseSummary>,
+    /// The cursor of the next page, or null on the last page. Treat it as
+    /// opaque.
+    pub next_cursor: Option<String>,
+}
+
+/// The name and email address an `illegal` report gave.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Contact {
+    /// The reporter's name.
+    pub name: String,
+    /// The reporter's email address.
+    pub email: String,
+}
+
+/// A report of a case, as a moderator reads it. It never names the
+/// reporter's account.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReportView {
+    /// The report id, 32 lowercase hex digits.
+    pub report_id: String,
+    /// When the hub received the report, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// What the report says is wrong.
+    pub category: Category,
+    /// Illegal or against the guideline.
+    pub ground: Ground,
+    /// The reporter's explanation.
+    pub explanation: String,
+    /// For an `illegal` report outside `child_sexual_abuse`, the name and
+    /// email address the reporter gave; otherwise null.
+    pub contact: Option<Contact>,
+}
+
+/// A case with its reports.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseView {
+    /// The case id, 32 lowercase hex digits.
+    pub case_id: String,
+    /// What the case names.
+    pub content: ContentRef,
+    /// Where the case stands.
+    pub state: CaseState,
+    /// When the case opened, in seconds since the Unix epoch.
+    pub opened_at: i64,
+    /// The reports, oldest first.
+    pub reports: Vec<ReportView>,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `N` bytes from `2 * N` lowercase hex digits.
+fn parse_hex<const N: usize>(text: &[u8]) -> Option<[u8; N]> {
+    let (pairs, rest) = text.as_chunks::<2>();
+    if !rest.is_empty() || pairs.len() != N {
+        return None;
+    }
+    let digit = |b: u8| match b {
+        b'0'..=b'9' | b'a'..=b'f' => char::from(b).to_digit(16),
+        _ => None,
+    };
+    let mut bytes = [0; N];
+    for (byte, &[high, low]) in bytes.iter_mut().zip(pairs) {
+        let value = digit(high)?.checked_mul(16)?.checked_add(digit(low)?)?;
+        *byte = u8::try_from(value).ok()?;
+    }
+    Some(bytes)
+}
+
+fn malformed(detail: &'static str) -> Failure {
+    Failure::refuse(Code::Malformed, detail)
+}
+
+/// Text that holds no control character but line feed and tab.
+fn plain(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+}
+
+/// Text of 1 to `max` characters, not only white space, with no control
+/// character but line feed and tab.
+fn bounded(text: &str, max: usize) -> bool {
+    !text.trim().is_empty() && text.chars().count() <= max && plain(text)
+}
+
+/// An email address as far as the hub checks one: one `@` with text on
+/// both sides, no white space or control character, at most 254
+/// characters.
+fn email_form(text: &str) -> bool {
+    let mut parts = text.split('@');
+    let (Some(local), Some(domain), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    !local.is_empty()
+        && !domain.is_empty()
+        && text.chars().count() <= EMAIL_MAX_CHARS
+        && !text.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// The report a body states, or the refusal of its first broken rule.
+fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
+    let post_id = ContentId::from_text(&body.post_id)
+        .map_err(|_| malformed("post_id is 66 lowercase hex digits."))?;
+    if !bounded(&body.explanation, EXPLANATION_MAX_CHARS) {
+        return Err(Failure::invalid(
+            "/explanation",
+            "The explanation is 1 to 2000 characters of plain text.",
+        ));
+    }
+    let asks_contact =
+        body.ground == Ground::Illegal && body.category != Category::ChildSexualAbuse;
+    match (body.ground, body.good_faith) {
+        (Ground::Illegal, Some(true)) | (Ground::Guideline, None) => {}
+        (Ground::Illegal, _) => {
+            return Err(Failure::invalid(
+                "/good_faith",
+                "A report of illegal content states good faith as true.",
+            ));
+        }
+        (Ground::Guideline, Some(_)) => {
+            return Err(Failure::invalid(
+                "/good_faith",
+                "Only a report of illegal content states good faith.",
+            ));
+        }
+    }
+    let contact = match (asks_contact, body.name, body.email) {
+        (false, None, None) => None,
+        (false, ..) => {
+            return Err(Failure::invalid(
+                "/name",
+                "Only a report of illegal content outside child sexual abuse gives a name and an \
+                 email address.",
+            ));
+        }
+        (true, Some(name), _) if !bounded(&name, NAME_MAX_CHARS) => {
+            return Err(Failure::invalid(
+                "/name",
+                "The name is 1 to 200 characters of plain text.",
+            ));
+        }
+        (true, None, _) => {
+            return Err(Failure::invalid(
+                "/name",
+                "A report of illegal content gives the reporter's name.",
+            ));
+        }
+        (true, Some(name), Some(email)) if email_form(&email) => Some((name, email)),
+        (true, Some(_), _) => {
+            return Err(Failure::invalid(
+                "/email",
+                "A report of illegal content gives an email address with one @ and text on \
+                 both sides.",
+            ));
+        }
+    };
+    Ok(store::Report {
+        post_id,
+        category: body.category,
+        ground: body.ground,
+        explanation: body.explanation,
+        contact,
+    })
+}
+
+fn received(received: Received) -> ReportReceived {
+    ReportReceived {
+        report_id: hex(&received.report_id),
+        received_at: received.received_at,
+    }
+}
+
+fn wired<'a, T: ?Sized>(found: Option<&'a T>, what: &'static str) -> Result<&'a T, Failure> {
+    found.ok_or(Failure::Internal(what))
+}
+
+const PROBLEM: &str = "application/problem+json";
+
+/// Report a post.
+///
+/// The signed-in caller tells the platform that a published post is
+/// illegal or breaks the guideline. A report of illegal content is a
+/// notice of article 16 of the Digital Services Act: it states good faith
+/// and, outside child sexual abuse material, gives the reporter's name and
+/// email address. The report opens a case for the post, or joins the
+/// post's open case. The answer is the reporter's confirmation. Reporting
+/// the same post again while its case is open answers the first report
+/// and changes nothing. Nobody but staff who moderate learns of a report.
+#[utoipa::path(
+    post,
+    path = "/reports",
+    tag = "moderation",
+    request_body = NewReport,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "The hub took the report now.", body = ReportReceived),
+        (status = 200, description = "The caller reported this post in its open case before: the first report, unchanged.", body = ReportReceived),
+        (status = 400, description = "`malformed`: the body is not JSON of this shape, names an unknown category or ground, or the post id does not parse. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`post_not_found`: no published post has this id.", body = Problem, content_type = PROBLEM),
+        (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_report`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; good faith is missing or false on an illegal report, or given on another; a name and email address are missing or malformed on an illegal report outside child sexual abuse, or given on another.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+async fn post_report(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Response, Failure> {
+    if !signed.query_pairs().is_empty() {
+        return Err(malformed("This route takes no query."));
+    }
+    let report = parse_report(signed.json()?)?;
+    let posts = wired(state.published_posts(), "the app has no published posts")?;
+    let standing = wired(state.account_standing(), "the app has no account standing")?;
+    let outcome = store::report(
+        state.pool(),
+        posts,
+        standing,
+        &signed.caller().account(),
+        &report,
+    )
+    .await?;
+    Ok(match outcome {
+        Outcome::New(new) => (StatusCode::CREATED, Json(received(new))).into_response(),
+        Outcome::Existing(old) => (StatusCode::OK, Json(received(old))).into_response(),
+    })
+}
+
+/// The 1 byte of the group, 1 for cases with an `illegal` report, and the
+/// 8 bytes of the seq of the last case a page served, in hex.
+fn cursor((illegal, seq): Position) -> String {
+    let mut bytes = vec![u8::from(illegal)];
+    bytes.extend_from_slice(&seq.to_be_bytes());
+    hex(&bytes)
+}
+
+fn read_cursor(value: &[u8]) -> Result<Position, Failure> {
+    let invalid = || Failure::refuse(Code::InvalidCursor, "The cursor is malformed.");
+    let [group, seq @ ..] = parse_hex::<9>(value).ok_or_else(invalid)?;
+    let illegal = match group {
+        0 => false,
+        1 => true,
+        _ => return Err(invalid()),
+    };
+    Ok((illegal, i64::from_be_bytes(seq)))
+}
+
+fn content_ref(content: &store::Content) -> ContentRef {
+    ContentRef {
+        kind: content.kind,
+        author: hex(content.author.as_bytes()),
+        post_id: content.post_id.to_text(),
+    }
+}
+
+/// The open cases. Requires `moderate`.
+///
+/// Cases with a report that says `illegal` come first, because a notice
+/// of illegal content must be handled in a timely way, then the others;
+/// within each group, oldest first. Pass `cursor` from the last page for
+/// the next.
+#[utoipa::path(
+    get,
+    path = "/cases",
+    tag = "moderation",
+    params(("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "A page of open cases.", body = CaseList),
+        (status = 400, description = "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+async fn list_cases(
+    State(state): State<AppState>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CaseList>, Failure> {
+    let cursors: Vec<&[u8]> = staff.query_values(b"cursor").collect();
+    let after = match cursors.as_slice() {
+        [] => None,
+        [one] => Some(read_cursor(one)?),
+        _ => return Err(malformed("The query names at most one cursor.")),
+    };
+    let page = store::queue(state.pool(), after).await?;
+    let next_cursor = match page.last() {
+        Some(last) if i64::try_from(page.len()) == Ok(store::PAGE) => {
+            Some(cursor((last.illegal, last.seq)))
+        }
+        _ => None,
+    };
+    let cases = page
+        .iter()
+        .map(|case| CaseSummary {
+            case_id: hex(&case.case_id),
+            content: content_ref(&case.content),
+            opened_at: case.opened_at,
+            report_count: case.reports,
+            illegal: case.illegal,
+        })
+        .collect();
+    Ok(Json(CaseList { cases, next_cursor }))
+}
+
+/// One case with its reports. Requires `moderate`.
+///
+/// Each report shows its category, ground, explanation and the time the
+/// hub received it, and for an `illegal` report the name and email address
+/// the reporter gave. No report names the reporter's account. The case
+/// names the content; read the post through the routes that serve it to
+/// everyone. Every read writes an entry `case_read` to the staff log.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The case.", body = CaseView),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+async fn get_case(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CaseView>, Failure> {
+    let case_id = case_id
+        .ok()
+        .and_then(|Path(text)| parse_hex::<16>(text.as_bytes()))
+        .ok_or_else(|| malformed("A case id is 32 lowercase hex digits."))?;
+    let log = wired(state.staff_log(), "the app has no staff log")?;
+    let case = store::read_case(state.pool(), log, staff.caller(), case_id)
+        .await?
+        .ok_or(Failure::refuse(Code::CaseNotFound, "No case has this id."))?;
+    Ok(Json(CaseView {
+        case_id: hex(&case.case_id),
+        content: content_ref(&case.content),
+        state: case.state,
+        opened_at: case.opened_at,
+        reports: case
+            .reports
+            .into_iter()
+            .map(|report| ReportView {
+                report_id: hex(&report.report_id),
+                received_at: report.received_at,
+                category: report.category,
+                ground: report.ground,
+                explanation: report.explanation,
+                contact: report.contact.map(|(name, email)| Contact { name, email }),
+            })
+            .collect(),
+    }))
+}

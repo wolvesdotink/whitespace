@@ -172,6 +172,7 @@ fn no_module_crate_depends_on_another() {
         "ws-directory",
         "ws-comments",
         "ws-stories",
+        "ws-moderation",
     ] {
         assert!(
             modules.iter().any(|m| m == expected),

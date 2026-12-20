@@ -202,6 +202,9 @@ pub enum StaffAction {
     RevokeKey,
     /// An owner revoked a member with all their keys.
     RevokeMember,
+    /// A moderator opened a moderation case, which can hold a reporter's
+    /// name and email address.
+    CaseRead,
 }
 
 impl StaffAction {
@@ -213,6 +216,7 @@ impl StaffAction {
         StaffAction::SetRoles,
         StaffAction::RevokeKey,
         StaffAction::RevokeMember,
+        StaffAction::CaseRead,
     ];
 
     /// The stable name of the action, as the log stores and answers it.
@@ -224,6 +228,7 @@ impl StaffAction {
             StaffAction::SetRoles => "set_roles",
             StaffAction::RevokeKey => "revoke_key",
             StaffAction::RevokeMember => "revoke_member",
+            StaffAction::CaseRead => "case_read",
         }
     }
 }
@@ -235,14 +240,17 @@ pub enum StaffResource {
     Staff(StaffId),
     /// A staff key.
     Key(KeyId),
+    /// A moderation case, by its 16-byte case id.
+    Case([u8; 16]),
 }
 
 impl StaffResource {
-    /// The id's bytes: 16 for a staff id, 32 for a key id.
+    /// The id's bytes: 16 for a staff id or a case id, 32 for a key id.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             StaffResource::Staff(staff) => staff.as_bytes(),
             StaffResource::Key(key) => key.as_bytes(),
+            StaffResource::Case(case) => case,
         }
     }
 }
@@ -258,6 +266,7 @@ impl StaffAction {
             | StaffAction::SetRoles
             | StaffAction::RevokeKey
             | StaffAction::RevokeMember => Permission::ManageStaff,
+            StaffAction::CaseRead => Permission::Moderate,
         }
     }
 }

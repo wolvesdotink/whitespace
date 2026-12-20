@@ -827,6 +827,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The open cases. Requires `moderate`.
+         * @description Cases with a report that says `illegal` come first, because a notice
+         *     of illegal content must be handled in a timely way, then the others;
+         *     within each group, oldest first. Pass `cursor` from the last page for
+         *     the next.
+         */
+        get: operations["list_cases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/cases/{case_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One case with its reports. Requires `moderate`.
+         * @description Each report shows its category, ground, explanation and the time the
+         *     hub received it, and for an `illegal` report the name and email address
+         *     the reporter gave. No report names the reporter's account. The case
+         *     names the content; read the post through the routes that serve it to
+         *     everyone. Every read writes an entry `case_read` to the staff log.
+         */
+        get: operations["get_case"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a post.
+         * @description The signed-in caller tells the platform that a published post is
+         *     illegal or breaks the guideline. A report of illegal content is a
+         *     notice of article 16 of the Digital Services Act: it states good faith
+         *     and, outside child sexual abuse material, gives the reporter's name and
+         *     email address. The report opens a case for the post, or joins the
+         *     post's open case. The answer is the reporter's confirmation. Reporting
+         *     the same post again while its case is open answers the first report
+         *     and changes nothing. Nobody but staff who moderate learns of a report.
+         */
+        post: operations["post_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/by-account/{account}": {
         parameters: {
             query?: never;
@@ -1609,6 +1683,60 @@ export interface components {
              */
             next_cursor?: string | null;
         };
+        /** @description A page of the queue. */
+        CaseList: {
+            /**
+             * @description Open cases, those with an `illegal` report first, then oldest
+             *     first. At most 50.
+             */
+            cases: components["schemas"]["CaseSummary"][];
+            /**
+             * @description The cursor of the next page, or null on the last page. Treat it as
+             *     opaque.
+             */
+            next_cursor?: string | null;
+        };
+        /**
+         * @description Where a case stands. Decisions, a later change, add states.
+         * @enum {string}
+         */
+        CaseState: "Open";
+        /** @description An open case as the queue lists it. */
+        CaseSummary: {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @description What the case names. */
+            content: components["schemas"]["ContentRef"];
+            /** @description Whether a report of the case says `illegal`. */
+            illegal: boolean;
+            /**
+             * Format: int64
+             * @description When the case opened, in seconds since the Unix epoch.
+             */
+            opened_at: number;
+            /**
+             * Format: int64
+             * @description How many reports the case holds. Only the queue, which requires
+             *     `moderate`, shows it.
+             */
+            report_count: number;
+        };
+        /** @description A case with its reports. */
+        CaseView: {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @description What the case names. */
+            content: components["schemas"]["ContentRef"];
+            /**
+             * Format: int64
+             * @description When the case opened, in seconds since the Unix epoch.
+             */
+            opened_at: number;
+            /** @description The reports, oldest first. */
+            reports: components["schemas"]["ReportView"][];
+            /** @description Where the case stands. */
+            state: components["schemas"]["CaseState"];
+        };
         /**
          * @description What a cost was for. A closed set: the plan names salaries and the
          *     comment review server as their own lines.
@@ -1670,6 +1798,30 @@ export interface components {
          * @enum {string}
          */
         CommentState: "waiting" | "published" | "rephrase" | "held" | "unreviewable" | "hidden";
+        /** @description The name and email address an `illegal` report gave. */
+        Contact: {
+            /** @description The reporter's email address. */
+            email: string;
+            /** @description The reporter's name. */
+            name: string;
+        };
+        /**
+         * @description What kind of content a case names.
+         * @enum {string}
+         */
+        ContentKind: "Post";
+        /** @description The content a case names. */
+        ContentRef: {
+            /** @description The account id of the post's author, 32 lowercase hex digits. */
+            author: string;
+            /** @description What kind of content. */
+            kind: components["schemas"]["ContentKind"];
+            /**
+             * @description The post id, 66 lowercase hex digits. Read the post through
+             *     `GET /posts/{post_id}`.
+             */
+            post_id: string;
+        };
         /**
          * @description The entries of one category and kind in a month that take-ins entered on
          *     one UTC day, summed.
@@ -2021,6 +2173,11 @@ export interface components {
              */
             provider_id: string;
         };
+        /**
+         * @description Why the reporter holds the content to be wrong.
+         * @enum {string}
+         */
+        Ground: "Illegal" | "Guideline";
         /** @description The body of a successful health check. */
         Health: {
             /**
@@ -2339,6 +2496,42 @@ export interface components {
              *     32 of docs/protocol/posts.md, in base64url without padding.
              */
             post: string;
+        };
+        /** @description A report of a post. */
+        NewReport: {
+            /** @description What the report says is wrong. */
+            category: components["schemas"]["Category"];
+            /**
+             * @description Required with `name`, and only with it: the reporter's email
+             *     address, at most 254 characters, with one `@` and text on both
+             *     sides. The hub sends it no mail yet.
+             */
+            email?: string | null;
+            /**
+             * @description Why, in plain text: 1 to 2000 characters, not only white space, no
+             *     control characters but line feed and tab.
+             */
+            explanation: string;
+            /**
+             * @description For the ground `illegal` only, and then required and true: the
+             *     reporter believes the report accurate and complete, in good faith.
+             */
+            good_faith?: boolean | null;
+            /**
+             * @description Whether the reporter holds the post to be illegal or against the
+             *     guideline.
+             */
+            ground: components["schemas"]["Ground"];
+            /**
+             * @description For the ground `illegal` outside the category `child_sexual_abuse`
+             *     only, and then required: the reporter's name, 1 to 200 characters.
+             */
+            name?: string | null;
+            /**
+             * @description The post id, 66 lowercase hex digits, as the posts routes name a
+             *     post.
+             */
+            post_id: string;
         };
         /** @description A device revocation. */
         NewRevocation: {
@@ -2729,6 +2922,39 @@ export interface components {
              */
             received_at: number;
         };
+        /**
+         * @description The reporter's confirmation: the report's id and when the hub received
+         *     it.
+         */
+        ReportReceived: {
+            /**
+             * Format: int64
+             * @description When the hub received the report, in seconds since the Unix epoch.
+             */
+            received_at: number;
+            /** @description The report id, 32 lowercase hex digits. */
+            report_id: string;
+        };
+        /**
+         * @description A report of a case, as a moderator reads it. It never names the
+         *     reporter's account.
+         */
+        ReportView: {
+            /** @description What the report says is wrong. */
+            category: components["schemas"]["Category"];
+            contact?: components["schemas"]["Contact"] | null;
+            /** @description The reporter's explanation. */
+            explanation: string;
+            /** @description Illegal or against the guideline. */
+            ground: components["schemas"]["Ground"];
+            /**
+             * Format: int64
+             * @description When the hub received the report, in seconds since the Unix epoch.
+             */
+            received_at: number;
+            /** @description The report id, 32 lowercase hex digits. */
+            report_id: string;
+        };
         /** @description An account id the hub handed out for a root key. */
         Reservation: {
             /**
@@ -2832,7 +3058,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read";
         /**
          * @description The key directory's answers a viewer needs to verify the stories of an
          *     answer (section 9 of docs/protocol/stories.md), each once.
@@ -5170,6 +5396,220 @@ export interface operations {
             };
             /** @description `hosted_storage_off`: the hub runs without hosted storage. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_cases: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of open cases. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseList"];
+                };
+            };
+            /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_case: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The case. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseView"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReport"];
+            };
+        };
+        responses: {
+            /** @description The caller reported this post in its open case before: the first report, unchanged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReceived"];
+                };
+            };
+            /** @description The hub took the report now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportReceived"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON of this shape, names an unknown category or ground, or the post id does not parse. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: no published post has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_report`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; good faith is missing or false on an illegal report, or given on another; a name and email address are missing or malformed on an illegal report outside child sexual abuse, or given on another. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `report`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
