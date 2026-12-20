@@ -188,8 +188,16 @@ export async function readPostComments(
       // would have covered then fail on their own.
     }
   }
+  // The first entry of each comment id counts; a repeat fails, so no
+  // comment shows twice on one page.
+  const seen = new Set<string>();
+  const entries = page.comments.filter((entry) => {
+    if (seen.has(entry.comment_id)) return false;
+    seen.add(entry.comment_id);
+    return true;
+  });
   const writers = new Set<string>();
-  for (const entry of page.comments) {
+  for (const entry of entries) {
     let writer: string | null = null;
     try {
       writer = claimedWriter(fromBase64(entry.comment));
@@ -198,13 +206,19 @@ export async function readPostComments(
     }
     if (writer !== null && viewer.pinnedRootKey(fromHex(writer)) === null) writers.add(writer);
   }
+  const aborts: ApiError[] = [];
   await Promise.all(
     [...writers].map(async (account) => {
       const statement = await options.client.get("/directory/accounts/{account}/root-key", {
         path: { account },
         ...(options.signal !== undefined && { signal: options.signal }),
       });
-      if (!statement.ok) return;
+      if (!statement.ok) {
+        if (statement.error.kind === "network" && statement.error.aborted) {
+          aborts.push(statement.error);
+        }
+        return;
+      }
       try {
         viewer.pinRootKey(fromHex(account), fromBase64(statement.data.statement));
       } catch {
@@ -212,9 +226,12 @@ export async function readPostComments(
       }
     }),
   );
+  // An abort is the caller's answer, not a writer's comments that failed.
+  const [abort] = aborts;
+  if (abort !== undefined) return { ok: false, error: abort };
   const requestedPost = fromHex(options.postId);
   let standings: Uint8Array[] | undefined;
-  const { comments, failed } = checkEach(page.comments, (entry): PublishedComment => {
+  const { comments, failed } = checkEach(entries, (entry): PublishedComment => {
     // Decoded inside the check: standings that do not decode fail the
     // comments, not the page.
     standings ??= page.directory.key_standings.map(fromBase64);
@@ -226,5 +243,10 @@ export async function readPostComments(
     });
     return Object.freeze({ comment, publishedAt: entry.published_at });
   });
-  return { ok: true, comments, failed, nextCursor: page.next_cursor ?? null };
+  return {
+    ok: true,
+    comments,
+    failed: failed + page.comments.length - entries.length,
+    nextCursor: page.next_cursor ?? null,
+  };
 }

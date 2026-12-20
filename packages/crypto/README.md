@@ -421,7 +421,7 @@ Decision: abandoning deletes the manifest. Rejected: leaving it, which keeps the
 - `readOwnComments` reads the caller's comments that are not published, with the hub's state and reason, each opened with the session.
 - `readPostComments` reads a post's published comments, pins each writer's root key from the hub's signed statement if the viewer has none, and verifies each comment with the directory answers served beside the page. Pass a viewer that already holds the account's own root key, as the feed's does: the read pins every writer the page names that the viewer has not met, the caller included.
 
-Both reads return the comments that passed in the hub's order and count the others in `failed`, as the app does with posts it cannot verify, so one bad comment never hides a page.
+Both reads return the comments that passed in the hub's order and count the others in `failed`, as the app does with posts it cannot verify, so one bad comment never hides a page. `readPostComments` keeps the first entry of each comment id on a page and counts a repeat as failed. An abort while it fetches root keys is the answer `{ ok: false }` with the abort, not comments that failed.
 
 Decisions:
 
