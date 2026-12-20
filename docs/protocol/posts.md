@@ -4,7 +4,7 @@ Status: draft, 2026-12-12. The reference implementation is the `post` module of 
 
 This document defines what a post is on the wire: what the creator signs, how it is encoded, what the hub checks before it publishes it, the record the hub signs when it does, and how a viewer verifies a post together with that record and its media. It is written so that anyone can build a composer, a viewer or a hub from this text alone, under any licence, without our code.
 
-It does not cover the HTTP API that moves posts between the app and the hub, feeds, comments, likes or stories. Stories get their own document, see section 14. The storage protocol, `docs/protocol/storage.md`, defines the media manifest that a post names, and the identity protocol, `docs/protocol/identity.md`, defines which device keys act for an account. This document reuses their conventions, envelope and error codes, and refers to their sections as "storage section N" and "identity section N".
+It does not cover the HTTP API that moves posts between the app and the hub, feeds, comments, likes or stories. Stories have their own document, `docs/protocol/stories.md`, see section 14. The storage protocol, `docs/protocol/storage.md`, defines the media manifest that a post names, and the identity protocol, `docs/protocol/identity.md`, defines which device keys act for an account. This document reuses their conventions, envelope and error codes, and refers to their sections as "storage section N" and "identity section N".
 
 ## Contents
 
@@ -205,10 +205,10 @@ Rejected alternatives: the hub signs the post on the creator's behalf, which wou
 |---|---|---|---|---|
 | 32 | post | device key | ML-DSA-65 | `whitespace/posts/v1/post` |
 | 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
-| 34 | reserved: story | device key | ML-DSA-65 | `whitespace/posts/v1/story` |
+| 34 | story, defined by `docs/protocol/stories.md` | device key | ML-DSA-65 | `whitespace/posts/v1/story` |
 | 35 | reserved: post deletion | device key | ML-DSA-65 | `whitespace/posts/v1/post-deletion` |
 
-Codes 32 to 47 are for this document. Version 1 defines codes 32 and 33 and reserves 34 and 35. No other protocol may use a context string that starts with `whitespace/posts/`. Storage section 6.5, identity section 7.3, directory section 5.2 and comments section 6.2 list the other codes.
+Codes 32 to 47 are for this document. Version 1 defines codes 32 and 33, the stories protocol defines 34, and 35 is reserved. No other protocol may use a context string that starts with `whitespace/posts/`. Storage section 6.5, identity section 7.3, directory section 5.2 and comments section 6.2 list the other codes.
 
 The signed message, the parsing of the envelope and the order of its checks are those of storage section 6.2. The verifier knows that it expects type 32 or 33 from what it does, never from the message. Signers SHOULD sign in the hedged mode of FIPS 204, and verifiers MUST accept both modes (storage section 6.3).
 
@@ -664,7 +664,7 @@ Structure type 33, signed by the hub media key. The hub signs one when it publis
 | Field | Type | Rule |
 |---|---|---|
 | version | `u8` | 1 |
-| post | `bytes[33]` | the post id, a content id |
+| post | `bytes[33]` | the post id, a content id; for a story, the story id (stories section 6.2) |
 | account | `bytes[16]` | the account the hub published the post for |
 | received at | `u64` | when the hub first received the post envelope, hub clock |
 | published at | `u64` | when the hub published the post, hub clock; at or after received at |
@@ -755,16 +755,14 @@ Rejected alternatives:
 
 ## 14. Stories
 
-Version 1 of this document leaves stories to a later document, and keeps the way open for it:
+Stories are defined by the stories protocol, `docs/protocol/stories.md`. What it takes from this document:
 
-- A story will be its own envelope structure, type code 34, context `whitespace/posts/v1/story`, signed by a device key. Its payload will hold the fields of section 7 and an expiry time, and its blocks will use the block layout of section 8 unchanged. The composer's and the viewer's registry of block types serves both, with a full-screen renderer for stories.
-- Its media manifest will have the same expiry time, so the storage protocol's expiry, leases and time floor apply to the story's media as they are (storage section 17).
+- A story is its own envelope structure, type code 34, context `whitespace/posts/v1/story`, signed by a device key. It holds one block in the layout of section 8, and its image names an original of an expiring manifest, checked by section 10.3.
+- The hub's record of a story is the publication record of section 12.4, whose post field holds the story id. The story ends 86400 seconds after its publication time, a constant: the story has no expiry field.
 - A post (type 32) never accepts a manifest that expires (section 10.2), and a viewer that asks for a post refuses a story: with `wrong_structure_type` if verification reaches the structure-type check of section 11, and with the error of an earlier step otherwise. So a story never shows in a feed as a post, and a post's media never expires under it.
 - A highlight is a post: a new manifest without an expiry time for the same originals (storage section 17.3), and a new post that names it.
 
 Why a separate type and not an expiry field in the post: a story differs in where it appears and how long, and a separate type keeps a verifier that expects a post from accepting a story by mistake.
-
-The text, the mention and the label of a story are hub data until that document exists, as storage section 17.4 says.
 
 ## 15. Revocation and time
 
@@ -830,7 +828,7 @@ What each kind of change needs:
 | mentions and links | an optional extension of the text block (section 9.3) |
 | a field that older viewers must not ignore in one block | a critical extension of that block |
 | edits | a critical extension of the post, or a new payload version (section 5.2) |
-| stories | structure type 34 (section 14) |
+| stories | structure type 34, `docs/protocol/stories.md` |
 | a newer Unicode version | nothing in the format. The hub updates its data for the publish rule. Posts it published before stay valid |
 
 A change to the layout of an existing block type is not allowed. It takes a new type code.
@@ -908,7 +906,7 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 
 These are undecided. None of them blocks version 1 of the format.
 
-1. The stories document. Section 14 fixes the type code, the context, the reuse of blocks and the rule that a post never takes an expiring manifest. Open: the story's other fields, expiry for a media-free story, and how a brand approves a story by its id. The hub refuses a story manifest 300 seconds after its created at (storage section 8.1), so the creator signs a story when it runs, after the brand approved the draft, and the signed story differs from any draft the brand saw. The brand can approve the blocks, and the hub compares them, as storage section 17.4 does for originals.
+1. How a brand approves a story, an open question of the stories protocol (its section 14).
 2. The video block, code 3 (section 8.6): its fields, such as a poster frame, and whether a short video loops.
 3. Mentions and links as an optional extension of the text block (section 9.3): the byte ranges, how the hub checks that a mentioned account exists, and whether a mentioned account can remove itself from a post it did not sign.
 4. Edits (section 5.2). Constraints: an edit names the post id it replaces, comes from the same account, and older viewers must not show it as an unrelated post.

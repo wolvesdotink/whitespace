@@ -1,0 +1,293 @@
+# Whitespace stories protocol, version 1
+
+Status: draft, 2026-12-20. The reference implementation is the `story` module of `crates/ws-protocol`.
+
+This document defines what a story is on the wire: what the creator signs, how it is encoded, the record the hub signs when it publishes a story, when a story ends, and how a viewer verifies a story and refuses it once it has ended. It is written so that anyone can build a composer, a viewer or a hub from this text alone, under any licence, without our code.
+
+It does not cover the HTTP API that moves stories between the app and the hub, the story row, view counts, likes of stories, the archive or highlights. The posts protocol, `docs/protocol/posts.md`, defines the blocks, text rules, media checks and publication record that a story reuses, and this document refers to its sections as "posts section N", and to the other protocol documents the same way.
+
+## Contents
+
+1. Conventions
+2. Overview
+3. Roles and trust
+4. Threats
+5. Identity of a story
+6. Encoding, signatures and the record
+7. Story
+8. Expiry
+9. Verifying a story
+10. Publishing
+11. Versioning and extension
+12. Error codes
+13. Test vectors
+14. Open questions
+
+## 1. Conventions
+
+The conventions of posts section 1 apply: the key words MUST, SHOULD and MAY, unsigned big-endian integers, `bytes[n]`, BLAKE3, ML-DSA in pure mode with a context string, UTF-8, grapheme clusters and NFC. Times are those of storage section 13: `u64` seconds since the Unix epoch, a clock skew of 300 seconds, and sums that saturate at the largest `u64`.
+
+## 2. Overview
+
+A story is one image in the 9:16 frame, or one text card, that fills the screen and disappears 24 hours after it is posted (plan, "Stories").
+
+1. For an image, the composer crops the photo to 9:16 and uploads it, and signs a media manifest that lists it and expires, as storage sections 8 and 17 describe.
+2. The composer signs the story. An image story names the manifest by manifest id and the photo by content id, as an image block of a post does.
+3. The app asks the hub to publish the story in a signed request. The hub verifies it, publishes it, and signs a publication record for it with the hub media key (posts section 12.4), which states when the hub received and published it.
+4. A viewer gets the record, the story and, for an image, the manifest. It verifies them by section 9, and shows the story until 24 hours after the publication time in the record, less the clock skew (section 8).
+
+## 3. Roles and trust
+
+The roles of posts section 3, with one change: the hub's publication time decides when a story ends, so the hub is trusted for that time as it is trusted for the order of feeds. The creator is trusted for the content, the language and the paid-partnership label, and for nothing about time.
+
+## 4. Threats
+
+A malicious hub, or a thief of the hub media key, can withhold a story, sign its record with a publication time of its choice within the bounds of section 8, and serve a story after it ended. It cannot:
+
+- change what a story shows, its language or its label, or show it as another account's. The creator's device key signs them, and a viewer checks the record against the story (section 9).
+- make a viewer that follows this document show a story after it ended. The viewer reads the end from the signed record and compares it with its own clock (section 8).
+- keep a story live by signing its record again with a later publication time. A viewer refuses a record published 300 seconds or more after the story's created at (section 8.3), and an image story also ends with its manifest, whose expiry time the creator signed (storage section 8.1).
+- show a post as a story or a story as a post. Each has its own structure type, and a viewer asks only for the one it expects.
+
+A thief of a device key can sign stories until the hub records the revocation. A story the hub received at or after that time never verifies (section 9, step 5).
+
+A network attacker can block and replay, as posts section 4 says. A replayed story that ended is refused by the viewer's clock.
+
+### What expiry cannot promise
+
+The plan says it plainly, and so does this protocol: expiry means viewers that follow this document stop showing a story and the hub stops serving it. It does not mean no copy exists.
+
+- Anyone who saw a story can have kept a screenshot, or the bytes.
+- A storage provider that ignores the protocol can keep the bytes (storage section 17.5).
+- A viewer whose clock is behind by more than the skew, or that lost its time floor, can show a story it already holds after its end (section 8.4).
+- A dishonest hub can date the publication up to 300 seconds later than the story's created at, and so extend the story by up to that much.
+
+## 5. Identity of a story
+
+The story id is the content id (storage section 5) of the whole story envelope, signature included, as for posts (posts section 5.1). A story never changes: a new story is a new envelope with a new id. The creator deletes a story through a signed request to the hub, as for posts (posts section 5.3), and no signed statement of deletion exists.
+
+## 6. Encoding, signatures and the record
+
+### 6.1 Structure types and context strings
+
+| Type code | Structure | Signer | Parameter set | Context string (ASCII) |
+|---|---|---|---|---|
+| 34 | story | device key | ML-DSA-65 | `whitespace/posts/v1/story` |
+| 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
+
+Type 34 is the code posts section 6.2 set aside for stories. A story travels in the envelope of storage section 6.2, signed by a device key of the creator's account. The signed message, the parsing of the envelope and the order of its checks are those of storage section 6.2.
+
+### 6.2 Decision: the publication record of posts is the story's record
+
+The hub signs the publication record of posts section 12.4 for a story, unchanged: its post field holds the story id, and its manifest fields name the story's manifest and when the hub received it. It states when the hub received the story, which decides whether a story of a revoked key counts, and when it published it, which decides when the story ends.
+
+Why: a story needs the same statement as a post, with the same fields and the same rules for rotation and conflicting records (posts section 12.5). The record cannot make a story pass as a post: it names an envelope by its content id, a story's envelope has type 34, and a viewer that asks for a post refuses it with `wrong_structure_type`, as one that asks for a story refuses a post.
+
+Rejected alternative: a story record of its own type and context. It would hold the same fields, need a second parser and verifier, and prevent no attack the structure type does not already prevent.
+
+## 7. Story
+
+Structure type 34, signed by a device key of the account.
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| account | `bytes[16]` | the creator's account id |
+| created at | `u64` | seconds since the Unix epoch, creator's clock |
+| language length | `u8` | 0 to 35; 0 means no language |
+| language | `bytes[language length]` | a language tag, posts section 9.4 |
+| paid partnership | `u8` | 0 without the label, 1 with it, posts section 13 |
+| manifest flag | `u8` | 0 for a text story, 1 for an image |
+| manifest | `bytes[33]`, only if the flag is 1 | the manifest id of the story's media manifest, a content id |
+| block | posts section 8.1 | one block: a text block, or an image block in the 9:16 frame |
+| extensions | extension list | storage section 6.6, strict |
+
+Parsing, in this order:
+
+1. Version other than 1: `unknown_version`.
+2. Language length above 35: `over_limit`. A language that breaks posts section 9.4: `malformed`.
+3. Paid partnership other than 0 or 1: `malformed`.
+4. Manifest flag other than 0 or 1: `malformed`. A manifest id with an algorithm byte other than `0x01`: `unsupported_algorithm`.
+5. The block by posts sections 8.1 to 8.4, with their errors.
+6. A block that posts section 8.2 calls unsupported: a type other than text or image, an image with an aspect ratio this version does not know, or a block with a critical extension this version does not know: `unsupported_block`.
+7. An image block in another aspect ratio than 9:16 (code 4), an image block with manifest flag 0, or a text block with manifest flag 1: `malformed`.
+8. The extension list, strict: an unknown critical extension is `unknown_critical_extension`. Then no trailing bytes.
+
+A short read anywhere is `malformed`.
+
+The text of a text card and the alt text of an image follow the format rule of posts section 9.1, and a viewer shows them by posts sections 8.3 and 8.4: plain text, no links, each bidi paragraph isolated, the alt text passed to the screen reader. A viewer lays out a text card in the typographic layouts of text posts, full screen.
+
+What a viewer may conclude from a valid story: the holder of that device key chose exactly this content for this account, in this language, with or without the label, and claims to have done so at the creation time by its clock. When the story ends is not the creator's to say (section 8).
+
+A story carries no counts, no styling and nothing that asks for engagement: no poll, no question, no countdown, no reference to likes, views or followers. A later version MUST NOT add a field that holds one.
+
+### 7.1 Decision: one block, refused whole when a viewer cannot show it
+
+A story shows one thing full screen, so it holds exactly one block. A viewer that cannot show the block refuses the story with `unsupported_block`, and a viewer that meets a critical extension it does not know refuses it with `unknown_critical_extension`. So an old viewer never shows a story in part: a story with video, or a photo with sound, is not shown as a still or a silent clip.
+
+Rejected alternative: the fallback card of posts section 8.2. A post shows its other blocks around the card; a story has nothing else to show, and a card that fills the screen for a few seconds tells the viewer nothing a skipped story does not.
+
+### 7.2 Decision: the frame is 9:16
+
+An image story is in the 9:16 frame of a full screen, the aspect ratio code 4 of posts section 8.4. A viewer refuses any other frame with `malformed`, and the hub checks that the original's pixel size matches (section 10).
+
+Rejected alternative: any aspect ratio of posts, letterboxed. Every story would then need a decision about the bars, and the composer crops to 9:16 anyway.
+
+### 7.3 Decision: an image story names an expiring manifest
+
+The manifest of an image story MUST have an expiry time, so that the storage protocol's expiry, leases and deletion apply to the story's media as they are (storage section 17). A viewer refuses a story whose manifest has none with `lasting_manifest`, the mirror of `expiring_manifest` for posts. The creator signs that expiry time in the manifest, as created at plus at most 86400 seconds (storage section 8.1), and the composer SHOULD set it to created at plus 86400 seconds; the manifest then outlives the story for every viewer (section 8.2).
+
+Rejected alternative: any manifest, as for a post. A story could then name media that never expire at the providers, and the plan's promise that a story's bytes go once nothing refers to them would rest on the hub alone.
+
+## 8. Expiry
+
+### 8.1 Decision: a story lives 24 hours from the hub's publication time
+
+A story ends at its expiry time E: the publication time P in its publication record plus 86400 seconds. The lifetime is a constant of the protocol. The story has no expiry field, and the creator sets nothing about its end.
+
+Why:
+
+- The plan gives a story 24 hours after it is posted, and posting is publication by the hub. Only the hub knows when that is, and it signs it in the record.
+- A device's created at is a claim by a clock the device controls. Counting from it would let a device with a clock ahead give its stories more time, and one behind give them less.
+- A constant cannot be set wrong. A lifetime field would turn a story into a setting, which the plan does not ask for.
+
+Rejected alternative: an expiry time the creator signs in the story, as the storage protocol does for a story's manifest (storage section 8.1) and as posts section 14 first planned. The device cannot know when the hub publishes, so a story would lose the time between signing and publication, and a creator could choose any lifetime up to the limit. The manifest keeps its signed expiry, which bounds the story's media for a dishonest hub (section 4).
+
+### 8.2 What a viewer checks
+
+With now the one reading of its directory time floor that it uses for the whole verification (posts section 11, directory section 1):
+
+- The story is live while now plus 300 seconds is before E. At or after that, a viewer refuses it with `expired`, even when a hub still serves it.
+- A record whose P lies more than 300 seconds after now is `not_yet_valid` (posts section 12.4).
+- A record whose P lies 300 seconds or more after the story's created at is `expired`, section 8.3.
+
+A viewer that keeps a verified story checks the first rule again, with a new reading of its floor, each time before it shows the story.
+
+For an image story, the manifest is verified at the same now by storage section 8, which refuses it at its expiry time plus 300 seconds. When the composer sets the manifest's expiry time to its created at plus 86400 seconds, the hub's age rule (storage section 8) puts that created at after P minus 300 seconds, so the manifest stays valid until after E plus 300 seconds, longer than any viewer shows the story.
+
+### 8.3 Decision: the clock skew counts against the story
+
+A viewer stops showing a story 300 seconds before E by its own clock. So a viewer whose clock is behind by up to the skew, the most any time check of the protocol allows, still stops by E in true time, and never shows an ended story as live because its clock is slow within that allowance.
+
+Rejected alternatives:
+
+- The skew in the story's favour, as for a manifest (storage section 8): shown until E plus 300 seconds. A viewer behind by the skew would show the story up to 10 minutes after its end.
+- E exactly, without an allowance. A viewer behind by up to the skew would show the story past its end by that much.
+
+The record's P must also lie less than 300 seconds after the story's created at, a check of two signed times that needs no clock. The hub publishes a story only while it is that fresh (section 10), as it does for a story's manifest (storage section 8). So a dishonest hub that signs the record again with a later P cannot keep the story live, and the composer signs a story when it runs.
+
+Rejected alternative: no bound between created at and P. Then a hub could sign a new record for a text story every day, and every viewer would show it again.
+
+### 8.4 Wrong clocks
+
+What each wrong clock does, in true time:
+
+- A viewer whose clock is right stops showing a story at E minus 300 seconds: 23 hours and 55 minutes after publication.
+- A viewer whose clock is behind by up to 300 seconds stops at the latest at E.
+- A viewer whose clock is behind by more than 300 seconds refuses every record published within the last stretch of its error beyond the skew as `not_yet_valid`, and every fresh directory answer as `not_yet_valid` too (directory section 10), so it shows new stories late or not at all. It can still show a story whose inputs it holds, or verifies with older answers, past E, by its error less 300 seconds. Nothing a viewer can check tells it the true time: every time the hub signs is refused beyond the skew. The app SHOULD warn the user when its clock disagrees with the times in fresh answers by more than the skew, as storage section 13 says.
+- A viewer whose clock is ahead stops showing a story early, by its error.
+- A viewer whose clock is set back after it saw a story end does not show it again: its floor never goes back (directory section 1). A viewer that lost its floor is a viewer whose clock is behind.
+- A creator whose clock is behind by 300 seconds or more cannot post stories: the hub refuses them, as it refuses a story manifest (storage section 8.1). One whose clock is ahead by more than 300 seconds cannot post either: the hub refuses the story as `not_yet_valid`.
+
+## 9. Verifying a story
+
+A viewer that shows a story, in this order:
+
+1. Verifies the publication record by posts section 12.4: the envelope as structure type 33 with the hub media key the directory lists under its signer key id, then its payload, then `not_yet_valid` if P lies more than 300 seconds after now. Errors: `wrong_structure_type`, `unsupported_algorithm`, `wrong_signer`, `bad_signature`, the parse errors of posts section 12.4, `not_yet_valid`.
+2. Now plus 300 seconds at or after P plus 86400 seconds: `expired` (section 8).
+3. If it asked for a story by story id, another story id in the record is `publication_mismatch`. If it asked for the stories of an account, another account in the record is `wrong_account`.
+4. Computes the story id from the raw story bytes. It differs from the record's: `publication_mismatch`. Then parses the envelope by storage section 6.2, with its errors.
+5. Looks up the signer key id of the story envelope in the directory. No device key under that key id, a key that acts for another account than the record's, or a key whose revocation the hub recorded at or before the record's receipt time of the story: `wrong_signer`.
+6. Verifies the envelope as structure type 34 with that key: `wrong_structure_type`, `unsupported_algorithm`, `bad_signature`.
+7. Parses the payload by section 7.
+8. The story names another account than the record: `wrong_account`.
+9. The record names another manifest than the story, names one for a text story, or names none for an image: `publication_mismatch`.
+10. Created at more than 300 seconds after now: `not_yet_valid`.
+11. P at or after created at plus 300 seconds: `expired`.
+12. For an image, verifies the manifest by posts section 10.3, with the record's receipt time of the manifest, except that its step 6 is reversed: a manifest without an expiry time is `lasting_manifest`. Its other errors are those of posts section 10.3: `manifest_mismatch`, the errors of storage sections 6.2 and 8 such as `expired`, `wrong_signer`, `wrong_account`, `unknown_source` and `media_mismatch`.
+
+At the signer lookups of steps 1, 5 and 12, the viewer uses signature-authenticated key standing within the directory's freshness bound, as posts section 11 says, and one reading of its directory time floor for every time check. The reference implementation gives a viewer one entry point, `DirectoryState::verify_published_story`, which resolves the answers and runs these steps, and offers no call that runs part of them.
+
+Only then does the viewer show the story, as published at P, and only until E minus 300 seconds. For an image it shows only the original the block names, under the display and delisting rules of storage sections 11 and 16, and withholds the story if the manifest or the image is unavailable, as posts section 10.3 says for posts. A viewer that holds two verified records for one story id that conflict (posts section 12.5) withholds the story.
+
+What the viewer may conclude: the creator's device signed this content for this account, and the holder of the hub media key states it received it at the receipt time and published it at P. Nothing about whether the story still exists, beyond its end.
+
+## 10. Publishing
+
+The hub MUST require a signed request of identity section 10 from the story's account that binds the exact story id, as posts section 12.1 requires for a post. Before it publishes a story, the hub MUST, in this order:
+
+1. Verify the story by steps 5 to 12 of section 9, with the request's account in place of the record's, the receipt times it records for the story and its manifest, each signer key's standing as it recorded it, and its own clock as now, with P the time it is about to publish at. So it refuses a story whose created at lies 300 seconds or more before its clock with `expired`.
+2. For an image, have published the manifest through the publish gate of storage section 8, with its rules for a story's age, or publish it in the same step.
+3. Check the publish rule of posts section 9.1 on the text or the alt text, and the alt text limit of posts section 9.5, with the codes of posts section 18.2.
+4. For an image, check that the original's pixel size matches 9:16 (posts section 10.5): `aspect_mismatch`; and that the manifest lists no other original: `unused_media`.
+5. For a story that a collaboration names as its deliverable, the paid-partnership label: `missing_partnership_label`.
+
+Then it signs the publication record of posts section 12.4 with P, by a clock that never goes back, and serves it with the story. A retry of a publication it performed gets the same record, and it never publishes a deleted story id again. The hub lists a story until E by its clock, and from E on refuses to serve the story, its record and its media, except for the archive and collaboration records of storage section 17.3.
+
+The hub's stories module, a later change, implements this section. A refusal is a problem details object with the code in its `code` member, as for posts.
+
+## 11. Versioning and extension
+
+As posts section 17: the payload has its own version byte, and a verifier asks only for the structure type it expects. Within version 1:
+
+- A block type this version does not know, an unknown aspect ratio, or an unknown critical extension of the block: the story is refused with `unsupported_block` (section 7.1).
+- An unknown critical extension of the story: `unknown_critical_extension`. Optional extensions are kept and ignored.
+
+What each kind of change needs:
+
+| Change | How |
+|---|---|
+| video | the video block, type 3, when posts section 8.6 defines it; a version 1 viewer refuses such a story |
+| sound over an image | the critical story extension type 2, reserved for it; a version 1 viewer refuses such a story rather than show it silent |
+| text and a mention over an image | an extension of the story, critical if an older viewer must not show the image without it (section 14) |
+| a field older viewers must not miss | a critical extension, or a new payload version |
+
+## 12. Error codes
+
+The codes of posts section 18.1, with these meanings for stories:
+
+| Code | Meaning for stories |
+|---|---|
+| `malformed` | the bytes break the format: truncated, trailing bytes, a value the rules forbid, an image in another frame than 9:16, an image without a manifest, a text card with one |
+| `over_limit` | a language tag or extension list above its limit |
+| `unknown_version` | an envelope or payload version the implementation does not know |
+| `unknown_critical_extension` | a critical extension of unknown type on the story or its record |
+| `unsupported_algorithm` | a key or signature that is not ML-DSA-65, or a content id with an unknown hash algorithm |
+| `wrong_structure_type` | the envelope holds another structure type than a story, or than a publication record |
+| `wrong_signer` | as in posts section 18.1, for the story's signer and the manifest's |
+| `bad_signature` | the signature does not verify |
+| `not_yet_valid` | created at, or the record's publication time, more than the allowed skew in the future |
+| `expired` | the story ended by the viewer's clock (section 8.2), the record's publication time lies 300 seconds or more after created at, or the manifest expired |
+| `wrong_account` | the story names another account than its record, the record another account than the viewer asked for, or the manifest another account than the story |
+| `publication_mismatch` | the record names another story id than the bytes or than the viewer asked for, or another manifest than the story |
+| `manifest_mismatch`, `unknown_source`, `media_mismatch` | as in posts section 18.1, for the image |
+| `unsupported_block` | the story's block is one this version cannot show. New in this document; posts section 18.2 uses the same code for the hub's refusal of such a block in a post |
+| `lasting_manifest` | an image story names a manifest without an expiry time. New in this document |
+
+## 13. Test vectors
+
+The file `crates/ws-protocol/tests/vectors/stories-v1.json` holds machine-readable test vectors. As for the posts vectors, the vectors decide when this document and the reference implementation disagree, and the reference test checks every vector and regenerates the file on each change.
+
+The file is JSON with these members:
+
+- `keys`: the signing keys by name, as in the posts vectors: `algorithm`, `seed`, `verifying_key` and `key_id`.
+- `accounts`: account ids by name, in hex.
+- `manifests`: media manifests by name, each with its `envelope` (hex) and its manifest `id`. `story` expires 86400 seconds after its created at; `photo` is a post's manifest and never expires.
+- `stories`: the whole procedure of section 9 for a viewer. Each case has `name`, `description`, `record` (the publication record envelope in hex), `story` (the story envelope in hex), `manifest` (the name of the manifest envelope given, or `null`), `directory` (the directory's answers, as in posts section 19), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "expires_at": ..., "contents": ...}` with the story id, E, and the parsed fields of the story. The viewer asked for no story id and no account.
+
+To test an implementation, run each case on the bytes, in the order of section 9, and compare with `expected`. The signatures were made in the deterministic mode of FIPS 204, so an implementation can reproduce every envelope byte for byte from the seeds.
+
+The command that regenerates the file is in its `regenerate` member:
+
+```sh
+WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test story_vectors
+```
+
+## 14. Open questions
+
+1. Text and a mention over an image, which the plan allows. A mention needs the account id of posts section 9.3, and the hub's review of the text.
+2. A limit for the text of a text card. Until one is set, the hub applies the limits of posts section 9.5, which allow more text than a screen holds.
+3. How a brand approves a story. The creator signs a story when it runs (section 8.3), after the brand approved a draft, so the signed story differs from the draft. The brand can approve the block, and the hub compares it, as storage section 17.4 does for originals.
+4. Who signs the story of an organisation or a project, which the plan leaves to phase 4.
+5. How the creator's archive and a collaboration record show an ended story. A viewer refuses it with `expired`; they need a retained reading, as storage section 8 has for a manifest.
+6. A cargo-fuzz target for the story parser.
