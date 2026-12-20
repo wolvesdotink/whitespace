@@ -25,9 +25,8 @@ afterEach(() => {
   for (const api of rendered.splice(0)) endStores(api);
 });
 
-async function setup(look: Look = {}) {
-  const photos = memoryPhotos();
-  const memory = memoryApi({}, { photos: photos.kit });
+async function setup(look: Look = {}, photos = memoryPhotos(), kit = photos.kit) {
+  const memory = memoryApi({}, { photos: kit });
   rendered.push(memory.api);
   await renderScreens(memory.api, { index: () => <ComposeScreen api={memory.api} /> }, "/", look);
   return { memory, photos };
@@ -275,8 +274,20 @@ it("says how many it left out past the limit", async () => {
   expect(add()).toBeDisabled();
 });
 
-it("keeps Add photos on while the chooser is open, and opens no second chooser meanwhile", async () => {
-  const { photos } = await setup();
+it("keeps Add photos on while the chooser is open or the copies are made, and opens no second chooser meanwhile", async () => {
+  // The encoder holds every copy until `copied` is called.
+  const photos = memoryPhotos();
+  let copied = () => {};
+  const held = new Promise<void>((resolve) => {
+    copied = resolve;
+  });
+  await setup({}, photos, {
+    ...photos.kit,
+    prepare: async (source, aspect) => {
+      await held;
+      return photos.kit.prepare(source, aspect);
+    },
+  });
   const answer = photos.holdPick();
   photos.pick(picked("b.png", 2));
   await fireEvent.press(add());
@@ -284,9 +295,14 @@ it("keeps Add photos on while the chooser is open, and opens no second chooser m
   await fireEvent.press(add());
   answer(picked("a.png", 1));
   expect(await screen.findByLabelText("Photo 1 of 1, no description yet")).toBeOnTheScreen();
+  // The chooser answered, and the copy is still being made.
+  expect(screen.getByText(en["compose.photo.making"])).toBeOnTheScreen();
+  expect(add()).toBeEnabled();
+  await fireEvent.press(add());
+  copied();
   await waitFor(() => expect(screen.queryByText(en["compose.photo.making"])).toBeNull());
   // The next press opens a chooser again: it answers with b.png, which the
-  // ignored press left for it.
+  // ignored presses left for it.
   await pick(photos, picked("c.png", 3));
   expect(screen.getByLabelText("Photo 2 of 2, no description yet")).toBeOnTheScreen();
   expect(screen.queryAllByLabelText(/^Photo \d of 3/)).toEqual([]);
