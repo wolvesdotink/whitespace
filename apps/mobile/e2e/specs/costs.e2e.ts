@@ -530,6 +530,19 @@ async function expectLargeAmountsWhole(
       Number.parseFloat(getComputedStyle(element).fontSize),
     );
     expect(size, `the total of 18 digits in ${currency} at 180`).toBeLessThan(17);
+    if (locale === "en") {
+      // The device's language changes while the page is open: each amount
+      // gets German text, as wide as the English or wider, and fits again.
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "languages", { get: () => ["de-DE"] });
+        Object.defineProperty(navigator, "language", { get: () => "de-DE" });
+        window.dispatchEvent(new Event("languagechange"));
+      });
+      await expect(page.locator("html")).toHaveAttribute("lang", "de");
+      expect(await expectAmountsWhole(page, `${currency} after a change to German at 180`)).toBe(
+        10,
+      );
+    }
   }
 }
 
@@ -548,5 +561,55 @@ test.describe("large amounts in German", () => {
     shoot,
   }) => {
     await expectLargeAmountsWhole(page, "de", shoot);
+  });
+});
+
+test.describe("a refresh in German", () => {
+  test.use({ locale: "de-DE" });
+
+  test("an amount the refresh widens is fitted again and stays whole at 180", async ({ page }) => {
+    // One month, its total also its only category, as each answer of the
+    // hub has it.
+    let answer = { currency: "CHF", minor: "123456789" };
+    await page.route(
+      (url) => url.pathname === "/costs/months",
+      (route) =>
+        route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({
+            currency: answer.currency,
+            currency_digits: 2,
+            next_before: null,
+            months: [
+              {
+                month: "2026-11",
+                total_cost_minor: answer.minor,
+                categories: [{ category: "other", amount_minor: answer.minor }],
+                entered: [],
+                last_entered_on: "2026-12-01",
+                accounts_at_close: null,
+                accounts_counted_on: null,
+                cost_per_account_minor: null,
+              },
+            ],
+          }),
+        }),
+    );
+    await page.setViewportSize({ width: 180, height: 780 });
+    await openApp(page, "/platform-costs");
+    const amounts = month(page, "2026-11").getByTestId("cost-amount");
+    for (const [currency, minor, shown] of [
+      ["CHF", "123456789", "1.234.567,89\u00a0CHF"],
+      ["CHF", "1234567890", "12.345.678,90\u00a0CHF"],
+      ["EUR", "1234567890123", "12.345.678.901,23\u00a0€"],
+      ["EUR", "922337203685477580", "9.223.372.036.854.775,80\u00a0€"],
+    ] as const) {
+      if (minor !== answer.minor) {
+        answer = { currency, minor };
+        await page.getByRole("button", { name: text("costs.refresh", undefined, "de") }).click();
+      }
+      await expect(amounts).toHaveText([shown, shown]);
+      expect(await expectAmountsWhole(page, `${shown} at 180`)).toBe(2);
+    }
   });
 });

@@ -259,7 +259,7 @@ function MonthPanel({
         style={{ flexDirection: "row", flexWrap: "wrap", columnGap: theme.space.lg }}
       >
         <Text variant="title">{name}</Text>
-        <Amount key={heading} text={money(month.cost)} variant="title" column={heading} />
+        <Amount text={money(month.cost)} variant="title" column={heading} />
       </View>
       <View
         role="list"
@@ -421,10 +421,16 @@ function Row({
           </Text>
         )}
       </View>
-      <Amount key={column} text={amount} variant="body" column={column} />
+      <Amount text={amount} variant="body" column={column} />
     </View>
   );
 }
+
+type AmountProps = {
+  text: string;
+  variant: "title" | "body";
+  column: number | null;
+};
 
 /**
  * An amount, whole and on one line, at the end of the line of a row or a
@@ -434,18 +440,16 @@ function Row({
  * at 180 wide (200 percent zoom of 360). An amount too wide even for that is set in body
  * type made just small enough to fit: a smaller amount is still the amount,
  * while one cut at the column's edge, or scrolled out of view, reads as
- * another. The parent gives it a new `key` when the column changes, so it
- * starts from `variant` again.
+ * another. A fit belongs to one text in one face in one column: when any of
+ * them changes, the amount starts from `variant` again.
  */
-function Amount({
-  text,
-  variant,
-  column,
-}: {
-  text: string;
-  variant: "title" | "body";
-  column: number | null;
-}) {
+function Amount(props: AmountProps) {
+  const theme = useTheme();
+  return <FittedAmount key={`${props.column}:${theme.fontFamily}:${props.text}`} {...props} />;
+}
+
+/** The steps of `Amount` for one text, face and column. */
+function FittedAmount({ text, variant, column }: AmountProps) {
   const [fit, setFit] = useState<
     { step: "variant" } | { step: "body" } | { step: "scaled"; scale: number }
   >({ step: "variant" });
