@@ -662,3 +662,90 @@ test.describe("a refresh in German", () => {
     }
   });
 });
+
+test.describe("amounts in francs in German at 180", () => {
+  test.use({ locale: "de-DE" });
+
+  test("no frame shows an amount cut: unseen until it fits, on load, on opening a month and on a refresh", async ({
+    page,
+  }) => {
+    // Every frame, from requestAnimationFrame: each amount that is seen,
+    // with no box up to its line at opacity 0, must lie inside that line,
+    // its row or its month's heading.
+    await page.addInitScript(() => {
+      const cut: string[] = [];
+      const seen: number[] = [];
+      const record = () => {
+        let shown = 0;
+        for (const element of document.querySelectorAll('[data-testid="cost-amount"]')) {
+          const line = element.parentElement?.parentElement;
+          if (line === null || line === undefined) continue;
+          let hidden = false;
+          for (let node: Element | null = element; node !== line; node = node.parentElement) {
+            if (node === null || getComputedStyle(node).opacity === "0") hidden = true;
+            if (node === null || hidden) break;
+          }
+          if (hidden) continue;
+          shown += 1;
+          const box = element.getBoundingClientRect();
+          const bounds = line.getBoundingClientRect();
+          if (box.left < bounds.left - 0.5 || box.right > bounds.right + 0.5) {
+            cut.push(
+              `${element.textContent}: ${box.left} to ${box.right}, its line ${bounds.left} to ${bounds.right}`,
+            );
+          }
+        }
+        seen.push(shown);
+        requestAnimationFrame(record);
+      };
+      requestAnimationFrame(record);
+      Object.assign(window, { cutAmounts: cut, seenAmounts: seen });
+    });
+    const recorded = () =>
+      page.evaluate(() => {
+        const list = (name: string): unknown[] => {
+          const value: unknown = Reflect.get(window, name);
+          return Array.isArray(value) ? value : [];
+        };
+        return {
+          cut: list("cutAmounts").map(String),
+          seen: list("seenAmounts").map(Number),
+        };
+      });
+
+    // The answer of nine-digit amounts in francs, and on a refresh every
+    // amount below 18 digits ten times as large, so each of them is fitted
+    // again.
+    let answer = largeAnswer("CHF");
+    await page.route(
+      (url) => url.pathname === "/costs/months",
+      (route) => route.fulfill({ contentType: "application/json", body: answer }),
+    );
+    await page.setViewportSize({ width: 180, height: 780 });
+    await openApp(page, "/platform-costs");
+    // November: its total, two categories and the cost per account; October: its total and one category.
+    expect(await expectAmountsWhole(page, "francs at 180 on load")).toBe(6);
+    expect((await recorded()).cut, "amounts cut on load").toEqual([]);
+
+    await month(page, "2026-11")
+      .getByRole("button", {
+        name: text("costs.showEnteredName", { month: "November 2026" }, "de"),
+      })
+      .click();
+    // And November's three entries.
+    expect(await expectAmountsWhole(page, "francs at 180 with a month open")).toBe(9);
+    expect((await recorded()).cut, "amounts cut on opening a month").toEqual([]);
+
+    answer = largeAnswer("CHF").replace(/"(-?\d{1,12})"/g, '"$10"');
+    await page.getByRole("button", { name: text("costs.refresh", undefined, "de") }).click();
+    await expect(
+      month(page, "2026-11").getByRole("heading", { level: 2 }).getByTestId("cost-amount"),
+    ).toHaveText("12.345.678,90\u00a0CHF");
+    expect(await expectAmountsWhole(page, "francs at 180 after a refresh")).toBe(9);
+
+    const { cut, seen } = await recorded();
+    expect(cut, "amounts cut on a refresh").toEqual([]);
+    // The recorder ran and saw the amounts.
+    expect(Math.max(0, ...seen)).toBe(9);
+  });
+});
