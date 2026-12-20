@@ -125,10 +125,14 @@ function StatementPanel({
       {text.facts.map((line) => (
         <Text key={line.id}>{say(intl, line)}</Text>
       ))}
-      <Text variant="label" level={3}>
-        {intl.formatMessage({ id: "statements.postTitle" })}
-      </Text>
-      <RemovedPost post={entry.post} retry={() => void list.refresh()} />
+      {entry.post.kind !== "none" && (
+        <>
+          <Text variant="label" level={3}>
+            {intl.formatMessage({ id: "statements.postTitle" })}
+          </Text>
+          <RemovedPost post={entry.post} retry={() => void list.refresh()} />
+        </>
+      )}
       <Text variant="label" level={3}>
         {intl.formatMessage({ id: "statements.redressTitle" })}
       </Text>

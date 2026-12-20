@@ -29,6 +29,18 @@ export type StatementText = {
 };
 
 /**
+ * Whether `statement` is the one decision this version has words for: a
+ * post that was removed. Every sentence about the removal and the post
+ * itself, and the read of the post, depend on it.
+ */
+export function removedPost(statement: Statement): boolean {
+  // Read as strings: a newer hub may send what the generated types do not name.
+  const outcome: string = statement.outcome;
+  const kind: string = statement.content.kind;
+  return outcome === "removed" && kind === "post";
+}
+
+/**
  * The words for each guideline rule the hub can name, one sentence each so
  * that each language can build it. A rule the hub adds fails the type
  * check here once the API client is generated again.
@@ -62,48 +74,49 @@ function dateOf(seconds: number): Date {
  */
 export function statementText(statement: Statement): StatementText {
   // Read as strings: a newer hub may send what the generated types do not name.
-  const outcome: string = statement.outcome;
   const reach: string = statement.reach;
   const ground: string = statement.ground;
   const startedBy: string = statement.started_by;
   const complaint: string = statement.complaint;
   const known: boolean[] = [];
   const decision: Line[] = [];
-  const when = { date: dateOf(statement.decided_at) };
-  known.push(outcome === "removed");
-  if (outcome === "removed") decision.push({ id: "statements.removed", values: when });
-  known.push(reach === "platform");
-  if (reach === "platform") decision.push({ id: "statements.reachPlatform" });
-  const ends = statement.ends_at ?? null;
-  decision.push(
-    ends === null
-      ? { id: "statements.noEnd" }
-      : { id: "statements.endsAt", values: { date: dateOf(ends) } },
-  );
-  const law = statement.law ?? null;
-  const rule: string | null = statement.rule ?? null;
-  if (ground === "illegal" && law !== null) {
-    decision.push({ id: "statements.illegal", values: { law: isolate(law) } });
-  } else if (ground === "guideline" && rule !== null && isRule(rule)) {
-    decision.push({ id: RULES[rule] });
-  } else {
-    known.push(false);
-  }
+  const removal = removedPost(statement);
+  known.push(removal);
   const facts: Line[] = [];
   known.push(startedBy === "report");
   if (startedBy === "report") facts.push({ id: "statements.startedByReport" });
-  facts.push({ id: statement.automated ? "statements.automated" : "statements.byPerson" });
-  facts.push({
-    id: statement.media_delisted ? "statements.mediaDelisted" : "statements.mediaKept",
-  });
+  // Every other sentence of the decision speaks of a removed post, so none
+  // of them stands for another content or another outcome.
+  if (removal) {
+    decision.push({ id: "statements.removed", values: { date: dateOf(statement.decided_at) } });
+    known.push(reach === "platform");
+    if (reach === "platform") decision.push({ id: "statements.reachPlatform" });
+    const ends = statement.ends_at ?? null;
+    decision.push(
+      ends === null
+        ? { id: "statements.noEnd" }
+        : { id: "statements.endsAt", values: { date: dateOf(ends) } },
+    );
+    const law = statement.law ?? null;
+    const rule: string | null = statement.rule ?? null;
+    if (ground === "illegal" && law !== null) {
+      decision.push({ id: "statements.illegal", values: { law: isolate(law) } });
+    } else if (ground === "guideline" && rule !== null && isRule(rule)) {
+      decision.push({ id: RULES[rule] });
+    } else {
+      known.push(false);
+    }
+    facts.push({ id: statement.automated ? "statements.automated" : "statements.byPerson" });
+    facts.push({
+      id: statement.media_delisted ? "statements.mediaDelisted" : "statements.mediaKept",
+    });
+  }
   const redress: Line[] = [];
   known.push(complaint === "not_yet");
   if (complaint === "not_yet") redress.push({ id: "statements.complaintNotYet" });
   // Article 21 and the courts are the same for every decision, and the
   // hub sends nothing for them (moderation protocol section 6, letter f).
   redress.push({ id: "statements.disputeBody" }, { id: "statements.courts" });
-  const kind: string = statement.content.kind;
-  known.push(kind === "post");
   return {
     decision,
     explanation: statement.explanation,

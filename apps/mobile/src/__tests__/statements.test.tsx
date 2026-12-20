@@ -94,18 +94,27 @@ describe("the sentences of a statement", () => {
     for (const id of absent) expect(all).not.toContain(id);
   });
 
-  it.each<[string, Partial<Record<keyof Statement, unknown>>, MessageId | null]>([
-    ["outcome", { outcome: "suspended" }, "statements.removed"],
-    ["reach", { reach: "germany" }, "statements.reachPlatform"],
-    ["ground", { ground: "contract" }, "statements.illegal"],
-    ["rule", { ground: "guideline", law: null, rule: "misinformation" }, "statements.illegal"],
-    ["start", { started_by: "own_check" }, "statements.startedByReport"],
-    ["complaint", { complaint: "open" }, "statements.complaintNotYet"],
-    ["content", { content: { kind: "comment", author: OWN, post_id: POST } }, null],
+  // The sentences that speak of a removed post.
+  const REMOVAL: MessageId[] = [
+    "statements.removed",
+    "statements.reachPlatform",
+    "statements.noEnd",
+    "statements.illegal",
+    "statements.byPerson",
+    "statements.mediaDelisted",
+  ];
+  it.each<[string, Partial<Record<keyof Statement, unknown>>, MessageId[]]>([
+    ["outcome", { outcome: "suspended" }, REMOVAL],
+    ["reach", { reach: "germany" }, ["statements.reachPlatform"]],
+    ["ground", { ground: "contract" }, ["statements.illegal"]],
+    ["rule", { ground: "guideline", law: null, rule: "misinformation" }, ["statements.illegal"]],
+    ["start", { started_by: "own_check" }, ["statements.startedByReport"]],
+    ["complaint", { complaint: "open" }, ["statements.complaintNotYet"]],
+    ["content", { content: { kind: "comment", author: OWN, post_id: POST } }, REMOVAL],
   ])("show an unknown %s as nothing else, and say the decision is not whole", (_, change, gone) => {
     const text = statementText(statement(change));
     const all = ids([...text.decision, ...text.facts, ...text.redress]);
-    if (gone !== null) expect(all).not.toContain(gone);
+    for (const id of gone) expect(all).not.toContain(id);
     expect(all.some((id) => id.startsWith("statements.rule."))).toBe(false);
     expect(all).toEqual(expect.arrayContaining(["statements.disputeBody", "statements.courts"]));
     expect(text.complete).toBe(false);
@@ -165,6 +174,19 @@ describe("the page", () => {
       expect(within(panel).getByText(en["statements.courts"])).toBeOnTheScreen();
     }
     expect(screen.getByRole("heading", { name: en["statements.title"] })).toBeOnTheScreen();
+  });
+
+  it.each<[string, Partial<Record<keyof Statement, unknown>>]>([
+    ["another outcome", { outcome: "suspended" }],
+    ["another content", { content: { kind: "comment", author: OWN, post_id: POST } }],
+  ])("reads no post and shows no removed post for a decision of %s", async (_, change) => {
+    const memory = memoryApi({ statements: [statement(change)] });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const panel = await screen.findByTestId("statement");
+    expect(within(panel).getByText(en["statements.incomplete"])).toBeOnTheScreen();
+    expect(within(panel).queryByText(en["statements.postTitle"])).toBeNull();
+    expect(within(panel).getByText(en["statements.courts"])).toBeOnTheScreen();
+    expect(memory.count("GET /posts/withheld/")).toBe(0);
   });
 
   it("marks the explanation and the post's text with their languages", async () => {

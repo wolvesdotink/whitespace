@@ -5,6 +5,7 @@ import type { AccountApi, Outcome, Post, Statement } from "../session/controller
 import type { Problem } from "../session/problems";
 import { inBatches } from "../state/accountStores";
 import type { Page } from "../state/pagedList";
+import { removedPost } from "./sentences";
 
 /** The post a statement is about, as far as this device could read it. */
 export type PostOfStatement =
@@ -31,8 +32,7 @@ export type StatementEntry = {
 const READS_AT_ONCE = 4;
 
 function postIdOf(statement: Statement): string | null {
-  const kind: string = statement.content.kind;
-  return kind === "post" ? statement.content.post_id : null;
+  return removedPost(statement) ? statement.content.post_id : null;
 }
 
 /** Reads one page of statements, then the post of each, a few at once. */
