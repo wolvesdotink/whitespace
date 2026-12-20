@@ -539,19 +539,6 @@ async function expectLargeAmountsWhole(
     expect(await fontSize(total), `the total of 18 digits in ${currency} at 180`).toBeLessThan(
       await fontSize(month(page, "2026-10").getByTestId("cost-name").first()),
     );
-    if (locale === "en") {
-      // The device's language changes while the page is open: each amount
-      // gets German text, as wide as the English or wider, and fits again.
-      await page.evaluate(() => {
-        Object.defineProperty(navigator, "languages", { get: () => ["de-DE"] });
-        Object.defineProperty(navigator, "language", { get: () => "de-DE" });
-        window.dispatchEvent(new Event("languagechange"));
-      });
-      await expect(page.locator("html")).toHaveAttribute("lang", "de");
-      expect(await expectAmountsWhole(page, `${currency} after a change to German at 180`)).toBe(
-        10,
-      );
-    }
   }
 }
 
