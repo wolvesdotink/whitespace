@@ -65,8 +65,12 @@ test("the author reads why a moderator removed their post, with the redress and 
   const queue = await owner.cases();
   if (!queue.ok) throw new Error(queue.error.message);
   const caseId = queue.data.cases[0]?.case_id ?? "";
-  const decision = { outcome: "removed", ground: "illegal", law: LAW, explanation: EXPLANATION };
-  const decided = await owner.decide(caseId, { ...decision, delist_media: false } as const);
+  const decided = await owner.decide(caseId, {
+    outcome: "removed",
+    ground: "illegal",
+    law: LAW,
+    explanation: EXPLANATION,
+  });
   if (!decided.ok) throw new Error(decided.error.message);
 
   // The post is gone from the author's profile.
