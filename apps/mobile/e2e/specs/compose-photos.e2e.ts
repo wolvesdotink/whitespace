@@ -41,6 +41,7 @@ import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks"
 import { recordHubRequests } from "../support/hub";
 import {
   CAMERA_STRINGS,
+  CHROMIUM_JFIF,
   CHROMIUM_SRGB,
   COPY_MARKERS,
   type Colour,
@@ -179,11 +180,12 @@ function expectBrowserCopy(body: Buffer): void {
     [],
   );
   const of = (marker: number) => found.filter((segment) => segment.marker === marker);
-  expect(of(0xe0).map(({ payload }) => payload.subarray(0, 5).toString("latin1"))).toEqual([
-    "JFIF\0",
-  ]);
+  expect(of(0xe0).map(({ payload }) => payload)).toEqual([CHROMIUM_JFIF]);
   expect(of(0xe2).map(({ payload }) => iccProfile(payload))).toEqual([CHROMIUM_SRGB]);
-  expect(of(0xc0)).toHaveLength(1);
+  // Baseline, 8 bits per sample, three components (Y, Cb, Cr).
+  expect(of(0xc0).map(({ payload }) => [payload.readUInt8(0), payload.readUInt8(5)])).toEqual([
+    [8, 3],
+  ]);
   expect(of(0xda)).toHaveLength(1);
   // Quality 0.9 is IJG quality 90: the luminance table starts 3, 2, 2, 3.
   expect(Buffer.concat(of(0xdb).map(({ payload }) => payload))).toEqual(

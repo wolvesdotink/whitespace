@@ -51,6 +51,16 @@ export const COPY_MARKERS: ReadonlySet<number> = new Set([
 ]);
 
 /**
+ * The APP0 payload Chromium's JPEG encoder writes, as of Chromium 159:
+ * "JFIF", version 1.01, no density unit, a density of 1 by 1 and no
+ * thumbnail. Any other byte, such as a thumbnail or text after "JFIF",
+ * did not come from the encoder.
+ */
+export const CHROMIUM_JFIF = Buffer.from([
+  0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+]);
+
+/**
  * The sRGB profile Chromium's JPEG encoder writes into its APP2 segment
  * (456 bytes, description "sRGB", copyright "Google Inc. 2016"), as of
  * Chromium 159: the browser's own, not one of the picked file. A browser
