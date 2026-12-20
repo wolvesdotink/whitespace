@@ -1,0 +1,100 @@
+// The story row above the following feed: the accounts this account follows
+// that have a live story, in the hub's order, with the byline of each one
+// the row shows. The hub's answer is a hint (stories protocol section 15):
+// the viewer reads and verifies an account's stories when the person opens
+// them.
+
+import type { AccountApi } from "../session/controller";
+import type { Byline } from "./accountStores";
+
+/**
+ * How many previews the row shows at first, and how many "More stories"
+ * adds. Each costs one profile read. Twelve previews of 72 pt fill about
+ * three screens of a 360 pt wide phone.
+ */
+export const ROW_STEP = 12;
+
+export type StoryRowEntry = { readonly account: string; readonly byline: Byline };
+
+export type StoryRowSnapshot = {
+  /** The previews, in the hub's order, each with its byline. */
+  readonly shown: readonly StoryRowEntry[];
+  /** The accounts of the hub's answer not shown yet, in its order. */
+  readonly rest: readonly string[];
+  /** Whether the bylines of the next accounts are being read. */
+  readonly loadingMore: boolean;
+};
+
+const EMPTY: StoryRowSnapshot = { shown: [], rest: [], loadingMore: false };
+
+/** The one owner of the row. It keeps nothing about which stories were opened. */
+export class StoryRowStore {
+  #snapshot = EMPTY;
+  readonly #listeners = new Set<() => void>();
+  /** Counts the reads: a newer read drops the answers of the last. */
+  #read = 0;
+  readonly #readRow: AccountApi["readStoryRow"];
+  readonly #bylines: (accounts: readonly string[]) => Promise<Map<string, Byline>>;
+
+  constructor(
+    readRow: AccountApi["readStoryRow"],
+    bylines: (accounts: readonly string[]) => Promise<Map<string, Byline>>,
+  ) {
+    this.#readRow = readRow;
+    this.#bylines = bylines;
+  }
+
+  getSnapshot = (): StoryRowSnapshot => this.#snapshot;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  /**
+   * Reads the row and the bylines of its first accounts. The row on screen
+   * stays until the answer replaces it. A read that fails empties the row:
+   * no row shows, and no error of its own.
+   */
+  async read(): Promise<void> {
+    const read = ++this.#read;
+    const answer = await this.#readRow();
+    if (read !== this.#read) return;
+    if (!answer.ok) {
+      this.#set(EMPTY);
+      return;
+    }
+    const first = answer.value.slice(0, ROW_STEP);
+    const shown = await this.#entries(first);
+    if (read !== this.#read) return;
+    this.#set({ shown, rest: answer.value.slice(ROW_STEP), loadingMore: false });
+  }
+
+  /** Shows the next accounts of the answer, once their bylines are read. */
+  async more(): Promise<void> {
+    const { rest, loadingMore } = this.#snapshot;
+    if (loadingMore || rest.length === 0) return;
+    const read = this.#read;
+    this.#set({ ...this.#snapshot, loadingMore: true });
+    const next = await this.#entries(rest.slice(0, ROW_STEP));
+    if (read !== this.#read) return;
+    this.#set({
+      shown: [...this.#snapshot.shown, ...next],
+      rest: rest.slice(ROW_STEP),
+      loadingMore: false,
+    });
+  }
+
+  async #entries(accounts: readonly string[]): Promise<StoryRowEntry[]> {
+    const bylines = await this.#bylines(accounts);
+    return accounts.map((account) => ({
+      account,
+      byline: bylines.get(account) ?? { kind: "unknown" },
+    }));
+  }
+
+  #set(snapshot: StoryRowSnapshot): void {
+    this.#snapshot = snapshot;
+    for (const listener of this.#listeners) listener();
+  }
+}

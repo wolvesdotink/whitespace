@@ -1,6 +1,7 @@
 // Stories: an author in the test's process publishes two text stories, and
 // a reader opens the author's page, opens the stories from its header,
-// reads both by keyboard and comes back to the page after the last.
+// reads both by keyboard and comes back to the page after the last. A
+// follower finds the author in the story row above the feed.
 
 import type { Page } from "@playwright/test";
 import { createApiClient } from "@whitespace/api-client";
@@ -9,9 +10,13 @@ import { imageAuthor } from "@whitespace/crypto/test-author";
 import { expect, test } from "../fixtures";
 import {
   expectAccountPage,
+  follow,
   followLink,
+  isolated,
   newProfile,
   openAccountPage,
+  openApp,
+  openFeed,
   signedInAccount,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
@@ -119,4 +124,50 @@ test("a reader opens an account's stories from its page, reads them by keyboard 
   await page.keyboard.press("Enter");
   await expectAccountPage(page, authorProfile.handle);
   expect(new URL(page.url()).pathname).toBe(`/u/${authorProfile.handle}`);
+});
+
+test("a follower opens an account's story from the row above the feed and comes back to the feed", async ({
+  page,
+  stack,
+  shoot,
+}) => {
+  const crypto = await loadCrypto();
+  const hub = { url: stack.hubUrl, rootKey: Buffer.from(stack.hubRootKey, "base64url") };
+  const authorProfile = newProfile("Ada Author");
+  const author = await imageAuthor(crypto, hub, authorProfile);
+  await signedInAccount(page, newProfile("Rita Reader"));
+  await openAccountPage(page, authorProfile.handle);
+  await follow(page, authorProfile);
+  const words = WORDS[0];
+  const story = author.session.signStory(words, { language: "en", createdAt: systemClock() });
+  expect(await publishStory({ client: author.client, story })).toEqual({ ok: true });
+
+  const sent = recordHubRequests(page);
+  await openApp(page);
+  await openFeed(page);
+  const row = page.getByRole("list", { name: text("storyRow.label") });
+  const preview = row
+    .getByRole("listitem")
+    .getByRole("button", { name: text("storyRow.open", { name: isolated(authorProfile.name) }) });
+  await expect(preview).toBeVisible();
+  await expect(row.getByRole("listitem")).toHaveCount(1);
+  await expectNoHorizontalOverflow(page, "feed with the story row");
+  await shoot(page, "feed with the story row");
+  await walkScreen(page, "feed with the story row");
+  await axe(page, "feed with the story row");
+
+  await preview.click();
+  await expect(page.getByTestId("story").getByText(words, { exact: true })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(`/account-stories/${author.account}`);
+  await page.getByRole("button", { name: text("stories.close") }).click();
+  await expect(preview).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/");
+
+  // One signed read of the row, with the feed's first page; opening the
+  // story and coming back sent none.
+  expect(
+    sent
+      .filter(({ path }) => path === "/stories/following")
+      .map(({ method, signed }) => `${method} ${signed ? "signed" : "unsigned"}`),
+  ).toEqual(["GET signed"]);
 });

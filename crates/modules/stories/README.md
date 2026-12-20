@@ -144,5 +144,5 @@ These are the choices of the first version. The project owner may change any of 
 ## Not here yet
 
 - Image stories: the manifest, the media gate and the 9:16 check (section 10 steps 2 and 4), and serving the manifest with the story.
-- The client core's read of the story row, the row in the app and the seen state on the phone; likes of a story, the view count, the archive, highlights and collaboration records with the paid-partnership check (section 10 step 5).
+- The seen state on the phone and the ring of the app's story row (`apps/mobile/README.md`); likes of a story, the view count, the archive, highlights and collaboration records with the paid-partnership check (section 10 step 5).
 - Stories of organisations and projects. The client core signs and verifies text stories (`crates/ws-ffi`, `packages/crypto`), and the app writes, shows and deletes text stories (`apps/mobile/README.md`).
