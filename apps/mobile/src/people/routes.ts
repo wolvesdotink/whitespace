@@ -16,3 +16,8 @@ export function pageHref(handle: string, account?: string): Href {
 export function likersHref(postId: string): Href {
   return { pathname: "/likes/[post]", params: { post: postId } };
 }
+
+/** The published comments under a post. */
+export function commentsHref(postId: string): Href {
+  return { pathname: "/post-comments/[post]", params: { post: postId } };
+}

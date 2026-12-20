@@ -386,5 +386,14 @@
   "costs.link": "What Whitespace costs",
   "costs.unreadableWeb": "This version of the page cannot read the costs Whitespace serves. Reload the page to get the newest version.",
   "costs.unreadableApp": "This version of the app cannot read the costs Whitespace serves. Update the app to see them.",
-  "costs.refresh": "Refresh the costs"
+  "costs.refresh": "Refresh the costs",
+  "comments.open": "Comments on this post",
+  "comments.title": "Comments",
+  "comments.rule": "Oldest first",
+  "comments.loading": "Loading comments…",
+  "comments.loadingMore": "Loading more comments…",
+  "comments.loadMore": "Show more comments",
+  "comments.emptyTitle": "No comments yet",
+  "comments.emptyBody": "Comments on this post show here once they are published.",
+  "comments.failed": "Some comments could not be checked, so they are not shown."
 }

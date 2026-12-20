@@ -137,20 +137,10 @@ async function readFeedPage(
       if (author !== null && entry.byline.kind !== "unknown") known.set(author, entry.byline);
     }
   }
-  const missing = [
-    ...new Set(answer.value.posts.map(authorOf).filter((a): a is string => a !== null)),
-  ].filter((author) => !known.has(author));
-  await inBatches(missing, LOOKUPS_AT_ONCE, async (author) => {
-    const read = await api.readProfileOf(author);
-    known.set(
-      author,
-      !read.ok
-        ? { kind: "unknown" }
-        : read.value === null
-          ? { kind: "none" }
-          : { kind: "profile", profile: read.value },
-    );
-  });
+  const missing = answer.value.posts
+    .map(authorOf)
+    .filter((author): author is string => author !== null && !known.has(author));
+  for (const [author, byline] of await bylinesOf(api, missing)) known.set(author, byline);
   const items = answer.value.posts.map((post): FeedEntry => {
     const author = authorOf(post);
     return {
@@ -160,6 +150,26 @@ async function readFeedPage(
     };
   });
   return { ok: true, value: { items, nextCursor: answer.value.nextCursor } };
+}
+
+/** Reads the profile of each of `accounts`, a few at once, for the line that names it. */
+export async function bylinesOf(
+  api: AccountApi,
+  accounts: readonly string[],
+): Promise<Map<string, Byline>> {
+  const bylines = new Map<string, Byline>();
+  await inBatches([...new Set(accounts)], LOOKUPS_AT_ONCE, async (account) => {
+    const read = await api.readProfileOf(account);
+    bylines.set(
+      account,
+      !read.ok
+        ? { kind: "unknown" }
+        : read.value === null
+          ? { kind: "none" }
+          : { kind: "profile", profile: read.value },
+    );
+  });
+  return bylines;
 }
 
 /** Runs `run` for each value, at most `size` at once. */

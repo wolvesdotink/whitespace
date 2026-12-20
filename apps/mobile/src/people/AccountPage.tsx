@@ -3,6 +3,7 @@ import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { CommentsLink } from "../comments/CommentsLink";
 import { ActionScreen } from "../components/ActionScreen";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
@@ -206,7 +207,14 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   const items = useMemo(
     () =>
       snapshot.items.map((post) =>
-        postItem(post, intl, { menu: <LikeControl store={likes} postId={post.id} /> }),
+        postItem(post, intl, {
+          menu: (
+            <>
+              <LikeControl store={likes} postId={post.id} />
+              <CommentsLink postId={post.id} />
+            </>
+          ),
+        }),
       ),
     [snapshot.items, intl, likes],
   );

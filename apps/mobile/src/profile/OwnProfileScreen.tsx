@@ -3,6 +3,7 @@ import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { CommentsLink } from "../comments/CommentsLink";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -53,20 +54,23 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
       posts.items.map((post) =>
         postItem(post, intl, {
           menu: (
-            <PostMenu
-              onDelete={async () => {
-                const answer = await api.deletePost(post.id);
-                if (!answer.ok) return answer;
-                ownPosts.filter((item) => item.id !== post.id);
-                // The focused menu left with its post.
-                focus(start.current);
-                announcer.say("postMenu.deleted");
-                return { ok: true };
-              }}
-              {...(post.kind === "text" && {
-                likers: likersHref(post.id),
-              })}
-            />
+            <>
+              <CommentsLink postId={post.id} />
+              <PostMenu
+                onDelete={async () => {
+                  const answer = await api.deletePost(post.id);
+                  if (!answer.ok) return answer;
+                  ownPosts.filter((item) => item.id !== post.id);
+                  // The focused menu left with its post.
+                  focus(start.current);
+                  announcer.say("postMenu.deleted");
+                  return { ok: true };
+                }}
+                {...(post.kind === "text" && {
+                  likers: likersHref(post.id),
+                })}
+              />
+            </>
           ),
         }),
       ),

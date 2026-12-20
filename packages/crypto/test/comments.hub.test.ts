@@ -1,6 +1,7 @@
 // Comments against the real hub, with the test hub's stand-in reviewer:
 // a comment sent, published and read back verified by another account; a
-// tampered answer refused; a deletion; and a comment sent back, read by its
+// comment served again shown once; an abort answered; a tampered answer
+// refused; a deletion; and a comment sent back, read by its
 // writer and replaced.
 
 import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
@@ -123,6 +124,39 @@ test("a comment is published and another account reads it back verified, and not
     if (++tries > 100) throw new Error("the comment was not published");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+
+  // The same comment served again on one page, under its own id and under
+  // another, shows once; both repeats fail.
+  const twice = reader(hub, (page) => {
+    const relabelled = page.comments.map((entry) => ({
+      ...entry,
+      comment_id: entry.comment_id.replace(/.$/, (last) => (last === "0" ? "1" : "0")),
+    }));
+    page.comments.push(...page.comments, ...relabelled);
+  });
+  const once = await readPostComments({ client: twice, viewer, postId });
+  expect(once.ok && [once.comments.map((c) => c.comment.commentIdText), once.failed]).toEqual([
+    [comment.commentIdText],
+    2,
+  ]);
+
+  // Aborted while the writer's root key is fetched, the read answers the abort.
+  const stop = new AbortController();
+  const stopping = createApiClient({
+    baseUrl: hub.url,
+    fetch: (input, init) => {
+      if (String(input).includes("/root-key")) stop.abort();
+      return globalThis.fetch(input, init);
+    },
+  });
+  const fresh = crypto.createViewerState(hub.rootKey);
+  const stopped = await readPostComments({
+    client: stopping,
+    viewer: fresh,
+    postId,
+    signal: stop.signal,
+  });
+  expect(stopped).toMatchObject({ ok: false, error: { kind: "network", aborted: true } });
 
   // The same page with one letter of the text changed on the way.
   const tampered = reader(hub, (page) => {
