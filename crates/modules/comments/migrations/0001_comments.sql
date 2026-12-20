@@ -36,7 +36,8 @@
 -- about the comment; a send sets it to the receipt time, and a loop claims
 -- a waiting comment by moving it past the time its review may take.
 -- failed_reviews counts every failed review of the comment and sets its
--- back-off; counted_failures counts those that count against it.
+-- back-off; a review of a comment with none is a first review.
+-- counted_failures counts the failures that count against it.
 CREATE TABLE comments (
     comment_id bytea PRIMARY KEY CHECK (octet_length(comment_id) = 33),
     account bytea NOT NULL CHECK (octet_length(account) = 16),
@@ -112,12 +113,15 @@ CREATE TABLE commented_posts (
 CREATE INDEX commented_posts_by_post_account ON commented_posts (post_account);
 
 -- The reviewer's health, shared by every review loop: per minute of the
--- hub clock (its seconds divided by 60), how many reviews gave a verdict
--- and how many failed. Each round adds its numbers to its minute's row in
--- one statement, which also deletes the rows older than the review
--- reads. A failure counts against its comment only while these rows show
--- the reviewer healthy (src/review.rs). The rows name no comment, writer
--- or post.
+-- hub clock (its seconds divided by 60), how many first reviews gave a
+-- verdict and how many failed. A first review is one of a comment that
+-- had no failed review when the round claimed it; a retry adds nothing,
+-- so comments the reviewer never answers cannot hold the health down by
+-- being asked again. Each round adds its first reviews to its minute's
+-- row in one statement, which also deletes the rows older than the
+-- review reads. A failure counts against its comment only while these
+-- rows show the reviewer healthy (src/review.rs). The rows name no
+-- comment, writer or post.
 CREATE TABLE reviewer_health (
     minute bigint PRIMARY KEY CHECK (minute >= 0),
     verdicts bigint NOT NULL CHECK (verdicts >= 0),

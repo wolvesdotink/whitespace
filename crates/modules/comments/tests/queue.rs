@@ -135,6 +135,71 @@ async fn a_reviewer_that_fails_four_calls_in_five_uses_up_no_comment(pool: sqlx:
     a_degraded_reviewer_uses_up_nothing(pool, 4, 5).await;
 }
 
+/// On a busy hub, one comment in 50 is one the reviewer never answers,
+/// and every other passes: 4 comments every 30 seconds of the hub clock
+/// for two hours, 960 comments of 49 writers. Each unanswerable comment
+/// leaves the queue as unreviewable at its first review an hour or more
+/// after receipt, 3630 seconds, after 9 calls, and is never asked again;
+/// no honest comment is used up. Their retries add nothing to the
+/// reviewer's health, so they cannot hold it down by being asked again.
+#[sqlx::test(migrations = false)]
+async fn comments_the_reviewer_never_answers_leave_a_busy_hub_and_use_up_no_honest_one(
+    pool: sqlx::PgPool,
+) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(200)).await;
+    let mut writers = Vec::new();
+    for seed in 1..=49u8 {
+        writers.push(site.writer(account(seed), seed).await);
+    }
+    let steps = 240u64;
+    let mut stuck = Vec::new();
+    let mut honest = 0;
+    let mut unreviewable = 0;
+    for step in 0..steps {
+        let now = START + step * 30;
+        site.set_time(now).await;
+        for j in 0..4 {
+            let i = step * 4 + j;
+            let writer = &writers[(i % 49) as usize];
+            let text = if i % 50 == 0 {
+                format!("fail: never answered {i}.")
+            } else {
+                honest += 1;
+                format!("Kind {i}.")
+            };
+            let envelope = writer.comment_at(post, &text, now);
+            site.comment(writer.account, &envelope)
+                .await
+                .assert_status(StatusCode::ACCEPTED);
+            if i % 50 == 0 {
+                stuck.push((now, writer.account, envelope, text));
+            }
+        }
+        unreviewable += site.review_until_idle().await.unreviewable;
+    }
+    let end = START + (steps - 1) * 30;
+    let mut given_up = 0;
+    for (received, writer, envelope, text) in &stuck {
+        if received + 3630 <= end {
+            assert_eq!(
+                site.state_of(*writer, envelope).await,
+                "unreviewable",
+                "received at {}",
+                received - START
+            );
+            assert_eq!(site.reviewer.calls_about(text), 9, "{text}");
+            given_up += 1;
+        } else {
+            assert_eq!(site.state_of(*writer, envelope).await, "waiting");
+        }
+    }
+    assert_eq!(given_up, 10);
+    assert_eq!(unreviewable, given_up);
+    assert_eq!(site.all_published(post, 50).await.len(), honest);
+}
+
 /// Steps the hub clock to each time of `attempts`, and checks that the
 /// reviewer is asked about `text` then and not a second before. A feed of
 /// verdicts a second before each time listed in `fed` keeps the reviewer

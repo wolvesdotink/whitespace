@@ -12,9 +12,9 @@
 //! | `state = 'waiting'` | The comment is in the queue | a send inserts it; a verdict ([`store::apply`]), the last failure ([`store::fail`]), a deletion by the writer and the erasure handlers take it out |
 //! | `received_at` | When the hub received the comment; the review reads it for the hour before it gives up | a send |
 //! | `review_after` | The hub clock time before which no loop asks the reviewer: the comment is due from then on, and the queue's order is the order comments became due | a send (the receipt time); a claim ([`store::claim`], now plus [`LEASE`]); a failure (now plus the back-off); a deferral for a deleted writer, post or post's account (now plus an hour) |
-//! | `failed_reviews` | Every failed review of the comment, counted or not; it sets the back-off ([`back_off`]) | a failure, by the loop that holds the claim |
+//! | `failed_reviews` | Every failed review of the comment, counted or not; it sets the back-off ([`back_off`]), and a review of a comment with none is a first review | a failure, by the loop that holds the claim |
 //! | `counted_failures` | The failures that count against the comment: those that came while the reviewer was healthy | a failure, by the loop that holds the claim |
-//! | `comments.reviewer_health`, one row per minute of the hub clock | How many reviews gave a verdict and how many failed in that minute, over every loop | every round adds its numbers in one statement, which deletes the rows older than [`HEALTH_WINDOW_MINUTES`] ([`store::record_health`]) |
+//! | `comments.reviewer_health`, one row per minute of the hub clock | How many first reviews gave a verdict and how many failed in that minute, over every loop | every round adds its first reviews in one statement, which deletes the rows older than [`HEALTH_WINDOW_MINUTES`] ([`store::record_health`]) |
 //!
 //! # A round
 //!
@@ -30,14 +30,19 @@
 //! 3. Record the verdicts in the order the hub received the comments,
 //!    each in its own transaction ([`store::apply`]), which changes the
 //!    comment only if it still waits.
-//! 4. Add the round's verdicts and failures to the reviewer's health, and
-//!    read the health of the last [`HEALTH_WINDOW_MINUTES`] minutes, every
-//!    loop's rounds included.
+//! 4. Add the round's first reviews, those of comments that had no failed
+//!    review when the round claimed them, to the reviewer's health, and
+//!    read the health of the current minute and the
+//!    [`HEALTH_WINDOW_MINUTES`] minus one before it, every loop's rounds
+//!    included. A retry adds nothing, whatever its outcome: comments the
+//!    reviewer never answers are asked again and again, and if their
+//!    retries counted they would hold the health down and so keep
+//!    themselves from ever leaving.
 //! 5. Record the failures ([`store::fail`]). Each makes its comment wait
 //!    [`back_off`] of its failed reviews. It counts against the comment
 //!    only while the reviewer is healthy: at least
-//!    [`HEALTH_MIN_VERDICTS`] verdicts in the window, and at most one
-//!    review in [`HEALTH_ONE_FAILURE_IN`] failed. After
+//!    [`HEALTH_MIN_VERDICTS`] first-review verdicts in the window, and at
+//!    most one first review in [`HEALTH_ONE_FAILURE_IN`] failed. After
 //!    [`MAX_COUNTED_FAILURES`] counted failures, and no sooner than
 //!    [`GIVE_UP_AFTER`] seconds after the hub received it, the comment
 //!    leaves the queue as `unreviewable`, which its writer sees.
@@ -61,6 +66,11 @@
 //! - A reviewer whose failures do not depend on the comment uses up no
 //!   comment, but with a probability of at most 0.1 to the power of
 //!   [`MAX_COUNTED_FAILURES`].
+//! - Comments the reviewer never answers leave a busy hub while they are
+//!   fewer than one in ten of the comments it receives: their retries add
+//!   nothing to the health, so each leaves
+//!   at its first review [`GIVE_UP_AFTER`] seconds or more after receipt,
+//!   once it has [`MAX_COUNTED_FAILURES`] counted failures.
 //! - An outage loses nothing, and after it ends a waiting comment is asked
 //!   again within [`FIRST_RETRY`] plus the time from its first failed
 //!   review to the end, and never later than [`MAX_RETRY`] after the end.
@@ -137,11 +147,12 @@ pub(crate) const GIVE_UP_AFTER: u64 = 3600;
 /// current minute and the ones before it.
 pub(crate) const HEALTH_WINDOW_MINUTES: u64 = 5;
 
-/// How many verdicts the window needs before a failure can count.
+/// How many verdicts of first reviews the window needs before a failure
+/// can count.
 pub(crate) const HEALTH_MIN_VERDICTS: u64 = 20;
 
-/// The reviewer is healthy while at most one review in this many failed
-/// over the window.
+/// The reviewer is healthy while at most one first review in this many
+/// failed over the window.
 pub(crate) const HEALTH_ONE_FAILURE_IN: u64 = 10;
 
 /// How long the loop waits after a round that claimed less than a full
@@ -157,8 +168,8 @@ pub(crate) fn back_off(failed: u32) -> u64 {
         .map_or(MAX_RETRY, |delay| delay.min(MAX_RETRY))
 }
 
-/// The reviews of the last [`HEALTH_WINDOW_MINUTES`] minutes of every
-/// loop: how many gave a verdict and how many failed.
+/// First reviews, of a round or of the window of every loop: how many
+/// gave a verdict and how many failed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Health {
     pub(crate) verdicts: u64,
@@ -166,8 +177,17 @@ pub(crate) struct Health {
 }
 
 impl Health {
+    /// Adds one review: a verdict, or a failure.
+    fn add(&mut self, verdict: bool) {
+        if verdict {
+            self.verdicts = self.verdicts.saturating_add(1);
+        } else {
+            self.failures = self.failures.saturating_add(1);
+        }
+    }
+
     /// Whether a failure now says something about its comment: enough
-    /// verdicts to judge, and at most one review in
+    /// verdicts to judge, and at most one first review in
     /// [`HEALTH_ONE_FAILURE_IN`] failed.
     pub(crate) fn healthy(self) -> bool {
         self.verdicts >= HEALTH_MIN_VERDICTS
@@ -273,9 +293,12 @@ pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
         }
     }
     let verdicts = ask_all(state, &asked).await;
-    let answered = verdicts.iter().filter(|verdict| verdict.is_some()).count();
+    let mut first = Health::default();
     let mut failed = Vec::new();
     for (due, verdict) in asked.iter().zip(verdicts) {
+        if due.first {
+            first.add(verdict.is_some());
+        }
         let Some(verdict) = verdict else {
             failed.push(due);
             continue;
@@ -291,7 +314,7 @@ pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
         return Ok(round);
     }
     let now = store::clock(pool, directory).await?;
-    let health = store::record_health(pool, now, answered, failed.len()).await?;
+    let health = store::record_health(pool, now, first).await?;
     if !failed.is_empty() {
         let counted = health.healthy();
         for due in failed {

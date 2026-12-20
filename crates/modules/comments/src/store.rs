@@ -188,6 +188,9 @@ pub(crate) struct Due {
     /// The `review_after` the claim set: only the holder of this claim
     /// records a failure.
     pub(crate) claimed_until: UnixTime,
+    /// Whether the comment had no failed review when the claim took it.
+    /// Only such a first review adds to the reviewer's health.
+    pub(crate) first: bool,
 }
 
 /// What [`fail`] did with a failed review.
@@ -968,7 +971,7 @@ pub(crate) async fn clock(
     Ok(directory.peek_hub_clock(&mut conn).await?)
 }
 
-type DueRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>, i64);
+type DueRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>, i64, i32);
 
 /// Claims up to `limit` comments that wait and are due at `now`, until
 /// `until`, and returns them in the order the hub received them. One
@@ -1003,20 +1006,23 @@ pub(crate) async fn claim(
         .await?;
     let mut claimed = rows
         .into_iter()
-        .map(|(comment_id, post_id, account, envelope, received_at)| {
-            let envelope =
-                envelope.ok_or(Failure::Internal("a waiting comment has no envelope"))?;
-            Ok((
-                received_at,
-                Due {
-                    comment_id: text::id_from_db(&comment_id)?,
-                    post_id: text::id_from_db(&post_id)?,
-                    account: text::account_from_db(&account)?,
-                    envelope,
-                    claimed_until: until,
-                },
-            ))
-        })
+        .map(
+            |(comment_id, post_id, account, envelope, received_at, failed_reviews)| {
+                let envelope =
+                    envelope.ok_or(Failure::Internal("a waiting comment has no envelope"))?;
+                Ok((
+                    received_at,
+                    Due {
+                        comment_id: text::id_from_db(&comment_id)?,
+                        post_id: text::id_from_db(&post_id)?,
+                        account: text::account_from_db(&account)?,
+                        envelope,
+                        claimed_until: until,
+                        first: failed_reviews == 0,
+                    },
+                ))
+            },
+        )
         .collect::<Result<Vec<_>, Failure>>()?;
     claimed.sort_by(|(a_at, a), (b_at, b)| {
         a_at.cmp(b_at)
@@ -1047,7 +1053,8 @@ pub(crate) const CLAIM: &str = "WITH due AS (
      )
      UPDATE comments.comments c SET review_after = $2
      FROM locked WHERE c.comment_id = locked.comment_id
-     RETURNING c.comment_id, c.post_id, c.account, c.envelope, c.received_at";
+     RETURNING c.comment_id, c.post_id, c.account, c.envelope, c.received_at,
+               c.failed_reviews";
 
 /// Records `verdict` for the comment `due`, if it still waits.
 ///
@@ -1203,7 +1210,7 @@ pub(crate) async fn fail(
     })
 }
 
-/// Adds a round's `verdicts` and `failures` at `now` to the reviewer's
+/// Adds a round's first reviews `round` at `now` to the reviewer's
 /// health, deletes the rows older than the window, and answers the health
 /// of the window with this round's numbers: the current minute and the
 /// [`HEALTH_WINDOW_MINUTES`](crate::review::HEALTH_WINDOW_MINUTES) minus
@@ -1213,13 +1220,12 @@ pub(crate) async fn fail(
 pub(crate) async fn record_health(
     pool: &PgPool,
     now: UnixTime,
-    verdicts: usize,
-    failures: usize,
+    round: Health,
 ) -> Result<Health, Failure> {
     let minute = now.as_secs() / 60;
     let oldest = minute.saturating_sub(crate::review::HEALTH_WINDOW_MINUTES.saturating_sub(1));
-    let verdicts = i64::try_from(verdicts).unwrap_or(i64::MAX);
-    let failures = i64::try_from(failures).unwrap_or(i64::MAX);
+    let verdicts = i64::try_from(round.verdicts).unwrap_or(i64::MAX);
+    let failures = i64::try_from(round.failures).unwrap_or(i64::MAX);
     let (seen_verdicts, seen_failures): (i64, i64) = sqlx::query_as(
         "WITH added AS (
              INSERT INTO comments.reviewer_health (minute, verdicts, failures)
