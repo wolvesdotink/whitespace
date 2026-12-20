@@ -38,6 +38,32 @@ pub const REQUEST_VERSION: u8 = 1;
 pub const REQUEST_CONTEXT: SigningContext =
     SigningContext::new(b"whitespace/identity/v1/api-request");
 
+/// The signing context of a staff request signature, `docs/protocol/staff.md`.
+pub const STAFF_REQUEST_CONTEXT: SigningContext =
+    SigningContext::new(b"whitespace/staff/v1/api-request");
+
+/// Whom a signed request speaks for. Both use the same canonical form and
+/// header; each signs under its own context, so a signature of one never
+/// verifies as the other, whichever keys a server holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestDomain {
+    /// An account, signed by one of its device keys, under [`REQUEST_CONTEXT`].
+    Account,
+    /// A staff member, signed by one of their staff keys, under
+    /// [`STAFF_REQUEST_CONTEXT`]. The account field holds the staff
+    /// member's id.
+    Staff,
+}
+
+impl RequestDomain {
+    const fn context(self) -> &'static SigningContext {
+        match self {
+            RequestDomain::Account => &REQUEST_CONTEXT,
+            RequestDomain::Staff => &STAFF_REQUEST_CONTEXT,
+        }
+    }
+}
+
 /// Length of the signature header block before the signature, in bytes:
 /// version, account, key id, time and nonce.
 pub const SIGNATURE_BLOCK_HEADER_LEN: usize = 1 + 16 + 32 + 8 + 16;
@@ -382,13 +408,39 @@ impl RequestSignature {
         time: UnixTime,
         nonce: RequestNonce,
     ) -> Result<Self, Error> {
+        Self::sign_in(
+            RequestDomain::Account,
+            key,
+            account,
+            audience,
+            request,
+            time,
+            nonce,
+        )
+    }
+
+    /// As [`sign_with_nonce`](Self::sign_with_nonce), for `domain`. For
+    /// [`RequestDomain::Staff`], `account` is the staff member's id.
+    ///
+    /// # Errors
+    ///
+    /// As for [`sign`](Self::sign).
+    pub fn sign_in(
+        domain: RequestDomain,
+        key: &SigningKey,
+        account: AccountId,
+        audience: &Audience,
+        request: &HttpRequest<'_>,
+        time: UnixTime,
+        nonce: RequestNonce,
+    ) -> Result<Self, Error> {
         if key.algorithm() != SIGNATURE_ALGORITHM {
             return Err(Error::UnsupportedAlgorithm);
         }
         let key_id = KeyId::of(key.verifying_key());
         let message = canonical_request(audience, &account, &key_id, time, &nonce, request)?;
         let signature = key
-            .sign(&REQUEST_CONTEXT, &message)
+            .sign(domain.context(), &message)
             .map_err(|_| Error::Signing)?;
         let mut w = Writer::new();
         w.u8(REQUEST_VERSION);
@@ -535,6 +587,31 @@ impl RequestSignature {
         request: &HttpRequest<'_>,
         now: UnixTime,
     ) -> Result<VerifiedRequest, Error> {
+        self.verify_in(
+            RequestDomain::Account,
+            device_key,
+            account,
+            audience,
+            request,
+            now,
+        )
+    }
+
+    /// As [`verify`](Self::verify), for `domain`. A request signed for the
+    /// other domain fails with [`Error::BadSignature`].
+    ///
+    /// # Errors
+    ///
+    /// As for [`verify`](Self::verify).
+    pub fn verify_in(
+        &self,
+        domain: RequestDomain,
+        device_key: &VerifyingKey,
+        account: &AccountId,
+        audience: &Audience,
+        request: &HttpRequest<'_>,
+        now: UnixTime,
+    ) -> Result<VerifiedRequest, Error> {
         if device_key.algorithm() != SIGNATURE_ALGORITHM
             || self.signature.algorithm() != SIGNATURE_ALGORITHM
         {
@@ -550,7 +627,7 @@ impl RequestSignature {
         let (time, nonce) = (self.time, self.nonce);
         let message = canonical_request(audience, account, &key_id, time, &nonce, request)?;
         device_key
-            .verify(&REQUEST_CONTEXT, &message, &self.signature)
+            .verify(domain.context(), &message, &self.signature)
             .map_err(|_| Error::BadSignature)?;
         if time > now.saturating_add(MAX_CLOCK_SKEW_SECS) {
             return Err(Error::NotYetValid);
