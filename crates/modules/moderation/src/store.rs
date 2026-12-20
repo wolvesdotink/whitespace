@@ -632,9 +632,11 @@ pub(crate) struct Statement {
     pub(crate) decided: Decided,
 }
 
-/// A position in an author's statements: the decision's time and its case
-/// id. The list runs newest first, by the first, then the second.
-pub(crate) type StatementPosition = (i64, [u8; 16]);
+/// A position in a list that runs newest first: a time and an id, the
+/// list sorted by the first, then the second. An author's statements use
+/// the decision's time and its case id, a reporter's reports the time
+/// received and the report id.
+pub(crate) type TimePosition = (i64, [u8; 16]);
 
 /// Up to [`PAGE`] decisions that restrict content `author` wrote, after
 /// `after`, newest first: a removal that withheld its post. A decision of
@@ -645,7 +647,7 @@ pub(crate) type StatementPosition = (i64, [u8; 16]);
 pub(crate) async fn statements(
     pool: &PgPool,
     author: &AccountId,
-    after: Option<StatementPosition>,
+    after: Option<TimePosition>,
 ) -> Result<Vec<Statement>, Failure> {
     // Kind, content id and case id, then the columns of a decision.
     type StatementRow = (
@@ -721,6 +723,91 @@ pub(crate) async fn statements(
                         delist_media,
                         withheld,
                     ))?,
+                })
+            },
+        )
+        .collect()
+}
+
+/// What a reporter learns of their report's case: its decision, without
+/// the law, the rule, the explanation, the delisting or the moderator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// No action.
+    NoAction,
+    /// The content is no longer shown, on this ground.
+    Removed(Ground),
+}
+
+/// A report as its reporter reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OwnReport {
+    pub(crate) received: Received,
+    pub(crate) post_id: ContentId,
+    /// The decision of the report's case, with whether automated means
+    /// made it and when, or `None` while the case is open.
+    pub(crate) decision: Option<(Verdict, bool, i64)>,
+}
+
+/// Up to [`PAGE`] reports `reporter` sent, after `after`, newest first,
+/// each with the decision of its own case. Reads no other report, and
+/// writes nothing.
+pub(crate) async fn own_reports(
+    pool: &PgPool,
+    reporter: &AccountId,
+    after: Option<TimePosition>,
+) -> Result<Vec<OwnReport>, Failure> {
+    // Report id, time received, post id, then outcome, ground, automated
+    // and time of the decision, if any.
+    type OwnRow = (
+        Vec<u8>,
+        i64,
+        Vec<u8>,
+        Option<String>,
+        Option<String>,
+        Option<bool>,
+        Option<i64>,
+    );
+    let (received_at, report_id) = after.unzip();
+    let rows: Vec<OwnRow> = sqlx::query_as(
+        "SELECT r.report_id, r.received_at, c.content_id,
+                d.outcome, d.ground, d.automated, d.decided_at
+         FROM moderation.reports r JOIN moderation.cases c USING (case_id)
+              LEFT JOIN moderation.decisions d USING (case_id)
+         WHERE r.reporter = $1
+           AND ($2::bigint IS NULL OR (r.received_at, r.report_id) < ($2, $3))
+         ORDER BY r.received_at DESC, r.report_id DESC
+         LIMIT $4",
+    )
+    .bind(&reporter.as_bytes()[..])
+    .bind(received_at)
+    .bind(report_id.as_ref().map(|id| &id[..]))
+    .bind(PAGE)
+    .fetch_all(pool)
+    .await?;
+    let inconsistent = || Failure::Internal("a stored decision is inconsistent");
+    rows.into_iter()
+        .map(
+            |(id, at, content_id, outcome, ground, automated, decided_at)| {
+                let ground = ground
+                    .map(|g| Ground::parse(&g).ok_or_else(inconsistent))
+                    .transpose()?;
+                let verdict = match (outcome.as_deref().map(Outcome::parse), ground) {
+                    (None, None) => None,
+                    (Some(Some(Outcome::NoAction)), None) => Some(Verdict::NoAction),
+                    (Some(Some(Outcome::Removed)), Some(ground)) => Some(Verdict::Removed(ground)),
+                    _ => return Err(inconsistent()),
+                };
+                let decision = match (verdict, automated, decided_at) {
+                    (None, None, None) => None,
+                    (Some(verdict), Some(automated), Some(at)) => Some((verdict, automated, at)),
+                    _ => return Err(inconsistent()),
+                };
+                Ok(OwnReport {
+                    received: received((id, at))?,
+                    post_id: ContentId::from_bytes(&content_id)
+                        .map_err(|_| Failure::Internal("a stored post id does not parse"))?,
+                    decision,
                 })
             },
         )

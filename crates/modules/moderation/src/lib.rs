@@ -16,7 +16,9 @@
 //! Nobody else learns that a post was reported, by whom or how often: the
 //! reporter's answer names only their own report, and the staff routes
 //! never name a reporter's account. The author of a removed post reads the
-//! statement of reasons of its removal, which names no report.
+//! statement of reasons of its removal, which names no report. A reporter
+//! reads their own reports, each with the decision of its case, which
+//! names no other report, the author or the moderator.
 //!
 //! The module asks [`ws_core::PublishedPosts`] whether a post is
 //! published and whose it is, and [`ws_core::AccountStanding`] whether the
@@ -33,6 +35,7 @@
 //! | `GET /moderation/cases/{case_id}` | One case with its reports and its decision |
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
 //! | `GET /moderation/statements` | The statements of reasons about the caller's own content |
+//! | `GET /moderation/reports` | The caller's own reports, each with its case's decision |
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -70,7 +73,8 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use routes::{
     CaseList, CaseSummary, CaseView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
-    NewDecision, NewReport, ReportReceived, ReportView, Statement, StatementList,
+    NewDecision, NewReport, OwnReport, OwnReportDecision, OwnReportList, ReportReceived,
+    ReportView, Statement, StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -186,12 +190,12 @@ closed_set! {
 }
 
 closed_set! {
-    /// How the author can contest a decision through the platform
-    /// (article 20 of the Digital Services Act).
+    /// How the author or the reporter can contest a decision through the
+    /// platform (article 20 of the Digital Services Act).
     Complaint {
         /// The hub takes no complaint yet. Out-of-court settlement and the
-        /// courts stay open; a client that shows a statement has to say
-        /// so, since the hub sends nothing for them.
+        /// courts stay open; a client that shows a statement or a decided
+        /// report has to say so, since the hub sends nothing for them.
         NotYet = "not_yet",
     }
 }

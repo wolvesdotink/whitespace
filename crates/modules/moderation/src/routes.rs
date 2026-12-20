@@ -15,7 +15,9 @@ use ws_core::{AppState, LimitClass, Problem, SignedRequest, StaffRequest, limite
 use ws_protocol::ContentId;
 
 use crate::error::{Code, Failure};
-use crate::store::{self, Basis, Decided, Position, Received, Ruling, StatementPosition, Written};
+use crate::store::{
+    self, Basis, Decided, Position, Received, Ruling, TimePosition, Verdict, Written,
+};
 use crate::{CaseState, Category, Complaint, ContentKind, Ground, Outcome, Reach, StartedBy, hex};
 
 /// The most characters, Unicode scalar values, an explanation may have.
@@ -36,8 +38,8 @@ const LAW_MAX_CHARS: usize = 200;
 /// The routes, with their rate limit classes: a report is `report`, a
 /// budget per account, so one person cannot flood the queue; the staff
 /// routes are `staff`, spent against the client address as every staff
-/// route; the author's statements are `account_read`, as every signed read
-/// of the caller's own records.
+/// route; the author's statements and the reporter's reports are
+/// `account_read`, as every signed read of the caller's own records.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::Report, routes!(post_report)))
@@ -45,6 +47,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Staff, routes!(get_case)))
         .routes(limited(LimitClass::Staff, routes!(decide_case)))
         .routes(limited(LimitClass::AccountRead, routes!(list_statements)))
+        .routes(limited(LimitClass::AccountRead, routes!(list_own_reports)))
 }
 
 /// A report of a post.
@@ -290,6 +293,50 @@ pub struct Statement {
 pub struct StatementList {
     /// Newest first. At most 50.
     pub statements: Vec<Statement>,
+    /// The cursor of the next page, or null on the last page. Treat it as
+    /// opaque.
+    pub next_cursor: Option<String>,
+}
+
+/// The decision of a report's case, as its reporter reads it: what was
+/// decided, on which ground, that a person decided, and how to contest
+/// it. Nothing of the law, the rule, the explanation, the media or the
+/// moderator.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnReportDecision {
+    /// When the hub recorded the decision, in seconds since the Unix
+    /// epoch.
+    pub decided_at: i64,
+    /// What was decided.
+    pub outcome: Outcome,
+    /// For `removed`, whether the post was removed as illegal or as
+    /// against the guideline; otherwise null.
+    pub ground: Option<Ground>,
+    /// Whether automated means decided. Always false: a person decides.
+    pub automated: bool,
+    /// Whether the platform takes a complaint about the decision.
+    pub complaint: Complaint,
+}
+
+/// A report the caller sent, with the decision of its case.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnReport {
+    /// The report id, 32 lowercase hex digits, as the confirmation gave
+    /// it.
+    pub report_id: String,
+    /// When the hub received the report, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// The post id the report named, 66 lowercase hex digits.
+    pub post_id: String,
+    /// The decision of the report's case, or null while the case is open.
+    pub decision: Option<OwnReportDecision>,
+}
+
+/// A page of the caller's reports.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnReportList {
+    /// Newest first. At most 50.
+    pub reports: Vec<OwnReport>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
@@ -774,20 +821,37 @@ async fn decide_case(
     )
 }
 
-/// The 8 bytes of the time and the 16 of the case id of the last
-/// statement a page served, in hex.
-fn statement_cursor((decided_at, case_id): StatementPosition) -> String {
-    let mut bytes = decided_at.to_be_bytes().to_vec();
-    bytes.extend_from_slice(&case_id);
+/// The 8 bytes of the time and the 16 of the id of the last entry a page
+/// served, in hex.
+fn time_cursor((at, id): TimePosition) -> String {
+    let mut bytes = at.to_be_bytes().to_vec();
+    bytes.extend_from_slice(&id);
     hex(&bytes)
 }
 
-fn read_statement_cursor(value: &[u8]) -> Result<StatementPosition, Failure> {
+/// The position of the query's `cursor`, or `None` without one.
+fn read_time_cursor(signed: &SignedRequest) -> Result<Option<TimePosition>, Failure> {
+    let cursors: Vec<&[u8]> = signed.query_values(b"cursor").collect();
+    let value = match cursors.as_slice() {
+        [] => return Ok(None),
+        [one] => one,
+        _ => return Err(malformed("The query names at most one cursor.")),
+    };
     let invalid = || Failure::refuse(Code::InvalidCursor, "The cursor is malformed.");
-    let (at, case_id) = value.split_at_checked(16).ok_or_else(invalid)?;
+    let (at, id) = value.split_at_checked(16).ok_or_else(invalid)?;
     let at = parse_hex::<8>(at).ok_or_else(invalid)?;
-    let case_id = parse_hex::<16>(case_id).ok_or_else(invalid)?;
-    Ok((i64::from_be_bytes(at), case_id))
+    let id = parse_hex::<16>(id).ok_or_else(invalid)?;
+    Ok(Some((i64::from_be_bytes(at), id)))
+}
+
+/// The cursor after the last entry of a full page, or `None`.
+fn next_time_cursor<T>(page: &[T], position: impl Fn(&T) -> TimePosition) -> Option<String> {
+    match page.last() {
+        Some(last) if i64::try_from(page.len()) == Ok(store::PAGE) => {
+            Some(time_cursor(position(last)))
+        }
+        _ => None,
+    }
 }
 
 fn statement_view(statement: store::Statement) -> Result<Statement, Failure> {
@@ -839,25 +903,73 @@ async fn list_statements(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<StatementList>, Failure> {
-    let cursors: Vec<&[u8]> = signed.query_values(b"cursor").collect();
-    let after = match cursors.as_slice() {
-        [] => None,
-        [one] => Some(read_statement_cursor(one)?),
-        _ => return Err(malformed("The query names at most one cursor.")),
-    };
+    let after = read_time_cursor(&signed)?;
     let page = store::statements(state.pool(), &signed.caller().account(), after).await?;
-    let next_cursor = match page.last() {
-        Some(last) if i64::try_from(page.len()) == Ok(store::PAGE) => {
-            Some(statement_cursor((last.decided.decided_at, last.case_id)))
-        }
-        _ => None,
-    };
+    let next_cursor = next_time_cursor(&page, |last| (last.decided.decided_at, last.case_id));
     let statements = page
         .into_iter()
         .map(statement_view)
         .collect::<Result<_, _>>()?;
     Ok(Json(StatementList {
         statements,
+        next_cursor,
+    }))
+}
+
+fn own_report_view(report: store::OwnReport) -> OwnReport {
+    OwnReport {
+        report_id: hex(&report.received.report_id),
+        received_at: report.received.received_at,
+        post_id: report.post_id.to_text(),
+        decision: report.decision.map(|(verdict, automated, decided_at)| {
+            let (outcome, ground) = match verdict {
+                Verdict::NoAction => (Outcome::NoAction, None),
+                Verdict::Removed(ground) => (Outcome::Removed, Some(ground)),
+            };
+            OwnReportDecision {
+                decided_at,
+                outcome,
+                ground,
+                automated,
+                complaint: Complaint::NotYet,
+            }
+        }),
+    }
+}
+
+/// The reports the caller sent, and what became of each.
+///
+/// Each report the caller sent, newest first, with its id and the time
+/// the hub received it, as the confirmation gave them, the post it named,
+/// and the decision of its case once a moderator decided it: when, no
+/// action or removed, for a removal whether as illegal or as against the
+/// guideline, that a person decided, and whether the platform takes a
+/// complaint about it. It never names the post's author, another report
+/// or how many there are, the moderator, or the case. Reading writes
+/// nothing. Pass `cursor` from the last page for the next.
+#[utoipa::path(
+    get,
+    path = "/reports",
+    tag = "moderation",
+    params(("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "A page of the caller's reports, newest first.", body = OwnReportList),
+        (status = 400, description = "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+async fn list_own_reports(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<OwnReportList>, Failure> {
+    let after = read_time_cursor(&signed)?;
+    let page = store::own_reports(state.pool(), &signed.caller().account(), after).await?;
+    let next_cursor = next_time_cursor(&page, |last| {
+        (last.received.received_at, last.received.report_id)
+    });
+    Ok(Json(OwnReportList {
+        reports: page.into_iter().map(own_report_view).collect(),
         next_cursor,
     }))
 }
