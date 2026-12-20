@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { SessionState } from "../session/controller";
 import { needsOnboarding, useSession } from "../session/SessionProvider";
@@ -29,6 +30,7 @@ function SignedInDevice({
 }) {
   const intl = useIntl();
   const router = useRouter();
+  const linkTo = useLinkTo();
   // A signed post whose fate the hub has not told yet. Signing out drops
   // it with the account's stores, so the question says so, and closes if
   // that changes while it is open.
@@ -108,6 +110,13 @@ function SignedInDevice({
         <Text>{intl.formatMessage({ id: "account.body" })}</Text>
         <Text tone="muted">{intl.formatMessage({ id: "account.rootKeyStays" })}</Text>
         {state.problem !== null && <ProblemNotice problem={state.problem} />}
+      </Panel>
+      <Panel gap="lg">
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "costs.accountTitle" })}
+        </Text>
+        <Text>{intl.formatMessage({ id: "costs.accountBody" })}</Text>
+        <PillButton label={intl.formatMessage({ id: "costs.link" })} {...linkTo("/costs")} />
       </Panel>
     </ActionScreen>
   );

@@ -8,7 +8,7 @@ import {
   useTheme,
   webElement,
 } from "@whitespace/ui";
-import { ThemeProvider as NavigationThemeProvider, Stack } from "expo-router";
+import { ThemeProvider as NavigationThemeProvider, Stack, usePathname } from "expo-router";
 import { useLocale } from "expo-router/react-navigation";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
@@ -207,7 +207,10 @@ function Navigation() {
   // plain cover lies over the tabs, so they do not flash up before onboarding.
   const onboarding = needsOnboarding(state);
   const signedIn = state.status === "signed_in" && !onboarding;
-  const loading = state.status === "loading";
+  // The cost page reads nothing of this device, so the cover leaves it be:
+  // a link to it does not wait for the client core.
+  const pathname = usePathname();
+  const loading = state.status === "loading" && pathname !== "/costs";
   const covered = useRef<ComponentRef<typeof View>>(null);
   // `aria-hidden` hides the tabs from screen readers but leaves their links
   // in the focus order. `inert` takes them out of both. React Native Web
@@ -296,7 +299,7 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "likers.title" }) }}
         />
       </Stack.Protected>
-      <Stack.Protected guard={signedIn}>
+      <Stack.Protected guard={signedIn} redirectTo="/">
         <Stack.Screen
           name="edit-profile"
           options={{ title: intl.formatMessage({ id: "editProfile.title" }) }}
@@ -311,7 +314,7 @@ function Routes({
       {/* Any signed-in device can sign out, also during onboarding: a hub
           that no longer accepts the device's key stops the profile step.
           The export and the deletion open from the same screen. */}
-      <Stack.Protected guard={withAccount}>
+      <Stack.Protected guard={withAccount} redirectTo="/">
         <Stack.Screen
           name="account"
           options={{ title: intl.formatMessage({ id: "account.title" }) }}
@@ -325,6 +328,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "deleteAccount.title" }) }}
         />
       </Stack.Protected>
+      {/* The platform's costs are public: open in every state. A guard
+          that closes falls back to the first open route by name, which
+          would be this one, so the guards above name "/" instead. */}
+      <Stack.Screen name="costs" options={{ title: intl.formatMessage({ id: "costs.title" }) }} />
     </Stack>
   );
 }

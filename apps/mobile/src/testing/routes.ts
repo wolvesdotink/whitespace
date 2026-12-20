@@ -9,6 +9,7 @@ import HomeScreen from "../app/(tabs)/index";
 import MessagesScreen from "../app/(tabs)/messages";
 import ProfileScreen from "../app/(tabs)/profile";
 import AccountScreen from "../app/account";
+import CostsScreen from "../app/costs";
 import DeleteAccountScreen from "../app/delete-account";
 import EditProfileScreen from "../app/edit-profile";
 import ExportDataScreen from "../app/export-data";
@@ -32,6 +33,7 @@ export const ROUTES = {
   "u/[handle]": AccountPageScreen,
   "likes/[post]": LikersScreen,
   account: AccountScreen,
+  costs: CostsScreen,
   "export-data": ExportDataScreen,
   "delete-account": DeleteAccountScreen,
   welcome: WelcomeScreen,

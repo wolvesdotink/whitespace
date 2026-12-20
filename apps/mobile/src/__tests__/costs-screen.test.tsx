@@ -1,0 +1,265 @@
+// The public cost page through the screen: what a reader sees of each
+// month, of an empty ledger and of every failure, in English and German.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { ThemeProvider } from "@whitespace/ui";
+import { Stack } from "expo-router";
+import { fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
+import { IntlProvider } from "react-intl";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { CostsScreen } from "../costs/CostsScreen";
+import { type CostPage, parseCostPage } from "../costs/months";
+import { CostStore } from "../costs/store";
+import type { Outcome } from "../session/controller";
+import type { Problem } from "../session/problems";
+import { EMPTY_LEDGER, november, page, plainMonth, type WireMonths } from "../testing/costs";
+import { PHONE } from "../testing/screens";
+
+const en = MESSAGES.en;
+const de = MESSAGES.de;
+
+/** Plain spaces for the narrow and no-break spaces of formatted amounts. */
+const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, " ");
+
+/** What the hub answers: a page as it writes it, or a problem the read ends in. */
+type Reply = WireMonths | Problem;
+
+/**
+ * Renders the page over a reader that answers each request with
+ * `reply(before)` through the app's own parser. The reader of the hub, its
+ * request and its problems are tested in costs-months.test.ts.
+ */
+async function renderCosts(reply: (before: string | null) => Reply, locale: "en" | "de" = "en") {
+  const seen: (string | null)[] = [];
+  const store = new CostStore(async (before): Promise<Outcome<CostPage>> => {
+    seen.push(before);
+    const answer = reply(before);
+    if ("kind" in answer) return { ok: false, problem: answer };
+    const page = parseCostPage(answer);
+    return page === null ? { ok: false, problem: { kind: "server" } } : { ok: true, value: page };
+  });
+  await renderRouter(
+    {
+      _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+      index: () => (
+        <SafeAreaProvider initialMetrics={PHONE}>
+          <IntlProvider locale={locale} messages={MESSAGES[locale]}>
+            <ThemeProvider scheme="light">
+              <CostsScreen store={store} />
+            </ThemeProvider>
+          </IntlProvider>
+        </SafeAreaProvider>
+      ),
+    },
+    { initialUrl: "/" },
+  );
+  return { seen, store };
+}
+
+const serve = (body: WireMonths) => () => body;
+
+/** The text of every element that matches, with plain spaces. */
+const texts = (element: Parameters<typeof within>[0]) =>
+  within(element)
+    .queryAllByText(/./)
+    .map((node) => {
+      const { children }: { children?: unknown } = node.props;
+      return plain(String(children));
+    });
+
+describe("a month on the cost page", () => {
+  it("shows its total as a heading, its categories, and its accounts at close", async () => {
+    await renderCosts(serve(page([november()])));
+    const month = await screen.findByTestId("cost-month-2026-11");
+    const heading = within(month).getByRole("heading", { name: /November 2026/ });
+    expect(texts(heading)).toEqual(["November 2026", "€5,382.40"]);
+    expect(texts(within(month).getByLabelText("Costs of November 2026 by category"))).toEqual([
+      en["costs.category.infrastructure"],
+      "€162.40",
+      en["costs.category.commentReview"],
+      "€220.00",
+      en["costs.category.salaries"],
+      "€5,000.00",
+    ]);
+    expect(
+      within(month).getByText(
+        "1,200 accounts when the month closed, counted on December 1, 2026: €4.49 per account.",
+      ),
+    ).toBeOnTheScreen();
+    expect(within(month).getByText("Costs last entered on December 3, 2026")).toBeOnTheScreen();
+    // Closed, it shows no entries.
+    expect(within(month).queryByTestId("cost-entered-2026-11")).toBeNull();
+  });
+
+  it("opens what was entered per day, with the correction on its own day", async () => {
+    await renderCosts(serve(page([november()])));
+    const month = await screen.findByTestId("cost-month-2026-11");
+    const toggle = within(month).getByRole("button", {
+      name: "Show what was entered for November 2026",
+    });
+    expect(toggle).toBeCollapsed();
+    await fireEvent.press(toggle);
+    // The list draws a changed row on its next turn.
+    const entered = await screen.findByTestId("cost-entered-2026-11");
+    expect(texts(entered)).toEqual([
+      en["costs.enteredIntro"],
+      "Entered on December 1, 2026",
+      en["costs.category.infrastructure"],
+      "Cost, 1 entry",
+      "€182.40",
+      en["costs.category.commentReview"],
+      "Cost, 1 entry",
+      "€220.00",
+      en["costs.category.salaries"],
+      "Cost, 1 entry",
+      "€5,000.00",
+      "Entered on December 3, 2026",
+      en["costs.category.infrastructure"],
+      "Correction, 1 entry",
+      "-€20.00",
+    ]);
+    const hide = screen.getByRole("button", {
+      name: "Hide what was entered for November 2026",
+    });
+    expect(hide).toBeExpanded();
+    await fireEvent.press(hide);
+    await waitFor(() => expect(screen.queryByTestId("cost-entered-2026-11")).toBeNull());
+  });
+
+  it("says that a month nobody entered costs for is missing, not free", async () => {
+    await renderCosts(
+      serve(
+        page([
+          november(),
+          plainMonth("2026-10", "100"),
+          plainMonth("2026-06", "100"),
+          plainMonth("2026-04", "100"),
+        ]),
+      ),
+    );
+    await screen.findByTestId("cost-month-2026-11");
+    expect(screen.getByText(en["costs.months"])).toBeOnTheScreen();
+    expect(
+      screen.getByText("No costs were entered from July 2026 to September 2026."),
+    ).toBeOnTheScreen();
+    expect(screen.getByText("No costs were entered for May 2026.")).toBeOnTheScreen();
+    expect(screen.queryByText(/No costs were entered for October/)).toBeNull();
+  });
+
+  it("says when the hub did not count the accounts of a month", async () => {
+    await renderCosts(serve(page([plainMonth("2026-10", "100")])));
+    const month = await screen.findByTestId("cost-month-2026-10");
+    expect(within(month).getByText(en["costs.notCounted"])).toBeOnTheScreen();
+    await fireEvent.press(within(month).getByRole("button", { name: /Show what was entered/ }));
+    expect(await screen.findByText("Costs, 2 entries")).toBeOnTheScreen();
+  });
+
+  it("names what the hub does not measure yet, and never as zero", async () => {
+    await renderCosts(serve(page([november()])));
+    await screen.findByTestId("cost-month-2026-11");
+    expect(screen.getByText(en["costs.notYet"])).toBeOnTheScreen();
+    // The one sentence is all: no row, and no amount of zero.
+    expect(screen.queryAllByText(/revenue/i)).toHaveLength(1);
+    expect(screen.queryByText(/(^|[^0-9.,])0\.00/)).toBeNull();
+  });
+
+  it("reads in German, with German amounts, months and days", async () => {
+    await renderCosts(serve(page([november()])), "de");
+    const month = await screen.findByTestId("cost-month-2026-11");
+    expect(texts(within(month).getByRole("heading", { name: /November 2026/ }))).toEqual([
+      "November 2026",
+      "5.382,40 €",
+    ]);
+    expect(
+      within(month).getByText(
+        "1.200 Konten zum Monatsende, gezählt am 1. Dezember 2026: 4,49 € pro Konto.",
+      ),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(de["costs.title"])).toBeOnTheScreen();
+    await fireEvent.press(
+      within(month).getByRole("button", { name: "Einträge für November 2026 zeigen" }),
+    );
+    expect(await screen.findByText("Korrektur, 1 Eintrag")).toBeOnTheScreen();
+    expect(screen.getByText("-20,00 €")).toBeOnTheScreen();
+  });
+});
+
+describe("the cost page in pages", () => {
+  it("reads the next page with the month the hub named", async () => {
+    const { seen } = await renderCosts((before) =>
+      before === "2026-11" ? page([plainMonth("2026-10", "100")]) : page([november()], "2026-11"),
+    );
+    await screen.findByTestId("cost-month-2026-11");
+    await fireEvent.press(screen.getByRole("button", { name: en["costs.loadMore"] }));
+    expect(await screen.findByTestId("cost-month-2026-10")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["costs.loadMore"] })).toBeNull();
+    expect(seen).toEqual([null, "2026-11"]);
+  });
+});
+
+describe("a ledger without months", () => {
+  it("says that no costs were entered yet, not that something failed", async () => {
+    await renderCosts(serve(EMPTY_LEDGER));
+    expect(await screen.findByText(en["costs.emptyTitle"])).toBeOnTheScreen();
+    expect(screen.getByText(en["costs.emptyBody"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+  });
+
+  it("says that the current month shows once it is over", async () => {
+    await renderCosts(serve(page([])));
+    expect(await screen.findByText(en["costs.openTitle"])).toBeOnTheScreen();
+    expect(screen.getByText(en["costs.openBody"])).toBeOnTheScreen();
+  });
+});
+
+describe("a read that fails", () => {
+  it("offline, says so and reads again on Try again", async () => {
+    let online = false;
+    const { seen } = await renderCosts(() =>
+      online ? page([november()]) : { kind: "unreachable" },
+    );
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    online = true;
+    await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+    expect(await screen.findByTestId("cost-month-2026-11")).toBeOnTheScreen();
+    expect(seen).toHaveLength(2);
+  });
+
+  it("at the rate limit, says how long to wait", async () => {
+    // The hub's Retry-After of 120 seconds, read when the answer arrived.
+    const retryAt = Math.floor(Date.now() / 1000) + 120;
+    await renderCosts(() => ({ kind: "rate_limited", retryAt }));
+    expect(await screen.findByText(/Try again in 2 minutes\.$/)).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: en["common.tryAgain"] })).toBeOnTheScreen();
+  });
+
+  it("with a server error, says that Whitespace has a problem", async () => {
+    await renderCosts(() => ({ kind: "server" }));
+    expect(await screen.findByText(en["problem.server"])).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: en["common.tryAgain"] })).toBeOnTheScreen();
+  });
+
+  it("refused by the hub, offers no other try", async () => {
+    await renderCosts(() => ({ kind: "refused" }));
+    expect(await screen.findByText(en["problem.refused"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+  });
+
+  it("on the next page, keeps the months and tries that page again", async () => {
+    let fail = true;
+    await renderCosts((before) =>
+      before === null
+        ? page([november()], "2026-11")
+        : fail
+          ? { kind: "unreachable" }
+          : page([plainMonth("2026-10", "100")]),
+    );
+    await screen.findByTestId("cost-month-2026-11");
+    await fireEvent.press(screen.getByRole("button", { name: en["costs.loadMore"] }));
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    expect(screen.getByTestId("cost-month-2026-11")).toBeOnTheScreen();
+    fail = false;
+    await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+    expect(await screen.findByTestId("cost-month-2026-10")).toBeOnTheScreen();
+  });
+});
