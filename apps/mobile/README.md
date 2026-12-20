@@ -277,6 +277,10 @@ The viewer state, which the client core keeps to verify the account's own posts,
 | A month without a number of accounts | A muted caption in the month, beside the day costs were last entered, and the number with its cost per account in body text where the hub counted it | One sentence in the page's header while no month on screen has a count: calmer panels, but a fourth paragraph above the first month, and a month without a count says nothing once another month has one |
 | The toggle of a month's entries | Short words that fit one line at 360 in both languages, "Show entries" and "Hide entries"; its name for screen readers adds the month and holds the words it shows, so speech input finds it (`PillButton`'s `name`). The pairs of messages stand in `src/i18n/namedLabels.ts`, and `messages.test.ts` checks each in each catalogue; `PillButton` only warns in development, so a translation cannot stop the page | The month in the visible label: it wrapped to two lines at 360 and repeated the heading above it |
 | What a screen reader gets of a month | One heading, level 2, that reads the month and its total together; the categories, and each day's entries, as lists labelled with the month | A table: React Native has no table roles on iOS and Android, and on the web a table of two columns adds nothing to a labelled list |
+| Which lists are feeds | Every list `Timeline` draws, people and cost lists too, so the keys work wherever a list is long | A switch per screen, for posts and comments only: one more prop, and the people lists grow as long as a feed |
+| Where the `feed` role sits | On an empty element after the list's header that owns the articles through `aria-owns` | The role on the list's own element: it holds the header and the "more" control, and a feed may hold only articles (axe `aria-required-children`). A wrapper around the rows: the virtualised list measures each row against its parent, so a wrapper below the header shifts every measure by the header's height. Safari's support of `aria-owns` is not checked here |
+| What Page Down does on the last entry with nothing to load | Focus stays, and the page scrolls as the browser scrolls it | Moving on to the control after the list: Control+End does that, and a key that leaves the list without being asked to would surprise |
+| The keys on iOS and Android | None, and the entries carry no role or name there | The roles React Native offers: VoiceOver and TalkBack have no feed navigation, and a name on a native group can change what a touch screen reader focuses |
 
 ## The composer by keyboard
 
@@ -313,6 +317,18 @@ A press that names its own place (a move, "Remove", a language, a pick that fill
 
 The notices of the composer hold no controls.
 
+## Lists by keyboard
+
+On the web, every list `Timeline` draws is a feed after the feed pattern of the WAI-ARIA Authoring Practices: the feed, an account's page, the own profile, the comments, the people lists and the cost page. Each entry is an article that takes focus but is no Tab stop. A post's article is named by its author, where the post shows one, and the start of its text; a notice by its sentence; an entry the screen draws itself, such as a comment, has no name, and a screen reader reads its content. Each article states its place, and the size of the set only once no further page can load; until then the size is unknown.
+
+With focus on an entry or on a control inside it:
+
+- Page Down moves focus to the next entry, Page Up to the one before. On the last entry Page Down reads the next page, as the "more" control does, and moves focus on when the entry arrives, if focus is still in the entry it left. When no further page can load, or reading it failed, Page Down moves no focus and scrolls the page as usual: Control+End reaches the error's "Try again". The list takes a key from the browser only where it acts on it, and never one pressed with Shift, Alt or Meta, so Shift+Page Down still extends a selection.
+- Control+End moves focus to the control Tab reaches after the list (the "more" control, the bar below, or, round the page, the tab bar), Control+Home to the control before it. On a Mac keyboard without these keys, End and Home are fn+Right and fn+Left. A click on a post's text puts focus on its article, without a ring, so Page Down then moves from post to post, as the pattern's own example does.
+- Only an entry listens for these keys, and no entry holds a text field, so a person who types in the composer or in a field below a list never moves focus with them.
+
+Tab is unchanged and still stops at every control of every entry. On iOS and Android nothing changes: no roles, no names, no keys.
+
 ## Not here yet
 
 - Taking a photo with the camera, filters, and editing a photo beyond choosing its frame.
@@ -343,7 +359,8 @@ The notices of the composer hold no controls.
 - A provider learns from which network address an image is fetched, and when; an app that fetches only near the screen still tells it roughly how far a person scrolled. Where the hub runs the provider itself (hosted storage), that provider is the hub. The request names no account, but nothing hides the network address: that takes a proxy, which the app does not have.
 - A refresh of the feed or of a page reads no like again: a post it already shows keeps the state this tab knows, so a like given in another tab or on another device shows only after a reload. Reading them on every refresh would cost a request per page and tell the hub again which posts this account's screens list.
 - When the batch read of likes fails, each post's control says that the app could not check, but not why: a rate limit and a lost connection read the same there.
-- Each post in the feed and on an account page takes three Tab stops, the byline's link, the like control and the link to its comments, so a feed of 50 posts takes about 150; a set of images adds its two buttons. A way to skip to the next post is still missing.
+- Each post in the feed and on an account page still takes three Tab stops, the byline's link, the like control and the link to its comments; a set of images adds its two buttons. Page Down moves past a post (see "Lists by keyboard"), but nothing tells a sighted keyboard user that it does.
+- A comment's article has no name, so a screen reader that lands on it reads it from the start, not its writer first.
 - On the author's list, the total line shows the hub's total until the last page arrives, and then no more than the rows. With 51 likes, one of them by a deleted account on the second page, it says 51 above the first 50 rows and changes to 50 after "Show more accounts", without an announcement. Each value is true when it shows.
 - The home feed has no marker for "you have seen everything new", and runs of one account's posts are not collapsed. The hub's `since` and mark would be a read position kept on the hub (principle 3), so they wait for a decision.
 - The browser keeps its own history and HTTP cache of the pages opened (`/u/<handle>`). The app stores nothing of it, but the browser does. Typing a handle on the Explore tab sends nothing and the app stores none of it; opening the page puts the handle into the address, and so into the browser's history (principle 3).

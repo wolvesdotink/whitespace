@@ -14,6 +14,7 @@ import {
   textPostLayout,
   useSurface,
   useTheme,
+  webElement,
 } from "@whitespace/ui";
 import {
   createContext,
@@ -23,18 +24,20 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { FlatList, Pressable, RefreshControl, View } from "react-native";
+import { FlatList, Platform, Pressable, RefreshControl, View, type ViewProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { FocusTarget } from "../components/focus";
 import type { PostImage } from "../images/read";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
 import type { ImageStore } from "../state/images";
+import { controlBeside, feedMove } from "./feedKeys";
 import { PostImages } from "./PostImages";
 
 /** Who wrote a post, for a timeline that mixes authors, such as the feed. */
@@ -181,6 +184,34 @@ class Nearness {
 
 const NearContext = createContext<Nearness>(new Nearness());
 
+/**
+ * How much of a post's text names it, in graphemes: about one line, enough
+ * to tell posts apart before a screen reader reads on into the post.
+ */
+const NAME_LENGTH = 80;
+
+/** An entry's name for screen readers: its author and the start of its text, as far as it shows them. */
+function nameOf(item: TimelineItem): string | undefined {
+  switch (item.kind) {
+    case "text":
+      return named(item.byline?.name, item.text);
+    case "post":
+      return named(item.byline?.name, item.blocks.find((block) => block.kind === "text")?.text);
+    case "notice":
+      return item.text;
+    case "row":
+      return undefined;
+  }
+}
+
+function named(author: string | undefined, text: string | undefined): string | undefined {
+  const parts = [author, text === undefined ? undefined : excerptOf(text, NAME_LENGTH)];
+  const name = parts.filter((part) => part !== undefined && part !== "").join(", ");
+  return name === "" ? undefined : name;
+}
+
+type KeyEvent = Parameters<NonNullable<ViewProps["onKeyDown"]>>[0];
+
 /** The ids of the posts within `NEAR_BEFORE` and `NEAR_AFTER` of the rows on screen. */
 function nearIds(items: readonly TimelineItem[], window: Window): ReadonlySet<string> {
   if (window === null) return new Set();
@@ -198,6 +229,12 @@ function nearIds(items: readonly TimelineItem[], window: Window): ReadonlySet<st
  * It remembers which long posts are open by item id, above the rows, so a
  * row the list recycles shows the right state. A post that leaves `items`
  * is forgotten and comes back closed.
+ *
+ * On the web the list is a feed of articles, one for each entry, after the
+ * feed pattern of the WAI-ARIA Authoring Practices; see `feedKeys.ts` for
+ * the keys. The feed element sits after the header and owns the articles,
+ * because the list's own element holds the header and the footer too,
+ * which a feed may not.
  */
 export function Timeline({
   header,
@@ -249,6 +286,48 @@ export function Timeline({
   const [nearness] = useState(() => new Nearness());
   const near = useMemo(() => nearIds(items, active ? window : null), [items, active, window]);
   useEffect(() => nearness.set(near), [nearness, near]);
+  const web = Platform.OS === "web";
+  const feedId = useId();
+  const entryId = (index: number) => `${feedId}-${index}`;
+  // Page Down on the last entry waits for the next page here, and the
+  // entry at `index` takes focus when it mounts, if focus is still in `from`.
+  const awaited = useRef<{ readonly index: number; readonly from: HTMLElement } | null>(null);
+  const onEntryKey = (index: number) => (event: KeyEvent) => {
+    const move = feedMove(event);
+    const entry = webElement(event.currentTarget);
+    if (move === null || entry === null) return;
+    // The key is taken from the browser only where it moves focus or
+    // starts the wait for the next page. Otherwise it scrolls as usual.
+    if (move === "previous" || move === "next") {
+      const to = document.getElementById(entryId(move === "next" ? index + 1 : index - 1));
+      if (to !== null) {
+        event.preventDefault();
+        to.focus();
+      } else if (move === "next" && index === items.length - 1) {
+        const loads = more.kind === "idle" && more.load.disabled !== true;
+        if (loads || more.kind === "loading") {
+          event.preventDefault();
+          awaited.current = { index: index + 1, from: entry };
+        }
+        if (loads) more.load.onPress();
+      }
+      return;
+    }
+    const entries = Array.from(document.querySelectorAll<HTMLElement>(`[id^="${feedId}-"]`));
+    const [first, last] = [entries.at(0), entries.at(-1)];
+    if (first === undefined || last === undefined) return;
+    const control = controlBeside(first, last, move);
+    if (control === null) return;
+    event.preventDefault();
+    control.focus();
+  };
+  const arrived = (index: number) => (node: FocusTarget | null) => {
+    const waiting = awaited.current;
+    const element = webElement(node);
+    if (waiting === null || waiting.index !== index || element === null) return;
+    awaited.current = null;
+    if (waiting.from.contains(document.activeElement)) element.focus();
+  };
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
   const inset = (child: ReactElement) => (
     <View
@@ -276,6 +355,15 @@ export function Timeline({
         <Notice
           text={status.message}
           {...(status.retry !== undefined && { action: status.retry })}
+        />
+      )}
+      {web && items.length > 0 && (
+        <View
+          role="feed"
+          aria-label={label}
+          aria-busy={more.kind === "loading"}
+          aria-owns={items.map((_, index) => entryId(index)).join(" ")}
+          style={{ position: "absolute" }}
         />
       )}
     </View>,
@@ -330,8 +418,8 @@ export function Timeline({
         data={items}
         keyExtractor={(item) => item.id}
         extraData={open}
-        renderItem={({ item }) =>
-          inset(
+        renderItem={({ item, index }) => {
+          const entry = (
             <TimelineEntry
               item={item}
               open={open}
@@ -339,9 +427,26 @@ export function Timeline({
               readMore={readMore}
               showLess={showLess}
               images={images?.store}
-            />,
-          )
-        }
+            />
+          );
+          if (!web) return inset(entry);
+          const name = nameOf(item);
+          return inset(
+            <View
+              ref={arrived(index)}
+              id={entryId(index)}
+              role="article"
+              tabIndex={-1}
+              {...(name !== undefined && { "aria-label": name })}
+              aria-posinset={index + 1}
+              aria-setsize={more.kind === "end" ? items.length : -1}
+              onKeyDown={onEntryKey(index)}
+              style={{ borderRadius: theme.radius.panel }}
+            >
+              {entry}
+            </View>,
+          );
+        }}
         onViewableItemsChanged={onViewable}
         viewabilityConfig={VIEWABILITY}
         ListHeaderComponent={listHeader}
