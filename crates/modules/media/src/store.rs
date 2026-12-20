@@ -556,6 +556,20 @@ pub(crate) async fn grant(
             "The object is larger than its role allows.",
         ));
     }
+    // Section 16: the hub issues no grant for a delisted content id. A
+    // grant issued while the content id is being delisted is harmless: the
+    // provider refuses an upload of a content id on its delist list.
+    let delisted: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM media.delisted WHERE content_id = $1)")
+            .bind(&request.object.to_bytes()[..])
+            .fetch_one(pool)
+            .await?;
+    if delisted {
+        return Err(Failure::refuse(
+            Code::Delisted,
+            "The hub delisted this object and issues no grant for it.",
+        ));
+    }
     let account = caller.account();
     let limits = hosted.limits;
     // One call, one snapshot and one provider clock reading, as the
@@ -1477,10 +1491,93 @@ async fn lacks_hints(conn: &mut PgConnection, manifest_id: &ContentId) -> Result
     .await?)
 }
 
+/// The delisted objects of the manifests of `manifest_ids`, as pairs of
+/// manifest id and content id. For [`ws_core::ManifestRecords`].
+pub(crate) async fn delisted(
+    conn: &mut PgConnection,
+    manifest_ids: &[ContentId],
+) -> Result<Vec<(ContentId, ContentId)>, Failure> {
+    let ids: Vec<Vec<u8>> = manifest_ids
+        .iter()
+        .map(|id| id.to_bytes().to_vec())
+        .collect();
+    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT DISTINCT o.manifest_id, o.content_id
+         FROM media.manifest_objects o JOIN media.delisted d USING (content_id)
+         WHERE o.manifest_id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter()
+        .map(|(manifest, object)| {
+            Ok((
+                text::content_id_from_db(manifest)?,
+                text::content_id_from_db(object)?,
+            ))
+        })
+        .collect()
+}
+
+/// Delists every object of the manifest that the post `post_id` names
+/// (section 16), for a moderator's removal that chose it:
+///
+/// 1. Puts each object's content id on the hub's delist list, in one
+///    transaction, so the hub issues no grant for it and every answer that
+///    serves a manifest that lists it names it.
+/// 2. Delists each at the hosted provider with
+///    [`ws_storage::delist_content`], which stops serving it and lists its
+///    bytes for deletion, whatever its leases. With no provider state in
+///    the database it does nothing.
+///
+/// It converges: a post without media, or that its author deleted before,
+/// delists nothing, and a second delivery adds nothing to the list and
+/// delists again at the provider, which changes nothing. A failure at the
+/// provider fails the delivery, and its retry finds the list and delists
+/// at the provider again. The manifest's objects stay listed in
+/// `media.manifest_objects` while the manifest lives, so a retry finds
+/// them.
+pub(crate) async fn delist_post_media(
+    pool: &PgPool,
+    users: &dyn ManifestUsers,
+    post_id: &ContentId,
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    let Some(manifest) = users.post_manifest(&mut tx, post_id).await? else {
+        return Ok(());
+    };
+    let objects: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT DISTINCT content_id FROM media.manifest_objects WHERE manifest_id = $1
+         ORDER BY content_id",
+    )
+    .bind(&manifest.to_bytes()[..])
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO media.delisted (content_id)
+         SELECT c FROM unnest($1::bytea[]) AS c ORDER BY c
+         ON CONFLICT (content_id) DO NOTHING",
+    )
+    .bind(&objects)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    for object in &objects {
+        ws_storage::delist_content(pool, text::content_id_from_db(object)?)
+            .await
+            .map_err(|error| match error {
+                ws_storage::StorageError::Database(error) => Failure::Database(error),
+                other => Failure::Storage(other.to_string()),
+            })?;
+    }
+    Ok(())
+}
+
 /// The display hints of the originals of the manifests `manifest_ids` that
 /// a scan accepted, for [`ws_core::ManifestRecords::image_hints`]. When
 /// scanners of several versions accepted an object, the hints of the one
-/// kept last. Locks nothing.
+/// kept last. A delisted object has none: its blurhash and colour are
+/// derived from bytes the hub no longer shows. Locks nothing.
 pub(crate) async fn image_hints(
     conn: &mut PgConnection,
     manifest_ids: &[ContentId],
@@ -1497,6 +1594,7 @@ pub(crate) async fn image_hints(
          JOIN media.scanned_objects s
            ON s.content_id = o.content_id AND s.size = o.size AND s.media_type = o.media_type
          WHERE o.manifest_id = ANY($1) AND o.role = $2 AND s.verdict = 'accepted'
+           AND NOT EXISTS (SELECT 1 FROM media.delisted d WHERE d.content_id = o.content_id)
          ORDER BY o.manifest_id, o.position, s.kept DESC",
     )
     .bind(&ids)
@@ -1720,6 +1818,8 @@ pub(crate) struct ServedObject {
     /// deadline recorded for the manifest. The provider may have removed
     /// it.
     pub(crate) unconfirmed: bool,
+    /// The hub delisted the object (section 16).
+    pub(crate) delisted: bool,
 }
 
 impl ServedObject {
@@ -1727,13 +1827,13 @@ impl ServedObject {
     /// latest recorded acknowledgement reported the object present and the
     /// hub clock is before the greatest acknowledged retention deadline.
     pub(crate) fn available(&self) -> bool {
-        !self.lost && !self.unconfirmed
+        !self.lost && !self.unconfirmed && !self.delisted
     }
 }
 
-/// A row of `media.manifest_objects`: content id, size, media type, role
-/// and when the object was found lost.
-type ObjectRow = (Vec<u8>, i64, i32, i16, Option<i64>);
+/// A row of `media.manifest_objects`: content id, size, media type, role,
+/// when the object was found lost, and whether the hub delisted it.
+type ObjectRow = (Vec<u8>, i64, i32, i16, Option<i64>, bool);
 
 /// A manifest the hub serves.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1782,8 +1882,9 @@ pub(crate) async fn read(
         return Ok(None);
     }
     let rows: Vec<ObjectRow> = sqlx::query_as(
-        "SELECT content_id, size, media_type, role, lost_at FROM media.manifest_objects
-         WHERE manifest_id = $1 ORDER BY position",
+        "SELECT o.content_id, o.size, o.media_type, o.role, o.lost_at,
+                EXISTS (SELECT 1 FROM media.delisted d WHERE d.content_id = o.content_id)
+         FROM media.manifest_objects o WHERE o.manifest_id = $1 ORDER BY o.position",
     )
     .bind(&manifest_id.to_bytes()[..])
     .fetch_all(&mut *tx)
@@ -1807,7 +1908,7 @@ pub(crate) async fn read(
     }
     let objects = rows
         .into_iter()
-        .map(|(content_id, size, media_type, role, lost_at)| {
+        .map(|(content_id, size, media_type, role, lost_at, delisted)| {
             Ok(ServedObject {
                 content_id: text::content_id_from_db(&content_id)?,
                 size: text::u64_from_db(size)?,
@@ -1817,6 +1918,7 @@ pub(crate) async fn read(
                 provider_id,
                 lost: lost_at.is_some(),
                 unconfirmed: lost_at.is_none() && unconfirmed,
+                delisted,
             })
         })
         .collect::<Result<Vec<_>, Failure>>()?;

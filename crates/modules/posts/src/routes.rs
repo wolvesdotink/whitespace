@@ -135,6 +135,12 @@ pub struct PostView {
     /// image, and never for what the post says or shows. Empty for a post
     /// without media.
     pub display_hints: Vec<DisplayHints>,
+    /// Hub data, outside every signature: the content ids, 66 lowercase
+    /// hex digits each, of the manifest's objects that the hub delisted,
+    /// as of this answer (section 16 of docs/protocol/storage.md). A
+    /// viewer does not show them and deletes its cached copies. Empty for
+    /// a post without media.
+    pub delisted: Vec<String>,
 }
 
 /// The hub's display hints for one image (section 10.4 of
@@ -438,6 +444,7 @@ fn post_views(served: &Served) -> Vec<PostView> {
                 .iter()
                 .map(|(original, hints)| hints_view(original, hints))
                 .collect(),
+            delisted: post.delisted.iter().map(ContentId::to_text).collect(),
         })
         .collect()
 }
@@ -1329,6 +1336,7 @@ mod tests {
                                 received_at: ws_protocol::UnixTime::from_secs(0),
                                 manifest: None,
                                 hints: Vec::new(),
+                                delisted: Vec::new(),
                             })
                             .collect(),
                     },

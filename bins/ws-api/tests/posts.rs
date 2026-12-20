@@ -346,6 +346,7 @@ async fn the_first_publication_request_is_stored_and_verifies_later(pool: PgPool
     assert_eq!(
         names,
         [
+            "delisted",
             "directory",
             "display_hints",
             "manifest",

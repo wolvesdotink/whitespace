@@ -2403,17 +2403,8 @@ impl StateStore for PgStateStore {
             return Err(StorageError::Corrupt("content id lock not taken"));
         };
         hook!(self.hooks, DelistLocked);
-        sqlx::query(
-            "INSERT INTO storage.delisted (content_id) VALUES ($1) ON CONFLICT (content_id) DO NOTHING",
-        )
-        .bind(content_id.to_bytes().to_vec())
-        .execute(&mut *tx)
-        .await?;
         let detached = row.attached.map(|a| a.generation);
-        if let Some(generation) = detached {
-            list_for_deletion(&mut tx, generation).await?;
-        }
-        delete_object_row(&mut tx, content_id).await?;
+        delist_locked(&mut tx, content_id, detached).await?;
         tx.commit().await?;
         Ok(detached)
     }
@@ -2694,6 +2685,74 @@ pub async fn end_account(
     Err(StorageError::Corrupt(
         "rows of an ended account keep appearing",
     ))
+}
+
+/// The atomic step of section 16 on `tx`, which holds the lock of
+/// `content_id`: puts the content id on the delist list, lists the
+/// generation `detached` that was attached under it for deletion, and
+/// removes the object's row.
+async fn delist_locked(
+    tx: &mut Transaction<'static, Postgres>,
+    content_id: ContentId,
+    detached: Option<GenerationId>,
+) -> Result<(), StorageError> {
+    sqlx::query(
+        "INSERT INTO storage.delisted (content_id) VALUES ($1) ON CONFLICT (content_id) DO NOTHING",
+    )
+    .bind(content_id.to_bytes().to_vec())
+    .execute(&mut **tx)
+    .await?;
+    if let Some(generation) = detached {
+        list_for_deletion(tx, generation).await?;
+    }
+    delete_object_row(tx, content_id).await
+}
+
+/// Delists `content_id` at the provider whose state is in the `storage`
+/// schema of `pool`, for the hub, which learns its own delistings from
+/// inside (section 16): the atomic step of
+/// [`Provider::delist`](crate::Provider::delist), in one transaction
+/// under the content id's lock. From its commit on, the provider serves
+/// no new download of the object, refuses every upload of it and reports
+/// it absent to every lease, whatever its leases; the sweep of the
+/// claimed process deletes its bytes.
+///
+/// It needs no claim, and runs in any process that can reach the
+/// database, such as the worker, while the claimed provider serves. It
+/// takes the ownership fence as [`end_account`] does. It cannot end the
+/// claimed process's open downloads at once, as
+/// [`Provider::delist`](crate::Provider::delist) does: a download that
+/// started before the commit stops at its next chunk, when it asks the
+/// state store again, so at most the chunk it is reading and what the
+/// transport has buffered still go out.
+///
+/// It is idempotent: a second call finds the content id on the list and
+/// nothing attached.
+///
+/// Returns false, and changes nothing, if the database has no provider
+/// state, which is so when hosted storage never ran on it. Otherwise it
+/// first applies the migrations of the `storage` schema.
+///
+/// # Errors
+///
+/// [`StorageError::Database`] if the database fails.
+pub async fn delist_content(pool: &PgPool, content_id: ContentId) -> Result<bool, StorageError> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('storage.provider_clock') IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    if !exists {
+        return Ok(false);
+    }
+    ws_core::migrate(pool, SCHEMA, MIGRATIONS).await?;
+    let mut tx = begin_ending(pool).await?;
+    let Some((row, _)) = lock_object(&mut tx, content_id, true).await? else {
+        return Err(StorageError::Corrupt("content id lock not taken"));
+    };
+    let detached = row.attached.map(|a| a.generation);
+    delist_locked(&mut tx, content_id, detached).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// Begins a transaction of [`end_account`] with the ownership fence it

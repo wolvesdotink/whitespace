@@ -1,6 +1,7 @@
-//! The handler of an account deletion.
+//! The handlers of an account deletion and of a moderator's removal that
+//! delists a post's media.
 
-use ws_core::{AccountDeleted, AppState, Delivery, HandlerError, Subscription};
+use ws_core::{AccountDeleted, AppState, Delivery, HandlerError, PostRemoved, Subscription};
 
 use crate::error::Failure;
 use crate::store;
@@ -32,6 +33,31 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                 .account_id()
                 .ok_or("the deletion event names no account")?;
             store::erase(state.pool(), &account)
+                .await
+                .map_err(handler_error)
+        },
+    )
+}
+
+/// The handler of `moderation.post_removed`: for a decision with
+/// `delist_media`, [`store::delist_post_media`]. A removal without it, a
+/// post without media and a post its author deleted before change
+/// nothing.
+pub(crate) fn delist_on_removal() -> Subscription {
+    Subscription::new(
+        "delist_removed_media",
+        |state: AppState, delivery: Delivery<PostRemoved>| async move {
+            if !delivery.event.delist_media {
+                return Ok(());
+            }
+            let post = delivery
+                .event
+                .post()
+                .ok_or("the removal event names no post")?;
+            let users = state
+                .manifest_users()
+                .ok_or("the handler state has no manifest users")?;
+            store::delist_post_media(state.pool(), users, &post)
                 .await
                 .map_err(handler_error)
         },
