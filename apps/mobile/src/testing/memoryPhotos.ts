@@ -7,7 +7,7 @@
 // `@whitespace/crypto/test-png`.
 
 import { createHash } from "node:crypto";
-import { headerSize } from "../images/header";
+import { headerSize } from "@whitespace/crypto/image-header";
 import {
   type EncodedPhoto,
   type PhotoEncoder,

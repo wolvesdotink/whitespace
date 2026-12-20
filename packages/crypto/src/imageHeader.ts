@@ -6,7 +6,7 @@
 /**
  * The most pixels the hub's scan accepts in an image: `HUB_IMAGE_MAX_PIXELS`
  * of `crates/ws-ffi/src/media.rs`, which a test there ties to the scanner's
- * limit. `src/__tests__/image-header.test.ts` reads that line, so the two
+ * limit. `test/image-header.test.ts` reads that line, so the two
  * cannot drift. At 4 bytes a pixel a decoded image of this size takes
  * 256 MiB.
  */

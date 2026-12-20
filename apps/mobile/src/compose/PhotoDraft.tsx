@@ -4,6 +4,7 @@
 // screen reader meet each photo's description before the next photo.
 
 import type { AspectRatioCode } from "@whitespace/crypto";
+import { ratioOf } from "@whitespace/crypto/image-ratio";
 import type { MessageId } from "@whitespace/i18n";
 import { Notice, Photo, PillButton, TextField, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, type Ref, useCallback, useEffect, useRef, useState } from "react";
@@ -13,7 +14,6 @@ import { View } from "react-native";
 import { focus } from "../components/focus";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { ASPECT_CODES, ASPECTS } from "../photos/plan";
-import { ratioOf } from "../session/controller";
 import { postTextMessage } from "../session/problems";
 import type { DraftPhoto } from "../state/draft";
 import type { ComposeProblem, PhotoFault } from "./refusals";

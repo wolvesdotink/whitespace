@@ -1,7 +1,7 @@
 // The session environment of the web build: the WebAssembly client core,
 // IndexedDB for the keys and the hub named by the build.
 
-import { webDecoder } from "../images/webDecoder";
+import { webDecoder } from "@whitespace/crypto/web-decoder";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
 import type { ExportFile } from "./accountExport";
 import { buildHubSettings, readHubConfig } from "./config";

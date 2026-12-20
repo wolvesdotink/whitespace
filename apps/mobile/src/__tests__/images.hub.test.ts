@@ -9,11 +9,11 @@
 
 import type { FetchFunction } from "@whitespace/api-client";
 import * as core from "@whitespace/crypto";
+import { headerSize } from "@whitespace/crypto/image-header";
 import { authorOf, imageAuthor } from "@whitespace/crypto/test-author";
 import { startHub, stopAllHubs, type TestHub } from "@whitespace/crypto/test-hub";
 import { scene } from "@whitespace/crypto/test-png";
 import { IDBFactory } from "fake-indexeddb";
-import { headerSize } from "../images/header";
 import type { ImageDecoder, PostImage } from "../images/read";
 import { type AccountApi, SessionController } from "../session/controller";
 import { storesFor } from "../state/accountStores";
