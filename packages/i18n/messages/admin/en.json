@@ -69,6 +69,7 @@
   "case.decision_ground": "Ground: {ground}",
   "case.law": "Law",
   "case.rule": "Rule: {rule}",
+  "case.delist_media": "The decision orders the post's media taken off the platform (delisted). This cannot be undone.",
   "case.decided": "Decided {decided} by staff id {staff}.",
   "case.post": "The reported post",
   "case.author": "Author's account: {author}",

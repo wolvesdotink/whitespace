@@ -154,6 +154,7 @@ function DecisionPanel({ decision }: { decision: Decision }) {
         {decision.rule != null && (
           <Text>{t("case.rule", { rule: word(t, "category", decision.rule) })}</Text>
         )}
+        {decision.delist_media && <Text>{t("case.delist_media")}</Text>}
         <Quoted label={t("case.explanation")} text={decision.explanation} />
         <Text>
           {t("case.decided", { decided: when(intl, decision.decided_at), staff: decision.staff })}

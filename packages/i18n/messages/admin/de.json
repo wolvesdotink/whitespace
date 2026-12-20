@@ -69,6 +69,7 @@
   "case.decision_ground": "Grund: {ground}",
   "case.law": "Gesetz",
   "case.rule": "Regel: {rule}",
+  "case.delist_media": "Die Entscheidung ordnet an, die Medien des Beitrags von der Plattform zu nehmen (Delisting). Das lässt sich nicht rückgängig machen.",
   "case.decided": "Entschieden {decided} von Staff-ID {staff}.",
   "case.post": "Der gemeldete Beitrag",
   "case.author": "Verfassendes Konto: {author}",
