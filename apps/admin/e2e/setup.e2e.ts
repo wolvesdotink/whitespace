@@ -2,7 +2,8 @@
 // a key made in the page, enrolled by an owner in the test's process, a
 // staff id typed in, the navigation that follows the roles, a second member
 // enrolled from the Staff section and signed in in a profile of their own,
-// given a second role and revoked from that section, a reported post's case
+// given a second role, a second device's key added and revoked, and the
+// member revoked from that section, a reported post's case
 // read from the moderation queue, its photo shown and covered again, the
 // case decided, the staff log read, and a device forgotten again, leaving
 // nothing of the case behind. Every step is walked with the keyboard and
@@ -151,6 +152,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `${admin.ownerId}: Owner`,
     `${staffId} (you): Owner and Moderator`,
   ]);
+  await expect(page.getByTestId("key").filter({ hasText: /, this device$/ })).toHaveCount(1);
   await checkStep(page, "staff list", shoot);
 
   // The owner enrols a second person, who makes a key in a browser profile of their own.
@@ -271,6 +273,78 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await newcomer.reload();
   await expect(newcomer.getByTestId("roles")).toHaveText("Your roles: Moderator and Auditor");
 
+  // The owner adds the key of the member's second device, a profile of its own.
+  const second = await (await newContext()).newPage();
+  await second.goto("/");
+  await second.getByRole("button", { name: en["key.make"] }).click();
+  await expect(heading(second, en["staff_id.title"])).toBeVisible();
+  const secondKey = (await second.getByTestId("public-key").textContent()) ?? "";
+  const newKeys = newRow.getByTestId("key");
+  await expect(newKeys).toHaveCount(1);
+  await page.getByRole("button", { name: `Add a key to ${newId}` }).click();
+  const addField = page.getByRole("textbox", { name: `Public key of the new device of ${newId}` });
+  await expect(addField).toBeVisible();
+  const addSubmit = page.getByRole("button", { name: en["keys.submit"] });
+  await addField.fill("not a key");
+  await addSubmit.click();
+  await expect(newRow.getByText(en["enrol.error.key"])).toBeVisible();
+  await addField.fill(secondKey);
+  await checkStep(page, "add key", shoot);
+  await addSubmit.click();
+  const addQuestion = page.getByText(`Add this key to ${newId}?`, { exact: false });
+  await expect(addQuestion.locator("..")).toBeFocused();
+  await expect(addQuestion).toContainText("They hold Moderator and Auditor.");
+  await checkStep(page, "add key question", shoot);
+  await page.getByRole("button", { name: en["keys.confirm_add"] }).click();
+  await expectAnnounced(page, "announcement", en["keys.added"]);
+  await expect(newKeys).toHaveCount(2);
+  await expect(newRow).toBeFocused();
+  await checkStep(page, "staff list with keys", shoot);
+  // The second device signs in with the member's staff id.
+  await second.getByRole("textbox", { name: en["staff_id.label"] }).fill(newId);
+  await second.getByRole("button", { name: en["staff_id.submit"] }).click();
+  await expect(heading(second, en["home.title"])).toBeVisible();
+  const secondShort = /[0-9a-f]{8}/.exec(
+    (await second.getByTestId("own-key").textContent()) ?? "",
+  )?.[0];
+  if (secondShort === undefined) throw new Error("The second device shows no key.");
+
+  // The owner revokes that key; the hub's answer is held until the busy state shows.
+  const revokeKey = page.getByRole("button", { name: `Revoke key ${secondShort} of ${newId}` });
+  await revokeKey.click();
+  const revokeKeyQuestion = page.getByText(`Revoke key ${secondShort} of ${newId}?`, {
+    exact: false,
+  });
+  await expect(revokeKeyQuestion.locator("..")).toBeFocused();
+  await expect(revokeKeyQuestion).toHaveText(
+    `Revoke key ${secondShort} of ${newId}? ${en["keys.revoke_facts"]}`,
+  );
+  await page.getByRole("button", { name: en["change.cancel"] }).click();
+  await expect(revokeKey).toBeFocused();
+  await revokeKey.click();
+  await checkStep(page, "revoke key question", shoot);
+  let releaseKey = () => {};
+  const keyHeld = new Promise<void>((resolve) => {
+    releaseKey = resolve;
+  });
+  await page.route("**/staff/keys/*", async (route) => {
+    await keyHeld;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: en["keys.confirm_revoke"] }).click();
+  await expect(page.getByRole("button", { name: en["keys.revoking"] })).toBeDisabled();
+  releaseKey();
+  await expectAnnounced(page, "announcement", en["keys.revoked"]);
+  await page.unroute("**/staff/keys/*");
+  await expect(newKeys).toHaveCount(1);
+  await expect(newKeys).not.toContainText(secondShort);
+  await expect(newRow).toBeFocused();
+  // The second device's next request is refused, and its app says so.
+  await second.reload();
+  await expect(heading(second, en["staff_id.title"])).toBeVisible();
+  await expect(second.getByText(en["refusal.not_staff"])).toBeVisible();
+  await second.context().close();
+
   // The owner revokes the new member; the hub's answer is held until the busy state shows.
   const revoke = page.getByRole("button", { name: `Revoke ${newId}` });
   await revoke.click();
@@ -304,12 +378,21 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await newcomer.context().close();
   const changeLog = await admin.owner.log();
   if (!changeLog.ok) throw new Error(changeLog.error.message);
+  const secondKeyId = changeLog.data.entries[1]?.resource ?? "";
+  expect(secondKeyId.startsWith(secondShort)).toBe(true);
   expect(
     changeLog.data.entries
-      .slice(0, 2)
+      .slice(0, 4)
       .map(({ action, actor, resource }) => ({ action, actor, resource })),
   ).toEqual(
-    ["revoke_member", "set_roles"].map((action) => ({ action, actor: staffId, resource: newId })),
+    (
+      [
+        ["revoke_member", newId],
+        ["revoke_key", secondKeyId],
+        ["add_key", secondKeyId],
+        ["set_roles", newId],
+      ] as const
+    ).map(([action, resource]) => ({ action, actor: staffId, resource })),
   );
 
   // A post reported as illegal opens a case, which the member reads from the queue.
@@ -505,6 +588,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `Member ${staffId} opened case ${caseId}.`,
     `Member ${staffId} opened case ${caseId}.`,
     `Member ${staffId} revoked member ${newId}.`,
+    `Member ${staffId} revoked key ${secondKeyId}.`,
+    `Member ${staffId} added key ${secondKeyId}.`,
   ];
   const entries = page.getByTestId("entries").getByRole("listitem");
   const seqs = hubLog.data.entries.map(({ seq }) => seq);
