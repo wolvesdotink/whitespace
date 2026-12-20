@@ -133,7 +133,9 @@ describe("PillButton on the web", () => {
     // React reports the error of the render too.
     const quiet = jest.spyOn(console, "error").mockImplementation(() => {});
     await expect(
-      show(<PillButton testID="pill" label="Show entries" name="October 2025" onPress={() => {}} />),
+      show(
+        <PillButton testID="pill" label="Show entries" name="October 2025" onPress={() => {}} />,
+      ),
     ).rejects.toThrow("PillButton");
     quiet.mockRestore();
   });

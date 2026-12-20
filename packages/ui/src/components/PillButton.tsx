@@ -51,7 +51,15 @@ export type PillButtonProps = PillButtonCommon &
  * 44 pt, and its label wraps instead of being cut off.
  */
 export function PillButton(props: PillButtonProps) {
-  const { label, name = label, onPress, variant = "outline", disabled = false, testID, ref } = props;
+  const {
+    label,
+    name = label,
+    onPress,
+    variant = "outline",
+    disabled = false,
+    testID,
+    ref,
+  } = props;
   if (!name.includes(label)) {
     throw new Error(`PillButton "${label}" has a name without its label's words.`);
   }

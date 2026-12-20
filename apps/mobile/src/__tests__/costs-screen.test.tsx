@@ -4,14 +4,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { ThemeProvider } from "@whitespace/ui";
 import { Stack } from "expo-router";
-import {
-  act,
-  fireEvent,
-  renderRouter,
-  screen,
-  waitFor,
-  within,
-} from "expo-router/testing-library";
+import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { CostsScreen } from "../costs/CostsScreen";

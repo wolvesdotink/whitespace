@@ -241,7 +241,10 @@ describe("an answer of the hub", () => {
     ["a month that is no object", { ...page([]), months: [null] }],
     ["categories that are no list", { ...page([]), months: [{ ...november(), categories: null }] }],
     ["entries that are no list", { ...page([]), months: [{ ...november(), entered: "none" }] }],
-    ["a category row that is no object", { ...page([]), months: [{ ...november(), categories: [7] }] }],
+    [
+      "a category row that is no object",
+      { ...page([]), months: [{ ...november(), categories: [7] }] },
+    ],
     ["an entry that is no object", { ...page([]), months: [{ ...november(), entered: [null] }] }],
   ])("refuses %s without throwing", (_, body) => {
     // An untyped copy stands for a hub that breaks its own API, which the types forbid.
@@ -259,10 +262,17 @@ describe("an answer of the hub", () => {
   it.each([
     ["an HTML page", "text/html", "<html><body>Bad gateway</body></html>"],
     ["JSON that does not parse", "application/json", "<html>"],
-  ])("is a problem of Whitespace when a 200 carries %s, as a proxy may send", async (_, type, body) => {
-    const fetch = async () => new Response(body, { status: 200, headers: { "Content-Type": type } });
-    expect(await costReader(HUB, fetch)(null)).toEqual({ ok: false, problem: { kind: "server" } });
-  });
+  ])(
+    "is a problem of Whitespace when a 200 carries %s, as a proxy may send",
+    async (_, type, body) => {
+      const fetch = async () =>
+        new Response(body, { status: 200, headers: { "Content-Type": type } });
+      expect(await costReader(HUB, fetch)(null)).toEqual({
+        ok: false,
+        problem: { kind: "server" },
+      });
+    },
+  );
 });
 
 describe("a read that fails", () => {
