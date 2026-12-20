@@ -149,7 +149,9 @@ const POINTERS = new Map<string | null, Field>([
 export function sentOf(error: ApiError): Sent {
   // An answer that is no problem document of the hub (a gateway's timeout
   // page, a body that does not parse) says nothing of whether the hub
-  // recorded the decision, so it counts as lost, as no answer does.
+  // recorded the decision, so it counts as lost, as no answer does. So
+  // does a server error with no code this mapping knows, such as the hub's
+  // own timeout, which can come after the decision was recorded.
   if (error.kind === "network" || error.kind === "response") return { kind: "lost" };
   if (error.kind === "problem") {
     switch (knownCode(error, moderationProblemCodes)) {
@@ -166,7 +168,9 @@ export function sentOf(error: ApiError): Sent {
       case "post_not_found":
       case "case_not_found":
       case "account_deleted":
+        break;
       case null:
+        if (error.status >= 500) return { kind: "lost" };
         break;
     }
   }

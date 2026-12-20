@@ -133,7 +133,7 @@ test.each<[string, NewDecision, string]>([
   );
 });
 
-function problem(status: number, code: string, pointer: string | null = null): ApiProblem {
+function problem(status: number, code: string | null, pointer: string | null = null): ApiProblem {
   const members = { type: "about:blank", title: null, detail: null, instance: null, block: null };
   return new ApiProblem(status, { ...members, objects: null, code, pointer }, {}, new Headers());
 }
@@ -145,6 +145,7 @@ test.each<[string, ApiError, Sent]>([
     new ApiResponseError(504, "unexpected_content_type", new Headers()),
     { kind: "lost" },
   ],
+  ["own timeout, a 503 problem without a code", problem(503, null), { kind: "lost" }],
   ["case_closed", problem(409, "case_closed"), { kind: "closed" }],
   ...(["explanation", "ground", "law", "rule", "delist_media"] as const).map(
     (field): [string, ApiError, Sent] => [
