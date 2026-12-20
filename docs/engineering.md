@@ -59,6 +59,17 @@ A test name is a sentence about what the code does, and the test proves that sen
 
 Example: `a_route_without_a_class_stops_the_start` in `bins/ws-api/tests/rate_limit.rs`. Tests must be deterministic: no wall clock, no fixed sleep followed by an assertion. Wait for the state you expect with a deadline, as the tests in `crates/ws-core/tests` do.
 
+### No more tests than the behaviour needs
+
+A test costs time on every run and reading on every change, so each test must earn its place.
+
+- One test per behaviour, at the cheapest level that can show it: a unit test before a test with a database, that before a test against the hub, that before a browser test. A browser test is for what only a browser shows.
+- Add a case to an existing test before you write a new one. Tests that differ only in their input are one test over a list of cases.
+- When a change makes a test dead, or a duplicate of another, delete it in the same change.
+- A review finding gets a test when the behaviour was wrong. A finding about words gets none.
+- A README states decisions and what a reader needs. It does not state numbers or cases that each need a test to stay true.
+- A pull request says how many lines of tests and of source it adds. Where the tests are more than twice the source, it says why.
+
 ## Prove it on the real thing
 
 Mocks agree with your assumptions. The integration tests run against a real Postgres, the client tests in `packages/crypto` run against a real hub process (`bins/ws-api/examples/test_hub.rs`, CI job `client-e2e`), the browser suite in `apps/mobile/e2e` runs the exported web build in Chromium against the same hub, and the WebAssembly module in `packages/crypto` is rebuilt from source in CI and compared byte for byte (`crypto-wasm-build`).
