@@ -315,6 +315,19 @@ it("shows which photo it uploads, in a line a screen reader is not interrupted b
   expect(add()).toBeEnabled();
 });
 
+it("counts no photo past the last once every upload is held", async () => {
+  const { memory, photos } = await setup();
+  await pick(photos, picked("a.png", 1), picked("b.png", 2));
+  // The core reports "uploading, 2 of 2 held" after the last upload.
+  memory.publishSteps({ kind: "hang", at: "uploaded" });
+  await fireEvent.press(post());
+  expect(await screen.findByTestId("compose-progress")).toHaveTextContent(
+    "Uploading photo 2 of 2…",
+  );
+  await fireEvent.press(button(en["compose.stop"]));
+  expect(add()).toBeEnabled();
+});
+
 it("offers no photos where the platform has no picker", async () => {
   const memory = memoryApi();
   rendered.push(memory.api);
