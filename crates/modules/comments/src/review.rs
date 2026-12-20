@@ -71,9 +71,14 @@
 //!   ask about the same comment again, which converges: the first verdict
 //!   recorded stays. A worker that dies leaves its claims, which run out
 //!   after [`LEASE`].
-//! - A reviewer whose failures do not depend on the comment uses up no
-//!   comment, but with a probability of at most 0.1 to the power of
-//!   [`MAX_COUNTED_FAILURES`].
+//! - A reviewer whose calls fail with a chance p, independent of the
+//!   comment and of each other, uses up a comment with a chance of at
+//!   most p to the power of 9 while rounds keep up with the queue: the
+//!   comment must fail every review for [`GIVE_UP_AFTER`] seconds, which
+//!   the back-off fills with 9 reviews, and [`MAX_COUNTED_FAILURES`] of
+//!   them must come while at most one first review in
+//!   [`HEALTH_ONE_FAILURE_IN`] fails. A queue that lags behind can leave
+//!   room for fewer reviews, never fewer than [`MAX_COUNTED_FAILURES`].
 //! - Comments the reviewer never answers leave a busy hub while they are
 //!   fewer than one in ten of the comments it receives: their retries add
 //!   nothing to the health, so each leaves
@@ -152,7 +157,7 @@ pub(crate) const MAX_COUNTED_FAILURES: u32 = 5;
 pub(crate) const GIVE_UP_AFTER: u64 = 3600;
 
 /// How many minutes of the hub clock the reviewer's health covers: the
-/// current minute and the ones before it.
+/// current minute and the ones before it, so between 4 and 5 minutes.
 pub(crate) const HEALTH_WINDOW_MINUTES: u64 = 5;
 
 /// How many verdicts of first reviews the window needs before a failure
