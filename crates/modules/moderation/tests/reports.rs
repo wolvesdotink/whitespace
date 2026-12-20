@@ -1620,6 +1620,12 @@ async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_acco
             .await
             .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(complainants, [None]);
+    // A complaint after the deletion is refused, as a report is.
+    let (status, refused) = site.complain(ada, &complaint).await;
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (StatusCode::GONE, Some("account_deleted"))
+    );
     // The case still holds both reports, the notice of the deleted
     // reporter and their complaint.
     let (_, case) = site
