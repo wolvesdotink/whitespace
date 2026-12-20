@@ -638,6 +638,29 @@ test("a refused file whose description held focus hands it on to the next photo 
   await expect(add).toHaveText(text("compose.addMorePhotos"));
 });
 
+test("a click into the description of a photo that is then refused counts as focus from the keyboard, and hands focus to Add more photos", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  // Large files first, so the broken one's copy comes last, after the click.
+  const large = [0, 1, 2, 3].map((i) => ({
+    name: `large-${i + 1}.png`,
+    mimeType: "image/png",
+    buffer: Buffer.from(scene(3000, 2000, i)),
+  }));
+  await pick(page, [...large, BROKEN]);
+  const description = page.getByLabel("Description of Photo 5 of 5", { exact: true });
+  await description.click();
+  await expect(description).toBeFocused();
+  await expect(
+    page
+      .getByTestId("compose-refused")
+      .getByText(text("compose.refused.undecodable", { name: BROKEN.name })),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("compose-add-photos")).toBeFocused();
+});
+
 test("a photo of an earlier pick refused after a new frame hands focus to Add more photos", async ({
   page,
 }) => {
