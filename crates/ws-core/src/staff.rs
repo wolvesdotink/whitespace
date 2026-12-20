@@ -38,7 +38,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use tracing::error;
 use utoipa::ToSchema;
 use ws_protocol::KeyId;
@@ -178,6 +178,95 @@ pub trait StaffRequestVerifier: Send + Sync + 'static {
         request: UnverifiedRequest<'a>,
         permission: Option<Permission>,
     ) -> StaffVerifyFuture<'a>;
+}
+
+/// What a staff action did: the closed set of action names of the staff
+/// log. A module that logs a new kind of action adds it here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StaffAction {
+    /// The hub enrolled the first owner from its setting.
+    EnrolFirstOwner,
+    /// An owner enrolled a staff member.
+    EnrolMember,
+    /// An owner added a staff key to a member.
+    AddKey,
+    /// An owner set a member's roles.
+    SetRoles,
+    /// An owner revoked a staff key.
+    RevokeKey,
+    /// An owner revoked a member with all their keys.
+    RevokeMember,
+}
+
+impl StaffAction {
+    /// Every action, in declaration order.
+    pub const ALL: &'static [StaffAction] = &[
+        StaffAction::EnrolFirstOwner,
+        StaffAction::EnrolMember,
+        StaffAction::AddKey,
+        StaffAction::SetRoles,
+        StaffAction::RevokeKey,
+        StaffAction::RevokeMember,
+    ];
+
+    /// The stable name of the action, as the log stores and answers it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            StaffAction::EnrolFirstOwner => "enrol_first_owner",
+            StaffAction::EnrolMember => "enrol_member",
+            StaffAction::AddKey => "add_key",
+            StaffAction::SetRoles => "set_roles",
+            StaffAction::RevokeKey => "revoke_key",
+            StaffAction::RevokeMember => "revoke_member",
+        }
+    }
+}
+
+/// What a staff action was done to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StaffResource {
+    /// A staff member.
+    Staff(StaffId),
+    /// A staff key.
+    Key(KeyId),
+}
+
+impl StaffResource {
+    /// The id's bytes: 16 for a staff id, 32 for a key id.
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            StaffResource::Staff(staff) => staff.as_bytes(),
+            StaffResource::Key(key) => key.as_bytes(),
+        }
+    }
+}
+
+/// One entry of the staff log: who did what to which resource. The log
+/// adds the time and the hash chain. An entry never holds content or key
+/// material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StaffLogEntry {
+    /// The staff member who acted, or `None` for the hub itself.
+    pub actor: Option<StaffId>,
+    /// What they did.
+    pub action: StaffAction,
+    /// What they did it to.
+    pub resource: StaffResource,
+}
+
+/// A future returned by [`StaffLog::append`].
+pub type StaffLogFuture<'a> = Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + 'a>>;
+
+/// The staff log, which the staff module implements: every staff action
+/// writes one entry, on the transaction of the change it records, so the
+/// entry commits with the change or not at all.
+pub trait StaffLog: Send + Sync + 'static {
+    /// Appends `entry` on `conn`, which must be inside the transaction of
+    /// the change. It waits for other appends to commit, so the caller
+    /// takes it after its own row locks.
+    fn append<'a>(&'a self, conn: &'a mut PgConnection, entry: StaffLogEntry)
+    -> StaffLogFuture<'a>;
 }
 
 /// The extractor for routes that require a staff request whose signer
