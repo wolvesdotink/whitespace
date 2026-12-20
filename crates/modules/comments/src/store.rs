@@ -981,10 +981,11 @@ type DueRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>, i64, i32);
 /// they became due, from the index `comments_waiting`, and nothing else
 /// of the queue: how many comments wait and are not due does not change
 /// its cost, apart from the index entries of rows that left the queue,
-/// which it passes until autovacuum removes them. Among those rows it takes each account's first before any
-/// account's second, and within one turn the order they became due. With
-/// `candidates` at [`CANDIDATES`](crate::review::CANDIDATES), the rows
-/// hold at least `limit` accounts whenever that many have due comments.
+/// which it passes until autovacuum removes them. Among those rows it
+/// takes each account's first before any account's second, and within
+/// one turn the order they became due. With `candidates` at
+/// [`CANDIDATES`](crate::review::CANDIDATES), the rows hold at least
+/// `limit` accounts whenever that many have due comments.
 ///
 /// Rows another statement is claiming are skipped, not waited for, and
 /// the next rows in turn are taken instead. A row claimed since this
