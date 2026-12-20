@@ -506,3 +506,107 @@ fn comments_verify_as_the_vectors_say_against_signed_answers() {
         );
     }
 }
+
+#[test]
+fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
+    const VECTORS: &str = include_str!("../../ws-protocol/tests/vectors/stories-v1.json");
+    let v: Value = serde_json::from_str(VECTORS).unwrap();
+    let key = |name: &str| {
+        let seed: [u8; 32] = unhex(v["keys"][name]["seed"].as_str().unwrap())
+            .try_into()
+            .unwrap();
+        SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &seed)
+    };
+    let (media, device) = (key("hub-media"), key("creator"));
+    let cases = v["stories"].as_array().unwrap();
+    let text = cases.iter().find(|c| c["name"] == "text").unwrap();
+    // The story's result at the system time `at`, for a state that learned
+    // the hub's keys and pinned the account at `answered`, with answers
+    // made at that time.
+    let verify = |case: &Value, answered: u64, at: u64| {
+        let revoked_at = case["directory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["key"] == "creator")
+            .unwrap()["revoked_at"]
+            .as_u64();
+        let answers = CommentAnswers::build(&media, None, &device, revoked_at, answered);
+        let state = ViewerState::new(&answers.hub_root_key).unwrap();
+        for certificate in &answers.hub_key_certificates {
+            state
+                .add_hub_key_certificate(certificate, answered)
+                .unwrap();
+        }
+        state
+            .pin_root_key(
+                answers.account.as_bytes(),
+                &answers.root_key_statement,
+                answered,
+            )
+            .unwrap();
+        state.verify_story(
+            &unhex(case["record"].as_str().unwrap()),
+            &unhex(case["story"].as_str().unwrap()),
+            vec![answers.standing],
+            answers.account.as_bytes(),
+            at,
+        )
+    };
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let now = case["now"].as_u64().unwrap();
+        let expected = &case["expected"];
+        let result = verify(case, now, now);
+        // Images wait for the hub to serve their manifests; only what the
+        // payload refuses before that keeps its code.
+        let refused = match expected["code"].as_str() {
+            Some(code @ ("malformed" | "unsupported_block")) => Some(code),
+            _ if !case["manifest"].is_null() => Some("image_story_not_supported"),
+            code => code,
+        };
+        if let Some(refused) = refused {
+            assert_eq!(code(result).as_str(), refused, "{name}");
+            continue;
+        }
+        let shown = result.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let fields = &expected["contents"];
+        assert_eq!(shown.story_id_text, expected["id"], "{name}");
+        assert_eq!(
+            Some(shown.expires_at),
+            expected["expires_at"].as_u64(),
+            "{name}"
+        );
+        assert_eq!(shown.published_at + 86_400, shown.expires_at, "{name}");
+        assert_eq!(shown.account_text, fields["account"], "{name}");
+        assert_eq!(
+            Some(shown.created_at),
+            fields["created_at"].as_u64(),
+            "{name}"
+        );
+        assert_eq!(
+            shown.language.as_deref(),
+            fields["language"].as_str(),
+            "{name}"
+        );
+        assert_eq!(shown.text, fields["content"]["text"], "{name}");
+        assert!(!shown.paid_partnership, "{name}");
+    }
+    // The text story by the viewer's clock: shown until the skew before
+    // its end, refused from then on, also once the clock is set back,
+    // because the floor the answers raised stays.
+    let end = text["expected"]["expires_at"].as_u64().unwrap();
+    for (label, answered, at, live) in [
+        ("the last second", end - 301, end - 301, true),
+        ("within the skew", end - 300, end - 300, false),
+        ("past its end", end + 1, end + 1, false),
+        ("a clock set back after the end", end - 300, NOW, false),
+    ] {
+        let result = verify(text, answered, at);
+        if live {
+            assert!(result.is_ok(), "{label}: {result:?}");
+        } else {
+            assert_eq!(code(result), ErrorCode::Expired, "{label}");
+        }
+    }
+}

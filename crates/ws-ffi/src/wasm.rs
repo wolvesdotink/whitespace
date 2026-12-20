@@ -538,6 +538,22 @@ impl Session {
         .map(SignedComment)
     }
 
+    /// Signs a text story.
+    #[wasm_bindgen(js_name = signStory)]
+    pub fn sign_story(
+        &self,
+        text: &str,
+        language: Option<String>,
+        paid_partnership: bool,
+        created_at: f64,
+    ) -> JsResult<SignedStory> {
+        wrap(
+            self.0
+                .sign_story(text, language, paid_partnership, time(created_at)?),
+        )
+        .map(SignedStory)
+    }
+
     /// Opens a comment this device signed.
     #[wasm_bindgen(js_name = openOwnComment)]
     pub fn open_own_comment(&self, envelope: &[u8], device_time: f64) -> JsResult<VerifiedComment> {
@@ -688,6 +704,26 @@ impl ViewerState {
             comment,
             standings,
             requested_post,
+            time(system_time)?,
+        ))?)
+    }
+
+    /// Verifies one text story of an account's list.
+    #[wasm_bindgen(js_name = verifyStory)]
+    pub fn verify_story(
+        &self,
+        record: &[u8],
+        story: &[u8],
+        standings: Vec<Uint8Array>,
+        requested_account: &[u8],
+        system_time: f64,
+    ) -> JsResult<VerifiedStory> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        VerifiedStory::new(wrap(self.0.verify_story(
+            record,
+            story,
+            standings,
+            requested_account,
             time(system_time)?,
         ))?)
     }
@@ -1033,5 +1069,115 @@ impl VerifiedComment {
     #[wasm_bindgen(getter)]
     pub fn text(&self) -> String {
         self.comment.text.clone()
+    }
+}
+
+/// A signed text story.
+#[wasm_bindgen]
+pub struct SignedStory(crate::SignedStory);
+
+#[wasm_bindgen]
+impl SignedStory {
+    /// The envelope.
+    #[wasm_bindgen(getter)]
+    pub fn envelope(&self) -> Vec<u8> {
+        self.0.envelope.clone()
+    }
+
+    /// The story id, 33 bytes.
+    #[wasm_bindgen(getter, js_name = storyId)]
+    pub fn story_id(&self) -> Vec<u8> {
+        self.0.story_id.clone()
+    }
+
+    /// The story id in hex.
+    #[wasm_bindgen(getter, js_name = storyIdText)]
+    pub fn story_id_text(&self) -> String {
+        self.0.story_id_text.clone()
+    }
+
+    /// The JSON body.
+    #[wasm_bindgen(getter)]
+    pub fn body(&self) -> String {
+        self.0.body.clone()
+    }
+}
+
+/// A verified text story, with its times checked by [`number`].
+#[wasm_bindgen]
+pub struct VerifiedStory {
+    story: crate::VerifiedStory,
+    created_at: f64,
+    received_at: f64,
+    published_at: f64,
+    expires_at: f64,
+}
+
+impl VerifiedStory {
+    fn new(story: crate::VerifiedStory) -> JsResult<Self> {
+        Ok(Self {
+            created_at: number(story.created_at)?,
+            received_at: number(story.received_at)?,
+            published_at: number(story.published_at)?,
+            expires_at: number(story.expires_at)?,
+            story,
+        })
+    }
+}
+
+#[wasm_bindgen]
+impl VerifiedStory {
+    /// The story id in hex.
+    #[wasm_bindgen(getter, js_name = storyIdText)]
+    pub fn story_id_text(&self) -> String {
+        self.story.story_id_text.clone()
+    }
+
+    /// The creator's account id in hex.
+    #[wasm_bindgen(getter, js_name = accountText)]
+    pub fn account_text(&self) -> String {
+        self.story.account_text.clone()
+    }
+
+    /// When the creator's device says it made the story.
+    #[wasm_bindgen(getter, js_name = createdAt)]
+    pub fn created_at(&self) -> f64 {
+        self.created_at
+    }
+
+    /// When the hub received the story, from its record.
+    #[wasm_bindgen(getter, js_name = receivedAt)]
+    pub fn received_at(&self) -> f64 {
+        self.received_at
+    }
+
+    /// When the hub published the story, from its record.
+    #[wasm_bindgen(getter, js_name = publishedAt)]
+    pub fn published_at(&self) -> f64 {
+        self.published_at
+    }
+
+    /// When the story ends.
+    #[wasm_bindgen(getter, js_name = expiresAt)]
+    pub fn expires_at(&self) -> f64 {
+        self.expires_at
+    }
+
+    /// The language tag, if any.
+    #[wasm_bindgen(getter)]
+    pub fn language(&self) -> Option<String> {
+        self.story.language.clone()
+    }
+
+    /// Whether the story carries the paid-partnership label.
+    #[wasm_bindgen(getter, js_name = paidPartnership)]
+    pub fn paid_partnership(&self) -> bool {
+        self.story.paid_partnership
+    }
+
+    /// The text.
+    #[wasm_bindgen(getter)]
+    pub fn text(&self) -> String {
+        self.story.text.clone()
     }
 }

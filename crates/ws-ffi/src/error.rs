@@ -12,7 +12,8 @@ macro_rules! codes {
         /// `docs/protocol/identity.md`, `posts.md` or `directory.md` defines
         /// means what the document says. The publish codes are those of
         /// section 18 of `docs/protocol/posts.md`, and
-        /// `media_type_not_supported` is that of the hub's media module.
+        /// `media_type_not_supported` is that of the hub's media module,
+        /// `image_story_not_supported` that of its stories module.
         /// The rest are this crate's own.
         ///
         /// The set is closed on purpose: a binding generator maps it to one
@@ -129,6 +130,11 @@ codes! {
     /// answers a manifest with it `media_type_not_supported`.
     MediaTypeNotSupported => "media_type_not_supported",
 
+    // Codes of the hub's stories module.
+    /// A story shows an image. Neither the hub nor this crate handles
+    /// image stories yet.
+    ImageStoryNotSupported => "image_story_not_supported",
+
     // Codes of this crate.
     /// An argument has the wrong length or form, such as an account id
     /// that is not 16 bytes or a key that is not an encoded ML-DSA key.
@@ -224,6 +230,7 @@ impl From<ws_protocol::Error> for ClientError {
             E::MissingSignature => ErrorCode::MissingSignature,
             E::Replayed => ErrorCode::Replayed,
             E::Signing => ErrorCode::SigningFailed,
+            E::UnsupportedBlock => ErrorCode::UnsupportedBlock,
             _ => ErrorCode::Unexpected,
         };
         Self::new(code)
@@ -327,6 +334,7 @@ mod tests {
             E::MissingSignature,
             E::Replayed,
             E::Signing,
+            E::UnsupportedBlock,
         ] {
             assert_eq!(ClientError::from(error).code().as_str(), error.code());
         }

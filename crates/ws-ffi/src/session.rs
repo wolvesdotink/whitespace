@@ -8,14 +8,17 @@ use ws_protocol::comment::Comment;
 use ws_protocol::identity::{
     Audience, DEVICE_KEY_ALGORITHM, HttpRequest, RequestSignature, SignOut, SignedDeviceCertificate,
 };
-use ws_protocol::post::{DirectoryAnswers, KeyStatus, LanguageTag};
+use ws_protocol::post::{DirectoryAnswers, KeyStatus, LanguageTag, TextBlock};
+use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ProviderId, UnixTime, VerifiedManifest};
 
 use crate::encoding::{self, base64url, hex};
 use crate::error::{ErrorCode, Result};
 use crate::media::{self, PostDraft};
 use crate::stored::{self, Kind};
-use crate::{SignedComment, SignedManifest, SignedPost, SignedStatement, VerifiedComment};
+use crate::{
+    SignedComment, SignedManifest, SignedPost, SignedStatement, SignedStory, VerifiedComment,
+};
 
 /// A device key and the one account and hub it acts for.
 ///
@@ -465,6 +468,48 @@ impl Session {
             comment_id: id.to_bytes().to_vec(),
             comment_id_text: id.to_text(),
             body: format!("{{\"comment\":\"{}\"}}", base64url(&envelope)),
+            envelope,
+        })
+    }
+
+    /// Builds and signs a text story (stories protocol, section 7) and
+    /// returns the envelope, the story id and the JSON body of
+    /// `PUT /stories/{story_id}`. `created_at` is the device's clock: the
+    /// hub publishes the story only while its clock is less than 300
+    /// seconds past it, so sign a story when it is sent and sign it anew
+    /// after the hub refuses it with `expired`.
+    ///
+    /// The hub's publish rule (stories section 10, step 3) runs first, so
+    /// a text the hub would refuse is not signed.
+    ///
+    /// # Errors
+    ///
+    /// [`SignedOut`](ErrorCode::SignedOut),
+    /// [`Malformed`](ErrorCode::Malformed) for an empty text, a text that
+    /// breaks the format rule or a language tag that is not well-formed,
+    /// [`OverLimit`](ErrorCode::OverLimit), the publish codes
+    /// ([`TooLong`](ErrorCode::TooLong) for more than 5000 grapheme
+    /// clusters), and the signing errors.
+    pub fn sign_story(
+        &self,
+        text: &str,
+        language: Option<String>,
+        paid_partnership: bool,
+        created_at: u64,
+    ) -> Result<SignedStory> {
+        let language = language.as_deref().map(LanguageTag::parse).transpose()?;
+        let content = StoryContent::Text(TextBlock::new(text)?);
+        let story = Story::new(self.account, UnixTime::from_secs(created_at), content)?
+            .with_language(language)
+            .with_paid_partnership(paid_partnership);
+        story.check_publishable()?;
+        let signed = self.with_key(|key| Ok(story.sign(key)?))?;
+        let envelope = signed.as_bytes().to_vec();
+        let id = signed.content_id();
+        Ok(SignedStory {
+            story_id: id.to_bytes().to_vec(),
+            story_id_text: id.to_text(),
+            body: format!("{{\"story\":\"{}\"}}", base64url(&envelope)),
             envelope,
         })
     }
