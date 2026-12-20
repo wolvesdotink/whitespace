@@ -8,7 +8,7 @@ import type { MessageId } from "@whitespace/i18n";
 import { Notice, Photo, PillButton, TextField, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, type Ref, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import type { Pressable } from "react-native";
+import type { Pressable, TextInput } from "react-native";
 import { View } from "react-native";
 import { focus } from "../components/focus";
 import { ASPECT_CODES, ASPECTS } from "../photos/plan";
@@ -43,6 +43,8 @@ export type PhotoDraftProps = {
   /** The "Earlier" and "Later" buttons, for a screen that keeps focus on them after a move. */
   earlierRef?: Ref<ComponentRef<typeof Pressable>>;
   laterRef?: Ref<ComponentRef<typeof Pressable>>;
+  /** The description's input, for a screen that moves focus to it. */
+  altRef?: Ref<ComponentRef<typeof TextInput>>;
 };
 
 export function PhotoDraft({
@@ -58,6 +60,7 @@ export function PhotoDraft({
   onRemove,
   earlierRef,
   laterRef,
+  altRef,
 }: PhotoDraftProps) {
   const intl = useIntl();
   const theme = useTheme();
@@ -117,6 +120,7 @@ export function PhotoDraft({
       />
       {fault !== null && <Notice text={intl.formatMessage({ id: FAULTS[fault] })} />}
       <TextField
+        {...(altRef !== undefined && { ref: altRef })}
         testID={`compose-alt-${place}`}
         label={intl.formatMessage({ id: "compose.alt.label" }, { position })}
         hint={intl.formatMessage({ id: "compose.alt.hint" })}

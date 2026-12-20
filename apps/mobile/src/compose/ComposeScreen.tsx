@@ -14,7 +14,7 @@ import {
 import { type IntlShape, useIntl } from "react-intl";
 import { type Pressable, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
-import { focus } from "../components/focus";
+import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
@@ -112,7 +112,10 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const { draft } = storesFor(api);
   const state = useSnapshot(draft);
   const [choosing, setChoosing] = useState(false);
-  const [picking, setPicking] = useState(false);
+  // Whether a pick is open or its copies are being made. A press of "Add
+  // photos" meanwhile does nothing: the button stays enabled, because a
+  // disabled button loses focus on the web.
+  const picking = useRef(false);
   // Whether this tab is the one on screen. A send can end after the person
   // left it, and then must not take them anywhere.
   const here = useRef(false);
@@ -125,20 +128,22 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     }, []),
   );
 
-  // Focus after a change of the photo list: on the moved photo's button,
-  // or, after a removal, on "Add photos", since the removed card is gone.
+  // Focus after a change of the photo list: on the moved photo's button;
+  // after a removal, on "Add photos", since the removed card is gone; after
+  // a pick that fills the draft, on the first new photo's description,
+  // since "Add photos" turns off.
   const addRef = useRef<ButtonRef>(null);
-  const moveRefs = useRef(new Map<string, ButtonRef>());
+  const focusRefs = useRef(new Map<string, FocusTarget>());
   const [focusNext, setFocusNext] = useState<string | null>(null);
   useEffect(() => {
     if (focusNext === null) return;
     setFocusNext(null);
-    const target = focusNext === "add" ? addRef.current : moveRefs.current.get(focusNext);
+    const target = focusNext === "add" ? addRef.current : focusRefs.current.get(focusNext);
     focus(target ?? null);
   }, [focusNext]);
-  const moveRef = (name: string) => (view: ButtonRef | null) => {
-    if (view === null) moveRefs.current.delete(name);
-    else moveRefs.current.set(name, view);
+  const focusRef = (name: string) => (view: FocusTarget | null) => {
+    if (view === null) focusRefs.current.delete(name);
+    else focusRefs.current.set(name, view);
   };
 
   const offered = useMemo(
@@ -193,12 +198,19 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     if (sent && here.current) router.navigate("/profile");
   };
   const pick = async (kit: NonNullable<AccountApi["photos"]>) => {
-    setPicking(true);
+    if (picking.current) return;
+    picking.current = true;
     try {
       const picked = await kit.pick();
-      await draft.addPhotos(picked);
+      const before = draft.getSnapshot().photos.length;
+      const adding = draft.addPhotos(picked);
+      const first = draft.getSnapshot().photos[before];
+      if (first !== undefined && before + picked.length >= MAX_PHOTOS) {
+        setFocusNext(`${first.key}:alt`);
+      }
+      await adding;
     } finally {
-      setPicking(false);
+      picking.current = false;
     }
   };
 
@@ -442,8 +454,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
                 draft.removePhoto(photo.key);
                 setFocusNext("add");
               }}
-              earlierRef={moveRef(`${photo.key}:earlier`)}
-              laterRef={moveRef(`${photo.key}:later`)}
+              earlierRef={focusRef(`${photo.key}:earlier`)}
+              laterRef={focusRef(`${photo.key}:later`)}
+              altRef={focusRef(`${photo.key}:alt`)}
             />
           );
         })}
@@ -457,7 +470,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
                   label={intl.formatMessage({
                     id: photos.length === 0 ? "compose.addPhotos" : "compose.addMorePhotos",
                   })}
-                  disabled={picking || photos.length >= MAX_PHOTOS}
+                  disabled={photos.length >= MAX_PHOTOS}
                   onPress={() => void pick(kit)}
                 />
               </View>

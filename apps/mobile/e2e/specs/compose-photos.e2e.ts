@@ -528,6 +528,44 @@ test("the frame choices work by keyboard, and each photo's buttons name their ph
   await expect.poll(focusedName).toBe("Frame of photo 1");
 });
 
+test("picking by keyboard keeps focus on Add photos, and a pick that fills the post moves it to the first new description", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  const add = page.getByTestId("compose-add-photos");
+  const pickByKey = async (
+    files: readonly { name: string; mimeType: string; buffer: Buffer }[],
+  ) => {
+    const chooser = page.waitForEvent("filechooser");
+    await add.focus();
+    await page.keyboard.press("Enter");
+    await (await chooser).setFiles([...files]);
+  };
+
+  await pickByKey([RIDGE]);
+  await expectDrawn(page, "compose", "Photo 1 of 1, no description yet");
+  await expect(add).toHaveText(text("compose.addMorePhotos"));
+  await expect(add).toBeFocused();
+
+  // A pick of refused files only.
+  await pickByKey([
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("A shopping list") },
+  ]);
+  await expect(
+    page
+      .getByTestId("compose-refused")
+      .getByText(text("compose.refused.notImage", { name: "notes.txt" })),
+  ).toBeVisible();
+  await expect(add).toBeFocused();
+
+  // Thirty more fill the post: "Add more photos" turns off, and focus goes
+  // to the description of the first photo this pick added.
+  await pickByKey(views(30));
+  await expect(add).toBeDisabled();
+  await expect(page.getByLabel("Description of Photo 2 of 31", { exact: true })).toBeFocused();
+});
+
 /** `count` different photos of several shapes, drawn in code. */
 function views(count: number): { name: string; mimeType: string; buffer: Buffer }[] {
   const shapes = [

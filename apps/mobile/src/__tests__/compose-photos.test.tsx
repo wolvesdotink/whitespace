@@ -275,6 +275,23 @@ it("says how many it left out past the limit", async () => {
   expect(add()).toBeDisabled();
 });
 
+it("keeps Add photos on while the chooser is open, and opens no second chooser meanwhile", async () => {
+  const { photos } = await setup();
+  const answer = photos.holdPick();
+  photos.pick(picked("b.png", 2));
+  await fireEvent.press(add());
+  expect(add()).toBeEnabled();
+  await fireEvent.press(add());
+  answer(picked("a.png", 1));
+  expect(await screen.findByLabelText("Photo 1 of 1, no description yet")).toBeOnTheScreen();
+  await waitFor(() => expect(screen.queryByText(en["compose.photo.making"])).toBeNull());
+  // The next press opens a chooser again: it answers with b.png, which the
+  // ignored press left for it.
+  await pick(photos, picked("c.png", 3));
+  expect(screen.getByLabelText("Photo 2 of 2, no description yet")).toBeOnTheScreen();
+  expect(screen.queryAllByLabelText(/^Photo \d of 3/)).toEqual([]);
+});
+
 it("shows a refusal of a photo at that photo", async () => {
   const { memory, photos } = await setup();
   await pick(photos, picked("a.png", 1), picked("b.png", 2));

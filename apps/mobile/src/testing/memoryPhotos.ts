@@ -77,6 +77,19 @@ export function memoryPhotos() {
     pick(...files: PickedPhoto[]) {
       picks.push(files);
     },
+    /**
+     * Keeps the next pick open, as a chooser the person has not closed yet,
+     * until the returned function answers it with `files`.
+     */
+    holdPick(): (...files: PickedPhoto[]) => void {
+      let answer: (files: readonly PickedPhoto[]) => void = () => {};
+      picks.push(
+        new Promise<readonly PickedPhoto[]>((resolve) => {
+          answer = resolve;
+        }),
+      );
+      return (...files) => answer(files);
+    },
     /** Makes the encoder fail on a source of this size, as a decoder that gives up. */
     fail(source: Blob) {
       failing.add(source);

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { type ComponentRef, type Ref, useId, useState } from "react";
 import { Platform, TextInput, type TextInputProps, View } from "react-native";
 import { Icon } from "../icons/Icon";
 import { useSurface } from "../theme/surface";
@@ -33,6 +33,8 @@ export type TextFieldProps = Pick<
   /** Turns the field off while a change is being saved. */
   disabled?: boolean;
   testID?: string;
+  /** The input, for a screen that moves focus to it. */
+  ref?: Ref<ComponentRef<typeof TextInput>>;
 };
 
 type AutoComplete = NonNullable<TextInputProps["autoComplete"]>;
@@ -77,6 +79,7 @@ export function TextField({
   disabled = false,
   testID,
   autoComplete,
+  ref,
   ...input
 }: TextFieldProps) {
   const theme = useTheme();
@@ -107,6 +110,7 @@ export function TextField({
       <Text variant="label">{label}</Text>
       <TextInput
         {...input}
+        ref={ref}
         {...(autoComplete !== undefined && {
           autoComplete: autoCompleteFor(Platform.OS, autoComplete),
         })}
