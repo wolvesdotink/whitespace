@@ -95,26 +95,48 @@ async function scrollUntil(page: Page, id: string): Promise<void> {
 }
 
 /**
- * Fails unless every amount on the page is one line high: its sign, digits
- * and currency stay together, at the width the page has now.
+ * Fails unless every amount on the page is whole: one line high, so its
+ * sign, digits and currency stay together, and inside the content box of
+ * its panel at the width the page has now. Returns how many amounts it
+ * measured, which is every amount on the page: it waits until the list has
+ * laid out each one, as just after the viewport changed.
  */
-async function expectAmountsOnOneLine(page: Page, screen: string): Promise<void> {
+async function expectAmountsWhole(page: Page, screen: string): Promise<number> {
   const amounts = page.getByTestId("cost-amount");
-  expect(await amounts.count()).toBeGreaterThan(0);
-  // Only amounts the list draws: a row it holds but has not laid out yet,
-  // as just after the viewport changed, has no box to measure.
-  const broken = () =>
+  const measure = () =>
     amounts.evaluateAll((elements) =>
-      elements
-        .filter((element) => element.getClientRects().length > 0)
-        .map((element) => {
-          const height = element.getBoundingClientRect().height;
-          const line = Number.parseFloat(getComputedStyle(element).lineHeight);
-          return { text: element.textContent ?? "", height, line };
-        })
-        .filter(({ height, line }) => !(height > 0 && height < 1.5 * line)),
+      elements.map((element) => {
+        const text = element.textContent ?? "";
+        const box = element.getBoundingClientRect();
+        const line = Number.parseFloat(getComputedStyle(element).lineHeight);
+        const panel = element.closest('[data-testid^="cost-month-"]');
+        if (panel === null) return `${text}: outside every month`;
+        if (element.getClientRects().length === 0) return `${text}: not laid out`;
+        if (!(box.height > 0 && box.height < 1.5 * line)) {
+          return `${text}: ${box.height} high, a line is ${line}`;
+        }
+        const outer = panel.getBoundingClientRect();
+        const style = getComputedStyle(panel);
+        const left = outer.left + Number.parseFloat(style.paddingLeft);
+        const right = outer.right - Number.parseFloat(style.paddingRight);
+        if (box.left < left - 0.5 || box.right > right + 0.5) {
+          return `${text}: ${box.left} to ${box.right}, the panel's column ${left} to ${right}`;
+        }
+        return "whole";
+      }),
     );
-  await expect.poll(broken, { message: `amounts on more than one line on ${screen}` }).toEqual([]);
+  let measured: string[] = [];
+  await expect
+    .poll(
+      async () => {
+        measured = await measure();
+        return measured.filter((finding) => finding !== "whole");
+      },
+      { message: `amounts not whole on ${screen}` },
+    )
+    .toEqual([]);
+  expect(measured.length, `amounts on ${screen}`).toBeGreaterThan(0);
+  return measured.length;
 }
 
 /** The cost requests among `sent`, as method, path and whether signed. */
@@ -229,13 +251,28 @@ test.describe("in German", () => {
       page.getByTestId("cost-entered-2025-10").getByText(CORRECTION.de, { exact: true }),
     ).toBeVisible();
     await expectNoHorizontalOverflow(page, "costs");
-    if (page.viewportSize()?.width === 360) await expectAmountsOnOneLine(page, "costs in German");
+    if (page.viewportSize()?.width === 360) {
+      await expectAmountsWhole(page, "costs in German at 360");
+      // 200 percent zoom of 360: September's nine-digit total, 1.239.940,29 €,
+      // goes below its month in body type and stays inside the panel.
+      await page.setViewportSize({ width: 180, height: 780 });
+      await expect(
+        month(page, "2025-09").getByRole("heading", {
+          level: 2,
+          name: "September 2025 1.239.940,29 €",
+        }),
+      ).toBeVisible();
+      await expectAmountsWhole(page, "costs in German at 180");
+      await expectNoHorizontalOverflow(page, "costs in German at 180");
+      await shoot(page, "costs at 180");
+      await page.setViewportSize({ width: 360, height: 780 });
+    }
     await scrollUntil(page, "2024-08");
     await shoot(page, "costs");
   });
 });
 
-test("no amount breaks across lines at 360 wide, nor at 180, where the name keeps its line", async ({
+test("every amount is whole and inside its panel at 360 wide and at 180, where the name keeps its line", async ({
   page,
   shoot,
 }) => {
@@ -245,14 +282,15 @@ test("no amount breaks across lines at 360 wide, nor at 180, where the name keep
     .getByRole("button", { name: text("costs.showEnteredName", { month: "October 2025" }) })
     .click();
   await expect(page.getByTestId("cost-entered-2025-10")).toBeVisible();
-  await expectAmountsOnOneLine(page, "costs with a month open at 360");
+  await expectAmountsWhole(page, "costs with a month open at 360");
 
   // 200 percent zoom of 360: the nine digits move below their name, at the
   // row's end, and the name keeps the row's width.
   await page.setViewportSize({ width: 180, height: 780 });
   const row = month(page, "2025-09").getByRole("listitem").filter({ hasText: "Other costs" });
   await expect(row.getByTestId("cost-amount")).toHaveText("€1,234,567.89");
-  await expectAmountsOnOneLine(page, "costs at 180");
+  await expectAmountsWhole(page, "costs at 180");
+  await expectNoHorizontalOverflow(page, "costs at 180");
   const [name, amount, box] = await Promise.all([
     row.getByTestId("cost-name").boundingBox(),
     row.getByTestId("cost-amount").boundingBox(),
@@ -332,10 +370,138 @@ test("a month whose accounts the hub counted names them as accounts at close @de
       }),
   );
   await openApp(page, "/platform-costs");
+  const november = month(page, "2026-11");
   await expect(
-    month(page, "2026-11").getByText(
-      "1,200 accounts when the month closed, counted on December 1, 2026: €4.49 per account.",
-    ),
+    november.getByText("1,200 accounts when the month closed, counted on December 1, 2026."),
   ).toBeVisible();
+  // The cost per account is an amount of its own, measured as every other.
+  await expect(november.getByText(text("costs.perAccount"), { exact: true })).toBeVisible();
+  await expect(november.getByTestId("cost-amount")).toHaveText([
+    "€5,382.40",
+    "€162.40",
+    "€220.00",
+    "€5,000.00",
+    "€4.49",
+  ]);
+  expect(await expectAmountsWhole(page, "costs with accounts at close")).toBe(5);
   await shoot(page, "costs with accounts at close");
+});
+
+/**
+ * An answer of nine-digit amounts in `currency`, standing in for a hub with
+ * such a ledger: November 2026 with a positive total, a correction and a
+ * cost per account of nine digits, and October 2026 with a total of 18
+ * digits, wider than the column at 180 wide even in body type.
+ */
+function largeAnswer(currency: "EUR" | "CHF") {
+  const entry = (category: string, kind: string, amount: string) => ({
+    category,
+    kind,
+    entered_on: "2026-12-01",
+    amount_minor: amount,
+    entries: 1,
+  });
+  return JSON.stringify({
+    currency,
+    currency_digits: 2,
+    next_before: null,
+    months: [
+      {
+        month: "2026-11",
+        total_cost_minor: "123456789",
+        categories: [
+          { category: "infrastructure", amount_minor: "100000000" },
+          { category: "salaries", amount_minor: "23456789" },
+        ],
+        entered: [
+          entry("infrastructure", "cost", "223456789"),
+          entry("salaries", "cost", "23456789"),
+          entry("infrastructure", "correction", "-123456789"),
+        ],
+        last_entered_on: "2026-12-01",
+        accounts_at_close: 3,
+        accounts_counted_on: "2026-12-01",
+        cost_per_account_minor: "41152263",
+      },
+      {
+        month: "2026-10",
+        total_cost_minor: "922337203685477580",
+        categories: [{ category: "other", amount_minor: "922337203685477580" }],
+        entered: [entry("other", "cost", "922337203685477580")],
+        last_entered_on: "2026-11-02",
+        accounts_at_close: null,
+        accounts_counted_on: null,
+        cost_per_account_minor: null,
+      },
+    ],
+  });
+}
+
+/**
+ * Opens the page over `largeAnswer` in euros and in francs, with every
+ * month open, and checks every amount at 360 and at 180 wide: 7 amounts in
+ * November and 3 in October. The total of 18 digits is set smaller at 180.
+ */
+async function expectLargeAmountsWhole(
+  page: Page,
+  locale: "en" | "de",
+  shoot: (page: Page, name: string) => Promise<void>,
+): Promise<void> {
+  for (const currency of ["EUR", "CHF"] as const) {
+    await page.unrouteAll();
+    await page.route(
+      (url) => url.pathname === "/costs/months",
+      (route) => route.fulfill({ contentType: "application/json", body: largeAnswer(currency) }),
+    );
+    await page.setViewportSize({ width: 360, height: 780 });
+    await openApp(page, "/platform-costs");
+    for (const [id, name] of [
+      ["2026-11", "November 2026"],
+      ["2026-10", locale === "en" ? "October 2026" : "Oktober 2026"],
+    ] as const) {
+      await month(page, id)
+        .getByRole("button", { name: text("costs.showEnteredName", { month: name }, locale) })
+        .click();
+      await expect(page.getByTestId(`cost-entered-${id}`)).toBeVisible();
+    }
+    for (const width of [360, 180]) {
+      await page.setViewportSize({ width, height: 780 });
+      const screen = `${currency} in ${locale} at ${width}`;
+      expect(await expectAmountsWhole(page, screen)).toBe(10);
+      await expectNoHorizontalOverflow(page, screen);
+      await shoot(page, `large amounts in ${currency} at ${width}`);
+    }
+    // At 180 the total of 18 digits is wider than the column even in body
+    // type: it is set smaller, and stays whole.
+    const total = month(page, "2026-10")
+      .getByRole("heading", { level: 2 })
+      .getByTestId("cost-amount");
+    await expect(total).toHaveText(
+      locale === "en"
+        ? `${currency === "EUR" ? "€" : "CHF\u00a0"}9,223,372,036,854,775.80`
+        : `9.223.372.036.854.775,80\u00a0${currency === "EUR" ? "€" : "CHF"}`,
+    );
+    const size = await total.evaluate((element) =>
+      Number.parseFloat(getComputedStyle(element).fontSize),
+    );
+    expect(size, `the total of 18 digits in ${currency} at 180`).toBeLessThan(17);
+  }
+}
+
+test("every amount of nine digits and more is whole and inside its panel, in euros and francs, at 360 and 180", async ({
+  page,
+  shoot,
+}) => {
+  await expectLargeAmountsWhole(page, "en", shoot);
+});
+
+test.describe("large amounts in German", () => {
+  test.use({ locale: "de-DE" });
+
+  test("every amount of nine digits and more is whole and inside its panel, in euros and francs, at 360 and 180", async ({
+    page,
+    shoot,
+  }) => {
+    await expectLargeAmountsWhole(page, "de", shoot);
+  });
 });

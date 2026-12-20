@@ -84,12 +84,23 @@ describe("a month on the cost page", () => {
       en["costs.category.salaries"],
       "€5,000.00",
     ]);
+    // The cost per account is an amount of its own, under the accounts it divides by.
+    const shown = texts(month);
+    const at = shown.indexOf("1,200 accounts when the month closed, counted on December 1, 2026.");
+    expect(shown.slice(at, at + 4)).toEqual([
+      "1,200 accounts when the month closed, counted on December 1, 2026.",
+      en["costs.perAccount"],
+      "€4.49",
+      "Costs last entered on December 3, 2026",
+    ]);
     expect(
-      within(month).getByText(
-        "1,200 accounts when the month closed, counted on December 1, 2026: €4.49 per account.",
-      ),
-    ).toBeOnTheScreen();
-    expect(within(month).getByText("Costs last entered on December 3, 2026")).toBeOnTheScreen();
+      within(month)
+        .getAllByTestId("cost-amount")
+        .map((node) => {
+          const { children }: { children?: unknown } = node.props;
+          return plain(String(children));
+        }),
+    ).toContain("€4.49");
     // Closed, it shows no entries.
     expect(within(month).queryByTestId("cost-entered-2026-11")).toBeNull();
   });
@@ -172,11 +183,13 @@ describe("a month on the cost page", () => {
       "November 2026",
       "5.382,40 €",
     ]);
-    expect(
-      within(month).getByText(
-        "1.200 Konten zum Monatsende, gezählt am 1. Dezember 2026: 4,49 € pro Konto.",
-      ),
-    ).toBeOnTheScreen();
+    const shown = texts(month);
+    const at = shown.indexOf("1.200 Konten zum Monatsende, gezählt am 1. Dezember 2026.");
+    expect(shown.slice(at, at + 3)).toEqual([
+      "1.200 Konten zum Monatsende, gezählt am 1. Dezember 2026.",
+      "Pro Konto",
+      "4,49 €",
+    ]);
     expect(screen.getByText(de["costs.title"])).toBeOnTheScreen();
     await fireEvent.press(
       within(month).getByRole("button", { name: "Einträge zeigen: November 2026" }),

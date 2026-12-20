@@ -2,7 +2,7 @@ import { IconButton, Panel, PillButton, Text, useSurface, useTheme } from "@whit
 import { useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
-import { View } from "react-native";
+import { type LayoutChangeEvent, Text as NativeText, View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import {
@@ -247,6 +247,7 @@ function MonthPanel({
   // React Native's types do not name `aria-level`, which react-native-web
   // reads to make the heading an `h2`.
   const level: Record<string, unknown> = { "aria-level": 2 };
+  const [heading, onHeading] = useWidth();
   return (
     <Panel gap="lg" testID={`cost-month-${month.id}`}>
       <View
@@ -254,14 +255,11 @@ function MonthPanel({
         // One element: a screen reader reads the month and its total together.
         accessible
         {...level}
+        onLayout={onHeading}
         style={{ flexDirection: "row", flexWrap: "wrap", columnGap: theme.space.lg }}
       >
         <Text variant="title">{name}</Text>
-        <View style={{ flexShrink: 0, marginStart: "auto" }}>
-          <Text variant="title" testID="cost-amount">
-            {money(month.cost)}
-          </Text>
-        </View>
+        <Amount key={heading} text={money(month.cost)} variant="title" column={heading} />
       </View>
       <View
         role="list"
@@ -283,7 +281,16 @@ function MonthPanel({
             {intl.formatMessage({ id: "costs.notCounted" })}
           </Text>
         ) : (
-          <Text>{accountsLine(month.accounts, intl)}</Text>
+          <>
+            <Text>{accountsLine(month.accounts, intl)}</Text>
+            {month.accounts.perAccount !== null && (
+              <Row
+                listItem={false}
+                name={intl.formatMessage({ id: "costs.perAccount" })}
+                amount={money(month.accounts.perAccount)}
+              />
+            )}
+          </>
         )}
         <Text variant="caption" tone="muted">
           {intl.formatMessage(
@@ -306,18 +313,16 @@ function MonthPanel({
   );
 }
 
-/** "1,200 accounts when the month closed … €4.49 per account", or why there is no cost per account. */
+/** "1,200 accounts when the month closed, counted on …", or that there were none. */
 function accountsLine(accounts: NonNullable<CostMonth["accounts"]>, intl: IntlShape): string {
   const values = {
     accounts: accounts.atClose,
     day: formatDay(intl, accounts.countedOn),
   };
-  return accounts.perAccount === null
-    ? intl.formatMessage({ id: "costs.accountsNone" }, values)
-    : intl.formatMessage(
-        { id: "costs.accounts" },
-        { ...values, amount: formatMoney(intl.locale, accounts.perAccount) },
-      );
+  return intl.formatMessage(
+    { id: accounts.perAccount === null ? "costs.accountsNone" : "costs.accounts" },
+    values,
+  );
 }
 
 /** What was entered on each day, oldest day first, as the hub lists it. */
@@ -368,17 +373,38 @@ function EnteredList({ month, name }: { month: CostMonth; name: string }) {
   );
 }
 
+/** The width a view was laid out at, or null before its first layout. */
+function useWidth(): [number | null, (event: LayoutChangeEvent) => void] {
+  const [width, setWidth] = useState<number | null>(null);
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    setWidth(event.nativeEvent.layout.width);
+  }, []);
+  return [width, onLayout];
+}
+
 /**
- * One line of a list: a name, an optional detail under it, and its amount
- * at the end. The amount never wraps or shrinks; the name wraps beside it,
- * and keeps at least half the line. When the two do not fit, the amount
- * moves below the name, at the line's end.
+ * One line of a list, or of a panel with `listItem` false: a name, an optional
+ * detail under it, and its amount at the end. The name wraps beside the
+ * amount, and keeps at least half the line. When the two do not fit, the
+ * amount moves below the name, at the line's end.
  */
-function Row({ name, detail, amount }: { name: string; detail?: string; amount: string }) {
+function Row({
+  name,
+  detail,
+  amount,
+  listItem = true,
+}: {
+  name: string;
+  detail?: string;
+  amount: string;
+  listItem?: boolean;
+}) {
   const theme = useTheme();
+  const [column, onLayout] = useWidth();
   return (
     <View
-      role="listitem"
+      {...(listItem && { role: "listitem" as const })}
+      onLayout={onLayout}
       style={{
         flexDirection: "row",
         flexWrap: "wrap",
@@ -395,9 +421,73 @@ function Row({ name, detail, amount }: { name: string; detail?: string; amount: 
           </Text>
         )}
       </View>
+      <Amount key={column} text={amount} variant="body" column={column} />
+    </View>
+  );
+}
+
+/**
+ * An amount, whole and on one line, at the end of the line of a row or a
+ * heading whose width is `column`. Its box neither shrinks nor wraps, so no
+ * line breaks inside it. It is set in `variant` when that fits the column,
+ * else in body type, which fits nine digits in euros at 180 wide (200
+ * percent zoom of 360). An amount too wide even for that is set in body
+ * type made just small enough to fit: a smaller amount is still the amount,
+ * while one cut at the column's edge, or scrolled out of view, reads as
+ * another. The parent gives it a new `key` when the column changes, so it
+ * starts from `variant` again.
+ */
+function Amount({
+  text,
+  variant,
+  column,
+}: {
+  text: string;
+  variant: "title" | "body";
+  column: number | null;
+}) {
+  const theme = useTheme();
+  const surface = useSurface();
+  const [fit, setFit] = useState<
+    { step: "variant" } | { step: "body" } | { step: "scaled"; scale: number }
+  >({ step: "variant" });
+  if (fit.step === "scaled") {
+    const body = theme.typeScale.body;
+    return (
       <View style={{ flexShrink: 0, marginStart: "auto" }}>
-        <Text testID="cost-amount">{amount}</Text>
+        <NativeText
+          testID="cost-amount"
+          style={{
+            ...body,
+            fontSize: body.fontSize * fit.scale,
+            lineHeight: body.lineHeight * fit.scale,
+            fontFamily: theme.fontFamily,
+            color: surface.foreground,
+          }}
+        >
+          {text}
+        </NativeText>
       </View>
+    );
+  }
+  const shown = fit.step === "variant" ? variant : "body";
+  return (
+    <View
+      onLayout={(event) => {
+        const { width } = event.nativeEvent.layout;
+        // Half a point of slack for the rounding of layout widths.
+        if (column === null || width <= column + 0.5) return;
+        // Body type has no letter spacing, so its width follows its size;
+        // 2 percent less leaves room for the rounding of glyph widths.
+        setFit(
+          shown === "body" ? { step: "scaled", scale: (0.98 * column) / width } : { step: "body" },
+        );
+      }}
+      style={{ flexShrink: 0, marginStart: "auto" }}
+    >
+      <Text variant={shown} testID="cost-amount">
+        {text}
+      </Text>
     </View>
   );
 }
