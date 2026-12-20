@@ -15,7 +15,7 @@ const repo = join(__dirname, "..", "..", "..");
 /** The codes of the `as_str` match of an error module, in its order. */
 function codesOf(path: string): string[] {
   const source = readFileSync(join(repo, path), "utf8");
-  const body = source.split("pub const fn as_str")[1]?.split("pub const fn")[0] ?? "";
+  const body = source.split("const fn as_str")[1]?.split("const fn")[0] ?? "";
   return [...body.matchAll(/=> "([a-z_]+)"/g)].map((match) => match[1] ?? "");
 }
 
