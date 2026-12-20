@@ -17,7 +17,7 @@ const ALLOWED: Record<string, readonly string[]> = {
   downloadImage: ["session/controller.ts", "session/environment-types.ts", "images/read.ts"],
   // The environment provides the decoder; the session hands it to readImage.
   decodeImage: ["session/environment.ts", "session/environment-types.ts", "session/controller.ts"],
-  webDecoder: ["session/environment.ts", "images/webDecoder.ts", "images/read.ts"],
+  webDecoder: ["session/environment.ts", "images/read.ts"],
   // The store is built with the session's read; the test world stands in for it.
   readImage: [
     "images/read.ts",
@@ -28,7 +28,7 @@ const ALLOWED: Record<string, readonly string[]> = {
   // Saving an export, the decoder and the composer's encoder make object
   // URLs; nothing else does. The composer's copies are its own photos, not
   // images of posts: its draft store frees each address (state/draft.ts).
-  createObjectURL: ["session/environment.ts", "images/webDecoder.ts", "photos/webPhotos.ts"],
+  createObjectURL: ["session/environment.ts", "photos/webPhotos.ts"],
 };
 
 function sources(directory: string): string[] {

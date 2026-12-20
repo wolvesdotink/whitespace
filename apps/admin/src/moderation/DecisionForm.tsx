@@ -49,6 +49,7 @@ export function DecisionForm({
   client,
   caseId,
   post,
+  seen,
   onDecided,
   onClosedFirst,
 }: {
@@ -56,6 +57,8 @@ export function DecisionForm({
   caseId: string;
   /** The read of the reported post, `null` while it runs. */
   post: PostRead | null;
+  /** How many of the post's images showed in this visit of the case. */
+  seen: number;
   onDecided: (decision: Decision) => void;
   /** Another moderator decided first (`case_closed`). */
   onClosedFirst: () => void;
@@ -118,7 +121,8 @@ export function DecisionForm({
   const locked = stage.kind !== "editing";
   const errorOf = (field: Field) => (errors.includes(field) ? t(FIELD_ERRORS[field]) : undefined);
   const images = post?.kind === "verified" ? postParts(post.post.blocks).images : 0;
-  const unseen = post === null ? null : unseenOf(t, post);
+  const unseenImages = Math.max(images - seen, 0);
+  const unseen = post === null ? null : unseenOf(t, post, seen);
   const { outcome, ground } = draft;
   return (
     <>
@@ -163,7 +167,11 @@ export function DecisionForm({
                   disabled={locked}
                 />
                 <Text variant="caption">{t("decide.delist_facts")}</Text>
-                {images > 0 && <Text variant="caption">{t("decide.delist_unseen")}</Text>}
+                {unseenImages > 0 && (
+                  <Text variant="caption">
+                    {t("decide.delist_unseen", { count: unseenImages })}
+                  </Text>
+                )}
               </View>
             </>
           )}

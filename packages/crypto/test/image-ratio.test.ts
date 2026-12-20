@@ -4,10 +4,10 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ratioOf } from "../session/controller";
+import { ratioOf } from "../src/imageRatio.ts";
 
 const SOURCE = readFileSync(
-  join(__dirname, "../../../../crates/ws-protocol/src/post/block.rs"),
+  join(__dirname, "../../../crates/ws-protocol/src/post/block.rs"),
   "utf8",
 );
 
