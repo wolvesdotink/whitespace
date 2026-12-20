@@ -4,7 +4,7 @@
 // platform's (`PhotoEncoder` in `prepare.ts`).
 
 import type { AspectRatioCode } from "@whitespace/crypto";
-import { HUB_IMAGE_MAX_PIXELS } from "../images/header";
+import { HUB_IMAGE_MAX_PIXELS } from "@whitespace/crypto/image-header";
 
 /**
  * The largest file the composer reads: `HUB_IMAGE_MAX_BYTES` of

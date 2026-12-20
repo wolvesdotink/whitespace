@@ -1,0 +1,157 @@
+// The images of a reported post, as pure functions: what one press of
+// "Show" ends in, from the download through the header check to the
+// decoder, and which images the hub delisted. Nothing here fetches before
+// the case screen calls `openImage`, which it does only on that press.
+
+import type {
+  DownloadResult,
+  PostRead,
+  ProviderAddresses,
+  VerifiedImage,
+} from "@whitespace/crypto";
+import { headerSize, withinScanLimit } from "@whitespace/crypto/image-header";
+import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
+import type { Decision } from "./words";
+
+/** Why an image is not shown. */
+export type ImageFailure =
+  /** No provider answered with the bytes: no answer, a time limit, a status other than 404. */
+  | "unreachable"
+  /** A provider sent other bytes than the author signed. */
+  | "altered"
+  /** The signed size or the header's pixel count is above what the hub accepts. */
+  | "too_large"
+  /** Every provider that answered said 404: the object is lost or its storage unconfirmed. */
+  | "missing"
+  /** No provider has an address the app may use. */
+  | "unlisted"
+  /** The image is kept on another origin, which the page's policy does not let it reach. */
+  | "elsewhere"
+  /** A type the hub does not scan, or bytes that matched but do not decode as it. */
+  | "unshowable"
+  /** The hub delisted the image: it is neither fetched nor shown. */
+  | "delisted";
+
+/** What the frame of one image shows. */
+export type Frame =
+  | { readonly kind: "covered" }
+  | { readonly kind: "loading" }
+  | { readonly kind: "shown"; readonly image: DecodedImage }
+  | { readonly kind: "failed"; readonly failure: ImageFailure };
+
+/** Whether another try may show the image. */
+export function canRetry(failure: ImageFailure): boolean {
+  return failure === "unreachable";
+}
+
+export type OpenDeps = {
+  /** `downloadImage` of `@whitespace/crypto`, with the addresses it is to use. */
+  readonly download: (
+    image: VerifiedImage,
+    addresses: ProviderAddresses,
+    signal: AbortSignal,
+  ) => Promise<DownloadResult>;
+  /** The provider addresses from the hub's directory (`directoryAddresses`). */
+  readonly addresses: ProviderAddresses;
+  /** The only origin the page may connect to: the hub's. */
+  readonly origin: string;
+  readonly decode: ImageDecoder;
+  /** The MIME types the hub scans (`hubImageTypes`). */
+  readonly types: readonly string[];
+};
+
+/**
+ * Fetches, checks and decodes `image`, or says why not; `null` when
+ * `signal` stopped it, with nothing held. Only addresses on `origin` are
+ * asked, since the page's policy refuses every other. The decoder sees
+ * only bytes whose size and content id match the manifest, whose header
+ * states the signed type, and whose pixel count the hub's scan accepts.
+ */
+export async function openImage(
+  deps: OpenDeps,
+  image: VerifiedImage,
+  signal: AbortSignal,
+): Promise<Frame | null> {
+  const { mediaType } = image;
+  if (mediaType === null || !deps.types.includes(mediaType)) return failed("unshowable");
+  let elsewhere = false;
+  const addresses: ProviderAddresses = async (provider, lookup) => {
+    const found = await deps.addresses(provider, lookup);
+    if (found === "unverified") return found;
+    const here = found.filter((address) => originOf(address) === deps.origin);
+    if (here.length < found.length) elsewhere = true;
+    return here;
+  };
+  const result = await deps.download(image, addresses, signal);
+  if (!result.ok) {
+    switch (result.reason) {
+      case "aborted":
+        return null;
+      case "too_large":
+        return failed("too_large");
+      case "unsupported_platform":
+        return failed("unshowable");
+      case "not_served":
+        return failed(failureOf(result.attempts, elsewhere));
+    }
+  }
+  const size = headerSize(result.bytes, mediaType);
+  if (size === null) return failed("unshowable");
+  if (!withinScanLimit(size)) return failed("too_large");
+  const decoded = await deps.decode(result.bytes, mediaType);
+  if (decoded === null) return failed("unshowable");
+  if (signal.aborted) {
+    decoded.release();
+    return null;
+  }
+  return { kind: "shown", image: decoded };
+}
+
+function originOf(address: string): string | null {
+  try {
+    return new URL(address).origin;
+  } catch {
+    return null;
+  }
+}
+
+function failed(failure: ImageFailure): Frame {
+  return { kind: "failed", failure };
+}
+
+type Attempts = Extract<DownloadResult, { ok: false }>["attempts"];
+
+/**
+ * Why no provider served the image. One that could not be reached may
+ * answer later, so it wins; then other bytes; then an address on another
+ * origin, where the image may be; then a 404, which a provider answers for
+ * a lost, unconfirmed or delisted object alike. No attempt at all means no
+ * provider's addresses could be read, which another try may change.
+ */
+function failureOf(attempts: Attempts, elsewhere: boolean): ImageFailure {
+  const outcomes = attempts.map(({ outcome, status }) =>
+    outcome === "status" && status === 404 ? "missing" : outcome,
+  );
+  if (outcomes.some((o) => o === "network" || o === "timeout" || o === "status")) {
+    return "unreachable";
+  }
+  if (outcomes.some((o) => o === "hash_mismatch" || o === "size_mismatch")) return "altered";
+  if (elsewhere) return "elsewhere";
+  if (outcomes.includes("missing")) return "missing";
+  return attempts.length === 0 ? "unreachable" : "unlisted";
+}
+
+/**
+ * The originals of `post` the hub delisted: those its answer names, and
+ * every original once a decision of this case delisted the post's media,
+ * since the case screen does not read the post again.
+ */
+export function delistedOf(post: PostRead | null, decision: Decision | null): ReadonlySet<string> {
+  if (post?.kind !== "verified") return new Set();
+  if (decision?.delist_media === true && decision.withheld) {
+    return new Set(
+      post.post.blocks.flatMap((b) => (b.imageOriginal === null ? [] : [b.imageOriginal])),
+    );
+  }
+  return new Set(post.delisted);
+}

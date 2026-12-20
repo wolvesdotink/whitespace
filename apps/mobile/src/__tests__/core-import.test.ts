@@ -7,7 +7,10 @@
 // That holds for the app's sources and for the design system's, which the
 // app bundles. Only the tests and their helpers may import values. A scan
 // of sources cannot see an import that reaches the core through another
-// package; the `slow-core` browser spec is the gate for that.
+// package; the `slow-core` browser spec is the gate for that. Three
+// subpaths hold no core and import nothing at run time, the image header
+// check, the frame's ratio and the web decoder, which the admin app
+// shares: they may be imported, and the last test holds them to that.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -26,8 +29,15 @@ function sources(directory: string): string[] {
   });
 }
 
-/** The package or a subpath of it, in either kind of quotes. */
-const CORE = String.raw`(["'])@whitespace\/crypto(?:\/[^"']*)?\1`;
+/** The subpaths of the package that hold no core, and their files. */
+const CORE_FREE = {
+  "image-header": "imageHeader.ts",
+  "image-ratio": "imageRatio.ts",
+  "web-decoder": "webDecoder.ts",
+};
+
+/** The package or a subpath of it but those, in either kind of quotes. */
+const CORE = String.raw`(["'])@whitespace\/crypto(?:\/(?!(?:${Object.keys(CORE_FREE).join("|")})["'])[^"']*)?\1`;
 
 /** Space and comments, which may stand between `import` or `require`, the parenthesis and the name. */
 const GAP = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*`;
@@ -82,4 +92,12 @@ it("finds every form of import that brings the core in", () => {
     expect([form, coreImports(form)]).toEqual([form, [expect.any(String)]]);
   }
   expect(coreImports('const core = () => import("@whitespace/crypto");', true)).toEqual([]);
+  expect(coreImports('import { headerSize } from "@whitespace/crypto/image-header";')).toEqual([]);
+});
+
+it("keeps the core-free subpaths free of the core", () => {
+  const files = Object.values(CORE_FREE).map((name) =>
+    readFileSync(join(APP, "../../../packages/crypto/src", name), "utf8"),
+  );
+  expect(files.map((text) => text.match(/^import (?!type )/m))).toEqual(files.map(() => null));
 });

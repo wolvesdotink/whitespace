@@ -4,7 +4,8 @@
 // one `ImageRead`, so a screen never meets an error it has no words for.
 
 import type { DownloadResult, HubHints, ProviderAddresses } from "@whitespace/crypto";
-import { headerSize, withinScanLimit } from "./header";
+import { headerSize, withinScanLimit } from "@whitespace/crypto/image-header";
+import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder";
 
 /** One image of a verified post, as the app needs it to fetch and frame it. */
 export type PostImage = {
@@ -29,31 +30,6 @@ export type PostImage = {
    */
   readonly addresses: ProviderAddresses;
 };
-
-/**
- * An image ready to draw. `release` frees what holds it, such as an object
- * address on the web; the owner calls it once, when no screen shows it.
- */
-export type DecodedImage = {
-  readonly uri: string;
-  /** The size as the platform shows it, after any orientation. */
-  readonly width: number;
-  readonly height: number;
-  /**
-   * The encoded bytes held for it, for the owner's budget. What the platform
-   * holds decoded while it draws the image is its own and not counted.
-   */
-  readonly bytes: number;
-  readonly release: () => void;
-};
-
-/**
- * Hands verified bytes of the stated type to the platform's decoder, or
- * resolves `null` when it cannot decode them. The web build's is in
- * `webDecoder.ts`. The native builds will need one that writes the bytes to
- * a file in the cache folder and deletes it on `release`.
- */
-export type ImageDecoder = (bytes: Uint8Array, mediaType: string) => Promise<DecodedImage | null>;
 
 /** Why an image is not shown. Only `unreachable` can change on another try. */
 export type ImageFailure =
@@ -82,6 +58,8 @@ export type ImageRead =
   | { readonly kind: "failed"; readonly failure: ImageFailure }
   /** The caller's signal stopped it. Nothing is held. */
   | { readonly kind: "aborted" };
+
+export type { DecodedImage, ImageDecoder };
 
 export type ReadImageDeps = {
   /** The client core's download (`downloadImage` of `@whitespace/crypto`). */

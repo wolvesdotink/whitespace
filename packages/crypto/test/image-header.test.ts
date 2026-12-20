@@ -5,8 +5,8 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { png } from "@whitespace/crypto/test-png";
-import { HUB_IMAGE_MAX_PIXELS, headerSize, withinScanLimit } from "../images/header";
+import { HUB_IMAGE_MAX_PIXELS, headerSize, withinScanLimit } from "../src/imageHeader.ts";
+import { png } from "./png.ts";
 
 function bytes(...parts: (number[] | string)[]): Uint8Array {
   return Uint8Array.from(
@@ -148,7 +148,7 @@ it.each([
 });
 
 it("holds the same pixel limit as the client core and the hub's scan", () => {
-  const source = readFileSync(join(__dirname, "../../../../crates/ws-ffi/src/media.rs"), "utf8");
+  const source = readFileSync(join(__dirname, "../../../crates/ws-ffi/src/media.rs"), "utf8");
   const match = /pub const HUB_IMAGE_MAX_PIXELS: u64 = 1 << (\d+);/.exec(source);
   expect(match?.[1]).toBeDefined();
   expect(HUB_IMAGE_MAX_PIXELS).toBe(2 ** Number(match?.[1]));

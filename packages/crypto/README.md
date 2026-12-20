@@ -197,6 +197,11 @@ This package holds the client side of media below the app's screens: signing man
 | `directoryAddresses(client, viewer)` | The base URLs of a provider from `GET /directory/providers/{provider_id}`, verified with the hub directory key. |
 | `MemoryPendingStore` | Holds one `PendingPost` in memory: `put` and `clear` set it, `value` reads it, and `save` is the compare and set `publishPost` and `abandonPost` take. For one tab. |
 | `downloadImage({ crypto, image, addresses })` | The bytes of an original, only after their size and content id match, or every attempt and how it failed. A size above what the hub accepts for an image is refused before anything is fetched. Each attempt has time limits (`downloadLimits` in `src/download.ts`). An optional `gate` (`ProviderGate`) is waited for before each provider is asked. |
+| `headerSize(bytes, mediaType)`, `withinScanLimit(size)` | The pixel size the header of verified bytes states, read as the signed type and nothing else, and whether the hub's scan accepts it. The decoder gets nothing else. From `@whitespace/crypto/image-header`. |
+| `ratioOf(code)` | Width over height of a signed aspect ratio code, for the frame. From `@whitespace/crypto/image-ratio`. |
+| `webDecoder` | Verified bytes in a `Blob` of the signed type, an object address and `HTMLImageElement.decode`; `release` revokes the address. From `@whitespace/crypto/web-decoder`. |
+
+The last three come from subpaths that import nothing of the client core, so the app people post with, which loads the core after it starts, can import them at once; its test `core-import.test.ts` holds them to that.
 
 ### Signing
 
@@ -453,7 +458,7 @@ A staff key is what a staff member of the hub signs staff requests with (`docs/p
 
 `staffKey.staffSigner({ hubRootKey, staffId })` gives a `StaffSigner` for that member at that hub, and `new StaffClient({ baseUrl, signer })` gives one call per staff route: `me`, `members`, `enrol`, `setRoles`, `addKey`, `revokeMember`, `revokeKey`, `log`, and for the permission `moderate` the queue, `cases`, one case, `readCase`, which the hub records in the staff log, and its decision, `decide`. Each answers what the generated client answers.
 
-`readPost` reads one post by its id through the public `GET /posts/{post_id}` and verifies it as the author's, given by the caller, pinning the author's root key from the hub's signed statement as `readPostComments` does. It answers `verified`, `not_found` (deleted, withheld or never published: the hub answers all three alike), `unverified` or `failed`. The admin app reads the post a case names with it, unsigned, as anyone reads a post.
+`readPost` reads one post by its id through the public `GET /posts/{post_id}` and verifies it as the author's, given by the caller, pinning the author's root key from the hub's signed statement as `readPostComments` does. It answers `verified`, with the content ids the hub says it delisted, `not_found` (deleted, withheld or never published: the hub answers all three alike), `unverified` or `failed`. The admin app reads the post a case names with it, unsigned, as anyone reads a post.
 
 The types keep the two kinds of signer apart. A `StaffSigner` is an object with a private field, not a `Signer` function, so `createApiClient` does not take it, and no account call of this package can be made with it. `StaffClient` takes only a `StaffSigner`, which only a `StaffKey` makes, so `Session.signer()` does not reach it, and a `StaffClient` is no `ApiClient`, so it cannot be passed to an account call. One gap stays: an `ApiClient` with an account's signer can still name a `/staff/...` path, since the generated client lists every path. The hub refuses that request with `not_staff`, because the account context never verifies as the staff context.
 

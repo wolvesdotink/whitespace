@@ -5,6 +5,7 @@
 // origin, as a deployment does, and the gate lets through only the two.
 
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -13,9 +14,9 @@ import {
   loadCrypto,
   MemorySecretStore,
   StaffClient,
-  systemClock,
   type WhitespaceCrypto,
 } from "@whitespace/crypto";
+import { imageAuthor, type Picture } from "@whitespace/crypto/test-author";
 import { startHub } from "@whitespace/crypto/test-hub";
 import { test as base } from "../../mobile/e2e/fixtures";
 import { serveApp } from "../../mobile/e2e/harness/server";
@@ -32,12 +33,14 @@ export interface Admin {
   /** The admin app's origin and the hub's, for the harness of apps/mobile/e2e. */
   readonly stack: Stack;
   /**
-   * A new account publishes a post of `text`, and another reports it with
-   * the ground illegal, through the hub's routes. Answers the case it opened.
+   * A new account publishes a post of `text` and `pictures`, and another
+   * reports it with the ground illegal, through the hub's routes. Answers
+   * the case it opened.
    */
   report(
     text: string,
     notice: Notice,
+    pictures?: readonly Picture[],
   ): Promise<{ readonly caseId: string; readonly author: string; readonly postId: string }>;
 }
 
@@ -109,17 +112,12 @@ export const test = base.extend<object, { admin: Admin }>({
             coreChunk: "",
             stop: async () => {},
           };
-          const report: Admin["report"] = async (text, notice) => {
-            const author = await account(crypto, hub);
-            const post = author.session.signPost(
-              { blocks: [{ kind: "text", text }], language: "en" },
-              { createdAt: systemClock() },
-            );
-            const published = await author.client.put("/posts/{post_id}", {
-              path: { post_id: post.postIdText },
-              body: post.body,
-            });
-            if (!published.ok) throw new Error(published.error.message);
+          const report: Admin["report"] = async (text, notice, pictures = []) => {
+            const handle = `author${randomBytes(4).toString("hex")}`;
+            const author = await imageAuthor(crypto, hub, { handle, name: "Case author" });
+            const published = await author.publish(text, pictures);
+            if (published.kind !== "published") throw new Error(`publish: ${published.kind}`);
+            const post = { postIdText: published.postId };
             const reporter = await account(crypto, hub);
             const sent = await reporter.client.post("/moderation/reports", {
               body: {
@@ -139,7 +137,7 @@ export const test = base.extend<object, { admin: Admin }>({
             if (opened === undefined) throw new Error("The report opened no case.");
             return {
               caseId: opened.case_id,
-              author: author.session.accountText,
+              author: author.account,
               postId: post.postIdText,
             };
           };

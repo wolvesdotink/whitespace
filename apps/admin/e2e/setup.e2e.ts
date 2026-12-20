@@ -1,11 +1,13 @@
 // The whole path of a staff member on a new device, against the real hub:
 // a key made in the page, enrolled by an owner in the test's process, a
 // staff id typed in, the navigation that follows the roles, a reported
-// post's case read from the moderation queue and decided, and a device
+// post's case read from the moderation queue, its photo shown and covered
+// again, the case decided, and a device
 // forgotten again, leaving nothing of the case behind. Every step is walked with the keyboard and checked by
 // axe in light and dark, and at 360 wide.
 
 import type { Page } from "@playwright/test";
+import { scene } from "@whitespace/crypto/test-png";
 import en from "../../../packages/i18n/messages/admin/en.json";
 import { expectAccessible, expectNoHorizontalOverflow } from "../../mobile/e2e/support/checks";
 import { walkScreen } from "../../mobile/e2e/support/keyboard";
@@ -17,6 +19,7 @@ import { expect, test } from "./fixtures";
 declare global {
   interface Window {
     wsPolicyViolation(violation: string): void;
+    wsRevoked: string[];
   }
 }
 
@@ -30,6 +33,18 @@ async function policyViolations(page: Page): Promise<string[]> {
     );
   });
   return found;
+}
+
+/** Every object address the page revokes, in `window.wsRevoked`. */
+async function recordRevoked(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    window.wsRevoked = [];
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = (address: string) => {
+      window.wsRevoked.push(address);
+      revoke(address);
+    };
+  });
 }
 
 /** Every request `page` sends to the hub's origin, as `METHOD /path`, and whether it was signed. */
@@ -78,6 +93,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   shoot,
 }) => {
   const violations = await policyViolations(page);
+  await recordRevoked(page);
   const sent = hubRequests(page, admin.stack.hubUrl);
   const staffLink = page.getByRole("navigation").getByRole("link", { name: en["staff.title"] });
 
@@ -138,7 +154,10 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     name: "A. Reporter",
     email: "reporter@example.org",
   };
-  const { caseId, author, postId } = await admin.report("A post to report.", notice);
+  const alt = "Green hills under a pale sun.";
+  const { caseId, author, postId } = await admin.report("A post to report.", notice, [
+    { bytes: scene(800, 1000, 0), width: 800, height: 1000, altText: alt },
+  ]);
   await page.getByRole("navigation").getByRole("link", { name: en["moderation.title"] }).click();
   await expect(heading(page, en["moderation.title"])).toBeVisible();
   await expect(page.getByText(en["moderation.logged"])).toBeVisible();
@@ -166,8 +185,47 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   // cache, which would keep it for hours: a fetch that stores nothing
   // sends this header.
   expect((await (await rootKeyRead).allHeaders())["cache-control"]).toBe("no-cache");
+  // The photo stays covered, and nothing of it is fetched, until the press.
+  const values: Record<string, string> = { position: "1", count: "1", alt };
+  const words = (id: keyof typeof en) =>
+    en[id].replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? "");
+  const covered = page.getByRole("img", { name: words("case.image_label_covered"), exact: true });
+  await expect(covered).toBeVisible();
+  await expect(page.getByText(alt, { exact: true })).toBeVisible();
+  await expect(page.getByTestId("unseen")).toContainText("You have not seen 1 image");
+  expect(sent.some(({ line }) => /\/v1\/objects\/|\/directory\/providers\//.test(line))).toBe(
+    false,
+  );
   await checkStep(page, "moderation case", shoot);
   expect(await page.title()).toBe("Whitespace admin");
+  // The provider's answer is held until the frame says it is loading.
+  let releaseObject = () => {};
+  const objectHeld = new Promise<void>((resolve) => {
+    releaseObject = resolve;
+  });
+  await page.route("**/v1/objects/**", async (route) => {
+    await objectHeld;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: words("case.image_show") }).click();
+  await expect(page.getByText(words("case.image_loading"))).toBeVisible();
+  releaseObject();
+  const shown = page.getByRole("img", { name: words("case.image_label_alt"), exact: true });
+  await expect(shown).toBeVisible();
+  const address = await shown.evaluate(async (element) => {
+    const img = element.querySelector("img");
+    await img?.decode();
+    return img !== null && img.naturalWidth > 0 ? img.src : "";
+  });
+  expect(address).toMatch(/^blob:/);
+  const coverButton = page.getByRole("button", { name: words("case.image_cover") });
+  await expect(coverButton).toBeFocused();
+  await expect(page.getByTestId("unseen")).toHaveCount(0);
+  await checkStep(page, "moderation case, image shown", shoot);
+  await coverButton.click();
+  await expect(covered).toBeVisible();
+  await expect(page.getByRole("button", { name: words("case.image_show") })).toBeFocused();
+  expect(await page.evaluate(() => window.wsRevoked)).toContain(address);
   await page.getByRole("link", { name: en["case.back"] }).click();
   await expect(heading(page, en["moderation.title"])).toBeVisible();
   await expect(row).toBeFocused();
@@ -284,11 +342,14 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const left = await stored(page);
   expect([left.keys, left.entries, left.cached]).toEqual([[], [], []]);
 
-  // The only unsigned requests are the public reads of the reported post.
-  // The case opened twice, so they come twice.
+  // The only unsigned requests are the public reads of the reported post,
+  // once for each time the case opened, and of the photo shown once.
   const postReads = [`GET /posts/${postId}`, `GET /directory/accounts/${author}/root-key`];
-  expect(sent.filter((request) => !request.signed).map(({ line }) => line)).toEqual([
+  const unsigned = sent.filter((request) => !request.signed).map(({ line }) => line);
+  expect(unsigned).toEqual([
     ...postReads,
+    expect.stringMatching(/^GET \/directory\/providers\/[0-9a-f]{64}$/),
+    expect.stringMatching(/^GET \/hosted-storage\/v1\/objects\/[0-9a-f]{66}$/),
     ...postReads,
   ]);
   expect(violations).toEqual([]);
