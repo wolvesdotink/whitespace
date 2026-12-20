@@ -90,7 +90,7 @@
 //! - Display hints and previews from the scan, for posts section 10.4.
 //! - Providers other than the hosted one. An entry that lists another
 //!   provider is refused with `unsupported_location`.
-//! - Delisting, derivations and usage metering.
+//! - Derivations and usage metering.
 //! - Telling a provider the hub does not run that an account was deleted.
 //! - Application-layer confidentiality for unpublished media. An observer
 //!   who can read the application messages can learn content ids from

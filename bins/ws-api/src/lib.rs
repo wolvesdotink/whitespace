@@ -19,9 +19,9 @@
 //! the directory module's [`SignedDirectory`] and its directory key as the
 //! signer of export headers, the hub media key, the media module's
 //! [`MediaRecords`] and its delist list [`Delister`], and the posts
-//! module's answer to the media module, [`ws_posts::PostsManifests`]. This is the one place that connects the
-//! interfaces in ws-core with their implementations, so no module depends
-//! on another.
+//! module's answer to the media module, [`ws_posts::PostsManifests`]. This
+//! is the one place that connects the interfaces in ws-core with their
+//! implementations, so no module depends on another.
 //!
 //! # Rate limits
 //!
