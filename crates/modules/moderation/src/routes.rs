@@ -201,9 +201,13 @@ fn bounded(text: &str, max: usize) -> bool {
     !text.trim().is_empty() && text.chars().count() <= max && plain(text)
 }
 
-/// A name: bounded text on one line, so with no control character at all.
+/// A name: bounded text on one line, so with no control character at all
+/// and neither of Unicode's two line separators.
 fn one_line(text: &str, max: usize) -> bool {
-    bounded(text, max) && !text.chars().any(char::is_control)
+    bounded(text, max)
+        && !text
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
 }
 
 /// An email address as far as the hub checks one: one `@` with text on

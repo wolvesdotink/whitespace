@@ -500,6 +500,13 @@ async fn a_report_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPool)
             Some("/name"),
         ),
         (
+            "name with a line separator",
+            with(json!({"name": "Rowan\u{2028}Reporter"})),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("invalid_report"),
+            Some("/name"),
+        ),
+        (
             "name of 201",
             with(json!({"name": "n".repeat(201)})),
             StatusCode::UNPROCESSABLE_ENTITY,

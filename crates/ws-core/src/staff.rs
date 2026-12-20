@@ -138,8 +138,9 @@ impl StaffId {
 /// were verified. The type cannot rule out a caller that another verifier
 /// answered, so two things hold it: a boundary test lets only the staff
 /// module implement the verifier and only the hub binary install one, and
-/// [`StaffLog::append`] checks under the log's lock that the key is
-/// current, belongs to the staff member and holds the action's permission.
+/// [`StaffLog::append`] checks under the log's lock that the key and the
+/// staff member are current, that the key belongs to that member, and that
+/// the member holds the action's permission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StaffCaller {
     staff: StaffId,
