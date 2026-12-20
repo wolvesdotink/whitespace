@@ -5,15 +5,11 @@
 import type { IntlShape } from "react-intl";
 import { type CalendarDay, type CalendarMonth, type Money, utcDate } from "./months";
 
-/** Holds the characters on either side of it on one line, and is not read aloud. */
-const WORD_JOINER = "\u2060";
-
 /**
- * An amount in the reader's language, such as "€5,382.40" or "5.382,40 €",
- * that no line break can split: the formatter's spaces become no-break
- * spaces, and a word joiner holds its minus sign to the currency or digits
- * beside it. A browser breaks after a hyphen-minus before "€", which left
- * the sign of "-€20.00" alone on a line, a dash before a positive amount.
+ * An amount in the reader's language, such as "€5,382.40" or "5.382,40 €":
+ * exactly the characters the platform's currency formatting gives, so a
+ * copied amount pastes as that amount. The screen keeps it on one line by
+ * its layout.
  *
  * The platform formats the whole units as a `bigint`, which it groups
  * exactly at any size, and the fraction is the hub's own digits, put in the
@@ -37,17 +33,11 @@ export function formatMoney(locale: string, money: Money): string {
   // A `bigint` has no negative zero, so a fall of less than one unit is
   // formatted as -1 for the sign's place, and its integer then put back to 0.
   const shown = negative ? -(units === 0n ? 1n : units) : units;
-  const parts = format.formatToParts(shown);
-  return parts
-    .map((part, at) => {
+  return format
+    .formatToParts(shown)
+    .map((part) => {
       if (part.type === "fraction") return fraction;
       if (part.type === "integer" && units === 0n) return "0";
-      if (part.type === "literal") return part.value.replace(/ /g, "\u00a0");
-      if (part.type === "minusSign") {
-        const before = at > 0 ? WORD_JOINER : "";
-        const after = at < parts.length - 1 ? WORD_JOINER : "";
-        return `${before}${part.value}${after}`;
-      }
       return part.value;
     })
     .join("");

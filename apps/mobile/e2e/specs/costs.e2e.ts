@@ -60,8 +60,8 @@ const ENTRIES = [
   },
 ];
 
-/** The correction of October 2025, as the app writes it: a word joiner holds the sign to the rest. */
-const CORRECTION = { en: "-\u2060€20.00", de: "-\u206020,00\u00a0€" };
+/** The correction of October 2025, exactly as the language's formatting writes it. */
+const CORRECTION = { en: "-€20.00", de: "-20,00\u00a0€" };
 
 test.use({
   hubEnv: { WS_TEST_HUB_COSTS: ENTRIES.map((entry) => JSON.stringify(entry)).join("\n") },

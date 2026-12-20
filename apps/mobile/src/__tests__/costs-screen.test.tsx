@@ -19,8 +19,8 @@ import { PHONE } from "../testing/screens";
 const en = MESSAGES.en;
 const de = MESSAGES.de;
 
-/** Plain spaces for the narrow and no-break spaces of formatted amounts, without word joiners. */
-const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, " ").replace(/\u2060/g, "");
+/** Plain spaces for the narrow and no-break spaces of formatted amounts. */
+const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, " ");
 
 /** What the hub answers: a page as it writes it, or a problem the read ends in. */
 type Reply = WireMonths | Problem;
@@ -195,7 +195,7 @@ describe("a month on the cost page", () => {
       within(month).getByRole("button", { name: "Einträge zeigen: November 2026" }),
     );
     expect(await screen.findByText("Korrektur, 1 Eintrag")).toBeOnTheScreen();
-    expect(screen.getByText("-\u206020,00 €")).toBeOnTheScreen();
+    expect(screen.getByText("-20,00 €")).toBeOnTheScreen();
   });
 });
 
