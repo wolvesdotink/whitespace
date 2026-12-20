@@ -1,5 +1,5 @@
-//! The moderation module: reports of content, and the cases moderators
-//! work on, in the Postgres schema `moderation`.
+//! The moderation module: reports of content, the cases moderators work
+//! on and their decisions, in the Postgres schema `moderation`.
 //!
 //! A signed-in person reports a published post. The report opens a case
 //! for the post, or joins the open case the post already has: one open
@@ -7,6 +7,11 @@
 //! read the queue of open cases and each case with its reports, and every
 //! case read writes an entry to the staff log through
 //! [`ws_core::StaffLog`], on the route's transaction.
+//!
+//! A moderator decides a case once: no action, or the content is no
+//! longer shown. The decision closes the case, and its staff log entry and,
+//! for a removal, the event [`ws_core::PostRemoved`] commit with it. The
+//! posts module handles the event and withholds the post.
 //!
 //! Nobody else learns that a post was reported, by whom or how often: the
 //! reporter's answer names only their own report, and the staff routes
@@ -24,7 +29,8 @@
 //! |---|---|
 //! | `POST /moderation/reports` | The signed-in caller reports a post |
 //! | `GET /moderation/cases` | The open cases, `illegal` first, then oldest first |
-//! | `GET /moderation/cases/{case_id}` | One case with its reports |
+//! | `GET /moderation/cases/{case_id}` | One case with its reports and its decision |
+//! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -61,8 +67,8 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use routes::{
-    CaseList, CaseSummary, CaseView, Contact, ContentRef, EXPLANATION_MAX_CHARS, NewReport,
-    ReportReceived, ReportView,
+    CaseList, CaseSummary, CaseView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
+    NewDecision, NewReport, ReportReceived, ReportView,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -135,10 +141,39 @@ closed_set! {
 }
 
 closed_set! {
-    /// Where a case stands. Decisions, a later change, add states.
+    /// Where a case stands.
     CaseState {
         /// No decision yet.
         Open = "open",
+        /// A moderator decided the case.
+        Closed = "closed",
+    }
+}
+
+closed_set! {
+    /// What a moderator decided. Suspending and closing accounts are later
+    /// changes, which add outcomes.
+    Outcome {
+        /// The content stays as it is.
+        NoAction = "no_action",
+        /// The content is no longer shown.
+        Removed = "removed",
+    }
+}
+
+closed_set! {
+    /// What started a case.
+    StartedBy {
+        /// A report of a person.
+        Report = "report",
+    }
+}
+
+closed_set! {
+    /// How far a decision reaches.
+    Reach {
+        /// The whole platform, in every country.
+        Platform = "platform",
     }
 }
 
@@ -148,6 +183,11 @@ closed_set! {
         /// A post, named by its author and its post id.
         Post = "post",
     }
+}
+
+/// Bytes as lowercase hex digits.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The moderation module.
@@ -167,11 +207,18 @@ impl Module for Moderation {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "moderation",
-            include_str!("../migrations/0001_moderation.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "moderation",
+                include_str!("../migrations/0001_moderation.sql"),
+            ),
+            Migration::new(
+                2,
+                "decisions",
+                include_str!("../migrations/0002_decisions.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {

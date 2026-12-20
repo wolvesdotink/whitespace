@@ -67,6 +67,8 @@
 //! - A deletion of a post takes the post id lock, then the shared lock on
 //!   its account's standing through [`AccountStanding::lock_standing`],
 //!   which an account deletion waits for.
+//! - A withholding for a moderation decision ([`withhold`]) takes the
+//!   post id lock and then only the post's row.
 //! - A like of the social module takes the post id lock shared, through
 //!   [`ws_core::PublishedPosts::lock_post`] ([`lock_published`]), then the
 //!   shared locks on the standing of the liker and the post's account,
@@ -454,12 +456,16 @@ struct Earlier {
     record: Option<Vec<u8>>,
 }
 
+/// A withheld post counts as deleted, so that a retry of its publication
+/// looks as it would for a deleted post.
 async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<Earlier>, Failure> {
-    let row: Option<(bool, i64, Option<Vec<u8>>)> =
-        sqlx::query_as("SELECT deleted, received_at, record FROM posts.posts WHERE post_id = $1")
-            .bind(&post_id.to_bytes()[..])
-            .fetch_optional(&mut *conn)
-            .await?;
+    let row: Option<(bool, i64, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT deleted OR withheld_by IS NOT NULL, received_at, record
+         FROM posts.posts WHERE post_id = $1",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
     row.map(|(deleted, received_at, record)| {
         Ok(Earlier {
             deleted,
@@ -850,6 +856,9 @@ fn account_deleted() -> Failure {
 /// `post_not_found` if the hub never published the post id, or published
 /// it for another account. The two answers are the same, so a deletion
 /// tells nobody whether another account's post exists.
+///
+/// A post withheld for a moderation decision answers as a deleted one,
+/// `false`, and stays as it is, so the hub keeps it for the decision.
 /// `account_deleted` if the hub deleted the account.
 pub(crate) async fn delete(
     pool: &PgPool,
@@ -867,11 +876,12 @@ pub(crate) async fn delete(
         return Err(account_deleted());
     }
     hook!(env, DeleteLocked);
-    let row: Option<(Vec<u8>, bool)> =
-        sqlx::query_as("SELECT account, deleted FROM posts.posts WHERE post_id = $1")
-            .bind(&post_id.to_bytes()[..])
-            .fetch_optional(&mut *tx)
-            .await?;
+    let row: Option<(Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT account, deleted OR withheld_by IS NOT NULL FROM posts.posts WHERE post_id = $1",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .fetch_optional(&mut *tx)
+    .await?;
     let deleted = match row {
         Some((owner, deleted)) if owner == account.as_bytes() => deleted,
         _ => {
@@ -1104,10 +1114,10 @@ fn served(rows: Vec<Row>, hints: &[ws_core::ObjectHints]) -> Result<Served, Fail
 }
 
 /// The post `post_id`, or `None` if
-/// the hub may not serve it: never published, deleted, signed by a key
-/// revoked at or before its receipt time, or of an account the hub
-/// deleted, in the read's snapshot, before the erasure removed the row.
-/// The four are not told apart.
+/// the hub may not serve it: never published, deleted, withheld for a
+/// moderation decision, signed by a key revoked at or before its receipt
+/// time, or of an account the hub deleted, in the read's snapshot, before
+/// the erasure removed the row. The five are not told apart.
 pub(crate) async fn read(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -1119,7 +1129,7 @@ pub(crate) async fn read(
     let mut tx = begin_read(pool).await?;
     let found: Option<DbRow> = sqlx::query_as(concat!(
         select_posts!(),
-        " WHERE post_id = $1 AND NOT deleted"
+        " WHERE post_id = $1 AND NOT deleted AND withheld_by IS NULL"
     ))
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *tx)
@@ -1151,6 +1161,10 @@ pub(crate) async fn read(
 /// each, however long the accounts' histories are and however far down the
 /// place is.
 ///
+/// A post withheld for a moderation decision is left out like a deleted
+/// one. Such rows stay in the index, which they pass as a filter: they are
+/// few, since each needs a moderator's decision.
+///
 /// Both `ORDER BY` clauses are the rule's, see `Rule::sql_order`, and a
 /// unit test holds them together. Without a cursor the page starts below
 /// the largest `bigint`, which no sequence number reaches.
@@ -1160,7 +1174,8 @@ pub(crate) const PAGE_SQL: &str =
          FROM unnest($1::bytea[]) AS f(account)
          CROSS JOIN LATERAL (
              SELECT q.* FROM posts.posts q
-             WHERE q.account = f.account AND NOT q.deleted AND q.seq < $2
+             WHERE q.account = f.account AND NOT q.deleted AND q.withheld_by IS NULL
+                 AND q.seq < $2
              ORDER BY q.seq DESC
              LIMIT $3
          ) p
@@ -1387,8 +1402,9 @@ pub(crate) async fn feed_page(
     Ok((page, mark))
 }
 
-/// Whether a post that is not deleted names `manifest_id`. Locks nothing,
-/// see [`ws_core::ManifestUsers`] for why that suffices.
+/// Whether a post that is not deleted names `manifest_id`, also a post
+/// withheld for a moderation decision, which keeps its manifest. Locks
+/// nothing, see [`ws_core::ManifestUsers`] for why that suffices.
 pub(crate) async fn names_manifest(
     conn: &mut PgConnection,
     manifest_id: &ContentId,
@@ -1403,8 +1419,8 @@ pub(crate) async fn names_manifest(
 
 /// Takes the advisory lock of `post_id` shared for the rest of the
 /// transaction, see [`ws_core::PublishedPosts::lock_post`], and returns
-/// the post's account if the hub published the post and did not delete
-/// it. The publication and the deletion of a post take the same lock
+/// the post's account if the hub published the post, did not delete it
+/// and does not withhold it. The publication and the deletion of a post take the same lock
 /// exclusively, so they wait for this one, and it waits for them.
 pub(crate) async fn lock_published(
     conn: &mut PgConnection,
@@ -1415,25 +1431,28 @@ pub(crate) async fn lock_published(
         .bind(post_lock_key(post_id))
         .execute(&mut *conn)
         .await?;
-    let account: Option<Vec<u8>> =
-        sqlx::query_scalar("SELECT account FROM posts.posts WHERE post_id = $1 AND NOT deleted")
-            .bind(&post_id.to_bytes()[..])
-            .fetch_optional(&mut *conn)
-            .await?;
+    let account: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM posts.posts
+             WHERE post_id = $1 AND NOT deleted AND withheld_by IS NULL",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
     account
         .map(|bytes| text::account_from_db(&bytes))
         .transpose()
 }
 
-/// The accounts of the posts of `post_ids` that the hub published and did
-/// not delete. Locks nothing.
+/// The accounts of the posts of `post_ids` that the hub published, did
+/// not delete and does not withhold. Locks nothing.
 pub(crate) async fn published_accounts(
     conn: &mut PgConnection,
     post_ids: &[ContentId],
 ) -> Result<Vec<(ContentId, AccountId)>, Failure> {
     let ids: Vec<Vec<u8>> = post_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
     let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT post_id, account FROM posts.posts WHERE post_id = ANY($1) AND NOT deleted",
+        "SELECT post_id, account FROM posts.posts
+         WHERE post_id = ANY($1) AND NOT deleted AND withheld_by IS NULL",
     )
     .bind(&ids)
     .fetch_all(&mut *conn)
@@ -1446,6 +1465,33 @@ pub(crate) async fn published_accounts(
             ))
         })
         .collect()
+}
+
+// Moderation.
+
+/// Withholds the post `post_id` for the decision of the case `case_id`:
+/// no route serves it and [`lock_published`] finds it no more. The post
+/// keeps its envelope, record and manifest. Takes the post id lock, so a
+/// deletion, a like or a comment of the post waits for it or it for them.
+/// A deleted post stays deleted, and a withheld one keeps the case that
+/// withheld it first, so a second delivery changes nothing.
+pub(crate) async fn withhold(
+    pool: &PgPool,
+    post_id: &ContentId,
+    case_id: [u8; 16],
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    lock_post(&mut tx, post_id).await?;
+    sqlx::query(
+        "UPDATE posts.posts SET withheld_by = $2
+         WHERE post_id = $1 AND NOT deleted AND withheld_by IS NULL",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(&case_id[..])
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 // Account deletion.

@@ -15,8 +15,8 @@ use ws_core::{AppState, LimitClass, Problem, SignedRequest, StaffRequest, limite
 use ws_protocol::ContentId;
 
 use crate::error::{Code, Failure};
-use crate::store::{self, Outcome, Position, Received};
-use crate::{CaseState, Category, ContentKind, Ground};
+use crate::store::{self, Basis, Decided, Position, Received, Ruling, Written};
+use crate::{CaseState, Category, ContentKind, Ground, Outcome, Reach, StartedBy, hex};
 
 /// The most characters, Unicode scalar values, an explanation may have.
 pub const EXPLANATION_MAX_CHARS: usize = 2000;
@@ -29,6 +29,10 @@ const NAME_MAX_CHARS: usize = 200;
 /// section 4.5.3.1.3.
 const EMAIL_MAX_CHARS: usize = 254;
 
+/// The most characters of the law a removal names: room for a provision
+/// with the name of its act, and a bound on what a decision stores.
+const LAW_MAX_CHARS: usize = 200;
+
 /// The routes, with their rate limit classes: a report is `report`, a
 /// budget per account, so one person cannot flood the queue; the staff
 /// routes are `staff`, spent against the client address as every staff
@@ -38,6 +42,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Report, routes!(post_report)))
         .routes(limited(LimitClass::Staff, routes!(list_cases)))
         .routes(limited(LimitClass::Staff, routes!(get_case)))
+        .routes(limited(LimitClass::Staff, routes!(decide_case)))
 }
 
 /// A report of a post.
@@ -160,10 +165,63 @@ pub struct CaseView {
     pub opened_at: i64,
     /// The reports, oldest first.
     pub reports: Vec<ReportView>,
+    /// The decision that closed the case, or null while it is open.
+    pub decision: Option<DecisionView>,
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+/// A moderator's decision of a case: the facts of a statement of reasons
+/// (article 17(3) of the Digital Services Act) that the moderator gives.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewDecision {
+    /// What the moderator decides.
+    pub outcome: Outcome,
+    /// For `removed` only, and then required: whether the content is
+    /// illegal or breaks the guideline.
+    #[serde(default)]
+    pub ground: Option<Ground>,
+    /// For the ground `illegal` only, and then required: the law the
+    /// content breaks, 1 to 200 characters on one line.
+    #[serde(default)]
+    pub law: Option<String>,
+    /// For the ground `guideline` only, and then required: the guideline
+    /// rule the content breaks.
+    #[serde(default)]
+    pub rule: Option<Category>,
+    /// Why, in plain text, for the person who will read it: 1 to 2000
+    /// characters, not only white space, no control characters but line
+    /// feed and tab.
+    pub explanation: String,
+}
+
+/// A decision as the hub holds it: what the moderator gave, and what the
+/// hub adds.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DecisionView {
+    /// What the moderator decided.
+    pub outcome: Outcome,
+    /// For `removed`, illegal or against the guideline; otherwise null.
+    pub ground: Option<Ground>,
+    /// For the ground `illegal`, the law; otherwise null.
+    pub law: Option<String>,
+    /// For the ground `guideline`, the rule; otherwise null.
+    pub rule: Option<Category>,
+    /// The moderator's explanation.
+    pub explanation: String,
+    /// What started the case.
+    pub started_by: StartedBy,
+    /// Whether automated means decided. Always false: a person decides.
+    pub automated: bool,
+    /// How far the decision reaches.
+    pub reach: Reach,
+    /// When the decision's effect ends, in seconds since the Unix epoch,
+    /// or null for no end.
+    pub ends_at: Option<i64>,
+    /// The staff id of the moderator who decided, 32 lowercase hex digits.
+    pub staff: String,
+    /// When the hub recorded the decision, in seconds since the Unix
+    /// epoch.
+    pub decided_at: i64,
 }
 
 /// `N` bytes from `2 * N` lowercase hex digits.
@@ -290,6 +348,84 @@ fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
     })
 }
 
+/// The decision a body states, or the refusal of its first broken rule.
+fn parse_decision(body: NewDecision) -> Result<store::Decision, Failure> {
+    if !bounded(&body.explanation, EXPLANATION_MAX_CHARS) {
+        return Err(Failure::invalid_decision(
+            "/explanation",
+            "The explanation is 1 to 2000 characters of plain text.",
+        ));
+    }
+    let ruling = match (body.outcome, body.ground, body.law, body.rule) {
+        (Outcome::NoAction, None, None, None) => Ruling::NoAction,
+        (Outcome::NoAction, ..) => {
+            return Err(Failure::invalid_decision(
+                "/ground",
+                "A decision of no action names no ground, law or rule.",
+            ));
+        }
+        (Outcome::Removed, None, ..) => {
+            return Err(Failure::invalid_decision(
+                "/ground",
+                "A removal names its ground, illegal or guideline.",
+            ));
+        }
+        (Outcome::Removed, Some(Ground::Illegal), _, Some(_)) => {
+            return Err(Failure::invalid_decision(
+                "/rule",
+                "A removal of illegal content names a law, not a guideline rule.",
+            ));
+        }
+        (Outcome::Removed, Some(Ground::Illegal), Some(law), None)
+            if one_line(&law, LAW_MAX_CHARS) =>
+        {
+            Ruling::Removed(Basis::Illegal(law))
+        }
+        (Outcome::Removed, Some(Ground::Illegal), _, None) => {
+            return Err(Failure::invalid_decision(
+                "/law",
+                "A removal of illegal content names the law, 1 to 200 characters on one line.",
+            ));
+        }
+        (Outcome::Removed, Some(Ground::Guideline), Some(_), _) => {
+            return Err(Failure::invalid_decision(
+                "/law",
+                "A removal for the guideline names a rule, not a law.",
+            ));
+        }
+        (Outcome::Removed, Some(Ground::Guideline), None, Some(rule)) => {
+            Ruling::Removed(Basis::Guideline(rule))
+        }
+        (Outcome::Removed, Some(Ground::Guideline), None, None) => {
+            return Err(Failure::invalid_decision(
+                "/rule",
+                "A removal for the guideline names the rule the content breaks.",
+            ));
+        }
+    };
+    Ok(store::Decision {
+        ruling,
+        explanation: body.explanation,
+    })
+}
+
+fn decision_view(decided: Decided) -> DecisionView {
+    let (outcome, ground, law, rule) = decided.decision.ruling.columns();
+    DecisionView {
+        outcome,
+        ground,
+        law: law.map(str::to_owned),
+        rule,
+        explanation: decided.decision.explanation,
+        started_by: decided.started_by,
+        automated: decided.automated,
+        reach: decided.reach,
+        ends_at: decided.ends_at,
+        staff: hex(decided.staff.as_bytes()),
+        decided_at: decided.decided_at,
+    }
+}
+
 fn received(received: Received) -> ReportReceived {
     ReportReceived {
         report_id: hex(&received.report_id),
@@ -348,8 +484,8 @@ async fn post_report(
     )
     .await?;
     Ok(match outcome {
-        Outcome::New(new) => (StatusCode::CREATED, Json(received(new))).into_response(),
-        Outcome::Existing(old) => (StatusCode::OK, Json(received(old))).into_response(),
+        Written::New(new) => (StatusCode::CREATED, Json(received(new))).into_response(),
+        Written::Existing(old) => (StatusCode::OK, Json(received(old))).into_response(),
     })
 }
 
@@ -455,10 +591,7 @@ async fn get_case(
     case_id: Result<Path<String>, PathRejection>,
     staff: StaffRequest<require::Moderate>,
 ) -> Result<Json<CaseView>, Failure> {
-    let case_id = case_id
-        .ok()
-        .and_then(|Path(text)| parse_hex::<16>(text.as_bytes()))
-        .ok_or_else(|| malformed("A case id is 32 lowercase hex digits."))?;
+    let case_id = case_id_of(case_id)?;
     let log = wired(state.staff_log(), "the app has no staff log")?;
     let case = store::read_case(state.pool(), log, staff.caller(), case_id)
         .await?
@@ -480,5 +613,59 @@ async fn get_case(
                 contact: report.contact.map(|(name, email)| Contact { name, email }),
             })
             .collect(),
+        decision: case.decision.map(decision_view),
     }))
+}
+
+fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Failure> {
+    path.ok()
+        .and_then(|Path(text)| parse_hex::<16>(text.as_bytes()))
+        .ok_or_else(|| malformed("A case id is 32 lowercase hex digits."))
+}
+
+/// Decide a case. Requires `moderate`.
+///
+/// The moderator decides no action, or that the content is no longer
+/// shown, and gives what a statement of reasons holds: for a removal the
+/// ground and the law or guideline rule it rests on, and for every
+/// outcome an explanation for the person who will read it. The hub adds
+/// that a report started the case, that a person decided, that the
+/// decision reaches the whole platform with no end, who decided and when.
+/// The decision closes the case. A removal stops the hub serving the post
+/// on every route; the hub keeps the post. Each decision writes an entry
+/// `case_decide` to the staff log. The same moderator sending the same
+/// decision again gets the first, unchanged; any other decision of a
+/// closed case is refused.
+#[utoipa::path(
+    post,
+    path = "/cases/{case_id}/decision",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    request_body = NewDecision,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "The hub recorded the decision now.", body = DecisionView),
+        (status = 200, description = "The caller sent this decision of this case before: the first, unchanged.", body = DecisionView),
+        (status = 400, description = "`malformed`: the case id does not parse, or the body is not JSON of this shape or names an unknown outcome, ground or rule.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+async fn decide_case(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Response, Failure> {
+    let case_id = case_id_of(case_id)?;
+    let decision = parse_decision(staff.json()?)?;
+    let log = wired(state.staff_log(), "the app has no staff log")?;
+    Ok(
+        match store::decide(state.pool(), log, staff.caller(), case_id, &decision).await? {
+            Written::New(new) => (StatusCode::CREATED, Json(decision_view(new))).into_response(),
+            Written::Existing(old) => (StatusCode::OK, Json(decision_view(old))).into_response(),
+        },
+    )
 }

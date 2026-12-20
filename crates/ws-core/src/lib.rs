@@ -31,7 +31,8 @@
 //! - [`erase_account`] and [`AccountDeleted`]: account deletion through
 //!   the outbox. Every module removes its data about a deleted account in
 //!   a handler. [`PostDeleted`] tells the modules that keep records about
-//!   a post that its account deleted it.
+//!   a post that its account deleted it, and [`PostRemoved`] tells the
+//!   posts module that a moderator decided a post is no longer shown.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
 //!   each module contributes its section. [`ExportHeaderSigner`] signs its
 //!   header with the hub directory key that the directory module holds.
@@ -117,6 +118,7 @@ mod event;
 mod export;
 mod limit;
 mod migrate;
+mod moderation;
 mod module;
 mod name;
 mod posts;
@@ -147,6 +149,7 @@ pub use limit::{
     classify, limited, operation_class, operations,
 };
 pub use migrate::{Migration, migrate, migrate_core_through};
+pub use moderation::PostRemoved;
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use posts::PostDeleted;

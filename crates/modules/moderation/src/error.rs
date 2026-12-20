@@ -16,6 +16,8 @@ pub(crate) enum Code {
     PostNotFound,
     CaseNotFound,
     AccountDeleted,
+    InvalidDecision,
+    CaseClosed,
 }
 
 impl Code {
@@ -28,17 +30,21 @@ impl Code {
             Self::PostNotFound => "post_not_found",
             Self::CaseNotFound => "case_not_found",
             Self::AccountDeleted => "account_deleted",
+            Self::InvalidDecision => "invalid_decision",
+            Self::CaseClosed => "case_closed",
         }
     }
 
     /// The HTTP status of a refusal with this code: what does not parse is
-    /// 400, a report that parses but breaks a rule 422, what does not exist
-    /// 404 and a deleted account 410.
+    /// 400, a report or a decision that parses but breaks a rule 422, what
+    /// does not exist 404, a case decided before 409 and a deleted account
+    /// 410.
     pub(crate) const fn status(self) -> StatusCode {
         match self {
             Self::Malformed | Self::InvalidCursor => StatusCode::BAD_REQUEST,
-            Self::InvalidReport => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::InvalidReport | Self::InvalidDecision => StatusCode::UNPROCESSABLE_ENTITY,
             Self::PostNotFound | Self::CaseNotFound => StatusCode::NOT_FOUND,
+            Self::CaseClosed => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
         }
     }
@@ -76,6 +82,15 @@ impl Failure {
     pub(crate) const fn invalid(pointer: &'static str, detail: &'static str) -> Self {
         Self::Refused {
             code: Code::InvalidReport,
+            detail,
+            pointer: Some(pointer),
+        }
+    }
+
+    /// An `invalid_decision` refusal about the body member `pointer`.
+    pub(crate) const fn invalid_decision(pointer: &'static str, detail: &'static str) -> Self {
+        Self::Refused {
+            code: Code::InvalidDecision,
             detail,
             pointer: Some(pointer),
         }

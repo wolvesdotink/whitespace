@@ -8,16 +8,21 @@
 //! make one case, and two reports of one account wait for each other and
 //! converge on the first. A case read writes its staff log entry last,
 //! on its own transaction.
+//!
+//! A decision runs at `READ COMMITTED`, locks the case row, then writes
+//! the decision, closes the case, publishes its event and appends its
+//! staff log entry last, all on one transaction. A second decision of the
+//! same case waits for the row and then finds the first.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, PublishedPosts, StaffAction, StaffCaller, StaffLog, StaffLogEntry,
-    StaffResource, Standing,
+    AccountStanding, PostRemoved, PublishedPosts, StaffAction, StaffCaller, StaffId, StaffLog,
+    StaffLogEntry, StaffResource, Standing,
 };
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::{Code, Failure};
-use crate::{CaseState, Category, ContentKind, Ground};
+use crate::{CaseState, Category, ContentKind, Ground, Outcome, Reach, StartedBy, hex};
 
 /// A report as the route checked it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,13 +43,13 @@ pub(crate) struct Received {
     pub(crate) received_at: i64,
 }
 
-/// What a report did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Outcome {
-    /// The hub took the report now.
-    New(Received),
-    /// The caller had reported the post in its open case before.
-    Existing(Received),
+/// What a write did: a report, or a decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Written<T> {
+    /// The hub took it now.
+    New(T),
+    /// The caller had sent the same before: the first.
+    Existing(T),
 }
 
 async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
@@ -68,7 +73,7 @@ pub(crate) async fn report(
     standing: &dyn AccountStanding,
     reporter: &AccountId,
     report: &Report,
-) -> Result<Outcome, Failure> {
+) -> Result<Written<Received>, Failure> {
     let mut tx = begin(pool).await?;
     let Some(author) = posts.lock_post(&mut tx, &report.post_id).await? else {
         return Err(Failure::refuse(
@@ -125,7 +130,7 @@ pub(crate) async fn report(
     .fetch_optional(&mut *tx)
     .await?;
     let outcome = match inserted {
-        Some(row) => Outcome::New(received(row)?),
+        Some(row) => Written::New(received(row)?),
         None => {
             let row: (Vec<u8>, i64) = sqlx::query_as(
                 "SELECT report_id, received_at FROM moderation.reports
@@ -135,7 +140,7 @@ pub(crate) async fn report(
             .bind(&reporter.as_bytes()[..])
             .fetch_one(&mut *tx)
             .await?;
-            Outcome::Existing(received(row)?)
+            Written::Existing(received(row)?)
         }
     };
     tx.commit().await?;
@@ -235,6 +240,7 @@ pub(crate) struct Case {
     pub(crate) state: CaseState,
     pub(crate) opened_at: i64,
     pub(crate) reports: Vec<CaseReport>,
+    pub(crate) decision: Option<Decided>,
 }
 
 /// A report of a case, without the reporter's account.
@@ -312,6 +318,7 @@ pub(crate) async fn read_case(
             .into_iter()
             .map(case_report)
             .collect::<Result<_, _>>()?,
+        decision: decision_of(&mut tx, case_id).await?,
     };
     let entry = StaffLogEntry {
         action: StaffAction::CaseRead,
@@ -320,6 +327,221 @@ pub(crate) async fn read_case(
     log.append(&mut tx, caller, entry).await?;
     tx.commit().await?;
     Ok(Some(case))
+}
+
+/// What a removal rests on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Basis {
+    /// The ground `illegal`, with the law the moderator names.
+    Illegal(String),
+    /// The ground `guideline`, with the rule the content breaks.
+    Guideline(Category),
+}
+
+/// What a moderator decided, with what it rests on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ruling {
+    /// No action.
+    NoAction,
+    /// The content is no longer shown.
+    Removed(Basis),
+}
+
+impl Ruling {
+    /// The outcome, the ground, the law and the rule, as stored and
+    /// answered.
+    pub(crate) fn columns(&self) -> (Outcome, Option<Ground>, Option<&str>, Option<Category>) {
+        match self {
+            Self::NoAction => (Outcome::NoAction, None, None, None),
+            Self::Removed(Basis::Illegal(law)) => {
+                (Outcome::Removed, Some(Ground::Illegal), Some(law), None)
+            }
+            Self::Removed(Basis::Guideline(rule)) => {
+                (Outcome::Removed, Some(Ground::Guideline), None, Some(*rule))
+            }
+        }
+    }
+}
+
+/// A decision as the route checked it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Decision {
+    pub(crate) ruling: Ruling,
+    pub(crate) explanation: String,
+}
+
+/// A decision the hub holds, with what the hub adds to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Decided {
+    pub(crate) decision: Decision,
+    pub(crate) started_by: StartedBy,
+    pub(crate) automated: bool,
+    pub(crate) reach: Reach,
+    pub(crate) ends_at: Option<i64>,
+    pub(crate) staff: StaffId,
+    pub(crate) decided_at: i64,
+}
+
+/// The columns of a decision.
+type DecisionRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    bool,
+    String,
+    Option<i64>,
+    Vec<u8>,
+    i64,
+);
+
+/// The decision of `case_id`, if a moderator decided it.
+async fn decision_of(
+    conn: &mut PgConnection,
+    case_id: [u8; 16],
+) -> Result<Option<Decided>, Failure> {
+    let row: Option<DecisionRow> = sqlx::query_as(
+        "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
+                staff, decided_at
+         FROM moderation.decisions WHERE case_id = $1",
+    )
+    .bind(&case_id[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((
+        outcome,
+        ground,
+        law,
+        rule,
+        explanation,
+        started_by,
+        automated,
+        reach,
+        ends_at,
+        staff,
+        decided_at,
+    )) = row
+    else {
+        return Ok(None);
+    };
+    let inconsistent = || Failure::Internal("a stored decision is inconsistent");
+    let ground = ground
+        .map(|g| Ground::parse(&g).ok_or_else(inconsistent))
+        .transpose()?;
+    let rule = rule
+        .map(|r| Category::parse(&r).ok_or_else(inconsistent))
+        .transpose()?;
+    let ruling = match (Outcome::parse(&outcome), ground, law, rule) {
+        (Some(Outcome::NoAction), None, None, None) => Ruling::NoAction,
+        (Some(Outcome::Removed), Some(Ground::Illegal), Some(law), None) => {
+            Ruling::Removed(Basis::Illegal(law))
+        }
+        (Some(Outcome::Removed), Some(Ground::Guideline), None, Some(rule)) => {
+            Ruling::Removed(Basis::Guideline(rule))
+        }
+        _ => return Err(inconsistent()),
+    };
+    Ok(Some(Decided {
+        decision: Decision {
+            ruling,
+            explanation,
+        },
+        started_by: StartedBy::parse(&started_by).ok_or_else(inconsistent)?,
+        automated,
+        reach: Reach::parse(&reach).ok_or_else(inconsistent)?,
+        ends_at,
+        staff: StaffId::from_bytes(id16(staff)?),
+        decided_at,
+    }))
+}
+
+/// Decides the case `case_id` for `caller`: stores the decision, closes
+/// the case, publishes [`PostRemoved`] for a removal and appends the
+/// entry `case_decide` to the staff log, on one transaction. If the case
+/// is decided already, answers that decision when `caller` sent the same
+/// one, and refuses with `case_closed` otherwise, changing nothing.
+pub(crate) async fn decide(
+    pool: &PgPool,
+    log: &dyn StaffLog,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+    decision: &Decision,
+) -> Result<Written<Decided>, Failure> {
+    let mut tx = begin(pool).await?;
+    let row: Option<(String, Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT kind, author, content_id FROM moderation.cases WHERE case_id = $1 FOR UPDATE",
+    )
+    .bind(&case_id[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((kind, author, content_id)) = row else {
+        return Err(Failure::refuse(Code::CaseNotFound, "No case has this id."));
+    };
+    if let Some(earlier) = decision_of(&mut tx, case_id).await? {
+        if earlier.staff == caller.staff() && earlier.decision == *decision {
+            return Ok(Written::Existing(earlier));
+        }
+        return Err(Failure::refuse(
+            Code::CaseClosed,
+            "A moderator decided this case before, and it is closed.",
+        ));
+    }
+    let content = content(&kind, author, &content_id)?;
+    let (outcome, ground, law, rule) = decision.ruling.columns();
+    let decided_at: i64 = sqlx::query_scalar(
+        "INSERT INTO moderation.decisions
+             (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
+              staff, decided_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, false, $8, $9,
+                 floor(extract(epoch FROM now()))::bigint)
+         RETURNING decided_at",
+    )
+    .bind(&case_id[..])
+    .bind(outcome.as_str())
+    .bind(ground.map(Ground::as_str))
+    .bind(law)
+    .bind(rule.map(Category::as_str))
+    .bind(&decision.explanation)
+    .bind(StartedBy::Report.as_str())
+    .bind(Reach::Platform.as_str())
+    .bind(&caller.staff().as_bytes()[..])
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE moderation.cases SET state = $2 WHERE case_id = $1")
+        .bind(&case_id[..])
+        .bind(CaseState::Closed.as_str())
+        .execute(&mut *tx)
+        .await?;
+    match (&decision.ruling, content.kind) {
+        (Ruling::NoAction, _) => {}
+        (Ruling::Removed(_), ContentKind::Post) => {
+            let event = PostRemoved {
+                case_id: hex(&case_id),
+                post_id: content.post_id.to_text(),
+                account: hex(content.author.as_bytes()),
+            };
+            ws_core::publish(&mut tx, &event)
+                .await
+                .map_err(|_| Failure::Internal("publishing an event failed"))?;
+        }
+    }
+    let entry = StaffLogEntry {
+        action: StaffAction::CaseDecide,
+        resource: StaffResource::Case(case_id),
+    };
+    log.append(&mut tx, caller, entry).await?;
+    tx.commit().await?;
+    Ok(Written::New(Decided {
+        decision: decision.clone(),
+        started_by: StartedBy::Report,
+        automated: false,
+        reach: Reach::Platform,
+        ends_at: None,
+        staff: caller.staff(),
+        decided_at,
+    }))
 }
 
 /// Reports a page of the export holds.
