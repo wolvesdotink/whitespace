@@ -1,10 +1,11 @@
 //! Data formats and verification rules of the Whitespace storage,
-//! identity, posts and comments protocols.
+//! identity, posts, stories and comments protocols.
 //!
 //! This crate is the reference implementation of
 //! `docs/protocol/storage.md`, in the [`identity`] module of
 //! `docs/protocol/identity.md`, in the [`post`] module of
-//! `docs/protocol/posts.md`, in the [`comment`] module of
+//! `docs/protocol/posts.md`, in the [`story`] module of
+//! `docs/protocol/stories.md`, in the [`comment`] module of
 //! `docs/protocol/comments.md`, in the [`directory`] module of
 //! `docs/protocol/directory.md`, and in the [`http`] module of the wire
 //! types of `docs/protocol/storage-http.md`. It has no I/O, no networking and no async
@@ -37,6 +38,10 @@
 //! The [`post`] module adds the signed post: an ordered list of typed
 //! blocks that names its media manifest, and the hub's signed
 //! publication record that a viewer needs before it shows a post.
+//!
+//! The [`story`] module adds the signed story: one image or text card
+//! that a viewer shows for 24 hours from the publication time in the
+//! hub's record.
 //!
 //! The [`comment`] module adds the signed comment on a post, and the
 //! hub's signed record of it that a viewer needs before it shows one.
@@ -161,6 +166,7 @@ pub mod limits;
 mod manifest;
 mod object;
 pub mod post;
+pub mod story;
 
 pub use acknowledgement::{ACKNOWLEDGEMENT_VERSION, LeaseAcknowledgement, ObjectState};
 pub use base_url::check_base_url;
