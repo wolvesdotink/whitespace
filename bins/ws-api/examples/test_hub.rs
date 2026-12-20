@@ -20,6 +20,12 @@
 //! client of the tests comes from 127.0.0.1, except the budgets that
 //! `WS_API_RATE_LIMIT_<CLASS>` settings give, as for `ws-api`: a test that
 //! wants to see a 429 sets one.
+//! `WS_TEST_HUB_COSTS` holds cost entries in the JSON lines of
+//! `ws-api --enter-costs` (costs module README, "Entering costs"); the hub
+//! takes them into its ledger before it serves, and refuses to start if
+//! the ledger refuses them. Without it the ledger is empty. The hub does
+//! not close cost months, so every month it serves has no number of
+//! accounts.
 //! The database is named by `WS_TEST_HUB_DATABASE` if
 //! that is set, and otherwise gets a random name; either way it is
 //! `ws_test_hub_` followed by 16 lowercase hex digits. `WS_TEST_HUB_OWNER`
@@ -335,6 +341,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         .await?;
     let registry = ws_app::registry()?;
     registry.migrate(&pool).await?;
+    take_in_costs(&pool).await?;
 
     // Bound first, so the provider's base URL can name the port.
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -478,6 +485,19 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     stored.shut_down(std::time::Duration::from_secs(30)).await;
     pool.close().await;
     drop(storage_dir);
+    Ok(())
+}
+
+/// Takes the cost entries of `WS_TEST_HUB_COSTS` into the ledger, as
+/// `ws-api --enter-costs` takes in a file, so a test can read
+/// `GET /costs/months` with entries. Without the setting the ledger stays
+/// empty.
+async fn take_in_costs(pool: &sqlx::PgPool) -> Result<(), Error> {
+    let Ok(lines) = std::env::var("WS_TEST_HUB_COSTS") else {
+        return Ok(());
+    };
+    let file = ws_costs::ManualFile::new(lines.into_bytes());
+    ws_costs::take_in(pool, &file).await?;
     Ok(())
 }
 
