@@ -157,7 +157,7 @@ pub use hosted::{
     MIN_LEASE_TERM_SECS, ProviderStorage, ScanSize, SettingsError, StorageFailure, StorageFuture,
 };
 pub use keys::{GrantKey, parse_grant_verifying_key};
-pub use records::MediaRecords;
+pub use records::{Delister, MediaRecords};
 pub use routes::{
     BODY_LIMIT_BYTES, GrantBody, GrantView, LocationView, ManifestView, NO_STORE, NewManifest,
     ObjectView, ReceiptView,
@@ -227,6 +227,11 @@ impl Module for Media {
                 5,
                 "the delist list",
                 include_str!("../migrations/0005_delisted.sql"),
+            ),
+            Migration::new(
+                6,
+                "whether the provider was told of a delisting",
+                include_str!("../migrations/0006_provider_told.sql"),
             ),
         ]
     }
