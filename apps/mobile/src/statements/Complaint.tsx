@@ -96,8 +96,8 @@ export function Complaint({
   return (
     <>
       {sentence !== null && (
-        <View ref={keep("sentence")} tabIndex={-1}>
-          <Text testID="statement-complaint">{sentence}</Text>
+        <View ref={keep("sentence")} tabIndex={-1} testID="statement-complaint">
+          <Text>{sentence}</Text>
         </View>
       )}
       {form.kind === "gone" && (
