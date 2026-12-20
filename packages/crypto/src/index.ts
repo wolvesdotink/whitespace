@@ -114,6 +114,7 @@ export {
   type SavePending,
   type UploadState,
 } from "./publish.ts";
+export { StaffClient, type StaffRole } from "./staff.ts";
 export {
   loadViewerState,
   MemorySecretStore,
@@ -121,5 +122,4 @@ export {
   type StoreName,
   saveViewerState,
 } from "./store.ts";
-export { StaffClient, type StaffRole } from "./staff.ts";
 export { deleteStory, publishStory, readAccountStories, type StoryList } from "./stories.ts";
