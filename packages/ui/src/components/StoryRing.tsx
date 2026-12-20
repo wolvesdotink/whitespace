@@ -46,6 +46,11 @@ export type StoryRingProps = {
  * A story preview: a rounded square in a ring, with the name below. The ring
  * shows opened and unopened state by its thickness, so it does not depend on
  * colour alone.
+ *
+ * The name is the button. The picture above it opens the same, for the
+ * finger only: hidden from assistive technology and out of the Tab order.
+ * Inside the button the picture's initials would be visible text that its
+ * name lacks (WCAG 2.5.3, label in name), as in `BylineView` of the app.
  */
 export function StoryRing({
   name,
@@ -66,79 +71,87 @@ export function StoryRing({
   const hasPhoto = uri !== undefined && uri !== "";
   const size = theme.avatarSize.story;
   return (
-    <Pressable
-      testID={testID}
-      role="button"
-      aria-label={label}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        width: itemWidth,
-        minHeight: theme.touch.min,
-        alignItems: "center",
-        gap: theme.space.xs,
-        paddingVertical: theme.space.xs,
-        borderRadius: theme.radius.thumbnail,
-        backgroundColor: pressed ? surface.pressed : undefined,
-      })}
-    >
-      <View
-        {...partID(testID, "ring")}
-        style={{
-          borderRadius: theme.radius.thumbnail + gap + unopened,
-          borderWidth: ringWidth,
-          borderColor: state === "unopened" ? surface.foreground : surface.muted,
-          padding,
-        }}
+    <View style={{ width: itemWidth, alignItems: "center", paddingTop: theme.space.xs }}>
+      <Pressable onPress={onPress} accessible={false} aria-hidden focusable={false} tabIndex={-1}>
+        <View
+          {...partID(testID, "ring")}
+          style={{
+            borderRadius: theme.radius.thumbnail + gap + unopened,
+            borderWidth: ringWidth,
+            borderColor: state === "unopened" ? surface.foreground : surface.muted,
+            padding,
+          }}
+        >
+          {add && !hasPhoto ? (
+            // Without a photo, "your story" is the add action itself: a quiet
+            // tile with the add icon, and no badge on top of it.
+            <View
+              {...partID(testID, "thumbnail")}
+              style={{
+                width: size,
+                height: size,
+                borderRadius: theme.radius.thumbnail,
+                backgroundColor: surface.pressed,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Icon name="add" decorative />
+            </View>
+          ) : (
+            <Avatar
+              name={avatarName}
+              size="story"
+              {...partID(testID, "thumbnail")}
+              {...(hasPhoto && { uri })}
+            />
+          )}
+          {add && hasPhoto && (
+            <View
+              {...partID(testID, "badge")}
+              style={{
+                position: "absolute",
+                bottom: 0,
+                end: 0,
+                width: badgeSize,
+                height: badgeSize,
+                borderRadius: theme.radius.pill,
+                backgroundColor: surface.foreground,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {/* The badge inverts the surface: its foreground behind, its background in front. */}
+              <Icon
+                name="add"
+                size="small"
+                color={SURFACES[surface.surface].background}
+                decorative
+              />
+            </View>
+          )}
+        </View>
+      </Pressable>
+      <Pressable
+        testID={testID}
+        role="button"
+        aria-label={label}
+        onPress={onPress}
+        style={({ pressed }) => ({
+          width: itemWidth,
+          minHeight: theme.touch.min,
+          justifyContent: "center",
+          paddingHorizontal: theme.space.xs,
+          borderRadius: theme.radius.pill,
+          backgroundColor: pressed ? surface.pressed : undefined,
+        })}
       >
-        {add && !hasPhoto ? (
-          // Without a photo, "your story" is the add action itself: a quiet
-          // tile with the add icon, and no badge on top of it.
-          <View
-            {...partID(testID, "thumbnail")}
-            style={{
-              width: size,
-              height: size,
-              borderRadius: theme.radius.thumbnail,
-              backgroundColor: surface.pressed,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Icon name="add" decorative />
-          </View>
-        ) : (
-          <Avatar
-            name={avatarName}
-            size="story"
-            {...partID(testID, "thumbnail")}
-            {...(hasPhoto && { uri })}
-          />
-        )}
-        {add && hasPhoto && (
-          <View
-            {...partID(testID, "badge")}
-            style={{
-              position: "absolute",
-              bottom: 0,
-              end: 0,
-              width: badgeSize,
-              height: badgeSize,
-              borderRadius: theme.radius.pill,
-              backgroundColor: surface.foreground,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            {/* The badge inverts the surface: its foreground behind, its background in front. */}
-            <Icon name="add" size="small" color={SURFACES[surface.surface].background} decorative />
-          </View>
-        )}
-      </View>
-      {/* The name truncates to one line so the row keeps its height. Screen
-          readers get the full name from the label. */}
-      <Text variant="caption" align="center" numberOfLines={1} aria-hidden>
-        {name}
-      </Text>
-    </Pressable>
+        {/* The name truncates to one line so the row keeps its height. Screen
+            readers get the full name from the label. */}
+        <Text variant="caption" align="center" numberOfLines={1}>
+          {name}
+        </Text>
+      </Pressable>
+    </View>
   );
 }

@@ -1,27 +1,15 @@
-import { FlatList } from "react-native";
+import { ScrollView, View } from "react-native";
 import { useTheme } from "../theme/ThemeProvider";
-import { StoryRing, type StoryState } from "./StoryRing";
+import { PillButton } from "./PillButton";
+import { StoryRing } from "./StoryRing";
 
 export type StoryRowItem = {
   /** A stable key, such as the account id. */
   key: string;
   name: string;
   uri?: string;
-  /** Whether this phone has opened the account's current stories. */
-  opened: boolean;
   /** What screen readers announce, already translated. See `StoryRing`. */
   label: string;
-};
-
-export type OwnStory = {
-  /** The text under the preview, such as "Your story", already translated. */
-  name: string;
-  uri?: string;
-  /** The state of your own story, or `none` when you have no live story. */
-  state: StoryState;
-  /** What screen readers announce, already translated, such as "Add to your story". */
-  label: string;
-  onPress: () => void;
 };
 
 export type StoryRowProps = {
@@ -31,62 +19,44 @@ export type StoryRowProps = {
    */
   items: readonly StoryRowItem[];
   onOpen: (key: string) => void;
-  /** "Your story", shown first as the way to add one. */
-  own?: OwnStory;
-  /** Names the row for screen readers, already translated. */
+  /** Names the list for screen readers, already translated. */
   label: string;
+  /** A button after the previews that shows more of them, such as "More stories". */
+  more?: { label: string; onPress: () => void; disabled: boolean };
   testID?: string;
 };
 
-type Entry = { kind: "own"; own: OwnStory } | { kind: "item"; item: StoryRowItem };
-
-const OWN_KEY = "own";
-
-/** A row of story previews that scrolls sideways. */
-export function StoryRow({ items, onOpen, own, label, testID }: StoryRowProps) {
+/**
+ * A row of story previews of one size that scrolls sideways. It is a list
+ * whose previews are its items, and it takes no room without any. Every
+ * preview is drawn alike, without a ring: the row knows nothing of what
+ * the person opened.
+ */
+export function StoryRow({ items, onOpen, label, more, testID }: StoryRowProps) {
   const theme = useTheme();
-  const entries: Entry[] = [
-    ...(own === undefined ? [] : [{ kind: "own", own } as const]),
-    ...items.map((item) => ({ kind: "item", item }) as const),
-  ];
+  if (items.length === 0) return null;
   return (
-    <FlatList
+    <ScrollView
       testID={testID}
       horizontal
-      role="list"
-      aria-label={label}
-      data={entries}
-      keyExtractor={(entry) => (entry.kind === "own" ? OWN_KEY : `story-${entry.item.key}`)}
       showsHorizontalScrollIndicator={false}
-      contentContainerStyle={{
-        paddingHorizontal: theme.space.sm,
-        gap: theme.space.xs,
-      }}
-      renderItem={({ item: entry }) =>
-        entry.kind === "own" ? (
-          <StoryRing
-            testID="story-own"
-            name={entry.own.name}
-            // Initials of "Your story" would mean nothing. If your photo
-            // fails to load, the tile shows a person icon instead.
-            avatarName=""
-            {...(entry.own.uri !== undefined && { uri: entry.own.uri })}
-            state={entry.own.state}
-            label={entry.own.label}
-            onPress={entry.own.onPress}
-            add
-          />
-        ) : (
-          <StoryRing
-            testID={`story-${entry.item.key}`}
-            name={entry.item.name}
-            {...(entry.item.uri !== undefined && { uri: entry.item.uri })}
-            state={entry.item.opened ? "opened" : "unopened"}
-            label={entry.item.label}
-            onPress={() => onOpen(entry.item.key)}
-          />
-        )
-      }
-    />
+      contentContainerStyle={{ gap: theme.space.xs, alignItems: "center" }}
+    >
+      <View role="list" aria-label={label} style={{ flexDirection: "row", gap: theme.space.xs }}>
+        {items.map((item) => (
+          <View key={item.key} role="listitem">
+            <StoryRing
+              testID={`story-${item.key}`}
+              name={item.name}
+              {...(item.uri !== undefined && { uri: item.uri })}
+              state="none"
+              label={item.label}
+              onPress={() => onOpen(item.key)}
+            />
+          </View>
+        ))}
+      </View>
+      {more !== undefined && <PillButton {...more} />}
+    </ScrollView>
   );
 }

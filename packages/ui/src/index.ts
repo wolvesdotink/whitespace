@@ -18,12 +18,7 @@ export { Pill, type PillProps } from "./components/Pill";
 export { PillButton, type PillButtonProps } from "./components/PillButton";
 export { Screen, type ScreenProps } from "./components/Screen";
 export { StoryRing, type StoryRingProps, type StoryState } from "./components/StoryRing";
-export {
-  type OwnStory,
-  StoryRow,
-  type StoryRowItem,
-  type StoryRowProps,
-} from "./components/StoryRow";
+export { StoryRow, type StoryRowItem, type StoryRowProps } from "./components/StoryRow";
 export {
   TAB_BAR_MIN_CLEARANCE,
   TabBar,
