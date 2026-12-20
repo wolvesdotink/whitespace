@@ -125,13 +125,163 @@
         "x-whitespace-limit-class": "post_read"
       }
     },
+    "/comments/by-post/{post_id}/hidden": {
+      "get": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "The comments the caller hid under one of its posts.",
+        "description": "The post's author reads the comments they hid, to show one again: the\nsame page as the post's list, oldest first by position, with the\ndirectory answers to verify them. A post of another account gets the\nsame 404 as a post the hub does not serve.",
+        "operationId": "list_hidden",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many comments a page holds at most: 1 to 50, by default 20.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the comments the caller hid under the post, oldest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the query has another parameter, or one twice, or the request has a body. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the hub serves no post with this id, or the post is not the caller's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the directory cannot serve with its current configuration or key, or a record's media key is missing, revoked or outside its certificate window. `busy`: the directory reached its work limit or comment eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/comments/mine": {
       "get": {
         "tags": [
           "comments"
         ],
         "summary": "The caller's comments that are not published.",
-        "description": "The caller's comments that wait for review, were sent back, were held\nor could not be reviewed, newest first by the time the hub received\nthem and, within one second, by comment id descending, with the reason\nfor each one sent back or held. Published and deleted comments are not\nin this list.",
+        "description": "The caller's comments that wait for review, were sent back, were held,\ncould not be reviewed or were hidden by the post's author, newest first by the time the hub received\nthem and, within one second, by comment id descending, with the reason\nfor each one sent back or held. Published and deleted comments are not\nin this list.",
         "operationId": "list_mine",
         "parameters": [
           {
@@ -579,6 +729,188 @@
           }
         ],
         "x-whitespace-limit-class": "comment_write"
+      }
+    },
+    "/comments/{comment_id}/hidden": {
+      "put": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Hide a comment under one of the caller's posts.",
+        "description": "The post's author takes a published comment out of the post's list,\nfor everyone, the author included. The comment keeps its place: shown\nagain, it comes back where it was. Its writer still sees it, in the\nstate `hidden`, and may delete it. Hiding is no judgement of the\ncomment's manner and carries no reason. Idempotent: 204 also when the\ncomment was hidden before. A comment that is not published or hidden,\nthat answers another account's post, or that the hub never received,\ngets the same 404.",
+        "operationId": "hide_comment",
+        "parameters": [
+          {
+            "name": "comment_id",
+            "in": "path",
+            "description": "The comment id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The comment is hidden."
+          },
+          "400": {
+            "description": "`malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`comment_not_found`: no published or hidden comment with this id answers a post of the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "comment_hide"
+      },
+      "delete": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Show a hidden comment again.",
+        "description": "The post's author puts a comment they hid back into the post's list, at\nthe place it had. Idempotent: 204 also when the comment is published.\nThe same 404 as for hiding.",
+        "operationId": "show_comment",
+        "parameters": [
+          {
+            "name": "comment_id",
+            "in": "path",
+            "description": "The comment id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The comment is published."
+          },
+          "400": {
+            "description": "`malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`comment_not_found`: no published or hidden comment with this id answers a post of the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "comment_hide"
       }
     },
     "/costs/months": {
@@ -4917,7 +5249,8 @@
           "published",
           "rephrase",
           "held",
-          "unreviewable"
+          "unreviewable",
+          "hidden"
         ]
       },
       "CostEntered": {
@@ -5833,7 +6166,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "When the hub published the comment, for `published`. Null\notherwise.",
+            "description": "When the hub published the comment, for `published` and `hidden`.\nNull otherwise.",
             "minimum": 0
           },
           "reason": {
