@@ -213,8 +213,13 @@ pub struct DecisionView {
     pub law: Option<String>,
     /// For the ground `guideline`, the rule; otherwise null.
     pub rule: Option<Category>,
-    /// Whether the decision delists the removed post's media.
+    /// Whether the moderator chose to delist the removed post's media.
     pub delist_media: bool,
+    /// Whether the decision withheld the post: true for a removal of a
+    /// post the hub still held, false for no action and for a removal of
+    /// a post its author or the account deletion had removed before. A
+    /// removal that withheld nothing delisted nothing either.
+    pub withheld: bool,
     /// The moderator's explanation.
     pub explanation: String,
     /// What started the case.
@@ -435,6 +440,7 @@ fn decision_view(decided: Decided) -> DecisionView {
         law: law.map(str::to_owned),
         rule,
         delist_media: decided.decision.ruling.delists_media(),
+        withheld: decided.withheld,
         explanation: decided.decision.explanation,
         started_by: decided.started_by,
         automated: decided.automated,
@@ -651,11 +657,14 @@ fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Fai
 /// that a report started the case, that a person decided, that the
 /// decision reaches the whole platform with no end, who decided and when.
 /// The decision closes the case. A removal stops the hub serving the post
-/// on every route; the hub keeps the post. A removal of illegal content
-/// with `delist_media` also delists every object of the post's media,
-/// for good and for every post that holds the same bytes, shortly after
-/// the answer. Each decision writes an entry `case_decide` to the staff
-/// log, and one that delists media a second entry, `media_delist`. The same moderator sending the same
+/// on every route from the answer on; the hub keeps the post. A removal of
+/// illegal content with `delist_media` also delists every object of the
+/// post's media, for good and for every post that holds the same bytes,
+/// shortly after the answer. A removal of a post its author or the
+/// account deletion removed before still decides the case, and answers
+/// `withheld` false: nothing is withheld or delisted. Each decision writes
+/// an entry `case_decide` to the staff log, and one that delists the
+/// media of a post it withheld a second entry, `media_delist`. The same moderator sending the same
 /// decision again gets the first, unchanged; any other decision of a
 /// closed case is refused.
 #[utoipa::path(
@@ -683,9 +692,10 @@ async fn decide_case(
 ) -> Result<Response, Failure> {
     let case_id = case_id_of(case_id)?;
     let decision = parse_decision(staff.json()?)?;
+    let posts = wired(state.published_posts(), "the app has no published posts")?;
     let log = wired(state.staff_log(), "the app has no staff log")?;
     Ok(
-        match store::decide(state.pool(), log, staff.caller(), case_id, &decision).await? {
+        match store::decide(state.pool(), posts, log, staff.caller(), case_id, &decision).await? {
             Written::New(new) => (StatusCode::CREATED, Json(decision_view(new))).into_response(),
             Written::Existing(old) => (StatusCode::OK, Json(decision_view(old))).into_response(),
         },

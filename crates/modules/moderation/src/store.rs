@@ -9,10 +9,21 @@
 //! converge on the first. A case read writes its staff log entry last,
 //! on its own transaction.
 //!
-//! A decision runs at `READ COMMITTED`, locks the case row, then writes
-//! the decision, closes the case, publishes its event and appends its
-//! staff log entry last, all on one transaction. A second decision of the
-//! same case waits for the row and then finds the first.
+//! A decision runs at `READ COMMITTED`. A removal of a post first
+//! withholds it through [`PublishedPosts::withhold`], which locks the
+//! post id exclusively; then every decision locks the case row, writes the
+//! decision, closes the case, publishes its event and appends its staff
+//! log entries last, all on one transaction. A second decision of the
+//! same case waits for the post id or the row and then finds the first.
+//!
+//! So every transaction that takes two of these locks takes them in one
+//! order: the post id, the reporter's standing, the case row, the staff
+//! log. A report takes the first three, a decision of a removal the
+//! first, third and fourth, a decision of no action the last two, a case
+//! read only the log (it reads the case without locking it). The posts
+//! module's publication, deletion and handlers, the account deletion and
+//! [`unlink`] take no case row and no staff log lock. No two transactions
+//! wait for each other in a cycle.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
@@ -391,6 +402,9 @@ pub(crate) struct Decision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Decided {
     pub(crate) decision: Decision,
+    /// Whether the decision withheld the post: false for no action, and
+    /// for a removal of a post that was gone before it.
+    pub(crate) withheld: bool,
     pub(crate) started_by: StartedBy,
     pub(crate) automated: bool,
     pub(crate) reach: Reach,
@@ -413,6 +427,7 @@ type DecisionRow = (
     Vec<u8>,
     i64,
     bool,
+    bool,
 );
 
 /// The decision of `case_id`, if a moderator decided it.
@@ -422,7 +437,7 @@ async fn decision_of(
 ) -> Result<Option<Decided>, Failure> {
     let row: Option<DecisionRow> = sqlx::query_as(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
-                staff, decided_at, delist_media
+                staff, decided_at, delist_media, withheld
          FROM moderation.decisions WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -441,6 +456,7 @@ async fn decision_of(
         staff,
         decided_at,
         delist_media,
+        withheld,
     )) = row
     else {
         return Ok(None);
@@ -468,6 +484,7 @@ async fn decision_of(
             ruling,
             explanation,
         },
+        withheld,
         started_by: StartedBy::parse(&started_by).ok_or_else(inconsistent)?,
         automated,
         reach: Reach::parse(&reach).ok_or_else(inconsistent)?,
@@ -477,29 +494,46 @@ async fn decision_of(
     }))
 }
 
-/// Decides the case `case_id` for `caller`: stores the decision, closes
-/// the case, publishes [`PostRemoved`] for a removal and appends the
-/// entry `case_decide` to the staff log, and `media_delist` after it for a
-/// decision that delists the post's media, on one transaction. If the case
-/// is decided already, answers that decision when `caller` sent the same
+/// Decides the case `case_id` for `caller`: for a removal withholds the
+/// post through `posts`, then stores the decision, closes the case,
+/// publishes [`PostRemoved`] for a removal that withheld the post and
+/// appends the entry `case_decide` to the staff log, and `media_delist`
+/// after it for such a removal that delists the post's media, on one
+/// transaction. A removal of a post that is gone stands as the case's
+/// decision and withholds, publishes and delists nothing. If the case is
+/// decided already, answers that decision when `caller` sent the same
 /// one, and refuses with `case_closed` otherwise, changing nothing.
 pub(crate) async fn decide(
     pool: &PgPool,
+    posts: &dyn PublishedPosts,
     log: &dyn StaffLog,
     caller: StaffCaller,
     case_id: [u8; 16],
     decision: &Decision,
 ) -> Result<Written<Decided>, Failure> {
     let mut tx = begin(pool).await?;
-    let row: Option<(String, Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT kind, author, content_id FROM moderation.cases WHERE case_id = $1 FOR UPDATE",
-    )
-    .bind(&case_id[..])
-    .fetch_optional(&mut *tx)
-    .await?;
+    // What a case names never changes, so it is read before the locks.
+    let row: Option<(String, Vec<u8>, Vec<u8>)> =
+        sqlx::query_as("SELECT kind, author, content_id FROM moderation.cases WHERE case_id = $1")
+            .bind(&case_id[..])
+            .fetch_optional(&mut *tx)
+            .await?;
     let Some((kind, author, content_id)) = row else {
         return Err(Failure::refuse(Code::CaseNotFound, "No case has this id."));
     };
+    let content = content(&kind, author, &content_id)?;
+    // The post id before the case row, as a report takes them. A decision
+    // that does not commit withholds nothing.
+    let withheld = match (&decision.ruling, content.kind) {
+        (Ruling::NoAction, _) => false,
+        (Ruling::Removed(_), ContentKind::Post) => {
+            posts.withhold(&mut tx, &content.post_id, case_id).await?
+        }
+    };
+    sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR UPDATE")
+        .bind(&case_id[..])
+        .execute(&mut *tx)
+        .await?;
     if let Some(earlier) = decision_of(&mut tx, case_id).await? {
         if earlier.staff == caller.staff() && earlier.decision == *decision {
             return Ok(Written::Existing(earlier));
@@ -509,14 +543,13 @@ pub(crate) async fn decide(
             "A moderator decided this case before, and it is closed.",
         ));
     }
-    let content = content(&kind, author, &content_id)?;
     let (outcome, ground, law, rule) = decision.ruling.columns();
     let decided_at: i64 = sqlx::query_scalar(
         "INSERT INTO moderation.decisions
              (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
-              staff, decided_at, delist_media)
+              staff, decided_at, delist_media, withheld)
          VALUES ($1, $2, $3, $4, $5, $6, $7, false, $8, $9,
-                 floor(extract(epoch FROM now()))::bigint, $10)
+                 floor(extract(epoch FROM now()))::bigint, $10, $11)
          RETURNING decided_at",
     )
     .bind(&case_id[..])
@@ -529,6 +562,7 @@ pub(crate) async fn decide(
     .bind(Reach::Platform.as_str())
     .bind(&caller.staff().as_bytes()[..])
     .bind(decision.ruling.delists_media())
+    .bind(withheld)
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query("UPDATE moderation.cases SET state = $2 WHERE case_id = $1")
@@ -536,26 +570,23 @@ pub(crate) async fn decide(
         .bind(CaseState::Closed.as_str())
         .execute(&mut *tx)
         .await?;
-    match (&decision.ruling, content.kind) {
-        (Ruling::NoAction, _) => {}
-        (Ruling::Removed(_), ContentKind::Post) => {
-            let event = PostRemoved {
-                case_id: hex(&case_id),
-                post_id: content.post_id.to_text(),
-                account: hex(content.author.as_bytes()),
-                delist_media: decision.ruling.delists_media(),
-            };
-            ws_core::publish(&mut tx, &event)
-                .await
-                .map_err(|_| Failure::Internal("publishing an event failed"))?;
-        }
+    if withheld {
+        let event = PostRemoved {
+            case_id: hex(&case_id),
+            post_id: content.post_id.to_text(),
+            account: hex(content.author.as_bytes()),
+            delist_media: decision.ruling.delists_media(),
+        };
+        ws_core::publish(&mut tx, &event)
+            .await
+            .map_err(|_| Failure::Internal("publishing an event failed"))?;
     }
     let entry = StaffLogEntry {
         action: StaffAction::CaseDecide,
         resource: StaffResource::Case(case_id),
     };
     log.append(&mut tx, caller, entry).await?;
-    if decision.ruling.delists_media() {
+    if withheld && decision.ruling.delists_media() {
         // An entry of its own, so an auditor can count the delistings,
         // which cannot be undone.
         let entry = StaffLogEntry {
@@ -567,6 +598,7 @@ pub(crate) async fn decide(
     tx.commit().await?;
     Ok(Written::New(Decided {
         decision: decision.clone(),
+        withheld,
         started_by: StartedBy::Report,
         automated: false,
         reach: Reach::Platform,

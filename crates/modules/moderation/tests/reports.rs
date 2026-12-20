@@ -15,8 +15,11 @@
 //! - The staff log is a table of `test_staff`, written on the caller's
 //!   transaction under its exclusive lock, so appends wait for each other
 //!   as they do in the staff module.
-//! - Published posts are rows of `test_posts.posts`; deleted accounts rows
-//!   of `test_identity.deleted`.
+//! - Published posts are rows of `test_posts.posts`, which a report
+//!   locks shared and a withholding exclusively, as the post id lock of
+//!   the posts module; a withheld post has `withheld_by`. Deleted accounts
+//!   are rows of `test_identity.deleted`, and a report takes the
+//!   reporter's standing as a shared advisory lock.
 //!
 //! The tests in `bins/ws-api` run the module with the real collaborators.
 
@@ -42,7 +45,8 @@ const REVOKED: [u8; 16] = [0x97; 16];
 
 const TEST_SCHEMA: &str = "
     CREATE SCHEMA test_posts;
-    CREATE TABLE test_posts.posts (post_id bytea PRIMARY KEY, account bytea NOT NULL);
+    CREATE TABLE test_posts.posts (
+        post_id bytea PRIMARY KEY, account bytea NOT NULL, withheld_by bytea);
     CREATE SCHEMA test_identity;
     CREATE TABLE test_identity.deleted (account bytea PRIMARY KEY);
     CREATE SCHEMA test_staff;
@@ -151,7 +155,8 @@ impl PublishedPosts for Posts {
     ) -> LookupFuture<'a, Option<AccountId>> {
         Box::pin(async move {
             let account: Option<Vec<u8>> = sqlx::query_scalar(
-                "SELECT account FROM test_posts.posts WHERE post_id = $1 FOR SHARE",
+                "SELECT account FROM test_posts.posts
+                 WHERE post_id = $1 AND withheld_by IS NULL FOR SHARE",
             )
             .bind(&post_id.to_bytes()[..])
             .fetch_optional(conn)
@@ -169,7 +174,31 @@ impl PublishedPosts for Posts {
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let withheld = sqlx::query(
+                "UPDATE test_posts.posts SET withheld_by = coalesce(withheld_by, $2)
+                 WHERE post_id = $1",
+            )
+            .bind(&post_id.to_bytes()[..])
+            .bind(&case_id[..])
+            .execute(conn)
+            .await?;
+            Ok(withheld.rows_affected() > 0)
+        })
+    }
 }
+
+/// The statement that takes the reporter's standing in a report, shared,
+/// and the one with which a test holds it as an account deletion would.
+const STANDING_LOCK: &str = "SELECT pg_advisory_xact_lock_shared(hashtext(encode($1, 'hex')))";
+const STANDING_LOCK_EXCLUSIVE: &str = "SELECT pg_advisory_xact_lock(hashtext(encode($1, 'hex')))";
 
 struct Standings;
 
@@ -180,6 +209,12 @@ impl AccountStanding for Standings {
         accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<Standing>> {
         Box::pin(async move {
+            for account in accounts {
+                sqlx::query(STANDING_LOCK)
+                    .bind(&account.as_bytes()[..])
+                    .execute(&mut *conn)
+                    .await?;
+            }
             let deleted = self.deleted(conn, accounts).await?;
             Ok(accounts
                 .iter()
@@ -354,6 +389,15 @@ impl Site {
     async fn events(&self) -> Vec<Value> {
         sqlx::query_scalar("SELECT payload FROM ws_core.events ORDER BY id")
             .fetch_all(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// The case that withholds `post_id`, if any.
+    async fn withheld(&self, post_id: ContentId) -> Option<Vec<u8>> {
+        sqlx::query_scalar("SELECT withheld_by FROM test_posts.posts WHERE post_id = $1")
+            .bind(&post_id.to_bytes()[..])
+            .fetch_one(&self.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"))
     }
@@ -783,7 +827,7 @@ fn delisting() -> Value {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_decision_closes_its_case_once_logs_and_tells_the_posts_module(pool: PgPool) {
+async fn a_decision_closes_its_case_once_withholds_the_post_and_logs(pool: PgPool) {
     let site = Site::start(pool).await;
     let (reported, author) = (post("reported"), account(1));
     site.publish(reported, author).await;
@@ -804,6 +848,7 @@ async fn a_decision_closes_its_case_once_logs_and_tells_the_posts_module(pool: P
     }
     assert_eq!(site.queue().await.len(), 1);
     assert_eq!((site.events().await, site.logged().await), (vec![], vec![]));
+    assert_eq!(site.withheld(reported).await, None);
 
     let (status, decided) = site.decide(&case_id, "staff moderate", &delisting()).await;
     assert_eq!(status, StatusCode::CREATED, "{decided}");
@@ -813,7 +858,7 @@ async fn a_decision_closes_its_case_once_logs_and_tells_the_posts_module(pool: P
         decided,
         json!({"outcome": "removed", "ground": "illegal",
                "law": "Section 130 of the Criminal Code", "rule": null, "delist_media": true,
-               "explanation": "The post calls for violence against a group.",
+               "withheld": true, "explanation": "The post calls for violence against a group.",
                "started_by": "report", "automated": false, "reach": "platform",
                "ends_at": null, "staff": hex(&MODERATOR), "decided_at": decided_at})
     );
@@ -842,6 +887,14 @@ async fn a_decision_closes_its_case_once_logs_and_tells_the_posts_module(pool: P
         (&json!("closed"), &decided)
     );
     let case_bytes = unhex(&case_id).unwrap_or_default();
+    // The answer came after the post was withheld, so a report of it is
+    // refused as of any post that is not published.
+    assert_eq!(site.withheld(reported).await, Some(case_bytes.clone()));
+    let (status, refused) = site.report(account(11), &guideline(reported)).await;
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("post_not_found"))
+    );
     assert_eq!(
         site.logged().await,
         [
@@ -864,13 +917,35 @@ async fn a_decision_closes_its_case_once_logs_and_tells_the_posts_module(pool: P
                 "account": hex(author.as_bytes()), "delist_media": true})]
     );
 
-    // A new report of the post opens a new case; no action tells nobody.
-    site.report(account(11), &guideline(reported)).await;
-    let second_case = site.first_case().await;
-    assert_ne!(second_case, case_id);
-    let (status, _) = site.decide(&second_case, "staff second", &no_action).await;
-    assert_eq!(status, StatusCode::CREATED);
+    // A removal of a post that its author deleted after the report still
+    // decides the case, but withholds, tells and delists nothing.
+    let gone = post("gone");
+    site.publish(gone, author).await;
+    site.report(account(10), &illegal(gone)).await;
+    let gone_case = site.first_case().await;
+    sqlx::query("DELETE FROM test_posts.posts WHERE post_id = $1")
+        .bind(&gone.to_bytes()[..])
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let (status, decided) = site.decide(&gone_case, "staff moderate", &delisting()).await;
+    assert_eq!(
+        (status, &decided["delist_media"], &decided["withheld"]),
+        (StatusCode::CREATED, &json!(true), &json!(false)),
+        "{decided}"
+    );
     assert_eq!(site.events().await.len(), 1);
+    let logged = site.logged().await;
+    assert_eq!(
+        logged.get(3..),
+        Some(
+            &[(
+                MODERATOR.to_vec(),
+                "case_decide".to_owned(),
+                unhex(&gone_case).unwrap_or_default()
+            )][..]
+        )
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -1115,6 +1190,57 @@ async fn two_decisions_of_a_case_at_once_leave_one(pool: PgPool) {
     assert_eq!(site.logged().await.len(), 1);
     let removal_stood = first == StatusCode::CREATED;
     assert_eq!(site.events().await.len(), usize::from(removal_stood));
+}
+
+/// A report of a post and a removal of its case at the same moment both
+/// end, in either order, because both take the post before the case row.
+/// The first to start waits on a lock held here, the reporter's standing
+/// or the staff log, holding what it took before, until the second waits
+/// too.
+#[sqlx::test(migrations = false)]
+async fn a_report_and_a_decision_of_its_case_at_once_both_end(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let reporter = account(11);
+    for (label, report_first, expected) in [
+        ("report first", true, [StatusCode::CREATED, StatusCode::CREATED]),
+        ("decision first", false, [StatusCode::NOT_FOUND, StatusCode::CREATED]),
+    ] {
+        let reported = post(label);
+        site.publish(reported, account(1)).await;
+        site.report(account(10), &illegal(reported)).await;
+        let case_id = site.first_case().await;
+        let mut holder = site
+            .pool
+            .begin()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let hold = match report_first {
+            true => sqlx::query(STANDING_LOCK_EXCLUSIVE)
+                .bind(&reporter.as_bytes()[..]),
+            false => sqlx::query("LOCK TABLE test_staff.log IN EXCLUSIVE MODE"),
+        };
+        hold.execute(&mut *holder)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let report = async {
+            if !report_first {
+                lock_waiters(&site.pool, 1).await;
+            }
+            site.report(reporter, &guideline(reported)).await.0
+        };
+        let decision = async {
+            if report_first {
+                lock_waiters(&site.pool, 1).await;
+            }
+            site.decide(&case_id, "staff moderate", &removal()).await.0
+        };
+        let release = async {
+            lock_waiters(&site.pool, 2).await;
+            holder.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        };
+        let (reported_status, decided_status, ()) = tokio::join!(report, decision, release);
+        assert_eq!([reported_status, decided_status], expected, "{label}");
+    }
 }
 
 #[sqlx::test(migrations = false)]
