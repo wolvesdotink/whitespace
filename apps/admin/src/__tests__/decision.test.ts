@@ -172,32 +172,49 @@ test.each<[string, ApiError, Sent]>([
 const posted = (...kinds: PostBlock["kind"][]): PostRead => ({
   kind: "verified",
   post: { blocks: kinds.map((kind) => ({ kind, text: "One." })) } as unknown as VerifiedPost,
+  delisted: [],
 });
 const unread =
   "You decide without having seen the post here: it did not verify, could not be read, or the hub no longer serves it.";
+const less = "You decide on less than the whole post.";
 
-test.each<[string, PostRead, string | null]>([
-  ["a post of text alone", posted("text"), null],
+test.each<[string, PostRead, number, string | null]>([
+  ["a post of text alone", posted("text"), 0, null],
   [
-    "a post with an image",
+    "a post with an image not opened",
     posted("text", "image"),
-    "This app did not show you the post's image. You decide on less than the whole post.",
+    0,
+    `You have not seen 1 image of this post here. ${less}`,
+  ],
+  ["a post with an image opened", posted("text", "image"), 1, null],
+  [
+    "a post with two images, one opened",
+    posted("image", "image"),
+    1,
+    `You have not seen 1 image of this post here. ${less}`,
   ],
   [
-    "a post with two images and a part it cannot show",
+    "a post with two images and a part it cannot show, none opened",
     posted("image", "image", "unsupported"),
-    "This app did not show you the post's 2 images and one part of the post. You decide on less than the whole post.",
+    0,
+    `You have not seen 2 images and one part of this post here. ${less}`,
   ],
   [
-    "a post with two parts it cannot show",
-    posted("text", "unsupported", "unsupported"),
-    "This app did not show you 2 parts of the post. You decide on less than the whole post.",
+    "a post with two images opened and two parts it cannot show",
+    posted("text", "image", "image", "unsupported", "unsupported"),
+    2,
+    `You have not seen 2 parts of this post here. ${less}`,
   ],
-  ["a post that does not verify", { kind: "unverified" }, unread],
-  ["a post the hub no longer serves", { kind: "not_found" }, unread],
-  ["a post read without an answer", { kind: "failed", error: new ApiNetworkError(false) }, unread],
-])("what the moderator was not shown of %s", (_, post, expected) => {
-  expect(unseenOf(t, post)).toBe(expected);
+  ["a post that does not verify", { kind: "unverified" }, 0, unread],
+  ["a post the hub no longer serves", { kind: "not_found" }, 0, unread],
+  [
+    "a post read without an answer",
+    { kind: "failed", error: new ApiNetworkError(false) },
+    0,
+    unread,
+  ],
+])("what the moderator has not seen of %s", (_, post, seen, expected) => {
+  expect(unseenOf(t, post, seen)).toBe(expected);
 });
 
 const decision = (fields: Partial<Decision>) => ({ ...fields }) as Decision;

@@ -180,11 +180,13 @@ export function sentOf(error: ApiError): Sent {
 /**
  * What the moderator decides without having seen here, as one message
  * with its values, or `null` when the post verified and every part of it
- * showed.
+ * showed. `seen` counts the images that showed in this visit of the case;
+ * one that failed to show counts as not seen.
  */
-export function unseenOf(t: Format, post: PostRead): string | null {
+export function unseenOf(t: Format, post: PostRead, seen: number): string | null {
   if (post.kind !== "verified") return t("decide.unseen_post");
   const { images, unsupported } = postParts(post.post.blocks);
-  if (images === 0 && unsupported === 0) return null;
-  return t("decide.unseen_parts", { images, parts: unsupported });
+  const unseen = Math.max(images - seen, 0);
+  if (unseen === 0 && unsupported === 0) return null;
+  return t("decide.unseen_parts", { images: unseen, parts: unsupported });
 }
