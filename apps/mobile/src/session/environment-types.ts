@@ -40,6 +40,8 @@ export type CryptoCore = Pick<
   | "abandonPost"
   | "readPostComments"
   | "readAccountStories"
+  | "publishStory"
+  | "deleteStory"
   | "readOwnComments"
   | "sendComment"
   | "deleteComment"

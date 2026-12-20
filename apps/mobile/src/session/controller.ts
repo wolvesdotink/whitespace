@@ -31,6 +31,7 @@ import type {
   SecretStore,
   Session,
   SignedComment,
+  SignedStory,
   ViewerState,
   WhitespaceCrypto,
 } from "@whitespace/crypto";
@@ -51,6 +52,7 @@ import type { HubConfig } from "./config";
 import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
 import {
   isCommentTextCode,
+  isPostTextCode,
   type Problem,
   problemOf,
   problemOfDeletion,
@@ -349,6 +351,21 @@ export interface AccountApi {
    * ended story again.
    */
   storyTime(): number;
+  /**
+   * Signs a text story of this account with this device's key, by the
+   * device clock. The text goes through the text construction of the posts
+   * protocol first, and the client core runs the hub's publish rule before
+   * it signs.
+   */
+  signStory(text: string, language: string | null): Outcome<SignedStory>;
+  /**
+   * Sends a signed story. Sending the same signed story again converges at
+   * the hub, so a retry after a lost answer makes no second story. A story
+   * the hub refused as `story_stale` is never published: sign anew.
+   */
+  publishStory(story: SignedStory, signal: AbortSignal): Promise<Outcome<null>>;
+  /** Deletes one of the account's stories, by id. Deleting it twice is safe. */
+  deleteStory(storyId: string): Promise<Outcome<null>>;
   /**
    * The post the composer holds as a new pending post (`preparePost` of
    * `@whitespace/crypto`), or, given `from`, as the next value of that one
@@ -1652,6 +1669,46 @@ export class SessionController {
         // The state is disposed once the session ended.
         const floor = (live() ? this.#othersPins?.clockFloor : undefined) ?? time;
         return Math.max(time, floor);
+      },
+      signStory: (text, language) => {
+        const session = this.#session;
+        if (!live() || session === undefined || session.accountText !== account) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        const constructed = constructText(text);
+        // As for a comment: past this the core refuses the text as malformed.
+        if (new TextEncoder().encode(constructed).length > MAX_TEXT_BYTES) {
+          return { ok: false, problem: { kind: "story_text", code: "too_long" } };
+        }
+        try {
+          const story = session.signStory(constructed, {
+            ...(language !== null && { language }),
+            createdAt: this.#clock(env)(),
+          });
+          return { ok: true, value: story };
+        } catch (error: unknown) {
+          const code = error instanceof Error && "code" in error ? String(error.code) : "";
+          return {
+            ok: false,
+            problem: isPostTextCode(code) ? { kind: "story_text", code } : { kind: "unexpected" },
+          };
+        }
+      },
+      publishStory: async (story, signal) => {
+        const answer = await env.core.publishStory({ client: hub, story, signal });
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "story") };
+      },
+      deleteStory: async (storyId) => {
+        const answer = await env.core.deleteStory({ client: hub, storyId });
+        if (answer.ok) return { ok: true, value: null };
+        // No story of this account has the id any more: it is gone, which
+        // is what the person asked for.
+        if (answer.error.kind === "problem" && answer.error.is("story_not_found")) {
+          return { ok: true, value: null };
+        }
+        return { ok: false, problem: problemOf(answer.error, "signed") };
       },
       readComments: async (postId, cursor, signal) => {
         if (!isPostId(postId)) return { ok: true, value: null };

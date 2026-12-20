@@ -133,6 +133,14 @@ export type Problem =
   | { readonly kind: "post_text"; readonly code: PostTextCode }
   /** The text of a comment breaks a rule of the comments protocol. */
   | { readonly kind: "comment_text"; readonly code: CommentTextCode }
+  /** The text of a story breaks a rule of the posts protocol, which stories take on. */
+  | { readonly kind: "story_text"; readonly code: PostTextCode }
+  /**
+   * The hub refused a story as signed too long ago or ahead of its clock
+   * (422 `expired` or `not_yet_valid`, stories protocol section 10). It
+   * never publishes those bytes, so the app signs anew.
+   */
+  | { readonly kind: "story_stale" }
   /**
    * The account has as many comments waiting for review as the hub allows
    * (409 `too_many_waiting`). Nothing was stored.
@@ -182,14 +190,15 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  * - `creation`: the account creation, `POST /identity/accounts`.
  * - `post`: the publication of a post, `PUT /posts/{post_id}`, signed.
  * - `comment`: the sending of a comment, `PUT /comments/{comment_id}`, signed.
+ * - `story`: the publication of a story, `PUT /stories/{story_id}`, signed.
  */
-export type ProblemContext = "signed" | "creation" | "post" | "comment";
+export type ProblemContext = "signed" | "creation" | "post" | "comment" | "story";
 
 function isFieldCode(code: string): code is FieldCode {
   return FIELD_CODES.some((known) => known === code);
 }
 
-function isPostTextCode(code: string): code is PostTextCode {
+export function isPostTextCode(code: string): code is PostTextCode {
   return POST_TEXT_CODES.some((known) => known === code);
 }
 
@@ -207,6 +216,10 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
     case "problem": {
       const data = error.read();
       const code = data.code ?? "";
+      // A 422 is about the story; the same codes in a 401 are about the request.
+      if (context === "story" && error.status === 422 && CLOCK_CODES.has(code)) {
+        return { kind: "story_stale" };
+      }
       if (CLOCK_CODES.has(code)) return { kind: "clock" };
       if (error.status === 410 && code === "account_deleted") return { kind: "account_deleted" };
       if (error.status >= 500) return { kind: "server" };
@@ -231,8 +244,11 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         if (error.status === 422 && isPostTextCode(code)) return { kind: "post_text", code };
         if (error.status === 409 && code === "post_deleted") return { kind: "post_deleted" };
       }
-      if (context === "comment") {
-        // A comment is signed twice, as a post is.
+      if (context === "story" && error.status === 422 && isPostTextCode(code)) {
+        return { kind: "story_text", code };
+      }
+      if (context === "comment" || context === "story") {
+        // A comment and a story are signed twice, as a post is.
         if ((error.status === 401 || error.status === 403) && code === "wrong_signer") {
           return { kind: "device_not_accepted" };
         }
@@ -362,6 +378,10 @@ export function messageOf(problem: Problem): {
       return postTextMessage(problem.code);
     case "comment_text":
       return commentTextMessage(problem.code);
+    case "story_text":
+      return storyTextMessage(problem.code);
+    case "story_stale":
+      return { id: "storyWriter.error.stale" };
     case "too_many_waiting":
       return { id: "comments.error.tooManyWaiting" };
     case "costs_unreadable":
@@ -457,5 +477,20 @@ function commentTextMessage(code: CommentTextCode): { id: MessageId } {
       return { id: "comments.error.format" };
     case "cluster_too_long":
       return { id: "comments.error.cluster" };
+  }
+}
+
+function storyTextMessage(code: PostTextCode): { id: MessageId } {
+  switch (code) {
+    case "too_long":
+      return { id: "storyWriter.error.tooLong" };
+    case "invalid_characters":
+      return { id: "storyWriter.error.characters" };
+    case "not_normalized":
+    case "invalid_format":
+    case "unsupported_block":
+      return { id: "storyWriter.error.format" };
+    case "cluster_too_long":
+      return { id: "storyWriter.error.cluster" };
   }
 }
