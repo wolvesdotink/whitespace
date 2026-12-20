@@ -1,6 +1,6 @@
 // Staff requests against the real hub: the first owner of the hub's setting
 // enrols a moderator, who is staff but not an owner, and the log shows it;
-// the moderator reads the queue, the case a report opened, and its post.
+// the moderator reads the queue, the case a report opened and its post, and decides it.
 
 import { ApiProblem, createApiClient } from "@whitespace/api-client";
 import {
@@ -69,7 +69,7 @@ test("the first owner enrols a moderator, who reads their roles, is refused an o
   ]);
 });
 
-test("an owner, who may moderate, reads the queue, the case a report opened, and its post verified", async () => {
+test("an owner, who may moderate, reads the queue, the case a report opened and its post verified, and decides the case", async () => {
   const ownerKey = crypto.generateStaffKey();
   const hub = await startHub({ env: { WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText } });
   const owner = hub.firstOwner;
@@ -155,4 +155,13 @@ test("an owner, who may moderate, reads the queue, the case a report opened, and
   if (!deleted.ok) throw new Error(deleted.error.message);
   expect(await readPost(target)).toEqual({ kind: "not_found" });
   viewer.dispose();
+
+  // The moderator decides the case, and the case shows the decision.
+  const decision = { outcome: "no_action", explanation: "Nothing here breaks a rule." } as const;
+  const decided = await owners.decide(caseId, decision);
+  if (!decided.ok) throw new Error(decided.error.message);
+  expect(decided.data).toMatchObject({ ...decision, staff: owner, withheld: false });
+  const closed = await owners.readCase(caseId);
+  if (!closed.ok) throw new Error(closed.error.message);
+  expect(closed.data).toMatchObject({ state: "closed", decision: decided.data });
 });
