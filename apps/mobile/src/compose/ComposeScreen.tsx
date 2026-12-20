@@ -252,8 +252,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         : null;
 
   // The rule of the README's "The composer by keyboard", the one place that
-  // applies it, after every render: while the composer is on screen and the
-  // keyboard put focus in the composer, focus never falls to the page. When the control that holds it leaves or turns off,
+  // applies it, after every render: while the composer is on screen, the
+  // page has focus and the keyboard put focus in the composer, focus never
+  // falls to the page. When the control that holds it leaves or turns off,
   // focus goes, for a photo's card that left the draft, to the description
   // of the next photo of its pick still in the draft, else to "Add photos";
   // for everything else to the status sentence if it shows, else to the
@@ -273,7 +274,13 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     return next === undefined ? "add" : `${next}:alt`;
   };
   useEffect(() => {
-    if (Platform.OS !== "web" || !here.current || !keyboard.current || focusNext !== null) {
+    if (
+      Platform.OS !== "web" ||
+      !here.current ||
+      !keyboard.current ||
+      focusNext !== null ||
+      !document.hasFocus()
+    ) {
       return;
     }
     const element = (name: string) => webElement(focusRefs.current.get(name) ?? null);

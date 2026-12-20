@@ -746,6 +746,67 @@ test("a run that starts by itself leaves focus on Stop, takes it from Try now to
   await expect(status).toBeFocused();
 });
 
+test("a run that starts by itself while focus is outside the page moves no focus", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await signedInAccount(page);
+  await openComposer(page);
+  await pick(page, [RIDGE]);
+  await expectDrawn(page, "compose", "Photo 1 of 1, no description yet");
+  const tryNow = page.getByRole("button", { name: text("compose.tryNow"), exact: true });
+  // check-allow(test-clock): the hub checks signatures against the system clock.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+  // No grant comes back; the second run's request waits until the test
+  // lets it fail.
+  const held: Route[] = [];
+  let arrived = () => {};
+  const second = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  let holding = false;
+  const isGrant = (url: URL) => url.pathname.endsWith("/media/grants");
+  await page.route(isGrant, async (route) => {
+    if (holding && held.length === 0) {
+      held.push(route);
+      arrived();
+      return;
+    }
+    await route.abort("connectionreset");
+  });
+  await postButton(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(tryNow).toBeVisible({ timeout: 20_000 });
+  await tryNow.focus();
+  // Tab past the last control takes focus out of the page.
+  for (let stop = 0; stop < 40; stop += 1) {
+    await page.keyboard.press("Tab");
+    if (!(await page.evaluate(() => document.hasFocus()))) break;
+  }
+  expect(await page.evaluate(() => document.hasFocus())).toBe(false);
+  // Counts every focus() call from here on, in an attribute of the page.
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    root.dataset["focusCalls"] = "0";
+    const focus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (this: HTMLElement, options?: FocusOptions) {
+      root.dataset["focusCalls"] = String(Number(root.dataset["focusCalls"]) + 1);
+      focus.call(this, options);
+    };
+  });
+
+  // The store's own run starts, five seconds on, and pauses again.
+  holding = true;
+  await page.clock.runFor(5_000);
+  await second;
+  await expect(tryNow).toHaveCount(0);
+  await Promise.all(held.map((route) => route.abort("connectionreset")));
+  await expect(tryNow).toBeVisible({ timeout: 20_000 });
+  expect(await page.evaluate(() => document.documentElement.dataset["focusCalls"])).toBe("0");
+  await page.unroute(isGrant);
+  await page.clock.resume();
+});
+
 test("by keyboard alone, focus never falls to the page on the roads of a text post and a photo post", async ({
   page,
 }) => {
