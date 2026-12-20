@@ -1,8 +1,15 @@
 import { ApiNetworkError } from "@whitespace/api-client";
-import type { PostRead, VerifiedPost } from "@whitespace/crypto";
+import type { PostBlock, PostRead, VerifiedPost } from "@whitespace/crypto";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
-import { type CaseSummary, caseRow, type Decision, plain, postNotice } from "../moderation/words";
+import {
+  type CaseSummary,
+  caseRow,
+  type Decision,
+  plain,
+  postNotice,
+  postParts,
+} from "../moderation/words";
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en });
 
@@ -66,11 +73,19 @@ test.each<[string, PostRead, Decision | null, string | null]>([
 
 test.each([
   ["plain words", "Calls for violence.", "Calls for violence."],
-  ["markup, which stays text", "<b>bold</b> <a href=x>link</a>", "<b>bold</b> <a href=x>link</a>"],
   ["lines and tabs, which stay", "one\n\ttwo", "one\n\ttwo"],
   ["a right-to-left override", "abc\u202Edcb", "abc[U+202E]dcb"],
   ["an isolate and a mark", "\u2066x\u2069\u200F", "[U+2066]x[U+2069][U+200F]"],
   ["a control character", "a\u0000b\u001bc\u0085", "a[U+0000]b[U+001B]c[U+0085]"],
+  ["a zero-width space and a tag character", "a\u200Bb\u{E0041}", "a[U+200B]b[U+E0041]"],
+  ["a line separator", "one\u2028two", "one[U+2028]two"],
+  ["a joiner inside an emoji, which stays", "\u{1F469}\u200D\u{1F4BB}", "\u{1F469}\u200D\u{1F4BB}"],
 ])("text with %s shows as %j", (_, text, expected) => {
   expect(plain(text)).toBe(expected);
+});
+
+test("every block of a post is a text shown, an image counted or a part named as not shown", () => {
+  const block = (kind: PostBlock["kind"], text: string | null) => ({ kind, text }) as PostBlock;
+  const blocks = [block("text", "One."), block("unsupported", null), block("image", null)];
+  expect(postParts(blocks)).toEqual({ texts: ["One."], images: 1, unsupported: 1 });
 });

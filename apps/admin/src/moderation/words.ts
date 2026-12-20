@@ -2,7 +2,7 @@
 // hub's answers, so the logic has cases of its own without a browser.
 
 import type { components } from "@whitespace/api-client";
-import type { PostRead } from "@whitespace/crypto";
+import type { PostBlock, PostRead } from "@whitespace/crypto";
 import { ADMIN_MESSAGES, type AdminMessageId } from "@whitespace/i18n/admin";
 import type { IntlShape } from "react-intl";
 import { type Refusal, refusalOf } from "../staff/refusal";
@@ -69,11 +69,33 @@ function outcomeOf(decision: Decision | null): string | null {
 }
 
 /**
- * Characters that change how the text around them reads without showing:
- * controls, and the bidirectional marks, embeddings, overrides and
- * isolates. Tab and line feed are kept as they are.
+ * What the case screen shows of a verified post's blocks: its texts in
+ * order, how many images it has, and how many parts this version cannot
+ * show. Every block is in one of the three, so a moderator is told of
+ * each part they do not see.
  */
-const HIDDEN = /[\p{Cc}\p{Bidi_Control}]/gu;
+export function postParts(blocks: readonly PostBlock[]): {
+  readonly texts: readonly string[];
+  readonly images: number;
+  readonly unsupported: number;
+} {
+  const texts = blocks.flatMap((block) =>
+    block.kind === "text" && block.text !== null ? [block.text] : [],
+  );
+  const images = blocks.filter((block) => block.kind === "image").length;
+  return { texts, images, unsupported: blocks.length - texts.length - images };
+}
+
+/**
+ * Characters that do not show and can hide or reorder the text around
+ * them: controls, format characters (the bidirectional marks, embeddings,
+ * overrides and isolates, zero-width spaces, the soft hyphen, tag
+ * characters) and the line and paragraph separators. Tab and line feed
+ * are kept as they are, and so are the zero-width joiner and non-joiner,
+ * which emoji and several scripts need to be read at all.
+ */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+const KEPT = new Set(["\t", "\n", "\u200C", "\u200D"]);
 
 /**
  * `text` from a report or a post, made safe to show as plain text: each
@@ -82,7 +104,7 @@ const HIDDEN = /[\p{Cc}\p{Bidi_Control}]/gu;
  */
 export function plain(text: string): string {
   return text.replace(HIDDEN, (char) =>
-    char === "\t" || char === "\n"
+    KEPT.has(char)
       ? char
       : `[U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`,
   );

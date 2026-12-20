@@ -18,7 +18,7 @@ A case (`GET /moderation/cases/{case_id}`) shows its state, when it opened, each
 What a case holds is other people's words and, for some reports, a name and an email address:
 
 - **Shown as text.** React renders each string as a text node, never as markup, and makes no link of an address. Each stands under a label of the app's own, so it cannot pose as the app's words. Control characters and the bidirectional marks, embeddings, overrides and isolates show as `[U+XXXX]`, so none can turn the text or the words beside it around, and react-native-web gives each text element the direction `auto`, which isolates it. A word longer than the line wraps.
-- **Kept nowhere.** The case and its post live in the case screen's state and go with it. The address holds the case id only, the page title stays the app's name, and nothing of a case goes into storage or a cache. The queue, which holds ids, times and counts, stays while the section is open, so the way back keeps its pages and puts focus on the row left.
+- **Kept nowhere.** The case and its post live in the case screen's state and go with it. The address holds the case id only, the page title stays the app's name, and nothing of a case goes into storage or a cache: the read of the author's root key, which the hub lets a cache keep and whose address names the author, is sent so that the browser's HTTP cache does not store it. The queue, which holds ids, times and counts, stays while the section is open, so the way back keeps its pages and puts focus on the row left.
 
 The app reads `GET /staff/me` every time it opens. A key the hub no longer accepts, revoked or enrolled under another staff id, leads back to step 2 with the reason, and changed roles change the navigation at the next open.
 

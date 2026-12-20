@@ -19,18 +19,24 @@ import {
   type Decision,
   plain,
   postNotice,
+  postParts,
   when,
   wordFor,
 } from "../../moderation/words";
 import { Heading } from "../../screens/Heading";
 import { type Refusal, refusalOf } from "../../staff/refusal";
 
+/** The screen of one case. Each case id gets a screen of its own, so nothing of one case shows under another's address. */
 export default function Case() {
+  const { caseId = "" } = useLocalSearchParams<{ caseId: string }>();
+  return <CaseScreen key={caseId} caseId={caseId} />;
+}
+
+function CaseScreen({ caseId }: { caseId: string }) {
   const t = useText();
   const intl = useIntl();
   const { step } = useDevice();
   const { leave } = useQueue();
-  const { caseId = "" } = useLocalSearchParams<{ caseId: string }>();
   const [read, setRead] = useState<CaseView | Refusal | null>(null);
   const [attempt, setAttempt] = useState(0);
   const client = step.kind === "signed_in" ? step.client : null;
@@ -180,7 +186,12 @@ function ReportedPost({ hub, view }: { hub: Hub; view: CaseView }) {
       const crypto = await loadCrypto();
       const viewer = crypto.createViewerState(hub.rootKey);
       try {
-        const client = createApiClient({ baseUrl: hub.baseUrl });
+        // The author's root key is cacheable for hours, and its address
+        // names the author: the browser's HTTP cache must not keep it.
+        const client = createApiClient({
+          baseUrl: hub.baseUrl,
+          fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }),
+        });
         return await readPost({ client, viewer, postId, author, signal: abort.signal });
       } finally {
         viewer.dispose();
@@ -192,11 +203,9 @@ function ReportedPost({ hub, view }: { hub: Hub; view: CaseView }) {
     return () => abort.abort();
   }, [hub, postId, author]);
   const notice = post === null ? null : postNotice(post, view.decision ?? null);
-  const blocks = post?.kind === "verified" ? post.post.blocks : [];
-  const texts = blocks.flatMap((block) =>
-    block.kind === "text" && block.text !== null ? [block.text] : [],
+  const { texts, images, unsupported } = postParts(
+    post?.kind === "verified" ? post.post.blocks : [],
   );
-  const images = blocks.filter((block) => block.kind === "image").length;
   return (
     <>
       <Text variant="title" level={2}>
@@ -220,6 +229,7 @@ function ReportedPost({ hub, view }: { hub: Hub; view: CaseView }) {
           </View>
         )}
         {images > 0 && <Text>{t("case.post_images", { count: images })}</Text>}
+        {unsupported > 0 && <Text>{t("case.post_unsupported", { count: unsupported })}</Text>}
       </Panel>
     </>
   );

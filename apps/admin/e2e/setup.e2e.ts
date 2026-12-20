@@ -145,6 +145,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   );
   await expect(row).toHaveAccessibleName(/^Opened .+\. 1 report, which says illegal\.$/);
   await checkStep(page, "moderation queue", shoot);
+  const rootKeyRead = page.waitForRequest((request) =>
+    new URL(request.url()).pathname.endsWith("/root-key"),
+  );
   await row.focus();
   await page.keyboard.press("Enter");
   await expect(heading(page, en["case.title"])).toBeVisible();
@@ -155,6 +158,10 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByRole("link", { name: /example\.org/ })).toHaveCount(0);
   await expect(page.getByText(`Author's account: ${author}`)).toBeVisible();
   await expect(page.getByTestId("post-text")).toHaveText("A post to report.");
+  // The read whose address names the author bypasses the browser's HTTP
+  // cache, which would keep it for hours: a fetch that stores nothing
+  // sends this header.
+  expect((await (await rootKeyRead).allHeaders())["cache-control"]).toBe("no-cache");
   await checkStep(page, "moderation case", shoot);
   expect(await page.title()).toBe("Whitespace admin");
   await page.getByRole("link", { name: en["case.back"] }).click();
