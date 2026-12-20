@@ -1,5 +1,6 @@
 //! The Whitespace worker: delivers outbox events to the handlers of every
-//! module until SIGTERM or Ctrl-C.
+//! module, and runs the tasks of every module, such as the review of
+//! comments, until SIGTERM or Ctrl-C.
 //!
 //! It reads the shared settings from `ws_app::config::CommonConfig` and
 //! nothing else. At startup it migrates the database, like the API server
@@ -12,22 +13,35 @@
 //!
 //! On a shutdown signal while running, the dispatcher gets its handler
 //! timeout (30 seconds) plus [`SHUTDOWN_MARGIN`] (10 seconds) to finish its
-//! current round. After that the worker stops the round where it is. Then
-//! it closes the pool, which takes at most [`POOL_CLOSE_TIMEOUT`] (5
-//! seconds), and exits with status 0. So the worker exits at most 45
-//! seconds after the signal.
+//! current round, and the tasks the same time to return. After that the
+//! worker stops the round and the tasks where they are, also a task that
+//! never returns. Then it closes the pool, which takes at most
+//! [`POOL_CLOSE_TIMEOUT`] (5 seconds), and exits with status 0. So the
+//! worker exits at most 45 seconds after the signal.
+//!
+//! A module task that ends before the shutdown signal, by a panic or by
+//! returning, is a fault (see [`ws_core::Task`]): the worker logs the
+//! module and the task at `error`, stops as on a signal, within the same
+//! bounds, and exits with status 1, so that its supervisor starts it again.
+//! A task that says it has nothing to run is not a fault.
+//!
+//! A debug build reads one more variable, for the process tests only:
+//! `WS_WORKER_TEST_FAULT` set to `panic`, `return` or `hang` adds a task
+//! `fault` of the module `test` that panics, returns at once, or never
+//! returns and ignores the signal. A release build ignores the variable.
 
 #![expect(
     clippy::print_stderr,
     reason = "a command-line program: startup errors go to stderr before logging is set up"
 )]
 
+use std::collections::HashMap;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 use ws_app::config::{CommonConfig, Vars};
-use ws_core::{Dispatcher, DispatcherConfig};
+use ws_core::{Dispatcher, DispatcherConfig, Task, TaskExit};
 
 /// How long the pool may take to close after the dispatcher stopped.
 const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -91,32 +105,77 @@ async fn run(config: CommonConfig) -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    let mut fault = None;
     if migrated {
         let dispatcher_config = DispatcherConfig::default();
         let grace = dispatcher_config
             .handler_timeout
             .saturating_add(SHUTDOWN_MARGIN);
-        let dispatcher = Dispatcher::new(
-            ws_app::handler_state(pool.clone()),
-            &registry,
-            dispatcher_config,
-        )?;
+        let state = ws_app::handler_state(pool.clone());
+        let dispatcher = Dispatcher::new(state.clone(), &registry, dispatcher_config)?;
+        // `stop` ends the dispatcher and the tasks: on the signal, or when
+        // a task fails.
+        let stop = shutdown.child_token();
+        // Each module task runs on its own until `stop`. The set aborts
+        // every task still running when it is dropped.
+        let mut tasks = tokio::task::JoinSet::new();
+        let mut names = HashMap::new();
+        let all_tasks = registry
+            .tasks()
+            .map(|(module, task)| (module, task.clone()))
+            .chain(test_fault());
+        for (module, task) in all_tasks {
+            info!(module, task = task.name(), "starting a module task");
+            let handle = tasks.spawn(task.run(state.clone(), stop.clone()));
+            names.insert(handle.id(), (module, task.name()));
+        }
+        let work = async {
+            tokio::join!(dispatcher.run(stop.clone()), async {
+                while let Some(joined) = tasks.join_next_with_id().await {
+                    let (id, panicked) = match &joined {
+                        Ok((id, _)) => (*id, false),
+                        Err(err) => (err.id(), err.is_panic()),
+                    };
+                    let (module, task) = names.get(&id).copied().unwrap_or(("?", "?"));
+                    match joined {
+                        Ok((_, TaskExit::NothingToRun)) => {
+                            info!(module, task, "a module task has nothing to run");
+                        }
+                        Ok((_, TaskExit::ShutDown)) if stop.is_cancelled() => {}
+                        Ok((_, TaskExit::ShutDown)) | Err(_) => {
+                            error!(
+                                module,
+                                task,
+                                panicked,
+                                "a module task ended before the shutdown signal, so the worker stops",
+                            );
+                            fault.get_or_insert((module, task));
+                            stop.cancel();
+                        }
+                    }
+                }
+            });
+        };
         let deadline = async {
-            shutdown.cancelled().await;
+            stop.cancelled().await;
             tokio::time::sleep(grace).await;
         };
         tokio::select! {
-            () = dispatcher.run(shutdown.clone()) => {}
+            () = work => {}
             // Dropping the dispatcher's future cancels its round, including
             // any handlers still running. Deliveries it claimed and did not
             // record keep their claim until the lease runs out. Then a
             // dispatcher retries them, as after a crash. That is what the
-            // leases are for.
+            // leases are for. Dropping the set of tasks below aborts every
+            // task still running at its next await point. A task cut off
+            // keeps its state in its module's tables and goes on from its
+            // last commit on the next start.
             () = deadline => warn!(
                 grace_secs = grace.as_secs(),
-                "the dispatcher did not finish its round in time and was stopped",
+                "the dispatcher or a module task did not stop in time and was stopped",
             ),
         }
+        drop(tasks);
     }
 
     if tokio::time::timeout(POOL_CLOSE_TIMEOUT, pool.close())
@@ -126,5 +185,32 @@ async fn run(config: CommonConfig) -> Result<(), Box<dyn std::error::Error>> {
         warn!("database pool did not close in time");
     }
     info!("stopped");
-    Ok(())
+    match fault {
+        None => Ok(()),
+        Some((module, task)) => {
+            Err(format!("the task {task} of the module {module} failed").into())
+        }
+    }
+}
+
+/// The task `WS_WORKER_TEST_FAULT` asks for, in a debug build: see the
+/// crate docs.
+#[cfg(debug_assertions)]
+fn test_fault() -> Option<(&'static str, Task)> {
+    let fault = std::env::var("WS_WORKER_TEST_FAULT").ok()?;
+    let task = match fault.as_str() {
+        "panic" => Task::new("fault", |_, _| async {
+            panic!("the test fault task panics")
+        }),
+        "return" => Task::new("fault", |_, _| async { TaskExit::ShutDown }),
+        "hang" => Task::new("fault", |_, _| std::future::pending()),
+        _ => return None,
+    };
+    Some(("test", task))
+}
+
+/// A release build runs no test task.
+#[cfg(not(debug_assertions))]
+fn test_fault() -> Option<(&'static str, Task)> {
+    None
 }

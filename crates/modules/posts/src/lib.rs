@@ -15,7 +15,8 @@
 //! module implements. It answers the media module through
 //! [`PostsManifests`] whether a post names a manifest. It reads no other
 //! module's tables and depends on no other module crate. The app puts
-//! these, and the [`HubMediaKey`], into the [`ws_core::AppState`].
+//! these, and the [`ws_core::HubRecordSigner`] that signs publication
+//! records with the hub media key, into the [`ws_core::AppState`].
 //!
 //! # Routes
 //!
@@ -184,7 +185,6 @@ mod error;
 pub mod events;
 mod export;
 mod hooks;
-mod keys;
 pub mod ordering;
 mod routes;
 mod store;
@@ -210,7 +210,6 @@ use ws_protocol::{AccountId, ContentId};
 use crate::env::Env;
 
 pub use error::Code;
-pub use keys::HubMediaKey;
 pub use routes::{
     BODY_LIMIT_BYTES, DEFAULT_PAGE_LIMIT, FeedPage, MAX_PAGE_LIMIT, NO_STORE, NewPost, PostPage,
     PostView, PublishedView,

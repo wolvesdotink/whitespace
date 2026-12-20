@@ -15,7 +15,7 @@
 //! The signature covers bytes `0 .. 42 + P`, with the signing context of the
 //! structure type. Storage structures (`docs/protocol/storage.md`),
 //! identity structures (`docs/protocol/identity.md`), posts
-//! (`docs/protocol/posts.md`) and the answers of the key directory
+//! (`docs/protocol/posts.md`), comments (`docs/protocol/comments.md`) and the answers of the key directory
 //! (`docs/protocol/directory.md`) share this layout and differ in their
 //! type codes and contexts. Verifiers check the signature over the bytes they
 //! received and only then parse the payload, so no structure is ever
@@ -42,7 +42,7 @@ pub const ENVELOPE_HEADER_LEN: usize = 42;
 
 /// The signature parameter set of every storage structure, of every
 /// identity structure a device key signs, of posts and their publication
-/// records, and of the answers the hub directory key signs. Structures
+/// records, of comments and their records, and of the answers the hub directory key signs. Structures
 /// that an account root key or the hub root key signs use ML-DSA-87, see
 /// [`StructureType::signature_algorithm`].
 pub const SIGNATURE_ALGORITHM: SignatureAlgorithm = SignatureAlgorithm::MlDsa65;
@@ -87,6 +87,11 @@ pub enum StructureType {
     /// A publication record of a post, signed by the hub media key. Code
     /// 33.
     Publication,
+    /// A comment on a post, signed by a device key of its writer. Code 64.
+    Comment,
+    /// The hub's record of a comment, signed by the hub media key. Code
+    /// 65.
+    CommentRecord,
     /// A hub key certificate, signed by the hub root key. Code 48.
     HubKeyCertificate,
     /// A key standing answer of the key directory, signed by the hub
@@ -116,6 +121,8 @@ impl StructureType {
             Self::ExportHeader => 22,
             Self::Post => 32,
             Self::Publication => 33,
+            Self::Comment => 64,
+            Self::CommentRecord => 65,
             Self::HubKeyCertificate => 48,
             Self::KeyStanding => 49,
             Self::RootKeyStatement => 50,
@@ -144,6 +151,8 @@ impl StructureType {
             Self::ExportHeader => SigningContext::new(b"whitespace/identity/v1/export-header"),
             Self::Post => SigningContext::new(b"whitespace/posts/v1/post"),
             Self::Publication => SigningContext::new(b"whitespace/posts/v1/publication"),
+            Self::Comment => SigningContext::new(b"whitespace/comments/v1/comment"),
+            Self::CommentRecord => SigningContext::new(b"whitespace/comments/v1/record"),
             Self::HubKeyCertificate => {
                 SigningContext::new(b"whitespace/directory/v1/hub-key-certificate")
             }
@@ -173,6 +182,8 @@ impl StructureType {
             | Self::ExportHeader
             | Self::Post
             | Self::Publication
+            | Self::Comment
+            | Self::CommentRecord
             | Self::KeyStanding
             | Self::RootKeyStatement
             | Self::ProviderEntry => SIGNATURE_ALGORITHM,
@@ -201,7 +212,8 @@ pub(crate) trait Codec: Sized {
 /// [`UploadGrant`], [`Derivation`], [`Lease`], [`DelistPage`], one of the identity structures
 /// [`DeviceCertificate`], [`DeviceRevocation`], [`SignOut`], [`AccountDeletion`] and
 /// [`ExportHeader`], a
-/// [`Post`], a [`Publication`], or one of the directory structures
+/// [`Post`], a [`Publication`], a [`Comment`], a [`CommentRecord`], or one
+/// of the directory structures
 /// [`HubKeyCertificate`], [`KeyStanding`], [`RootKeyStatement`] and
 /// [`ProviderEntry`]. Other crates cannot implement it.
 ///
@@ -228,6 +240,8 @@ pub(crate) trait Codec: Sized {
 /// [`ExportHeader`]: crate::identity::ExportHeader
 /// [`Post`]: crate::post::Post
 /// [`Publication`]: crate::post::Publication
+/// [`Comment`]: crate::comment::Comment
+/// [`CommentRecord`]: crate::comment::CommentRecord
 /// [`HubKeyCertificate`]: crate::directory::HubKeyCertificate
 /// [`KeyStanding`]: crate::directory::KeyStanding
 /// [`RootKeyStatement`]: crate::directory::RootKeyStatement

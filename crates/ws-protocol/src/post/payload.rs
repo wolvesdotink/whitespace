@@ -483,6 +483,33 @@ fn check_block(before: &[Block], block: &Block, has_manifest: bool) -> Result<()
     Ok(())
 }
 
+/// Writes the language length and the language tag, 0 and nothing for no
+/// language. Posts and comments share the field (section 9.4 of the posts
+/// specification).
+pub(crate) fn write_language(language: Option<&LanguageTag>, w: &mut Writer) -> Result<(), Error> {
+    let language = language.map_or("", LanguageTag::as_str);
+    w.u8(narrow(language.len())?);
+    w.bytes(language.as_bytes());
+    Ok(())
+}
+
+/// Reads the language length and the language tag: [`Error::OverLimit`]
+/// for a length above [`MAX_LANGUAGE_TAG_LEN`], [`Error::Malformed`] for a
+/// tag that is not well-formed.
+pub(crate) fn read_language(r: &mut Reader<'_>) -> Result<Option<LanguageTag>, Error> {
+    let len = usize::from(r.u8()?);
+    if len > MAX_LANGUAGE_TAG_LEN {
+        return Err(Error::OverLimit);
+    }
+    match len {
+        0 => Ok(None),
+        len => {
+            let tag = core::str::from_utf8(r.bytes(len)?).map_err(|_| Error::Malformed)?;
+            Ok(Some(LanguageTag::parse(tag)?))
+        }
+    }
+}
+
 impl Sealed for Post {}
 
 impl Codec for Post {
@@ -490,9 +517,7 @@ impl Codec for Post {
         w.u8(POST_VERSION);
         w.bytes(self.account.as_bytes());
         w.u64(self.created_at.as_secs());
-        let language = self.language.as_ref().map_or("", LanguageTag::as_str);
-        w.u8(narrow(language.len())?);
-        w.bytes(language.as_bytes());
+        write_language(self.language.as_ref(), w)?;
         w.u8(u8::from(self.paid_partnership));
         match self.manifest {
             None => w.u8(0),
@@ -573,17 +598,7 @@ impl Post {
         }
         let account = AccountId::from_bytes(r.array()?);
         let created_at = UnixTime::from_secs(r.u64()?);
-        let language_len = usize::from(r.u8()?);
-        if language_len > MAX_LANGUAGE_TAG_LEN {
-            return Err(Error::OverLimit.into());
-        }
-        let language = match language_len {
-            0 => None,
-            len => {
-                let tag = core::str::from_utf8(r.bytes(len)?).map_err(|_| Error::Malformed)?;
-                Some(LanguageTag::parse(tag)?)
-            }
-        };
+        let language = read_language(&mut r)?;
         let paid_partnership = match r.u8()? {
             0 => false,
             1 => true,

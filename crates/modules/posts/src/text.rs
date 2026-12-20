@@ -31,9 +31,8 @@ pub(crate) fn parse_hex<const N: usize>(text: &[u8]) -> Option<[u8; N]> {
 }
 
 /// Parses exactly `2 * N` lowercase hex digits into `out`, in place, and
-/// returns whether `text` was that. A seed decodes into memory the caller
-/// clears, with no copy on the way, also when the text is malformed.
-pub(crate) fn parse_hex_into<const N: usize>(text: &[u8], out: &mut [u8; N]) -> bool {
+/// returns whether `text` was that.
+fn parse_hex_into<const N: usize>(text: &[u8], out: &mut [u8; N]) -> bool {
     fn digit(c: u8) -> Option<u8> {
         match c {
             b'0'..=b'9' => Some(c - b'0'),

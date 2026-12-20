@@ -47,12 +47,12 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::HubMediaKey;
 use ws_app::config::{CommonConfig, ConfigError, Vars};
 use ws_core::LimitClass;
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_media::GrantKey;
-use ws_posts::HubMediaKey;
 use ws_protocol::identity::Audience;
 use ws_protocol::{KeyId, ProviderId, UnixTime, check_base_url};
 use zeroize::Zeroizing;
@@ -286,6 +286,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::MediaGrant => "WS_API_RATE_LIMIT_MEDIA_GRANT",
         LimitClass::MediaManifest => "WS_API_RATE_LIMIT_MEDIA_MANIFEST",
         LimitClass::CostRead => "WS_API_RATE_LIMIT_COST_READ",
+        LimitClass::CommentWrite => "WS_API_RATE_LIMIT_COMMENT_WRITE",
     }
 }
 
@@ -315,6 +316,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::MediaGrant => (SIGNED, Some(Quota::of(120, 600))),
         LimitClass::MediaManifest => (SIGNED, Some(Quota::of(30, 600))),
         LimitClass::CostRead => (Some(Quota::of(600, 60)), None),
+        LimitClass::CommentWrite => (SIGNED, Some(Quota::of(20, 600))),
     };
     ClassLimits { client, account }
 }

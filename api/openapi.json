@@ -10,6 +10,577 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/comments/by-post/{post_id}": {
+      "get": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "The published comments of a post.",
+        "description": "The comments the hub published under a post, oldest first by the order\nin which the hub published them, with the key directory's answers a\nviewer needs to verify them. The same answer for every caller: the\nrequest is not signed, and nothing in it names an account.\n\nPages are read with `cursor`. A walk shows each comment at most once,\nand a comment published during the walk comes after every comment the\nwalk has seen, so the walk reaches it. A page holds `limit` comments\nunless the list ends, also when the hub withholds comments in between.\nThe cursor holds the position of the last comment of the page: the\nnumber of comments the hub published under the post up to it, counting\ncomments deleted or withheld since. No answer carries a count.",
+        "operationId": "list_post_comments",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many comments a page holds at most: 1 to 50, by default 20.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the post's published comments, oldest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the hub serves no post with this id: it never published one, deleted it, or deleted its account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the directory cannot serve with its current configuration or key, or a record's media key is missing, revoked or outside its certificate window. `busy`: the directory reached its work limit or comment eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "post_read"
+      }
+    },
+    "/comments/mine": {
+      "get": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "The caller's comments that are not published.",
+        "description": "The caller's comments that wait for review, were sent back, were held\nor could not be reviewed, newest first by the time the hub received\nthem and, within one second, by comment id descending, with the reason\nfor each one sent back or held. Published and deleted comments are not\nin this list.",
+        "operationId": "list_mine",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many comments a page holds at most: 1 to 50, by default 20.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the caller's comments that are not published, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyComments"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the query has another parameter, or one twice, or the request has a body. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/comments/{comment_id}": {
+      "get": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Read one of the caller's comments.",
+        "description": "The caller's own comment in any state, with the reviewer's reason for a\ncomment sent back or held. Only its writer reads it this way: the\npost's author and everyone else get the same 404 as for a comment id\nthe hub never received, and see the comment only once it is published,\nthrough the post's list.",
+        "operationId": "get_comment",
+        "parameters": [
+          {
+            "name": "comment_id",
+            "in": "path",
+            "description": "The comment id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The comment as its writer sees it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnComment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`comment_not_found`: the caller has no comment with this id, or deleted it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Send a comment.",
+        "description": "The body carries the comment envelope the writer's device key signed.\nThe request must be signed by a device key of the comment's account,\nany one, and binds the comment id in its path. The hub runs the checks\nof section 10 of docs/protocol/comments.md in this order, and the first\nthat fails decides the answer:\n\n1. The path, the query (none) and the body.\n2. The comment id in the path against the content id of the\n   envelope's raw bytes: `comment_id_mismatch`.\n3. The envelope layout.\n4. The post the comment answers: `post_not_found` if the hub serves no\n   such post. The caller's account: `account_deleted`.\n5. Steps 4 to 9 of section 9 with the hub's receipt time, its record\n   of the signing key and the hub clock: `wrong_signer`,\n   `wrong_structure_type`, `unsupported_algorithm`, `bad_signature`,\n   the payload's parse errors, `wrong_account`, `not_yet_valid`.\n6. A comment the hub holds: `comment_deleted` if the writer deleted or\n   replaced it, otherwise 200 with its state now.\n7. `unreviewed_extension` for a comment with any extension. Then the\n   publish rule: `invalid_characters`, `not_normalized`,\n   `invalid_format`, `cluster_too_long`, `too_long` above 2000\n   grapheme clusters or 10000 bytes. Then `too_many_waiting` if the\n   caller has 20 comments waiting for review; a replacement counts.\n8. With `replaces`: `comment_not_found` if the caller has no comment\n   of that id, `not_replaceable` unless it was sent back or is\n   unreviewable, and answers the same post. The hub deletes it.\n\nThe hub then signs the comment record with the hub media key and keeps\nthe comment waiting for review. The answer shows only the caller's own\ncomment: nobody else sees it until it is published. The review runs\nlater, outside this request.",
+        "operationId": "put_comment",
+        "parameters": [
+          {
+            "name": "comment_id",
+            "in": "path",
+            "description": "The comment id, 66 lowercase hex digits: the content id of the envelope in the body.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The signed comment envelope, and the comment it replaces, if any.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewComment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The hub held the comment before. The answer has its state now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnComment"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The hub accepted the comment now. It waits for review.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The path of the comment."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnComment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the path, the query or the body does not parse, or the comment breaks the format. `comment_id_mismatch`: the path names another comment id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or comment. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`wrong_signer`: the hub has no record of the comment's signing key, the key is not a device key of the request's account, or its revocation is recorded at or before the receipt time. `bad_signature`: the signature does not verify. `wrong_account`: the comment names another account than the request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the hub serves no post with the id the comment names. `comment_not_found`: the caller has no comment with the id in `replaces`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than the largest comment envelope in base64url.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_yet_valid`: created at is more than 300 seconds after the hub clock. `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: the text breaks the publish rule. `too_long`: the text has more than 2000 grapheme clusters or more than 10000 bytes. `unreviewed_extension`: the comment carries an extension, which the reviewer would not read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `comment_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the hub media key cannot sign at the receipt time, or this process's hub key configuration is not the active one. The hub stores nothing. Signed-request acceptance has already recorded the request's nonce, so a retry needs a fresh signed request. A database failure can also return 503.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "comment_write"
+      },
+      "delete": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Delete one of the caller's comments.",
+        "description": "The caller deletes one of its own comments, in any state: waiting,\npublished, sent back, held or unreviewable. Idempotent: 204 also when the comment was\ndeleted before. The hub never accepts the comment id again. A comment\nid the hub never received and a comment of another account get the\nsame 404.",
+        "operationId": "delete_comment",
+        "parameters": [
+          {
+            "name": "comment_id",
+            "in": "path",
+            "description": "The comment id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The comment is deleted."
+          },
+          "400": {
+            "description": "`malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`comment_not_found`: the caller has no comment with this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `comment_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "comment_write"
+      }
+    },
     "/costs/months": {
       "get": {
         "tags": [
@@ -4275,6 +4846,80 @@
           }
         }
       },
+      "CommentDirectory": {
+        "type": "object",
+        "description": "The key directory's answers a viewer needs to verify the comments of a\npage (section 9 of docs/protocol/comments.md), each once.",
+        "required": [
+          "key_standings",
+          "hub_key_certificates"
+        ],
+        "properties": {
+          "hub_key_certificates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The hub key certificate envelopes (structure type 48), signed by the\nhub root key, of each hub media key that signed one of the records\nand, when `key_standings` is not empty, of the hub directory key,\neach in base64url without padding."
+          },
+          "key_standings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A key standing envelope (structure type 49 of\ndocs/protocol/directory.md), signed by the hub directory key, for\neach device key that signed one of the comments, in ascending order\nof key id, each in base64url without padding."
+          }
+        }
+      },
+      "CommentPage": {
+        "type": "object",
+        "description": "One page of the published comments of a post.",
+        "required": [
+          "comments",
+          "directory"
+        ],
+        "properties": {
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublishedComment"
+            },
+            "description": "The comments of this page, oldest first."
+          },
+          "directory": {
+            "$ref": "#/components/schemas/CommentDirectory",
+            "description": "The directory answers for every comment of the page."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          }
+        }
+      },
+      "CommentReason": {
+        "type": "string",
+        "description": "Why the reviewer sent a comment back or held it: a code about the\nmanner of the comment, which the app shows in the writer's language\n(section 11.1 of docs/protocol/comments.md).",
+        "enum": [
+          "personal_attack",
+          "mockery",
+          "demeaning_language",
+          "threat",
+          "sexual_remark"
+        ]
+      },
+      "CommentState": {
+        "type": "string",
+        "description": "Where a comment is in its review.",
+        "enum": [
+          "waiting",
+          "published",
+          "rephrase",
+          "held",
+          "unreviewable"
+        ]
+      },
       "CostEntered": {
         "type": "object",
         "description": "The entries of one category and kind in a month that take-ins entered on\none UTC day, summed.",
@@ -4952,6 +5597,29 @@
           }
         }
       },
+      "MyComments": {
+        "type": "object",
+        "description": "One page of the caller's comments that are not published.",
+        "required": [
+          "comments"
+        ],
+        "properties": {
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnComment"
+            },
+            "description": "The comments of this page, newest first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          }
+        }
+      },
       "NewAccount": {
         "type": "object",
         "description": "A reserved account id and the first device certificate for it.\n\nThe request is signed by the device key the certificate certifies, with\nthis account id in the signature.",
@@ -4995,6 +5663,27 @@
             "description": "The device certificate envelope, signed by the account's root key,\nin base64url without padding."
           }
         }
+      },
+      "NewComment": {
+        "type": "object",
+        "description": "A comment to send.",
+        "required": [
+          "comment"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string",
+            "description": "The comment envelope the writer's device key signed, structure type\n64 of docs/protocol/comments.md, in base64url without padding."
+          },
+          "replaces": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The comment id of the caller's comment that the reviewer sent back\nfor rephrasing, or that the hub could not review, and that this one\nreplaces, 66 lowercase hex digits.\nThe hub deletes that comment once it accepts this one."
+          }
+        },
+        "additionalProperties": false
       },
       "NewExport": {
         "type": "object",
@@ -5112,6 +5801,75 @@
           "unconfirmed": {
             "type": "boolean",
             "description": "When the latest acknowledgement reports the object present, the hub\nuses the greatest acknowledged retention deadline recorded for the\nmanifest. The object is `unconfirmed` and has no location once the\nhub clock reaches that deadline."
+          }
+        }
+      },
+      "OwnComment": {
+        "type": "object",
+        "description": "One of the caller's comments, as only its writer sees it.",
+        "required": [
+          "comment_id",
+          "post_id",
+          "state",
+          "received_at",
+          "comment"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string",
+            "description": "The comment envelope, in base64url without padding."
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "The comment id, 66 lowercase hex digits."
+          },
+          "post_id": {
+            "type": "string",
+            "description": "The post the comment answers, 66 lowercase hex digits."
+          },
+          "published_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the hub published the comment, for `published`. Null\notherwise.",
+            "minimum": 0
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommentReason",
+                "description": "Why the reviewer sent it back or held it, for `rephrase` and\n`held`. Null otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received the comment, by the hub clock, in seconds\nsince the Unix epoch.",
+            "minimum": 0
+          },
+          "record": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The comment record the hub media key signed, structure type 65, in\nbase64url without padding, for `published`. Null otherwise: the hub\nserves a record only with a published comment."
+          },
+          "replaces": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The comment this one replaced, if it replaced one."
+          },
+          "state": {
+            "$ref": "#/components/schemas/CommentState",
+            "description": "Where the comment is in its review."
           }
         }
       },
@@ -5429,6 +6187,36 @@
           "entry": {
             "type": "string",
             "description": "The provider entry envelope (structure type 51), signed by the hub\ndirectory key, in base64url without padding."
+          }
+        }
+      },
+      "PublishedComment": {
+        "type": "object",
+        "description": "One published comment as a viewer verifies it: the envelope and the\nrecord, exactly as the hub stores them.",
+        "required": [
+          "comment_id",
+          "comment",
+          "record",
+          "published_at"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string",
+            "description": "The comment envelope, in base64url without padding."
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "The comment id, 66 lowercase hex digits."
+          },
+          "published_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Hub data, outside every signature: when the hub published the\ncomment, by the hub clock, in seconds since the Unix epoch.",
+            "minimum": 0
+          },
+          "record": {
+            "type": "string",
+            "description": "The comment record, in base64url without padding."
           }
         }
       },

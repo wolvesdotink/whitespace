@@ -109,7 +109,7 @@ async fn two_posts_naming_one_manifest_publish_side_by_side(pool: PgPool) {
     gate.release();
     join(one).await.assert_status(StatusCode::CREATED);
 
-    let media_key = ws_posts::HubMediaKey::from_seed(&MEDIA_SEED);
+    let media_key = TestMediaKey::from_seed(&MEDIA_SEED);
     for envelope in [&first, &second] {
         let read = site.read(&post_id(envelope)).await;
         site.verify_read(&read, media_key.verifying_key(), START)
@@ -139,7 +139,7 @@ async fn a_manifest_deletion_that_waits_for_a_publication_keeps_the_manifest(poo
 
     join(publish).await.assert_status(StatusCode::CREATED);
     assert!(!join(delete).await, "the manifest was deleted under a post");
-    let media_key = ws_posts::HubMediaKey::from_seed(&MEDIA_SEED);
+    let media_key = TestMediaKey::from_seed(&MEDIA_SEED);
     let read = site.read(&post_id(&first)).await;
     site.verify_read(&read, media_key.verifying_key(), START)
         .await;
@@ -199,7 +199,7 @@ async fn a_revocation_of_the_manifest_signer_that_waits_for_a_publication(pool: 
         ..
     } = setup(&site, Some(5)).await;
     let tablet = key_id_of(5);
-    let media_key = ws_posts::HubMediaKey::from_seed(&MEDIA_SEED);
+    let media_key = TestMediaKey::from_seed(&MEDIA_SEED);
 
     // Later by the clock than the manifest's receipt: served.
     site.set_clock(START + 1).await;

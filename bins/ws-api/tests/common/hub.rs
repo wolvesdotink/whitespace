@@ -9,9 +9,9 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::Value;
 use ws_api::HubKeySettings;
+use ws_api::HubMediaKey;
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey};
-use ws_posts::HubMediaKey;
 use ws_protocol::directory::{
     DirectoryState, HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, RootKeyPins,
     SignedRootKeyStatement,

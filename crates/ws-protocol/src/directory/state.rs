@@ -105,6 +105,7 @@ use ws_crypto::VerifyingKey;
 
 use crate::{
     AccountId, ContentId, Error, KeyId, UnixTime,
+    comment::PublishedComment,
     directory::{
         HubKeyring, RootKeyPins, SignedKeyStanding, SignedRootKeyStatement, VerifiedKeyStanding,
         VerifiedRootKeyStatement,
@@ -871,6 +872,32 @@ impl DirectoryState {
             requested_account,
             now,
         )
+    }
+}
+
+impl DirectoryState {
+    /// Verifies a comment for a viewer from the bytes it received: the
+    /// hub's comment record, the comment envelope and the key standing
+    /// answers `standings`. Resolves the signer standing at `now` as
+    /// [`verify_published_post`](Self::verify_published_post) does, then
+    /// runs section 9 of `docs/protocol/comments.md` with it through
+    /// [`PublishedComment::verify_bytes`]. `requested_post` is the post
+    /// whose comments the viewer asked for.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
+    /// then the errors of [`PublishedComment::verify_bytes`].
+    pub fn verify_published_comment<'b>(
+        &mut self,
+        record: &[u8],
+        comment: &[u8],
+        standings: impl IntoIterator<Item = &'b [u8]>,
+        requested_post: Option<&ContentId>,
+        now: UnixTime,
+    ) -> Result<PublishedComment, Error> {
+        let resolved = self.resolve(standings, now)?;
+        PublishedComment::verify_bytes(record, comment, &resolved.answers(), requested_post, now)
     }
 }
 
