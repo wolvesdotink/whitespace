@@ -722,10 +722,27 @@ async fn the_post_s_author_hides_a_comment_and_shows_it_again_in_its_place(pool:
     )
     .await
     .assert_refused(StatusCode::BAD_REQUEST, "invalid_cursor");
-    let of_hidden = format!("cursor=03{}", "00".repeat(8));
-    site.page(post, &of_hidden)
+    // The hidden list pages by the cursor it hands out.
+    site.call("PUT", &path(&last), Some(author))
         .await
-        .assert_refused(StatusCode::BAD_REQUEST, "invalid_cursor");
+        .assert_status(StatusCode::NO_CONTENT);
+    let page = site
+        .call("GET", &format!("{hidden_list}?limit=1"), Some(author))
+        .await;
+    assert_eq!(page.comment_ids(), std::slice::from_ref(&hidden));
+    let cursor = page.cursor().unwrap_or_default();
+    let page = site
+        .call(
+            "GET",
+            &format!("{hidden_list}?limit=1&cursor={cursor}"),
+            Some(author),
+        )
+        .await;
+    assert_eq!(page.comment_ids(), std::slice::from_ref(&last));
+    assert_eq!(page.cursor(), None);
+    site.call("DELETE", &path(&last), Some(author))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
     // Nobody but the post's author hides or shows a comment, and the
     // author none that is not published or hidden: the same 404 as for an
     // id the hub never received.
