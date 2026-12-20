@@ -242,7 +242,7 @@ it("gives up a post with photos that nothing signed yet before signing out", asy
       },
     },
     {
-      pickPhotos: async () => [{ name: "hill.png", blob: new Blob([png(40, 30, 1)]) }],
+      pickPhotos: async () => [{ name: "hill.png", blob: new Blob([png(160, 120, 1)]) }],
       encodePhoto: nodePhotoEncoder(),
     },
   );

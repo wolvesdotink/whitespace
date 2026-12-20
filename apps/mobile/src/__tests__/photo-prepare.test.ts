@@ -72,9 +72,7 @@ describe("a refused file", () => {
     [
       "a PNG that states more pixels than the hub scans",
       new Blob([pngClaiming(9000, 9000)]),
-      {
-        kind: "too_large",
-      },
+      { kind: "too_many_pixels" },
     ],
     ["a PNG without a header", new Blob([png(4, 4, 1).subarray(0, 12)]), { kind: "undecodable" }],
   ] as const)("is refused as %s and no decoder sees it", async (_, file, refusal) => {
@@ -99,6 +97,48 @@ describe("a refused file", () => {
     expect(await preparePhoto(new Blob([png(4, 4, 1)]), null, tools)).toEqual({
       ok: false,
       refusal: { kind: "undecodable" },
+    });
+  });
+});
+
+describe("a copy too small in one direction", () => {
+  /** An encoder that decodes a photo of `width` by `height` and writes the crop it is asked for. */
+  const decodingAt = (width: number, height: number) => {
+    const released: number[] = [];
+    const tools: PhotoTools = {
+      encode: async (_source, _type, crop) => {
+        const asked = crop(width, height);
+        return {
+          blob: new Blob([Uint8Array.of(...JPEG_START)]),
+          width: asked.outWidth,
+          height: asked.outHeight,
+          uri: "memory:copy",
+          release: () => released.push(1),
+        };
+      },
+      contentId,
+    };
+    return { tools, released };
+  };
+
+  it.each([
+    ["a strip of 1 by 20,000", 1, 20_000, null],
+    ["a strip 63 pixels across", 63, 20_000, null],
+    ["a wide photo in a tall frame", 400, 100, 4],
+  ] as const)("is refused and freed: %s", async (_, width, height, aspect) => {
+    const { tools, released } = decodingAt(width, height);
+    expect(await preparePhoto(new Blob([png(4, 4, 1)]), aspect, tools)).toEqual({
+      ok: false,
+      refusal: { kind: "too_small" },
+    });
+    expect(released).toEqual([1]);
+  });
+
+  it("is taken from 64 pixels across", async () => {
+    const { tools } = decodingAt(64, 20_000);
+    expect(await preparePhoto(new Blob([png(4, 4, 1)]), null, tools)).toMatchObject({
+      ok: true,
+      photo: { aspect: 4, width: 64, height: 114 },
     });
   });
 });

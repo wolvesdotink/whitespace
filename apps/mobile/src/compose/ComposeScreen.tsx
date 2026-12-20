@@ -19,6 +19,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
 import { usePhotoMaxHeight } from "../page/PostImages";
+import { PUBLISH_SHORT_SIDE } from "../photos/plan";
 import type { AccountApi } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -48,6 +49,13 @@ function refusalText(intl: IntlShape, refused: PickRefusal): string {
       return intl.formatMessage({ id: "compose.refused.format" }, { name, format: refusal.format });
     case "too_large":
       return intl.formatMessage({ id: "compose.refused.tooLarge" }, { name });
+    case "too_many_pixels":
+      return intl.formatMessage({ id: "compose.refused.tooManyPixels" }, { name });
+    case "too_small":
+      return intl.formatMessage(
+        { id: "compose.refused.tooSmall" },
+        { name, side: PUBLISH_SHORT_SIDE },
+      );
     case "undecodable":
       return intl.formatMessage({ id: "compose.refused.undecodable" }, { name });
     case "duplicate":

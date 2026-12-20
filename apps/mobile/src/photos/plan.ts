@@ -26,11 +26,19 @@ export const PICK_MAX_BYTES = 64 * 2 ** 20;
 export const PUBLISH_LONG_SIDE = 2160;
 
 /**
+ * The shorter side of a published photo, at least. A copy is cropped to
+ * one of the protocol's frames, so a long strip of a few pixels across
+ * would become a photo of a pixel or two that no frame can show. Owner
+ * decision, see the app README.
+ */
+export const PUBLISH_SHORT_SIDE = 64;
+
+/**
  * The quality of the JPEG the composer writes, from 0 to 1, as the
- * browser's `toBlob` takes it. At 0.9 libjpeg's quantisation tables fit
- * 8 bits, which the hub's scan needs for a baseline file (ws-imaging,
- * "What the composer must do": quality 25 or above), and a photo of
- * 2160 by 1728 pixels takes about 0.5 to 1.5 MB.
+ * browser's `toBlob` takes it: a choice of look and size, which the hub
+ * does not limit. A photo of 2160 by 1728 pixels takes about 0.5 to 1.5 MB,
+ * and the browser spec `compose-photos` reads the quality back from each
+ * uploaded copy's quantisation table.
  */
 export const PUBLISH_QUALITY = 0.9;
 

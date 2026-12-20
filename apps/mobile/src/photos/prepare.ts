@@ -16,6 +16,7 @@ import {
   nearestAspect,
   type OtherFormat,
   PICK_MAX_BYTES,
+  PUBLISH_SHORT_SIDE,
   PUBLISH_TYPE,
   sniff,
 } from "./plan";
@@ -70,8 +71,12 @@ export type PhotoRefusal =
   | { readonly kind: "not_image" }
   /** An image format the hub does not scan, which the composer does not decode either. */
   | { readonly kind: "format"; readonly format: OtherFormat }
-  /** More than `PICK_MAX_BYTES`, or a header that states more pixels than the hub's limit. */
+  /** More than `PICK_MAX_BYTES`. */
   | { readonly kind: "too_large" }
+  /** A header that states more pixels than the hub's limit. */
+  | { readonly kind: "too_many_pixels" }
+  /** A copy whose shorter side would be under `PUBLISH_SHORT_SIDE`. */
+  | { readonly kind: "too_small" }
   /** A header that does not parse, or a file the platform could not decode or encode. */
   | { readonly kind: "undecodable" };
 
@@ -110,8 +115,12 @@ export async function preparePhoto(
   if (source.size > PICK_MAX_BYTES) return { ok: false, refusal: { kind: "too_large" } };
   const bytes = new Uint8Array(await source.arrayBuffer());
   const stated = headerSize(bytes, kind.mediaType);
-  if (stated === null) return { ok: false, refusal: { kind: "undecodable" } };
-  if (!decodable(stated.width, stated.height)) return { ok: false, refusal: { kind: "too_large" } };
+  if (stated === null || stated.width === 0 || stated.height === 0) {
+    return { ok: false, refusal: { kind: "undecodable" } };
+  }
+  if (!decodable(stated.width, stated.height)) {
+    return { ok: false, refusal: { kind: "too_many_pixels" } };
+  }
   const asked: { plan?: { readonly aspect: AspectRatioCode; readonly crop: Crop } } = {};
   const encoded = await tools.encode(
     new Blob([bytes], { type: kind.mediaType }),
@@ -135,6 +144,10 @@ export async function preparePhoto(
   ) {
     encoded.release();
     return { ok: false, refusal: { kind: "undecodable" } };
+  }
+  if (Math.min(encoded.width, encoded.height) < PUBLISH_SHORT_SIDE) {
+    encoded.release();
+    return { ok: false, refusal: { kind: "too_small" } };
   }
   const written = new Uint8Array(await encoded.blob.arrayBuffer());
   const check = sniff(written);

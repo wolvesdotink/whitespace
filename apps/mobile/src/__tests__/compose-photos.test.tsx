@@ -2,7 +2,7 @@
 // it, the alt text right after each photo, the frame, moving and removing,
 // the files it refuses, and the refusals that name a photo.
 
-import { png } from "@whitespace/crypto/test-png";
+import { png, pngClaiming } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { ComposeScreen } from "../compose/ComposeScreen";
@@ -33,7 +33,7 @@ async function setup(look: Look = {}) {
   return { memory, photos };
 }
 
-const picked = (name: string, seed: number, width = 40, height = 30) => ({
+const picked = (name: string, seed: number, width = 160, height = 120) => ({
   name,
   blob: new Blob([png(width, height, seed)]),
 });
@@ -53,7 +53,7 @@ async function pick(
 it("shows each picked photo as the post will, and sends nothing before Post", async () => {
   const { memory, photos } = await setup();
   expect(screen.getByText(en["compose.photosPrivacy"].replace("{max}", "31"))).toBeOnTheScreen();
-  await pick(photos, picked("hill.png", 1), picked("lake.png", 2, 30, 40));
+  await pick(photos, picked("hill.png", 1), picked("lake.png", 2, 120, 160));
   expect(screen.getByLabelText("Photo 1 of 2, no description yet")).toBeOnTheScreen();
   expect(screen.getByLabelText("Photo 2 of 2, no description yet")).toBeOnTheScreen();
   expect(screen.getByText(/2 photos have no description yet/)).toBeOnTheScreen();
@@ -142,7 +142,7 @@ it("removes a photo and frees its copy", async () => {
 
 it("changes a photo's frame and shows the new copy", async () => {
   const { memory, photos } = await setup();
-  await pick(photos, picked("a.png", 1, 40, 30));
+  await pick(photos, picked("a.png", 1, 160, 120));
   await fireEvent.press(button(en["compose.photo.frame"]));
   const frames = screen.getByTestId("compose-frames-1");
   expect(within(frames).getByRole("button", { name: "4:3, chosen" })).toBeOnTheScreen();
@@ -153,11 +153,11 @@ it("changes a photo's frame and shows the new copy", async () => {
   expect(await screen.findByText("profile screen")).toBeOnTheScreen();
   expect(memory.prepared[0]?.blocks[0]).toMatchObject({
     kind: "image",
-    image: { aspectRatio: 1, width: 30, height: 30 },
+    image: { aspectRatio: 1, width: 120, height: 120 },
   });
 });
 
-it("names each file it refuses, and why", async () => {
+it("names each file it refuses, and why, with what to do instead", async () => {
   const { photos } = await setup();
   await pick(
     photos,
@@ -166,26 +166,24 @@ it("names each file it refuses, and why", async () => {
     { name: "loop.gif", blob: new Blob(["GIF89a......"]) },
     { name: "drawing.svg", blob: new Blob(["<svg/>"]) },
     { name: "phone.heic", blob: new Blob([Uint8Array.of(0, 0, 0, 24), "ftypheic"]) },
+    { name: "huge.png", blob: new Blob([pngClaiming(30_000, 30_000)]) },
+    { name: "huge.jpg", blob: new Blob([png(4, 4, 3), new ArrayBuffer(64 * 2 ** 20)]) },
+    picked("strip.png", 4, 20, 300),
     picked("hill again.png", 1),
   );
   const refused = screen.getByTestId("compose-refused");
-  expect(within(refused).getByText("notes.txt is not a photo the app can read.")).toBeOnTheScreen();
-  expect(
-    within(refused).getByText(
-      "loop.gif is in the GIF format. The app takes JPEG, PNG and WebP photos.",
-    ),
-  ).toBeOnTheScreen();
-  expect(
-    within(refused).getByText(
-      "drawing.svg is in the SVG format. The app takes JPEG, PNG and WebP photos.",
-    ),
-  ).toBeOnTheScreen();
-  expect(
-    within(refused).getByText(
-      "phone.heic is in the HEIC format. The app takes JPEG, PNG and WebP photos.",
-    ),
-  ).toBeOnTheScreen();
-  expect(within(refused).getByText("hill again.png is already in this post.")).toBeOnTheScreen();
+  for (const sentence of [
+    "notes.txt is not a photo the app can read. Choose a JPEG, PNG or WebP photo.",
+    "loop.gif is a GIF file. The app takes JPEG, PNG and WebP photos. Save it as JPEG and add it again.",
+    "drawing.svg is an SVG file. The app takes JPEG, PNG and WebP photos. Save it as JPEG and add it again.",
+    "phone.heic is a HEIC file. The app takes JPEG, PNG and WebP photos. Save it as JPEG and add it again.",
+    "huge.png has more pixels than Whitespace takes. Choose a smaller version of the photo.",
+    "huge.jpg is larger than 64 MB. Choose a smaller version of the photo.",
+    "strip.png is too small in one direction: its copy would be less than 64 pixels wide or tall. Choose a larger photo.",
+    "hill again.png is already in this post.",
+  ]) {
+    expect(refused).toHaveTextContent(sentence, { exact: false });
+  }
   expect(screen.getByLabelText("Photo 1 of 1, no description yet")).toBeOnTheScreen();
   // The next pick starts a new list.
   await pick(photos, picked("lake.png", 2));
@@ -194,7 +192,7 @@ it("names each file it refuses, and why", async () => {
 
 it("says how many it left out past the limit", async () => {
   const { photos } = await setup();
-  await pick(photos, ...Array.from({ length: 33 }, (_, i) => picked(`${i}.png`, i + 1, 8, 8)));
+  await pick(photos, ...Array.from({ length: 33 }, (_, i) => picked(`${i}.png`, i + 1, 64, 64)));
   expect(
     screen.getByText("2 photos were left out: a post holds up to 31 photos."),
   ).toBeOnTheScreen();

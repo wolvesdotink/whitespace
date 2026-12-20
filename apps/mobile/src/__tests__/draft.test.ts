@@ -79,7 +79,7 @@ function setup({ photos = false } = {}) {
   };
 }
 
-const picked = (name: string, seed: number, width = 40, height = 30) => ({
+const picked = (name: string, seed: number, width = 160, height = 120) => ({
   name,
   blob: new Blob([png(width, height, seed)]),
 });
@@ -387,10 +387,10 @@ describe("before a sign-out", () => {
 describe("photos", () => {
   it("makes a copy of each picked photo and uploads nothing before the person publishes", async () => {
     const { memory, kit, draft } = setup({ photos: true });
-    await draft.addPhotos([picked("hill.png", 1, 40, 30), picked("lake.png", 2, 30, 40)]);
+    await draft.addPhotos([picked("hill.png", 1, 160, 120), picked("lake.png", 2, 120, 160)]);
     expect(draft.getSnapshot().photos).toMatchObject([
-      { name: "hill.png", copy: { kind: "ready", aspect: 5, width: 40, height: 30 } },
-      { name: "lake.png", copy: { kind: "ready", aspect: 3, width: 30, height: 40 } },
+      { name: "hill.png", copy: { kind: "ready", aspect: 5, width: 160, height: 120 } },
+      { name: "lake.png", copy: { kind: "ready", aspect: 3, width: 120, height: 160 } },
     ]);
     expect(memory.uploaded).toEqual([]);
     expect(memory.requests).toEqual([]);
@@ -525,7 +525,9 @@ describe("photos", () => {
 
   it("leaves out picked files past the limit, so one block stays for the text", async () => {
     const { draft } = setup({ photos: true });
-    const files = Array.from({ length: MAX_PHOTOS + 2 }, (_, i) => picked(`${i}.png`, i + 1, 8, 8));
+    const files = Array.from({ length: MAX_PHOTOS + 2 }, (_, i) =>
+      picked(`${i}.png`, i + 1, 64, 64),
+    );
     await draft.addPhotos(files);
     expect(draft.getSnapshot().photos).toHaveLength(MAX_PHOTOS);
     expect(draft.getSnapshot().leftOut).toBe(2);
