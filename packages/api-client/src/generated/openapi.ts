@@ -940,6 +940,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The statements of reasons about the caller's own content.
+         * @description Each decision of a moderator that restricts content the caller wrote,
+         *     newest first: today a removal that withheld a post. A statement says
+         *     which post, what was decided, how far it reaches and until when, when,
+         *     what started the case and that a person decided, the ground with the
+         *     law or the guideline rule, the moderator's explanation, whether the
+         *     post's media was delisted, and how to contest it. It never says who
+         *     reported, how often, or what a report said, and never names the
+         *     moderator. A decision of no action is not listed. Reading writes
+         *     nothing. Pass `cursor` from the last page for the next.
+         */
+        get: operations["list_statements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/by-account/{account}": {
         parameters: {
             query?: never;
@@ -1865,6 +1893,12 @@ export interface components {
          * @enum {string}
          */
         CommentState: "waiting" | "published" | "rephrase" | "held" | "unreviewable" | "hidden";
+        /**
+         * @description How the author can contest a decision through the platform
+         *     (article 20 of the Digital Services Act).
+         * @enum {string}
+         */
+        Complaint: "not_yet";
         /** @description The name and email address an `illegal` report gave. */
         Contact: {
             /** @description The reporter's email address. */
@@ -3255,6 +3289,76 @@ export interface components {
          * @enum {string}
          */
         StartedBy: "report";
+        /**
+         * @description A statement of reasons (article 17(3) of the Digital Services Act)
+         *     about content the caller wrote: what the decision stores, without
+         *     anything about the reports or the moderator.
+         */
+        Statement: {
+            /**
+             * @description Whether automated means decided, or found the content. Always
+             *     false: a person reported it and a person decided.
+             */
+            automated: boolean;
+            /**
+             * @description The case id, 32 lowercase hex digits: the decision's name, which a
+             *     complaint will give.
+             */
+            case_id: string;
+            /** @description How to contest the decision through the platform. */
+            complaint: components["schemas"]["Complaint"];
+            /** @description The content the decision restricts. */
+            content: components["schemas"]["ContentRef"];
+            /**
+             * Format: int64
+             * @description When the hub recorded the decision, in seconds since the Unix
+             *     epoch.
+             */
+            decided_at: number;
+            /**
+             * Format: int64
+             * @description When the decision's effect ends, in seconds since the Unix epoch,
+             *     or null for no end.
+             */
+            ends_at?: number | null;
+            /**
+             * @description The moderator's explanation of why the content breaks the law or
+             *     the rule.
+             */
+            explanation: string;
+            /** @description Illegal or against the guideline. */
+            ground: components["schemas"]["Ground"];
+            /**
+             * @description For the ground `illegal`, the law the content breaks; otherwise
+             *     null.
+             */
+            law?: string | null;
+            /**
+             * @description Whether the decision delisted the post's media: the hub serves the
+             *     bytes to no one, in any post, and refuses to take them again.
+             */
+            media_delisted: boolean;
+            /** @description What was decided. */
+            outcome: components["schemas"]["Outcome"];
+            /** @description How far the decision reaches. */
+            reach: components["schemas"]["Reach"];
+            rule?: components["schemas"]["ReportCategory"] | null;
+            /**
+             * @description What started the case: `report`, a person's report, not the
+             *     platform's own check.
+             */
+            started_by: components["schemas"]["StartedBy"];
+        };
+        /** @description A page of the caller's statements. */
+        StatementList: {
+            /**
+             * @description The cursor of the next page, or null on the last page. Treat it as
+             *     opaque.
+             */
+            next_cursor?: string | null;
+            /** @description Newest first. At most 50. */
+            statements: components["schemas"]["Statement"][];
+        };
         /**
          * @description The key directory's answers a viewer needs to verify the stories of an
          *     answer (section 9 of docs/protocol/stories.md), each once.
@@ -5914,6 +6018,56 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `report`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_statements: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the caller's statements, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatementList"];
+                };
+            };
+            /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

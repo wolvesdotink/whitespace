@@ -3365,6 +3365,75 @@
         "x-whitespace-limit-class": "report"
       }
     },
+    "/moderation/statements": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The statements of reasons about the caller's own content.",
+        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post. A statement says\nwhich post, what was decided, how far it reaches and until when, when,\nwhat started the case and that a person decided, the ground with the\nlaw or the guideline rule, the moderator's explanation, whether the\npost's media was delisted, and how to contest it. It never says who\nreported, how often, or what a report said, and never names the\nmoderator. A decision of no action is not listed. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
+        "operationId": "list_statements",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the caller's statements, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/posts/by-account/{account}": {
       "get": {
         "tags": [
@@ -6853,6 +6922,13 @@
           "hidden"
         ]
       },
+      "Complaint": {
+        "type": "string",
+        "description": "How the author can contest a decision through the platform\n(article 20 of the Digital Services Act).",
+        "enum": [
+          "not_yet"
+        ]
+      },
       "Contact": {
         "type": "object",
         "description": "The name and email address an `illegal` report gave.",
@@ -9030,6 +9106,119 @@
         "enum": [
           "report"
         ]
+      },
+      "Statement": {
+        "type": "object",
+        "description": "A statement of reasons (article 17(3) of the Digital Services Act)\nabout content the caller wrote: what the decision stores, without\nanything about the reports or the moderator.",
+        "required": [
+          "case_id",
+          "content",
+          "outcome",
+          "reach",
+          "decided_at",
+          "started_by",
+          "automated",
+          "ground",
+          "explanation",
+          "media_delisted",
+          "complaint"
+        ],
+        "properties": {
+          "automated": {
+            "type": "boolean",
+            "description": "Whether automated means decided, or found the content. Always\nfalse: a person reported it and a person decided."
+          },
+          "case_id": {
+            "type": "string",
+            "description": "The case id, 32 lowercase hex digits: the decision's name, which a\ncomplaint will give."
+          },
+          "complaint": {
+            "$ref": "#/components/schemas/Complaint",
+            "description": "How to contest the decision through the platform."
+          },
+          "content": {
+            "$ref": "#/components/schemas/ContentRef",
+            "description": "The content the decision restricts."
+          },
+          "decided_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub recorded the decision, in seconds since the Unix\nepoch."
+          },
+          "ends_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the decision's effect ends, in seconds since the Unix epoch,\nor null for no end."
+          },
+          "explanation": {
+            "type": "string",
+            "description": "The moderator's explanation of why the content breaks the law or\nthe rule."
+          },
+          "ground": {
+            "$ref": "#/components/schemas/Ground",
+            "description": "Illegal or against the guideline."
+          },
+          "law": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For the ground `illegal`, the law the content breaks; otherwise\nnull."
+          },
+          "media_delisted": {
+            "type": "boolean",
+            "description": "Whether the decision delisted the post's media: the hub serves the\nbytes to no one, in any post, and refuses to take them again."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome",
+            "description": "What was decided."
+          },
+          "reach": {
+            "$ref": "#/components/schemas/Reach",
+            "description": "How far the decision reaches."
+          },
+          "rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportCategory",
+                "description": "For the ground `guideline`, the rule the content breaks; otherwise\nnull."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_by": {
+            "$ref": "#/components/schemas/StartedBy",
+            "description": "What started the case: `report`, a person's report, not the\nplatform's own check."
+          }
+        }
+      },
+      "StatementList": {
+        "type": "object",
+        "description": "A page of the caller's statements.",
+        "required": [
+          "statements"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "statements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Statement"
+            },
+            "description": "Newest first. At most 50."
+          }
+        }
       },
       "StoryDirectory": {
         "type": "object",

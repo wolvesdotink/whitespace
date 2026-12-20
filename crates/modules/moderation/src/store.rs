@@ -447,7 +447,12 @@ async fn decision_of(
     .bind(&case_id[..])
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((
+    row.map(decided).transpose()
+}
+
+/// The decision a row of [`DecisionRow`] holds.
+fn decided(
+    (
         outcome,
         ground,
         law,
@@ -461,10 +466,8 @@ async fn decision_of(
         decided_at,
         delist_media,
         withheld,
-    )) = row
-    else {
-        return Ok(None);
-    };
+    ): DecisionRow,
+) -> Result<Decided, Failure> {
     let inconsistent = || Failure::Internal("a stored decision is inconsistent");
     let ground = ground
         .map(|g| Ground::parse(&g).ok_or_else(inconsistent))
@@ -483,7 +486,7 @@ async fn decision_of(
         }
         _ => return Err(inconsistent()),
     };
-    Ok(Some(Decided {
+    Ok(Decided {
         decision: Decision {
             ruling,
             explanation,
@@ -495,7 +498,7 @@ async fn decision_of(
         ends_at,
         staff: StaffId::from_bytes(id16(staff)?),
         decided_at,
-    }))
+    })
 }
 
 /// Decides the case `case_id` for `caller`: for a removal withholds the
@@ -619,6 +622,109 @@ pub(crate) async fn decide(
         staff: caller.staff(),
         decided_at,
     }))
+}
+
+/// A decision that restricts content of its author, with what it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Statement {
+    pub(crate) case_id: [u8; 16],
+    pub(crate) content: Content,
+    pub(crate) decided: Decided,
+}
+
+/// A position in an author's statements: the decision's time and its case
+/// id. The list runs newest first, by the first, then the second.
+pub(crate) type StatementPosition = (i64, [u8; 16]);
+
+/// Up to [`PAGE`] decisions that restrict content `author` wrote, after
+/// `after`, newest first: a removal that withheld its post. A decision of
+/// no action restricts nothing, and a removal of a post that was gone
+/// before it restricted nothing the author had not removed themselves.
+/// Reads the decisions and the cases, never the reports, and writes
+/// nothing.
+pub(crate) async fn statements(
+    pool: &PgPool,
+    author: &AccountId,
+    after: Option<StatementPosition>,
+) -> Result<Vec<Statement>, Failure> {
+    // Kind, content id and case id, then the columns of a decision.
+    type StatementRow = (
+        String,
+        Vec<u8>,
+        Vec<u8>,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+        String,
+        bool,
+        String,
+        Option<i64>,
+        Vec<u8>,
+        i64,
+        bool,
+        bool,
+    );
+    let (decided_at, case_id) = after.unzip();
+    let rows: Vec<StatementRow> = sqlx::query_as(
+        "SELECT c.kind, c.content_id, d.case_id, d.outcome, d.ground, d.law, d.rule,
+                d.explanation, d.started_by, d.automated, d.reach, d.ends_at, d.staff,
+                d.decided_at, d.delist_media, d.withheld
+         FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
+         WHERE c.author = $1 AND d.withheld
+           AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
+         ORDER BY d.decided_at DESC, d.case_id DESC
+         LIMIT $4",
+    )
+    .bind(&author.as_bytes()[..])
+    .bind(decided_at)
+    .bind(case_id.as_ref().map(|id| &id[..]))
+    .bind(PAGE)
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter()
+        .map(
+            |(
+                kind,
+                content_id,
+                case_id,
+                outcome,
+                ground,
+                law,
+                rule,
+                explanation,
+                started_by,
+                automated,
+                reach,
+                ends_at,
+                staff,
+                decided_at,
+                delist_media,
+                withheld,
+            )| {
+                Ok(Statement {
+                    case_id: id16(case_id)?,
+                    content: content(&kind, author.as_bytes().to_vec(), &content_id)?,
+                    decided: decided((
+                        outcome,
+                        ground,
+                        law,
+                        rule,
+                        explanation,
+                        started_by,
+                        automated,
+                        reach,
+                        ends_at,
+                        staff,
+                        decided_at,
+                        delist_media,
+                        withheld,
+                    ))?,
+                })
+            },
+        )
+        .collect()
 }
 
 /// Reports a page of the export holds.
