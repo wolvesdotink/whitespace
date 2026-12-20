@@ -86,7 +86,7 @@ test("the author reads why a moderator removed their post, with the redress and 
     text("statements.illegal", { law: isolated(LAW) }),
     EXPLANATION,
     text("statements.startedByReport"),
-    text("statements.complaintNotYet"),
+    text("statements.complaintPossible"),
     text("statements.disputeBody"),
     text("statements.courts"),
     text("statements.reference", { caseId }),

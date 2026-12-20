@@ -513,7 +513,8 @@
   "statements.published": "Veröffentlicht am {date, date, long}.",
   "statements.publishedIn": "Veröffentlicht am {date, date, long}, auf {language}.",
   "statements.redressTitle": "Wenn du nicht einverstanden bist",
-  "statements.complaintNotYet": "Du kannst dich bei Whitespace noch nicht über diese Entscheidung beschweren. Whitespace nimmt Beschwerden in einer späteren Version an.",
+  "statements.complaintPossible": "Whitespace nimmt Beschwerden über diese Entscheidung an, kostenlos. Diese Version der App kann noch keine senden; eine spätere Version kann es.",
+  "statements.complaintLodged": "Whitespace hat deine Beschwerde über diese Entscheidung am {date, date, long} erhalten. Diese Version von Whitespace entscheidet noch nicht über Beschwerden, deine Beschwerde wartet also.",
   "statements.disputeBody": "Du kannst dich an eine zertifizierte außergerichtliche Streitbeilegungsstelle wenden, wie Artikel 21 des Gesetzes über digitale Dienste der EU es vorsieht.",
   "statements.courts": "Du kannst die Entscheidung auch vor Gericht bringen.",
   "statements.reference": "Aktenzeichen: {caseId}"

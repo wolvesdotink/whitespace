@@ -513,7 +513,8 @@
   "statements.published": "Published on {date, date, long}.",
   "statements.publishedIn": "Published on {date, date, long}, in {language}.",
   "statements.redressTitle": "If you disagree",
-  "statements.complaintNotYet": "You cannot yet complain to Whitespace about this decision. Whitespace will take complaints in a later version.",
+  "statements.complaintPossible": "Whitespace takes complaints about this decision, free of charge. This version of the app cannot send one yet; a later version can.",
+  "statements.complaintLodged": "Whitespace received your complaint about this decision on {date, date, long}. This version of Whitespace does not decide complaints yet, so your complaint waits.",
   "statements.disputeBody": "You can turn to a certified out-of-court dispute settlement body, as article 21 of the EU Digital Services Act provides.",
   "statements.courts": "You can also take the decision to court.",
   "statements.reference": "Reference: {caseId}"

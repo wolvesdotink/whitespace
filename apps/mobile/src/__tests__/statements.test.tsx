@@ -30,7 +30,7 @@ function statement(change: Partial<Record<keyof Statement, unknown>> = {}): Stat
     rule: null,
     explanation: "The post calls for violence against a group.",
     media_delisted: true,
-    complaint: "not_yet",
+    complaint: { state: "possible" },
   };
   // A newer hub's values, which the generated types do not name.
   return Object.assign(base, change);
@@ -65,7 +65,7 @@ describe("the sentences of a statement", () => {
       en["statements.mediaDelisted"],
     ]);
     expect(say(text.redress)).toEqual([
-      en["statements.complaintNotYet"],
+      en["statements.complaintPossible"],
       en["statements.disputeBody"],
       en["statements.courts"],
     ]);
@@ -87,9 +87,15 @@ describe("the sentences of a statement", () => {
       ["statements.mediaKept"],
       ["statements.mediaDelisted"],
     ],
+    [
+      "a lodged complaint",
+      { complaint: { state: "lodged", complaint_id: "c".repeat(32), lodged_at: DECIDED } },
+      ["statements.complaintLodged"],
+      ["statements.complaintPossible"],
+    ],
   ])("say %s", (_, change, present, absent) => {
     const text = statementText(statement(change));
-    const all = ids([...text.decision, ...text.facts]);
+    const all = ids([...text.decision, ...text.facts, ...text.redress]);
     expect(all).toEqual(expect.arrayContaining(present));
     for (const id of absent) expect(all).not.toContain(id);
   });
@@ -109,7 +115,7 @@ describe("the sentences of a statement", () => {
     ["ground", { ground: "contract" }, ["statements.illegal"]],
     ["rule", { ground: "guideline", law: null, rule: "misinformation" }, ["statements.illegal"]],
     ["start", { started_by: "own_check" }, ["statements.startedByReport"]],
-    ["complaint", { complaint: "open" }, ["statements.complaintNotYet"]],
+    ["complaint", { complaint: { state: "decided" } }, ["statements.complaintPossible"]],
     ["content", { content: { kind: "comment", author: OWN, post_id: POST } }, REMOVAL],
   ])("show an unknown %s as nothing else, and say the decision is not whole", (_, change, gone) => {
     const text = statementText(statement(change));
