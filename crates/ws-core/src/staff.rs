@@ -209,6 +209,8 @@ pub enum StaffAction {
     /// A moderator opened a moderation case, which can hold a reporter's
     /// name and email address.
     CaseRead,
+    /// A moderator decided a moderation case, which closes it.
+    CaseDecide,
 }
 
 impl StaffAction {
@@ -221,6 +223,7 @@ impl StaffAction {
         StaffAction::RevokeKey,
         StaffAction::RevokeMember,
         StaffAction::CaseRead,
+        StaffAction::CaseDecide,
     ];
 
     /// The stable name of the action, as the log stores and answers it.
@@ -233,6 +236,7 @@ impl StaffAction {
             StaffAction::RevokeKey => "revoke_key",
             StaffAction::RevokeMember => "revoke_member",
             StaffAction::CaseRead => "case_read",
+            StaffAction::CaseDecide => "case_decide",
         }
     }
 }
@@ -270,7 +274,7 @@ impl StaffAction {
             | StaffAction::SetRoles
             | StaffAction::RevokeKey
             | StaffAction::RevokeMember => Permission::ManageStaff,
-            StaffAction::CaseRead => Permission::Moderate,
+            StaffAction::CaseRead | StaffAction::CaseDecide => Permission::Moderate,
         }
     }
 }
