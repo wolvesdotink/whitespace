@@ -6,11 +6,19 @@ import { createIntl } from "react-intl";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 
 const dir = join(__dirname, "../../../../packages/i18n/messages");
-const read = (file: string) =>
-  JSON.parse(readFileSync(join(dir, file), "utf8")) as Record<string, string>;
-const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
-const catalogs = Object.fromEntries(files.map((f) => [f.replace(/\.json$/, ""), read(f)]));
-const source = read("en.json");
+/** The catalogues of a folder by locale: this app's, or the admin app's in `admin/`. */
+function catalogsIn(folder: string): Record<string, Record<string, string>> {
+  const files = readdirSync(folder).filter((f) => f.endsWith(".json"));
+  return Object.fromEntries(
+    files.map((f) => [
+      f.replace(/\.json$/, ""),
+      JSON.parse(readFileSync(join(folder, f), "utf8")) as Record<string, string>,
+    ]),
+  );
+}
+const catalogs = catalogsIn(dir);
+const source = catalogs["en"] ?? {};
+const apps = { app: catalogs, "admin app": catalogsIn(join(dir, "admin")) };
 
 const KIND: Record<number, string> = {
   [TYPE.argument]: "argument",
@@ -58,9 +66,12 @@ function compareArguments(source: string, translation: string) {
 }
 
 describe("message files", () => {
-  it("has one file per supported locale and no others", () => {
-    expect(Object.keys(catalogs).sort()).toEqual([...SUPPORTED_LOCALES].sort());
-  });
+  it.each(Object.entries(apps))(
+    "has one file per supported locale and no others for the %s",
+    (_, files) => {
+      expect(Object.keys(files).sort()).toEqual([...SUPPORTED_LOCALES].sort());
+    },
+  );
 
   it("gives each button a name for screen readers that holds the words of its label, in every language", () => {
     const missing: string[] = [];
@@ -82,17 +93,26 @@ describe("message files", () => {
     expect(missing).toEqual([]);
   });
 
-  it.each(Object.keys(catalogs))("%s has exactly the keys of en", (locale) => {
-    expect(Object.keys(catalogs[locale] ?? {}).sort()).toEqual(Object.keys(source).sort());
+  const locales = Object.entries(apps).flatMap(([app, files]) =>
+    Object.entries(files).map(([locale, messages]) => ({
+      app,
+      locale,
+      messages,
+      en: files["en"] ?? {},
+    })),
+  );
+
+  it.each(locales)("$locale of the $app has exactly the keys of en", ({ messages, en }) => {
+    expect(Object.keys(messages).sort()).toEqual(Object.keys(en).sort());
   });
 
-  it.each(Object.keys(catalogs))("%s has only valid ICU messages", (locale) => {
-    for (const [id, message] of Object.entries(catalogs[locale] ?? {})) {
+  it.each(locales)("$locale of the $app has only valid ICU messages", ({ messages, en }) => {
+    for (const [id, message] of Object.entries(messages)) {
       expect(() => parse(message, { requiresOtherClause: true })).not.toThrow();
       expect(message.trim()).not.toBe("");
       // Same arguments of the same kinds as English, so the values passed in
       // code fit every language.
-      const { source: expected, translation: actual } = compareArguments(source[id] ?? "", message);
+      const { source: expected, translation: actual } = compareArguments(en[id] ?? "", message);
       expect({ id, args: actual }).toEqual({ id, args: expected });
     }
   });

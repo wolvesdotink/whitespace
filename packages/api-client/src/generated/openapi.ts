@@ -2766,7 +2766,7 @@ export interface components {
          *     the permissions it holds; a route names the one it requires.
          * @enum {string}
          */
-        Permission: "ManageStaff" | "Moderate" | "OperateInfrastructure" | "EnterCosts" | "ReadStaffLog";
+        Permission: "manage_staff" | "moderate" | "operate_infrastructure" | "enter_costs" | "read_staff_log";
         /** @description One post with its record and the directory answers that verify it. */
         PostAnswer: components["schemas"]["PostView"] & {
             /**
