@@ -26,11 +26,12 @@
 //! the ledger refuses them. Without it the ledger is empty. The hub does
 //! not close cost months, so every month it serves has no number of
 //! accounts.
-//! `WS_TEST_HUB_REVIEWER=pass` hands the hub's state a stand-in
-//! `CommentReviewer` that passes every comment, and runs the comments
-//! module's review task in this process, as `ws-worker` runs it beside
-//! `ws-api`, so a test can see a comment published. Without it comments
-//! wait, as on a hub without a reviewer; another value refuses to start.
+//! `WS_TEST_HUB_REVIEWER` hands the hub's state a stand-in
+//! `CommentReviewer` and runs the comments module's review task in this
+//! process, as `ws-worker` runs it beside `ws-api`, so a test can see what
+//! the review does: `pass` passes every comment, `rephrase` sends every
+//! comment back with the reason `mockery`. Without it comments wait, as on
+//! a hub without a reviewer; another value refuses to start.
 //! The database is named by `WS_TEST_HUB_DATABASE` if
 //! that is set, and otherwise gets a random name; either way it is
 //! `ws_test_hub_` followed by 16 lowercase hex digits. `WS_TEST_HUB_OWNER`
@@ -332,7 +333,8 @@ impl Drop for StorageDir {
 }
 
 /// How long the dispatcher of `--handlers`, and the review task of
-/// `WS_TEST_HUB_REVIEWER`, may take to finish its round once stdin closed. A round waits for its handlers, so a test that ends
+/// `WS_TEST_HUB_REVIEWER`, may take to finish its round once stdin closed.
+/// A round waits for its handlers, so a test that ends
 /// while one runs gets a stop within this time; the deliveries of a round
 /// cut short keep their lease, as after a crash, and the database goes
 /// anyway.
@@ -513,22 +515,25 @@ async fn stop<T>(background: tokio::task::JoinHandle<T>) {
     }
 }
 
-/// The stand-in reviewer of `WS_TEST_HUB_REVIEWER=pass`.
+/// The stand-in reviewer `WS_TEST_HUB_REVIEWER` names: the one verdict it
+/// gives every comment.
 #[derive(Clone, Copy)]
-struct PassEvery;
+struct StandIn(ws_core::Verdict);
 
-impl ws_core::CommentReviewer for PassEvery {
+impl ws_core::CommentReviewer for StandIn {
     fn review<'a>(&'a self, _: &'a ws_core::ReviewInput) -> ws_core::ReviewFuture<'a> {
-        Box::pin(async { Ok(ws_core::Verdict::Pass) })
+        Box::pin(async move { Ok(self.0) })
     }
 }
 
 /// The reviewer `WS_TEST_HUB_REVIEWER` names, or `None` without it.
-fn comment_reviewer() -> Result<Option<PassEvery>, Error> {
+fn comment_reviewer() -> Result<Option<StandIn>, Error> {
+    use ws_core::{ReviewReason, Verdict};
     match std::env::var("WS_TEST_HUB_REVIEWER").as_deref() {
         Err(std::env::VarError::NotPresent) => Ok(None),
-        Ok("pass") => Ok(Some(PassEvery)),
-        _ => Err("WS_TEST_HUB_REVIEWER is pass, or unset".into()),
+        Ok("pass") => Ok(Some(StandIn(Verdict::Pass))),
+        Ok("rephrase") => Ok(Some(StandIn(Verdict::Rephrase(ReviewReason::Mockery)))),
+        _ => Err("WS_TEST_HUB_REVIEWER is pass, rephrase, or unset".into()),
     }
 }
 

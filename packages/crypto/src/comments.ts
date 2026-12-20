@@ -1,0 +1,232 @@
+// Comments over the hub's API (crates/modules/comments/README.md): send a
+// signed comment, read one's own, delete one, and read a post's published
+// comments. Every comment this returns passed its checks first; one that
+// fails is left out and counted, so a page never fails as a whole.
+
+import { type ApiClient, type ApiError, ApiProblem, type components } from "@whitespace/api-client";
+import { fromBase64, fromHex } from "./bytes.ts";
+import type { Clock, Session, SignedComment, VerifiedComment, ViewerState } from "./core.ts";
+
+type Schemas = components["schemas"];
+
+/** Where a comment is in its review, as the hub says. */
+export type CommentState = Schemas["CommentState"];
+/** Why the reviewer sent a comment back or held it. */
+export type CommentReason = Schemas["CommentReason"];
+
+/** One of the writer's own comments: what this device checked, and the hub's word on its review. */
+export interface OwnComment {
+  readonly comment: VerifiedComment;
+  readonly state: CommentState;
+  readonly reason: CommentReason | null;
+  /** Hub data, unsigned. */
+  readonly receivedAt: number;
+  /** The comment this one replaced, hex, if any. */
+  readonly replaces: string | null;
+}
+
+/** A published comment, verified. `publishedAt` and the order are the hub's word, outside every signature. */
+export interface PublishedComment {
+  readonly comment: VerifiedComment;
+  readonly publishedAt: number;
+}
+
+/** A page of comments: those that passed, in the hub's order, and how many failed. */
+export type CommentPage<C> =
+  | {
+      readonly ok: true;
+      readonly comments: readonly C[];
+      readonly failed: number;
+      readonly nextCursor: string | null;
+    }
+  | { readonly ok: false; readonly error: ApiError };
+
+export interface PageOptions {
+  readonly client: ApiClient;
+  readonly cursor?: string;
+  readonly limit?: number;
+  readonly signal?: AbortSignal;
+}
+
+/** The `query` and `signal` of a page request. */
+function pageRequest(options: PageOptions) {
+  return {
+    query: {
+      ...(options.cursor !== undefined && { cursor: options.cursor }),
+      ...(options.limit !== undefined && { limit: options.limit }),
+    },
+    ...(options.signal !== undefined && { signal: options.signal }),
+  };
+}
+
+/** `check(entry)` for each entry, keeping what passes and counting what throws. */
+function checkEach<E, C>(entries: readonly E[], check: (entry: E) => C) {
+  const comments: C[] = [];
+  let failed = 0;
+  for (const entry of entries) {
+    try {
+      comments.push(check(entry));
+    } catch {
+      failed++;
+    }
+  }
+  return { comments: Object.freeze(comments), failed };
+}
+
+/**
+ * Sends `comment` to the hub. A comment in place of one the reviewer sent
+ * back, or one the hub could not review, names that one in `replaces`
+ * (hex). Sending the same signed comment again converges: the hub answers
+ * with what it holds. On a lost answer, send the same `comment` again;
+ * signing anew makes another comment.
+ */
+export async function sendComment(options: {
+  readonly client: ApiClient;
+  readonly comment: SignedComment;
+  readonly replaces?: string;
+  readonly signal?: AbortSignal;
+}): Promise<
+  | { readonly ok: true; readonly state: CommentState }
+  | { readonly ok: false; readonly error: ApiError }
+> {
+  const { comment } = options;
+  const answer = await options.client.put("/comments/{comment_id}", {
+    path: { comment_id: comment.commentIdText },
+    body: {
+      ...comment.body,
+      ...(options.replaces !== undefined && { replaces: options.replaces }),
+    },
+    ...(options.signal !== undefined && { signal: options.signal }),
+  });
+  return answer.ok ? { ok: true, state: answer.data.state } : { ok: false, error: answer.error };
+}
+
+/**
+ * Deletes one of the caller's comments, in any state. A comment that is
+ * already gone counts as deleted, so a retry after a lost answer succeeds.
+ */
+export async function deleteComment(options: {
+  readonly client: ApiClient;
+  /** Hex. */
+  readonly commentId: string;
+  readonly signal?: AbortSignal;
+}): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ApiError }> {
+  const answer = await options.client.delete("/comments/{comment_id}", {
+    path: { comment_id: options.commentId },
+    ...(options.signal !== undefined && { signal: options.signal }),
+  });
+  if (answer.ok) return { ok: true };
+  const error = answer.error;
+  if (error instanceof ApiProblem && error.is("comment_not_found")) return { ok: true };
+  return { ok: false, error };
+}
+
+/**
+ * Reads a page of the caller's comments that are not published, newest
+ * first. Each is opened with `session`, which checks this device's
+ * signature and that the hub's comment id is the envelope's. A comment
+ * another device of the account signed fails that check and is counted in
+ * `failed`.
+ */
+export async function readOwnComments(
+  options: PageOptions & { readonly session: Session; readonly clock: Clock },
+): Promise<CommentPage<OwnComment>> {
+  const answer = await options.client.get("/comments/mine", pageRequest(options));
+  if (!answer.ok) return { ok: false, error: answer.error };
+  const now = options.clock();
+  const { comments, failed } = checkEach(answer.data.comments, (entry): OwnComment => {
+    const comment = options.session.openOwnComment(fromBase64(entry.comment), now);
+    if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
+    return Object.freeze({
+      comment,
+      state: entry.state,
+      reason: entry.reason ?? null,
+      receivedAt: entry.received_at,
+      replaces: entry.replaces ?? null,
+    });
+  });
+  return { ok: true, comments, failed, nextCursor: answer.data.next_cursor ?? null };
+}
+
+/**
+ * The account a comment envelope names, read without any check, to know
+ * whose root key to pin: the envelope header (storage protocol section
+ * 6.2) is 42 bytes, then the payload's version byte, then the account.
+ * `null` for bytes that are not a comment envelope.
+ */
+function claimedWriter(envelope: Uint8Array): string | null {
+  const magic = [0x77, 0x73, 0x73, 0x70];
+  if (envelope.length < 59 || magic.some((byte, i) => envelope[i] !== byte) || envelope[5] !== 64) {
+    return null;
+  }
+  return [...envelope.subarray(43, 59)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Reads a page of the published comments of the post `postId` (hex),
+ * oldest first, and verifies each with `viewer` against the directory
+ * answers the hub served beside it (comments protocol section 9). The root
+ * key of each writer that `viewer` has not pinned is pinned first from the
+ * hub's signed statement (`GET /directory/accounts/{account}/root-key`);
+ * one that does not verify pins nothing, and that writer's comments fail.
+ * Only the comments that pass are returned. Store `viewer` afterwards: the
+ * call can advance its floor and add keys, pins and evidence.
+ */
+export async function readPostComments(
+  options: PageOptions & { readonly viewer: ViewerState; readonly postId: string },
+): Promise<CommentPage<PublishedComment>> {
+  const { viewer } = options;
+  const answer = await options.client.get("/comments/by-post/{post_id}", {
+    path: { post_id: options.postId },
+    ...pageRequest(options),
+  });
+  if (!answer.ok) return { ok: false, error: answer.error };
+  const page = answer.data;
+  for (const certificate of page.directory.hub_key_certificates) {
+    try {
+      viewer.addHubKeyCertificate(fromBase64(certificate));
+    } catch {
+      // A certificate that does not verify adds nothing; the comments it
+      // would have covered then fail on their own.
+    }
+  }
+  const writers = new Set<string>();
+  for (const entry of page.comments) {
+    let writer: string | null = null;
+    try {
+      writer = claimedWriter(fromBase64(entry.comment));
+    } catch {
+      // Not base64url: the comment fails on its own.
+    }
+    if (writer !== null && viewer.pinnedRootKey(fromHex(writer)) === null) writers.add(writer);
+  }
+  await Promise.all(
+    [...writers].map(async (account) => {
+      const statement = await options.client.get("/directory/accounts/{account}/root-key", {
+        path: { account },
+        ...(options.signal !== undefined && { signal: options.signal }),
+      });
+      if (!statement.ok) return;
+      try {
+        viewer.pinRootKey(fromHex(account), fromBase64(statement.data.statement));
+      } catch {
+        // Nothing pinned: the writer's comments fail on their own.
+      }
+    }),
+  );
+  const requestedPost = fromHex(options.postId);
+  let standings: Uint8Array[] | undefined;
+  const { comments, failed } = checkEach(page.comments, (entry): PublishedComment => {
+    // Decoded inside the check: standings that do not decode fail the
+    // comments, not the page.
+    standings ??= page.directory.key_standings.map(fromBase64);
+    const comment = viewer.verifyComment({
+      record: fromBase64(entry.record),
+      comment: fromBase64(entry.comment),
+      standings,
+      requestedPost,
+    });
+    return Object.freeze({ comment, publishedAt: entry.published_at });
+  });
+  return { ok: true, comments, failed, nextCursor: page.next_cursor ?? null };
+}
