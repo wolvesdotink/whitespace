@@ -7,6 +7,10 @@
 //! target-specific ones and renamed ones alike. Modules talk to each other
 //! through events, and through interfaces in ws-core such as
 //! `SignedRequest`.
+//!
+//! It also holds the owner's rule on the hub media key: only the modules
+//! that sign records, ws-posts and ws-comments, name
+//! `AppState::record_signer`, the way to the key's signer.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -79,6 +83,55 @@ fn check(metadata: &Value) -> (Vec<String>, Vec<String>) {
     (modules, violations)
 }
 
+/// The modules allowed to name `record_signer`: those that sign records
+/// with the hub media key.
+const RECORD_SIGNERS: [&str; 2] = ["ws-comments", "ws-posts"];
+
+/// The Rust files under `dir`, recursively.
+fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            rust_files(&path, files);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            files.push(path);
+        }
+    }
+}
+
+/// The module crates of a workspace whose sources or tests name
+/// `record_signer`, sorted.
+fn signers(metadata: &Value) -> Vec<String> {
+    let root = metadata["workspace_root"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no workspace_root"));
+    let modules_dir = Path::new(root).join("crates").join("modules");
+    let mut found = Vec::new();
+    for package in metadata["packages"].as_array().into_iter().flatten() {
+        let Some(manifest) = package["manifest_path"].as_str().map(Path::new) else {
+            continue;
+        };
+        if !manifest.starts_with(&modules_dir) {
+            continue;
+        }
+        let mut files = Vec::new();
+        rust_files(manifest.parent().unwrap_or(manifest), &mut files);
+        let names_it = files.iter().any(|file| {
+            std::fs::read_to_string(file)
+                .unwrap_or_else(|err| panic!("{}: {err}", file.display()))
+                .contains("record_signer")
+        });
+        if names_it {
+            found.push(package["name"].as_str().unwrap_or_default().to_owned());
+        }
+    }
+    found.sort();
+    found
+}
+
 fn workspace_manifest() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml")
 }
@@ -107,6 +160,22 @@ fn no_module_crate_depends_on_another() {
          interface in ws-core instead:\n{}",
         violations.join("\n")
     );
+}
+
+#[test]
+fn only_the_modules_that_sign_records_ask_for_the_signer() {
+    let found = signers(&metadata(&workspace_manifest()));
+    let others: Vec<&String> = found
+        .iter()
+        .filter(|name| !RECORD_SIGNERS.contains(&name.as_str()))
+        .collect();
+    assert!(
+        others.is_empty(),
+        "only {RECORD_SIGNERS:?} may name record_signer, which signs with the hub media \
+         key: {others:?}"
+    );
+    // The test is only worth something while it finds the two that do.
+    assert_eq!(found, RECORD_SIGNERS);
 }
 
 /// Writes a workspace with module crates `a` to `f`, where every crate but
@@ -148,6 +217,10 @@ fn write_workspace(dir: &Path) {
         );
         write(&format!("crates/modules/{name}/src/lib.rs"), "");
     }
+    write(
+        "crates/modules/c/tests/sign.rs",
+        "fn sign(state: &AppState) { state.record_signer(); }\n",
+    );
 }
 
 #[test]
@@ -156,9 +229,12 @@ fn the_check_finds_every_kind_of_dependency_between_modules() {
         .join(format!("module-boundaries-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_workspace(&dir);
-    let (modules, violations) = check(&metadata(&dir.join("Cargo.toml")));
+    let metadata = metadata(&dir.join("Cargo.toml"));
+    let (modules, violations) = check(&metadata);
+    let found = signers(&metadata);
     let _ = std::fs::remove_dir_all(&dir);
 
+    assert_eq!(found, ["c"]);
     assert_eq!(modules.len(), 6, "{modules:?}");
     assert_eq!(
         violations,
