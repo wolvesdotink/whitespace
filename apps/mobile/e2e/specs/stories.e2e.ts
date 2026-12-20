@@ -9,6 +9,7 @@ import { loadCrypto, publishStory, systemClock } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
 import { expect, test } from "../fixtures";
 import {
+  appReady,
   expectAccountPage,
   follow,
   followLink,
@@ -126,7 +127,7 @@ test("a reader opens an account's stories from its page, reads them by keyboard 
   expect(new URL(page.url()).pathname).toBe(`/u/${authorProfile.handle}`);
 });
 
-test("a follower opens an account's story from the row above the feed and comes back to the feed", async ({
+test("a follower opens an account's new story from the row above the feed, and the preview stays opened, also after a reload", async ({
   page,
   stack,
   shoot,
@@ -146,9 +147,12 @@ test("a follower opens an account's story from the row above the feed and comes 
   await openApp(page);
   await openFeed(page);
   const row = page.getByRole("list", { name: text("storyRow.label") });
-  const preview = row
-    .getByRole("listitem")
-    .getByRole("button", { name: text("storyRow.open", { name: isolated(authorProfile.name) }) });
+  const previewAs = (id: "storyRow.openNew" | "storyRow.open") =>
+    row
+      .getByRole("listitem")
+      .getByRole("button", { name: text(id, { name: isolated(authorProfile.name) }), exact: true });
+  const preview = previewAs("storyRow.openNew");
+  const opened = previewAs("storyRow.open");
   await expect(preview).toBeVisible();
   await expect(row.getByRole("listitem")).toHaveCount(1);
   await expectNoHorizontalOverflow(page, "feed with the story row");
@@ -160,8 +164,9 @@ test("a follower opens an account's story from the row above the feed and comes 
   await expect(page.getByTestId("story").getByText(words, { exact: true })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(`/account-stories/${author.account}`);
   await page.getByRole("button", { name: text("stories.close") }).click();
-  await expect(preview).toBeVisible();
+  await expect(opened).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/");
+  await shoot(page, "feed with an opened story");
 
   // Opening the story and coming back read no row: a read then would let
   // the hub time the viewing. A refresh after it is the fence: a read on
@@ -178,4 +183,26 @@ test("a follower opens an account's story from the row above the feed and comes 
       .filter(({ path }) => path === "/stories/following")
       .map(({ method, signed }) => `${method} ${signed ? "signed" : "unsigned"}`);
   await expect.poll(rowReads).toEqual(["GET signed", "GET signed"]);
+  await expect(opened).toBeVisible();
+
+  // Only this device remembers it: it is still opened after a reload, and
+  // no request is of a kind this test sent before the device remembered.
+  await page.reload();
+  await appReady(page);
+  await openFeed(page);
+  await expect(opened).toBeVisible();
+  expect(new URL(page.url()).href).not.toContain(story.storyIdText);
+  expect(
+    new Set(
+      sent.map(({ method, path }) => `${method} ${path.replace(author.account, "{account}")}`),
+    ),
+  ).toEqual(
+    new Set([
+      "GET /posts/feed",
+      "GET /stories/following",
+      "GET /profiles/by-account/{account}",
+      "GET /stories/by-account/{account}",
+      "GET /directory/accounts/{account}/root-key",
+    ]),
+  );
 });
