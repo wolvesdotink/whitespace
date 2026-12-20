@@ -9,6 +9,7 @@ import { CameraFill, CameraLine } from "./camera";
 import { CheckboxFill, CheckboxLine } from "./checkbox";
 import { CheckedFill, CheckedLine } from "./checked";
 import { CloseFill, CloseLine } from "./close";
+import { CommentsFill, CommentsLine } from "./comments";
 import { CompassFill, CompassLine } from "./compass";
 import { CreateFill, CreateLine } from "./create";
 import { EditFill, EditLine } from "./edit";
@@ -36,6 +37,7 @@ export const GLYPHS = {
   checkbox: { line: CheckboxLine, fill: CheckboxFill },
   checked: { line: CheckedLine, fill: CheckedFill },
   close: { line: CloseLine, fill: CloseFill },
+  comments: { line: CommentsLine, fill: CommentsFill },
   compass: { line: CompassLine, fill: CompassFill },
   create: { line: CreateLine, fill: CreateFill },
   edit: { line: EditLine, fill: EditFill },

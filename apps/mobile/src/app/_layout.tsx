@@ -301,6 +301,10 @@ function Routes({
           name="likes/[post]"
           options={{ title: intl.formatMessage({ id: "likers.title" }) }}
         />
+        <Stack.Screen
+          name="post-comments/[post]"
+          options={{ title: intl.formatMessage({ id: "comments.title" }) }}
+        />
       </Stack.Protected>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen

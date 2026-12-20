@@ -38,6 +38,7 @@ export type CryptoCore = Pick<
   | "revisePost"
   | "publishPost"
   | "abandonPost"
+  | "readPostComments"
   | "MemoryPendingStore"
 >;
 

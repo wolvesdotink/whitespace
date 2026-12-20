@@ -111,6 +111,30 @@ export type LikersPage = {
   readonly nextCursor: string | null;
 };
 
+/**
+ * A published comment under a post, after the client core verified it
+ * against its writer's root key and the hub's signed record (comments
+ * protocol section 9).
+ */
+export type PostComment = {
+  readonly id: string;
+  /** The account that signed it. */
+  readonly writer: string;
+  readonly text: string;
+  readonly language: string | null;
+  /** When the hub received it, from its signed record, in seconds since the Unix epoch. */
+  readonly receivedAt: number;
+};
+
+/** One page of a post's published comments, oldest first, as the hub orders them. */
+export type CommentsPage = {
+  /** The comments that verified. */
+  readonly comments: readonly PostComment[];
+  /** Whether the page held comments that did not verify, which are left out. */
+  readonly failed: boolean;
+  readonly nextCursor: string | null;
+};
+
 /** One photo of a post the composer holds: the copy it publishes, and how the post shows it. */
 export type ComposedPhoto = {
   /** The content id of the copy's bytes, hex. */
@@ -208,6 +232,17 @@ export interface AccountApi {
    * address typed by hand, gets `null` too, without a request.
    */
   readLikers(postId: string, cursor: string | null): Promise<Outcome<LikersPage | null>>;
+  /**
+   * One page of a post's published comments, each verified on this device,
+   * or `null` if the hub publishes no such post. An id that is not a post
+   * id gets `null` without a request. Unsigned, as the hub's route is: the
+   * answer is the same for every reader. `signal` stops it.
+   */
+  readComments(
+    postId: string,
+    cursor: string | null,
+    signal: AbortSignal,
+  ): Promise<Outcome<CommentsPage | null>>;
   /**
    * The post the composer holds as a new pending post (`preparePost` of
    * `@whitespace/crypto`), or, given `from`, as the next value of that one
@@ -1499,6 +1534,17 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
+      readComments: async (postId, cursor, signal) => {
+        if (!isPostId(postId)) return { ok: true, value: null };
+        return this.#readComments(
+          env,
+          crypto,
+          hub,
+          { account, postId, cursor, signal },
+          live,
+          stored,
+        );
+      },
       readLikers: async (postId, cursor) => {
         if (!isPostId(postId)) return { ok: true, value: null };
         const answer = await hub.get("/social/post-likes/{post_id}/likers", {
@@ -1698,6 +1744,84 @@ export class SessionController {
       },
     };
     return api;
+  }
+
+  /**
+   * Reads a page of a post's comments with the viewer state of other
+   * accounts' posts, which lives in memory only, so the device keeps no
+   * list of the writers a person read. The own root key is pinned there
+   * first hand, from this device's store, so a comment of the own account
+   * never takes its key from the hub.
+   */
+  async #readComments(
+    env: Available,
+    crypto: WhitespaceCrypto,
+    hub: ApiClient,
+    { account, postId, cursor, signal }: CommentsRead,
+    live: () => boolean,
+    stored: () => Promise<boolean>,
+  ): Promise<Outcome<CommentsPage | null>> {
+    const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
+    if (!live()) return unexpected;
+    try {
+      this.#othersPins ??= crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
+      const viewer = this.#othersPins;
+      const own = env.core.fromHex(account);
+      if (viewer.pinnedRootKey(own) === null) {
+        // The store must still hold this account's record, or its root key
+        // is another account's.
+        if (!(await stored())) return unexpected;
+        let rootKey: RootKey | null = null;
+        try {
+          rootKey = await env.core.loadRootKey(crypto, env.store);
+          if (rootKey !== null && viewer.pinnedRootKey(own) === null) {
+            viewer.pinOwnRootKey(own, rootKey.verifyingKey);
+          }
+        } finally {
+          rootKey?.dispose();
+        }
+      }
+      const page = await env.core.readPostComments({
+        client: hub,
+        viewer,
+        postId,
+        signal,
+        ...(cursor !== null && { cursor }),
+      });
+      if (!page.ok) {
+        const { error } = page;
+        if (error.kind === "problem" && error.status === 404 && error.is("post_not_found")) {
+          return { ok: true, value: null };
+        }
+        return { ok: false, problem: problemOf(error) };
+      }
+      if (!live() || this.#othersPins !== viewer) return unexpected;
+      const comments = page.comments.flatMap(({ comment }): PostComment[] =>
+        // A published comment carries the hub's record; without its time
+        // it counts as one that did not verify.
+        comment.receivedAt === null
+          ? []
+          : [
+              {
+                id: comment.commentIdText,
+                writer: comment.accountText,
+                text: comment.text,
+                language: comment.language,
+                receivedAt: comment.receivedAt,
+              },
+            ],
+      );
+      return {
+        ok: true,
+        value: {
+          comments,
+          failed: page.failed > 0 || comments.length < page.comments.length,
+          nextCursor: page.nextCursor,
+        },
+      };
+    } catch {
+      return unexpected;
+    }
   }
 
   /**
@@ -2171,3 +2295,11 @@ export function constructText(text: string): string {
 }
 
 export type { HubConfig };
+
+/** What `#readComments` reads: a page of the comments under `postId`, for `account`. */
+type CommentsRead = {
+  readonly account: string;
+  readonly postId: string;
+  readonly cursor: string | null;
+  readonly signal: AbortSignal;
+};

@@ -18,12 +18,14 @@ import type { ImageRead, PostImage } from "../images/read";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
   type AccountApi,
+  type CommentsPage,
   constructText,
   isPostId,
   type Outcome,
   type OwnProfile,
   type PhotoKit,
   type Post,
+  type PostComment,
   type PublicProfile,
 } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -99,6 +101,8 @@ export type World = {
    * erasure, as on the hub: the author's total counts it, its list does not.
    */
   likes: Map<string, string[]>;
+  /** The published comments under each post, oldest first, by post id, all verified. */
+  comments: Map<string, PostComment[]>;
 };
 
 export function profileOf(
@@ -177,7 +181,10 @@ export function memoryApi(
     deleted: world.deleted ?? new Set(),
     images: world.images ?? new Map(),
     likes: world.likes ?? new Map(),
+    comments: world.comments ?? new Map(),
   };
+  /** The signal of each read of comments, in order. */
+  const commentSignals: AbortSignal[] = [];
   /** The addresses of decoded images the app released, in order. */
   const released: string[] = [];
   /** Every request, as `METHOD /path`, in order. */
@@ -359,6 +366,16 @@ export function memoryApi(
         cursor,
       );
       return { ok: true, value: { total: all.length, accounts: items, nextCursor } };
+    },
+    readComments: async (postId, cursor, signal) => {
+      if (!isPostId(postId)) return { ok: true, value: null };
+      requests.push(`GET /comments/by-post/${postId}`);
+      commentSignals.push(signal);
+      const answer = queued<CommentsPage | null>("readComments");
+      if (answer !== undefined) return answer;
+      if (authorOfPost(postId) === undefined) return { ok: true, value: null };
+      const { items, nextCursor } = page(state.comments.get(postId) ?? [], cursor);
+      return { ok: true, value: { comments: items, failed: false, nextCursor } };
     },
     preparePost: (post, from) => {
       if (from !== null && (from.abandoned || from.post !== null)) {
@@ -579,6 +596,7 @@ export function memoryApi(
     api,
     world: state,
     requests,
+    commentSignals,
     publications,
     released,
     uploaded,

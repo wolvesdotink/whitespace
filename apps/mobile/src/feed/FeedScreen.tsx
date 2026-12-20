@@ -3,6 +3,7 @@ import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
+import { CommentsLink } from "../comments/CommentsLink";
 import { type FocusTarget, focus } from "../components/focus";
 import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -65,7 +66,12 @@ export function FeedScreen({ api }: { api: AccountApi }) {
           byline: bylineOf(entry.byline, intl, (handle, account) =>
             linkTo(pageHref(handle, account)),
           ),
-          menu: <LikeControl store={likes} postId={entry.id} />,
+          menu: (
+            <>
+              <LikeControl store={likes} postId={entry.id} />
+              <CommentsLink postId={entry.id} />
+            </>
+          ),
         }),
       ),
     [snapshot.items, intl, linkTo, likes],
