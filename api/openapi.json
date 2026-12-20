@@ -3258,6 +3258,73 @@
       }
     },
     "/moderation/reports": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The reports the caller sent, and what became of each.",
+        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, the post it named,\nand the decision of its case once a moderator decided it: when, no\naction or removed, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the post's author, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
+        "operationId": "list_own_reports",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the caller's reports, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnReportList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
       "post": {
         "tags": [
           "moderation"
@@ -7043,7 +7110,7 @@
       },
       "Complaint": {
         "type": "string",
-        "description": "How the author can contest a decision through the platform\n(article 20 of the Digital Services Act).",
+        "description": "How the author or the reporter can contest a decision through the\nplatform (article 20 of the Digital Services Act).",
         "enum": [
           "not_yet"
         ]
@@ -8616,6 +8683,104 @@
             "format": "int64",
             "description": "When the profile last changed, in seconds since the Unix epoch.",
             "minimum": 0
+          }
+        }
+      },
+      "OwnReport": {
+        "type": "object",
+        "description": "A report the caller sent, with the decision of its case.",
+        "required": [
+          "report_id",
+          "received_at",
+          "post_id"
+        ],
+        "properties": {
+          "decision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OwnReportDecision",
+                "description": "The decision of the report's case, or null while the case is open."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "post_id": {
+            "type": "string",
+            "description": "The post id the report named, 66 lowercase hex digits."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received the report, in seconds since the Unix epoch."
+          },
+          "report_id": {
+            "type": "string",
+            "description": "The report id, 32 lowercase hex digits, as the confirmation gave\nit."
+          }
+        }
+      },
+      "OwnReportDecision": {
+        "type": "object",
+        "description": "The decision of a report's case, as its reporter reads it: what was\ndecided, on which ground, that a person decided, and how to contest\nit. Nothing of the law, the rule, the explanation, the media or the\nmoderator.",
+        "required": [
+          "decided_at",
+          "outcome",
+          "automated",
+          "complaint"
+        ],
+        "properties": {
+          "automated": {
+            "type": "boolean",
+            "description": "Whether automated means decided. Always false: a person decides."
+          },
+          "complaint": {
+            "$ref": "#/components/schemas/Complaint",
+            "description": "Whether the platform takes a complaint about the decision."
+          },
+          "decided_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub recorded the decision, in seconds since the Unix\nepoch."
+          },
+          "ground": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Ground",
+                "description": "For `removed`, whether the post was removed as illegal or as\nagainst the guideline; otherwise null."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome",
+            "description": "What was decided."
+          }
+        }
+      },
+      "OwnReportList": {
+        "type": "object",
+        "description": "A page of the caller's reports.",
+        "required": [
+          "reports"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnReport"
+            },
+            "description": "Newest first. At most 50."
           }
         }
       },
