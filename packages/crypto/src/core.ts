@@ -18,6 +18,7 @@ export type NewAccountBody = Schemas["NewAccount"];
 export type NewCertificateBody = Schemas["NewCertificate"];
 export type NewPostBody = Schemas["NewPost"];
 export type NewCommentBody = Schemas["NewComment"];
+export type NewStoryBody = Schemas["NewStory"];
 export type NewManifestBody = Schemas["NewManifest"];
 export type NewRevocationBody = Schemas["NewRevocation"];
 export type NewSignOutBody = Schemas["NewSignOut"];
@@ -197,6 +198,48 @@ export interface CommentToVerify {
   readonly requestedPost: Uint8Array;
 }
 
+/** A signed text story and the body of `PUT /stories/{story_id}`. */
+export interface SignedStory {
+  readonly envelope: Uint8Array;
+  /** 33 bytes. */
+  readonly storyId: Uint8Array;
+  /** 66 lowercase hex digits, the `{story_id}` of the route. */
+  readonly storyIdText: string;
+  readonly body: NewStoryBody;
+}
+
+/**
+ * A text story that passed every check of stories protocol section 9. It
+ * ends at `expiresAt`: stop showing it once the clock plus 300 seconds
+ * reaches that time (section 8), or verify it again.
+ */
+export interface VerifiedStory {
+  readonly storyIdText: string;
+  readonly accountText: string;
+  /** What the creator's device says. */
+  readonly createdAt: UnixSeconds;
+  /** From the hub's signed record, as is `publishedAt`. */
+  readonly receivedAt: UnixSeconds;
+  readonly publishedAt: UnixSeconds;
+  /** `publishedAt` plus 86400 seconds. */
+  readonly expiresAt: UnixSeconds;
+  readonly language: string | null;
+  readonly paidPartnership: boolean;
+  readonly text: string;
+}
+
+/** What `ViewerState.verifyStory` checks. */
+export interface StoryToVerify {
+  /** The publication record, decoded. */
+  readonly record: Uint8Array;
+  /** The story envelope, decoded. */
+  readonly story: Uint8Array;
+  /** The key standing answers the hub served beside the list. */
+  readonly standings: readonly Uint8Array[];
+  /** The account whose stories the viewer asked for, 16 bytes. */
+  readonly requestedAccount: Uint8Array;
+}
+
 /** A signed media manifest and the body of `PUT /media/manifests/{manifest_id}`. */
 export interface SignedManifest {
   readonly envelope: Uint8Array;
@@ -356,6 +399,37 @@ function verifiedComment(made: wasm.VerifiedComment): VerifiedComment {
       createdAt: unixSeconds(made.createdAt),
       receivedAt: receivedAt === undefined ? null : unixSeconds(receivedAt),
       language: made.language ?? null,
+      text: made.text,
+    });
+  } finally {
+    made.free();
+  }
+}
+
+function signedStory(made: wasm.SignedStory): SignedStory {
+  try {
+    return Object.freeze({
+      envelope: made.envelope,
+      storyId: made.storyId,
+      storyIdText: made.storyIdText,
+      body: parse<NewStoryBody>(made.body, ["story"]),
+    });
+  } finally {
+    made.free();
+  }
+}
+
+function verifiedStory(made: wasm.VerifiedStory): VerifiedStory {
+  try {
+    return Object.freeze({
+      storyIdText: made.storyIdText,
+      accountText: made.accountText,
+      createdAt: unixSeconds(made.createdAt),
+      receivedAt: unixSeconds(made.receivedAt),
+      publishedAt: unixSeconds(made.publishedAt),
+      expiresAt: unixSeconds(made.expiresAt),
+      language: made.language ?? null,
+      paidPartnership: made.paidPartnership,
       text: made.text,
     });
   } finally {
@@ -723,6 +797,28 @@ export class Session {
   }
 
   /**
+   * Signs a text story, after the hub's publish rule. The hub publishes it
+   * only while its clock is less than 300 seconds past `createdAt`, so
+   * sign when sending, keep the result for a resend after a lost answer,
+   * and sign anew after an `expired` refusal. Text with a lone surrogate
+   * fails with `invalid_input`.
+   */
+  signStory(
+    text: string,
+    options: {
+      readonly language?: string;
+      readonly paidPartnership?: boolean;
+      readonly createdAt: UnixSeconds;
+    },
+  ): SignedStory {
+    const time = unixSeconds(options.createdAt);
+    const words = wellFormed(text);
+    const language = options.language === undefined ? undefined : wellFormed(options.language);
+    const paid = options.paidPartnership ?? false;
+    return signedStory(call(() => this.#session.signStory(words, language, paid, time)));
+  }
+
+  /**
    * Opens a comment envelope this device signed for this account, such as
    * one of `GET /comments/mine`. One another device signed fails with
    * `wrong_signer`: this session knows no other device key.
@@ -862,6 +958,25 @@ export class ViewerState {
       ),
     );
     return verifiedComment(made);
+  }
+
+  /**
+   * Verifies one text story of an account's list (stories protocol
+   * section 9), and that it has not ended by this viewer's floor. An image
+   * story fails with `image_story_not_supported`.
+   */
+  verifyStory(input: StoryToVerify): VerifiedStory {
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifyStory(
+        input.record,
+        input.story,
+        [...input.standings],
+        input.requestedAccount,
+        now,
+      ),
+    );
+    return verifiedStory(made);
   }
 
   /**
