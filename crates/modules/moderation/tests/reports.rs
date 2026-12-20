@@ -1,7 +1,8 @@
 //! Reports, cases and decisions through the module's routes, on a real
 //! database: who may report, read and decide what, how reports gather in
 //! cases, the queue, the staff log entries of a case read and a decision,
-//! the export and account deletion.
+//! a reporter's read of their own reports, the export and account
+//! deletion.
 //!
 //! This crate may not depend on the identity, posts or staff module, so
 //! those are stand-ins:
@@ -1274,19 +1275,24 @@ async fn a_report_and_a_decision_of_its_case_at_once_both_end(pool: PgPool) {
     }
 }
 
-/// Every statement `author` reads, page by page.
-async fn statements(site: &Site, author: AccountId) -> Vec<Value> {
-    let signature = format!("test {}", hex(author.as_bytes()));
-    let (mut all, mut path) = (Vec::new(), "/moderation/statements".to_owned());
+/// Every entry `by` reads at `/moderation/{list}`, page by page.
+async fn own_list(site: &Site, by: AccountId, list: &str) -> Vec<Value> {
+    let signature = format!("test {}", hex(by.as_bytes()));
+    let (mut all, mut path) = (Vec::new(), format!("/moderation/{list}"));
     loop {
         let (status, page) = site.send("GET", &path, &signature, Vec::new()).await;
         assert_eq!(status, StatusCode::OK, "{page}");
-        all.extend(page["statements"].as_array().cloned().unwrap_or_default());
+        all.extend(page[list].as_array().cloned().unwrap_or_default());
         match page["next_cursor"].as_str() {
-            Some(cursor) => path = format!("/moderation/statements?cursor={cursor}"),
+            Some(cursor) => path = format!("/moderation/{list}?cursor={cursor}"),
             None => return all,
         }
     }
+}
+
+/// Every statement `author` reads, page by page.
+async fn statements(site: &Site, author: AccountId) -> Vec<Value> {
+    own_list(site, author, "statements").await
 }
 
 #[sqlx::test(migrations = false)]
@@ -1394,6 +1400,138 @@ async fn an_author_reads_the_statement_of_each_removal_and_nothing_of_the_report
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_reporter_reads_each_own_report_with_its_case_decision_and_nothing_else(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (author, ada, bob) = (account(1), account(10), account(11));
+    let (reported, other) = (post("reported"), post("other"));
+    site.publish(reported, author).await;
+    site.publish(other, author).await;
+    let (_, first) = site.report(ada, &illegal(reported)).await;
+    let (_, bobs) = site.report(bob, &guideline(reported)).await;
+    // Ada again while the case is open: still one report of hers.
+    site.report(ada, &guideline(reported)).await;
+    let mine = |received: &Value, post_id: ContentId, decision: Value| {
+        json!({"report_id": received["report_id"], "received_at": received["received_at"],
+               "post_id": post_id.to_text(), "decision": decision})
+    };
+    assert_eq!(
+        own_list(&site, ada, "reports").await,
+        [mine(&first, reported, Value::Null)]
+    );
+    let no_action = json!({"outcome": "no_action", "explanation": "Satire, not a call."});
+    let case_a = site.first_case().await;
+    site.decide(&case_a, "staff moderate", &no_action).await;
+    // A report after the decision opens a new case, and so does one of
+    // another post; each is decided on its own.
+    let (_, second) = site.report(ada, &guideline(reported)).await;
+    let case_b = site.first_case().await;
+    let rule = json!({"outcome": "removed", "ground": "guideline", "rule": "spam",
+                      "explanation": "You posted the same advert again."});
+    site.decide(&case_b, "staff moderate", &rule).await;
+    let (_, third) = site.report(ada, &illegal(other)).await;
+    let case_c = site.first_case().await;
+    site.decide(&case_c, "staff moderate", &delisting()).await;
+    let (logged, events) = (site.logged().await, site.events().await);
+
+    // The order is the paging's, below: these may share a second.
+    let by_id = |mut list: Vec<Value>| {
+        list.sort_by_key(|r| r["report_id"].to_string());
+        list
+    };
+    let read = by_id(own_list(&site, ada, "reports").await);
+    assert!(read.iter().all(|r| r["decision"]["decided_at"].is_i64()));
+    let decided_at = |of: &Value| {
+        let entry = read.iter().find(|r| r["report_id"] == of["report_id"]);
+        entry.map_or(Value::Null, |r| r["decision"]["decided_at"].clone())
+    };
+    let decided = |at: Value, outcome: &str, ground: Value| {
+        json!({"decided_at": at, "outcome": outcome, "ground": ground,
+               "automated": false, "complaint": "not_yet"})
+    };
+    let expected = by_id(vec![
+        mine(
+            &third,
+            other,
+            decided(decided_at(&third), "removed", json!("illegal")),
+        ),
+        mine(
+            &second,
+            reported,
+            decided(decided_at(&second), "removed", json!("guideline")),
+        ),
+        mine(
+            &first,
+            reported,
+            decided(decided_at(&first), "no_action", Value::Null),
+        ),
+    ]);
+    assert_eq!(read, expected);
+    // Bob sees the decision of his case, on his own report alone.
+    let no_action_at = decided_at(&first);
+    assert_eq!(
+        own_list(&site, bob, "reports").await,
+        [mine(
+            &bobs,
+            reported,
+            decided(no_action_at, "no_action", Value::Null)
+        )]
+    );
+    // Nothing of the author, the other reports, the cases, the moderator,
+    // the law, the rule, the explanations or the delisting, and nothing of
+    // the reporter's own name and address.
+    let text = serde_json::to_string(&read).unwrap_or_default();
+    for needle in [
+        hex(author.as_bytes()),
+        bobs["report_id"].as_str().unwrap_or_default().to_owned(),
+        case_a.clone(),
+        case_b.clone(),
+        case_c.clone(),
+        hex(&MODERATOR),
+        "Section 130".to_owned(),
+        "spam".to_owned(),
+        "Satire".to_owned(),
+        "advert".to_owned(),
+        "violence".to_owned(),
+        "delist".to_owned(),
+        "Rowan".to_owned(),
+        "rowan@example.org".to_owned(),
+    ] {
+        assert!(!text.contains(&needle), "{needle} in {text}");
+    }
+    // The author and anyone else read nothing, and reading writes nothing.
+    assert_eq!(
+        own_list(&site, author, "reports").await,
+        Vec::<Value>::new()
+    );
+    assert_eq!(
+        own_list(&site, account(2), "reports").await,
+        Vec::<Value>::new()
+    );
+    assert_eq!((site.logged().await, site.events().await), (logged, events));
+
+    // Newest first in pages, with reports of the same second by report id.
+    for seed in 0..50 {
+        let post_id = post(&format!("more {seed}"));
+        site.publish(post_id, author).await;
+        site.report(ada, &guideline(post_id)).await;
+    }
+    let read = own_list(&site, ada, "reports").await;
+    let order: Vec<(i64, String)> = read
+        .iter()
+        .map(|r| {
+            (
+                r["received_at"].as_i64().unwrap_or_default(),
+                r["report_id"].to_string(),
+            )
+        })
+        .collect();
+    let mut sorted = order.clone();
+    sorted.sort_by(|a, b| b.cmp(a));
+    sorted.dedup();
+    assert_eq!((read.len(), &order), (53, &sorted));
+}
+
+#[sqlx::test(migrations = false)]
 async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_account(pool: PgPool) {
     let site = Site::start(pool).await;
     let reported = post("reported");
@@ -1437,6 +1575,7 @@ async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_acco
     .unwrap_or_else(|err| panic!("{err}"));
 
     assert_eq!(export(&site, ada).await, Vec::<Value>::new());
+    assert_eq!(own_list(&site, ada, "reports").await, Vec::<Value>::new());
     let linked: Vec<Option<Vec<u8>>> =
         sqlx::query_scalar("SELECT reporter FROM moderation.reports ORDER BY received_at, ground")
             .fetch_all(&site.pool)

@@ -920,7 +920,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * The reports the caller sent, and what became of each.
+         * @description Each report the caller sent, newest first, with its id and the time
+         *     the hub received it, as the confirmation gave them, the post it named,
+         *     and the decision of its case once a moderator decided it: when, no
+         *     action or removed, for a removal whether as illegal or as against the
+         *     guideline, that a person decided, and whether the platform takes a
+         *     complaint about it. It never names the post's author, another report
+         *     or how many there are, the moderator, or the case. Reading writes
+         *     nothing. Pass `cursor` from the last page for the next.
+         */
+        get: operations["list_own_reports"];
         put?: never;
         /**
          * Report a post.
@@ -1925,8 +1936,8 @@ export interface components {
          */
         CommentState: "waiting" | "published" | "rephrase" | "held" | "unreviewable" | "hidden";
         /**
-         * @description How the author can contest a decision through the platform
-         *     (article 20 of the Digital Services Act).
+         * @description How the author or the reporter can contest a decision through the
+         *     platform (article 20 of the Digital Services Act).
          * @enum {string}
          */
         Complaint: "not_yet";
@@ -2905,6 +2916,53 @@ export interface components {
              * @description When the profile last changed, in seconds since the Unix epoch.
              */
             updated_at: number;
+        };
+        /** @description A report the caller sent, with the decision of its case. */
+        OwnReport: {
+            decision?: components["schemas"]["OwnReportDecision"] | null;
+            /** @description The post id the report named, 66 lowercase hex digits. */
+            post_id: string;
+            /**
+             * Format: int64
+             * @description When the hub received the report, in seconds since the Unix epoch.
+             */
+            received_at: number;
+            /**
+             * @description The report id, 32 lowercase hex digits, as the confirmation gave
+             *     it.
+             */
+            report_id: string;
+        };
+        /**
+         * @description The decision of a report's case, as its reporter reads it: what was
+         *     decided, on which ground, that a person decided, and how to contest
+         *     it. Nothing of the law, the rule, the explanation, the media or the
+         *     moderator.
+         */
+        OwnReportDecision: {
+            /** @description Whether automated means decided. Always false: a person decides. */
+            automated: boolean;
+            /** @description Whether the platform takes a complaint about the decision. */
+            complaint: components["schemas"]["Complaint"];
+            /**
+             * Format: int64
+             * @description When the hub recorded the decision, in seconds since the Unix
+             *     epoch.
+             */
+            decided_at: number;
+            ground?: components["schemas"]["Ground"] | null;
+            /** @description What was decided. */
+            outcome: components["schemas"]["Outcome"];
+        };
+        /** @description A page of the caller's reports. */
+        OwnReportList: {
+            /**
+             * @description The cursor of the next page, or null on the last page. Treat it as
+             *     opaque.
+             */
+            next_cursor?: string | null;
+            /** @description Newest first. At most 50. */
+            reports: components["schemas"]["OwnReport"][];
         };
         /**
          * @description What a staff member may do. The staff module maps each role to
@@ -5971,6 +6029,56 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_own_reports: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the caller's reports, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnReportList"];
+                };
+            };
+            /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

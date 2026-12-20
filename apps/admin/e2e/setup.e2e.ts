@@ -1,10 +1,11 @@
 // The whole path of a staff member on a new device, against the real hub:
 // a key made in the page, enrolled by an owner in the test's process, a
-// staff id typed in, the navigation that follows the roles, a reported
-// post's case read from the moderation queue, its photo shown and covered
-// again, the case decided, and a device
-// forgotten again, leaving nothing of the case behind. Every step is walked with the keyboard and checked by
-// axe in light and dark, and at 360 wide.
+// staff id typed in, the navigation that follows the roles, a second member
+// enrolled from the Staff section and signed in in a profile of their own, a
+// reported post's case read from the moderation queue, its photo shown and
+// covered again, the case decided, and a device forgotten again, leaving
+// nothing of the case behind. Every step is walked with the keyboard and
+// checked by axe in light and dark, and at 360 wide.
 
 import type { Page } from "@playwright/test";
 import { scene } from "@whitespace/crypto/test-png";
@@ -91,6 +92,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   page,
   admin,
   shoot,
+  newContext,
 }) => {
   const violations = await policyViolations(page);
   await recordRevoked(page);
@@ -146,6 +148,93 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `•${staffId} (you): Owner and Moderator`,
   ]);
   await checkStep(page, "staff list", shoot);
+
+  // The owner enrols a second person, who makes a key in a browser profile of their own.
+  const newcomer = await (await newContext()).newPage();
+  await newcomer.goto("/");
+  await newcomer.getByRole("button", { name: en["key.make"] }).click();
+  await expect(heading(newcomer, en["staff_id.title"])).toBeVisible();
+  const newKey = (await newcomer.getByTestId("public-key").textContent()) ?? "";
+  const keyField = page.getByRole("textbox", { name: en["enrol.key"] });
+  const enrol = page.getByRole("button", { name: en["enrol.submit"] });
+  // A text that is no staff key, and no role, never reach the hub.
+  await keyField.fill("not a key");
+  await enrol.click();
+  await expect(page.getByText(en["enrol.error.key"])).toBeVisible();
+  await expect(page.getByText(en["enrol.error.roles"])).toBeVisible();
+  expect(sent.map(({ line }) => line)).not.toContain("POST /staff/members");
+  await keyField.fill(newKey);
+  await page.getByRole("checkbox", { name: en["role.moderator"] }).click();
+  const enrolStops = await checkStep(page, "enrol form", shoot);
+  const firstField = enrolStops.indexOf(`textbox "${en["enrol.key"]}"`);
+  expect([...enrolStops.slice(firstField), ...enrolStops.slice(0, firstField)].slice(0, 7)).toEqual(
+    [
+      `textbox "${en["enrol.key"]}"`,
+      ...(
+        ["role.owner", "role.moderator", "role.operator", "role.finance", "role.auditor"] as const
+      ).map((id) => `checkbox "${en[id]}"`),
+      `button "${en["enrol.submit"]}"`,
+    ],
+  );
+  await enrol.click();
+  const enrolQuestion = page.getByText(en["enrol.question"].replace("{roles}", "Moderator"), {
+    exact: false,
+  });
+  await expect(enrolQuestion.locator("..")).toBeFocused();
+  await expect(enrolQuestion).toContainText(en["role_does.moderator"]);
+  await page.getByRole("button", { name: en["enrol.cancel"] }).click();
+  await expect(enrol).toBeFocused();
+  await enrol.click();
+  await checkStep(page, "enrol question", shoot);
+  // The hub's answer is held until the busy state shows.
+  let releaseEnrol = () => {};
+  const enrolHeld = new Promise<void>((resolve) => {
+    releaseEnrol = resolve;
+  });
+  await page.route("**/staff/members", async (route) => {
+    if (route.request().method() === "POST") await enrolHeld;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: en["enrol.confirm"] }).click();
+  await expect(page.getByRole("button", { name: en["enrol.sending"] })).toBeDisabled();
+  releaseEnrol();
+  await expectAnnounced(page, "announcement", en["enrol.done"]);
+  // A route turns off the browser's HTTP cache, which a later step checks.
+  await page.unroute("**/staff/members");
+  await expect(
+    page.getByRole("heading", { name: en["enrol.result"], level: 2 }).locator(".."),
+  ).toBeFocused();
+  const newId = (await page.getByTestId("enrolled-staff").textContent()) ?? "";
+  expect(newId).toMatch(/^[0-9a-f]{32}$/);
+  await expect(page.getByTestId("members").getByRole("listitem")).toHaveText([
+    `•${admin.ownerId}: Owner`,
+    `•${staffId} (you): Owner and Moderator`,
+    `•${newId}: Moderator`,
+  ]);
+  await expect(keyField).toHaveValue("");
+  await expect(page.getByRole("checkbox", { name: en["role.moderator"] })).not.toBeChecked();
+  const enrolLog = await admin.owner.log();
+  if (!enrolLog.ok) throw new Error(enrolLog.error.message);
+  expect(enrolLog.data.entries[0]).toMatchObject({
+    action: "enrol_member",
+    actor: staffId,
+    resource: newId,
+  });
+  const afterEnrol = await stored(page);
+  expect([afterEnrol.keys, afterEnrol.entries, afterEnrol.cached]).toEqual([
+    ["whitespace-admin/device/key", "whitespace-admin/device/staff"],
+    [],
+    [],
+  ]);
+  expect(page.url()).toBe(`${admin.stack.url}/staff`);
+  // The new member signs in with the staff id and sees what a moderator sees.
+  await newcomer.getByRole("textbox", { name: en["staff_id.label"] }).fill(newId);
+  await newcomer.getByRole("button", { name: en["staff_id.submit"] }).click();
+  await expect(heading(newcomer, en["home.title"])).toBeVisible();
+  const newcomerNav = newcomer.getByRole("navigation");
+  await expect(newcomerNav.getByRole("link", { name: en["moderation.title"] })).toBeVisible();
+  await expect(newcomerNav.getByRole("link", { name: en["staff.title"] })).toHaveCount(0);
+  await newcomer.context().close();
 
   // A post reported as illegal opens a case, which the member reads from the queue.
   const notice = {
