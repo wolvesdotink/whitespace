@@ -10,13 +10,21 @@
 //! this crate.
 //!
 //! The first owner comes from a setting of the hub, applied at start with
-//! [`enrol_first_owner`]. The README says why.
+//! [`enrol_first_owner`]. The README says why. Owners enrol the others,
+//! give and take roles and revoke through the routes, and every such
+//! change writes an entry to the staff log, a hash chain that [`Log`]
+//! appends to and [`check_log`] checks.
 //!
 //! # Routes
 //!
 //! | Route | What it does |
 //! |---|---|
 //! | `GET /staff/me` | The signer's staff id, roles and permissions |
+//! | `GET /staff/members`, `POST /staff/members` | List and enrol staff |
+//! | `PUT /staff/members/{staff}/roles` | Set a member's roles |
+//! | `POST /staff/members/{staff}/keys` | Add a staff key to a member |
+//! | `DELETE /staff/members/{staff}`, `DELETE /staff/keys/{key_id}` | Revoke a member or a key |
+//! | `GET /staff/log` | Read the staff log |
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -41,28 +49,34 @@
 )]
 
 mod error;
+mod log;
 mod routes;
 mod store;
 mod verifier;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AppState, Migration, Module, Permission, StaffId};
+use ws_core::{AppState, Migration, Module, Permission};
 use ws_crypto::{SignatureAlgorithm, VerifyingKey};
-use ws_protocol::KeyId;
 
 pub use error::Code;
-pub use routes::Me;
+pub use log::{Chain, Log};
+pub use routes::{
+    Enrolled, KeyAdded, ListedKey, LogEntry, LogPage, Me, Member, MemberList, NewKey, NewMember,
+    Roles,
+};
 pub use store::FirstOwner;
 pub use verifier::StaffVerifier;
 
 /// A role: a named set of permissions, the roles of the plan's
 /// "Administration and moderation".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, ToSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, ToSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     /// Runs the platform: holds every permission.
@@ -132,11 +146,10 @@ impl Module for Staff {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "staff",
-            include_str!("../migrations/0001_staff.sql"),
-        )]
+        vec![
+            Migration::new(1, "staff", include_str!("../migrations/0001_staff.sql")),
+            Migration::new(2, "log", include_str!("../migrations/0002_log.sql")),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
@@ -154,8 +167,9 @@ pub fn parse_staff_key(text: &str) -> Option<VerifyingKey> {
 }
 
 /// Enrols the holder of `key` as the first owner, if the hub has no staff
-/// member yet. It converges: run again with the same key, it finds the key
-/// and changes nothing; once any staff member exists, it enrols nobody.
+/// member yet, and writes the entry without an actor to the staff log. It
+/// converges: run again with the same key, it finds the key and changes
+/// nothing; once any staff member exists, it enrols nobody.
 ///
 /// # Errors
 ///
@@ -164,26 +178,17 @@ pub async fn enrol_first_owner(
     pool: &PgPool,
     key: &VerifyingKey,
 ) -> Result<FirstOwner, sqlx::Error> {
-    store::enrol_first_owner(pool, key).await
+    store::enrol_first_owner(pool, key)
+        .await
+        .map_err(store::database)
 }
 
-/// Revokes the staff key `key_id`: from the moment this returns, no
-/// request it signs is accepted. Running it again changes nothing.
+/// Checks the staff log's hash chain from its first entry: the hash of
+/// the newest entry, or the first entry that does not fit.
 ///
 /// # Errors
 ///
 /// The database error.
-pub async fn revoke_key(pool: &PgPool, key_id: &KeyId) -> Result<(), sqlx::Error> {
-    store::revoke_key(pool, key_id).await
-}
-
-/// Revokes the staff member `staff`: from the moment this returns, no
-/// request of any of their keys is accepted. Running it again changes
-/// nothing.
-///
-/// # Errors
-///
-/// The database error.
-pub async fn revoke_member(pool: &PgPool, staff: StaffId) -> Result<(), sqlx::Error> {
-    store::revoke_member(pool, staff).await
+pub async fn check_log(pool: &PgPool) -> Result<Chain, sqlx::Error> {
+    log::check(pool).await
 }
