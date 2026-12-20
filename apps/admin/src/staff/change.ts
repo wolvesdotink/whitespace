@@ -1,5 +1,6 @@
 // An owner's change of a current member, as pure functions: a new set of
-// roles or a revocation, what the question before it says, what the hub's
+// roles, a revocation, a key added or a key revoked, what the question
+// before it says, what the hub's
 // answer means for the form, and what the app reads after it. The rules
 // are those of section 5 of docs/protocol/staff.md and of
 // crates/modules/staff/README.md.
@@ -12,6 +13,7 @@ import {
 } from "@whitespace/api-client";
 import type { StaffRole } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
+import type { IntlShape } from "react-intl";
 import type { Format } from "../moderation/decision";
 import { ROLES, rolesDiffer } from "./enrol";
 import { type Refusal, refusalOf } from "./refusal";
@@ -27,7 +29,84 @@ export type Change =
       readonly lost: readonly StaffRole[];
     }
   /** `DELETE /staff/members/{staff}`. */
-  | { readonly kind: "revoke"; readonly staff: string };
+  | { readonly kind: "revoke"; readonly staff: string }
+  /** `POST /staff/members/{staff}/keys`: the key gets `roles`, those the member holds. */
+  | {
+      readonly kind: "add_key";
+      readonly staff: string;
+      readonly key: string;
+      readonly roles: readonly StaffRole[];
+    }
+  /** `DELETE /staff/keys/{key_id}`. */
+  | {
+      readonly kind: "revoke_key";
+      readonly staff: string;
+      readonly keyId: string;
+      /** No other current key of the member remains. */
+      readonly last: boolean;
+      /** The member holds the owner role. */
+      readonly owner: boolean;
+      /** This device signs with the key. */
+      readonly own: boolean;
+    };
+
+/** What a form under a member's row does; `revoke_key` names the key. */
+export type Action =
+  | { readonly kind: "roles" | "revoke" | "add_key" }
+  | { readonly kind: "revoke_key"; readonly keyId: string };
+
+export function sameAction(a: Action, b: Action): boolean {
+  return (
+    a.kind === b.kind && (a.kind !== "revoke_key" || b.kind !== "revoke_key" || a.keyId === b.keyId)
+  );
+}
+
+type Member = components["schemas"]["Member"];
+type Key = Member["keys"][number];
+
+/** The member's keys that are not revoked, which the row lists: a revoked key never comes back. */
+export function currentKeys(member: Member): Key[] {
+  return member.keys.filter((key) => key.revoked_at == null);
+}
+
+/**
+ * A key as a person tells it: the first 8 of its 64 hex digits, which the
+ * staff log's full id starts with. A member holds a few keys, so 32 bits
+ * tell them apart.
+ */
+export function shortKeyId(keyId: string): string {
+  return keyId.slice(0, 8);
+}
+
+/**
+ * How a key shows in its member's row: its short id, when it was added, to
+ * the minute in the reader's zone, and whether this device signs with it.
+ * The person who holds a device tells the owner when they set it up, and
+ * their overview shows this device's short id.
+ */
+export function keyLine(
+  t: Format,
+  intl: Pick<IntlShape, "formatDate">,
+  key: Key,
+  ownKeyId: string,
+): string {
+  return t(key.key_id === ownKeyId ? "keys.key_own" : "keys.key", {
+    key: shortKeyId(key.key_id),
+    added: intl.formatDate(key.enrolled_at * 1000, { dateStyle: "medium", timeStyle: "short" }),
+  });
+}
+
+/** The revocation of `key` of `member`; `ownKeyId` is the key this device signs with. */
+export function revokeKeyChange(member: Member, keyId: string, ownKeyId: string): Change {
+  return {
+    kind: "revoke_key",
+    staff: member.staff,
+    keyId,
+    last: currentKeys(member).every((key) => key.key_id === keyId),
+    owner: member.roles.includes("owner"),
+    own: keyId === ownKeyId,
+  };
+}
 
 /**
  * The change that gives `staff`, who holds `held`, exactly `chosen`, each
@@ -62,12 +141,32 @@ export function questionOf(
   self: boolean,
 ): string {
   const names = (roles: readonly StaffRole[]) => list(roles.map((role) => t(`role.${role}`)));
-  if (change.kind === "revoke") {
-    return [
-      t("change.revoke_question", { staff: change.staff }),
-      t("change.revoke_facts"),
-      ...(self ? [t("change.revoke_self")] : []),
-    ].join(" ");
+  switch (change.kind) {
+    case "revoke":
+      return [
+        t("change.revoke_question", { staff: change.staff }),
+        t("change.revoke_facts"),
+        ...(self ? [t("change.revoke_self")] : []),
+      ].join(" ");
+    case "add_key":
+      return [
+        t("keys.add_question", { staff: change.staff }),
+        t("keys.add_facts"),
+        change.roles.length === 0
+          ? t("keys.add_no_role")
+          : t("keys.add_roles", { roles: names(change.roles) }),
+        ...change.roles.map((role) => `${t(`role.${role}`)}: ${t(`role_does.${role}`)}`),
+      ].join(" ");
+    case "revoke_key":
+      return [
+        t("keys.revoke_question", { key: shortKeyId(change.keyId), staff: change.staff }),
+        t("keys.revoke_facts"),
+        ...(change.last ? [t("keys.revoke_last")] : []),
+        ...(change.last && change.owner ? [t("keys.revoke_last_owner")] : []),
+        ...(change.own ? [t("keys.revoke_own")] : []),
+      ].join(" ");
+    case "roles":
+      break;
   }
   const { gained, lost, roles } = change;
   return [
@@ -82,18 +181,35 @@ export function questionOf(
 }
 
 /**
- * Whether `change`, on the owner's own row when `self`, takes their right
- * to manage staff: a revocation, or their owner role lost. Once it holds,
- * the hub refuses the same request sent again.
+ * Whether `change`, on the owner's own row when `self`, takes this
+ * device's right to manage staff: a revocation, their owner role lost, or
+ * the key this device signs with revoked. Once it holds, the hub refuses
+ * the same request sent again.
  */
 export function dropsOwnOwner(change: Change, self: boolean): boolean {
-  return self && (change.kind === "revoke" || change.lost.includes("owner"));
+  switch (change.kind) {
+    case "revoke":
+      return self;
+    case "roles":
+      return self && change.lost.includes("owner");
+    case "revoke_key":
+      return change.own;
+    case "add_key":
+      return false;
+  }
 }
 
 /** The sentence for a refusal of a change. */
 export type ChangeRefusal =
   | Refusal
-  | (AdminMessageId & ("change.last_owner" | "change.member_revoked" | "change.not_found"));
+  | (AdminMessageId &
+      (
+        | "change.last_owner"
+        | "change.member_revoked"
+        | "change.not_found"
+        | "keys.last_owner"
+        | "keys.not_found"
+      ));
 
 /** What the hub's answer to a change means for the form. */
 export type Sent =
@@ -101,9 +217,12 @@ export type Sent =
   | { readonly kind: "lost" }
   /** The member is gone from the list as the form knew it: the form closes and the list is read again. */
   | { readonly kind: "stale"; readonly refusal: ChangeRefusal }
-  | { readonly kind: "refused"; readonly refusal: ChangeRefusal };
+  | { readonly kind: "refused"; readonly refusal: ChangeRefusal }
+  /** A refusal of the key added, shown at its field: `null` for `key_unavailable`, which `unavailableOf` says why. */
+  | { readonly kind: "key"; readonly error: (AdminMessageId & "enrol.error.key") | null };
 
-export function sentOf(error: ApiError): Sent {
+/** What the hub's `error` to `change` means. */
+export function sentOf(error: ApiError, change: Change): Sent {
   // As for an enrolment: an answer that is no problem document of the hub,
   // and a server error with no code, say nothing of whether the change
   // holds. The hub answers the same request sent again the same way.
@@ -111,11 +230,24 @@ export function sentOf(error: ApiError): Sent {
   if (error.kind === "problem") {
     switch (knownCode(error, staffProblemCodes)) {
       case "last_owner":
-        return { kind: "refused", refusal: "change.last_owner" };
+        return {
+          kind: "refused",
+          refusal: change.kind === "revoke_key" ? "keys.last_owner" : "change.last_owner",
+        };
       case "member_revoked":
         return { kind: "stale", refusal: "change.member_revoked" };
       case "not_found":
-        return { kind: "stale", refusal: "change.not_found" };
+        return {
+          kind: "stale",
+          refusal: change.kind === "revoke_key" ? "keys.not_found" : "change.not_found",
+        };
+      case "key_unavailable":
+        if (change.kind === "add_key") return { kind: "key", error: null };
+        break;
+      case "malformed":
+        if (change.kind === "add_key" && error.read().pointer === "/key")
+          return { kind: "key", error: "enrol.error.key" };
+        break;
       case null:
         if (error.status >= 500) return { kind: "lost" };
         break;
@@ -124,17 +256,35 @@ export function sentOf(error: ApiError): Sent {
       case "expired":
       case "replayed":
       case "missing_permission":
-      case "malformed":
-      case "key_unavailable":
         break;
     }
   }
   return { kind: "refused", refusal: refusalOf(error) };
 }
 
-/** What the members read before the question mean for a change of roles. */
+/**
+ * Why the hub refused `keyId` to a member with `key_unavailable`, by the
+ * list read last: revoked, if it holds the key revoked or its member
+ * revoked; otherwise another member's, since a key the list does not hold
+ * was enrolled after the read. The hub gives one code for both.
+ */
+export function unavailableOf(
+  members: readonly Member[],
+  keyId: string,
+): AdminMessageId & ("keys.error.revoked" | "keys.error.other_member") {
+  const holder = members.find((member) => member.keys.some((key) => key.key_id === keyId));
+  const key = holder?.keys.find((each) => each.key_id === keyId);
+  return holder != null && (holder.revoked_at != null || key?.revoked_at != null)
+    ? "keys.error.revoked"
+    : "keys.error.other_member";
+}
+
+/** What the members read before the question mean for a change of roles or a key added. */
 export type Checked =
-  /** The member holds the roles the form opened with: the question asks about the change. */
+  /**
+   * The member holds the roles the form opened with, or a key is added:
+   * the question asks about the change, with the roles the member holds.
+   */
   | { readonly kind: "ask"; readonly change: Change }
   /** Their roles changed since: the form ticks these, and the owner chooses again. */
   | { readonly kind: "moved"; readonly roles: readonly StaffRole[] }
@@ -159,23 +309,33 @@ export function checkedOf(
   if (member === undefined) return { kind: "stale", refusal: "change.not_found" };
   if (typeof member.revoked_at === "number")
     return { kind: "stale", refusal: "change.member_revoked" };
+  if (change.kind === "add_key") return { kind: "ask", change: { ...change, roles: member.roles } };
   if (rolesDiffer(member.roles, opened)) return { kind: "moved", roles: member.roles };
   return { kind: "ask", change };
 }
 
 /**
  * What the app reads after `change` stood, and what it announces. A change
- * of the owner's own row reads `GET /staff/me` again: after revoking
+ * of the owner's roles or a revocation of their own row, or of the key
+ * this device signs with, reads `GET /staff/me` again: after revoking
  * themselves the hub answers `not_staff`, after dropping their owner role
  * the Staff section is closed to them, and no screen may offer what the hub
- * now refuses.
+ * now refuses. `held` says that the hub answered a key added with a key
+ * the member held already.
  */
 export function afterOf(
   change: Change,
   me: string,
+  held = false,
 ): { readonly readMe: boolean; readonly announce: AdminMessageId } {
-  return {
-    readMe: change.staff === me,
-    announce: change.kind === "revoke" ? "change.revoked" : "change.roles_set",
-  };
+  switch (change.kind) {
+    case "roles":
+      return { readMe: change.staff === me, announce: "change.roles_set" };
+    case "revoke":
+      return { readMe: change.staff === me, announce: "change.revoked" };
+    case "add_key":
+      return { readMe: false, announce: held ? "keys.held" : "keys.added" };
+    case "revoke_key":
+      return { readMe: change.own, announce: "keys.revoked" };
+  }
 }

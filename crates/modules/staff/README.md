@@ -87,4 +87,4 @@ Each entry also holds `previous`, the hash of the entry before it (32 zero bytes
 
 ## Not here
 
-Each is a later change: the admin app's screens that add a key and revoke a single key (`apps/admin` has a device's key, sign-in, the list of members, enrolment, changing a member's roles and revoking a member); display names of staff; an invitation flow where the hub talks to the new member; a second person confirming an action; copying the log's head outside the database; `ws-ops`.
+Each is a later change: display names of staff; an invitation flow where the hub talks to the new member; a second person confirming an action; copying the log's head outside the database; `ws-ops`.
