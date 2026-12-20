@@ -1062,6 +1062,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/posts/withheld/{post_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a post of the caller that a moderator removed.
+         * @description The author of a post that a moderation decision withholds reads it
+         *     here, with the id of the case that withheld it, which the statement of
+         *     reasons at `GET /moderation/statements` names. The request is signed by
+         *     a device key of the account. The answer is the post as stored, with
+         *     what `GET /posts/{post_id}` serves beside it, so the author's device
+         *     verifies it as any post. That route still answers `post_not_found` for
+         *     it, to everyone: a withheld post is never served under the address
+         *     everyone asks. A post id the caller did not write, one that is
+         *     published, deleted or never existed, and a withheld post the hub may
+         *     not serve for a reason of its keys or its manifest all get the same
+         *     404. The read writes nothing.
+         */
+        get: operations["get_withheld_post"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/{post_id}": {
         parameters: {
             query?: never;
@@ -3517,6 +3547,14 @@ export interface components {
             days: components["schemas"]["UsageDay"][];
             /** @description The `before` of the next page, or null on the last page. */
             next_before?: string | null;
+        };
+        /** @description A post of the caller that a moderation decision withheld. */
+        WithheldPostAnswer: components["schemas"]["PostAnswer"] & {
+            /**
+             * @description The id of the first case whose decision withheld the post, 32
+             *     lowercase hex digits, as its statement of reasons names it.
+             */
+            case_id: string;
         };
     };
     responses: never;
@@ -6334,6 +6372,94 @@ export interface operations {
                 };
             };
             /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. A post read returns 503 `hub_key_unusable` if a publication record's media key is missing, revoked or outside its certificate window. The hub stops serving with that key at the latest certificate's `valid_until`. Verifiers allow a further 300 seconds of clock skew. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_withheld_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post id, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The post, its record, the directory answers that verify them and the case id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithheldPostAnswer"];
+                };
+            };
+            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: no post of the caller with this id is withheld by a moderation decision. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error, as for `GET /posts/{post_id}`. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`. */
             503: {
                 headers: {
                     /** @description Seconds to wait before asking again. Sent with `busy` only. */

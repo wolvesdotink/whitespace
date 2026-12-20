@@ -1372,6 +1372,12 @@ impl Site {
         self.call("GET", &format!("/posts/{post_id}"), None).await
     }
 
+    /// `GET /posts/withheld/{post_id}`, signed as `caller` if it is given.
+    pub async fn withheld(&self, caller: Option<AccountId>, post_id: &str) -> Reply {
+        self.call("GET", &format!("/posts/withheld/{post_id}"), caller)
+            .await
+    }
+
     /// `DELETE /posts/{post_id}` as `caller`.
     pub async fn delete(&self, caller: AccountId, post_id: &str) -> Reply {
         self.call("DELETE", &format!("/posts/{post_id}"), Some(caller))

@@ -735,7 +735,8 @@ pub(crate) async fn statements(
 pub(crate) enum Verdict {
     /// No action.
     NoAction,
-    /// The content is no longer shown, on this ground.
+    /// The moderator decided that the content is removed, on this
+    /// ground, also when it was gone before the decision.
     Removed(Ground),
 }
 

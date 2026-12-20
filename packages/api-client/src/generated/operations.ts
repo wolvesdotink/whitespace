@@ -297,6 +297,14 @@ export const operationTable = {
       }
     }
   },
+  "/posts/withheld/{post_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/posts/{post_id}": {
     "get": {
       "signed": false,

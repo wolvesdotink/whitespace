@@ -113,7 +113,7 @@ No answer lists the content ids the hub delisted, apart from those of the manife
 
 ## 6. The statements of reasons about one's own content
 
-`GET /moderation/statements`, signed by an account, with the optional query `cursor`, the `next_cursor` of the page before. The statement of reasons (article 17 of the Digital Services Act) of each decision that restricts content the signer wrote: today each removal that withheld a post of theirs (section 4, `withheld` true). Newest first, 50 a page. The route names no account and answers only about the signer.
+`GET /moderation/statements`, signed by an account, with the optional query `cursor`, the `next_cursor` of the page before. The statement of reasons (article 17 of the Digital Services Act) of each decision that restricts content the signer wrote: today each removal that withheld a post of theirs (section 4, `withheld` true). Newest first, 50 a page. The route names no account and answers only about the signer. The author reads the post itself, with its `case_id`, at `GET /posts/withheld/{post_id}` of the posts module.
 
 ```json
 {"statements": [{"case_id": "9a3e...0c",
@@ -158,7 +158,7 @@ A statement never holds anything of the reports: not their number, text, categor
 
 `report_id` and `received_at` are what the confirmation of section 1 gave, `post_id` the post the report named. `decision` is null while the report's case is open. Once a moderator decides it: `decided_at`, `outcome` and `automated` as section 4 answers them; `ground`, for `removed`, whether the post was removed as illegal or as against the guideline, and null for `no_action`; `complaint` as in section 6, `not_yet` while the platform takes no complaint.
 
-This is the decision article 16(5) of the Digital Services Act asks the platform to send the reporter, with `complaint` for the redress and `automated` for article 16(6). As for a statement, a client MUST show beside each decided report that the reporter can turn to a certified out-of-court dispute settlement body (article 21) and to the courts; no client shows the list yet, and the hub tells no reporter that a decision arrived.
+For a report on the ground `illegal`, a notice of article 16 of the Digital Services Act, this is the decision paragraph 5 asks the platform to tell the reporter, with `complaint` for the redress; `automated` answers paragraph 6, which asks for a word only where automated means were used. A report on the ground `guideline` gets the same. As for a statement, a client MUST show beside each decided report that the reporter can turn to a certified out-of-court dispute settlement body (article 21) and to the courts; no client shows the list yet, and the hub tells no reporter that a decision arrived.
 
 A report the same account sends again while its case is open answers its first report (section 1), so each listed report has its own case. A report after a decision opens a new case, which gets a decision of its own. Every reporter of a case reads its decision on their own report.
 

@@ -74,6 +74,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::PostRead, routes!(get_post)))
         .routes(limited(LimitClass::PostRead, routes!(list_account_posts)))
         .routes(limited(LimitClass::Feed, routes!(get_feed)))
+        .routes(limited(LimitClass::AccountRead, routes!(get_withheld_post)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))
@@ -195,6 +196,19 @@ pub struct PostAnswer {
     /// The directory answers for the post's and its manifest's signing
     /// keys and the record's media key.
     pub directory: DirectoryAnswers,
+}
+
+/// A post of the caller that a moderation decision withheld.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WithheldPostAnswer {
+    /// The members `GET /posts/{post_id}` answers for a published post,
+    /// from the same code, as they stand now: after a decision that
+    /// delisted the media, `delisted` names every object.
+    #[serde(flatten)]
+    pub answer: PostAnswer,
+    /// The id of the first case whose decision withheld the post, 32
+    /// lowercase hex digits, as its statement of reasons names it.
+    pub case_id: String,
 }
 
 /// One page of a creator's posts.
@@ -856,6 +870,111 @@ async fn get_post(
         .next()
         .ok_or(Failure::Internal("a read served no post"))?;
     Ok(Json(PostAnswer { view, directory }))
+}
+
+/// Read a post of the caller that a moderator removed.
+///
+/// The author of a post that a moderation decision withholds reads it
+/// here, with the id of the case that withheld it, which the statement of
+/// reasons at `GET /moderation/statements` names. The request is signed by
+/// a device key of the account. The answer is the post as stored, with
+/// what `GET /posts/{post_id}` serves beside it, so the author's device
+/// verifies it as any post. That route still answers `post_not_found` for
+/// it, to everyone: a withheld post is never served under the address
+/// everyone asks. A post id the caller did not write, one that is
+/// published, deleted or never existed, and a withheld post the hub may
+/// not serve for a reason of its keys or its manifest all get the same
+/// 404. The read writes nothing.
+#[utoipa::path(
+    get,
+    path = "/withheld/{post_id}",
+    tag = "posts",
+    params(("post_id" = String, Path, description = "The post id, 66 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The post, its record, the directory answers that verify them and the case id.", body = WithheldPostAnswer),
+        (
+            status = 400,
+            description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
+                           hash algorithm, or the request has a query or a body. Or the \
+                           signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`post_not_found`: no post of the caller with this id is withheld by \
+                           a moderation decision.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 500,
+            description = "Internal error, as for `GET /posts/{post_id}`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
+    ),
+)]
+async fn get_withheld_post(
+    State(state): State<AppState>,
+    post_id: PathParam,
+    signed: SignedRequest,
+) -> Result<Json<WithheldPostAnswer>, Failure> {
+    let post_id = path_post_id(post_id)?;
+    pick(signed.query_pairs(), [])?;
+    no_body(signed.body())?;
+    let mut found = None;
+    for _ in 0..READ_ATTEMPTS {
+        let (served, case) = store::read_withheld(
+            state.pool(),
+            directory(&state)?,
+            hub(&state)?,
+            records(&state)?,
+            standing(&state)?,
+            &signed.caller().account(),
+            &post_id,
+        )
+        .await?
+        .ok_or_else(|| {
+            Failure::refuse(
+                Code::PostNotFound,
+                "No post of the caller with this id is withheld.",
+            )
+        })?;
+        if let Some(answers) = directory_answers(&state, &served, None).await? {
+            found = Some((served, case, answers));
+            break;
+        }
+    }
+    let (served, case, directory) = found.ok_or(Failure::Busy)?;
+    let view = post_views(&served)
+        .into_iter()
+        .next()
+        .ok_or(Failure::Internal("a read served no post"))?;
+    Ok(Json(WithheldPostAnswer {
+        answer: PostAnswer { view, directory },
+        case_id: text::hex(&case),
+    }))
 }
 
 /// Refuses a body on a signed route that takes none.

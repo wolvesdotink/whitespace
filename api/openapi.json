@@ -3746,6 +3746,125 @@
         "x-whitespace-limit-class": "feed"
       }
     },
+    "/posts/withheld/{post_id}": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Read a post of the caller that a moderator removed.",
+        "description": "The author of a post that a moderation decision withholds reads it\nhere, with the id of the case that withheld it, which the statement of\nreasons at `GET /moderation/statements` names. The request is signed by\na device key of the account. The answer is the post as stored, with\nwhat `GET /posts/{post_id}` serves beside it, so the author's device\nverifies it as any post. That route still answers `post_not_found` for\nit, to everyone: a withheld post is never served under the address\neveryone asks. A post id the caller did not write, one that is\npublished, deleted or never existed, and a withheld post the hub may\nnot serve for a reason of its keys or its manifest all get the same\n404. The read writes nothing.",
+        "operationId": "get_withheld_post",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The post, its record, the directory answers that verify them and the case id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithheldPostAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: no post of the caller with this id is withheld by a moderation decision.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error, as for `GET /posts/{post_id}`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/posts/{post_id}": {
       "get": {
         "tags": [
@@ -9537,6 +9656,27 @@
             "description": "The `before` of the next page, or null on the last page."
           }
         }
+      },
+      "WithheldPostAnswer": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PostAnswer",
+            "description": "The members `GET /posts/{post_id}` answers for a published post,\nfrom the same code, as they stand now: after a decision that\ndelisted the media, `delisted` names every object."
+          },
+          {
+            "type": "object",
+            "required": [
+              "case_id"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The id of the first case whose decision withheld the post, 32\nlowercase hex digits, as its statement of reasons names it."
+              }
+            }
+          }
+        ],
+        "description": "A post of the caller that a moderation decision withheld."
       }
     },
     "securitySchemes": {
