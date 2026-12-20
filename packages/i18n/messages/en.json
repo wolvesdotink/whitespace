@@ -141,7 +141,7 @@
   "account.confirm": "Sign out of this device? You cannot sign in again here in this version.",
   "account.confirmUnsent": "Sign out of this device? You cannot sign in again here in this version. Your post is not finished. Before signing out, the app withdraws it from Whitespace so it is not published. If Whitespace has already published it, it stays published. If the app cannot reach Whitespace, you stay signed in and the post stays here. If a copy of the post may still reach Whitespace, the app says how long to wait, and you can sign out anyway.",
   "account.signOutAnyway": "Sign out anyway",
-  "account.signOutAnywayBody": "If you sign out anyway, the post may still be published, and this device can then no longer withdraw it. What it uploaded stays with the storage until its hold ends.",
+  "account.signOutAnywayBody": "If you sign out anyway, this device can no longer withdraw the post, and Whitespace may still publish it.",
   "signedOut.title": "You signed out on this device",
   "signedOut.body": "This browser still holds the key that proves the account is yours, but no device key, so it cannot act for your account.",
   "signedOut.notYet": "Signing in again is not in this version yet.",
