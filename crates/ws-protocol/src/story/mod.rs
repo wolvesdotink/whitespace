@@ -10,7 +10,8 @@
 //!
 //! The lifetime is [`STORY_LIFETIME_SECS`], counted from the publication
 //! time the hub signed in the record, not from anything the creator's
-//! device claims. A viewer stops showing a story the clock skew before
+//! device claims. The creator's created at only bounds how late the hub
+//! may publish the story. A viewer stops showing a story the clock skew before
 //! its end, so a viewer whose clock is behind by up to the skew never
 //! shows it past its end.
 //!
@@ -83,7 +84,7 @@ use crate::{
     codec::{Reader, Writer},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     ids::check_not_future,
-    limits::{MAX_CLOCK_SKEW_SECS, STORY_LIFETIME_SECS},
+    limits::{MAX_CLOCK_SKEW_SECS, MAX_STORY_PUBLISH_DELAY_SECS, STORY_LIFETIME_SECS},
     manifest::VerifiedManifest,
     object::{Extension, read_extensions, write_extensions},
     post::{
@@ -414,7 +415,9 @@ impl PublishedStory {
     ///    for an image.
     /// 9. [`Error::NotYetValid`] if created at is more than the clock skew
     ///    after `now`.
-    /// 10. The media checks of section 10.3 of the posts specification,
+    /// 10. [`Error::Expired`] if the record's publication time is
+    ///     [`MAX_STORY_PUBLISH_DELAY_SECS`] or more after created at.
+    /// 11. The media checks of section 10.3 of the posts specification,
     ///     with [`Error::LastingManifest`] for a manifest without an
     ///     expiry time.
     pub fn verify_bytes(
@@ -450,6 +453,15 @@ impl PublishedStory {
             return Err(Error::PublicationMismatch);
         }
         check_not_future(contents.created_at, now)?;
+        // The hub publishes a story only while it is fresh, so a record
+        // signed again with a later publication time cannot keep it live.
+        if fields.published_at()
+            >= contents
+                .created_at
+                .saturating_add(MAX_STORY_PUBLISH_DELAY_SECS)
+        {
+            return Err(Error::Expired);
+        }
         let manifest = check_media(
             contents.manifest(),
             contents.account,

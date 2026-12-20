@@ -263,6 +263,28 @@ fn cases() -> Vec<Case> {
         },
         moved,
         Case {
+            record: record(&text, None, NOW + 299),
+            ..case(
+                "published-in-time",
+                "Published 299 seconds after the story's created at.",
+                &text,
+                None,
+                NOW + 299,
+                Ok(()),
+            )
+        },
+        Case {
+            record: record(&text, None, NOW + 300),
+            ..case(
+                "published-late",
+                "Published 300 seconds after the story's created at: too old for the hub to publish, so a record signed again later cannot extend the story.",
+                &text,
+                None,
+                NOW + 300,
+                Err(Error::Expired),
+            )
+        },
+        Case {
             record: record(&text, None, NOW + 301),
             ..case(
                 "publication-ahead",
