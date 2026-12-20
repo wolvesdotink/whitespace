@@ -190,7 +190,8 @@ closed_set! {
     /// (article 20 of the Digital Services Act).
     Complaint {
         /// The hub takes no complaint yet. Out-of-court settlement and the
-        /// courts stay open, which the app says in fixed text.
+        /// courts stay open; a client that shows a statement has to say
+        /// so, since the hub sends nothing for them.
         NotYet = "not_yet",
     }
 }

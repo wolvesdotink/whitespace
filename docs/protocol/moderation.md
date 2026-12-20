@@ -124,7 +124,7 @@ No answer lists the content ids the hub delisted, apart from those of the manife
  "next_cursor": null}
 ```
 
-Each member is what the decision of section 4 stores: `case_id` names the decision, and a complaint will name it; `content` the post, whose `author` is the signer; `outcome`, `reach`, `ends_at`, `decided_at`, `started_by`, `automated`, `ground`, `law`, `rule` and `explanation` as section 4 answers them; `media_delisted` the decision's `delist_media`, true when every object of the post's media is delisted (section 5), so the author knows the bytes cannot be uploaded again; `complaint` how to contest the decision through the platform, `not_yet` while the hub takes no complaint. A later version adds a value for when complaints open.
+Each member is what the decision of section 4 stores: `case_id` names the decision, and a complaint will name it; `content` the post, whose `author` is the signer; `outcome`, `reach`, `ends_at`, `decided_at`, `started_by`, `automated`, `ground`, `law`, `rule` and `explanation` as section 4 answers them; `media_delisted` the decision's `delist_media`, true when every object of the post's media is delisted (section 5), so the author knows the bytes cannot be uploaded again; `complaint` whether the platform takes a complaint about the decision, `not_yet` while it takes none. A later version adds a value for when complaints open.
 
 Which member answers which letter of article 17(3):
 
@@ -132,12 +132,12 @@ Which member answers which letter of article 17(3):
 |---|---|---|
 | (a) | The measure, its territorial scope and its duration | `outcome`, `media_delisted`, `reach`, `ends_at`; `content` names what it applies to and `decided_at` when |
 | (b) | The facts and circumstances, whether a notice or the platform's own investigation started it, and the notifier's identity where strictly necessary | `started_by`, `explanation`; the notifier is never named, see below |
-| (c) | The use of automated means, also to detect the content | `automated`; `started_by` `report` says a person, not a scan, found it |
+| (c) | The use of automated means, also to detect the content | `automated`; `started_by` `report` says a report, not the platform's own detection, started it |
 | (d) | For illegal content, the legal ground and why the content is illegal on it | `ground` `illegal`, `law`, `explanation` |
 | (e) | For the terms, the contractual ground and why the content breaks it | `ground` `guideline`, `rule`, `explanation` |
 | (f) | The redress: internal complaints, out-of-court dispute settlement, the courts | `complaint`, for the internal path only |
 
-Letter (f) has no member for out-of-court settlement and the courts: they are the same for every decision, so the app states them in fixed text beside `complaint`. The internal path has only `not_yet` until complaints (article 20) are built. No case needs the notifier's identity yet: a decision on the report of an authority, where the law could ask for it, is not built.
+Letter (f) has no member for out-of-court settlement and the courts, which are the same for every decision. A client MUST show beside each statement that the author can turn to a certified out-of-court dispute settlement body (article 21) and to the courts. The hub sends nothing for these, and no client shows a statement yet, so letter (f) is not served until one does. The internal path has only `not_yet` until complaints (article 20) are built. No case needs the notifier's identity yet: a decision on the report of an authority, where the law could ask for it, is not built. A removal recorded before the hub stored `withheld` counts as one that withheld. If its post was deleted before the hub acted on it, the author still gets a statement, although nothing of theirs was restricted; that can only happen on a hub with decisions from before that version.
 
 A statement never holds anything of the reports: not their number, text, category or time, a reporter's account, name or email address. It never names the moderator. A decision of no action is not listed, since it restricted nothing and would tell the author that someone reported them; nor is a removal with `withheld` false, which restricted nothing the author had not removed. Reading writes nothing, and no staff log entry.
 

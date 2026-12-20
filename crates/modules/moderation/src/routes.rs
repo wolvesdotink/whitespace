@@ -277,10 +277,11 @@ pub struct Statement {
     /// The moderator's explanation of why the content breaks the law or
     /// the rule.
     pub explanation: String,
-    /// Whether the decision delisted the post's media: the hub serves the
-    /// bytes to no one, in any post, and refuses to take them again.
+    /// Whether the decision delisted the post's media: the hub issues no
+    /// grant for the bytes, in any post, and its provider stops serving
+    /// them and never stores them again.
     pub media_delisted: bool,
-    /// How to contest the decision through the platform.
+    /// Whether the platform takes a complaint about the decision.
     pub complaint: Complaint,
 }
 
@@ -817,10 +818,11 @@ fn statement_view(statement: store::Statement) -> Result<Statement, Failure> {
 /// which post, what was decided, how far it reaches and until when, when,
 /// what started the case and that a person decided, the ground with the
 /// law or the guideline rule, the moderator's explanation, whether the
-/// post's media was delisted, and how to contest it. It never says who
-/// reported, how often, or what a report said, and never names the
-/// moderator. A decision of no action is not listed. Reading writes
-/// nothing. Pass `cursor` from the last page for the next.
+/// post's media was delisted, and whether the platform takes a complaint
+/// about it. It never says who reported, how often, or what a report
+/// said, and never names the moderator. A decision of no action is not
+/// listed. Reading writes nothing. Pass `cursor` from the last page for
+/// the next.
 #[utoipa::path(
     get,
     path = "/statements",

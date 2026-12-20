@@ -3371,7 +3371,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content.",
-        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post. A statement says\nwhich post, what was decided, how far it reaches and until when, when,\nwhat started the case and that a person decided, the ground with the\nlaw or the guideline rule, the moderator's explanation, whether the\npost's media was delisted, and how to contest it. It never says who\nreported, how often, or what a report said, and never names the\nmoderator. A decision of no action is not listed. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
+        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post. A statement says\nwhich post, what was decided, how far it reaches and until when, when,\nwhat started the case and that a person decided, the ground with the\nlaw or the guideline rule, the moderator's explanation, whether the\npost's media was delisted, and whether the platform takes a complaint\nabout it. It never says who reported, how often, or what a report\nsaid, and never names the moderator. A decision of no action is not\nlisted. Reading writes nothing. Pass `cursor` from the last page for\nthe next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -9134,7 +9134,7 @@
           },
           "complaint": {
             "$ref": "#/components/schemas/Complaint",
-            "description": "How to contest the decision through the platform."
+            "description": "Whether the platform takes a complaint about the decision."
           },
           "content": {
             "$ref": "#/components/schemas/ContentRef",
@@ -9170,7 +9170,7 @@
           },
           "media_delisted": {
             "type": "boolean",
-            "description": "Whether the decision delisted the post's media: the hub serves the\nbytes to no one, in any post, and refuses to take them again."
+            "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again."
           },
           "outcome": {
             "$ref": "#/components/schemas/Outcome",

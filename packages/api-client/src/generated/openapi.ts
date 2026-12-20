@@ -954,10 +954,11 @@ export interface paths {
          *     which post, what was decided, how far it reaches and until when, when,
          *     what started the case and that a person decided, the ground with the
          *     law or the guideline rule, the moderator's explanation, whether the
-         *     post's media was delisted, and how to contest it. It never says who
-         *     reported, how often, or what a report said, and never names the
-         *     moderator. A decision of no action is not listed. Reading writes
-         *     nothing. Pass `cursor` from the last page for the next.
+         *     post's media was delisted, and whether the platform takes a complaint
+         *     about it. It never says who reported, how often, or what a report
+         *     said, and never names the moderator. A decision of no action is not
+         *     listed. Reading writes nothing. Pass `cursor` from the last page for
+         *     the next.
          */
         get: operations["list_statements"];
         put?: never;
@@ -3305,7 +3306,7 @@ export interface components {
              *     complaint will give.
              */
             case_id: string;
-            /** @description How to contest the decision through the platform. */
+            /** @description Whether the platform takes a complaint about the decision. */
             complaint: components["schemas"]["Complaint"];
             /** @description The content the decision restricts. */
             content: components["schemas"]["ContentRef"];
@@ -3334,8 +3335,9 @@ export interface components {
              */
             law?: string | null;
             /**
-             * @description Whether the decision delisted the post's media: the hub serves the
-             *     bytes to no one, in any post, and refuses to take them again.
+             * @description Whether the decision delisted the post's media: the hub issues no
+             *     grant for the bytes, in any post, and its provider stops serving
+             *     them and never stores them again.
              */
             media_delisted: boolean;
             /** @description What was decided. */
