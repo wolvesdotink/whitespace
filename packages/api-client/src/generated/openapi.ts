@@ -937,8 +937,8 @@ export interface paths {
          *     time after the decision. The answer is the complainant's confirmation.
          *     Complaining again about the same decision answers the first complaint
          *     and changes nothing. Staff who moderate read the complaint with the
-         *     case; nobody else learns of it. This version decides no complaint: it
-         *     waits.
+         *     case, nobody else learns of it, and a moderator decides it once; the
+         *     complainant reads the outcome in `complaint`.
          */
         post: operations["post_complaint"];
         delete?: never;
