@@ -1,13 +1,15 @@
 import { ScrollView, View } from "react-native";
 import { useTheme } from "../theme/ThemeProvider";
 import { PillButton } from "./PillButton";
-import { StoryRing } from "./StoryRing";
+import { StoryRing, type StoryState } from "./StoryRing";
 
 export type StoryRowItem = {
   /** A stable key, such as the account id. */
   key: string;
   name: string;
   uri?: string;
+  /** Whether the person opened the newest story, which the ring shows. */
+  state: StoryState;
   /** What screen readers announce, already translated. See `StoryRing`. */
   label: string;
 };
@@ -28,9 +30,8 @@ export type StoryRowProps = {
 
 /**
  * A row of story previews of one size that scrolls sideways. It is a list
- * whose previews are its items, and it takes no room without any. Every
- * preview is drawn alike, without a ring: the row knows nothing of what
- * the person opened.
+ * whose previews are its items, and it takes no room without any. Each
+ * preview's ring shows the state the item gives.
  */
 export function StoryRow({ items, onOpen, label, more, testID }: StoryRowProps) {
   const theme = useTheme();
@@ -49,7 +50,7 @@ export function StoryRow({ items, onOpen, label, more, testID }: StoryRowProps) 
               testID={`story-${item.key}`}
               name={item.name}
               {...(item.uri !== undefined && { uri: item.uri })}
-              state="none"
+              state={item.state}
               label={item.label}
               onPress={() => onOpen(item.key)}
             />

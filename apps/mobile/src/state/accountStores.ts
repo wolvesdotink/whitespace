@@ -4,6 +4,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { AccountApi, Outcome, Post, PublicProfile } from "../session/controller";
+import { OpenedStories } from "../stories/opened";
 import { Announcer } from "./announcer";
 import { DraftStore } from "./draft";
 import { FollowStore } from "./follows";
@@ -44,6 +45,8 @@ export type AccountStores = {
   readonly images: ImageStore;
   /** The followed accounts with a live story, above the feed. */
   readonly storyRow: StoryRowStore;
+  /** The stories this account opened on this device, which draw the row's ring. */
+  readonly opened: OpenedStories;
 };
 
 const stores = new WeakMap<AccountApi, AccountStores>();
@@ -52,8 +55,14 @@ const stores = new WeakMap<AccountApi, AccountStores>();
 export function storesFor(api: AccountApi): AccountStores {
   const existing = stores.get(api);
   if (existing !== undefined) return existing;
+  const opened = new OpenedStories(api.openedStorage());
   const storyRow = new StoryRowStore(
-    () => api.readStoryRow(),
+    async () => {
+      const answer = await api.readStoryRow();
+      // An id that no answer names any more draws no ring: it is forgotten.
+      if (answer.ok) opened.keep(answer.value.map((entry) => entry.newestStoryId));
+      return answer;
+    },
     (accounts) => bylinesOf(api, accounts),
   );
   const feed: PagedList<FeedEntry> = new PagedList((cursor) => {
@@ -102,7 +111,7 @@ export function storesFor(api: AccountApi): AccountStores {
     api.pendingStore(),
   );
   const images = new ImageStore(api.readImage);
-  const made = { feed, ownPosts, followStore, likes, draft, announcer, images, storyRow };
+  const made = { feed, ownPosts, followStore, likes, draft, announcer, images, storyRow, opened };
   stores.set(api, made);
   return made;
 }

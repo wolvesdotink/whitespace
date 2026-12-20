@@ -2,13 +2,15 @@
 // it, and what the hub receives.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { graphemes, palettes } from "@whitespace/ui";
+import { graphemes, palettes, storyRing } from "@whitespace/ui";
 import { Stack, useRouter } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { Pressable, Text } from "react-native";
 import { FeedScreen } from "../feed/FeedScreen";
 import type { AccountApi, Story } from "../session/controller";
 import { ROW_STEP } from "../state/storyRow";
+import { storedOpened } from "../stories/opened";
+import { StoriesScreen } from "../stories/StoriesScreen";
 import {
   inSentence,
   LONG_HANDLE,
@@ -20,11 +22,13 @@ import {
 import {
   deferred,
   memoryApi,
+  OWN,
   profileOf,
   refused,
   textPost,
   type World,
 } from "../testing/memoryApi";
+import { memoryStorage } from "../testing/memoryStorage";
 import { type Look, renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -294,11 +298,11 @@ it("shows the followed accounts with a live story in the hub's order, and a prev
   await screen.findByText("Morning light on the harbour.");
   await screen.findByTestId("story-row");
   expect(previews()).toEqual([
-    `${inSentence(RTL_NAME)}, open their stories`,
-    `${inSentence(LONG_NAME)}, open their stories`,
+    `${inSentence(RTL_NAME)}, new story, open their stories`,
+    `${inSentence(LONG_NAME)}, new story, open their stories`,
   ]);
   await fireEvent.press(
-    screen.getByRole("button", { name: `${inSentence(RTL_NAME)}, open their stories` }),
+    screen.getByRole("button", { name: `${inSentence(RTL_NAME)}, new story, open their stories` }),
   );
   expect(screen).toHavePathname(`/account-stories/${C}`);
 });
@@ -321,11 +325,70 @@ it("does not read the row again when the feed comes back into view from a viewer
   await screen.findByTestId("story-row");
   expect(memory.count("GET /stories/following")).toBe(1);
   await fireEvent.press(
-    screen.getByRole("button", { name: `${inSentence(LONG_NAME)}, open their stories` }),
+    screen.getByRole("button", { name: `${inSentence(LONG_NAME)}, new story, open their stories` }),
   );
   await fireEvent.press(await screen.findByRole("button", { name: "close viewer" }));
   expect(await screen.findByTestId("story-row")).toBeOnTheScreen();
   expect(memory.count("GET /stories/following")).toBe(1);
+});
+
+it.each([
+  ["a storage that keeps it", memoryStorage(), "open their stories", storyRing.opened],
+  [
+    "a storage that fails",
+    memoryStorage(true),
+    "new story, open their stories",
+    storyRing.unopened,
+  ],
+])(
+  "draws a preview as opened once the viewer showed its newest story, with %s, and reads no row for it",
+  async (_, storage, after, ring) => {
+    const memory = memoryApi(
+      {
+        ...world(),
+        stories: new Map([[B, [storyOf(B, 600), { ...storyOf(B, 60), id: "s-new" }]]]),
+      },
+      { storage },
+    );
+    await renderScreens(memory.api, {
+      _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+      index: () => <FeedScreen api={memory.api} />,
+      "account-stories/[account]": () => <StoriesScreen api={memory.api} account={B} />,
+    });
+    const preview = (label: string) =>
+      screen.findByRole("button", { name: `${inSentence(LONG_NAME)}, ${label}` });
+    // The viewer starts with the oldest story; the ring is for the newest.
+    await fireEvent.press(await preview("new story, open their stories"));
+    await fireEvent.press(await screen.findByRole("button", { name: en["stories.close"] }));
+    await fireEvent.press(await preview("new story, open their stories"));
+    await fireEvent.press(await screen.findByRole("button", { name: en["stories.next"] }));
+    await fireEvent.press(screen.getByRole("button", { name: en["stories.close"] }));
+    expect(await preview(after)).toBeOnTheScreen();
+    expect(screen.getByTestId(`story-${B}-ring`, { includeHiddenElements: true })).toHaveStyle({
+      borderWidth: ring,
+    });
+    expect(memory.count("GET /stories/following")).toBe(1);
+  },
+);
+
+it("draws a preview as new again for a newer story, and forgets an id no answer names", async () => {
+  const storage = memoryStorage();
+  storedOpened(storage)
+    .of(OWN)
+    .write(new Set(["s-old", "s-gone"]));
+  const memory = memoryApi(
+    { ...world(), stories: new Map([[B, [{ ...storyOf(B, 600), id: "s-old" }]]]) },
+    { storage },
+  );
+  await renderFeed(memory.api);
+  const preview = (label: string) =>
+    screen.findByRole("button", { name: `${inSentence(LONG_NAME)}, ${label}` });
+  expect(await preview("open their stories")).toBeOnTheScreen();
+  expect([...storedOpened(storage).of(OWN).read()]).toEqual(["s-old"]);
+  memory.world.stories.set(B, [{ ...storyOf(B, 600), id: "s-old" }, storyOf(B, 60)]);
+  await fireEvent.press(screen.getByRole("button", { name: en["feed.refresh"] }));
+  expect(await preview("new story, open their stories")).toBeOnTheScreen();
+  expect([...storedOpened(storage).of(OWN).read()]).toEqual([]);
 });
 
 it("reads the names of the first accounts of the row only, and of the next on request", async () => {

@@ -7,6 +7,7 @@ import { act, type ComponentType, type PropsWithChildren, type ReactNode } from 
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
+import { storedOpened } from "../stories/opened";
 import { ROUTES } from "../testing/routes";
 
 jest.mock("expo-localization", () => ({
@@ -250,6 +251,7 @@ describe("the cover while the session loads", () => {
         replace: async () => false,
       },
       progress: memoryProgress(),
+      opened: storedOpened(undefined),
       hub: {
         baseUrl: "https://hub.example",
         hubRootKey: new Uint8Array(),

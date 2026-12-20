@@ -609,7 +609,7 @@ describe("the profile step", () => {
     hub.profiles.set(account, { ...profile, bio: "Walks." });
 
     // The site's local storage was cleared, IndexedDB was not.
-    const cleared = { store: device.store, progress: memoryProgress() };
+    const cleared = { ...device, progress: memoryProgress() };
     await renderApp(cleared, hub);
     expect(await heading(en["recovery.title"])).toBeOnTheScreen();
     await fireEvent.press(await screen.findByRole("checkbox", { name: en["recovery.confirm"] }));

@@ -12,7 +12,9 @@ import { IDBFactory } from "fake-indexeddb";
 import { SessionController } from "../session/controller";
 import { IndexedDbSecretStore, OPEN_TIMEOUT_MS } from "../session/indexedDbStore";
 import { localStorageProgress } from "../session/progress";
+import { storedOpened } from "../stories/opened";
 import { fakeHub } from "../testing/fakeHub";
+import { memoryStorage } from "../testing/memoryStorage";
 import { environmentFor, newDevice } from "../testing/session";
 
 const bytes = (...values: number[]) => new Uint8Array(values);
@@ -312,5 +314,23 @@ describe("localStorageProgress", () => {
     const progress = localStorageProgress(refusing);
     progress.set("a1", "recovery");
     expect(progress.get("a1")).toBe("recovery");
+  });
+});
+
+describe("storedOpened", () => {
+  it("keeps the opened stories of one account, and nothing of it for another", () => {
+    const backing = memoryStorage();
+    storedOpened(backing)
+      .of("a1")
+      .write(new Set(["s1"]));
+    expect([...storedOpened(backing).of("a1").read()]).toEqual(["s1"]);
+    expect(storedOpened(backing).of("a2").read().size).toBe(0);
+    // Clearing another account touches nothing; a second account's write replaces the first's.
+    storedOpened(backing).clear("a2");
+    expect(storedOpened(backing).of("a1").read().size).toBe(1);
+    storedOpened(backing)
+      .of("a2")
+      .write(new Set(["s2"]));
+    expect(storedOpened(backing).of("a1").read().size).toBe(0);
   });
 });

@@ -427,6 +427,7 @@
   "commentMenu.deleted": "Kommentar gelöscht.",
   "storyRow.label": "Storys von Konten, denen du folgst",
   "storyRow.open": "{name}, Storys öffnen",
+  "storyRow.openNew": "{name}, neue Story, Storys öffnen",
   "storyRow.more": "Weitere Storys",
   "stories.open": "Storys",
   "stories.title": "Storys",

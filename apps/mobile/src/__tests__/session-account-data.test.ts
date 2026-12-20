@@ -71,9 +71,11 @@ async function signedInDevice(extras: EnvironmentExtras = {}, fetch?: FetchFunct
 }
 
 describe("deleting the account", () => {
-  it("ends signed out with the reason, keeps the root key, and stays so after a restart", async () => {
+  it("ends signed out with the reason, keeps the root key, forgets the opened stories, and stays so after a restart", async () => {
     const { device, hub, controller, state } = await signedInDevice();
+    state.api.openedStorage().write(new Set(["s1"]));
     await controller.deleteAccount();
+    expect(device.opened.of(state.account).read().size).toBe(0);
     expect(controller.getState()).toEqual({
       status: "signed_out",
       record: state.record,

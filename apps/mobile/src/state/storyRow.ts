@@ -4,7 +4,7 @@
 // the viewer reads and verifies an account's stories when the person opens
 // them.
 
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, StoryRowAccount } from "../session/controller";
 import type { Byline } from "./accountStores";
 
 /**
@@ -14,20 +14,23 @@ import type { Byline } from "./accountStores";
  */
 export const ROW_STEP = 12;
 
-export type StoryRowEntry = { readonly account: string; readonly byline: Byline };
+export type StoryRowEntry = StoryRowAccount & { readonly byline: Byline };
 
 export type StoryRowSnapshot = {
   /** The previews, in the hub's order, each with its byline. */
   readonly shown: readonly StoryRowEntry[];
   /** The accounts of the hub's answer not shown yet, in its order. */
-  readonly rest: readonly string[];
+  readonly rest: readonly StoryRowAccount[];
   /** Whether the bylines of the next accounts are being read. */
   readonly loadingMore: boolean;
 };
 
 const EMPTY: StoryRowSnapshot = { shown: [], rest: [], loadingMore: false };
 
-/** The one owner of the row. It keeps nothing about which stories were opened. */
+/**
+ * The one owner of the row. Which stories were opened is not its part:
+ * `OpenedStories` keeps that, and the screen joins the two.
+ */
 export class StoryRowStore {
   #snapshot = EMPTY;
   readonly #listeners = new Set<() => void>();
@@ -88,11 +91,11 @@ export class StoryRowStore {
     });
   }
 
-  async #entries(accounts: readonly string[]): Promise<StoryRowEntry[]> {
-    const bylines = await this.#bylines(accounts);
-    return accounts.map((account) => ({
-      account,
-      byline: bylines.get(account) ?? { kind: "unknown" },
+  async #entries(accounts: readonly StoryRowAccount[]): Promise<StoryRowEntry[]> {
+    const bylines = await this.#bylines(accounts.map(({ account }) => account));
+    return accounts.map((entry) => ({
+      ...entry,
+      byline: bylines.get(entry.account) ?? { kind: "unknown" },
     }));
   }
 
