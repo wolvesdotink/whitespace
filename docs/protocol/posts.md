@@ -185,7 +185,7 @@ A deletion statement that viewers and caches could verify would need:
 
 That last question has no good answer yet, see section 20. The media of a deleted post is a matter of storage section 20, question 4: its manifest has no expiry time, and version 1 of the storage protocol cannot end its leases early.
 
-A hub may also withhold a post that a moderator decided is no longer shown. It then answers for the post as for a deleted one, to every client, its author's included: a read and every list leave it out, a deletion request answers as for a post deleted before, and a publication of its id is refused with `post_deleted`. The hub keeps the post and its record, so that a later decision can lift the first.
+A hub may also withhold a post that a moderator decided is no longer shown. It then answers for the post as for a deleted one wherever it serves posts to everyone, also when its author asks there: a read and every list leave it out, a deletion request answers as for a post deleted before, and a publication of its id is refused with `post_deleted`. The hub keeps the post and its record, so that a later decision can lift the first. It serves both to the author alone, at an address of its own, by a request a device key of the author's account signs, with the id of the decision's case, so that the author can see which post the statement of reasons ([moderation](moderation.md) section 6) names. The author's device verifies them by section 11, as any post.
 
 ## 6. Encoding and signatures
 

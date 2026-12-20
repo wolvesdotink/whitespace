@@ -186,7 +186,9 @@ async fn remove(site: &Site, case: [u8; 16], id: &str, creator: &Creator) {
 /// modules that ask for published posts, as a deletion would, and the hub
 /// keeps the post with its manifest: through the event of a decision an
 /// earlier version recorded, and through `PublishedPosts::withhold`, which
-/// then finds it withheld and changes nothing. A deleted post is not
+/// then finds it withheld and changes nothing. Its author alone reads it
+/// at `GET /posts/withheld/{post_id}`, which serves no published, deleted
+/// or unknown post and none withheld for its key. A deleted post is not
 /// withheld.
 #[sqlx::test(migrations = false)]
 async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
@@ -202,10 +204,16 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
         vec![images[0].block(AspectRatio::Portrait4x5, "")],
     );
     let id = post_id(&envelope);
-    site.publish(&quill, &envelope)
-        .await
-        .assert_status(StatusCode::CREATED);
+    let record = site.publish(&quill, &envelope).await;
+    record.assert_status(StatusCode::CREATED);
     let post = ContentId::from_text(&id).unwrap_or_else(|err| panic!("{err}"));
+    let unknown = site.withheld(Some(reader), &post_id(b"unknown")).await;
+    unknown.assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    assert_eq!(
+        site.withheld(Some(quill.account), &id).await,
+        unknown,
+        "published"
+    );
     let published = || async {
         let mut tx = site
             .pool
@@ -238,7 +246,27 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
         );
         assert!(site.feed(reader, "").await.post_ids().is_empty());
         assert_eq!(published().await, (None, 0));
-        // To its author too it looks deleted, and it stays as it is.
+        // Only its author reads it, as published, with the first case.
+        let read = site.withheld(Some(quill.account), &id).await;
+        let body = read.assert_status(StatusCode::OK);
+        assert_eq!(unb64(body["post"].as_str().unwrap_or_default()), envelope);
+        assert_eq!(read.record(), record.record());
+        assert_eq!(
+            unb64(body["manifest"].as_str().unwrap_or_default()),
+            manifest
+        );
+        assert_eq!(body["case_id"], hex(&[1; 16]));
+        assert_eq!(read.header("cache-control"), Some("no-store"));
+        assert_eq!(
+            site.withheld(Some(reader), &id).await,
+            unknown,
+            "another account"
+        );
+        let unsigned = site.withheld(None, &id).await;
+        unsigned.assert_status(StatusCode::UNAUTHORIZED);
+        assert_eq!(unsigned, site.withheld(None, &post_id(b"unknown")).await);
+        // To its author it looks deleted on every other route, and it stays
+        // as it is.
         site.delete(quill.account, &id)
             .await
             .assert_status(StatusCode::NO_CONTENT);
@@ -261,8 +289,21 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
     site.delete(quill.account, &post_id(&deleted))
         .await
         .assert_status(StatusCode::NO_CONTENT);
-    let deleted = ContentId::from_text(&post_id(&deleted)).unwrap_or_else(|err| panic!("{err}"));
+    let deleted_id = post_id(&deleted);
+    let deleted = ContentId::from_text(&deleted_id).unwrap_or_else(|err| panic!("{err}"));
     assert!(!withhold(&site, deleted, [3; 16]).await);
+    assert_eq!(
+        site.withheld(Some(quill.account), &deleted_id).await,
+        unknown,
+        "deleted"
+    );
+    // A key revoked at or before its receipt time withholds it for its keys.
+    site.revoke_at(quill.key_id(), START).await;
+    assert_eq!(
+        site.withheld(Some(quill.account), &id).await,
+        unknown,
+        "revoked"
+    );
 }
 
 /// Withholds `post` for `case` through `PublishedPosts`, as a decision

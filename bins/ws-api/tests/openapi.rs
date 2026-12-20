@@ -369,6 +369,12 @@ fn documents_the_posts_routes() {
             true,
             &["200", "400", "401", "410", "413", "429", "500", "503"][..],
         ),
+        (
+            "/posts/withheld/{post_id}",
+            "get",
+            true,
+            &["200", "400", "401", "404", "413", "429", "500", "503"][..],
+        ),
     ];
     let posts: usize = paths
         .as_object()
