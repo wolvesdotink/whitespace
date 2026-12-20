@@ -116,10 +116,8 @@ pub enum CommentReason {
     DemeaningLanguage,
     /// Threatens harm.
     Threat,
-    /// An unwanted sexual remark about a person.
+    /// A sexual remark about a person.
     SexualRemark,
-    /// Promotion or repetition unrelated to the post.
-    Spam,
 }
 
 impl From<ReviewReason> for CommentReason {
@@ -130,7 +128,6 @@ impl From<ReviewReason> for CommentReason {
             ReviewReason::DemeaningLanguage => Self::DemeaningLanguage,
             ReviewReason::Threat => Self::Threat,
             ReviewReason::SexualRemark => Self::SexualRemark,
-            ReviewReason::Spam => Self::Spam,
         }
     }
 }

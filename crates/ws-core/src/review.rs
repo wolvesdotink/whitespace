@@ -21,21 +21,18 @@ pub enum ReviewReason {
     DemeaningLanguage,
     /// Threatens harm.
     Threat,
-    /// An unwanted sexual remark about a person.
+    /// A sexual remark about a person.
     SexualRemark,
-    /// Promotion or repetition unrelated to the post.
-    Spam,
 }
 
 impl ReviewReason {
     /// Every reason, in the order of the specification.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::PersonalAttack,
         Self::Mockery,
         Self::DemeaningLanguage,
         Self::Threat,
         Self::SexualRemark,
-        Self::Spam,
     ];
 
     /// The stable code the hub stores and the client reads.
@@ -46,7 +43,6 @@ impl ReviewReason {
             Self::DemeaningLanguage => "demeaning_language",
             Self::Threat => "threat",
             Self::SexualRemark => "sexual_remark",
-            Self::Spam => "spam",
         }
     }
 
@@ -129,6 +125,7 @@ mod tests {
             assert_eq!(reason.to_string(), reason.code());
         }
         assert_eq!(ReviewReason::from_code("rude"), None);
-        assert_eq!(ReviewReason::from_code("Spam"), None);
+        assert_eq!(ReviewReason::from_code("Threat"), None);
+        assert_eq!(ReviewReason::from_code("spam"), None);
     }
 }

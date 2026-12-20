@@ -40,7 +40,7 @@ CREATE TABLE comments (
     record bytea,
     media_key_id bytea CHECK (octet_length(media_key_id) = 32),
     reason text CHECK (reason IN ('personal_attack', 'mockery', 'demeaning_language',
-                                  'threat', 'sexual_remark', 'spam')),
+                                  'threat', 'sexual_remark')),
     position bigint CHECK (position > 0),
     published_at bigint CHECK (published_at >= received_at),
     replaces bytea CHECK (octet_length(replaces) = 33),

@@ -75,7 +75,7 @@ The codes that a post also has mean the same as for a post, so a client handles 
 | `held` | Held, with a reason; it stays unpublished | Sees it, with the reason | Nothing | Nothing |
 | deleted | The writer deleted or replaced it; only the id and the post stay, so the id is never accepted again | Nothing (404) | Nothing | Nothing |
 
-The reasons are a closed set about manner, never about opinion: `personal_attack`, `mockery`, `demeaning_language`, `threat`, `sexual_remark`, `spam` (section 11.1 of the protocol). The app shows each in the writer's language. The reviewer's own words never reach the writer.
+The reasons are a closed set about manner, never about opinion: `personal_attack`, `mockery`, `demeaning_language`, `threat`, `sexual_remark` (section 11.1 of the protocol, with a sentence for each in English and German). The app shows each in the writer's language. The reviewer's own words never reach the writer.
 
 The post's list is unsigned and the same for every caller, the post's author included; `tests/privacy.rs` checks it. The module stores nothing about who reads what: a read is a query and nothing else, and `tests/privacy.rs` checks that reads change no row. No log line names a comment, a post or an account; `bins/ws-api/tests/comment_logs.rs` captures every line at `TRACE` and searches it.
 
@@ -124,6 +124,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | The post's author's count | Not yet: no screen needs it | A total for the author, like likes: one more row to keep exact under deletions, for no reader yet |
 | A waiting comment of a writer who is no longer in good standing | Never reviewed; postponed by an hour, removed by the deletion handler | Reviewing it: the reviewer would read text that is about to be erased |
 | Sending a comment the hub holds | 200 with its state now and the first receipt time | 409: a retry after a lost answer must succeed |
+| Reasons | Five codes about manner, each something a reviewer can see in the text alone. No reason for promotion or repetition: that is purpose, not manner, and belongs to rate limits and later to reporting | `off_topic_promotion`, or `spam`: the reviewer would judge the writer's intent from one text |
 | Rate limit | `comment_write`: 20 per 10 minutes per account, for sending and deleting | The posts' class: a comment costs a review, a post does not |
 | Author removal of a comment | Not here. The data needs no change for it: a removal would be a state with a reason set by the post's author, and the writer keeps seeing it | A separate table: two places to look for one comment |
 

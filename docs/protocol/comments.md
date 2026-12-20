@@ -233,7 +233,7 @@ None of these are signed, and a viewer MUST NOT read them as part of what the wr
 
 ### 11.1 Decision: reasons come from a closed set
 
-A reason is a code about the manner of a comment, not its opinion:
+A reason is a code about the manner of a comment, not its opinion. Each describes what a reviewer can see in the text alone:
 
 | Code | Meaning |
 |---|---|
@@ -241,12 +241,27 @@ A reason is a code about the manner of a comment, not its opinion:
 | `mockery` | mocks or belittles |
 | `demeaning_language` | demeaning words about a person or a group |
 | `threat` | threatens harm |
-| `sexual_remark` | an unwanted sexual remark about a person |
-| `spam` | promotion or repetition unrelated to the post |
+| `sexual_remark` | a sexual remark about a person |
+
+The client shows each code in the writer's language, as a sentence that describes the comment and does not accuse its writer. These are the sentences for English and German; a client may word them differently in the same spirit:
+
+| Code | English | German |
+|---|---|---|
+| `personal_attack` | This comment reads as an attack on a person rather than an answer to what they said or showed. | Dieser Kommentar liest sich wie ein Angriff auf eine Person statt wie eine Antwort auf das, was sie gesagt oder gezeigt hat. |
+| `mockery` | This comment reads as mocking or belittling. | Dieser Kommentar liest sich spöttisch oder herabsetzend. |
+| `demeaning_language` | This comment uses words that demean a person or a group. | Dieser Kommentar enthält Worte, die eine Person oder eine Gruppe herabwürdigen. |
+| `threat` | This comment reads as a threat. | Dieser Kommentar liest sich wie eine Drohung. |
+| `sexual_remark` | This comment contains a sexual remark about a person. | Dieser Kommentar enthält eine sexuelle Bemerkung über eine Person. |
 
 The client shows each code in the writer's language. The hub never passes text that a model wrote to the writer: the reviewer answers with a code, and an answer outside the set is a failed review, not a verdict.
 
 Rejected alternative: the reviewer's own words. They would come in one language, could say anything, and could repeat or quote what the review refused.
+
+### 11.2 Decision: no reason for promotion or repetition
+
+Whether a comment promotes something, or repeats what its writer already said elsewhere, is a question of purpose and of the writer's other comments, not of the manner of one text. A reviewer that reads one comment's text is the wrong judge of it. Rate limits bound repetition today, and reporting will handle promotion when it comes.
+
+Rejected alternative: a reason `off_topic_promotion` in the closed set. It would ask the reviewer about the writer's intent, which it cannot see, and would send back comments that only mention a product or a link in good faith.
 
 ## 12. Revocation and time
 
