@@ -129,15 +129,18 @@ describe("PillButton on the web", () => {
     expect(pill.textContent).toBe("Show entries");
   });
 
-  it("refuses a name without its label's words", async () => {
-    // React reports the error of the render too.
-    const quiet = jest.spyOn(console, "error").mockImplementation(() => {});
-    await expect(
-      show(
+  it("still shows with a name that lacks its label's words, and warns in development", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const pill = await show(
         <PillButton testID="pill" label="Show entries" name="October 2025" onPress={() => {}} />,
-      ),
-    ).rejects.toThrow("PillButton");
-    quiet.mockRestore();
+      );
+      expect(pill.textContent).toBe("Show entries");
+      expect(pill.getAttribute("aria-label")).toBe("October 2025");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Show entries"));
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("stays a button without an address when it acts in place", async () => {

@@ -11,8 +11,9 @@ type PillButtonCommon = {
   /**
    * What screen readers hear, when it says more than the label, such as
    * which month a toggle opens. It holds the label's words as they show,
-   * so speech input finds the button by what it shows; a name without
-   * them throws.
+   * so speech input finds the button by what it shows. The app checks its
+   * pairs of messages in its tests; a name without the label's words only
+   * warns, in development, and never stops the screen.
    */
   name?: string;
   /**
@@ -60,8 +61,8 @@ export function PillButton(props: PillButtonProps) {
     testID,
     ref,
   } = props;
-  if (!name.includes(label)) {
-    throw new Error(`PillButton "${label}" has a name without its label's words.`);
+  if (__DEV__ && !name.includes(label)) {
+    console.warn(`PillButton "${label}" has a name without its label's words.`);
   }
   const theme = useTheme();
   const surface = useSurface();

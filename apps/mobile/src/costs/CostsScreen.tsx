@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
+import { NAMED_LABELS } from "../i18n/namedLabels";
 import {
   Timeline,
   type TimelineItem,
@@ -242,6 +243,7 @@ function MonthPanel({
   const theme = useTheme();
   const money = (amount: CostMonth["cost"]) => formatMoney(intl.locale, amount);
   const name = formatMonth(intl, month.month);
+  const toggleMessages = NAMED_LABELS[open ? "hideEntries" : "showEntries"];
   // React Native's types do not name `aria-level`, which react-native-web
   // reads to make the heading an `h2`.
   const level: Record<string, unknown> = { "aria-level": 2 };
@@ -292,12 +294,9 @@ function MonthPanel({
       </View>
       <View style={{ flexDirection: "row" }}>
         <PillButton
-          label={intl.formatMessage({ id: open ? "costs.hideEntered" : "costs.showEntered" })}
+          label={intl.formatMessage({ id: toggleMessages.label })}
           // A screen reader hears which month the entries are of.
-          name={intl.formatMessage(
-            { id: open ? "costs.hideEnteredName" : "costs.showEnteredName" },
-            { month: name },
-          )}
+          name={intl.formatMessage({ id: toggleMessages.name }, { month: name })}
           onPress={onToggle}
           expanded={open}
         />
