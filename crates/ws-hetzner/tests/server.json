@@ -9,7 +9,9 @@
     "floating_ips": [],
     "firewalls": [{ "id": 103, "status": "applied" }]
   },
-  "private_net": [{ "network": 104, "ip": "10.0.1.2", "alias_ips": [], "mac_address": "86:00:00:00:00:01" }],
+  "private_net": [
+    { "network": 104, "ip": "10.0.1.2", "alias_ips": [], "mac_address": "86:00:00:00:00:01" }
+  ],
   "server_type": {
     "id": 105,
     "name": "cpx22",
@@ -18,13 +20,15 @@
     "memory": 4.0,
     "disk": 80,
     "deprecated": false,
-    "prices": [{
-      "location": "fsn1",
-      "price_hourly": { "net": "0.0100", "gross": "0.0119" },
-      "price_monthly": { "net": "6.0000", "gross": "7.1400" },
-      "included_traffic": 21990232555520,
-      "price_per_tb_traffic": { "net": "1.0000", "gross": "1.1900" }
-    }],
+    "prices": [
+      {
+        "location": "fsn1",
+        "price_hourly": { "net": "0.0100", "gross": "0.0119" },
+        "price_monthly": { "net": "6.0000", "gross": "7.1400" },
+        "included_traffic": 21990232555520,
+        "price_per_tb_traffic": { "net": "1.0000", "gross": "1.1900" }
+      }
+    ],
     "storage_type": "local",
     "cpu_type": "shared",
     "architecture": "x86"
