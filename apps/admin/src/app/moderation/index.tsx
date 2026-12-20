@@ -1,0 +1,88 @@
+import { Notice, Panel, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
+import { router } from "expo-router";
+import { type ComponentRef, useEffect, useRef } from "react";
+import { useIntl } from "react-intl";
+import { type Pressable, View } from "react-native";
+import { useText } from "../../i18n";
+import { useQueue } from "../../moderation/queue";
+import { caseRow } from "../../moderation/words";
+import { Heading } from "../../screens/Heading";
+
+/**
+ * The queue: the open cases in the hub's order, which this screen keeps.
+ * The sentence about the staff log stands once, above the rows, so it is
+ * read before the first case opens and not repeated on every row.
+ */
+export default function Queue() {
+  const t = useText();
+  const intl = useIntl();
+  const theme = useTheme();
+  const { queue, reload, more, takeLeft } = useQueue();
+  const rows = useRef(new Map<string, ComponentRef<typeof Pressable>>());
+  // Back from a case, focus goes to its row, after the heading took it.
+  useEffect(() => {
+    const left = takeLeft();
+    if (left !== null) webElement(rows.current.get(left))?.focus();
+  }, [takeLeft]);
+  return (
+    <>
+      <Heading>{t("moderation.title")}</Heading>
+      <Text>{t("moderation.logged")}</Text>
+      {queue.kind !== "refused" && (
+        <View style={{ alignItems: "flex-start" }}>
+          <PillButton
+            label={t("moderation.reload")}
+            onPress={reload}
+            disabled={queue.kind === "loading"}
+          />
+        </View>
+      )}
+      {queue.kind === "loading" && <Text>{t("loading")}</Text>}
+      {queue.kind === "refused" && (
+        <Notice
+          text={t(queue.refusal)}
+          action={{ label: t("moderation.retry"), onPress: reload }}
+        />
+      )}
+      {queue.kind === "ready" && queue.cases.length === 0 && <Text>{t("moderation.empty")}</Text>}
+      {queue.kind === "ready" && queue.cases.length > 0 && (
+        <Panel>
+          <View role="list" testID="cases" style={{ gap: theme.space.sm }}>
+            {queue.cases.map((summary) => (
+              <View key={summary.case_id} role="listitem" style={{ alignItems: "flex-start" }}>
+                <PillButton
+                  ref={(row) => {
+                    if (row === null) rows.current.delete(summary.case_id);
+                    else rows.current.set(summary.case_id, row);
+                  }}
+                  testID={`case-${summary.case_id}`}
+                  role="link"
+                  href={`/moderation/${summary.case_id}`}
+                  onPress={() =>
+                    router.navigate({
+                      pathname: "/moderation/[caseId]",
+                      params: { caseId: summary.case_id },
+                    })
+                  }
+                  label={caseRow(intl, summary)}
+                />
+              </View>
+            ))}
+          </View>
+        </Panel>
+      )}
+      {queue.kind === "ready" && queue.more !== "idle" && queue.more !== "loading" && (
+        <Notice text={t(queue.more)} />
+      )}
+      {queue.kind === "ready" && queue.next !== null && (
+        <View style={{ alignItems: "flex-start" }}>
+          <PillButton
+            label={t("moderation.more")}
+            onPress={more}
+            disabled={queue.more === "loading"}
+          />
+        </View>
+      )}
+    </>
+  );
+}
