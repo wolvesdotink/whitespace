@@ -7,9 +7,9 @@
 //! 10, with its own clock as now and as the publication time P, signs the
 //! publication record of the posts protocol with P through the
 //! [`ws_core::HubRecordSigner`], and serves both exactly as stored until
-//! the story ends at P plus 86400 seconds. From then on no route serves
-//! the story or its record, whatever the worker's task has done; the task
-//! removes ended rows. Image stories are refused: they need the media
+//! the story ends at P plus 86400 seconds. From then on no route but the
+//! owner's own export serves the story or its record, whatever the
+//! worker's task has done; the task removes ended rows. Image stories are refused: they need the media
 //! manifest and the media gate, a later change.
 //!
 //! The module reads key standings and the hub clock through
@@ -62,7 +62,8 @@ pub use routes::{
 pub use store::MAX_LIVE_STORIES;
 
 /// How long the task that removes ended stories waits between rounds. An
-/// ended story's row stays at most this long after its end, unserved.
+/// ended story's row stays about this long after its end while the worker
+/// runs, served only in its owner's export.
 pub const REMOVAL_INTERVAL: Duration = Duration::from_secs(300);
 
 /// The stories module.

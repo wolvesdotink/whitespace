@@ -525,7 +525,7 @@ The stories module in `crates/modules/stories` publishes, serves and deletes tex
 | `DELETE /stories/{story_id}` | yes | Deletes a story of the caller. Idempotent. The story id is never published again |
 | `GET /stories/by-account/{account}` | no | The account's live stories, newest first, at most 50 |
 
-The hub checks a story by section 10 with its own clock as the publication time, and signs the publication record of posts with the hub media key in the same transaction. A story ends 24 hours after that time: from then on no route serves it or its record, and a task of `ws-worker` removes its row at its next round, every five minutes. The answer carries the signed directory answers a viewer needs, as for posts, and no count. Image stories are refused until the hub checks their media. `crates/modules/stories/README.md` lists each decision and why.
+The hub checks a story by section 10 with its own clock as the publication time, and signs the publication record of posts with the hub media key in the same transaction. A story ends 24 hours after that time: from then on no route but the owner's own export serves it or its record, and a task of `ws-worker` removes its row at its next round, every five minutes. The answer carries the signed directory answers a viewer needs, as for posts, and no count. Image stories are refused until the hub checks their media. `crates/modules/stories/README.md` lists each decision and why.
 
 ## Costs
 

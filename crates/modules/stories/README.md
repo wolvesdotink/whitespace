@@ -73,9 +73,9 @@ The hub clock never goes back, so P never decreases. A revocation of the signing
 
 A story ends at E, P plus 86400 seconds. Every read compares E with a reading of the hub clock and serves a story only while the clock is before E, so the end does not depend on the worker. A retry from E on gets `expired`.
 
-The task `remove_ended` of `ws-worker` removes the row of every story that has ended, deleted or not, every five minutes (`REMOVAL_INTERVAL`), in transactions of at most 100 rows. So a story's envelope and record stay on the hub at most about five minutes past E, served to nobody, and the export holds them in that time. After the task ran, the hub keeps nothing of the story.
+The task `remove_ended` of `ws-worker` removes the row of every story that has ended, deleted or not, every five minutes (`REMOVAL_INTERVAL`), in transactions of at most 100 rows. So a story's envelope and record stay on the hub about five minutes past E when the worker runs, and longer when it does not. In that time no route serves them but the owner's own export. After the task ran, the hub keeps nothing of the story.
 
-A story id that ended or was deleted is never published again, also after its row is gone. A publication needs P less than 300 seconds after the story's created at (section 8.3), and created at lies at most 300 seconds after the P it was first published at, so from E on every publication of the same envelope is refused with `expired`. Until E, the row of a deleted story keeps its id, its account and P, and refuses it with `story_deleted`.
+A story id that ended or was deleted is never published again, also after its row is gone. A publication needs P less than 300 seconds after the story's created at (section 8.3), and created at lies at most 300 seconds after the P it was first published at, so from E on every publication of the same envelope is refused: with `expired`, or with `story_deleted` while the row of a deleted story is still there. Until the worker removes it, the row of a deleted story keeps its id, its account and P.
 
 ## Account deletion and export
 
@@ -100,7 +100,7 @@ These are the choices of the first version. The project owner may change any of 
 | Size of the read | The 50 newest live stories, no pages | Pages with cursors: an account that publishes more than 50 stories a day is rare, and the cap bounds an answer the rate limit would let reach megabytes |
 | What the hub keeps | The envelope, its signer, the record and P, until E plus at most five minutes | The publication request, which posts keep (posts section 12.2): section 10 of the stories protocol asks for a signed request, not for keeping it, and the plan asks to keep nothing of a story after its end |
 | A deleted story's row | Kept until E, without envelope and record | Removing it at once: the id could be published again until E. Keeping it for good: the freshness rule refuses the id from E on |
-| What the export holds | Every row the module still holds, live, ended before the worker's round, or deleted | Live stories only: the export has no hub clock, and the person should get every record the hub holds about them |
+| What the export holds | Every row the module still holds, live, ended before the worker's round, or deleted. This is the one route that serves a story after its end, to its owner alone, and section 10 of the stories protocol names it among its exceptions | Live stories only: the export has no hub clock, and the person should get every record the hub holds about them |
 | Signer and verification | `Signed<Story>::verify_for_publication` in ws-protocol, which shares steps 5 to 12 with the viewer's `verify_bytes` | Signing a record first and verifying it as a viewer: the hub would sign records it then throws away |
 | Events | None | A `stories.story_published` event: nothing subscribes, and a story's end needs no event |
 | Directory answers | The same retry rule as posts and comments, with the code copied from them | Moving it to ws-core: the three copies differ in what they check, and a shared one would need a trait for what a page holds |

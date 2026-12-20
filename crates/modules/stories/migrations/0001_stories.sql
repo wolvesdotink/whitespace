@@ -3,8 +3,8 @@
 -- clock of the identity module, the clock that also dates revocations.
 --
 -- A story ends at published_at plus 86400 (section 8 of
--- docs/protocol/stories.md). From then on no route serves the row, and the
--- worker's task removes it. A deleted story keeps its row, without its
+-- docs/protocol/stories.md). From then on no route but the
+-- owner's own export serves the row, and the worker's task removes it. A deleted story keeps its row, without its
 -- envelope and record, until the same time: its id must not be published
 -- again, and from its end on the freshness rule of section 8.3 refuses it
 -- without a row (see the crate README).
