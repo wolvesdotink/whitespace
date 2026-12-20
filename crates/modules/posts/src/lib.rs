@@ -184,7 +184,6 @@ mod error;
 pub mod events;
 mod export;
 mod hooks;
-mod keys;
 pub mod ordering;
 mod routes;
 mod store;
@@ -210,11 +209,11 @@ use ws_protocol::{AccountId, ContentId};
 use crate::env::Env;
 
 pub use error::Code;
-pub use keys::HubMediaKey;
 pub use routes::{
     BODY_LIMIT_BYTES, DEFAULT_PAGE_LIMIT, FeedPage, MAX_PAGE_LIMIT, NO_STORE, NewPost, PostPage,
     PostView, PublishedView,
 };
+pub use ws_core::HubMediaKey;
 
 /// The posts module.
 #[derive(Default)]

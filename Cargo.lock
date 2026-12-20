@@ -3975,7 +3975,9 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+ "ws-crypto",
  "ws-protocol",
+ "zeroize",
 ]
 
 [[package]]
@@ -4135,7 +4137,6 @@ dependencies = [
  "ws-core",
  "ws-crypto",
  "ws-protocol",
- "zeroize",
 ]
 
 [[package]]

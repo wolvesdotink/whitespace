@@ -21,7 +21,8 @@
 //!   declares for each route, which the API server limits by, and
 //!   [`RateLimited`], the refusal of every rate limit.
 //! - [`HubDirectory`]: how a module gets the signed answers of the key
-//!   directory module for what it serves.
+//!   directory module for what it serves. [`HubMediaKey`]: the key that
+//!   signs the records of posts and comments.
 //! - [`erase_account`] and [`AccountDeleted`]: account deletion through
 //!   the outbox. Every module removes its data about a deleted account in
 //!   a handler. [`PostDeleted`] tells the modules that keep records about
@@ -31,6 +32,9 @@
 //!   header with the hub directory key that the directory module holds.
 //! - [`migrate`](crate::migrate()): each module owns the Postgres schema
 //!   named after it and migrates it independently of the others.
+//! - [`CommentReviewer`]: how the comments module asks a reviewer about
+//!   the manner of a comment, which the binaries hand it.
+//! - [`Task`]: a loop a module runs in the worker beside the dispatcher.
 //! - [`UsageRecorded`]: how a source of cost, such as the hub's storage
 //!   provider, reports usage to the costs module without depending on it.
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
@@ -107,12 +111,15 @@ mod error;
 mod event;
 mod export;
 mod limit;
+mod media_key;
 mod migrate;
 mod module;
 mod name;
 mod posts;
 mod problem;
 mod records;
+mod review;
+mod task;
 mod usage;
 
 pub use auth::{
@@ -133,6 +140,7 @@ pub use limit::{
     AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, RATE_LIMITED, RateLimited, UnknownLimitClass,
     classify, limited, operation_class, operations,
 };
+pub use media_key::HubMediaKey;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
@@ -144,6 +152,8 @@ pub use records::{
     LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, ObjectHints, PublishedPosts,
     RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
 };
+pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
+pub use task::Task;
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,
     format_day, parse_amount, parse_day,

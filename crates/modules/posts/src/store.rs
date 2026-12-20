@@ -286,9 +286,9 @@ use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::events::{PostDeleted, PostPublished};
 use crate::hooks::hook;
-use crate::keys::HubMediaKey;
 use crate::ordering::{OrderingInput, PostAttributes, Rule};
 use crate::text;
+use ws_core::HubMediaKey;
 
 /// The first key of every advisory lock of this module, "post" in ASCII.
 /// The second key comes from the post id, see [`post_lock_key`]. Other

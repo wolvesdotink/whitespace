@@ -1,5 +1,6 @@
 //! The hub media key: the ML-DSA-65 key that signs publication records
-//! (section 12.5 of `docs/protocol/posts.md`).
+//! (section 12.5 of `docs/protocol/posts.md`) and comment records
+//! (section 7 of `docs/protocol/comments.md`).
 
 use std::fmt;
 
@@ -7,25 +8,24 @@ use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_protocol::{KeyId, UnixTime};
 use zeroize::Zeroizing;
 
-use crate::text;
-
 /// The current hub media key. The binary builds it from its configuration
 /// and puts it into the app state with
-/// [`AppState::with_extension`](ws_core::AppState::with_extension). The
-/// module signs every new publication record with it. A route that would
-/// sign and finds no key in the state answers 500 and logs the wiring
-/// mistake.
+/// [`AppState::with_extension`](crate::AppState::with_extension). The
+/// posts module signs every new publication record with it, the comments
+/// module every comment record. A route that would sign and finds no key
+/// in the state answers 500 and logs the wiring mistake.
 ///
 /// The key comes from a 32-byte seed, the seed of FIPS 204 key generation.
 /// The seed is the secret: whoever holds it can sign records. Neither
-/// `Debug` nor any error of this crate shows it, and its memory is cleared
+/// `Debug` nor any error of a module shows it, and its memory is cleared
 /// when the key is dropped. A clone generates the key again from the seed.
 ///
 /// The binary also sets the key's signing window, from the certificates
 /// the hub root key signed for it (section 6 of
 /// `docs/protocol/directory.md`): the hub clock times at which a verifier
 /// accepts the key. A publication whose publication time falls outside the
-/// window is refused with 503 `hub_key_unusable` instead of signed. A key
+/// window is refused with 503 `hub_key_unusable` instead of signed, and
+/// so is a comment received outside it. A key
 /// without a window, as tests build it, may sign at any time.
 pub struct HubMediaKey {
     seed: Zeroizing<[u8; SIGNING_SEED_LEN]>,
@@ -58,16 +58,20 @@ impl HubMediaKey {
 
     /// Checks that the key may sign at `at`, by the hub clock. The error
     /// names the key and the reason, for the log.
-    pub(crate) fn check_signing(&self, at: UnixTime) -> Result<(), String> {
+    ///
+    /// # Errors
+    ///
+    /// The reason, if `at` lies outside the signing window.
+    pub fn check_signing(&self, at: UnixTime) -> Result<(), String> {
         match self.window {
             Some((from, _)) if at < from => Err(format!(
                 "the hub media key {} is certified only from {}",
-                text::hex(self.key_id().as_bytes()),
+                hex(self.key_id().as_bytes()),
                 from.as_secs()
             )),
             Some((_, until)) if at >= until => Err(format!(
                 "the certificates of the hub media key {} let it sign only until {}",
-                text::hex(self.key_id().as_bytes()),
+                hex(self.key_id().as_bytes()),
                 until.as_secs()
             )),
             _ => Ok(()),
@@ -78,7 +82,7 @@ impl HubMediaKey {
     /// `text` is not that.
     pub fn from_seed_hex(text: &str) -> Option<Self> {
         let mut seed = Zeroizing::new([0u8; SIGNING_SEED_LEN]);
-        text::parse_hex_into(text.as_bytes(), &mut seed).then(|| Self::from_seed(&seed))
+        parse_hex_into(text.as_bytes(), &mut seed).then(|| Self::from_seed(&seed))
     }
 
     /// A key from a fresh random seed. For tests and local development.
@@ -101,7 +105,9 @@ impl HubMediaKey {
         KeyId::of(self.key.verifying_key())
     }
 
-    pub(crate) fn signing_key(&self) -> &SigningKey {
+    /// The signing key, for a module that signs a record after
+    /// [`check_signing`](Self::check_signing) passed.
+    pub fn signing_key(&self) -> &SigningKey {
         &self.key
     }
 }
@@ -118,9 +124,39 @@ impl Clone for HubMediaKey {
 impl fmt::Debug for HubMediaKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HubMediaKey")
-            .field("key_id", &text::hex(self.key_id().as_bytes()))
+            .field("key_id", &hex(self.key_id().as_bytes()))
             .finish_non_exhaustive()
     }
+}
+
+/// Lowercase hex of `bytes`, for log lines.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Parses exactly `2 * N` lowercase hex digits into `out`, in place, and
+/// returns whether `text` was that. The seed decodes into memory the
+/// caller clears, with no copy on the way, also when the text is
+/// malformed.
+fn parse_hex_into<const N: usize>(text: &[u8], out: &mut [u8; N]) -> bool {
+    fn digit(c: u8) -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c.wrapping_sub(b'0')),
+            b'a'..=b'f' => Some(c.wrapping_sub(b'a').wrapping_add(10)),
+            _ => None,
+        }
+    }
+    if text.len() != N.saturating_mul(2) {
+        return false;
+    }
+    let (pairs, _) = text.as_chunks::<2>();
+    for (byte, &[high, low]) in out.iter_mut().zip(pairs) {
+        match (digit(high), digit(low)) {
+            (Some(high), Some(low)) => *byte = (high << 4) | low,
+            _ => return false,
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -163,7 +199,7 @@ mod tests {
         assert!(key.check_signing(t(101)).is_ok());
         assert!(key.check_signing(t(199)).is_ok());
         let err = key.check_signing(t(200)).unwrap_err();
-        assert!(err.contains(&text::hex(key.key_id().as_bytes())), "{err}");
+        assert!(err.contains(&hex(key.key_id().as_bytes())), "{err}");
         assert!(key.check_signing(t(201)).is_err());
 
         let top = HubMediaKey::from_seed(&[0x0f; 32]).with_signing_window(t(0), UnixTime::NEVER);

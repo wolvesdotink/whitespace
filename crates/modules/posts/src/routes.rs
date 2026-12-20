@@ -37,10 +37,10 @@ use ws_protocol::{AccountId, ContentId, KeyId};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
-use crate::keys::HubMediaKey;
 use crate::ordering::Rule;
 use crate::store::{self, Eligibility, Outcome, Served};
 use crate::text;
+use ws_core::HubMediaKey;
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the

@@ -17,6 +17,8 @@ use crate::records::{
     AccountStanding, FollowGraph, HubDirectory, KeyDirectory, KeyRecords, ManifestRecords,
     ManifestUsers, PublishedPosts,
 };
+use crate::review::CommentReviewer;
+use crate::task::Task;
 use crate::{Error, dispatch};
 
 /// Shared state for route handlers and event handlers.
@@ -43,6 +45,7 @@ pub struct AppState {
     manifest_users: Option<Arc<dyn ManifestUsers>>,
     published_posts: Option<Arc<dyn PublishedPosts>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
+    comment_reviewer: Option<Arc<dyn CommentReviewer>>,
     extensions: Arc<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
 }
 
@@ -63,6 +66,7 @@ impl AppState {
             manifest_users: None,
             published_posts: None,
             hub_directory: None,
+            comment_reviewer: None,
             extensions: Arc::default(),
         }
     }
@@ -135,6 +139,12 @@ impl AppState {
         self
     }
 
+    /// Sets the reviewer of comments. Without one, comments wait.
+    pub fn with_comment_reviewer(mut self, reviewer: impl CommentReviewer) -> Self {
+        self.comment_reviewer = Some(Arc::new(reviewer));
+        self
+    }
+
     /// Adds `value`, found again by its type with [`AppState::extension`].
     /// It replaces an earlier value of the same type. A module defines the
     /// type, so that only it and the binary that sets the value name it.
@@ -203,6 +213,11 @@ impl AppState {
         self.hub_directory.as_deref()
     }
 
+    /// The reviewer of comments, if one is set.
+    pub fn comment_reviewer(&self) -> Option<&dyn CommentReviewer> {
+        self.comment_reviewer.as_deref()
+    }
+
     /// The extension of type `T`, if one is set.
     pub fn extension<T: Any + Send + Sync>(&self) -> Option<&T> {
         self.extensions
@@ -225,6 +240,7 @@ impl fmt::Debug for AppState {
             .field("manifest_users", &self.manifest_users.is_some())
             .field("published_posts", &self.published_posts.is_some())
             .field("hub_directory", &self.hub_directory.is_some())
+            .field("comment_reviewer", &self.comment_reviewer.is_some())
             .field("extensions", &self.extensions.len())
             .finish()
     }
@@ -285,6 +301,12 @@ pub trait Module: Send + Sync + 'static {
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
         None
     }
+
+    /// The loops the module runs in the worker until shutdown. Defaults to
+    /// none.
+    fn tasks(&self) -> Vec<Task> {
+        Vec::new()
+    }
 }
 
 /// A subscription together with the module that declared it.
@@ -307,6 +329,7 @@ struct RegisteredModule {
     migrations: Vec<Migration>,
     routes: OpenApiRouter<AppState>,
     account_export: Option<Arc<dyn AccountExport>>,
+    tasks: Vec<Task>,
 }
 
 /// Collects the modules of an app and checks them before anything runs.
@@ -357,6 +380,7 @@ impl ModuleRegistry {
             migrations,
             routes: module.routes(),
             account_export: module.account_export(),
+            tasks: module.tasks(),
         });
         self.subscriptions
             .extend(
@@ -398,6 +422,13 @@ impl ModuleRegistry {
             .iter()
             .filter_map(|m| m.account_export.clone())
             .collect()
+    }
+
+    /// Every module's tasks as `(module, task)`, in registration order.
+    pub fn tasks(&self) -> impl Iterator<Item = (&'static str, &Task)> + '_ {
+        self.modules
+            .iter()
+            .flat_map(|m| m.tasks.iter().map(move |task| (m.name, task)))
     }
 
     pub(crate) fn module_subscriptions(&self) -> &[ModuleSubscription] {

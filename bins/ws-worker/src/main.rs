@@ -1,5 +1,6 @@
 //! The Whitespace worker: delivers outbox events to the handlers of every
-//! module until SIGTERM or Ctrl-C.
+//! module, and runs the tasks of every module, such as the review of
+//! comments, until SIGTERM or Ctrl-C.
 //!
 //! It reads the shared settings from `ws_app::config::CommonConfig` and
 //! nothing else. At startup it migrates the database, like the API server
@@ -12,7 +13,8 @@
 //!
 //! On a shutdown signal while running, the dispatcher gets its handler
 //! timeout (30 seconds) plus [`SHUTDOWN_MARGIN`] (10 seconds) to finish its
-//! current round. After that the worker stops the round where it is. Then
+//! current round, and the tasks the same time to return. After that the
+//! worker stops the round and the tasks where they are. Then
 //! it closes the pool, which takes at most [`POOL_CLOSE_TIMEOUT`] (5
 //! seconds), and exits with status 0. So the worker exits at most 45
 //! seconds after the signal.
@@ -96,25 +98,36 @@ async fn run(config: CommonConfig) -> Result<(), Box<dyn std::error::Error>> {
         let grace = dispatcher_config
             .handler_timeout
             .saturating_add(SHUTDOWN_MARGIN);
-        let dispatcher = Dispatcher::new(
-            ws_app::handler_state(pool.clone()),
-            &registry,
-            dispatcher_config,
-        )?;
+        let state = ws_app::handler_state(pool.clone());
+        let dispatcher = Dispatcher::new(state.clone(), &registry, dispatcher_config)?;
+        // Each module task runs on its own until the shutdown signal. The
+        // set aborts every task still running when it is dropped.
+        let mut tasks = tokio::task::JoinSet::new();
+        for (module, task) in registry.tasks() {
+            info!(module, task = task.name(), "starting a module task");
+            tasks.spawn(task.run(state.clone(), shutdown.clone()));
+        }
+        let work = async {
+            tokio::join!(dispatcher.run(shutdown.clone()), async {
+                while tasks.join_next().await.is_some() {}
+            });
+        };
         let deadline = async {
             shutdown.cancelled().await;
             tokio::time::sleep(grace).await;
         };
         tokio::select! {
-            () = dispatcher.run(shutdown.clone()) => {}
+            () = work => {}
             // Dropping the dispatcher's future cancels its round, including
-            // any handlers still running. Deliveries it claimed and did not
+            // any handlers still running, and dropping the tasks aborts
+            // them. A task keeps its state in its module's tables, so it
+            // goes on from its last commit on the next start. Deliveries it claimed and did not
             // record keep their claim until the lease runs out. Then a
             // dispatcher retries them, as after a crash. That is what the
             // leases are for.
             () = deadline => warn!(
                 grace_secs = grace.as_secs(),
-                "the dispatcher did not finish its round in time and was stopped",
+                "the dispatcher or a module task did not finish in time and was stopped",
             ),
         }
     }
