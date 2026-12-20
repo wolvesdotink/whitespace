@@ -171,7 +171,7 @@ An entry never holds the post's author, another report of the case or their numb
 
 ## 8. Complaining about a decision
 
-The two kinds of people a decision concerns can complain about it through the platform, free of charge (article 20 of the Digital Services Act): the author of a post a decision withheld, and each reporter of the decision's case, whatever was decided. A person decides a complaint, never a model. This version takes and keeps complaints and shows them to staff. It decides none, lifts no decision and tells no one an outcome: until a later version, a lodged complaint waits.
+The two kinds of people a decision concerns can complain about it through the platform, free of charge (article 20 of the Digital Services Act): the author of a post a decision withheld, and each reporter of the decision's case, whatever was decided. A person will decide a complaint, never a model. This version takes and keeps complaints and shows them to staff. It decides none, lifts no decision and tells no one an outcome: until a later version, a lodged complaint waits.
 
 ### 8.1 Lodging one
 
