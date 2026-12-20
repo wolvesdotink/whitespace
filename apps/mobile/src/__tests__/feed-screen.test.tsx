@@ -3,9 +3,12 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { graphemes, palettes } from "@whitespace/ui";
-import { act, fireEvent, screen } from "expo-router/testing-library";
+import { Stack, useRouter } from "expo-router";
+import { act, fireEvent, screen, within } from "expo-router/testing-library";
+import { Pressable, Text } from "react-native";
 import { FeedScreen } from "../feed/FeedScreen";
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, Story } from "../session/controller";
+import { ROW_STEP } from "../state/storyRow";
 import {
   inSentence,
   LONG_HANDLE,
@@ -189,7 +192,7 @@ it("sends a device the hub no longer accepts to sign out", async () => {
   expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
 });
 
-it("reads the first page again on the button and on pull to refresh, and nothing else", async () => {
+it("reads the first page and the story row again on the button and on pull to refresh, and nothing else", async () => {
   const memory = memoryApi(world());
   await renderFeed(memory.api);
   await screen.findByText("Morning light on the harbour.");
@@ -206,12 +209,19 @@ it("reads the first page again on the button and on pull to refresh, and nothing
   expect(memory.count("GET /posts/feed")).toBe(3);
   // Authors the feed already showed are read again on a first page: a name
   // may have changed. Likes are read once per post while the feed shows it,
-  // so a refresh reads only those of the new post.
+  // so a refresh reads only those of the new post. The story row is read
+  // with each first page.
   expect(
     memory.requests.filter(
       (r) => !r.startsWith("GET /posts/feed") && !r.startsWith("GET /profiles/by-account/"),
     ),
-  ).toEqual(["GET /social/post-likes?post_ids=b1,c1,d1", "GET /social/post-likes?post_ids=b2"]);
+  ).toEqual([
+    "GET /stories/following",
+    "GET /social/post-likes?post_ids=b1,c1,d1",
+    "GET /stories/following",
+    "GET /social/post-likes?post_ids=b2",
+    "GET /stories/following",
+  ]);
 });
 
 it("keeps the posts when a refresh fails and says why above them", async () => {
@@ -232,4 +242,104 @@ it("loads older posts on request", async () => {
   await fireEvent.press(screen.getByRole("button", { name: en["timeline.loadMore"] }));
   expect(await screen.findByText("A post by an account without a name.")).toBeOnTheScreen();
   expect(memory.requests).toContain("GET /posts/feed?cursor=2");
+});
+
+/** A live story of `account`, published `ago` seconds before the world's clock. */
+function storyOf(account: string, ago: number): Story {
+  const publishedAt = 1_800_000_000 - ago;
+  return {
+    id: `s-${account}`,
+    account,
+    text: "A story.",
+    language: "en",
+    publishedAt,
+    expiresAt: publishedAt + 86_400,
+  };
+}
+
+/** A stand-in viewer that closes back to where it was opened. */
+function Viewer() {
+  const router = useRouter();
+  return (
+    <Pressable role="button" onPress={() => router.back()}>
+      <Text>close viewer</Text>
+    </Pressable>
+  );
+}
+
+/** The feed, with the stand-in viewer. */
+async function renderFeedWithViewer(api: AccountApi) {
+  await renderScreens(api, {
+    _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+    index: () => <FeedScreen api={api} />,
+    "account-stories/[account]": Viewer,
+  });
+}
+
+const previews = () =>
+  within(screen.getByTestId("story-row"))
+    .getAllByRole("button")
+    .map((node) => (node.props as { accessibilityLabel?: string }).accessibilityLabel);
+
+it("shows the followed accounts with a live story in the hub's order, and a preview opens their stories", async () => {
+  // The hub's order: C's story is newer than B's; D has none.
+  const memory = memoryApi({
+    ...world(),
+    stories: new Map([
+      [B, [storyOf(B, 3600)]],
+      [C, [storyOf(C, 60)]],
+    ]),
+  });
+  await renderFeedWithViewer(memory.api);
+  await screen.findByText("Morning light on the harbour.");
+  await screen.findByTestId("story-row");
+  expect(previews()).toEqual([
+    `${inSentence(RTL_NAME)}, open their stories`,
+    `${inSentence(LONG_NAME)}, open their stories`,
+  ]);
+  await fireEvent.press(
+    screen.getByRole("button", { name: `${inSentence(RTL_NAME)}, open their stories` }),
+  );
+  expect(screen).toHavePathname(`/account-stories/${C}`);
+});
+
+it.each([
+  ["no account in the answer", { ok: true, value: [] } as const],
+  ["a failed read", refused({ kind: "server" })],
+])("shows no row for %s, and the feed below loads", async (_, answer) => {
+  const memory = memoryApi({ ...world(), stories: new Map([[B, [storyOf(B, 60)]]]) });
+  memory.queue("readStoryRow", answer);
+  await renderFeed(memory.api);
+  expect(await screen.findByText("Morning light on the harbour.")).toBeOnTheScreen();
+  expect(memory.count("GET /stories/following")).toBe(1);
+  expect(screen.queryByTestId("story-row")).toBeNull();
+});
+
+it("does not read the row again when the feed comes back into view from a viewer", async () => {
+  const memory = memoryApi({ ...world(), stories: new Map([[B, [storyOf(B, 60)]]]) });
+  await renderFeedWithViewer(memory.api);
+  await screen.findByTestId("story-row");
+  expect(memory.count("GET /stories/following")).toBe(1);
+  await fireEvent.press(
+    screen.getByRole("button", { name: `${inSentence(LONG_NAME)}, open their stories` }),
+  );
+  await fireEvent.press(await screen.findByRole("button", { name: "close viewer" }));
+  expect(await screen.findByTestId("story-row")).toBeOnTheScreen();
+  expect(memory.count("GET /stories/following")).toBe(1);
+});
+
+it("reads the names of the first accounts of the row only, and of the next on request", async () => {
+  const accounts = Array.from({ length: ROW_STEP + 1 }, (_, i) => i.toString(16).padStart(32, "e"));
+  const memory = memoryApi({
+    following: accounts,
+    stories: new Map(accounts.map((account, i) => [account, [storyOf(account, 60 + i)]])),
+  });
+  await renderFeed(memory.api);
+  await screen.findByTestId("story-row");
+  expect(previews()).toHaveLength(ROW_STEP + 1); // the previews and "More stories"
+  expect(memory.count("GET /profiles/by-account/")).toBe(ROW_STEP);
+  await fireEvent.press(screen.getByRole("button", { name: en["storyRow.more"] }));
+  expect(await screen.findByTestId(`story-${accounts[ROW_STEP]}`)).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["storyRow.more"] })).toBeNull();
+  expect(memory.count("GET /profiles/by-account/")).toBe(ROW_STEP + 1);
 });
