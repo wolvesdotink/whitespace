@@ -21,6 +21,8 @@ export interface Stack {
   readonly coreChunk: string;
   /** The hub root key, base64url, for specs that create an account outside a page. */
   readonly hubRootKey: string;
+  /** The first owner's staff id, for a hub started with `WS_STAFF_FIRST_OWNER_KEY` in `hubEnv`. */
+  readonly firstOwner?: string;
   stop(): Promise<void>;
 }
 
@@ -60,6 +62,7 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
       hubUrl: other ? hub.url : server.url,
       coreChunk: build.coreChunk,
       hubRootKey,
+      ...(hub.firstOwner !== null && { firstOwner: hub.firstOwner }),
       stop: async () => {
         try {
           await server.close();
