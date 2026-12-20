@@ -4,6 +4,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { AccountApi, Outcome, Post, PublicProfile } from "../session/controller";
+import { readStatementsPage, type StatementEntry } from "../statements/read";
 import { OpenedStories } from "../stories/opened";
 import { Announcer } from "./announcer";
 import { DraftStore } from "./draft";
@@ -50,6 +51,8 @@ export type AccountStores = {
   readonly storyRow: StoryRowStore;
   /** The stories this account opened on this device, which draw the row's ring. */
   readonly opened: OpenedStories;
+  /** The statements of reasons about this account's posts, each with its post. */
+  readonly statements: PagedList<StatementEntry>;
 };
 
 const stores = new WeakMap<AccountApi, AccountStores>();
@@ -126,6 +129,7 @@ export function storesFor(api: AccountApi): AccountStores {
     images,
     storyRow,
     opened,
+    statements: new PagedList((cursor) => readStatementsPage(api, cursor)),
   };
   stores.set(api, made);
   return made;
