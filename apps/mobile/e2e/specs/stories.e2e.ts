@@ -3,6 +3,7 @@
 // reads both by keyboard and comes back to the page after the last.
 
 import type { Page } from "@playwright/test";
+import { createApiClient } from "@whitespace/api-client";
 import { loadCrypto, publishStory, systemClock } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
 import { expect, test } from "../fixtures";
@@ -39,10 +40,22 @@ test("a reader opens an account's stories from its page, reads them by keyboard 
   const hub = { url: stack.hubUrl, rootKey: Buffer.from(stack.hubRootKey, "base64url") };
   const authorProfile = newProfile("Ada Author");
   const author = await imageAuthor(crypto, hub, authorProfile);
+  const wordsOf = new Map<string, string>();
   for (const words of WORDS) {
     const story = author.session.signStory(words, { language: "en", createdAt: systemClock() });
     expect(await publishStory({ client: author.client, story })).toEqual({ ok: true });
+    wordsOf.set(story.storyIdText, words);
   }
+  // The hub lists them newest first, by publication time and then by id;
+  // the viewer shows them the other way round.
+  const listed = await createApiClient({ baseUrl: stack.hubUrl }).get(
+    "/stories/by-account/{account}",
+    { path: { account: author.account } },
+  );
+  if (!listed.ok) throw new Error("the hub did not list the stories");
+  const [one = "", two = ""] = listed.data.stories
+    .map((entry) => wordsOf.get(entry.story_id) ?? "")
+    .reverse();
 
   await signedInAccount(page, newProfile("Rita Reader"));
   await openAccountPage(page, authorProfile.handle);
@@ -61,11 +74,6 @@ test("a reader opens an account's stories from its page, reads them by keyboard 
 
   const story = page.getByTestId("story");
   await expect(page.getByRole("heading", { name: authorProfile.name })).toBeVisible();
-  // Stories published within one second have no order of their own.
-  const [one, two] =
-    (await story.getByText(WORDS[0], { exact: true }).count()) > 0
-      ? WORDS
-      : ([WORDS[1], WORDS[0]] as const);
   await expect(story.getByText(one, { exact: true })).toBeVisible();
   await expect(
     story.getByText(text("stories.published", { ago: text("stories.justNow") })),
