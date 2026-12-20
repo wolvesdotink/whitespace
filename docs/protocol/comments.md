@@ -202,6 +202,8 @@ At the signer lookups of steps 1 and 4, the viewer uses signature-authenticated 
 
 A viewer need not verify the post a comment answers to verify the comment. It shows comments under a post it verified, and step 2 ties each comment to that post.
 
+A viewer checks the text by the format rule of section 6.3 only, not by the publish rule of section 8, which is the hub's. So it accepts a published comment of more than 10000 bytes, up to the 65535 the format holds, that an older hub with another publish rule published.
+
 What a viewer may conclude: the writer's device signed this text as an answer to this post, and the holder of the hub media key states it received it from this account at this time and chose to publish it. Nothing about whether the comment still exists, nor about the reviewer's verdict beyond the hub's choice.
 
 ## 10. Receiving a comment
@@ -251,11 +253,11 @@ The client shows each code in the writer's language, as a sentence that describe
 |---|---|---|
 | `personal_attack` | This comment reads as an attack on a person rather than an answer to what they said or showed. | Dieser Kommentar liest sich wie ein Angriff auf eine Person statt wie eine Antwort auf das, was sie gesagt oder gezeigt hat. |
 | `mockery` | This comment reads as mocking or belittling. | Dieser Kommentar liest sich spöttisch oder herabsetzend. |
-| `demeaning_language` | This comment uses words that demean a person or a group. | Dieser Kommentar enthält Worte, die eine Person oder eine Gruppe herabwürdigen. |
+| `demeaning_language` | This comment uses words that demean a person or a group. | Dieser Kommentar enthält Wörter, die eine Person oder eine Gruppe herabwürdigen. |
 | `threat` | This comment reads as a threat. | Dieser Kommentar liest sich wie eine Drohung. |
 | `sexual_remark` | This comment contains a sexual remark about a person. | Dieser Kommentar enthält eine sexuelle Bemerkung über eine Person. |
 
-The client shows each code in the writer's language. The hub never passes text that a model wrote to the writer: the reviewer answers with a code, and an answer outside the set is a failed review, not a verdict.
+The hub never passes text that a model wrote to the writer: the reviewer answers with a code, and an answer outside the set is a failed review, not a verdict.
 
 Rejected alternative: the reviewer's own words. They would come in one language, could say anything, and could repeat or quote what the review refused.
 
