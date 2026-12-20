@@ -13,11 +13,14 @@
 //!   revoked since the request was accepted, `staff none` a member without
 //!   `moderate`, and any other is `not_staff`.
 //! - The staff log is a table of `test_staff`, written on the caller's
-//!   transaction.
+//!   transaction under its exclusive lock, so appends wait for each other
+//!   as they do in the staff module.
 //! - Published posts are rows of `test_posts.posts`; deleted accounts rows
 //!   of `test_identity.deleted`.
 //!
 //! The tests in `bins/ws-api` run the module with the real collaborators.
+
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -121,6 +124,11 @@ impl StaffLog for Log {
             if caller.staff() == StaffId::from_bytes(REVOKED) {
                 return Err(refused(StatusCode::UNAUTHORIZED, "not_staff"));
             }
+            let failed = |_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR);
+            sqlx::query("LOCK TABLE test_staff.log IN EXCLUSIVE MODE")
+                .execute(&mut *conn)
+                .await
+                .map_err(failed)?;
             sqlx::query("INSERT INTO test_staff.log (actor, action, resource) VALUES ($1, $2, $3)")
                 .bind(&caller.staff().as_bytes()[..])
                 .bind(entry.action.as_str())
@@ -999,6 +1007,28 @@ async fn a_decision_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPoo
     }
 }
 
+/// Waits until `n` backends of this test's database wait for a lock.
+async fn lock_waiters(pool: &PgPool, n: i64) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT l.pid) FROM pg_locks l
+             JOIN pg_stat_activity a ON a.pid = l.pid
+             WHERE a.datname = current_database() AND NOT l.granted",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        if waiting >= n {
+            return;
+        }
+        assert!(Instant::now() < deadline, "only {waiting} of {n} waited");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Both decisions start while the staff log is locked, so the first holds
+/// its case row until the second asks for it.
 #[sqlx::test(migrations = false)]
 async fn two_decisions_of_a_case_at_once_leave_one(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -1010,9 +1040,23 @@ async fn two_decisions_of_a_case_at_once_leave_one(pool: PgPool) {
         removal(),
         json!({"outcome": "no_action", "explanation": "Satire."}),
     );
-    let ((first, _), (second, _)) = tokio::join!(
+    let mut holder = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("LOCK TABLE test_staff.log IN EXCLUSIVE MODE")
+        .execute(&mut *holder)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let release = async {
+        lock_waiters(&site.pool, 2).await;
+        holder.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    };
+    let ((first, _), (second, _), ()) = tokio::join!(
         site.decide(&case_id, "staff moderate", &removed),
         site.decide(&case_id, "staff second", &no_action),
+        release,
     );
     let mut statuses = [first, second];
     statuses.sort();
