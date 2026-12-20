@@ -352,8 +352,30 @@ test("a text post by keyboard keeps focus on the status while it is sent or chec
   // when to ask again, and "Edit the post" comes back.
   await page.keyboard.press("Shift+Tab");
   const checked = recordHubRequests(page);
+  // The read is held until the status has focus: a hub that answers at
+  // once would give focus back before anyone could see it there.
+  const isPostRead = (url: URL) => /^\/posts\/[0-9a-f]+$/.test(url.pathname);
+  let reading = () => {};
+  const read = new Promise<void>((resolve) => {
+    reading = resolve;
+  });
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(
+    isPostRead,
+    async (route) => {
+      reading();
+      await answered;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
   await page.keyboard.press("Enter");
+  await read;
   await expect(status).toBeFocused();
+  answer();
   await expect(page.getByText(/Try again in [67] minutes\./)).toBeVisible({ timeout: 20_000 });
   await expect(edit).toBeFocused();
   await expect(field).toBeDisabled();
@@ -369,7 +391,6 @@ test("a text post by keyboard keeps focus on the status while it is sent or chec
   // in the text field, where a second Enter that came in time is a line
   // break. A publication would reach the hub from here.
   await lost.stop();
-  const isPostRead = (url: URL) => /^\/posts\/[0-9a-f]+$/.test(url.pathname);
   await page.route(isPostRead, async (route) => {
     const answer = await route.fetch();
     const date = Date.parse(answer.headers()["date"] ?? "") + 600_000;
