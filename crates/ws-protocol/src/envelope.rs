@@ -87,6 +87,8 @@ pub enum StructureType {
     /// A publication record of a post, signed by the hub media key. Code
     /// 33.
     Publication,
+    /// A story, signed by a creator device key. Code 34.
+    Story,
     /// A comment on a post, signed by a device key of its writer. Code 64.
     Comment,
     /// The hub's record of a comment, signed by the hub media key. Code
@@ -121,6 +123,7 @@ impl StructureType {
             Self::ExportHeader => 22,
             Self::Post => 32,
             Self::Publication => 33,
+            Self::Story => 34,
             Self::Comment => 64,
             Self::CommentRecord => 65,
             Self::HubKeyCertificate => 48,
@@ -151,6 +154,7 @@ impl StructureType {
             Self::ExportHeader => SigningContext::new(b"whitespace/identity/v1/export-header"),
             Self::Post => SigningContext::new(b"whitespace/posts/v1/post"),
             Self::Publication => SigningContext::new(b"whitespace/posts/v1/publication"),
+            Self::Story => SigningContext::new(b"whitespace/posts/v1/story"),
             Self::Comment => SigningContext::new(b"whitespace/comments/v1/comment"),
             Self::CommentRecord => SigningContext::new(b"whitespace/comments/v1/record"),
             Self::HubKeyCertificate => {
@@ -182,6 +186,7 @@ impl StructureType {
             | Self::ExportHeader
             | Self::Post
             | Self::Publication
+            | Self::Story
             | Self::Comment
             | Self::CommentRecord
             | Self::KeyStanding
@@ -212,7 +217,7 @@ pub(crate) trait Codec: Sized {
 /// [`UploadGrant`], [`Derivation`], [`Lease`], [`DelistPage`], one of the identity structures
 /// [`DeviceCertificate`], [`DeviceRevocation`], [`SignOut`], [`AccountDeletion`] and
 /// [`ExportHeader`], a
-/// [`Post`], a [`Publication`], a [`Comment`], a [`CommentRecord`], or one
+/// [`Post`], a [`Publication`], a [`Story`], a [`Comment`], a [`CommentRecord`], or one
 /// of the directory structures
 /// [`HubKeyCertificate`], [`KeyStanding`], [`RootKeyStatement`] and
 /// [`ProviderEntry`]. Other crates cannot implement it.
@@ -240,6 +245,7 @@ pub(crate) trait Codec: Sized {
 /// [`ExportHeader`]: crate::identity::ExportHeader
 /// [`Post`]: crate::post::Post
 /// [`Publication`]: crate::post::Publication
+/// [`Story`]: crate::story::Story
 /// [`Comment`]: crate::comment::Comment
 /// [`CommentRecord`]: crate::comment::CommentRecord
 /// [`HubKeyCertificate`]: crate::directory::HubKeyCertificate

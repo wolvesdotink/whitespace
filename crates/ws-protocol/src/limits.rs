@@ -58,6 +58,12 @@ pub const MAX_MANIFEST_LIFETIME_SECS: u64 = 86_400;
 /// `docs/protocol/storage.md` uses it.
 pub const MAX_STORY_PUBLISH_DELAY_SECS: u64 = 300;
 
+/// How long a story lives, in seconds from the publication time in its
+/// publication record: 24 hours, as the plan says. A constant of the
+/// protocol, not a field the creator sets. Section 8 of
+/// `docs/protocol/stories.md`.
+pub const STORY_LIFETIME_SECS: u64 = 86_400;
+
 /// Most content ids in one lease, and so most states in one lease
 /// acknowledgement.
 pub const MAX_LEASE_OBJECTS: usize = 2048;
