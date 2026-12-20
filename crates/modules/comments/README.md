@@ -147,6 +147,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | A waiting comment of a writer who is no longer in good standing | Never reviewed; postponed by an hour, removed by the deletion handler | Reviewing it: the reviewer would read text that is about to be erased |
 | Sending a comment the hub holds | 200 with its state now and the first receipt time | 409: a retry after a lost answer must succeed |
 | Reasons | Five codes about manner, each something a reviewer can see in the text alone. No reason for promotion or repetition: that is purpose, not manner, and belongs to rate limits and later to reporting | `off_topic_promotion`, or `spam`: the reviewer would judge the writer's intent from one text |
+| Caching of the public list | `Cache-Control: no-store` on every answer, the post's public list included | `public, no-cache` with an `ETag`, as for profiles: every read still reaches the hub, and the hub would keep a version per post for little gain. A lifetime such as `max-age=60`: a comment its writer deleted, or one under a deleted post, would stay served by caches for that long |
 | Rate limit | `comment_write`: 20 per 10 minutes per account, for sending and deleting | The posts' class: a comment costs a review, a post does not |
 | Author removal of a comment | Not here. It needs a migration of the checks on `state` and `reason` in `migrations/0001_comments.sql`, and no new column or table: a removal would be a new state with a reason set by the post's author, and the writer keeps seeing it | A separate table: two places to look for one comment |
 
@@ -190,3 +191,5 @@ Comments of others on the account's posts are not in its export: they are their 
 - Notifications of comments.
 - Comments on stories, and likes of comments.
 - Signing comments in `crates/ws-ffi`, and comments in the app.
+- Bounds that only the rate limit sets today: no maximum of comments per post, of comments per writer under one post, of the review queue's length, or of the reviewer's spend. A writer can keep 20 comments in 10 minutes coming under one post for as long as it likes, and every one is reviewed.
+- A deletion spends the sending budget: `DELETE` is in the class `comment_write`, so a writer who deletes 20 comments in 10 minutes cannot send one until the budget refills, one comment every 30 seconds.
