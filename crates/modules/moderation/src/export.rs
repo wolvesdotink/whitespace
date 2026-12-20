@@ -42,7 +42,7 @@ async fn write(
                 .map_err(|_| ExportError::Internal("a stored post id does not parse"))?;
             let (name, email) = report.contact.unzip();
             let data = json!({
-                "report_id": row.0.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+                "report_id": crate::hex(&row.0),
                 "received_at": report.received_at,
                 "post_id": post_id.to_text(),
                 "category": report.category,

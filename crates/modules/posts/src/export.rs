@@ -5,7 +5,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
-    ExportSink, HandlerError, Subscription,
+    ExportSink, HandlerError, PostRemoved, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -125,6 +125,21 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                 .account_id()
                 .ok_or("the deletion event names no account")?;
             store::erase(state.pool(), &account)
+                .await
+                .map_err(handler_error)
+        },
+    )
+}
+
+/// The handler of `moderation.post_removed`: [`store::withhold`].
+pub(crate) fn withhold_on_removal() -> Subscription {
+    Subscription::new(
+        "withhold_removed_post",
+        |state: AppState, delivery: Delivery<PostRemoved>| async move {
+            let event = &delivery.event;
+            let post = event.post().ok_or("the removal event names no post")?;
+            let case = event.case().ok_or("the removal event names no case")?;
+            store::withhold(state.pool(), &post, case)
                 .await
                 .map_err(handler_error)
         },

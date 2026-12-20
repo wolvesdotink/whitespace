@@ -22,7 +22,7 @@
 //! - [`ManifestUsers`]: whether a published post names a manifest, from
 //!   the posts module.
 //! - [`PublishedPosts`]: whether a post id names a published post that was
-//!   not deleted, and whose it is, from the posts module.
+//!   not deleted or withheld, and whose it is, from the posts module.
 //! - [`HubDirectory`]: the signed answers of the key directory
 //!   (`docs/protocol/directory.md`), from the directory module. Unlike the
 //!   others it runs its own transactions, see its docs.
@@ -370,7 +370,8 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
 /// inside the caller's transaction.
 pub trait ManifestUsers: Any + Send + Sync + 'static {
     /// Whether a post that the hub published and that was not deleted
-    /// names `manifest_id`. Locks nothing.
+    /// names `manifest_id`, also one it withholds for a moderation
+    /// decision. Locks nothing.
     ///
     /// A publication of such a post holds the manifest id's lock, shared,
     /// through [`ManifestRecords::lock_manifest`], until it commits. So a
@@ -387,7 +388,9 @@ pub trait ManifestUsers: Any + Send + Sync + 'static {
 
 /// The posts the hub published, for modules that keep records about a
 /// post, such as the likes of the social module: whether a post id names
-/// a post the hub published and did not delete, and whose post it is.
+/// a post the hub published, did not delete and does not withhold for a
+/// moderation decision, and whose post it is. Such a module treats a
+/// withheld post as a deleted one, but keeps its records about it.
 ///
 /// The posts module implements it. Every method runs on the caller's
 /// connection, inside the caller's transaction. The answer says nothing
@@ -397,8 +400,8 @@ pub trait ManifestUsers: Any + Send + Sync + 'static {
 /// [`AccountStanding`]: the posts module removes a deleted account's posts
 /// in its own handler, later.
 pub trait PublishedPosts: Any + Send + Sync + 'static {
-    /// The account of `post_id`, if the hub published it and did not
-    /// delete it, or `None`.
+    /// The account of `post_id`, if the hub published it, did not delete
+    /// it and does not withhold it for a moderation decision, or `None`.
     ///
     /// Locks the post id against its publication and its deletion until
     /// the caller's transaction ends, and waits for one that is in
@@ -416,8 +419,9 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         post_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<AccountId>>;
 
-    /// The accounts of the posts of `post_ids` that the hub published and
-    /// did not delete, in no particular order, without locking anything.
+    /// The accounts of the posts of `post_ids` that the hub published, did
+    /// not delete and does not withhold, in no particular order, without
+    /// locking anything.
     /// Any other post id is left out.
     fn post_accounts<'a>(
         &'a self,

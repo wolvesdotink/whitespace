@@ -874,6 +874,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/cases/{case_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide a case. Requires `moderate`.
+         * @description The moderator decides no action, or that the content is no longer
+         *     shown, and gives what a statement of reasons holds: for a removal the
+         *     ground and the law or guideline rule it rests on, and for every
+         *     outcome an explanation for the person who will read it. The hub adds
+         *     that a report started the case, that a person decided, that the
+         *     decision reaches the whole platform with no end, who decided and when.
+         *     The decision closes the case. A removal stops the hub serving the post
+         *     on every route; the hub keeps the post. Each decision writes an entry
+         *     `case_decide` to the staff log. The same moderator sending the same
+         *     decision again gets the first, unchanged; any other decision of a
+         *     closed case is refused.
+         */
+        post: operations["decide_case"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/reports": {
         parameters: {
             query?: never;
@@ -1697,10 +1727,10 @@ export interface components {
             next_cursor?: string | null;
         };
         /**
-         * @description Where a case stands. Decisions, a later change, add states.
+         * @description Where a case stands.
          * @enum {string}
          */
-        CaseState: "Open";
+        CaseState: "Open" | "Closed";
         /** @description An open case as the queue lists it. */
         CaseSummary: {
             /** @description The case id, 32 lowercase hex digits. */
@@ -1727,6 +1757,7 @@ export interface components {
             case_id: string;
             /** @description What the case names. */
             content: components["schemas"]["ContentRef"];
+            decision?: components["schemas"]["DecisionView"] | null;
             /**
              * Format: int64
              * @description When the case opened, in seconds since the Unix epoch.
@@ -1957,6 +1988,40 @@ export interface components {
              * @description How many accounts the caller may follow at most: 5,000.
              */
             following_limit: number;
+        };
+        /**
+         * @description A decision as the hub holds it: what the moderator gave, and what the
+         *     hub adds.
+         */
+        DecisionView: {
+            /** @description Whether automated means decided. Always false: a person decides. */
+            automated: boolean;
+            /**
+             * Format: int64
+             * @description When the hub recorded the decision, in seconds since the Unix
+             *     epoch.
+             */
+            decided_at: number;
+            /**
+             * Format: int64
+             * @description When the decision's effect ends, in seconds since the Unix epoch,
+             *     or null for no end.
+             */
+            ends_at?: number | null;
+            /** @description The moderator's explanation. */
+            explanation: string;
+            ground?: components["schemas"]["Ground"] | null;
+            /** @description For the ground `illegal`, the law; otherwise null. */
+            law?: string | null;
+            /** @description What the moderator decided. */
+            outcome: components["schemas"]["Outcome"];
+            /** @description How far the decision reaches. */
+            reach: components["schemas"]["Reach"];
+            rule?: components["schemas"]["Category"] | null;
+            /** @description The staff id of the moderator who decided, 32 lowercase hex digits. */
+            staff: string;
+            /** @description What started the case. */
+            started_by: components["schemas"]["StartedBy"];
         };
         /** @description Where the deletion of an account stands. */
         DeletionView: {
@@ -2455,6 +2520,27 @@ export interface components {
              */
             replaces?: string | null;
         };
+        /**
+         * @description A moderator's decision of a case: the facts of a statement of reasons
+         *     (article 17(3) of the Digital Services Act) that the moderator gives.
+         */
+        NewDecision: {
+            /**
+             * @description Why, in plain text, for the person who will read it: 1 to 2000
+             *     characters, not only white space, no control characters but line
+             *     feed and tab.
+             */
+            explanation: string;
+            ground?: components["schemas"]["Ground"] | null;
+            /**
+             * @description For the ground `illegal` only, and then required: the law the
+             *     content breaks, 1 to 200 characters on one line.
+             */
+            law?: string | null;
+            /** @description What the moderator decides. */
+            outcome: components["schemas"]["Outcome"];
+            rule?: components["schemas"]["Category"] | null;
+        };
         /** @description The body of an export request. */
         NewExport: {
             /**
@@ -2595,6 +2681,12 @@ export interface components {
              */
             unconfirmed: boolean;
         };
+        /**
+         * @description What a moderator decided. Suspending and closing accounts are later
+         *     changes, which add outcomes.
+         * @enum {string}
+         */
+        Outcome: "NoAction" | "Removed";
         /** @description One of the caller's comments, as only its writer sees it. */
         OwnComment: {
             /** @description The comment envelope, in base64url without padding. */
@@ -2905,6 +2997,11 @@ export interface components {
              */
             publication: string;
         };
+        /**
+         * @description How far a decision reaches.
+         * @enum {string}
+         */
+        Reach: "Platform";
         /** @description What the hub recorded when it accepted a manifest. */
         ReceiptView: {
             /**
@@ -3058,7 +3155,12 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide";
+        /**
+         * @description What started a case.
+         * @enum {string}
+         */
+        StartedBy: "Report";
         /**
          * @description The key directory's answers a viewer needs to verify the stories of an
          *     answer (section 9 of docs/protocol/stories.md), each once.
@@ -5514,6 +5616,105 @@ export interface operations {
             };
             /** @description `case_not_found`: no case has this id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    decide_case: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDecision"];
+            };
+        };
+        responses: {
+            /** @description The caller sent this decision of this case before: the first, unchanged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionView"];
+                };
+            };
+            /** @description The hub recorded the decision now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionView"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse, or the body is not JSON of this shape or names an unknown outcome, ground or rule. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_closed`: a moderator decided this case before, other than this. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

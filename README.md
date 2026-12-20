@@ -39,7 +39,7 @@ crates/       Rust library crates
     comments  Signed comments under posts: their review, the writer's own view and each post's published list
     staff     The people who run the platform: their staff keys, roles and permissions, and the check of staff requests
     stories   Text stories: publishing, an account's live stories until each ends, deleting
-    moderation Reports of posts and the cases moderators work on
+    moderation Reports of posts, the cases moderators work on and their decisions
 api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
@@ -338,7 +338,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `cost_read` | `GET /costs/months` | 600/60 | | The cost page reads one page as it opens, and its answer may be cached for an hour, so 10 a second per address is plenty for a shared address. Each read sums the entries of at most 120 months in the database and reads one row per month, category, day and kind |
 | `comment_write` | `PUT` and `DELETE /comments/{comment_id}` | 6000/60 | 20/600 | Each comment sent verifies a signature, is signed by the hub media key and costs a call to the reviewer, the hub's main cost per comment. 20, then one every 30 seconds per account, covers a lively conversation and bounds what one account costs in reviews. A retried send of a comment the hub holds costs no review but spends the budget, and so does a refused one |
 | `comment_hide` | `PUT` and `DELETE /comments/{comment_id}/hidden` | 6000/60 | 120/600 | A post's author hiding a comment or showing it again changes one row and costs no review. 120, then one every 5 seconds, lets an author clear a pile of comments under a post without spending the budget for writing comments |
-| `staff` | every `GET`, `POST`, `PUT` and `DELETE /staff/...`, `GET /moderation/cases`, `GET /moderation/cases/{case_id}` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
+| `staff` | every `GET`, `POST`, `PUT` and `DELETE /staff/...`, `GET /moderation/cases`, `GET /moderation/cases/{case_id}`, `POST /moderation/cases/{case_id}/decision` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
 | `report` | `POST /moderation/reports` | 6000/60 | 10/3600 | Each report is a row a moderator reads. A person reports a few posts a day at most; 10, then one every 6 minutes per account, leaves room for a bad day and stops one account from flooding the queue. A repeated report of the same post spends the budget too |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
@@ -576,8 +576,9 @@ The moderation module in `crates/modules/moderation` holds reports and the cases
 | `POST /moderation/reports` | yes | Report a post. The answer is the reporter's confirmation; the same report again answers the first |
 | `GET /moderation/cases` | by a moderator | The open cases, those with an `illegal` report first, then oldest first, in pages |
 | `GET /moderation/cases/{case_id}` | by a moderator | One case with its reports, and an entry in the staff log |
+| `POST /moderation/cases/{case_id}/decision` | by a moderator | Decide a case: no action, or the post is no longer shown. The decision closes the case and writes an entry in the staff log |
 
-No route tells the post's author or anyone but a moderator that a post was reported, by whom or how often, and no answer names a reporter's account. `crates/modules/moderation/README.md` lists what a case holds, each decision and why.
+No route tells the post's author or anyone but a moderator that a post was reported, by whom or how often, or how a case was decided, and no answer names a reporter's account. A post a moderator removed looks deleted on every route; the hub keeps it. `crates/modules/moderation/README.md` lists what a case and a decision hold, each decision and why.
 
 ## Key directory
 
