@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use common::*;
 use ws_comments::{FIRST_RETRY, LEASE, ROUND_SIZE, Round};
 use ws_core::ReviewInput;
+use ws_core::{ReviewReason, Verdict};
 
 fn round(decided: usize, failed: usize, unchanged: usize) -> Round {
     Round {
@@ -152,8 +153,8 @@ async fn without_a_reviewer_comments_wait_until_one_comes(pool: sqlx::PgPool) {
 }
 
 /// A reviewer that panics on one text fails that review only: the other
-/// comments of the round are reviewed, and the panic counts as a failure
-/// of its comment.
+/// comments of the round are reviewed, a slow one too, which still runs
+/// after the panic, and the panic counts as a failure of its comment.
 #[sqlx::test(migrations = false)]
 async fn a_reviewer_that_panics_on_one_comment_leaves_the_others_reviewed(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
@@ -162,22 +163,76 @@ async fn a_reviewer_that_panics_on_one_comment_leaves_the_others_reviewed(pool: 
     let ada = site.writer(account(1), 1).await;
     let bob = site.writer(account(2), 2).await;
     let cy = site.writer(account(3), 3).await;
+    let dee = site.writer(account(4), 4).await;
     let panics = ada.comment(post, "panic on this.");
     let fine = bob.comment(post, "Fine.");
     let held = cy.comment(post, "hold this.");
-    for (writer, envelope) in [
+    let slow = dee.comment(post, "slow but fine.");
+    for (i, (writer, envelope)) in [
         (ada.account, &panics),
         (bob.account, &fine),
         (cy.account, &held),
-    ] {
+        (dee.account, &slow),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        site.set_time(START + i as u64).await;
         site.comment(writer, envelope)
             .await
             .assert_status(StatusCode::ACCEPTED);
     }
-    assert_eq!(site.review().await, round(2, 1, 0));
+    let mut gate = site.reviewer.slow_gate();
+    let (reviewed, ()) = tokio::join!(site.review(), async {
+        // The slow review waits while the round meets the panic, which
+        // ran first: it was received first.
+        gate.arrival().await;
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        gate.open();
+    });
+    assert_eq!(reviewed, round(3, 1, 0));
     assert_eq!(site.state_of(ada.account, &panics).await, "waiting");
     assert_eq!(site.state_of(bob.account, &fine).await, "published");
     assert_eq!(site.state_of(cy.account, &held).await, "held");
+    assert_eq!(site.state_of(dee.account, &slow).await, "published");
+}
+
+/// The default round gives up on a review that never answers after
+/// `REVIEW_TIMEOUT`, 30 seconds of tokio's clock, not sooner and not later.
+/// The test pauses the clock, which then jumps to the next timer whenever
+/// every task waits. The site's pool sets no timer that a jump could fire
+/// early during a query.
+#[sqlx::test(migrations = false)]
+async fn the_default_round_gives_up_on_a_review_that_never_answers_after_thirty_seconds(
+    pool: sqlx::PgPool,
+) {
+    let quiet = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .test_before_acquire(false)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .acquire_timeout(std::time::Duration::from_secs(86_400))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let site = Site::start(quiet).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    site.comment(ada.account, &ada.comment(post, "hang on this."))
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    tokio::time::pause();
+    assert_eq!(site.review().await, round(0, 1, 0));
+    let waited = site.reviewer.hung_for();
+    assert_eq!(waited.len(), 1);
+    assert!(
+        waited[0] >= std::time::Duration::from_secs(30)
+            && waited[0] < std::time::Duration::from_secs(31),
+        "{waited:?}"
+    );
 }
 
 /// One account's backlog of comments the reviewer never answers does not
@@ -289,6 +344,45 @@ async fn two_reviews_after_a_claim_ran_out_publish_the_comment_once(pool: sqlx::
     assert_eq!(positions, 1);
     // Reviewing again changes nothing.
     assert_eq!(site.review().await, Round::default());
+}
+
+/// A verdict that arrives after another worker decided the comment
+/// changes nothing: the comment keeps the first verdict recorded, and the
+/// late pass gives it no position and the post no row of positions.
+#[sqlx::test(migrations = false)]
+async fn a_late_verdict_after_another_worker_decided_changes_nothing(pool: sqlx::PgPool) {
+    let slow = Site::start(pool.clone()).await;
+    let fast = Site::start(pool).await;
+    fast.reviewer.always(Verdict::Hold(ReviewReason::Threat));
+    let post = post("a photo");
+    slow.publish_post(post, account(9)).await;
+    let ada = slow.writer(account(1), 1).await;
+    let envelope = ada.comment(post, "Lovely.");
+    slow.comment(ada.account, &envelope)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let mut gate = slow.reviewer.gate();
+    let (late, ()) = tokio::join!(slow.review(), async {
+        gate.arrival().await;
+        // The slow worker's claim runs out, and the other worker holds the
+        // comment before the slow one's pass arrives.
+        fast.set_time(START + LEASE).await;
+        assert_eq!(fast.review().await, round(1, 0, 0));
+        gate.open();
+    });
+    assert_eq!(late, round(0, 0, 1));
+    let seen = slow.own(ada.account, &comment_id(&envelope)).await;
+    let body = seen.assert_status(StatusCode::OK);
+    assert_eq!(body["state"], "held");
+    assert_eq!(body["reason"], "threat");
+    assert_eq!(body["published_at"], serde_json::Value::Null);
+    assert_eq!(body["record"], serde_json::Value::Null);
+    assert!(slow.page(post, "").await.comment_ids().is_empty());
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM comments.commented_posts")
+        .fetch_one(&slow.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(rows, 0);
 }
 
 /// Only the holder of a comment's claim records a failure of its review:
