@@ -1,6 +1,8 @@
 //! The routes of a writer: sending a comment, what the writer gets while
-//! it waits, reading and listing its own comments, and deleting them. The
-//! collaborators are the stand-ins of `tests/common`.
+//! it waits, reading and listing its own comments, and deleting them. And
+//! the routes of a post's author: hiding a comment, showing it again, and
+//! listing what it hid. The collaborators are the stand-ins of
+//! `tests/common`.
 
 mod common;
 
@@ -650,4 +652,144 @@ async fn signed_reads_take_no_body_and_no_query(pool: sqlx::PgPool) {
     site.call("GET", "/comments/nope", Some(account(1)))
         .await
         .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_post_s_author_hides_a_comment_and_shows_it_again_in_its_place(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    let author = account(9);
+    site.publish_post(post, author).await;
+    let ada = site.writer(account(1), 1).await;
+    let [first, hidden, last] = ["First.", "Second.", "Third."].map(|t| ada.comment(post, t));
+    for (at, envelope) in (START..).zip([&first, &hidden, &last]) {
+        site.set_time(at).await;
+        site.comment(ada.account, envelope)
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+        site.review().await;
+    }
+    site.set_time(START + 3).await;
+    let waiting = ada.comment(post, "Waiting.");
+    site.comment(ada.account, &waiting)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let [first, hidden, last, waiting] = [&first, &hidden, &last, &waiting].map(|e| comment_id(e));
+    let path = |id: &str| format!("/comments/{id}/hidden");
+    let hidden_list = format!("/comments/by-post/{}/hidden", post.to_text());
+
+    // Twice, and twice at once, end in one state.
+    site.call("PUT", &path(&hidden), Some(author))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let hide = path(&hidden);
+    let (one, two) = tokio::join!(
+        site.call("PUT", &hide, Some(author)),
+        site.call("PUT", &hide, Some(author)),
+    );
+    one.assert_status(StatusCode::NO_CONTENT);
+    two.assert_status(StatusCode::NO_CONTENT);
+    // Out of the post's list, and pages of one go across it.
+    assert_eq!(
+        site.all_published(post, 1).await,
+        [first.clone(), last.clone()]
+    );
+    // The writer sees it hidden, with no reason, among its own comments.
+    let own = site.own(ada.account, &hidden).await;
+    let own = own.assert_status(StatusCode::OK);
+    assert_eq!(own["state"], "hidden");
+    assert_eq!(own["reason"], json!(null));
+    assert_eq!(
+        site.mine(ada.account, "").await.comment_ids(),
+        [waiting.clone(), hidden.clone()]
+    );
+    // Only the author finds it in the list of what it hid.
+    assert_eq!(
+        site.call("GET", &hidden_list, Some(author))
+            .await
+            .comment_ids(),
+        std::slice::from_ref(&hidden)
+    );
+    site.call("GET", &hidden_list, Some(ada.account))
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    // Each list of the post refuses a cursor of the other.
+    let of_published = format!("cursor=01{}", "00".repeat(8));
+    site.call(
+        "GET",
+        &format!("{hidden_list}?{of_published}"),
+        Some(author),
+    )
+    .await
+    .assert_refused(StatusCode::BAD_REQUEST, "invalid_cursor");
+    // The hidden list pages by the cursor it hands out.
+    site.call("PUT", &path(&last), Some(author))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let page = site
+        .call("GET", &format!("{hidden_list}?limit=1"), Some(author))
+        .await;
+    assert_eq!(page.comment_ids(), std::slice::from_ref(&hidden));
+    let cursor = page.cursor().unwrap_or_default();
+    let page = site
+        .call(
+            "GET",
+            &format!("{hidden_list}?limit=1&cursor={cursor}"),
+            Some(author),
+        )
+        .await;
+    assert_eq!(page.comment_ids(), std::slice::from_ref(&last));
+    assert_eq!(page.cursor(), None);
+    site.call("DELETE", &path(&last), Some(author))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    // Nobody but the post's author hides or shows a comment, and the
+    // author none that is not published or hidden: the same 404 as for an
+    // id the hub never received.
+    let never = ContentId::of(b"never sent").to_text();
+    for (caller, id) in [
+        (ada.account, &first),
+        (ada.account, &hidden),
+        (author, &waiting),
+        (author, &never),
+    ] {
+        for method in ["PUT", "DELETE"] {
+            site.call(method, &path(id), Some(caller))
+                .await
+                .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+        }
+    }
+    // Its writer cannot replace it.
+    site.replace(ada.account, &ada.comment(post, "Again."), &hidden)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "not_replaceable");
+
+    // Shown again, twice, it is back in its place.
+    for _ in 0..2 {
+        site.call("DELETE", &path(&hidden), Some(author))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    }
+    assert_eq!(
+        site.all_published(post, 1).await,
+        [first.clone(), hidden.clone(), last.clone()]
+    );
+    assert!(
+        site.call("GET", &hidden_list, Some(author))
+            .await
+            .comment_ids()
+            .is_empty()
+    );
+
+    // The writer deletes a hidden comment, and it is gone for the author.
+    site.call("PUT", &path(&last), Some(author))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.delete(ada.account, &last)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.call("DELETE", &path(&last), Some(author))
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+    assert_eq!(site.all_published(post, 50).await, [first, hidden]);
 }

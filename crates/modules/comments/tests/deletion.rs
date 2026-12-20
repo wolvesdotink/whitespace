@@ -9,20 +9,33 @@ use common::*;
 use serde_json::{Value, json};
 use ws_protocol::{AccountId, ContentId};
 
-/// Comments of `writer` on `post` in every state: published, waiting,
-/// sent back, held, deleted, and one that replaced the one sent back.
-/// Returns the ids of those still shown to the writer.
-async fn every_state(site: &Site, writer: &Writer, post: ContentId, tag: &str) -> Vec<String> {
+/// Comments of `writer` on `post` of `author` in every state: published,
+/// waiting, sent back, held, hidden, deleted, and one that replaced the
+/// one sent back. Returns the ids of those still shown to the writer.
+async fn every_state(
+    site: &Site,
+    writer: &Writer,
+    (post, author): (ContentId, AccountId),
+    tag: &str,
+) -> Vec<String> {
     let published = writer.comment(post, &format!("Published {tag}."));
     let rephrase = writer.comment(post, &format!("rephrase {tag}."));
     let held = writer.comment(post, &format!("hold {tag}."));
     let deleted = writer.comment(post, &format!("Deleted {tag}."));
-    for envelope in [&published, &rephrase, &held, &deleted] {
+    let hidden = writer.comment(post, &format!("Hidden {tag}."));
+    for envelope in [&published, &rephrase, &held, &deleted, &hidden] {
         site.comment(writer.account, envelope)
             .await
             .assert_status(StatusCode::ACCEPTED);
     }
     site.review().await;
+    site.call(
+        "PUT",
+        &format!("/comments/{}/hidden", comment_id(&hidden)),
+        Some(author),
+    )
+    .await
+    .assert_status(StatusCode::NO_CONTENT);
     site.delete(writer.account, &comment_id(&deleted))
         .await
         .assert_status(StatusCode::NO_CONTENT);
@@ -40,6 +53,7 @@ async fn every_state(site: &Site, writer: &Writer, post: ContentId, tag: &str) -
         comment_id(&held),
         comment_id(&second),
         comment_id(&waiting),
+        comment_id(&hidden),
     ]
 }
 
@@ -57,8 +71,8 @@ async fn a_deleted_account_takes_its_comments_in_every_state(pool: sqlx::PgPool)
     site.publish_post(post, account(9)).await;
     let ada = site.writer(account(1), 1).await;
     let bob = site.writer(account(2), 2).await;
-    every_state(&site, &ada, post, "ada").await;
-    let kept = every_state(&site, &bob, post, "bob").await;
+    every_state(&site, &ada, (post, account(9)), "ada").await;
+    let kept = every_state(&site, &bob, (post, account(9)), "bob").await;
     assert!(site.rows_naming(ada.account).await > 0);
     let bobs_rows = rows(&site).await - site.rows_naming(ada.account).await;
 
@@ -70,7 +84,7 @@ async fn a_deleted_account_takes_its_comments_in_every_state(pool: sqlx::PgPool)
     assert_eq!(rows(&site).await, bobs_rows);
     // Bob's comments stay, in their states.
     assert_eq!(site.all_published(post, 50).await, [kept[0].clone()]);
-    assert_eq!(site.mine(bob.account, "").await.comment_ids().len(), 3);
+    assert_eq!(site.mine(bob.account, "").await.comment_ids().len(), 4);
     // The post's position counter stays: bob's waiting comment and his
     // next one come after.
     site.set_time(START + 1).await;
@@ -93,8 +107,8 @@ async fn a_deleted_account_takes_the_comments_on_its_posts(pool: sqlx::PgPool) {
     let other = post("another author's photo");
     site.publish_post(theirs, account(9)).await;
     site.publish_post(other, account(8)).await;
-    every_state(&site, &ada, theirs, "on theirs").await;
-    let kept = every_state(&site, &ada, other, "on other").await;
+    every_state(&site, &ada, (theirs, account(9)), "on theirs").await;
+    let kept = every_state(&site, &ada, (other, account(8)), "on other").await;
     assert!(site.rows_naming(account(9)).await > 0);
 
     site.delete_account(account(9)).await;
@@ -104,7 +118,7 @@ async fn a_deleted_account_takes_the_comments_on_its_posts(pool: sqlx::PgPool) {
     // The writer's comments elsewhere stay.
     assert_eq!(site.all_published(other, 50).await, [kept[0].clone()]);
     let mine = site.mine(ada.account, "").await.comment_ids();
-    assert_eq!(mine.len(), 3);
+    assert_eq!(mine.len(), 4);
     assert!(mine.iter().all(|id| kept.contains(id)));
 }
 
@@ -116,8 +130,8 @@ async fn a_deleted_post_takes_its_comments_in_every_state(pool: sqlx::PgPool) {
     let kept_post = post("kept");
     site.publish_post(gone, account(9)).await;
     site.publish_post(kept_post, account(9)).await;
-    every_state(&site, &ada, gone, "gone").await;
-    let kept = every_state(&site, &ada, kept_post, "kept").await;
+    every_state(&site, &ada, (gone, account(9)), "gone").await;
+    let kept = every_state(&site, &ada, (kept_post, account(9)), "kept").await;
     assert!(site.rows_of_post(gone).await > 0);
     let before = site.rows_of_post(kept_post).await;
 
@@ -142,9 +156,15 @@ async fn the_export_holds_every_own_comment_with_its_state_and_reason(pool: sqlx
     let ada = site.writer(account(1), 1).await;
     let bob = site.writer(account(2), 2).await;
     let mut sent = Vec::new();
-    for (i, text) in ["Published.", "rephrase this.", "hold this.", "Deleted."]
-        .iter()
-        .enumerate()
+    for (i, text) in [
+        "Published.",
+        "rephrase this.",
+        "hold this.",
+        "Deleted.",
+        "Hidden.",
+    ]
+    .iter()
+    .enumerate()
     {
         site.set_time(START + i as u64).await;
         let envelope = ada.comment(post, text);
@@ -158,6 +178,13 @@ async fn the_export_holds_every_own_comment_with_its_state_and_reason(pool: sqlx
     site.delete(ada.account, &comment_id(&sent[3]))
         .await
         .assert_status(StatusCode::NO_CONTENT);
+    site.call(
+        "PUT",
+        &format!("/comments/{}/hidden", comment_id(&sent[4])),
+        Some(account(9)),
+    )
+    .await
+    .assert_status(StatusCode::NO_CONTENT);
     site.set_time(START + 11).await;
     let rephrased = ada.comment(post, "Put better.");
     site.replace(ada.account, &rephrased, &comment_id(&sent[1]))
@@ -199,6 +226,7 @@ async fn the_export_holds_every_own_comment_with_its_state_and_reason(pool: sqlx
                     "received_at": START + 3,
                 })
             ),
+            record("comment", site.own(ada.account, &id(&sent[4])).await.body),
             record("comment", site.own(ada.account, &id(&rephrased)).await.body),
         ]
     );
@@ -209,9 +237,12 @@ async fn the_export_holds_every_own_comment_with_its_state_and_reason(pool: sqlx
     assert_eq!(records[0]["data"]["comment"], b64(&sent[0]));
     assert_eq!(records[2]["data"]["state"], "held");
     assert_eq!(records[2]["data"]["reason"], "threat");
-    assert_eq!(records[4]["data"]["state"], "waiting");
-    assert_eq!(records[4]["data"]["replaces"], id(&sent[1]));
-    assert_eq!(records[4]["data"]["record"], Value::Null);
+    assert_eq!(records[4]["data"]["state"], "hidden");
+    assert_eq!(records[4]["data"]["reason"], Value::Null);
+    assert_eq!(records[4]["data"]["published_at"], START + 10);
+    assert_eq!(records[5]["data"]["state"], "waiting");
+    assert_eq!(records[5]["data"]["replaces"], id(&sent[1]));
+    assert_eq!(records[5]["data"]["record"], Value::Null);
     // Bob's export holds only bob's.
     assert_eq!(site.export(bob.account).await.len(), 2);
 }

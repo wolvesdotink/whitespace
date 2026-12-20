@@ -55,8 +55,15 @@ pub const MAX_MANIFEST_LIFETIME_SECS: u64 = 86_400;
 /// How old a story's created at may be, by the hub's clock, when the hub
 /// publishes it, in seconds: five minutes. So a published story is listed
 /// for more than its lifetime minus this. Not a parser limit. Section 8 of
-/// `docs/protocol/storage.md` uses it.
+/// `docs/protocol/storage.md` uses it for a story's manifest, and section 8
+/// of `docs/protocol/stories.md` for the story itself.
 pub const MAX_STORY_PUBLISH_DELAY_SECS: u64 = 300;
+
+/// How long a story lives, in seconds from the publication time in its
+/// publication record: 24 hours, as the plan says. A constant of the
+/// protocol, not a field the creator sets. Section 8 of
+/// `docs/protocol/stories.md`.
+pub const STORY_LIFETIME_SECS: u64 = 86_400;
 
 /// Most content ids in one lease, and so most states in one lease
 /// acknowledgement.

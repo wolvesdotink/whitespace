@@ -43,6 +43,7 @@
 //! | [`claim`], [`fail`], [`defer`] in the review | 5, with `SKIP LOCKED` for a claim |
 //! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
 //! | [`delete`] | 2 the writer; 5 |
+//! | [`set_hidden`] | 2 the post's author; 5 |
 //! | [`erase`], [`remove_post`], one batch | the rows they delete, nothing else |
 //!
 //! The posts module takes the post id first and then the account's
@@ -98,6 +99,9 @@ pub(crate) enum State {
     Rephrase,
     Held,
     Unreviewable,
+    /// Published, then taken out of the post's list by the post's author.
+    /// It keeps its position and publication time.
+    Hidden,
     Deleted,
 }
 
@@ -109,6 +113,7 @@ impl State {
             Self::Rephrase => "rephrase",
             Self::Held => "held",
             Self::Unreviewable => "unreviewable",
+            Self::Hidden => "hidden",
             Self::Deleted => "deleted",
         }
     }
@@ -120,6 +125,7 @@ impl State {
             "rephrase" => Self::Rephrase,
             "held" => Self::Held,
             "unreviewable" => Self::Unreviewable,
+            "hidden" => Self::Hidden,
             "deleted" => Self::Deleted,
             _ => {
                 return Err(Failure::Internal(
@@ -708,6 +714,51 @@ pub(crate) async fn delete(
     Ok(())
 }
 
+/// Hides the published comment `id` under a post of `author`, or with
+/// `hidden` false shows a hidden one again in its place. Converges: hiding
+/// a hidden comment or showing a published one changes nothing. Refuses
+/// with `comment_not_found` unless the comment is published or hidden
+/// under a post of `author`, the same answer as for an id the hub never
+/// received, and with `account_deleted` for a deleted author.
+pub(crate) async fn set_hidden(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    author: &AccountId,
+    id: &ContentId,
+    hidden: bool,
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    let standings = standing
+        .lock_standing(&mut tx, std::slice::from_ref(author))
+        .await?;
+    if standings.first() == Some(&Standing::Deleted) {
+        return Err(account_deleted());
+    }
+    let to = if hidden {
+        State::Hidden
+    } else {
+        State::Published
+    };
+    let changed = sqlx::query(
+        "UPDATE comments.comments SET state = $3
+         WHERE comment_id = $1 AND post_account = $2 AND state IN ('published', 'hidden')",
+    )
+    .bind(&id.to_bytes()[..])
+    .bind(&author.as_bytes()[..])
+    .bind(to.as_str())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Err(Failure::refuse(
+            Code::CommentNotFound,
+            "No published or hidden comment with this id answers a post of the caller.",
+        ));
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// The comment `id` of `account` as its writer sees it, in any state but
 /// deleted.
 pub(crate) async fn read_own(
@@ -760,7 +811,8 @@ pub(crate) async fn mine(
         "SELECT ",
         own_columns!(),
         " FROM comments.comments
-         WHERE account = $1 AND state IN ('waiting', 'rephrase', 'held', 'unreviewable')
+         WHERE account = $1
+           AND state IN ('waiting', 'rephrase', 'held', 'unreviewable', 'hidden')
            AND (received_at, comment_id) < ($2, $3)
          ORDER BY received_at DESC, comment_id DESC
          LIMIT $4"
@@ -883,9 +935,37 @@ pub(crate) struct Readers<'a> {
     pub(crate) standing: &'a dyn AccountStanding,
 }
 
-/// One page of the published comments of `post_id`, oldest first, after
-/// the position `after`, or `None` if the hub serves no such post: it
-/// never published it, deleted it, or deleted its account.
+/// The query of one batch of a page of the comments of a post in the
+/// state `$state`, as a literal.
+macro_rules! page_query {
+    ($state:literal) => {
+        concat!(
+            "SELECT comment_id, account, envelope, record, signer_key_id, media_key_id,
+                    received_at, published_at, position
+             FROM comments.comments
+             WHERE post_id = $1 AND state = '",
+            $state,
+            "' AND position > $2
+             ORDER BY position
+             LIMIT $3"
+        )
+    };
+}
+
+/// Which comments of a post a page lists.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Listed {
+    /// The published ones, for everyone.
+    Published,
+    /// The hidden ones, for the post's author, who signed the request.
+    HiddenFor(AccountId),
+}
+
+/// One page of the comments of `post_id` that `listed` names, oldest
+/// first, after the position `after`, or `None` if the hub serves no such
+/// post: it never published it, deleted it, or deleted its account. For
+/// [`Listed::HiddenFor`] also `None` when the post is another account's,
+/// and `account_deleted` when the caller is deleted.
 ///
 /// A page reads on past comments it may not serve until it holds `limit`
 /// comments and the one after them, or the comments end. So an answer
@@ -895,6 +975,7 @@ pub(crate) async fn page(
     pool: &PgPool,
     with: &Readers<'_>,
     post_id: &ContentId,
+    listed: Listed,
     after: u64,
     limit: u32,
 ) -> Result<Option<Page>, Failure> {
@@ -905,12 +986,30 @@ pub(crate) async fn page(
         standing,
     } = *with;
     let mut tx = begin_read(pool).await?;
+    // The state is a literal in each query, so the planner can use the
+    // partial index of published comments.
+    let query = match listed {
+        Listed::Published => page_query!("published"),
+        Listed::HiddenFor(caller) => {
+            if !standing
+                .deleted(&mut tx, std::slice::from_ref(&caller))
+                .await?
+                .is_empty()
+            {
+                return Err(account_deleted());
+            }
+            page_query!("hidden")
+        }
+    };
     let accounts = posts
         .post_accounts(&mut tx, std::slice::from_ref(post_id))
         .await?;
     let Some((_, author)) = accounts.first() else {
         return Ok(None);
     };
+    if matches!(listed, Listed::HiddenFor(caller) if caller != *author) {
+        return Ok(None);
+    }
     if !standing
         .deleted(&mut tx, std::slice::from_ref(author))
         .await?
@@ -923,19 +1022,12 @@ pub(crate) async fn page(
     let mut batch = i64::from(limit).saturating_add(1);
     let mut kept: Vec<Shown> = Vec::with_capacity(take.saturating_add(1));
     loop {
-        let rows: Vec<ShownRow> = sqlx::query_as(
-            "SELECT comment_id, account, envelope, record, signer_key_id, media_key_id,
-                    received_at, published_at, position
-             FROM comments.comments
-             WHERE post_id = $1 AND state = 'published' AND position > $2
-             ORDER BY position
-             LIMIT $3",
-        )
-        .bind(&post_id.to_bytes()[..])
-        .bind(above)
-        .bind(batch)
-        .fetch_all(&mut *tx)
-        .await?;
+        let rows: Vec<ShownRow> = sqlx::query_as(query)
+            .bind(&post_id.to_bytes()[..])
+            .bind(above)
+            .bind(batch)
+            .fetch_all(&mut *tx)
+            .await?;
         let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
         let rows: Vec<Shown> = rows.into_iter().map(shown).collect::<Result<_, _>>()?;
         if let Some(last) = rows.last() {

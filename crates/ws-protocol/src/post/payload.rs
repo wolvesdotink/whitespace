@@ -409,53 +409,65 @@ impl Post {
     pub fn sign(&self, key: &SigningKey) -> Result<SignedPost, Error> {
         envelope::sign(self, key)
     }
+}
 
-    /// Verifies the manifest envelope `manifest` as the post's media
-    /// manifest and checks that every image block shows one of its
-    /// originals. Section 10.3 of the specification, in its order.
-    /// `received_at` is the hub's receipt time of the manifest.
-    fn check_media(
-        &self,
-        directory: &DirectoryAnswers<'_>,
-        manifest: Option<&[u8]>,
-        received_at: Option<UnixTime>,
-        now: UnixTime,
-    ) -> Result<Option<VerifiedManifest>, Error> {
-        let bytes = match (self.manifest, manifest) {
-            (None, None) => return Ok(None),
-            (Some(id), Some(bytes)) if id == ContentId::of(bytes) => bytes,
-            _ => return Err(Error::ManifestMismatch),
-        };
-        // The receipts name this manifest whenever the post does, which
-        // the caller checked before.
-        let received_at = received_at.ok_or(Error::PublicationMismatch)?;
-        let envelope = SignedManifest::from_bytes(bytes)?;
-        let signer = directory
-            .device_key(&envelope.signer_key_id())
-            .ok_or(Error::WrongSigner)?;
-        signer.check_received(received_at)?;
-        let verified = envelope.verify(signer.key(), now)?;
-        let manifest = verified.contents();
-        if manifest.account() != signer.account() {
-            return Err(Error::WrongSigner);
-        }
-        if manifest.expires_at().is_some() {
-            return Err(Error::ExpiringManifest);
-        }
-        if manifest.account() != self.account {
-            return Err(Error::WrongAccount);
-        }
-        for image in self.images() {
-            let entry = manifest
-                .object(&image.original())
-                .filter(|entry| entry.role() == ObjectRole::Original)
-                .ok_or(Error::UnknownSource)?;
-            if entry.media_type().is_known() && !entry.media_type().is_image() {
-                return Err(Error::MediaMismatch);
-            }
-        }
-        Ok(Some(verified))
+/// Verifies the manifest envelope `manifest` as the media manifest that a
+/// post or a story of `account` names by `named`, and checks that each of
+/// `images` shows one of its originals. Section 10.3 of the posts
+/// specification, in its order, and section 9 of the stories
+/// specification. `received_at` is the hub's receipt time of the manifest,
+/// and `expiring` whether the manifest must have an expiry time, as a
+/// story's does, or must not, as a post's.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is one input of section 10.3"
+)]
+pub(crate) fn check_media<'b>(
+    named: Option<ContentId>,
+    account: AccountId,
+    images: impl IntoIterator<Item = &'b ImageBlock>,
+    expiring: bool,
+    directory: &DirectoryAnswers<'_>,
+    manifest: Option<&[u8]>,
+    received_at: Option<UnixTime>,
+    now: UnixTime,
+) -> Result<Option<VerifiedManifest>, Error> {
+    let bytes = match (named, manifest) {
+        (None, None) => return Ok(None),
+        (Some(id), Some(bytes)) if id == ContentId::of(bytes) => bytes,
+        _ => return Err(Error::ManifestMismatch),
+    };
+    // The receipts name this manifest whenever the post or story does,
+    // which the caller checked before.
+    let received_at = received_at.ok_or(Error::PublicationMismatch)?;
+    let envelope = SignedManifest::from_bytes(bytes)?;
+    let signer = directory
+        .device_key(&envelope.signer_key_id())
+        .ok_or(Error::WrongSigner)?;
+    signer.check_received(received_at)?;
+    let verified = envelope.verify(signer.key(), now)?;
+    let manifest = verified.contents();
+    if manifest.account() != signer.account() {
+        return Err(Error::WrongSigner);
     }
+    match (manifest.expires_at().is_some(), expiring) {
+        (true, false) => return Err(Error::ExpiringManifest),
+        (false, true) => return Err(Error::LastingManifest),
+        (true, true) | (false, false) => {}
+    }
+    if manifest.account() != account {
+        return Err(Error::WrongAccount);
+    }
+    for image in images {
+        let entry = manifest
+            .object(&image.original())
+            .filter(|entry| entry.role() == ObjectRole::Original)
+            .ok_or(Error::UnknownSource)?;
+        if entry.media_type().is_known() && !entry.media_type().is_image() {
+            return Err(Error::MediaMismatch);
+        }
+    }
+    Ok(Some(verified))
 }
 
 fn check_count(count: usize) -> Result<(), Error> {
@@ -793,7 +805,11 @@ impl Signed<Post> {
             return Err(Error::PublicationMismatch.into());
         }
         check_not_future(post.created_at, now)?;
-        let manifest = post.check_media(
+        let manifest = check_media(
+            post.manifest,
+            post.account,
+            post.images(),
+            false,
             directory,
             manifest,
             received_manifest.map(|(_, at)| at),

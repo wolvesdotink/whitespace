@@ -288,6 +288,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::MediaManifest => "WS_API_RATE_LIMIT_MEDIA_MANIFEST",
         LimitClass::CostRead => "WS_API_RATE_LIMIT_COST_READ",
         LimitClass::CommentWrite => "WS_API_RATE_LIMIT_COMMENT_WRITE",
+        LimitClass::CommentHide => "WS_API_RATE_LIMIT_COMMENT_HIDE",
         LimitClass::Staff => "WS_API_RATE_LIMIT_STAFF",
     }
 }
@@ -319,6 +320,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::MediaManifest => (SIGNED, Some(Quota::of(30, 600))),
         LimitClass::CostRead => (Some(Quota::of(600, 60)), None),
         LimitClass::CommentWrite => (SIGNED, Some(Quota::of(20, 600))),
+        LimitClass::CommentHide => (SIGNED, Some(Quota::of(120, 600))),
         LimitClass::Staff => (Some(Quota::of(600, 60)), None),
     };
     ClassLimits { client, account }

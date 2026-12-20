@@ -65,11 +65,18 @@ impl Module for Comments {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "comments and their positions",
-            include_str!("../migrations/0001_comments.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "comments and their positions",
+                include_str!("../migrations/0001_comments.sql"),
+            ),
+            Migration::new(
+                2,
+                "comments the post's author hid",
+                include_str!("../migrations/0002_hidden.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {

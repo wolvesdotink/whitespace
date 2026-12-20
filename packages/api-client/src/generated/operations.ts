@@ -14,6 +14,14 @@ export const operationTable = {
       }
     }
   },
+  "/comments/by-post/{post_id}/hidden": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/comments/mine": {
     "get": {
       "signed": true,
@@ -34,6 +42,20 @@ export const operationTable = {
       "success": {
         "200": "json",
         "202": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/comments/{comment_id}/hidden": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
       }
     },
     "delete": {

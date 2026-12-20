@@ -495,7 +495,7 @@ A viewer MUST NOT display an object unless it is listed in a manifest the hub pu
 
 ### 8.1 Decision: the creator signs the expiry time
 
-A story's expiry time is a field of the manifest, so the creator's device key signs it.
+A story's expiry time is a field of the manifest, so the creator's device key signs it. Since the stories protocol (`docs/protocol/stories.md`, section 8), this time bounds the story's media only: the story ends 24 hours after the publication time the hub signs, and where the two differ, the stories protocol says when a hub stops listing a story and a viewer stops showing it.
 
 Why:
 
@@ -1098,7 +1098,7 @@ A story is a manifest with an expiry time (section 8). Expiry ends that manifest
 
 ### 17.1 What expiry promises and what it cannot
 
-When the viewer's app, the hub and the provider follow this document:
+When the viewer's app, the hub and the provider follow this document, with the expiry time of the manifest as the latest moment; the story itself ends earlier, by the stories protocol (`docs/protocol/stories.md`, section 8):
 
 - The viewer's app stops showing the story at its expiry time plus at most the clock skew, and deletes its cached copies, unless another manifest that has not expired lists the same objects.
 - The hub stops listing the story at its expiry time, refuses access to it except through the archive and a collaboration record (section 17.3), and deletes the preview and renditions it holds for it, unless another live reference uses the same bytes.
@@ -1160,7 +1160,7 @@ The plan asks the platform to check that a published story is the draft the bran
 
 The creator's device key signs the content id, size, media type and role of each original. The collaboration record stores the originals of the draft manifest the brand approved: content id and size of each. When the story is published, the hub compares the originals of the story's manifest with that list. The brand can check the same itself: it verifies the published manifest with the creator's device key from the directory, and compares. The comparison uses the originals, not the manifest id: the published manifest has its own created at and expires at, so its manifest id differs from the draft's.
 
-What the manifest does not cover: text, the mention, the paid-partnership label, and a text story that is not an object. For a story, those are hub data, and approving them by hash needs signed story metadata, see section 20. For a post, the creator signs the text and the label in the post, and the brand approves the post by its post id (posts protocol, section 13).
+What the manifest does not cover: text, the mention, the paid-partnership label, and a text story that is not an object. The story signs all but the mention (stories protocol, section 7), and how a brand approves it is open there. For a post, the creator signs the text and the label in the post, and the brand approves the post by its post id (posts protocol, section 13).
 
 ### 17.5 Threats to expiry
 
@@ -1256,7 +1256,7 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 These are undecided. None of them blocks version 1 of the formats.
 
 1. The HTTP API between app, hub and providers. Answered by the HTTP binding, `docs/protocol/storage-http.md`. Its own open questions are in its section 14.
-2. The key directory, section 12. Answered by the directory protocol, `docs/protocol/directory.md`, which pins root keys and leaves key transparency to a later version. The receipt time of a manifest that no post names, such as a story's, stays open until the stories document: until then a verifier refuses such a manifest if its signer is revoked (directory section 12). For the manifest of a post, the publication record of the posts protocol carries it (its section 12.4). The directory's own open questions are in its section 18.
+2. The key directory, section 12. Answered by the directory protocol, `docs/protocol/directory.md`, which pins root keys and leaves key transparency to a later version. For a story's manifest, the story's publication record carries the receipt time (stories protocol, section 6.2). For a manifest that nothing names, a verifier refuses it if its signer is revoked (directory section 12). For the manifest of a post, the publication record of the posts protocol carries it (its section 12.4). The directory's own open questions are in its section 18.
 3. A signed delisting notice from the hub, so that `ws-node` can act on delisting without trusting the transport. Answered: the delist page of section 16, structure type 5, signed by the hub grant key. What stays open is relisting, question 2 of the HTTP binding's section 14.
 4. Deleting a post, removing a highlight, and turning the archive off. A manifest without an expiry time has no revocation, and a lease cannot be ended early, apart from the ending of a deleted account at a provider that ends accounts (section 10.4). Ending a lease needs a hub-signed release that names the lease, which a provider acts on only if no other lease keeps the object. That changes the provider's state from one time per content id to one record per lease. The delivery window of section 10.4 already bounds how long a provider must remember a released lease to refuse a replay of it. If the hub gives these leases an end and stops renewing them at deletion, the last such lease ends at the greatest deadline of the applied leases. Other leases and upload holds can retain the same bytes, and provider skew and cleanup still apply.
 5. Access control for retained stories. The archive and collaboration records do not meet the plan's access rules against former viewers, section 17.3. Encrypted retained copies, signed download authorisation or a phone-only archive close the gap.
@@ -1264,7 +1264,7 @@ These are undecided. None of them blocks version 1 of the formats.
 7. Provider receipts. A provider could sign a receipt for each completed upload, and its lease acknowledgements, with its identity key, so that a lost object can be shown to be the provider's fault. The identity key exists for this, but nothing signs with it yet. Section 10.5 says why the acknowledgement of version 1 is not signed.
 8. Derivations made by providers. Version 1 has only the hub sign derivations. If `ws-node` transcodes, the hub fetches and checks its output and signs. Whether providers should ever sign derived media themselves.
 9. Spot checks of derivations. Whether the app should sometimes compare a rendition with the original to detect a hub that alters derived media.
-10. Signed post metadata. The posts protocol, `docs/protocol/posts.md`, settles this for posts: the creator signs the text, the aspect ratio and alt text of each image, and the paid-partnership label in the post, Blurhash and dominant colour are hub data, and a preview is creator-signed when it is an entry in the creator's manifest (its section 10.4). The manifest stays as it is. Still open for stories: their text, mention and label stay hub data until the stories document exists (posts protocol, section 14), so a brand approves a collaboration story by hash only for its media, section 17.4.
+10. Signed post metadata. The posts protocol, `docs/protocol/posts.md`, settles this for posts: the creator signs the text, the aspect ratio and alt text of each image, and the paid-partnership label in the post, Blurhash and dominant colour are hub data, and a preview is creator-signed when it is an entry in the creator's manifest (its section 10.4). The manifest stays as it is. For stories, the stories protocol settles it the same way: the creator signs the text card, the alt text and the label in the story (its section 7). A mention over an image, and how a brand approves a story, stay open there (its section 14).
 11. Verified streaming. Whether a later version adds Bao outboard verification for large single objects, section 5.4.
 12. Private media. Encryption of media for non-public posts is future work and changes the threat model.
 13. A cargo-fuzz target for the envelope and payload parsers, which the plan asks for and this version only covers with property tests.
