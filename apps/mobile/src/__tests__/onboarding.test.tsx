@@ -3,6 +3,7 @@
 // walks through them.
 
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
+import { png } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
@@ -12,6 +13,7 @@ import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
+import { nodePhotoEncoder } from "../testing/nodePhotos";
 import { ROUTES } from "../testing/routes";
 import { environmentFor, newDevice, type TestDevice } from "../testing/session";
 
@@ -223,6 +225,51 @@ it("gives an unfinished post up before signing out, and stays signed in while a 
   expect(await screen.findByText(/Try again in 6 minutes\./)).toBeOnTheScreen();
   expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
   expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(0);
+});
+
+it("gives up a post with photos that nothing signed yet before signing out", async () => {
+  const device = newDevice();
+  const hub = fakeHub(crypto);
+  // The grant never comes back: the post waits with its copy made and
+  // nothing signed or uploaded.
+  const environment = environmentFor(
+    device,
+    {
+      hubRootKey,
+      fetch: async (input, init) => {
+        if (input.includes("/media/grants")) throw new TypeError("offline");
+        return hub.fetch(input, init);
+      },
+    },
+    {
+      pickPhotos: async () => [{ name: "hill.png", blob: new Blob([png(40, 30, 1)]) }],
+      encodePhoto: nodePhotoEncoder(),
+    },
+  );
+  await renderApp(device, hub, { environment });
+  await createAccount();
+  await fillProfile("quill", "Quill");
+  await heading(en["feed.emptyTitle"]);
+  await act(() => router.navigate("/create"));
+  await fireEvent.press(await button(en["compose.addPhotos"]));
+  await screen.findByLabelText("Photo 1 of 1, no description yet");
+  await fireEvent.press(await button(en["compose.post"]));
+  await screen.findByText(en["compose.wait.network"]);
+  await act(() => router.navigate("/account"));
+  await heading(en["account.title"]);
+  await fireEvent.press(await button(en["account.signOut"]));
+  expect(await screen.findByText(en["account.confirmUnsent"])).toBeOnTheScreen();
+  const signOuts = await screen.findAllByRole("button", { name: en["account.signOut"] });
+  await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
+  expect(await heading(en["signedOut.title"])).toBeOnTheScreen();
+  expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(1);
+  // Nothing was registered or posted, so giving it up asked the hub nothing.
+  expect(
+    hub.requests.filter(
+      (r) =>
+        r.path.startsWith("/media") || (r.path.startsWith("/posts/") && r.path !== "/posts/feed"),
+    ),
+  ).toEqual([]);
 });
 
 it("closes the sign-out question when the post at stake ends while it is open", async () => {

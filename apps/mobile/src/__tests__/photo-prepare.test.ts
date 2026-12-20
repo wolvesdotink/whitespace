@@ -116,6 +116,32 @@ describe("a copy the encoder got wrong", () => {
     expect(released).toEqual([1]);
   });
 
+  it("is refused when it is one pixel narrower than the crop, though that still fits the frame", async () => {
+    // A 3:4 crop 2158 high is 1618.5 wide, so the copy is 1619 by 2158;
+    // 1618 by 2158 matches 3:4 as section 10.5 counts it, but it is not
+    // what the crop asked for.
+    const released: number[] = [];
+    const tools: PhotoTools = {
+      encode: async (_source, _type, crop) => {
+        const asked = crop(2000, 2158);
+        expect([asked.outWidth, asked.outHeight]).toEqual([1619, 2158]);
+        return {
+          blob: new Blob([Uint8Array.of(...JPEG_START)]),
+          width: asked.outWidth - 1,
+          height: asked.outHeight,
+          uri: "memory:copy",
+          release: () => released.push(1),
+        };
+      },
+      contentId,
+    };
+    expect(await preparePhoto(new Blob([png(400, 300, 1)]), 3, tools)).toEqual({
+      ok: false,
+      refusal: { kind: "undecodable" },
+    });
+    expect(released).toEqual([1]);
+  });
+
   it("is refused when the encoder never asked for the crop", async () => {
     const released: number[] = [];
     const tools: PhotoTools = {

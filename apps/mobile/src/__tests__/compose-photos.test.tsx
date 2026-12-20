@@ -6,7 +6,6 @@ import { png } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { ComposeScreen } from "../compose/ComposeScreen";
-import { ALT_MAX } from "../compose/rules";
 import type { AccountApi } from "../session/controller";
 import { endStores } from "../state/accountStores";
 import { memoryApi, OWN } from "../testing/memoryApi";
@@ -88,16 +87,16 @@ it("puts each photo's description right after it, and names the photo by it", as
   });
 });
 
-it("says how much a description is too long and keeps Post off", async () => {
+it("takes a description of 1500 characters, and says how much one is too long and keeps Post off", async () => {
   const { photos } = await setup();
   await pick(photos, picked("hill.png", 1));
-  await fireEvent.changeText(
-    screen.getByLabelText("Description of Photo 1 of 1"),
-    "a".repeat(ALT_MAX + 2),
-  );
-  expect(
-    screen.getByText("2 characters too many. Make the description shorter."),
-  ).toBeOnTheScreen();
+  const field = screen.getByLabelText("Description of Photo 1 of 1");
+  // Posts protocol section 9.5: at most 1500 grapheme clusters.
+  await fireEvent.changeText(field, "a".repeat(1500));
+  expect(screen.queryByText(/too many/)).not.toBeOnTheScreen();
+  expect(post()).toBeEnabled();
+  await fireEvent.changeText(field, "a".repeat(1501));
+  expect(screen.getByText("1 character too many. Make the description shorter.")).toBeOnTheScreen();
   expect(post()).toBeDisabled();
 });
 
@@ -230,6 +229,20 @@ it("lets the person stop a post that waits before anything is signed", async () 
   await fireEvent.press(post());
   expect(await screen.findByText(en["compose.wait.network"])).toBeOnTheScreen();
   // Stopped before anything was signed: the person may stop and edit.
+  await fireEvent.press(button(en["compose.stop"]));
+  expect(add()).toBeEnabled();
+});
+
+it("shows which photo it uploads, in a line a screen reader is not interrupted by", async () => {
+  const { memory, photos } = await setup();
+  await pick(photos, picked("a.png", 1), picked("b.png", 2));
+  memory.publishSteps({ kind: "hang", at: "uploaded" });
+  await fireEvent.press(post());
+  const progress = await screen.findByTestId("compose-progress");
+  expect(progress).toHaveTextContent("Uploading photo 2 of 2…");
+  // Not a live region: the store says once that the post is on its way.
+  expect(progress.props["aria-live"]).toBeUndefined();
+  expect(progress.props["accessibilityLiveRegion"]).toBeUndefined();
   await fireEvent.press(button(en["compose.stop"]));
   expect(add()).toBeEnabled();
 });

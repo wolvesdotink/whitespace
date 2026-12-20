@@ -50,7 +50,8 @@ type Queued = Outcome<unknown> | Promise<Outcome<unknown>>;
  * - `refused`: a refusal with `code`, at `block` or the `objects`: of an
  *   upload before anything is sent with `at: "upload"`, otherwise of the
  *   post, which then stays signed only if `signed`.
- * - `hang`: the run waits until its signal stops it.
+ * - `hang`: the run waits until its signal stops it: before any upload, or
+ *   with `at: "uploaded"` once every upload is held, before the signing.
  * - a promise: the run waits for it, then ends as the step it gives.
  */
 export type PublishStep =
@@ -65,7 +66,7 @@ export type PublishStep =
       readonly at?: "upload" | "post";
       readonly signed?: boolean;
     }
-  | { readonly kind: "hang" };
+  | { readonly kind: "hang"; readonly at?: "uploaded" };
 
 /**
  * How the next `abandonPost` ends. Without a step it answers as the hub
@@ -412,7 +413,7 @@ export function memoryApi(
       const aborted = (): PublishResult => ({ kind: "aborted", pending });
       const refusal = (code: Refusal["code"], objects: readonly string[], block: number | null) =>
         ({ kind: "refused", pending, refusal: { code, objects, block } }) as const;
-      if (step?.kind === "hang") {
+      const hang = async (): Promise<PublishResult> => {
         const signal = run.signal;
         await new Promise<void>((settle) => {
           if (signal === undefined) return;
@@ -420,7 +421,8 @@ export function memoryApi(
           signal.addEventListener("abort", () => settle(), { once: true });
         });
         return aborted();
-      }
+      };
+      if (step?.kind === "hang" && step.at === undefined) return hang();
       if (run.signal?.aborted) return aborted();
       if (step?.kind === "refused" && step.at === "upload") {
         return refusal(step.code, step.objects ?? [], step.block ?? null);
@@ -445,6 +447,7 @@ export function memoryApi(
         heldBytes += image.size;
         run.onProgress?.({ stage: "uploading", held, total: images.length, heldBytes, totalBytes });
       }
+      if (step?.kind === "hang" && step.at === "uploaded") return hang();
       // A stop before anything is signed: the uploads stay held.
       if (step?.kind === "retry" && pending.post === null) {
         return { kind: "retry", pending, reason: step.reason, after: step.after };
