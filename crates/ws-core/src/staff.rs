@@ -131,9 +131,12 @@ impl StaffId {
 /// The staff member who signed a request, and the key id of their staff
 /// key.
 ///
-/// A handler gets one only from a [`StaffRequest`], after the signature,
-/// the replay check, the standing of the key and of the staff member, and
-/// the permission were verified.
+/// Only ws-core builds one: [`StaffRequest`] does, from what the
+/// [`StaffRequestVerifier`] returned after the signature, the replay
+/// check, the standing of the key and of the staff member, and the
+/// permission were verified. So a module holds a caller only through
+/// [`StaffRequest::caller`], and [`StaffLog::append`] never takes an actor
+/// without a verified request behind it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StaffCaller {
     staff: StaffId,
@@ -141,8 +144,7 @@ pub struct StaffCaller {
 }
 
 impl StaffCaller {
-    /// A caller. Only a [`StaffRequestVerifier`] should create one.
-    pub fn new(staff: StaffId, key_id: KeyId) -> Self {
+    const fn new(staff: StaffId, key_id: KeyId) -> Self {
         Self { staff, key_id }
     }
 
@@ -157,9 +159,11 @@ impl StaffCaller {
     }
 }
 
-/// A future returned by [`StaffRequestVerifier::verify`].
+/// A future returned by [`StaffRequestVerifier::verify`]: the staff id of
+/// the signer and the key id of the staff key that signed, or the problem
+/// to answer with.
 pub type StaffVerifyFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<StaffCaller, Problem>> + Send + 'a>>;
+    Pin<Box<dyn Future<Output = Result<(StaffId, KeyId), Problem>> + Send + 'a>>;
 
 /// Checks a staff request and accepts it at most once.
 ///
@@ -170,8 +174,9 @@ pub type StaffVerifyFuture<'a> =
 /// returns `Ok`, the request has been accepted and a copy of it never will
 /// be.
 pub trait StaffRequestVerifier: Send + Sync + 'static {
-    /// Verifies `request` and returns who signed it, or the problem to
-    /// answer with.
+    /// Verifies `request` and returns who signed it with which key, or
+    /// the problem to answer with. [`StaffRequest`] makes the
+    /// [`StaffCaller`] from the answer.
     fn verify<'a>(
         &'a self,
         pool: &'a PgPool,
@@ -364,10 +369,11 @@ impl<R: Requirement> FromRequest<AppState> for StaffRequest<R> {
         };
         let signable = SignableRequest::from_request(request, state).await?;
         let unverified = signable.unverified();
-        let caller = verifier
+        let (staff, key_id) = verifier
             .verify(state.pool(), unverified, R::PERMISSION)
             .await
             .map_err(signature_rejection)?;
+        let caller = StaffCaller::new(staff, key_id);
         // The verifier built the canonical form from this same raw query.
         let query = CanonicalQuery::parse(unverified.query).map_err(|_| {
             error!("a verified staff request has a query that does not parse");

@@ -8,6 +8,7 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, to_bytes};
+use axum::extract::State;
 use axum::http::{Request, StatusCode};
 use axum::routing;
 use axum::{Json, Router};
@@ -17,8 +18,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use ws_core::{
-    AppState, ModuleRegistry, Problem, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
-    StaffRequest, StaffResource, require,
+    AppState, ModuleRegistry, Problem, StaffAction, StaffId, StaffLog, StaffLogEntry, StaffRequest,
+    StaffResource, require,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::identity::{Audience, HttpRequest, RequestDomain, RequestNonce, RequestSignature};
@@ -49,6 +50,27 @@ async fn moderate(staff: StaffRequest<require::Moderate>) -> Result<Json<Value>,
     ))
 }
 
+/// A route that appends `set_roles` of the signer to the staff log, with
+/// the signer as the actor, as a module appends its own action.
+async fn append_set_roles(
+    State(state): State<AppState>,
+    staff: StaffRequest<require::AnyStaff>,
+) -> Result<StatusCode, Problem> {
+    let caller = staff.caller();
+    let entry = StaffLogEntry {
+        action: StaffAction::SetRoles,
+        resource: StaffResource::Staff(caller.staff()),
+    };
+    let mut tx = state
+        .pool()
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    Log.append(&mut tx, caller, entry).await?;
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    Ok(StatusCode::NO_CONTENT)
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -66,6 +88,7 @@ async fn app(pool: &PgPool) -> Router {
     let (router, _) = registry.router().split_for_parts();
     router
         .route("/moderate", routing::get(moderate))
+        .route("/append-set-roles", routing::get(append_set_roles))
         .with_state(state)
 }
 
@@ -732,24 +755,18 @@ async fn the_log_appends_only_for_a_current_caller_who_holds_the_actions_permiss
     let owner = key();
     let owner_id = first_owner(&pool, &owner).await;
     let (moderator_id, moderator) = member(&app, (&owner, owner_id), "moderator").await;
-    let entry = StaffLogEntry {
-        action: StaffAction::SetRoles,
-        resource: StaffResource::Staff(moderator_id),
-    };
     let mut answers = Vec::new();
-    for (staff, key) in [
-        (moderator_id, &moderator),
-        (owner_id, &moderator),
-        (owner_id, &owner),
-    ] {
-        let caller = StaffCaller::new(staff, KeyId::of(key.verifying_key()));
-        let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
-        let appended = Log.append(&mut tx, caller, entry).await;
-        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
-        answers.push(appended.map_err(|problem| problem.code().map(str::to_owned)));
+    for (staff, key) in [(moderator_id, &moderator), (owner_id, &owner)] {
+        let (status, body) = get(&app, key, staff, "/append-set-roles").await;
+        answers.push((status, body["code"].clone()));
     }
-    let refused = Err(Some("not_staff".to_owned()));
-    assert_eq!(answers, [refused.clone(), refused, Ok(())]);
+    assert_eq!(
+        answers,
+        [
+            (StatusCode::UNAUTHORIZED, json!("not_staff")),
+            (StatusCode::NO_CONTENT, Value::Null)
+        ]
+    );
     assert_eq!(
         logged(&pool).await,
         ["enrol_first_owner", "enrol_member", "set_roles"]
