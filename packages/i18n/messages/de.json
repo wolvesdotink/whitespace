@@ -386,5 +386,14 @@
   "costs.link": "Was Whitespace kostet",
   "costs.unreadableWeb": "Diese Version der Seite kann die Kosten von Whitespace nicht lesen. Lade die Seite neu, um die neueste Version zu bekommen.",
   "costs.unreadableApp": "Diese Version der App kann die Kosten von Whitespace nicht lesen. Aktualisiere die App, um sie zu sehen.",
-  "costs.refresh": "Kosten aktualisieren"
+  "costs.refresh": "Kosten aktualisieren",
+  "comments.open": "Kommentare zu diesem Beitrag",
+  "comments.title": "Kommentare",
+  "comments.rule": "Älteste zuerst",
+  "comments.loading": "Kommentare werden geladen …",
+  "comments.loadingMore": "Weitere Kommentare werden geladen …",
+  "comments.loadMore": "Weitere Kommentare anzeigen",
+  "comments.emptyTitle": "Noch keine Kommentare",
+  "comments.emptyBody": "Kommentare zu diesem Beitrag erscheinen hier, sobald sie veröffentlicht sind.",
+  "comments.failed": "Einige Kommentare ließen sich nicht prüfen und werden deshalb nicht gezeigt."
 }

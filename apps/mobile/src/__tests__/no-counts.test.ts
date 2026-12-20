@@ -156,10 +156,12 @@ function namesIn(path: string, text: string): Found[] {
 // Names that platforms and libraries define, which split into a count word
 // by accident: SVG's `viewBox`, React Native's `Animated.View`, and the
 // client core's viewer state, which is the device that verifies posts, not
-// a count of who saw them.
+// a count of who saw them. `viewer` is the option that passes that state to
+// `readPostComments`.
 const PLATFORM_NAMES = new Set([
   "viewBox",
   "View",
+  "viewer",
   "createViewerState",
   "loadViewerState",
   "saveViewerState",
@@ -459,6 +461,7 @@ const DIRECTORIES = [
   join(src, "people"),
   join(src, "compose"),
   join(src, "costs"),
+  join(src, "comments"),
   join(src, "../../../packages/ui/src/components"),
 ];
 const FILES = DIRECTORIES.flatMap(sourcesUnder);

@@ -215,6 +215,46 @@ describe("posts that claim the own account", () => {
   });
 });
 
+describe("comments", () => {
+  it("verify a writer against the key the feed pinned, and the hub states no other", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    hub.pages.set("feed", signedPage());
+    expect(await api.readFeed(null)).toMatchObject({
+      ok: true,
+      value: { posts: [{ kind: "text" }] },
+    });
+    // A comment that claims the author. Its signature is no one's, so it
+    // fails whatever key it is checked against; what counts is that the
+    // read asks the hub for no statement that could replace the pin.
+    const envelope = new Uint8Array(80);
+    envelope.set([0x77, 0x73, 0x73, 0x70]);
+    envelope[5] = 64;
+    envelope.set(core.fromHex(AUTHOR), 43);
+    hub.queue("GET /comments/by-post/{post_id}", {
+      status: 200,
+      body: {
+        comments: [
+          {
+            comment_id: "0".repeat(64),
+            comment: core.toBase64Url(envelope),
+            record: core.toBase64Url(new Uint8Array(8)),
+            published_at: SIGNED_AT,
+          },
+        ],
+        directory: { key_standings: [], hub_key_certificates: [] },
+        next_cursor: null,
+      },
+    });
+    const signal = new AbortController().signal;
+    expect(await api.readComments(IMAGE_POST_ID, null, signal)).toEqual({
+      ok: true,
+      value: { comments: [], failed: true, nextCursor: null },
+    });
+    expect(rootKeyRequests(hub, AUTHOR)).toBe(1);
+  });
+});
+
 describe("profiles", () => {
   const profile = (account: string, handle: string) => ({
     account,
