@@ -437,11 +437,13 @@ type AmountProps = {
  * heading whose width is `column`. Its box neither shrinks nor wraps, so no
  * line breaks inside it. It is set in `variant` when that fits the column,
  * else in body type, which fits a positive amount of nine digits in euros
- * at 180 wide (200 percent zoom of 360). An amount too wide even for that is set in body
- * type made just small enough to fit: a smaller amount is still the amount,
- * while one cut at the column's edge, or scrolled out of view, reads as
- * another. A fit belongs to one text in one face in one column: when any of
- * them changes, the amount starts from `variant` again.
+ * at 180 wide (200 percent zoom of 360). An amount too wide even for that is
+ * set smaller, in proportion to how far it overflows body type, from one
+ * measurement, which can leave it up to about 13 percent smaller than the
+ * largest size that fits: a smaller amount is still the amount, while one
+ * cut at the column's edge, or scrolled out of view, reads as another. A fit
+ * belongs to one text in one face in one column: when any of them changes,
+ * the amount starts from `variant` again.
  */
 function Amount(props: AmountProps) {
   const theme = useTheme();
@@ -449,10 +451,12 @@ function Amount(props: AmountProps) {
 }
 
 /**
- * The steps of `Amount` for one text, face and column. Until a step fits,
- * the amount takes its space but is not seen, so no one sees it cut; the
- * layout that finds it fitting shows it. Screen readers read it from the
- * start, as opacity hides nothing from them.
+ * The steps of `Amount` for one text, face and column, measured after
+ * layout. Until its first fit the amount takes its space but is not seen,
+ * so no one sees it cut; the layout that finds it fitting shows it, a
+ * moment after its row. When the column changes, the old fit shows for the
+ * one frame before the new column arrives, and the amount starts over.
+ * Screen readers read it from the start, as opacity hides nothing from them.
  */
 function FittedAmount({ text, variant, column }: AmountProps) {
   const [fit, setFit] = useState<
