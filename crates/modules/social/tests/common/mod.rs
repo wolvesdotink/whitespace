@@ -990,4 +990,13 @@ impl ws_core::PublishedPosts for TestPosts {
             Ok(post_rows(rows))
         })
     }
+
+    fn withhold<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _post_id: &'a ContentId,
+        _case_id: [u8; 16],
+    ) -> ws_core::LookupFuture<'a, bool> {
+        Box::pin(async { Err(ws_core::LookupError::Internal("these tests decide no case")) })
+    }
 }

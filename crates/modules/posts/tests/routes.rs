@@ -184,7 +184,10 @@ async fn remove(site: &Site, case: [u8; 16], id: &str, creator: &Creator) {
 
 /// A moderator's removal withholds a post from every route and from the
 /// modules that ask for published posts, as a deletion would, and the hub
-/// keeps the post with its manifest. A second delivery changes nothing.
+/// keeps the post with its manifest: through the event of a decision an
+/// earlier version recorded, and through `PublishedPosts::withhold`, which
+/// then finds it withheld and changes nothing. A deleted post is not
+/// withheld.
 #[sqlx::test(migrations = false)]
 async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -219,8 +222,11 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
     };
     assert_eq!(published().await, (Some(quill.account), 1));
 
-    for case in [[1; 16], [2; 16]] {
-        remove(&site, case, &id, &quill).await;
+    for (case, by_event) in [([1; 16], true), ([2; 16], false)] {
+        match by_event {
+            true => remove(&site, case, &id, &quill).await,
+            false => assert_eq!(withhold(&site, post, case).await, true),
+        }
         site.read(&id)
             .await
             .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
@@ -248,6 +254,31 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
         assert_eq!(kept, (false, Some(vec![1; 16]), true));
     }
     assert_eq!(site.events("posts.post_deleted").await, 0);
+    let deleted = quill.post("Deleted before the decision.");
+    site.publish(&quill, &deleted)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.delete(quill.account, &post_id(&deleted))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let deleted = ContentId::from_text(&post_id(&deleted)).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(withhold(&site, deleted, [3; 16]).await, false);
+}
+
+/// Withholds `post` for `case` through `PublishedPosts`, as a decision
+/// does, and commits.
+async fn withhold(site: &Site, post: ContentId, case: [u8; 16]) -> bool {
+    let mut tx = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let withheld = PostsRecords
+        .withhold(&mut tx, &post, case)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    withheld
 }
 
 #[sqlx::test(migrations = false)]

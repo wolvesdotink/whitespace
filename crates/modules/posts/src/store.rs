@@ -68,7 +68,11 @@
 //!   its account's standing through [`AccountStanding::lock_standing`],
 //!   which an account deletion waits for.
 //! - A withholding for a moderation decision ([`withhold`]) takes the
-//!   post id lock and then only the post's row.
+//!   post id lock and then only the post's row. The moderation module
+//!   calls it through [`ws_core::PublishedPosts::withhold`] in its
+//!   decision, before it locks the case row and the staff log, which no
+//!   transaction of this module takes; the handler of an event from
+//!   before that runs it alone.
 //! - A like of the social module takes the post id lock shared, through
 //!   [`ws_core::PublishedPosts::lock_post`] ([`lock_published`]), then the
 //!   shared locks on the standing of the liker and the post's account,
@@ -399,7 +403,7 @@ impl Page {
 }
 
 /// Begins a writing transaction at `READ COMMITTED`, see the module docs.
-async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *tx)
@@ -1511,29 +1515,30 @@ pub(crate) async fn published_accounts(
 
 // Moderation.
 
-/// Withholds the post `post_id` for the decision of the case `case_id`:
-/// no route serves it and [`lock_published`] finds it no more. The post
-/// keeps its envelope, record and manifest. Takes the post id lock, so a
-/// deletion, a like or a comment of the post waits for it or it for them.
-/// A deleted post stays deleted, and a withheld one keeps the case that
-/// withheld it first, so a second delivery changes nothing.
+/// Withholds the post `post_id` for the decision of the case `case_id`,
+/// on the caller's transaction: no route serves it and [`lock_published`]
+/// finds it no more. The post keeps its envelope, record and manifest.
+/// Takes the post id lock, so a deletion, a like or a comment of the post
+/// waits for it or it for them. A deleted post stays deleted, and a
+/// withheld one keeps the case that withheld it first, so a second call
+/// changes nothing. Returns whether the post is withheld now: false when
+/// no post that is not deleted has this id.
 pub(crate) async fn withhold(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     post_id: &ContentId,
     case_id: [u8; 16],
-) -> Result<(), Failure> {
-    let mut tx = begin(pool).await?;
-    lock_post(&mut tx, post_id).await?;
-    sqlx::query(
-        "UPDATE posts.posts SET withheld_by = $2
-         WHERE post_id = $1 AND NOT deleted AND withheld_by IS NULL",
+) -> Result<bool, Failure> {
+    lock_post(conn, post_id).await?;
+    let withheld = sqlx::query(
+        "UPDATE posts.posts SET withheld_by = coalesce(withheld_by, $2)
+         WHERE post_id = $1 AND NOT deleted",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&case_id[..])
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(())
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    Ok(withheld > 0)
 }
 
 // Account deletion.

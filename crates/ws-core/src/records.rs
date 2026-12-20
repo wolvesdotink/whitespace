@@ -22,7 +22,8 @@
 //! - [`ManifestUsers`]: whether a published post names a manifest, from
 //!   the posts module.
 //! - [`PublishedPosts`]: whether a post id names a published post that was
-//!   not deleted or withheld, and whose it is, from the posts module.
+//!   not deleted or withheld, and whose it is, from the posts module,
+//!   which also withholds a post for a moderation decision through it.
 //! - [`HubDirectory`]: the signed answers of the key directory
 //!   (`docs/protocol/directory.md`), from the directory module. Unlike the
 //!   others it runs its own transactions, see its docs.
@@ -411,7 +412,9 @@ pub trait ManifestUsers: Any + Send + Sync + 'static {
 /// post, such as the likes of the social module: whether a post id names
 /// a post the hub published, did not delete and does not withhold for a
 /// moderation decision, and whose post it is. Such a module treats a
-/// withheld post as a deleted one, but keeps its records about it.
+/// withheld post as a deleted one, but keeps its records about it. The
+/// moderation module withholds a post through it, in the transaction of
+/// its decision.
 ///
 /// The posts module implements it. Every method runs on the caller's
 /// connection, inside the caller's transaction. The answer says nothing
@@ -449,6 +452,25 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         post_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>>;
+
+    /// Withholds `post_id` for the moderation decision of the case
+    /// `case_id`, on the caller's transaction: once it commits, the post
+    /// answers as a deleted one on every route and to every other method
+    /// here, and the hub keeps it with its manifest. If the caller does
+    /// not commit, nothing is withheld. Returns whether the post is
+    /// withheld, by this case or an earlier one; false when the hub never
+    /// published it, or its author or the account deletion removed it.
+    ///
+    /// Locks the post id exclusively until the caller's transaction ends,
+    /// and waits for every lock of [`lock_post`](Self::lock_post) on it.
+    /// Run it at `READ COMMITTED`, before any lock of the caller's own
+    /// schema, as [`lock_post`](Self::lock_post).
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool>;
 }
 
 /// A revocation or sign-out the hub recorded for a device key, exactly as
