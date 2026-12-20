@@ -72,7 +72,10 @@
 //!   calls it through [`ws_core::PublishedPosts::withhold`] in its
 //!   decision, before it locks the case row and the staff log, which no
 //!   transaction of this module takes; the handler of an event from
-//!   before that runs it alone.
+//!   before that runs it alone. Lifting it ([`lift`]) takes the same
+//!   locks, through [`ws_core::PublishedPosts::lift`] in the moderation
+//!   module's decision of a complaint, before its complaint row and the
+//!   staff log.
 //! - A like of the social module takes the post id lock shared, through
 //!   [`ws_core::PublishedPosts::lock_post`] ([`lock_published`]), then the
 //!   shared locks on the standing of the liker and the post's account,
@@ -883,14 +886,14 @@ pub(crate) async fn delete(
         return Err(account_deleted());
     }
     hook!(env, DeleteLocked);
-    let row: Option<(Vec<u8>, bool)> = sqlx::query_as(
-        "SELECT account, deleted OR withheld_by IS NOT NULL FROM posts.posts WHERE post_id = $1",
+    let row: Option<(Vec<u8>, bool, bool)> = sqlx::query_as(
+        "SELECT account, deleted, withheld_by IS NOT NULL FROM posts.posts WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let deleted = match row {
-        Some((owner, deleted)) if owner == account.as_bytes() => deleted,
+    let (deleted, withheld) = match row {
+        Some((owner, deleted, withheld)) if owner == account.as_bytes() => (deleted, withheld),
         _ => {
             return Err(Failure::refuse(
                 Code::PostNotFound,
@@ -898,27 +901,50 @@ pub(crate) async fn delete(
             ));
         }
     };
+    if withheld {
+        // The post stays for the decision and a complaint against it; a
+        // lifting of the withholding deletes it.
+        sqlx::query("UPDATE posts.posts SET delete_on_lift = true WHERE post_id = $1")
+            .bind(&post_id.to_bytes()[..])
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        return Ok(false);
+    }
     if deleted {
         return Ok(false);
     }
+    delete_row(&mut tx, post_id, account).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Deletes the row of `post_id` of `account` as its author's deletion
+/// does, and publishes [`PostDeleted`], on the caller's transaction. The
+/// caller holds the post id lock.
+async fn delete_row(
+    tx: &mut Transaction<'_, Postgres>,
+    post_id: &ContentId,
+    account: &AccountId,
+) -> Result<(), Failure> {
     sqlx::query(
         "UPDATE posts.posts
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
-             media_key_id = NULL, request_body = NULL, manifest_id = NULL
+             media_key_id = NULL, request_body = NULL, manifest_id = NULL,
+             withheld_by = NULL, delete_on_lift = false
          WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     let event = PostDeleted {
         post_id: post_id.to_text(),
         account: text::hex(account.as_bytes()),
     };
-    publish_event(&mut tx, &event)
+    publish_event(tx, &event)
         .await
-        .map_err(|_| Failure::Internal("publishing an event failed"))?;
-    tx.commit().await?;
-    Ok(true)
+        .map(drop)
+        .map_err(|_| Failure::Internal("publishing an event failed"))
 }
 
 /// A stored post that is not deleted, as a page or a read selects it,
@@ -1570,8 +1596,9 @@ pub(crate) async fn published_accounts(
 /// Takes the post id lock, so a deletion, a like or a comment of the post
 /// waits for it or it for them. A deleted post stays deleted, and a
 /// withheld one keeps the case that withheld it first, so a second call
-/// changes nothing. Returns whether the post is withheld now: false when
-/// no post that is not deleted has this id.
+/// changes nothing, nor does a call for a case whose withholding [`lift`]
+/// lifted. Returns whether the post is withheld now: false when no post
+/// that is not deleted has this id, or this case's withholding was lifted.
 pub(crate) async fn withhold(
     conn: &mut PgConnection,
     post_id: &ContentId,
@@ -1580,7 +1607,7 @@ pub(crate) async fn withhold(
     lock_post(conn, post_id).await?;
     let withheld = sqlx::query(
         "UPDATE posts.posts SET withheld_by = coalesce(withheld_by, $2)
-         WHERE post_id = $1 AND NOT deleted",
+         WHERE post_id = $1 AND NOT deleted AND lifted_by IS DISTINCT FROM $2",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&case_id[..])
@@ -1588,6 +1615,44 @@ pub(crate) async fn withhold(
     .await?
     .rows_affected();
     Ok(withheld > 0)
+}
+
+/// Lifts the withholding of `post_id` by the case `case_id`, on the
+/// caller's transaction, and records the case, so that [`withhold`] for it
+/// changes nothing from then on. A post its author deleted while it was
+/// withheld is deleted now, with [`PostDeleted`]; any other is served
+/// again. Takes the post id lock, as [`withhold`]. A post this case does
+/// not withhold, deleted or gone with its account, stays as it is, so a
+/// second call changes nothing.
+pub(crate) async fn lift(
+    tx: &mut Transaction<'_, Postgres>,
+    post_id: &ContentId,
+    case_id: [u8; 16],
+) -> Result<(), Failure> {
+    lock_post(tx, post_id).await?;
+    let id = &post_id.to_bytes()[..];
+    let lifted: Option<(Vec<u8>, bool)> = sqlx::query_as(
+        "UPDATE posts.posts SET lifted_by = $2 WHERE post_id = $1 AND NOT deleted
+         RETURNING account, withheld_by IS NOT DISTINCT FROM $2 AND delete_on_lift",
+    )
+    .bind(id)
+    .bind(&case_id[..])
+    .fetch_optional(&mut **tx)
+    .await?;
+    match lifted {
+        Some((account, true)) => delete_row(tx, post_id, &text::account_from_db(&account)?).await,
+        Some((_, false)) => {
+            sqlx::query(
+                "UPDATE posts.posts SET withheld_by = NULL WHERE post_id = $1 AND withheld_by = $2",
+            )
+            .bind(id)
+            .bind(&case_id[..])
+            .execute(&mut **tx)
+            .await?;
+            Ok(())
+        }
+        None => Ok(()),
+    }
 }
 
 // Account deletion.

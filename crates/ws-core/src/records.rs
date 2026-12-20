@@ -34,7 +34,7 @@ use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::AppState;
@@ -503,6 +503,28 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         post_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, bool>;
+
+    /// Lifts the withholding of `post_id` by the case `case_id`, on the
+    /// caller's transaction, once a moderator reversed that case's
+    /// decision: the reverse of [`withhold`](Self::withhold). Once the
+    /// caller commits, the post is served again where it was before,
+    /// unless its author deleted it while it was withheld: then it is
+    /// deleted now, as a deletion of a published post is. A later
+    /// [`withhold`](Self::withhold) for the same case changes nothing. If
+    /// the caller does not commit, nothing changes. A post this case does
+    /// not withhold, also one the account deletion removed, stays as it
+    /// is, so a second call changes nothing.
+    ///
+    /// Locks the post id exclusively, as [`withhold`](Self::withhold), and
+    /// runs at the same place in the caller's lock order. It takes the
+    /// caller's transaction, not a connection, since a deletion publishes
+    /// an event, which [`publish`](crate::publish) writes only inside one.
+    fn lift<'a>(
+        &'a self,
+        tx: &'a mut Transaction<'static, Postgres>,
+        post_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()>;
 }
 
 /// A revocation or sign-out the hub recorded for a device key, exactly as

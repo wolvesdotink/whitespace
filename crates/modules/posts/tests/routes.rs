@@ -322,6 +322,79 @@ async fn withhold(site: &Site, post: ContentId, case: [u8; 16]) -> bool {
     withheld
 }
 
+/// Lifts the withholding of `post` by `case` through `PublishedPosts`, as
+/// a reversed decision does, and commits.
+async fn lift(site: &Site, post: ContentId, case: [u8; 16]) {
+    let mut tx = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    PostsRecords
+        .lift(&mut tx, &post, case)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// Lifting a case's withholding serves the post again by id, in its
+/// account's list and in the feed, and no longer at the withheld address;
+/// a late event of that case's removal withholds it no more. A post its
+/// author deleted while it was withheld is deleted by the lifting, with
+/// its event. A second lifting, and one of a post that is gone, change
+/// nothing.
+#[sqlx::test(migrations = false)]
+async fn a_lifted_post_is_served_again_unless_its_author_deleted_it(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let reader = account(2);
+    site.follow(reader, quill.account).await;
+    let (back, deleted) = (quill.post("Back."), quill.post("Deleted meanwhile."));
+    let (back_id, deleted_id) = (post_id(&back), post_id(&deleted));
+    let parse = |id: &str| ContentId::from_text(id).unwrap_or_else(|err| panic!("{err}"));
+    let (back_post, deleted_post) = (parse(&back_id), parse(&deleted_id));
+    for (envelope, post, case) in [
+        (&back, back_post, [1; 16]),
+        (&deleted, deleted_post, [2; 16]),
+    ] {
+        site.publish(&quill, envelope)
+            .await
+            .assert_status(StatusCode::CREATED);
+        assert!(withhold(&site, post, case).await);
+    }
+    site.delete(quill.account, &deleted_id)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.withheld(Some(quill.account), &deleted_id)
+        .await
+        .assert_status(StatusCode::OK);
+
+    for _ in 0..2 {
+        lift(&site, back_post, [1; 16]).await;
+        lift(&site, deleted_post, [2; 16]).await;
+        lift(&site, parse(&post_id(b"gone")), [3; 16]).await;
+    }
+    remove(&site, [1; 16], &back_id, &quill).await;
+    site.read(&back_id).await.assert_status(StatusCode::OK);
+    assert_eq!(
+        site.account_page(quill.account, "").await.post_ids(),
+        std::slice::from_ref(&back_id)
+    );
+    assert_eq!(
+        site.feed(reader, "").await.post_ids(),
+        std::slice::from_ref(&back_id)
+    );
+    for id in [&back_id, &deleted_id] {
+        site.withheld(Some(quill.account), id)
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    }
+    site.read(&deleted_id)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    assert_eq!(site.events("posts.post_deleted").await, 1);
+}
+
 #[sqlx::test(migrations = false)]
 async fn publish_and_delete_go_to_the_outbox(pool: PgPool) {
     let site = Site::start(pool).await;

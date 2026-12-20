@@ -166,8 +166,9 @@
 //! The moderation module withholds a post a moderator removed through
 //! [`PostsRecords`] (`PublishedPosts::withhold`), in the transaction of
 //! the decision: every other route and [`PostsRecords`] treat it as
-//! deleted, to its author too, and the hub keeps it with the case id so
-//! that a later change can lift the decision. Its author alone reads it,
+//! deleted, to its author too, and the hub keeps it with the case id.
+//! A reversal of the decision lifts it (`PublishedPosts::lift`) in the
+//! transaction of the complaint's decision. Its author alone reads it,
 //! with the case id, at `GET /posts/withheld/{post_id}`. The handler of
 //! `moderation.post_removed` ([`ws_core::PostRemoved`]) does the same for
 //! the events of decisions an earlier version recorded without
@@ -214,7 +215,7 @@ extern crate self as ws_posts;
 use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     AccountExport, AppState, LookupError, LookupFuture, ManifestUsers, Migration, Module,
     PublishedPosts, Subscription,
@@ -276,6 +277,11 @@ impl Module for Posts {
                 4,
                 "posts withheld by a moderation decision",
                 include_str!("../migrations/0004_withheld.sql"),
+            ),
+            Migration::new(
+                5,
+                "lifting a withholding",
+                include_str!("../migrations/0005_lifted.sql"),
             ),
         ]
     }
@@ -380,6 +386,19 @@ impl PublishedPosts for PostsRecords {
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
             store::withhold(conn, post_id, case_id)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn lift<'a>(
+        &'a self,
+        tx: &'a mut Transaction<'static, Postgres>,
+        post_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            store::lift(tx, post_id, case_id)
                 .await
                 .map_err(lookup_error)
         })
