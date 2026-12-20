@@ -362,7 +362,10 @@ async fn two_workers_add_to_the_same_health(pool: sqlx::PgPool) {
 /// While the reviewer is down, comments wait however long it takes and
 /// none is used up. Once it recovers, a comment first asked at the start
 /// of an outage of D seconds is asked again within D plus 30 seconds of
-/// its end, and never later than 15 minutes after it.
+/// its end, and never later than 15 minutes after it. Each outage lasts
+/// at least two minutes or six hours, and then goes on until the
+/// comment's next failed review and ends 10 seconds after it, where the
+/// wait after it is longest.
 #[sqlx::test(migrations = false)]
 async fn after_an_outage_the_first_review_comes_within_the_bound(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
@@ -370,23 +373,28 @@ async fn after_an_outage_the_first_review_comes_within_the_bound(pool: sqlx::PgP
     site.publish_post(post, account(200)).await;
     let ada = site.writer(account(1), 1).await;
     let mut start = START;
-    for (i, outage) in [120u64, 6 * 3600].into_iter().enumerate() {
+    for (i, at_least) in [120u64, 6 * 3600].into_iter().enumerate() {
         site.set_time(start).await;
-        let envelope = ada.comment_at(post, &format!("Patient {i}."), start);
+        let text = format!("Patient {i}.");
+        let envelope = ada.comment_at(post, &text, start);
         site.comment(ada.account, &envelope)
             .await
             .assert_status(StatusCode::ACCEPTED);
         site.reviewer.fail();
-        let end = start + outage;
         let mut now = start;
-        while now < end {
+        let end = loop {
             site.set_time(now).await;
+            let before = site.reviewer.calls_about(&text);
             assert_eq!(site.review_until_idle().await.decided, 0);
+            let failed_now = site.reviewer.calls_about(&text) > before;
             now += 10;
-        }
+            if now - start > at_least && failed_now {
+                break now;
+            }
+        };
         assert_eq!(site.state_of(ada.account, &envelope).await, "waiting");
         site.reviewer.recover();
-        let bound = (outage + 30).min(900);
+        let bound = (end - start + 30).min(900);
         loop {
             assert!(
                 now <= end + bound,
@@ -508,7 +516,8 @@ async fn sends_at_once_do_not_pass_the_bound(pool: sqlx::PgPool) {
 /// A writer the reviewer never answers, at the rate limit for a day of
 /// the hub clock: one request of `comment_write` every 30 seconds, a send
 /// while it has fewer than 20 waiting comments, otherwise a deletion of
-/// its oldest, so that each new comment is asked again early. It never
+/// its oldest, so that each new comment is asked again early, and once an
+/// hour a send at the bound. It never
 /// has more than 20 waiting, and costs the reviewer at most 400 calls in
 /// any hour.
 #[sqlx::test(migrations = false)]
@@ -525,7 +534,14 @@ async fn a_writer_at_the_rate_limit_for_a_day_keeps_at_most_twenty_waiting_and_a
     for step in 0..(24 * 120u64) {
         let now = START + step * 30;
         site.set_time(now).await;
-        if waiting.len() < 20 {
+        if waiting.len() == 20 && step % 120 == 60 {
+            // Once an hour a send at the bound, which is refused.
+            sent += 1;
+            let envelope = eve.comment_at(post, &format!("fail {sent}."), now);
+            site.comment(eve.account, &envelope)
+                .await
+                .assert_refused(StatusCode::CONFLICT, "too_many_waiting");
+        } else if waiting.len() < 20 {
             sent += 1;
             let envelope = eve.comment_at(post, &format!("fail {sent}."), now);
             site.comment(eve.account, &envelope)
