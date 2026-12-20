@@ -85,12 +85,14 @@ test("a reader opens a post's comments from the post and reads the comment that 
   await expect(comments.getByText(writerProfile.name, { exact: true })).toBeVisible();
   await expect(page.getByTestId("comments-failed")).toHaveCount(0);
   await expect(page).toHaveTitle(text("comments.title"));
-  // The list is the same for every reader, so the app asks for it unsigned.
+  // The list is the same for every reader, so the app asks for it
+  // unsigned; the reader's own comments are theirs alone, and signed.
   expect(
     sent
       .filter(({ path }) => path.startsWith("/comments/"))
-      .map(({ method, path, signed }) => `${method} ${path} ${signed ? "signed" : "unsigned"}`),
-  ).toEqual([`GET /comments/by-post/${postId} unsigned`]);
+      .map(({ method, path, signed }) => `${method} ${path} ${signed ? "signed" : "unsigned"}`)
+      .sort(),
+  ).toEqual([`GET /comments/by-post/${postId} unsigned`, "GET /comments/mine?limit=50 signed"]);
   await expectNoHorizontalOverflow(page, "comments");
   await shoot(page, "comments");
   await walkScreen(page, "comments");
