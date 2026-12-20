@@ -502,7 +502,7 @@ export class SessionController {
   #session: Session | undefined;
   #viewer: ViewerState | undefined;
   /**
-   * Verifies other accounts' posts and the comments read, and holds the own
+   * Verifies other accounts' posts and the comments and stories read, and holds the own
    * root key first hand. In memory only: see `#verifyOthers`.
    */
   #othersPins: ViewerState | undefined;
@@ -2053,8 +2053,8 @@ export class SessionController {
   }
 
   /**
-   * The viewer state of other accounts, made on the first read of posts or
-   * comments. It pins the own root key first hand, from this device's store,
+   * The viewer state of other accounts, made on the first read of posts,
+   * comments or stories. It pins the own root key first hand, from this device's store,
    * before any read uses it, so a post or comment that claims the own
    * account never takes its key from the hub, whatever was read first.
    * `null` once the session ended, or the store holds another account's
