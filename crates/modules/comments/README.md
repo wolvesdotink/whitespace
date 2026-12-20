@@ -18,7 +18,7 @@ Every answer carries `Cache-Control: no-store`, so a deleted comment stops being
 | `GET /comments/mine` | yes | The caller's comments that are not published, newest first, in pages | 200, 400, 401, 410, 413 |
 | `GET /comments/by-post/{post_id}` | no | The post's published comments, oldest first, in pages, with the directory answers to verify them | 200, 400, 404, 500, 503 |
 
-Rate limit classes of `ws-api`: `PUT` and `DELETE /comments/{comment_id}` are `comment_write`, limited per client and per account, because each comment sent costs a review. The two signed reads are `account_read`, the post's list is `post_read`, as the post reads are. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers.
+Rate limit classes of `ws-api`: `PUT` and `DELETE /comments/{comment_id}` are `comment_write`, limited per client and per account, because each comment sent costs a review. A refused `PUT` spends the budget as a repeated one does. The two signed reads are `account_read`, the post's list is `post_read`, as the post reads are. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers.
 
 Bodies:
 
