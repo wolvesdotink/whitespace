@@ -36,10 +36,11 @@ crates/       Rust library crates
     directory The key directory: hub key certificates and signed key standings, root key statements and provider entries
     costs     Usage metering per account and day, and the cost ledger: what the platform paid per month, for everyone
     comments  Signed comments under posts: their review, the writer's own view and each post's published list
+    stories   Text stories: publishing, an account's live stories until each ends, deleting
 api/          OpenAPI document, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
-  protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, directory.md
+  protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, stories.md, directory.md
 assets/       Logo and other static files
 Cargo.toml    Cargo workspace root
 package.json  pnpm workspace root
@@ -323,8 +324,8 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
 | `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}` | 6000/60 | 60/600 | Follows send events to other accounts. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
 | `like` | `PUT` and `DELETE /social/post-likes/{post_id}` | 6000/60 | 120/600 | A like writes two rows and sends no event. 120, then one every 5 seconds, covers liking while scrolling a feed, whose pages come at most one a second, and bounds the rows one account adds |
-| `post_write` | `PUT` and `DELETE /posts/{post_id}` | 6000/60 | 30/600 | Each publication verifies a signature and is signed by the hub media key. 30, then one every 20 seconds per account |
-| `post_read` | `GET /posts/{post_id}`, `GET /posts/by-account/{account}`, `GET /comments/by-post/{post_id}` | 6000/60 | | Public reads that a scrolling viewer makes many of, without signing in. 100 a second per address serves many viewers of one carrier address |
+| `post_write` | `PUT` and `DELETE /posts/{post_id}`, `PUT` and `DELETE /stories/{story_id}` | 6000/60 | 30/600 | Each publication verifies a signature and is signed by the hub media key. 30, then one every 20 seconds per account |
+| `post_read` | `GET /posts/{post_id}`, `GET /posts/by-account/{account}`, `GET /comments/by-post/{post_id}`, `GET /stories/by-account/{account}` | 6000/60 | | Public reads that a scrolling viewer makes many of, without signing in. 100 a second per address serves many viewers of one carrier address |
 | `feed` | `GET /posts/feed` | 6000/60 | 60/60 | One page a second per account, with a burst for fast scrolling |
 | `key_directory` | every `GET /directory/...` | 6000/60 | | A viewer checks the keys of every author it shows, so a shared address needs many. The directory also caps the lookups that run at once (503 `busy`) and caches signed answers; this budget caps one address on top |
 | `media_grant` | `POST /media/grants` | 6000/60 | 120/600 | The media module allows an account at most 64 unexpired grants, each at least 900 seconds long, but counts only the grants it issues. The account budget also bounds the requests it refuses, each a signature check and a database read: 120, then one every 5 seconds |
@@ -510,6 +511,18 @@ The comments module in `crates/modules/comments` keeps signed comments under pos
 | `GET /comments/by-post/{post_id}/hidden` | yes | The comments the caller hid under one of its posts, oldest first, in pages |
 
 The hub checks a comment as it checks a post, signs a comment record with the hub media key at receipt, and keeps the comment waiting. The review runs in `ws-worker`: it asks a reviewer about the manner of the text, never its opinion, and publishes the comment, sends it back with a reason from a closed list, or holds it. Without a reviewer, comments wait, and an outage of the reviewer uses up none; a comment it fails on five times while it is healthy for others, and no sooner than an hour after receipt, becomes unreviewable, and its writer may send it again. A writer has at most 20 comments waiting at once. A comment with an extension is refused, as its reviewer would not read it. The post's author can hide a published comment under the post and show it again; its writer still sees it, as hidden. Only the writer sees a comment that is not published, except a hidden one, which the post's author also sees in the list of what they hid, and no answer holds a count. A comment goes with its writer's account and with its post. `crates/modules/comments/README.md` lists each decision and why.
+
+## Stories
+
+The stories module in `crates/modules/stories` publishes, serves and deletes text stories by [the stories protocol](docs/protocol/stories.md), in the Postgres schema `stories`.
+
+| Route | Signed | Does |
+|---|---|---|
+| `PUT /stories/{story_id}` | yes | Publishes a text story of the caller and answers with the publication record. A retry of a live story gets the first record |
+| `DELETE /stories/{story_id}` | yes | Deletes a story of the caller. Idempotent. The story id is never published again |
+| `GET /stories/by-account/{account}` | no | The account's live stories, newest first, at most 50 |
+
+The hub checks a story by section 10 with its own clock as the publication time, and signs the publication record of posts with the hub media key in the same transaction. A story ends 24 hours after that time: from then on no route serves it or its record, and a task of `ws-worker` removes its row at its next round, every five minutes. The answer carries the signed directory answers a viewer needs, as for posts, and no count. Image stories are refused until the hub checks their media. `crates/modules/stories/README.md` lists each decision and why.
 
 ## Costs
 

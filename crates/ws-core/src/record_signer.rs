@@ -1,4 +1,4 @@
-//! How the posts and comments modules get records signed with the hub
+//! How the posts, comments and stories modules get records signed with the hub
 //! media key, without holding it.
 
 use ws_crypto::VerifyingKey;
@@ -8,7 +8,7 @@ use ws_protocol::{KeyId, UnixTime};
 
 /// Signs the records a viewer takes as the hub's word, with the hub media
 /// key: publication records (section 12.5 of `docs/protocol/posts.md`) for
-/// the posts module, and comment records (section 7 of
+/// the posts and stories modules, and comment records (section 7 of
 /// `docs/protocol/comments.md`) for the comments module. Nothing else.
 ///
 /// The binary that holds the key implements it and puts it into the app

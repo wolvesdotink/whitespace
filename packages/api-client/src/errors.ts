@@ -497,6 +497,38 @@ export const commentProblemCodes = [
 export type CommentProblemCode = (typeof commentProblemCodes)[number];
 
 /**
+ * Every `code` the hub's stories module sends, in the order of
+ * `crates/modules/stories/src/error.rs`, checked against it by a test.
+ */
+export const storyProblemCodes = [
+  "malformed",
+  "over_limit",
+  "unknown_version",
+  "unknown_critical_extension",
+  "unsupported_algorithm",
+  "wrong_structure_type",
+  "unsupported_block",
+  "wrong_signer",
+  "bad_signature",
+  "wrong_account",
+  "not_yet_valid",
+  "expired",
+  "invalid_characters",
+  "not_normalized",
+  "invalid_format",
+  "cluster_too_long",
+  "too_long",
+  "image_story_not_supported",
+  "story_id_mismatch",
+  "story_deleted",
+  "story_not_found",
+  "account_deleted",
+] as const;
+
+/** A `code` of the stories module, for `/stories/...`. */
+export type StoryProblemCode = (typeof storyProblemCodes)[number];
+
+/**
  * The code of `problem` if it is one of `codes`, otherwise null: a code
  * this client does not know, such as one a newer hub sends, or none.
  */

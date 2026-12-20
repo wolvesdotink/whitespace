@@ -1,0 +1,139 @@
+//! The stories module: publishing text stories, serving an account's live
+//! stories until each ends, and deleting them, in the Postgres schema
+//! `stories`.
+//!
+//! A story is the signed envelope of section 7 of
+//! `docs/protocol/stories.md`. The hub publishes a text story by section
+//! 10, with its own clock as now and as the publication time P, signs the
+//! publication record of the posts protocol with P through the
+//! [`ws_core::HubRecordSigner`], and serves both exactly as stored until
+//! the story ends at P plus 86400 seconds. From then on no route serves
+//! the story or its record, whatever the worker's task has done; the task
+//! removes ended rows. Image stories are refused: they need the media
+//! manifest and the media gate, a later change.
+//!
+//! The module reads key standings and the hub clock through
+//! [`ws_core::KeyDirectory`], account standings through
+//! [`ws_core::AccountStanding`], and the signed directory answers it
+//! serves through [`ws_core::HubDirectory`]. It depends on no other module
+//! crate, reads no other module's tables, publishes no events and keeps
+//! nothing about who read a story. The README holds the routes, the
+//! refusals and the decisions; `src/store.rs` the locks.
+
+// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic, cast or call in the lists of clippy.toml may panic or
+// wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
+// "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
+
+mod error;
+mod export;
+mod routes;
+mod store;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tracing::warn;
+use utoipa_axum::router::OpenApiRouter;
+use ws_core::{
+    AccountExport, AppState, CancellationToken, Migration, Module, Subscription, Task, TaskExit,
+};
+
+pub use error::Code;
+pub use routes::{
+    BODY_LIMIT_BYTES, NewStory, StoryDirectory, StoryOrder, StoryPage, StoryPublished, StoryView,
+};
+pub use store::MAX_LIVE_STORIES;
+
+/// How long the task that removes ended stories waits between rounds. An
+/// ended story's row stays at most this long after its end, unserved.
+pub const REMOVAL_INTERVAL: Duration = Duration::from_secs(300);
+
+/// The stories module.
+#[derive(Debug, Default)]
+pub struct Stories;
+
+impl Stories {
+    /// The module.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Module for Stories {
+    fn name(&self) -> &'static str {
+        "stories"
+    }
+
+    fn migrations(&self) -> Vec<Migration> {
+        vec![Migration::new(
+            1,
+            "stories",
+            include_str!("../migrations/0001_stories.sql"),
+        )]
+    }
+
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        routes::router()
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![export::erase_on_deletion()]
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(export::StoriesExport))
+    }
+
+    fn tasks(&self) -> Vec<Task> {
+        vec![Task::new("remove_ended", remove_ended)]
+    }
+}
+
+/// One round of the task: removes the rows of every story that has ended
+/// by the hub clock, deleted or not, and returns how many. The worker runs
+/// it every [`REMOVAL_INTERVAL`].
+///
+/// # Errors
+///
+/// A description fit for a log, which names no story and no account.
+pub async fn remove_ended_now(state: &AppState) -> Result<u64, String> {
+    let directory = state
+        .key_directory()
+        .ok_or("the app has no key directory")?;
+    store::remove_ended(state.pool(), directory)
+        .await
+        .map_err(|failure| error::loggable(&failure))
+}
+
+async fn remove_ended(state: AppState, shutdown: CancellationToken) -> TaskExit {
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
+            round = remove_ended_now(&state) => if let Err(why) = round {
+                warn!(why, "stories: removing ended stories failed");
+            },
+        }
+        tokio::select! {
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
+            () = tokio::time::sleep(REMOVAL_INTERVAL) => {}
+        }
+    }
+}

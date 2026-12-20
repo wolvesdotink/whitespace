@@ -116,6 +116,7 @@ ws-social = { path = "crates/modules/social" }
 ws-posts = { path = "crates/modules/posts" }
 ws-directory = { path = "crates/modules/directory" }
 ws-comments = { path = "crates/modules/comments" }
+ws-stories = { path = "crates/modules/stories" }
 ws-protocol = { path = "crates/ws-protocol" }
 ws-reviewer-http = { path = "crates/ws-reviewer-http" }
 ws-storage = { path = "crates/ws-storage" }
