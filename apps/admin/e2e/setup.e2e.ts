@@ -509,7 +509,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const entries = page.getByTestId("entries").getByRole("listitem");
   const seqs = hubLog.data.entries.map(({ seq }) => seq);
   // The app speaks "en", so the time is the US form, to the second, with its zone.
-  const time = "\\w{3} \\d{1,2}, \\d{4}, \\d{1,2}:\\d{2}:\\d{2} [AP]M [A-Z]{2,5}(?:[+-]\\d{1,2}(?::\\d{2})?)?";
+  const time =
+    "\\w{3} \\d{1,2}, \\d{4}, \\d{1,2}:\\d{2}:\\d{2} [AP]M [A-Z]{2,5}(?:[+-]\\d{1,2}(?::\\d{2})?)?";
   for (const [index, sentence] of logged.entries()) {
     await expect(entries.nth(index)).toHaveText(
       new RegExp(`^No\\. ${seqs[index]}, ${time}${sentence.replaceAll(".", "\\.")}$`),
