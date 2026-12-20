@@ -19,4 +19,16 @@ declare module "react-native" {
      */
     "aria-describedby"?: string;
   }
+
+  interface ViewProps {
+    /**
+     * The ids of elements this one owns for assistive technology, though
+     * they sit elsewhere in the DOM. Native platforms ignore it.
+     */
+    "aria-owns"?: string;
+    /** The place of an article in its feed, from 1. Native platforms ignore it. */
+    "aria-posinset"?: number;
+    /** How many articles the feed holds, or -1 when that is not known. Native platforms ignore it. */
+    "aria-setsize"?: number;
+  }
 }

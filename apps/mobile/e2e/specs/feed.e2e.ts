@@ -77,22 +77,85 @@ test("the feed shows two accounts' posts newest first, the next page on request,
   const feedReads = () => sent.filter(({ path }) => path.startsWith("/posts/feed"));
   expect(feedReads().map(({ path }) => path)).toEqual(["/posts/feed"]);
 
-  // The list reads the next page when it scrolls near its end, so the
-  // button is pressed where it is, without scrolling to it first.
-  const older = feed.getByRole("button", { name: text("timeline.loadMore") });
-  await older.evaluate((button) => {
-    if (button instanceof HTMLElement) button.click();
+  // Page Down and Page Up move from post to post. The next page is held,
+  // so Page Down on the last post of the first page waits for it, whether
+  // the key or the scroll near the end asked for it.
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
   });
-  await expect(feedPost(page, "The oldest post, from Ada.")).toBeVisible();
+  let reading = () => {};
+  const read = new Promise<void>((resolve) => {
+    reading = resolve;
+  });
+  await page.route(
+    (url) => url.pathname === "/posts/feed" && url.searchParams.has("cursor"),
+    async (route) => {
+      reading();
+      await answered;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  const post = (n: number) => feed.locator(`[role="article"][aria-posinset="${n}"]`);
+  await expect(page.getByRole("feed", { name: text("feed.label") })).toBeAttached();
+  await expect(post(1)).toHaveAccessibleName(`${ada.profile.name}, Ada, newest.`);
+  await expect(post(1)).toHaveAttribute("aria-setsize", "-1");
+  await page.getByRole("button", { name: text("feed.refresh") }).focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("PageDown");
+  await expect(post(2)).toBeFocused();
+  await page.keyboard.press("PageUp");
+  await expect(post(1)).toBeFocused();
+  // A key the list does not act on stays the browser's: Page Up on the
+  // first post, and Page Down with Shift, which extends a selection.
+  await page.evaluate(() => {
+    window.addEventListener("keydown", (event) => {
+      document.body.setAttribute(
+        "data-key",
+        `${event.key} ${event.defaultPrevented ? "taken" : "left"}`,
+      );
+    });
+  });
+  for (const [press, key] of [
+    ["PageUp", "PageUp"],
+    ["Shift+PageDown", "PageDown"],
+  ] as const) {
+    await page.keyboard.press(press);
+    await expect(page.locator("body")).toHaveAttribute("data-key", `${key} left`);
+    await expect(post(1)).toBeFocused();
+  }
+  for (let n = 2; n <= PAGE; n++) {
+    await page.keyboard.press("PageDown");
+    await expect(post(n)).toBeFocused();
+  }
+  await page.keyboard.press("PageDown");
+  await read;
+  await expect(post(PAGE)).toBeFocused();
+  answer();
+  await expect(post(PAGE + 1)).toBeFocused();
+  await page.keyboard.press("PageDown");
+  await expect(post(PAGE + 2)).toBeFocused();
+  await expect(post(PAGE + 2)).toContainText("The oldest post, from Ada.");
+  await expect(post(PAGE + 2)).toHaveAttribute("aria-setsize", String(PAGE + 2));
+  // Control+Home leaves for the control before the list, Control+End for
+  // the one Tab reaches after it: with every page read, the tab bar, which
+  // Tab reaches by wrapping round.
+  await page.keyboard.press("Control+Home");
+  await expect(page.getByRole("button", { name: text("feed.refresh") })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Control+End");
+  await expect(page.getByRole("tab", { selected: true })).toBeFocused();
+  const older = feed.getByRole("button", { name: text("timeline.loadMore") });
   expect(feedReads().map(({ path }) => path)).toEqual([
     "/posts/feed",
     expect.stringMatching(/^\/posts\/feed\?cursor=/),
   ]);
   await expect(older).toHaveCount(0);
   await shoot(page, "feed with two authors");
-  // 21 posts of three stops each (byline, like, comments), the refresh
-  // button and the tab bar: more than the walk's usual 60. The app README's
-  // Known gaps names the missing way to skip to the next post.
+  // 22 posts of three stops each (byline, like, comments), the refresh
+  // button and the tab bar: more than the walk's usual 60. Tab still stops
+  // at every control; Page Down is the way past a post.
   await walkScreen(page, "feed", 90);
 
   // A new post shows after a refresh.
