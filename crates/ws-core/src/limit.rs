@@ -142,6 +142,8 @@ classes! {
     /// Staff requests. Staff are not accounts, so only the client budget
     /// applies.
     Staff = "staff",
+    /// Reporting content to moderation.
+    Report = "report",
 }
 
 impl LimitClass {
@@ -173,7 +175,8 @@ impl LimitClass {
             | LimitClass::MediaGrant
             | LimitClass::MediaManifest
             | LimitClass::CommentWrite
-            | LimitClass::CommentHide => true,
+            | LimitClass::CommentHide
+            | LimitClass::Report => true,
             LimitClass::Health
             | LimitClass::Other
             | LimitClass::Preflight

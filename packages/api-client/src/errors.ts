@@ -552,6 +552,25 @@ export const storyProblemCodes = [
 export type StoryProblemCode = (typeof storyProblemCodes)[number];
 
 /**
+ * Every `code` the hub's moderation module sends, in the order of
+ * `crates/modules/moderation/src/error.rs`, checked against it by a test.
+ */
+export const moderationProblemCodes = [
+  "malformed",
+  "invalid_report",
+  "invalid_cursor",
+  "post_not_found",
+  "case_not_found",
+  "account_deleted",
+] as const;
+
+/**
+ * A `code` of the moderation module, for `/moderation/...`. The staff routes
+ * also answer the first five of `staffProblemCodes`.
+ */
+export type ModerationProblemCode = (typeof moderationProblemCodes)[number];
+
+/**
  * The code of `problem` if it is one of `codes`, otherwise null: a code
  * this client does not know, such as one a newer hub sends, or none.
  */

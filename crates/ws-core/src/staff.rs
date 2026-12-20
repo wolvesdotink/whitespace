@@ -131,9 +131,16 @@ impl StaffId {
 /// The staff member who signed a request, and the key id of their staff
 /// key.
 ///
-/// A handler gets one only from a [`StaffRequest`], after the signature,
-/// the replay check, the standing of the key and of the staff member, and
-/// the permission were verified.
+/// Only ws-core builds one: [`StaffRequest`] does, from what the
+/// installed [`StaffRequestVerifier`] answered. The hub installs the staff
+/// module's verifier, which answers after the signature, the replay check,
+/// the standing of the key and of the staff member, and the permission
+/// were verified. The type cannot rule out a caller that another verifier
+/// answered, so two things hold it: a boundary test lets only the staff
+/// module implement the verifier and only the hub binary install one, and
+/// [`StaffLog::append`] checks under the log's lock that the key and the
+/// staff member are current, that the key belongs to that member, and that
+/// the member holds the action's permission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StaffCaller {
     staff: StaffId,
@@ -141,8 +148,7 @@ pub struct StaffCaller {
 }
 
 impl StaffCaller {
-    /// A caller. Only a [`StaffRequestVerifier`] should create one.
-    pub fn new(staff: StaffId, key_id: KeyId) -> Self {
+    const fn new(staff: StaffId, key_id: KeyId) -> Self {
         Self { staff, key_id }
     }
 
@@ -157,9 +163,11 @@ impl StaffCaller {
     }
 }
 
-/// A future returned by [`StaffRequestVerifier::verify`].
+/// A future returned by [`StaffRequestVerifier::verify`]: the staff id of
+/// the signer and the key id of the staff key that signed, or the problem
+/// to answer with.
 pub type StaffVerifyFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<StaffCaller, Problem>> + Send + 'a>>;
+    Pin<Box<dyn Future<Output = Result<(StaffId, KeyId), Problem>> + Send + 'a>>;
 
 /// Checks a staff request and accepts it at most once.
 ///
@@ -170,8 +178,9 @@ pub type StaffVerifyFuture<'a> =
 /// returns `Ok`, the request has been accepted and a copy of it never will
 /// be.
 pub trait StaffRequestVerifier: Send + Sync + 'static {
-    /// Verifies `request` and returns who signed it, or the problem to
-    /// answer with.
+    /// Verifies `request` and returns who signed it with which key, or
+    /// the problem to answer with. [`StaffRequest`] makes the
+    /// [`StaffCaller`] from the answer.
     fn verify<'a>(
         &'a self,
         pool: &'a PgPool,
@@ -197,6 +206,9 @@ pub enum StaffAction {
     RevokeKey,
     /// An owner revoked a member with all their keys.
     RevokeMember,
+    /// A moderator opened a moderation case, which can hold a reporter's
+    /// name and email address.
+    CaseRead,
 }
 
 impl StaffAction {
@@ -208,6 +220,7 @@ impl StaffAction {
         StaffAction::SetRoles,
         StaffAction::RevokeKey,
         StaffAction::RevokeMember,
+        StaffAction::CaseRead,
     ];
 
     /// The stable name of the action, as the log stores and answers it.
@@ -219,6 +232,7 @@ impl StaffAction {
             StaffAction::SetRoles => "set_roles",
             StaffAction::RevokeKey => "revoke_key",
             StaffAction::RevokeMember => "revoke_member",
+            StaffAction::CaseRead => "case_read",
         }
     }
 }
@@ -230,14 +244,17 @@ pub enum StaffResource {
     Staff(StaffId),
     /// A staff key.
     Key(KeyId),
+    /// A moderation case, by its 16-byte case id.
+    Case([u8; 16]),
 }
 
 impl StaffResource {
-    /// The id's bytes: 16 for a staff id, 32 for a key id.
+    /// The id's bytes: 16 for a staff id or a case id, 32 for a key id.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             StaffResource::Staff(staff) => staff.as_bytes(),
             StaffResource::Key(key) => key.as_bytes(),
+            StaffResource::Case(case) => case,
         }
     }
 }
@@ -253,6 +270,7 @@ impl StaffAction {
             | StaffAction::SetRoles
             | StaffAction::RevokeKey
             | StaffAction::RevokeMember => Permission::ManageStaff,
+            StaffAction::CaseRead => Permission::Moderate,
         }
     }
 }
@@ -364,10 +382,11 @@ impl<R: Requirement> FromRequest<AppState> for StaffRequest<R> {
         };
         let signable = SignableRequest::from_request(request, state).await?;
         let unverified = signable.unverified();
-        let caller = verifier
+        let (staff, key_id) = verifier
             .verify(state.pool(), unverified, R::PERMISSION)
             .await
             .map_err(signature_rejection)?;
+        let caller = StaffCaller::new(staff, key_id);
         // The verifier built the canonical form from this same raw query.
         let query = CanonicalQuery::parse(unverified.query).map_err(|_| {
             error!("a verified staff request has a query that does not parse");

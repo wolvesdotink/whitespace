@@ -1,0 +1,96 @@
+//! The moderation section of the account export, and the handler of an
+//! account deletion.
+
+use serde_json::json;
+use sqlx::PgConnection;
+use ws_core::{
+    AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
+    ExportSink, Subscription,
+};
+use ws_protocol::{AccountId, ContentId};
+
+use crate::error::{Failure, loggable};
+use crate::store;
+
+/// Writes the account's own reports, by report id, each with what the
+/// account wrote. The format is in the crate README.
+pub(crate) struct ReportsExport;
+
+fn export_error(failure: Failure) -> ExportError {
+    match failure {
+        Failure::Database(err) => ExportError::Database(err),
+        Failure::Internal(what) => ExportError::Internal(what),
+        Failure::Refused { .. } | Failure::Problem(_) => {
+            ExportError::Internal("a read of the export failed otherwise")
+        }
+    }
+}
+
+async fn write(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    sink: &mut ExportSink,
+) -> Result<(), ExportError> {
+    let mut after = Vec::new();
+    loop {
+        let page = store::export_page(conn, account, &after)
+            .await
+            .map_err(export_error)?;
+        for (row, post_id) in &page {
+            let report = store::case_report(row.clone()).map_err(export_error)?;
+            let post_id = ContentId::from_bytes(post_id)
+                .map_err(|_| ExportError::Internal("a stored post id does not parse"))?;
+            let (name, email) = report.contact.unzip();
+            let data = json!({
+                "report_id": row.0.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+                "received_at": report.received_at,
+                "post_id": post_id.to_text(),
+                "category": report.category,
+                "ground": report.ground,
+                "explanation": report.explanation,
+                "name": name,
+                "email": email,
+            });
+            sink.record("report", &data).await?;
+        }
+        match page.last() {
+            Some((row, _)) if i64::try_from(page.len()) == Ok(store::BATCH) => {
+                after.clone_from(&row.0);
+            }
+            _ => return Ok(()),
+        }
+    }
+}
+
+impl AccountExport for ReportsExport {
+    fn section(&self) -> &'static str {
+        "moderation"
+    }
+
+    fn export<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        _standing: &'a dyn AccountStanding,
+        account: &'a AccountId,
+        sink: &'a mut ExportSink,
+    ) -> ExportFuture<'a> {
+        Box::pin(write(conn, account, sink))
+    }
+}
+
+/// The handler of `identity.account_deleted`: takes the account off its
+/// reports, which stay with their cases.
+pub(crate) fn unlink_on_deletion() -> Subscription {
+    Subscription::new(
+        "unlink_reporter",
+        |state: AppState, delivery: Delivery<AccountDeleted>| async move {
+            let account = delivery
+                .event
+                .account_id()
+                .ok_or("the deletion event names no account")?;
+            store::unlink(state.pool(), &account)
+                .await
+                .map_err(|failure| loggable(&failure).into())
+        },
+    )
+}
