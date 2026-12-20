@@ -103,10 +103,10 @@ describe("a month on the cost page", () => {
   it("opens what was entered per day, with the correction on its own day", async () => {
     await renderCosts(serve(page([november()])));
     const month = await screen.findByTestId("cost-month-2026-11");
-    const toggle = within(month).getByRole("button", {
-      name: "Show what was entered for November 2026",
-    });
+    const toggle = within(month).getByRole("button", { name: "Show entries for November 2026" });
     expect(toggle).toBeCollapsed();
+    // Short words on screen, which the name a screen reader hears holds.
+    expect(within(toggle).getByText(en["costs.showEntered"])).toBeOnTheScreen();
     await fireEvent.press(toggle);
     // The list draws a changed row on its next turn.
     const entered = await screen.findByTestId("cost-entered-2026-11");
@@ -127,10 +127,9 @@ describe("a month on the cost page", () => {
       "Correction, 1 entry",
       "-€20.00",
     ]);
-    const hide = screen.getByRole("button", {
-      name: "Hide what was entered for November 2026",
-    });
+    const hide = screen.getByRole("button", { name: "Hide entries for November 2026" });
     expect(hide).toBeExpanded();
+    expect(within(hide).getByText(en["costs.hideEntered"])).toBeOnTheScreen();
     await fireEvent.press(hide);
     await waitFor(() => expect(screen.queryByTestId("cost-entered-2026-11")).toBeNull());
   });
@@ -159,7 +158,7 @@ describe("a month on the cost page", () => {
     await renderCosts(serve(page([plainMonth("2026-10", "100")])));
     const month = await screen.findByTestId("cost-month-2026-10");
     expect(within(month).getByText(en["costs.notCounted"])).toBeOnTheScreen();
-    await fireEvent.press(within(month).getByRole("button", { name: /Show what was entered/ }));
+    await fireEvent.press(within(month).getByRole("button", { name: /Show entries/ }));
     expect(await screen.findByText("Costs, 2 entries")).toBeOnTheScreen();
   });
 
@@ -186,7 +185,7 @@ describe("a month on the cost page", () => {
     ).toBeOnTheScreen();
     expect(screen.getByText(de["costs.title"])).toBeOnTheScreen();
     await fireEvent.press(
-      within(month).getByRole("button", { name: "Einträge für November 2026 zeigen" }),
+      within(month).getByRole("button", { name: "Einträge zeigen: November 2026" }),
     );
     expect(await screen.findByText("Korrektur, 1 Eintrag")).toBeOnTheScreen();
     expect(screen.getByText("-\u206020,00 €")).toBeOnTheScreen();

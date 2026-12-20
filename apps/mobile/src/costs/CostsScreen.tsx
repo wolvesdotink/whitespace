@@ -275,7 +275,14 @@ function MonthPanel({
       </View>
       <Hairline />
       <View style={{ gap: theme.space.xs }}>
-        <Text>{accountsLine(month, intl)}</Text>
+        {month.accounts === null ? (
+          // Said in every month the hub did not close, so it stays quiet.
+          <Text variant="caption" tone="muted">
+            {intl.formatMessage({ id: "costs.notCounted" })}
+          </Text>
+        ) : (
+          <Text>{accountsLine(month.accounts, intl)}</Text>
+        )}
         <Text variant="caption" tone="muted">
           {intl.formatMessage(
             { id: "costs.lastEntered" },
@@ -285,8 +292,10 @@ function MonthPanel({
       </View>
       <View style={{ flexDirection: "row" }}>
         <PillButton
-          label={intl.formatMessage(
-            { id: open ? "costs.hideEntered" : "costs.showEntered" },
+          label={intl.formatMessage({ id: open ? "costs.hideEntered" : "costs.showEntered" })}
+          // A screen reader hears which month the entries are of.
+          name={intl.formatMessage(
+            { id: open ? "costs.hideEnteredName" : "costs.showEnteredName" },
             { month: name },
           )}
           onPress={onToggle}
@@ -298,10 +307,8 @@ function MonthPanel({
   );
 }
 
-/** "1,200 accounts when the month closed … €4.49 per account", or why there is no such number. */
-function accountsLine(month: CostMonth, intl: IntlShape): string {
-  const { accounts } = month;
-  if (accounts === null) return intl.formatMessage({ id: "costs.notCounted" });
+/** "1,200 accounts when the month closed … €4.49 per account", or why there is no cost per account. */
+function accountsLine(accounts: NonNullable<CostMonth["accounts"]>, intl: IntlShape): string {
   const values = {
     accounts: accounts.atClose,
     day: formatDay(intl, accounts.countedOn),

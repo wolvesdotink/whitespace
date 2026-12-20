@@ -9,6 +9,13 @@ type PillButtonCommon = {
   /** What the button does, already translated. */
   label: string;
   /**
+   * What screen readers hear, when it says more than the label, such as
+   * which month a toggle opens. It holds the label's words as they show,
+   * so speech input finds the button by what it shows; a name without
+   * them throws.
+   */
+  name?: string;
+  /**
    * `primary` fills the pill with the surface's foreground colour, for the
    * one main action of a screen. `outline` draws only its edge, for the
    * rest. A screen has at most one primary button.
@@ -44,7 +51,10 @@ export type PillButtonProps = PillButtonCommon &
  * 44 pt, and its label wraps instead of being cut off.
  */
 export function PillButton(props: PillButtonProps) {
-  const { label, onPress, variant = "outline", disabled = false, testID, ref } = props;
+  const { label, name = label, onPress, variant = "outline", disabled = false, testID, ref } = props;
+  if (!name.includes(label)) {
+    throw new Error(`PillButton "${label}" has a name without its label's words.`);
+  }
   const theme = useTheme();
   const surface = useSurface();
   const primary = variant === "primary";
@@ -54,7 +64,7 @@ export function PillButton(props: PillButtonProps) {
       ref={ref}
       testID={testID}
       {...(props.role === "link" ? linkPressable(props) : { role: "button" as const, onPress })}
-      aria-label={label}
+      aria-label={name}
       {...(expanded !== undefined && { "aria-expanded": expanded })}
       aria-disabled={disabled}
       disabled={disabled}
