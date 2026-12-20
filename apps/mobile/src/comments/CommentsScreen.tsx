@@ -16,7 +16,7 @@ import type { AccountApi, PostComment } from "../session/controller";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { CommentWriter } from "./CommentWriter";
-import { OwnComments, useOwnComments } from "./OwnComments";
+import { OwnComments, type OwnCommentsState, useOwnComments } from "./OwnComments";
 
 /**
  * An entry of the list: a comment that verified, with its writer's line, or
@@ -180,6 +180,17 @@ export function CommentsScreen({ api, post }: { api: AccountApi; post: string })
   const status: TimelineStatus = gone
     ? { kind: "error", message: intl.formatMessage({ id: "problem.postGone" }) }
     : listStatus(snapshot, list, intl, LABELS);
+  // The two lists are read apart, so the hub can publish a comment between
+  // the two answers: one the published list shows is left out here.
+  const ownShown: OwnCommentsState =
+    own.state.kind === "ready"
+      ? {
+          kind: "ready",
+          comments: own.state.comments.filter(
+            (comment) => !snapshot.items.some((entry) => entry.id === comment.id),
+          ),
+        }
+      : own.state;
   const title = intl.formatMessage({ id: "comments.title" });
   return (
     <View style={{ flex: 1 }} testID="comments">
@@ -202,7 +213,7 @@ export function CommentsScreen({ api, post }: { api: AccountApi; post: string })
               />
             )}
             <OwnComments
-              state={own.state}
+              state={ownShown}
               retry={() => void own.reload()}
               onDelete={deleteComment}
             />

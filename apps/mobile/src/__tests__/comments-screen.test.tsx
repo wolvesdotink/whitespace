@@ -295,3 +295,14 @@ it.each([
   expect(memory.requests).toContain(`DELETE /comments/${where === "own" ? "o1" : "k9"}`);
   expect(screen.getByTestId("announcements")).toHaveTextContent(en["commentMenu.deleted"]);
 });
+
+it("shows an own comment once when the list already shows it published", async () => {
+  const memory = memoryApi({
+    ...world(),
+    comments: new Map([[P, [comment("k9", OWN, "Mine.")]]]),
+    ownComments: new Map([[P, [{ id: "k9", text: "Mine.", state: "waiting", reason: null }]]]),
+  });
+  await renderComments(memory);
+  expect(await screen.findAllByText("Mine.")).toHaveLength(1);
+  expect(screen.queryByTestId("own-comment")).toBeNull();
+});
