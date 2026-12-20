@@ -65,7 +65,6 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
     const stop = new AbortController();
     void Promise.all([api.readProfileOf(account), api.readStories(account, stop.signal)]).then(
       ([profile, stories]) => {
-        if (stop.signal.aborted) return;
         if (!profile.ok) setRead({ kind: "error", problem: profile.problem });
         else if (!stories.ok) setRead({ kind: "error", problem: stories.problem });
         else if (profile.value === null) setRead({ kind: "missing" });
