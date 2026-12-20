@@ -2,9 +2,9 @@
 // a key made in the page, enrolled by an owner in the test's process, a
 // staff id typed in, the navigation that follows the roles, a second member
 // enrolled from the Staff section and signed in in a profile of their own,
-// given a second role and revoked from that section, a
-// reported post's case read from the moderation queue, its photo shown and
-// covered again, the case decided, and a device forgotten again, leaving
+// given a second role and revoked from that section, a reported post's case
+// read from the moderation queue, its photo shown and covered again, the
+// case decided, the staff log read, and a device forgotten again, leaving
 // nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
 
@@ -98,7 +98,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const violations = await policyViolations(page);
   await recordRevoked(page);
   const sent = hubRequests(page, admin.stack.hubUrl);
-  const staffLink = page.getByRole("navigation").getByRole("link", { name: en["staff.title"] });
+  const staffLink = page
+    .getByRole("navigation")
+    .getByRole("link", { name: en["staff.title"], exact: true });
 
   await page.goto("/");
   await expect(heading(page, en["key.title"])).toBeVisible();
@@ -488,6 +490,46 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     [],
   ]);
   expect(page.url()).toBe(`${admin.stack.url}/moderation`);
+
+  // The member, an owner now, reads the staff log: the entries of this
+  // walk, newest first, and the head hash. Paging is left to the logic's
+  // tests: a page boundary takes 100 entries.
+  const hubLog = await admin.owner.log();
+  if (!hubLog.ok) throw new Error(hubLog.error.message);
+  await page.getByRole("navigation").getByRole("link", { name: en["log.title"] }).click();
+  await expect(heading(page, en["log.title"])).toBeVisible();
+  await expect(page.getByTestId("head")).toHaveText(hubLog.data.head ?? "");
+  const logged = [
+    `A decision of member ${staffId} delisted the media of case ${caseId}.`,
+    `Member ${staffId} decided case ${caseId}.`,
+    `Member ${staffId} opened case ${caseId}.`,
+    `Member ${staffId} opened case ${caseId}.`,
+    `Member ${staffId} revoked member ${newId}.`,
+  ];
+  const entries = page.getByTestId("entries").getByRole("listitem");
+  const seqs = hubLog.data.entries.map(({ seq }) => seq);
+  // The app speaks "en", so the time is the US form, to the second, with its zone.
+  const time =
+    "\\w{3} \\d{1,2}, \\d{4}, \\d{1,2}:\\d{2}:\\d{2} [AP]M [A-Z]{2,5}(?:[+-]\\d{1,2}(?::\\d{2})?)?";
+  for (const [index, sentence] of logged.entries()) {
+    await expect(entries.nth(index)).toHaveText(
+      new RegExp(`^No\\. ${seqs[index]}, ${time}${sentence.replaceAll(".", "\\.")}$`),
+    );
+  }
+  await expect(entries.last()).toHaveText(
+    new RegExp(`^No\\. 1, ${time}The hub enrolled the first owner, ${admin.ownerId}\\.$`),
+  );
+  await expect(page.getByText(en["log.end"])).toBeVisible();
+  await checkStep(page, "staff log", shoot);
+  const afterLog = await admin.owner.log();
+  if (!afterLog.ok) throw new Error(afterLog.error.message);
+  expect(afterLog.data.head).toBe(hubLog.data.head);
+  const afterLogStored = await stored(page);
+  expect([afterLogStored.keys, afterLogStored.entries, afterLogStored.cached]).toEqual([
+    ["whitespace-admin/device/key", "whitespace-admin/device/staff"],
+    [],
+    [],
+  ]);
 
   // A key the hub no longer accepts leads back to the staff id, with the reason.
   const revoked = await admin.owner.revokeMember(staffId);
