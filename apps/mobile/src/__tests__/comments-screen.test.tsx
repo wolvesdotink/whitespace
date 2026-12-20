@@ -212,8 +212,9 @@ it("keeps the text after a lost answer and sends the same signed comment again",
   expect(memory.sentComments).toEqual(["comment-1", "comment-1"]);
 });
 
-// A retry sends the same signed bytes, so it is offered only where the
-// same bytes may fare otherwise.
+// The signed comment is dropped only after a refusal that holds for any
+// comment with this text. A refusal of the request alone, such as the
+// clock, keeps it: an earlier try may have reached the hub.
 it.each<[string, Problem, string, string]>([
   [
     "too many waiting",
@@ -222,6 +223,7 @@ it.each<[string, Problem, string, string]>([
     en["comments.sendAgain"],
   ],
   ["the rate limit", { kind: "rate_limited" }, en["problem.rateLimited"], en["comments.sendAgain"]],
+  ["a clock the hub refuses", { kind: "clock" }, en["problem.clock"], en["comments.sendAgain"]],
   ["a post that is gone", { kind: "post_gone" }, en["problem.postGone"], en["comments.send"]],
   [
     "a deleted account",

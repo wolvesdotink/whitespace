@@ -415,7 +415,7 @@
   "comments.state.unreviewable": "Whitespace could not review it. Others do not see it. This says nothing about how it is written.",
   "comments.state.hidden": "The post's author hid it. Others do not see it. This says nothing about how it is written.",
   "comments.state.unknown": "Others do not see it.",
-  "comments.ownFailed": "Some of your comments, under this post or another, could not be checked on this device, so they are not shown. Comments written on another device are among them.",
+  "comments.ownFailed": "Some of your comments, under this post or another, could not be checked on this device, so they are not shown. Comments written on another device cannot be checked here.",
   "comments.reason.personal_attack": "This comment reads as an attack on a person rather than an answer to what they said or showed.",
   "comments.reason.mockery": "This comment reads as mocking or belittling.",
   "comments.reason.demeaning_language": "This comment uses words that demean a person or a group.",

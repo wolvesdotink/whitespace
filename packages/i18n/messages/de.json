@@ -415,7 +415,7 @@
   "comments.state.unreviewable": "Whitespace konnte ihn nicht prüfen. Andere sehen ihn nicht. Das sagt nichts darüber, wie er geschrieben ist.",
   "comments.state.hidden": "Wer den Beitrag geschrieben hat, hat ihn ausgeblendet. Andere sehen ihn nicht. Das sagt nichts darüber, wie er geschrieben ist.",
   "comments.state.unknown": "Andere sehen ihn nicht.",
-  "comments.ownFailed": "Einige deiner Kommentare, unter diesem oder einem anderen Beitrag, ließen sich auf diesem Gerät nicht prüfen und werden deshalb nicht gezeigt. Kommentare, die auf einem anderen Gerät geschrieben wurden, gehören dazu.",
+  "comments.ownFailed": "Einige deiner Kommentare, unter diesem oder einem anderen Beitrag, ließen sich auf diesem Gerät nicht prüfen und werden deshalb nicht gezeigt. Kommentare, die auf einem anderen Gerät geschrieben wurden, lassen sich hier nicht prüfen.",
   "comments.reason.personal_attack": "Dieser Kommentar liest sich wie ein Angriff auf eine Person statt wie eine Antwort auf das, was sie gesagt oder gezeigt hat.",
   "comments.reason.mockery": "Dieser Kommentar liest sich spöttisch oder herabsetzend.",
   "comments.reason.demeaning_language": "Dieser Kommentar enthält Wörter, die eine Person oder eine Gruppe herabwürdigen.",

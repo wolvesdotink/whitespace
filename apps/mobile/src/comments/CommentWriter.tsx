@@ -13,31 +13,33 @@ import { storesFor } from "../state/accountStores";
 
 /**
  * Where sending stands. `kept` is the comment signed for the text in the
- * field, held after a send that did not end in the hub's yes and that a
- * retry may still change: the hub may hold it, so "Try sending again"
- * sends the same bytes, which name the same comment. A change of the text
- * drops it.
+ * field, held after a send that did not end in the hub's yes: the hub may
+ * hold it, so "Try sending again" sends the same bytes, which name the
+ * same comment. A change of the text drops it, and so does a refusal that
+ * holds for any comment with this text (see `keepsComment`).
  */
 type Sending =
   | { readonly kind: "open"; readonly problem: Problem | null; readonly kept: SignedComment | null }
   | { readonly kind: "sending" };
 
 /**
- * Whether sending the same signed comment again may end otherwise: after
- * no answer, a failure of the hub or a limit. Any other refusal holds for
- * the same bytes, such as the hub's text rules, a post that is gone or a
- * comment signed with a clock ahead of the hub's, so the next send signs
- * anew.
+ * Whether the signed comment is kept for the next send. It is dropped only
+ * after a refusal that holds for any comment with this text under this
+ * post, whatever the hub already holds: its text rules, a post that is
+ * gone, a deleted account, a device the hub no longer accepts. After
+ * anything else it is kept, also after a refusal of the request alone,
+ * such as a clock the hub refuses: an earlier try may have reached the
+ * hub, and signing anew would then make a second comment.
  */
-function retryMayHelp(problem: Problem): boolean {
+function keepsComment(problem: Problem): boolean {
   switch (problem.kind) {
-    case "unreachable":
-    case "server":
-    case "rate_limited":
-    case "too_many_waiting":
-      return true;
-    default:
+    case "comment_text":
+    case "post_gone":
+    case "account_deleted":
+    case "device_not_accepted":
       return false;
+    default:
+      return true;
   }
 }
 
@@ -102,7 +104,7 @@ export function CommentWriter({
     setSending({ kind: "sending" });
     const answer = await api.sendComment(comment, signal);
     if (signal.aborted) return;
-    if (!answer.ok) return fail(answer.problem, retryMayHelp(answer.problem) ? comment : null);
+    if (!answer.ok) return fail(answer.problem, keepsComment(answer.problem) ? comment : null);
     landing.current = field.current;
     setText("");
     setSending({ kind: "open", problem: null, kept: null });
