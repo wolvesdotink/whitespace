@@ -101,16 +101,20 @@ async function scrollUntil(page: Page, id: string): Promise<void> {
 async function expectAmountsOnOneLine(page: Page, screen: string): Promise<void> {
   const amounts = page.getByTestId("cost-amount");
   expect(await amounts.count()).toBeGreaterThan(0);
-  const broken = await amounts.evaluateAll((elements) =>
-    elements
-      .map((element) => {
-        const height = element.getBoundingClientRect().height;
-        const line = Number.parseFloat(getComputedStyle(element).lineHeight);
-        return { text: element.textContent ?? "", height, line };
-      })
-      .filter(({ height, line }) => !(height > 0 && height < 1.5 * line)),
-  );
-  expect(broken, `amounts on more than one line on ${screen}`).toEqual([]);
+  // Only amounts the list draws: a row it holds but has not laid out yet,
+  // as just after the viewport changed, has no box to measure.
+  const broken = () =>
+    amounts.evaluateAll((elements) =>
+      elements
+        .filter((element) => element.getClientRects().length > 0)
+        .map((element) => {
+          const height = element.getBoundingClientRect().height;
+          const line = Number.parseFloat(getComputedStyle(element).lineHeight);
+          return { text: element.textContent ?? "", height, line };
+        })
+        .filter(({ height, line }) => !(height > 0 && height < 1.5 * line)),
+    );
+  await expect.poll(broken, { message: `amounts on more than one line on ${screen}` }).toEqual([]);
 }
 
 /** The cost requests among `sent`, as method, path and whether signed. */
