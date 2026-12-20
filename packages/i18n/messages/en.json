@@ -139,7 +139,7 @@
   "account.signingOut": "Signing out…",
   "account.deleting": "Deleting your account…",
   "account.confirm": "Sign out of this device? You cannot sign in again here in this version.",
-  "account.confirmUnsent": "Sign out of this device? You cannot sign in again here in this version. Your post is not finished: before you sign out, the app gives it up at Whitespace and removes what it uploaded. If Whitespace published it already, it stays published.",
+  "account.confirmUnsent": "Sign out of this device? You cannot sign in again here in this version. Your post is not finished: before you sign out, the app gives it up at Whitespace, so it is never published. If Whitespace published it already, it stays published.",
   "signedOut.title": "You signed out on this device",
   "signedOut.body": "This browser still holds the key that proves the account is yours, but no device key, so it cannot act for your account.",
   "signedOut.notYet": "Signing in again is not in this version yet.",

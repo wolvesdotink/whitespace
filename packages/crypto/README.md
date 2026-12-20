@@ -506,7 +506,7 @@ The change that adds it must:
 ## Next steps for the app
 
 - Store keys on the device: the native binding above, and on the web a decision on whether a session may outlive the page at all. Persisting a key in IndexedDB gives it to any script on the origin.
-- Use `publishPost` in the composer. The feed, account pages and the own profile show images through `imagesOf` and `downloadImage` (`apps/mobile/README.md`); the app has no image picker yet.
+- The composer publishes every post, with or without photos, through `preparePost`, `publishPost` and `abandonPost`, and gives a pending post up before a sign-out (`apps/mobile/README.md`). Next: a native picker and encoder behind the app's `pickPhotos` and `encodePhoto`, and a `SavePending` store in IndexedDB if a draft is to outlive the tab, which needs the conformance test below. A manifest registered by a tab that then closed stays registered: a hub route that lists an account's manifests no post names would let the app find and delete it.
 - Resume a download that failed part way with `Range` from the byte it reached, so a slow link does not fetch a large image again from the start. The provider serves ranges; `downloadImage` does not ask for them yet.
 - A conformance test that any `SavePending` store can run, for a store shared between tabs (see "One run at a time").
 - Correct the clock: read the hub's `Date` header after an `expired` problem and pass the corrected clock to `signer`.
