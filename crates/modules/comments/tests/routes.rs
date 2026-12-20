@@ -605,29 +605,30 @@ async fn the_post_s_list_leaves_out_a_deleted_writer_whose_keys_still_answer(poo
     let site = Site::start(pool).await;
     let post = post("a photo");
     site.publish_post(post, account(9)).await;
-    let ada = site.writer(account(1), 1).await;
-    let bob = site.writer(account(2), 2).await;
-    let adas = ada.comment(post, "Ada's.");
-    let bobs = bob.comment(post, "Bob's.");
-    site.comment(ada.account, &adas)
-        .await
-        .assert_status(StatusCode::ACCEPTED);
-    site.set_time(START + 1).await;
-    site.comment(bob.account, &bobs)
-        .await
-        .assert_status(StatusCode::ACCEPTED);
+    let mut sent = Vec::new();
+    for (i, (seed, text)) in [(1, "Ada's."), (2, "Bob's."), (3, "Cy's.")]
+        .into_iter()
+        .enumerate()
+    {
+        let writer = site.writer(account(seed), seed).await;
+        site.set_time(START + i as u64).await;
+        let envelope = writer.comment_at(post, text, START + i as u64);
+        site.comment(writer.account, &envelope)
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+        sent.push((writer.account, comment_id(&envelope)));
+    }
     site.review().await;
-    assert_eq!(
-        site.all_published(post, 50).await,
-        [comment_id(&adas), comment_id(&bobs)]
-    );
+    let ids: Vec<String> = sent.iter().map(|(_, id)| id.clone()).collect();
+    assert_eq!(site.all_published(post, 50).await, ids);
 
-    // The second writer, in the order of the list and of the accounts, so
-    // that a filter that looks only at the first writer fails.
-    site.delete_account_keeping_its_keys(bob.account).await;
-    assert_eq!(site.all_published(post, 50).await, [comment_id(&adas)]);
+    // The middle writer, in the order of the list and of the accounts, so
+    // that a filter that looks only at the first or the last writer fails.
+    site.delete_account_keeping_its_keys(sent[1].0).await;
+    let kept = [ids[0].clone(), ids[2].clone()];
+    assert_eq!(site.all_published(post, 50).await, kept);
     let page = site.page(post, "").await;
-    assert_eq!(page.comment_ids(), [comment_id(&adas)]);
+    assert_eq!(page.comment_ids(), kept);
     assert_eq!(page.cursor(), None);
 }
 
