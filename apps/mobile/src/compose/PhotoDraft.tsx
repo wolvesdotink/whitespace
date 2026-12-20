@@ -73,7 +73,9 @@ export function PhotoDraft({
     focus(frameRef.current);
   }, []);
   // On the web, Escape closes the choices, as it closes any disclosure,
-  // with focus on "Frame" or on a choice.
+  // with focus on "Frame" or on a choice. The controls leave while the
+  // photo is not editable and come back as a new element, so the listener
+  // follows `editable`, even while the choices stay open.
   useEffect(() => {
     const group = webElement(controlsRef.current);
     if (!framing || !editable || group === null) return;
