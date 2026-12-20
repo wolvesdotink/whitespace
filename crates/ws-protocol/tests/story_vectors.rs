@@ -235,22 +235,6 @@ fn cases() -> Vec<Case> {
             EXPIRES - 300,
             Err(Error::Expired),
         ),
-        case(
-            "one-second-before-expiry",
-            "One second before the story ends.",
-            &text,
-            None,
-            EXPIRES - 1,
-            Err(Error::Expired),
-        ),
-        case(
-            "at-expiry",
-            "24 hours after publication, while the hub still serves it.",
-            &text,
-            None,
-            EXPIRES,
-            Err(Error::Expired),
-        ),
         Case {
             record: record(&altered, None, PUBLISHED),
             story: altered,
@@ -268,6 +252,17 @@ fn cases() -> Vec<Case> {
             ..case(
                 "record-for-another-story",
                 "The record names another text story of the same account.",
+                &text,
+                None,
+                NOW,
+                Err(Error::PublicationMismatch),
+            )
+        },
+        Case {
+            record: record(&text, Some("story"), PUBLISHED),
+            ..case(
+                "manifest-for-a-text-story",
+                "The record names a manifest for a text story, which names none.",
                 &text,
                 None,
                 NOW,

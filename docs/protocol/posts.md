@@ -210,7 +210,7 @@ Rejected alternatives: the hub signs the post on the creator's behalf, which wou
 
 Codes 32 to 47 are for this document. Version 1 defines codes 32 and 33, the stories protocol defines 34, and 35 is reserved. No other protocol may use a context string that starts with `whitespace/posts/`. Storage section 6.5, identity section 7.3, directory section 5.2 and comments section 6.2 list the other codes.
 
-The signed message, the parsing of the envelope and the order of its checks are those of storage section 6.2. The verifier knows that it expects type 32 or 33 from what it does, never from the message. Signers SHOULD sign in the hedged mode of FIPS 204, and verifiers MUST accept both modes (storage section 6.3).
+The signed message, the parsing of the envelope and the order of its checks are those of storage section 6.2. The verifier knows that it expects type 32, 33 or 34 from what it does, never from the message. Signers SHOULD sign in the hedged mode of FIPS 204, and verifiers MUST accept both modes (storage section 6.3).
 
 A device key signs five kinds of message: manifests, posts, comments, sign-outs and requests; messaging key certificates will be a sixth. The hub media key signs three: derivations (storage section 9, which the reference hub does not sign yet), publication records and comment records (comments section 7). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 

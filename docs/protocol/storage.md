@@ -495,7 +495,7 @@ A viewer MUST NOT display an object unless it is listed in a manifest the hub pu
 
 ### 8.1 Decision: the creator signs the expiry time
 
-A story's expiry time is a field of the manifest, so the creator's device key signs it.
+A story's expiry time is a field of the manifest, so the creator's device key signs it. Since the stories protocol (`docs/protocol/stories.md`, section 8), this time bounds the story's media only: the story ends 24 hours after the publication time the hub signs, and where the two differ, the stories protocol says when a hub stops listing a story and a viewer stops showing it.
 
 Why:
 

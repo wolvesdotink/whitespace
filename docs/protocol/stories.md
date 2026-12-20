@@ -60,7 +60,7 @@ The plan says it plainly, and so does this protocol: expiry means viewers that f
 - Anyone who saw a story can have kept a screenshot, or the bytes.
 - A storage provider that ignores the protocol can keep the bytes (storage section 17.5).
 - A viewer whose clock is behind by more than the skew, or that lost its time floor, can show a story it already holds after its end (section 8.4).
-- A dishonest hub can date the publication up to 300 seconds later than the story's created at, and so extend the story by up to that much.
+- A dishonest hub can date the publication up to 300 seconds later than the story's created at, and a creator whose device clock runs ahead can sign a created at up to 300 seconds after a viewer's clock. Each extends the story by up to 300 seconds, both together by up to 600. By a viewer's clock, no viewer shows a story at or after its created at plus 86400 seconds.
 
 ## 5. Identity of a story
 
@@ -135,7 +135,7 @@ Rejected alternative: any aspect ratio of posts, letterboxed. Every story would 
 
 ### 7.3 Decision: an image story names an expiring manifest
 
-The manifest of an image story MUST have an expiry time, so that the storage protocol's expiry, leases and deletion apply to the story's media as they are (storage section 17). A viewer refuses a story whose manifest has none with `lasting_manifest`, the mirror of `expiring_manifest` for posts. The creator signs that expiry time in the manifest, as created at plus at most 86400 seconds (storage section 8.1), and the composer SHOULD set it to created at plus 86400 seconds; the manifest then outlives the story for every viewer (section 8.2).
+The manifest of an image story MUST have an expiry time, so that the storage protocol's expiry, leases and deletion apply to the story's media as they are (storage section 17). A viewer refuses a story whose manifest has none with `lasting_manifest`, the mirror of `expiring_manifest` for posts. The creator signs that expiry time in the manifest, as created at plus at most 86400 seconds (storage section 8.1), and the composer SHOULD set it to created at plus 86400 seconds; the manifest then outlives the story for every viewer, because the hub publishes a story only with a manifest as fresh as the story (sections 8.2 and 10).
 
 Rejected alternative: any manifest, as for a post. A story could then name media that never expire at the providers, and the plan's promise that a story's bytes go once nothing refers to them would rest on the hub alone.
 
@@ -163,7 +163,7 @@ With now the one reading of its directory time floor that it uses for the whole 
 
 A viewer that keeps a verified story checks the first rule again, with a new reading of its floor, each time before it shows the story.
 
-For an image story, the manifest is verified at the same now by storage section 8, which refuses it at its expiry time plus 300 seconds. When the composer sets the manifest's expiry time to its created at plus 86400 seconds, the hub's age rule (storage section 8) puts that created at after P minus 300 seconds, so the manifest stays valid until after E plus 300 seconds, longer than any viewer shows the story.
+For an image story, the manifest is verified at the same now by storage section 8, which refuses it at its expiry time plus 300 seconds. The hub publishes an image story only when the manifest's created at lies after P minus 300 seconds (section 10). So a manifest whose expiry time is its created at plus 86400 seconds stays valid until after E, longer than any viewer shows the story.
 
 ### 8.3 Decision: the clock skew counts against the story
 
@@ -217,12 +217,12 @@ What the viewer may conclude: the creator's device signed this content for this 
 The hub MUST require a signed request of identity section 10 from the story's account that binds the exact story id, as posts section 12.1 requires for a post. Before it publishes a story, the hub MUST, in this order:
 
 1. Verify the story by steps 5 to 12 of section 9, with the request's account in place of the record's, the receipt times it records for the story and its manifest, each signer key's standing as it recorded it, and its own clock as now, with P the time it is about to publish at. So it refuses a story whose created at lies 300 seconds or more before its clock with `expired`.
-2. For an image, have published the manifest through the publish gate of storage section 8, with its rules for a story's age, or publish it in the same step.
+2. For an image, have published the manifest through the publish gate of storage section 8, with its rules for a story's age, or publish it in the same step. In both cases the manifest's created at MUST lie after P minus 300 seconds, or the hub refuses the story with `expired`: an older manifest would end before the story does.
 3. Check the publish rule of posts section 9.1 on the text or the alt text, and the alt text limit of posts section 9.5, with the codes of posts section 18.2.
 4. For an image, check that the original's pixel size matches 9:16 (posts section 10.5): `aspect_mismatch`; and that the manifest lists no other original: `unused_media`.
 5. For a story that a collaboration names as its deliverable, the paid-partnership label: `missing_partnership_label`.
 
-Then it signs the publication record of posts section 12.4 with P, by a clock that never goes back, and serves it with the story. A retry of a publication it performed gets the same record, and it never publishes a deleted story id again. The hub lists a story until E by its clock, and from E on refuses to serve the story, its record and its media, except for the archive and collaboration records of storage section 17.3.
+Then it signs the publication record of posts section 12.4 with P, by a clock that never goes back, and serves it with the story. A retry of a publication it performed gets the same record, and it never publishes a deleted story id again. A story the hub refused with `expired` is not sent again: the app signs a new story, and for an image a new manifest, by its clock at that moment. The hub lists a story until E by its clock, and from E on refuses to serve the story, its record and its media, except for the archive and collaboration records of storage section 17.3.
 
 The hub's stories module, a later change, implements this section. A refusal is a problem details object with the code in its `code` member, as for posts.
 
