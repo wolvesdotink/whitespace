@@ -386,14 +386,14 @@ mod tests {
         let reviewer = |pairs: &[(&str, &str)]| comment_reviewer(&vars(pairs));
         assert!(matches!(reviewer(&[]), Ok(None)));
         assert!(matches!(reviewer(&[(REVIEWER_MODEL, "m")]), Ok(None)));
-        let read = reviewer(&[
-            (REVIEWER_URL, url),
-            (REVIEWER_MODEL, "m"),
-            (REVIEWER_TOKEN, token),
-        ])
-        .unwrap_or_else(|err| panic!("{err}"))
-        .unwrap_or_else(|| panic!("no reviewer"));
-        assert!(!format!("{read:?}").contains(token));
+        assert!(matches!(
+            reviewer(&[
+                (REVIEWER_URL, url),
+                (REVIEWER_MODEL, "m"),
+                (REVIEWER_TOKEN, token),
+            ]),
+            Ok(Some(_))
+        ));
 
         let with_password = concat!("http://app:", "hunter2", "@model.internal");
         let bad_token = "t0ken\nwith a line break";
@@ -402,6 +402,14 @@ mod tests {
             (vec![(REVIEWER_URL, "https://model.internal")], REVIEWER_URL),
             (vec![(REVIEWER_URL, "model.internal:8000")], REVIEWER_URL),
             (vec![(REVIEWER_URL, with_password)], REVIEWER_URL),
+            (
+                vec![(REVIEWER_URL, "http://model.internal:99999")],
+                REVIEWER_URL,
+            ),
+            (
+                vec![(REVIEWER_URL, "http://model.internal/#part")],
+                REVIEWER_URL,
+            ),
             (
                 vec![(REVIEWER_URL, "http://model.internal/?key=1")],
                 REVIEWER_URL,

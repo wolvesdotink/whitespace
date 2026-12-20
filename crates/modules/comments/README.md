@@ -146,7 +146,7 @@ It converges:
 - The writer deletes the comment during its review: the verdict finds no waiting row and changes nothing.
 - Sends of one writer at the same moment: each takes the writer's sending lock, an advisory lock, before it reads the comments it holds, so they count the waiting comments one after another and the bound of 20 holds exactly.
 
-The worker builds its state with `ws_app::handler_state`, which has no reviewer until the HTTP adapter comes. `CommentReviewer` lives in ws-core, so `ws-worker` can be handed an implementation through `AppState::with_comment_reviewer`, and so can `ws-api`, though nothing there calls it.
+The worker builds its state with `ws_app::handler_state`, which holds no reviewer, and adds the `HttpReviewer` that `WS_REVIEWER_URL` names (`ws_app::config::comment_reviewer`). Without the setting, comments wait. `CommentReviewer` lives in ws-core, so `ws-worker` can be handed an implementation through `AppState::with_comment_reviewer`, and so can `ws-api`, though nothing there calls it.
 
 ## Storage
 

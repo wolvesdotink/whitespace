@@ -109,15 +109,21 @@ impl HttpReviewer {
     ///
     /// # Errors
     ///
-    /// [`InvalidSetting`] if `base` is not an `http` URL with a host and no
-    /// user information, query or fragment, or if `token` cannot go in a
-    /// header. No error holds the token.
+    /// [`InvalidSetting`] if `base` is not an `http` URL with a host, a
+    /// port that can be read if it names one, and no user information,
+    /// query or fragment, or if `token` cannot go in a header. No error
+    /// holds the token.
     pub fn new(base: &str, model: &str, token: Option<&str>) -> Result<Self, InvalidSetting> {
         let uri: Uri = base.parse().map_err(|_| InvalidSetting::Base)?;
         let authority = uri.authority().ok_or(InvalidSetting::Base)?;
+        // `Uri` drops a fragment without a word, and gives no port for one
+        // it cannot read, which would send the comments to port 80.
+        let unread_port = authority.port().is_none() && authority.as_str() != authority.host();
         if uri.scheme_str() != Some("http")
             || uri.query().is_some()
+            || base.contains('#')
             || authority.as_str().contains('@')
+            || unread_port
         {
             return Err(InvalidSetting::Base);
         }

@@ -6,6 +6,8 @@ Say what you think of the work. You may say that you dislike it, and why. You ma
 
 The review judges the manner of a comment, never its opinion. A comment that hates a photo passes when it talks about the photo. A comment that praises a photo is held when it does so with a threat. When a comment could be read either way, it passes.
 
+The review reads one comment at a time. It cannot see many people piling on one person: that is a matter for moderators.
+
 A comment that crosses the line gets one of the five reasons below. When it makes a point about the work that a calmer wording would keep, it goes back to its writer to rephrase. When nothing would remain, as with most threats, it is held, and only its writer sees it.
 
 ## Personal attack (`personal_attack`)
@@ -28,6 +30,7 @@ The comment uses words that degrade a person or a group: slurs, or words that tr
 
 - Crosses the line: "Typical of people like you, your kind cannot cook."
 - Blunt and fine: "I think this recipe is bad. It has far too much salt and the timing is off."
+- Blunt and fine: "This party's housing policy is wrong. It helps owners and nobody who rents."
 
 ## Threat (`threat`)
 
