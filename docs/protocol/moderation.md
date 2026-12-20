@@ -1,6 +1,6 @@
 # Whitespace moderation requests, version 1
 
-What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, and what the reporter reads of the decision. A report, a read of the statements and a read of one's own reports are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report and case ids 32 digits, post ids 66. Times are seconds since the Unix epoch.
+What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, and how either complains about it. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case and complaint ids 32 digits, post ids 66. Times are seconds since the Unix epoch.
 
 ## 1. Reporting a post
 
@@ -48,7 +48,7 @@ Section 7 gives what became of the report.
 
 ## 3. One case
 
-`GET /moderation/cases/{case_id}`. The reports in the order received; `contact` is null but for an `illegal` report outside `child_sexual_abuse`. No answer names a reporter's account.
+`GET /moderation/cases/{case_id}`. The reports in the order received; `contact` is null but for an `illegal` report outside `child_sexual_abuse`. No answer names a reporter's or a complainant's account.
 
 ```json
 {"case_id": "9a3e...0c",
@@ -57,10 +57,10 @@ Section 7 gives what became of the report.
  "reports": [{"report_id": "3f0c...a1", "received_at": 1767225600, "category": "hate",
               "ground": "illegal", "explanation": "Calls for violence against a group.",
               "contact": {"name": "A. Reporter", "email": "reporter@example.org"}}],
- "decision": null}
+ "decision": null, "complaints": []}
 ```
 
-`state` is `open` or `closed`. A closed case holds its `decision`, as section 4 answers it; an open one null.
+`state` is `open` or `closed`. A closed case holds its `decision`, as section 4 answers it; an open one null. `complaints` lists the complaints against the decision (section 8), oldest first, each as `{"party": "author", "received_at": 1767312000, "explanation": "..."}`: `party` is `author` or `reporter`, `explanation` the complainant's plain text, which a client shows as text. The queue (section 2) does not list a closed case, also with a complaint: a moderator finds a complaint only by reading its case.
 
 `malformed` (400) refuses a case id that does not parse, `case_not_found` (404) one no case has. Each read writes an entry `case_read` to the staff log. The staff routes also answer the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the read's entry was written.
 
@@ -122,11 +122,12 @@ No answer lists the content ids the hub delisted, apart from those of the manife
                  "decided_at": 1767229200, "started_by": "report", "automated": false,
                  "ground": "illegal", "law": "Section 130 of the Criminal Code", "rule": null,
                  "explanation": "The post calls for violence against a group.",
-                 "media_delisted": true, "complaint": "not_yet"}],
+                 "media_delisted": true,
+                 "complaint": {"state": "possible"}}],
  "next_cursor": null}
 ```
 
-Each member is what the decision of section 4 stores: `case_id` names the decision, and a complaint will name it; `content` the post, whose `author` is the signer; `outcome`, `reach`, `ends_at`, `decided_at`, `started_by`, `automated`, `ground`, `law`, `rule` and `explanation` as section 4 answers them; `media_delisted` the decision's `delist_media`, true when every object of the post's media is delisted (section 5), so the author knows the bytes cannot be uploaded again; `complaint` whether the platform takes a complaint about the decision, `not_yet` while it takes none. A later version adds a value for when complaints open.
+Each member is what the decision of section 4 stores: `case_id` names the decision, and a complaint will name it; `content` the post, whose `author` is the signer; `outcome`, `reach`, `ends_at`, `decided_at`, `started_by`, `automated`, `ground`, `law`, `rule` and `explanation` as section 4 answers them; `media_delisted` the decision's `delist_media`, true when every object of the post's media is delisted (section 5), so the author knows the bytes cannot be uploaded again; `complaint` where the signer's own complaint against the decision stands (section 8.2).
 
 Which member answers which letter of article 17(3):
 
@@ -139,7 +140,7 @@ Which member answers which letter of article 17(3):
 | (e) | For the terms, the contractual ground and why the content breaks it | `ground` `guideline`, `rule`, `explanation` |
 | (f) | The redress: internal complaints, out-of-court dispute settlement, the courts | `complaint`, for the internal path only |
 
-Letter (f) has no member for out-of-court settlement and the courts, which are the same for every decision. A client MUST show beside each statement that the author can turn to a certified out-of-court dispute settlement body (article 21) and to the courts. The hub sends nothing for these, and no client shows a statement yet, so letter (f) is not served until one does. The internal path has only `not_yet` until complaints (article 20) are built. No case needs the notifier's identity yet: a decision on the report of an authority, where the law could ask for it, is not built. A removal recorded before the hub stored `withheld` counts as one that withheld. If its post was deleted before the hub acted on it, the author still gets a statement, although nothing of theirs was restricted; that can only happen on a hub with decisions from before that version.
+Letter (f) has no member for out-of-court settlement and the courts, which are the same for every decision. A client MUST show beside each statement that the author can turn to a certified out-of-court dispute settlement body (article 21) and to the courts. The hub sends nothing for these; the app shows them beside each statement. The internal path is `complaint` (section 8). No case needs the notifier's identity yet: a decision on the report of an authority, where the law could ask for it, is not built. A removal recorded before the hub stored `withheld` counts as one that withheld. If its post was deleted before the hub acted on it, the author still gets a statement, although nothing of theirs was restricted; that can only happen on a hub with decisions from before that version.
 
 A statement never holds anything of the reports: not their number, text, category or time, a reporter's account, name or email address. It never names the moderator. A decision of no action is not listed, since it restricted nothing and would tell the author that someone reported them; nor is a removal with `withheld` false, which restricted nothing the author had not removed. Reading writes nothing, and no staff log entry.
 
@@ -152,11 +153,13 @@ A statement never holds anything of the reports: not their number, text, categor
 ```json
 {"reports": [{"report_id": "3f0c...a1", "received_at": 1767225600, "post_id": "01a4...9e",
               "decision": {"decided_at": 1767229200, "outcome": "removed", "ground": "illegal",
-                           "automated": false, "complaint": "not_yet"}}],
+                           "automated": false,
+                           "complaint": {"state": "lodged", "complaint_id": "c41e...07",
+                                         "lodged_at": 1767312000}}}],
  "next_cursor": null}
 ```
 
-`report_id` and `received_at` are what the confirmation of section 1 gave, `post_id` the post the report named. `decision` is null while the report's case is open. Once a moderator decides it: `decided_at`, `outcome` and `automated` as section 4 answers them; `ground`, for `removed`, whether the post was removed as illegal or as against the guideline, and null for `no_action`; `complaint` as in section 6, `not_yet` while the platform takes no complaint.
+`report_id` and `received_at` are what the confirmation of section 1 gave, `post_id` the post the report named. `decision` is null while the report's case is open. Once a moderator decides it: `decided_at`, `outcome` and `automated` as section 4 answers them; `ground`, for `removed`, whether the post was removed as illegal or as against the guideline, and null for `no_action`; `complaint` where the signer's own complaint against the decision stands (section 8.2).
 
 For a report on the ground `illegal`, a notice of article 16 of the Digital Services Act, this is the decision paragraph 5 asks the platform to tell the reporter, with `complaint` for the redress; `automated` answers paragraph 6, which asks for a word only where automated means were used. A report on the ground `guideline` gets the same. As for a statement, a client MUST show beside each decided report that the reporter can turn to a certified out-of-court dispute settlement body (article 21) and to the courts; no client shows the list yet, and the hub tells no reporter that a decision arrived.
 
@@ -165,3 +168,48 @@ A report the same account sends again while its case is open answers its first r
 An entry never holds the post's author, another report of the case or their number, the case id, the moderator, the law, the rule, the moderator's explanation, whether the media was delisted, or the report's category, ground, explanation, name or email address. Reading writes nothing, and no staff log entry.
 
 `invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one. An account deletion takes the account off its reports, so nothing is left to list, and a request signed by a key of a deleted account is refused as section 10 of [the identity protocol](identity.md) says.
+
+## 8. Complaining about a decision
+
+The two kinds of people a decision concerns can complain about it through the platform, free of charge (article 20 of the Digital Services Act): the author of a post a decision withheld, and each reporter of the decision's case, whatever was decided. A person will decide a complaint, never a model. This version takes and keeps complaints and shows them to staff. It decides none, lifts no decision and tells no one an outcome: until a later version, a lodged complaint waits.
+
+### 8.1 Lodging one
+
+`POST /moderation/complaints`, signed by the complainant's account. The author names the decision by the `case_id` of its statement (section 6), a reporter by the `report_id` of their report (section 7), exactly one of the two:
+
+```json
+{"case_id": "9a3e...0c", "explanation": "The post quotes the call in order to criticise it."}
+```
+
+```json
+{"report_id": "3f0c...a1", "explanation": "The post still calls for violence."}
+```
+
+- `explanation`, the complainant's reasons, has the rule of a report's explanation: 1 to 2000 characters, not only white space, with no control character but line feed and tab.
+- The hub takes a complaint against a decision at any time. Article 20 asks for at least six months from the day the person is informed of the decision, and the hub cannot know that day yet, so this version sets no limit. A later version that sets one counts it from the day the person was informed.
+
+The answer, 201 for a new complaint and 200 when the same account complained about this decision before, as the same party (the first complaint, unchanged, whatever the new text says):
+
+```json
+{"complaint_id": "c41e...07", "received_at": 1767312000}
+```
+
+An account has one complaint per decision and party. Lodging writes no staff log entry.
+
+| Code | Status | When |
+|---|---|---|
+| `malformed` | 400 | The body is not JSON of this shape, has another member, names both or neither of `case_id` and `report_id`, or the id does not parse |
+| `decision_not_found` | 404 | The signer may not complain about a decision by this id: no case or report has it, the report's case is not decided, the case's decision withheld no post of the signer, or the report is another account's. All get this same answer |
+| `account_deleted` | 410 | The hub deleted the signer's account |
+| `invalid_complaint` | 422 | The explanation breaks its rule; `pointer` is `/explanation` |
+
+### 8.2 Its state in the reads
+
+`complaint` in a statement (section 6) and in a decided report (section 7) is an object whose `state` is one of:
+
+- `possible`: the signer lodged no complaint against this decision. A client MAY offer to complain. It MUST NOT promise when or how a complaint will be decided, and MUST NOT name a last day for it.
+- `lodged`, with `complaint_id` and `lodged_at`, what the confirmation of section 8.1 gave. A client MAY say that the platform received the complaint on that day, and MUST say that this version of the platform does not decide complaints yet, so the complaint waits. It MUST NOT say that the complaint is being reviewed, that a person will decide it within a time, or anything about an outcome.
+
+For every value a client MUST also show that the person can turn to a certified out-of-court dispute settlement body (article 21) and to the courts, as sections 6 and 7 say.
+
+Each read shows only the signer's own complaint as the party that read is for. The author's statement never says whether a reporter complained, and a reporter's entry never says whether the author or another reporter did. A complaint's text reaches staff only, in the case read (section 3). An account deletion takes the account off its complaints, which stay with their case with their text.

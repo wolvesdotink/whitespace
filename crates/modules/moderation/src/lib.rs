@@ -18,7 +18,9 @@
 //! never name a reporter's account. The author of a removed post reads the
 //! statement of reasons of its removal, which names no report. A reporter
 //! reads their own reports, each with the decision of its case, which
-//! names no other report, the author or the moderator.
+//! names no other report, the author or the moderator. Either can lodge
+//! a complaint against the decision they read, which staff see in the
+//! case and nobody else learns of.
 //!
 //! The module asks [`ws_core::PublishedPosts`] whether a post is
 //! published and whose it is, and [`ws_core::AccountStanding`] whether the
@@ -36,6 +38,7 @@
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
 //! | `GET /moderation/statements` | The statements of reasons about the caller's own content |
 //! | `GET /moderation/reports` | The caller's own reports, each with its case's decision |
+//! | `POST /moderation/complaints` | The author or a reporter contests a decision |
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -72,9 +75,9 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use routes::{
-    CaseList, CaseSummary, CaseView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
-    NewDecision, NewReport, OwnReport, OwnReportDecision, OwnReportList, ReportReceived,
-    ReportView, Statement, StatementList,
+    CaseList, CaseSummary, CaseView, ComplaintReceived, ComplaintView, Contact, ContentRef,
+    DecisionView, EXPLANATION_MAX_CHARS, NewComplaint, NewDecision, NewReport, OwnReport,
+    OwnReportDecision, OwnReportList, ReportReceived, ReportView, Statement, StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -190,14 +193,35 @@ closed_set! {
 }
 
 closed_set! {
-    /// How the author or the reporter can contest a decision through the
-    /// platform (article 20 of the Digital Services Act).
-    Complaint {
-        /// The hub takes no complaint yet. Out-of-court settlement and the
-        /// courts stay open; a client that shows a statement or a decided
-        /// report has to say so, since the hub sends nothing for them.
-        NotYet = "not_yet",
+    /// Who lodged a complaint against a decision.
+    Party {
+        /// The author of the content the decision restricted.
+        Author = "author",
+        /// A reporter of the decision's case.
+        Reporter = "reporter",
     }
+}
+
+/// Whether the person who reads a decision can contest it through the
+/// platform (article 20 of the Digital Services Act). Out-of-court
+/// settlement and the courts stay open whatever this says; a client names
+/// them itself, since the hub sends nothing for them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Complaint {
+    /// The reader can lodge a complaint at `POST /moderation/complaints`.
+    /// The hub takes it at any time.
+    Possible,
+    /// The hub received the reader's complaint. This version decides no
+    /// complaint: it waits.
+    Lodged {
+        /// The complaint id, 32 lowercase hex digits, as the confirmation
+        /// gave it.
+        complaint_id: String,
+        /// When the hub received the complaint, in seconds since the Unix
+        /// epoch.
+        lodged_at: i64,
+    },
 }
 
 closed_set! {
@@ -256,6 +280,11 @@ impl Module for Moderation {
                 "the cases of an author",
                 include_str!("../migrations/0005_statements.sql"),
             ),
+            Migration::new(
+                6,
+                "complaints against a decision",
+                include_str!("../migrations/0006_complaints.sql"),
+            ),
         ]
     }
 
@@ -274,7 +303,7 @@ impl Module for Moderation {
 
 #[cfg(test)]
 mod tests {
-    use super::{CaseState, Category, Complaint, ContentKind, Ground, Outcome, Reach, StartedBy};
+    use super::{CaseState, Category, ContentKind, Ground, Outcome, Party, Reach, StartedBy};
 
     /// What serde sends for each value of a closed set, beside its text.
     macro_rules! sent {
@@ -296,7 +325,7 @@ mod tests {
             Outcome,
             StartedBy,
             Reach,
-            Complaint,
+            Party,
             ContentKind
         ) {
             assert_eq!(sent, Some(serde_json::Value::from(text)));

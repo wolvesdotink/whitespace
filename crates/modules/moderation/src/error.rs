@@ -18,6 +18,8 @@ pub(crate) enum Code {
     AccountDeleted,
     InvalidDecision,
     CaseClosed,
+    InvalidComplaint,
+    DecisionNotFound,
 }
 
 impl Code {
@@ -32,18 +34,23 @@ impl Code {
             Self::AccountDeleted => "account_deleted",
             Self::InvalidDecision => "invalid_decision",
             Self::CaseClosed => "case_closed",
+            Self::InvalidComplaint => "invalid_complaint",
+            Self::DecisionNotFound => "decision_not_found",
         }
     }
 
     /// The HTTP status of a refusal with this code: what does not parse is
-    /// 400, a report or a decision that parses but breaks a rule 422, what
-    /// does not exist 404, a case decided before 409 and a deleted account
-    /// 410.
+    /// 400, a report, a decision or a complaint that parses but breaks a
+    /// rule 422, what does not exist 404, a case decided before 409, and a deleted account 410.
     pub(crate) const fn status(self) -> StatusCode {
         match self {
             Self::Malformed | Self::InvalidCursor => StatusCode::BAD_REQUEST,
-            Self::InvalidReport | Self::InvalidDecision => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::PostNotFound | Self::CaseNotFound => StatusCode::NOT_FOUND,
+            Self::InvalidReport | Self::InvalidDecision | Self::InvalidComplaint => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
+            Self::PostNotFound | Self::CaseNotFound | Self::DecisionNotFound => {
+                StatusCode::NOT_FOUND
+            }
             Self::CaseClosed => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
         }

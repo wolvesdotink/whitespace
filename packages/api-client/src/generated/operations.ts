@@ -258,6 +258,15 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/complaints": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/moderation/reports": {
     "get": {
       "signed": true,

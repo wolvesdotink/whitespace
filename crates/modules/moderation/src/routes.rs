@@ -18,7 +18,9 @@ use crate::error::{Code, Failure};
 use crate::store::{
     self, Basis, Decided, Position, Received, Ruling, TimePosition, Verdict, Written,
 };
-use crate::{CaseState, Category, Complaint, ContentKind, Ground, Outcome, Reach, StartedBy, hex};
+use crate::{
+    CaseState, Category, Complaint, ContentKind, Ground, Outcome, Party, Reach, StartedBy, hex,
+};
 
 /// The most characters, Unicode scalar values, an explanation may have.
 pub const EXPLANATION_MAX_CHARS: usize = 2000;
@@ -35,8 +37,9 @@ const EMAIL_MAX_CHARS: usize = 254;
 /// with the name of its act, and a bound on what a decision stores.
 const LAW_MAX_CHARS: usize = 200;
 
-/// The routes, with their rate limit classes: a report is `report`, a
-/// budget per account, so one person cannot flood the queue; the staff
+/// The routes, with their rate limit classes: a report and a complaint are
+/// `report`, a budget per account, so one person cannot flood the queue;
+/// the staff
 /// routes are `staff`, spent against the client address as every staff
 /// route; the author's statements and the reporter's reports are
 /// `account_read`, as every signed read of the caller's own records.
@@ -48,6 +51,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Staff, routes!(decide_case)))
         .routes(limited(LimitClass::AccountRead, routes!(list_statements)))
         .routes(limited(LimitClass::AccountRead, routes!(list_own_reports)))
+        .routes(limited(LimitClass::Report, routes!(post_complaint)))
 }
 
 /// A report of a post.
@@ -172,6 +176,50 @@ pub struct CaseView {
     pub reports: Vec<ReportView>,
     /// The decision that closed the case, or null while it is open.
     pub decision: Option<DecisionView>,
+    /// The complaints against the decision, oldest first.
+    pub complaints: Vec<ComplaintView>,
+}
+
+/// A complaint against a case's decision, as a moderator reads it. It
+/// never names the complainant's account.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ComplaintView {
+    /// Who lodged it: the author of the content, or a reporter of the case.
+    pub party: Party,
+    /// When the hub received it, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// The complainant's reasons, plain text as they wrote it.
+    pub explanation: String,
+}
+
+/// A complaint against a decision (article 20 of the Digital Services
+/// Act). It names the decision by exactly one of `case_id` and
+/// `report_id`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewComplaint {
+    /// For the author: the `case_id` of a statement of reasons, 32
+    /// lowercase hex digits.
+    #[serde(default)]
+    pub case_id: Option<String>,
+    /// For a reporter: the id of their report, 32 lowercase hex digits,
+    /// whose case's decision they contest.
+    #[serde(default)]
+    pub report_id: Option<String>,
+    /// Why, in plain text: 1 to 2000 characters, not only white space, no
+    /// control characters but line feed and tab.
+    pub explanation: String,
+}
+
+/// The complainant's confirmation: the complaint's id and when the hub
+/// received it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ComplaintReceived {
+    /// The complaint id, 32 lowercase hex digits.
+    pub complaint_id: String,
+    /// When the hub received the complaint, in seconds since the Unix
+    /// epoch.
+    pub received_at: i64,
 }
 
 /// A moderator's decision of a case: the facts of a statement of reasons
@@ -743,6 +791,15 @@ async fn get_case(
             })
             .collect(),
         decision: case.decision.map(decision_view),
+        complaints: case
+            .complaints
+            .into_iter()
+            .map(|(party, received_at, explanation)| ComplaintView {
+                party,
+                received_at,
+                explanation,
+            })
+            .collect(),
     }))
 }
 
@@ -871,7 +928,7 @@ fn statement_view(statement: store::Statement) -> Result<Statement, Failure> {
         rule,
         explanation: decided.decision.explanation,
         media_delisted: decided.decision.ruling.delists_media(),
-        complaint: Complaint::NotYet,
+        complaint: statement.complaint,
     })
 }
 
@@ -921,19 +978,21 @@ fn own_report_view(report: store::OwnReport) -> OwnReport {
         report_id: hex(&report.received.report_id),
         received_at: report.received.received_at,
         post_id: report.post_id.to_text(),
-        decision: report.decision.map(|(verdict, automated, decided_at)| {
-            let (outcome, ground) = match verdict {
-                Verdict::NoAction => (Outcome::NoAction, None),
-                Verdict::Removed(ground) => (Outcome::Removed, Some(ground)),
-            };
-            OwnReportDecision {
-                decided_at,
-                outcome,
-                ground,
-                automated,
-                complaint: Complaint::NotYet,
-            }
-        }),
+        decision: report
+            .decision
+            .map(|(verdict, automated, decided_at, complaint)| {
+                let (outcome, ground) = match verdict {
+                    Verdict::NoAction => (Outcome::NoAction, None),
+                    Verdict::Removed(ground) => (Outcome::Removed, Some(ground)),
+                };
+                OwnReportDecision {
+                    decided_at,
+                    outcome,
+                    ground,
+                    automated,
+                    complaint,
+                }
+            }),
     }
 }
 
@@ -972,4 +1031,80 @@ async fn list_own_reports(
         reports: page.into_iter().map(own_report_view).collect(),
         next_cursor,
     }))
+}
+
+/// The decision a complaint names and its reasons, or the refusal of its
+/// first broken rule. The reasons follow the rule of a report's
+/// explanation.
+fn parse_complaint(body: NewComplaint) -> Result<(store::Contested, String), Failure> {
+    let id = |text: &str| {
+        parse_hex::<16>(text.as_bytes())
+            .ok_or_else(|| malformed("An id is 32 lowercase hex digits."))
+    };
+    let contested = match (body.case_id, body.report_id) {
+        (Some(case_id), None) => store::Contested::Case(id(&case_id)?),
+        (None, Some(report_id)) => store::Contested::Report(id(&report_id)?),
+        _ => {
+            return Err(malformed(
+                "A complaint names either a case_id or a report_id.",
+            ));
+        }
+    };
+    if !bounded(&body.explanation, EXPLANATION_MAX_CHARS) {
+        return Err(Failure::Refused {
+            code: Code::InvalidComplaint,
+            detail: "The explanation is 1 to 2000 characters of plain text.",
+            pointer: Some("/explanation"),
+        });
+    }
+    Ok((contested, body.explanation))
+}
+
+/// Complain about a decision.
+///
+/// The author of a post a decision withheld contests it by the `case_id`
+/// of its statement of reasons; a reporter contests the decision of their
+/// report's case by the `report_id`. The hub takes a complaint at any
+/// time after the decision. The answer is the complainant's confirmation.
+/// Complaining again about the same decision answers the first complaint
+/// and changes nothing. Staff who moderate read the complaint with the
+/// case; nobody else learns of it. This version decides no complaint: it
+/// waits.
+#[utoipa::path(
+    post,
+    path = "/complaints",
+    tag = "moderation",
+    request_body = NewComplaint,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "The hub took the complaint now.", body = ComplaintReceived),
+        (status = 200, description = "The caller complained about this decision before: the first complaint, unchanged.", body = ComplaintReceived),
+        (status = 400, description = "`malformed`: the body is not JSON of this shape, names both or neither of `case_id` and `report_id`, or the id does not parse. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else.", body = Problem, content_type = PROBLEM),
+        (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_complaint`: the explanation is empty, too long or holds control characters; `pointer` is `/explanation`.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+async fn post_complaint(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Response, Failure> {
+    if !signed.query_pairs().is_empty() {
+        return Err(malformed("This route takes no query."));
+    }
+    let (contested, explanation) = parse_complaint(signed.json()?)?;
+    let standing = wired(state.account_standing(), "the app has no account standing")?;
+    let account = signed.caller().account();
+    let written =
+        store::complain(state.pool(), standing, &account, contested, &explanation).await?;
+    let (status, lodged) = match written {
+        Written::New(new) => (StatusCode::CREATED, new),
+        Written::Existing(old) => (StatusCode::OK, old),
+    };
+    let received = ComplaintReceived {
+        complaint_id: hex(&lodged.complaint_id),
+        received_at: lodged.received_at,
+    };
+    Ok((status, Json(received)).into_response())
 }

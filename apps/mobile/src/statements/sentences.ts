@@ -69,6 +69,20 @@ function dateOf(seconds: number): Date {
 }
 
 /**
+ * Where a complaint to the platform stands, in the words section 8.2 of
+ * the moderation protocol allows: no last day, no promise of when or how
+ * it is decided. Null for a state this version has no words for.
+ */
+function complaintLine(complaint: Statement["complaint"]): Line | null {
+  // Read as a string: a newer hub may send a state the generated types do not name.
+  const state: string = complaint.state;
+  if (complaint.state === "lodged") {
+    return { id: "statements.complaintLodged", values: { date: dateOf(complaint.lodged_at) } };
+  }
+  return state === "possible" ? { id: "statements.complaintPossible" } : null;
+}
+
+/**
  * The sentences of `statement`. A value without words leaves its sentence
  * out and marks the text incomplete; it never stands for another value.
  */
@@ -77,7 +91,6 @@ export function statementText(statement: Statement): StatementText {
   const reach: string = statement.reach;
   const ground: string = statement.ground;
   const startedBy: string = statement.started_by;
-  const complaint: string = statement.complaint;
   const known: boolean[] = [];
   const decision: Line[] = [];
   const removal = removedPost(statement);
@@ -112,8 +125,9 @@ export function statementText(statement: Statement): StatementText {
     });
   }
   const redress: Line[] = [];
-  known.push(complaint === "not_yet");
-  if (complaint === "not_yet") redress.push({ id: "statements.complaintNotYet" });
+  const complaint = complaintLine(statement.complaint);
+  known.push(complaint !== null);
+  if (complaint !== null) redress.push(complaint);
   // Article 21 and the courts are the same for every decision, and the
   // hub sends nothing for them (moderation protocol section 6, letter f).
   redress.push({ id: "statements.disputeBody" }, { id: "statements.courts" });

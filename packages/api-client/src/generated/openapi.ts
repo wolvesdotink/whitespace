@@ -913,6 +913,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/complaints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complain about a decision.
+         * @description The author of a post a decision withheld contests it by the `case_id`
+         *     of its statement of reasons; a reporter contests the decision of their
+         *     report's case by the `report_id`. The hub takes a complaint at any
+         *     time after the decision. The answer is the complainant's confirmation.
+         *     Complaining again about the same decision answers the first complaint
+         *     and changes nothing. Staff who moderate read the complaint with the
+         *     case; nobody else learns of it. This version decides no complaint: it
+         *     waits.
+         */
+        post: operations["post_complaint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/reports": {
         parameters: {
             query?: never;
@@ -1861,6 +1888,8 @@ export interface components {
         CaseView: {
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
+            /** @description The complaints against the decision, oldest first. */
+            complaints: components["schemas"]["ComplaintView"][];
             /** @description What the case names. */
             content: components["schemas"]["ContentRef"];
             decision?: components["schemas"]["DecisionView"] | null;
@@ -1936,11 +1965,58 @@ export interface components {
          */
         CommentState: "waiting" | "published" | "rephrase" | "held" | "unreviewable" | "hidden";
         /**
-         * @description How the author or the reporter can contest a decision through the
-         *     platform (article 20 of the Digital Services Act).
-         * @enum {string}
+         * @description Whether the person who reads a decision can contest it through the
+         *     platform (article 20 of the Digital Services Act). Out-of-court
+         *     settlement and the courts stay open whatever this says; a client names
+         *     them itself, since the hub sends nothing for them.
          */
-        Complaint: "not_yet";
+        Complaint: {
+            /** @enum {string} */
+            state: "possible";
+        } | {
+            /**
+             * @description The complaint id, 32 lowercase hex digits, as the confirmation
+             *     gave it.
+             */
+            complaint_id: string;
+            /**
+             * Format: int64
+             * @description When the hub received the complaint, in seconds since the Unix
+             *     epoch.
+             */
+            lodged_at: number;
+            /** @enum {string} */
+            state: "lodged";
+        };
+        /**
+         * @description The complainant's confirmation: the complaint's id and when the hub
+         *     received it.
+         */
+        ComplaintReceived: {
+            /** @description The complaint id, 32 lowercase hex digits. */
+            complaint_id: string;
+            /**
+             * Format: int64
+             * @description When the hub received the complaint, in seconds since the Unix
+             *     epoch.
+             */
+            received_at: number;
+        };
+        /**
+         * @description A complaint against a case's decision, as a moderator reads it. It
+         *     never names the complainant's account.
+         */
+        ComplaintView: {
+            /** @description The complainant's reasons, plain text as they wrote it. */
+            explanation: string;
+            /** @description Who lodged it: the author of the content, or a reporter of the case. */
+            party: components["schemas"]["Party"];
+            /**
+             * Format: int64
+             * @description When the hub received it, in seconds since the Unix epoch.
+             */
+            received_at: number;
+        };
         /** @description The name and email address an `illegal` report gave. */
         Contact: {
             /** @description The reporter's email address. */
@@ -2662,6 +2738,28 @@ export interface components {
             replaces?: string | null;
         };
         /**
+         * @description A complaint against a decision (article 20 of the Digital Services
+         *     Act). It names the decision by exactly one of `case_id` and
+         *     `report_id`.
+         */
+        NewComplaint: {
+            /**
+             * @description For the author: the `case_id` of a statement of reasons, 32
+             *     lowercase hex digits.
+             */
+            case_id?: string | null;
+            /**
+             * @description Why, in plain text: 1 to 2000 characters, not only white space, no
+             *     control characters but line feed and tab.
+             */
+            explanation: string;
+            /**
+             * @description For a reporter: the id of their report, 32 lowercase hex digits,
+             *     whose case's decision they contest.
+             */
+            report_id?: string | null;
+        };
+        /**
          * @description A moderator's decision of a case: the facts of a statement of reasons
          *     (article 17(3) of the Digital Services Act) that the moderator gives.
          */
@@ -2964,6 +3062,11 @@ export interface components {
             /** @description Newest first. At most 50. */
             reports: components["schemas"]["OwnReport"][];
         };
+        /**
+         * @description Who lodged a complaint against a decision.
+         * @enum {string}
+         */
+        Party: "author" | "reporter";
         /**
          * @description What a staff member may do. The staff module maps each role to
          *     the permissions it holds; a route names the one it requires.
@@ -6029,6 +6132,93 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_complaint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewComplaint"];
+            };
+        };
+        responses: {
+            /** @description The caller complained about this decision before: the first complaint, unchanged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintReceived"];
+                };
+            };
+            /** @description The hub took the complaint now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintReceived"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON of this shape, names both or neither of `case_id` and `report_id`, or the id does not parse. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_complaint`: the explanation is empty, too long or holds control characters; `pointer` is `/explanation`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `report`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

@@ -44,6 +44,11 @@ const MODERATOR: [u8; 16] = [0x99; 16];
 const SECOND: [u8; 16] = [0x98; 16];
 const REVOKED: [u8; 16] = [0x97; 16];
 
+/// The `complaint` of a decision nobody complained about yet.
+fn possible() -> Value {
+    json!({"state": "possible"})
+}
+
 const TEST_SCHEMA: &str = "
     CREATE SCHEMA test_posts;
     CREATE TABLE test_posts.posts (
@@ -368,6 +373,17 @@ impl Site {
         self.send(
             "POST",
             "/moderation/reports",
+            &signature,
+            body.to_string().into_bytes(),
+        )
+        .await
+    }
+
+    async fn complain(&self, by: AccountId, body: &Value) -> (StatusCode, Value) {
+        let signature = format!("test {}", hex(by.as_bytes()));
+        self.send(
+            "POST",
+            "/moderation/complaints",
             &signature,
             body.to_string().into_bytes(),
         )
@@ -1339,7 +1355,7 @@ async fn an_author_reads_the_statement_of_each_removal_and_nothing_of_the_report
                 "decided_at": decided_at, "started_by": "report", "automated": false,
                 "ground": "illegal", "law": "Section 130 of the Criminal Code", "rule": null,
                 "explanation": "The post calls for violence against a group.",
-                "media_delisted": true, "complaint": "not_yet"})]
+                "media_delisted": true, "complaint": possible()})]
     );
     // Nothing of the reports or the moderator: no reporter, name, address,
     // report text or category.
@@ -1446,7 +1462,7 @@ async fn a_reporter_reads_each_own_report_with_its_case_decision_and_nothing_els
     };
     let decided = |at: Value, outcome: &str, ground: Value| {
         json!({"decided_at": at, "outcome": outcome, "ground": ground,
-               "automated": false, "complaint": "not_yet"})
+               "automated": false, "complaint": possible()})
     };
     let expected = by_id(vec![
         mine(
@@ -1539,15 +1555,26 @@ async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_acco
     site.publish(reported, account(1)).await;
     let (_, received) = site.report(ada, &illegal(reported)).await;
     site.report(bob, &guideline(reported)).await;
+    let case_id = site.first_case().await;
+    let no_action = json!({"outcome": "no_action", "explanation": "Satire."});
+    site.decide(&case_id, "staff moderate", &no_action).await;
+    let complaint = json!({"report_id": received["report_id"], "explanation": "It is not satire."});
+    let (_, lodged) = site.complain(ada, &complaint).await;
 
     let exported = export(&site, ada).await;
     assert_eq!(
         exported,
-        [json!({"kind": "report", "data": {
-            "report_id": received["report_id"], "received_at": received["received_at"],
-            "post_id": reported.to_text(), "category": "hate", "ground": "illegal",
-            "explanation": "Calls for violence against a group.",
-            "name": "Rowan Reporter", "email": "rowan@example.org"}})]
+        [
+            json!({"kind": "report", "data": {
+                "report_id": received["report_id"], "received_at": received["received_at"],
+                "post_id": reported.to_text(), "category": "hate", "ground": "illegal",
+                "explanation": "Calls for violence against a group.",
+                "name": "Rowan Reporter", "email": "rowan@example.org"}}),
+            json!({"kind": "complaint", "data": {
+                "complaint_id": lodged["complaint_id"], "received_at": lodged["received_at"],
+                "party": "reporter", "case_id": null, "report_id": received["report_id"],
+                "explanation": "It is not satire."}}),
+        ]
     );
 
     let mut tx = site
@@ -1582,16 +1609,26 @@ async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_acco
             .await
             .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(linked.iter().filter(|r| r.is_none()).count(), 1);
-    // The case still holds both reports and the notice of the deleted reporter.
-    let case_id = site.queue().await[0]["case_id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let complainants: Vec<Option<Vec<u8>>> =
+        sqlx::query_scalar("SELECT complainant FROM moderation.complaints")
+            .fetch_all(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(complainants, [None]);
+    // A complaint after the deletion is refused, as a report is.
+    let (status, refused) = site.complain(ada, &complaint).await;
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (StatusCode::GONE, Some("account_deleted"))
+    );
+    // The case still holds both reports, the notice of the deleted
+    // reporter and their complaint.
     let (_, case) = site
         .staff_get(&format!("/moderation/cases/{case_id}"), "staff moderate")
         .await;
     assert_eq!(case["reports"].as_array().map(Vec::len), Some(2));
     assert_eq!(case["reports"][0]["contact"]["email"], "rowan@example.org");
+    assert_eq!(case["complaints"][0]["explanation"], "It is not satire.");
 }
 
 /// The records of the section `moderation` of `account`'s export.
@@ -1629,4 +1666,125 @@ async fn export(site: &Site, account: AccountId) -> Vec<Value> {
         .filter(|line| line["type"] == "record")
         .map(|line| json!({"kind": line["kind"], "data": line["data"]}))
         .collect()
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_author_and_a_reporter_complain_about_their_own_decision_and_only_staff_see_it(
+    pool: PgPool,
+) {
+    let site = Site::start(pool).await;
+    let (author, ada, bob) = (account(1), account(10), account(11));
+    let (removed, kept) = (post("removed"), post("kept"));
+    site.publish(removed, author).await;
+    site.publish(kept, author).await;
+    let (_, adas) = site.report(ada, &illegal(removed)).await;
+    let (_, bobs) = site.report(bob, &guideline(removed)).await;
+    let (_, adas_kept) = site.report(ada, &guideline(kept)).await;
+    let removed_case = site.first_case().await;
+    site.decide(&removed_case, "staff moderate", &removal())
+        .await;
+    let kept_case = site.first_case().await;
+    let no_action = json!({"outcome": "no_action", "explanation": "Satire."});
+    site.decide(&kept_case, "staff moderate", &no_action).await;
+    let logged = site.logged().await;
+    let by_case = |case_id: &str| json!({"case_id": case_id, "explanation": "I disagree."});
+    let by_report =
+        |report: &Value| json!({"report_id": report["report_id"], "explanation": "Wrong."});
+
+    // Nobody complains about a decision that is not theirs, and a guess
+    // learns nothing: every such id is refused alike.
+    for (label, by, body) in [
+        ("a stranger", account(2), by_case(&removed_case)),
+        ("a reporter with the case id", ada, by_case(&removed_case)),
+        ("the author with a report id", author, by_report(&adas)),
+        ("another reporter's report", bob, by_report(&adas)),
+        (
+            "a decision that withheld nothing",
+            author,
+            by_case(&kept_case),
+        ),
+        ("an unknown case", author, by_case(&"00".repeat(16))),
+    ] {
+        let (status, refused) = site.complain(by, &body).await;
+        assert_eq!(
+            (status, &refused["code"], &refused["detail"]),
+            (
+                StatusCode::NOT_FOUND,
+                &json!("decision_not_found"),
+                &json!("No decision with this id is yours to complain about.")
+            ),
+            "{label}"
+        );
+    }
+    let both = json!({"case_id": removed_case, "report_id": adas["report_id"], "explanation": "x"});
+    let blank = json!({"report_id": adas_kept["report_id"], "explanation": "   "});
+    for (body, status, code) in [
+        (both, StatusCode::BAD_REQUEST, "malformed"),
+        (blank, StatusCode::UNPROCESSABLE_ENTITY, "invalid_complaint"),
+    ] {
+        let (got, refused) = site.complain(ada, &body).await;
+        assert_eq!((got, refused["code"].as_str()), (status, Some(code)));
+    }
+
+    // A reporter complains about a removal; the author is not told.
+    let (status, bobs_complaint) = site.complain(bob, &by_report(&bobs)).await;
+    assert_eq!(status, StatusCode::CREATED, "{bobs_complaint}");
+    let statement = &statements(&site, author).await[0];
+    assert_eq!(statement["complaint"], possible());
+    // The author complains, and again with other words: the first stands.
+    let (status, authors) = site.complain(author, &by_case(&removed_case)).await;
+    assert_eq!(status, StatusCode::CREATED, "{authors}");
+    assert_eq!(
+        authors
+            .as_object()
+            .map(|o| o.keys().cloned().collect::<Vec<_>>()),
+        Some(vec!["complaint_id".to_owned(), "received_at".to_owned()])
+    );
+    let again = json!({"case_id": removed_case, "explanation": "Still wrong."});
+    assert_eq!(
+        site.complain(author, &again).await,
+        (StatusCode::OK, authors.clone())
+    );
+    // A reporter complains about no action.
+    let (status, adas_complaint) = site.complain(ada, &by_report(&adas_kept)).await;
+    assert_eq!(status, StatusCode::CREATED, "{adas_complaint}");
+    // Lodging writes nothing to the staff log.
+    assert_eq!(site.logged().await, logged);
+
+    let lodged = |answer: &Value| {
+        json!({"state": "lodged", "complaint_id": answer["complaint_id"],
+               "lodged_at": answer["received_at"]})
+    };
+    let complaint_of = |list: &[Value], report: &Value| {
+        let entry = list.iter().find(|r| r["report_id"] == report["report_id"]);
+        entry.map_or(Value::Null, |r| r["decision"]["complaint"].clone())
+    };
+    // Each reads their own complaint, and nobody reads another's.
+    assert_eq!(
+        statements(&site, author).await[0]["complaint"],
+        lodged(&authors)
+    );
+    let bobs_list = own_list(&site, bob, "reports").await;
+    assert_eq!(complaint_of(&bobs_list, &bobs), lodged(&bobs_complaint));
+    let adas_list = own_list(&site, ada, "reports").await;
+    assert_eq!(
+        complaint_of(&adas_list, &adas_kept),
+        lodged(&adas_complaint)
+    );
+    assert_eq!(complaint_of(&adas_list, &adas), possible());
+
+    // Staff see the complaints of the case: party, time and text, no account.
+    let path = format!("/moderation/cases/{removed_case}");
+    let (_, case) = site.staff_get(&path, "staff moderate").await;
+    let mut complaints = case["complaints"].as_array().cloned().unwrap_or_default();
+    complaints.sort_by_key(|c| c["party"].to_string());
+    assert_eq!(
+        complaints,
+        [
+            json!({"party": "author", "received_at": authors["received_at"],
+                   "explanation": "I disagree."}),
+            json!({"party": "reporter", "received_at": bobs_complaint["received_at"],
+                   "explanation": "Wrong."}),
+        ]
+    );
 }

@@ -3257,6 +3257,114 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/moderation/complaints": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Complain about a decision.",
+        "description": "The author of a post a decision withheld contests it by the `case_id`\nof its statement of reasons; a reporter contests the decision of their\nreport's case by the `report_id`. The hub takes a complaint at any\ntime after the decision. The answer is the complainant's confirmation.\nComplaining again about the same decision answers the first complaint\nand changes nothing. Staff who moderate read the complaint with the\ncase; nobody else learns of it. This version decides no complaint: it\nwaits.",
+        "operationId": "post_complaint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewComplaint"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller complained about this decision before: the first complaint, unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintReceived"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub took the complaint now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintReceived"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is not JSON of this shape, names both or neither of `case_id` and `report_id`, or the id does not parse. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_complaint`: the explanation is empty, too long or holds control characters; `pointer` is `/explanation`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `report`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "report"
+      }
+    },
     "/moderation/reports": {
       "get": {
         "tags": [
@@ -6962,12 +7070,20 @@
           "content",
           "state",
           "opened_at",
-          "reports"
+          "reports",
+          "complaints"
         ],
         "properties": {
           "case_id": {
             "type": "string",
             "description": "The case id, 32 lowercase hex digits."
+          },
+          "complaints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComplaintView"
+            },
+            "description": "The complaints against the decision, oldest first."
           },
           "content": {
             "$ref": "#/components/schemas/ContentRef",
@@ -7109,11 +7225,93 @@
         ]
       },
       "Complaint": {
-        "type": "string",
-        "description": "How the author or the reporter can contest a decision through the\nplatform (article 20 of the Digital Services Act).",
-        "enum": [
-          "not_yet"
-        ]
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The reader can lodge a complaint at `POST /moderation/complaints`.\nThe hub takes it at any time.",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "possible"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The hub received the reader's complaint. This version decides no\ncomplaint: it waits.",
+            "required": [
+              "complaint_id",
+              "lodged_at",
+              "state"
+            ],
+            "properties": {
+              "complaint_id": {
+                "type": "string",
+                "description": "The complaint id, 32 lowercase hex digits, as the confirmation\ngave it."
+              },
+              "lodged_at": {
+                "type": "integer",
+                "format": "int64",
+                "description": "When the hub received the complaint, in seconds since the Unix\nepoch."
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "lodged"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Whether the person who reads a decision can contest it through the\nplatform (article 20 of the Digital Services Act). Out-of-court\nsettlement and the courts stay open whatever this says; a client names\nthem itself, since the hub sends nothing for them."
+      },
+      "ComplaintReceived": {
+        "type": "object",
+        "description": "The complainant's confirmation: the complaint's id and when the hub\nreceived it.",
+        "required": [
+          "complaint_id",
+          "received_at"
+        ],
+        "properties": {
+          "complaint_id": {
+            "type": "string",
+            "description": "The complaint id, 32 lowercase hex digits."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received the complaint, in seconds since the Unix\nepoch."
+          }
+        }
+      },
+      "ComplaintView": {
+        "type": "object",
+        "description": "A complaint against a case's decision, as a moderator reads it. It\nnever names the complainant's account.",
+        "required": [
+          "party",
+          "received_at",
+          "explanation"
+        ],
+        "properties": {
+          "explanation": {
+            "type": "string",
+            "description": "The complainant's reasons, plain text as they wrote it."
+          },
+          "party": {
+            "$ref": "#/components/schemas/Party",
+            "description": "Who lodged it: the author of the content, or a reporter of the case."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received it, in seconds since the Unix epoch."
+          }
+        }
       },
       "Contact": {
         "type": "object",
@@ -8272,6 +8470,34 @@
         },
         "additionalProperties": false
       },
+      "NewComplaint": {
+        "type": "object",
+        "description": "A complaint against a decision (article 20 of the Digital Services\nAct). It names the decision by exactly one of `case_id` and\n`report_id`.",
+        "required": [
+          "explanation"
+        ],
+        "properties": {
+          "case_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For the author: the `case_id` of a statement of reasons, 32\nlowercase hex digits."
+          },
+          "explanation": {
+            "type": "string",
+            "description": "Why, in plain text: 1 to 2000 characters, not only white space, no\ncontrol characters but line feed and tab."
+          },
+          "report_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a reporter: the id of their report, 32 lowercase hex digits,\nwhose case's decision they contest."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewDecision": {
         "type": "object",
         "description": "A moderator's decision of a case: the facts of a statement of reasons\n(article 17(3) of the Digital Services Act) that the moderator gives.",
@@ -8783,6 +9009,14 @@
             "description": "Newest first. At most 50."
           }
         }
+      },
+      "Party": {
+        "type": "string",
+        "description": "Who lodged a complaint against a decision.",
+        "enum": [
+          "author",
+          "reporter"
+        ]
       },
       "Permission": {
         "type": "string",
