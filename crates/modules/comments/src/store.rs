@@ -442,8 +442,8 @@ pub(crate) struct Collaborators<'a> {
 ///    text and its language, so the hub publishes nothing else.
 ///    Then the publish rule.
 /// 8. With `replaces`: that comment must be the caller's
-///    (`comment_not_found`), sent back for rephrasing and on the same
-///    post (`not_replaceable`). It becomes deleted.
+///    (`comment_not_found`), sent back for rephrasing or unreviewable,
+///    and on the same post (`not_replaceable`). It becomes deleted.
 /// 9. The media key must be able to sign at the receipt time, or
 ///    `hub_key_unusable`. Sign the record, insert the comment as waiting
 ///    and store the clock reading.

@@ -42,8 +42,9 @@ export interface paths {
         };
         /**
          * The caller's comments that are not published.
-         * @description The caller's comments that wait for review, were sent back or were
-         *     held, newest first by the time the hub received them, with the reason
+         * @description The caller's comments that wait for review, were sent back, were held
+         *     or could not be reviewed, newest first by the time the hub received
+         *     them and, within one second, by comment id descending, with the reason
          *     for each one sent back or held. Published and deleted comments are not
          *     in this list.
          */
@@ -92,12 +93,13 @@ export interface paths {
          *        the payload's parse errors, `wrong_account`, `not_yet_valid`.
          *     6. A comment the hub holds: `comment_deleted` if the writer deleted or
          *        replaced it, otherwise 200 with its state now.
-         *     7. The publish rule: `invalid_characters`, `not_normalized`,
+         *     7. `unreviewed_extension` for a comment with any extension. Then the
+         *        publish rule: `invalid_characters`, `not_normalized`,
          *        `invalid_format`, `cluster_too_long`, `too_long` above 2000
-         *        grapheme clusters.
+         *        grapheme clusters or 10000 bytes.
          *     8. With `replaces`: `comment_not_found` if the caller has no comment
-         *        of that id, `not_replaceable` unless the reviewer sent it back and
-         *        it answers the same post. The hub deletes it.
+         *        of that id, `not_replaceable` unless it was sent back or is
+         *        unreviewable, and answers the same post. The hub deletes it.
          *
          *     The hub then signs the comment record with the hub media key and keeps
          *     the comment waiting for review. The answer shows only the caller's own
@@ -109,7 +111,7 @@ export interface paths {
         /**
          * Delete one of the caller's comments.
          * @description The caller deletes one of its own comments, in any state: waiting,
-         *     published, sent back or held. Idempotent: 204 also when the comment was
+         *     published, sent back, held or unreviewable. Idempotent: 204 also when the comment was
          *     deleted before. The hub never accepts the comment id again. A comment
          *     id the hub never received and a comment of another account get the
          *     same 404.
@@ -1396,12 +1398,12 @@ export interface components {
          *     (section 11.1 of docs/protocol/comments.md).
          * @enum {string}
          */
-        CommentReason: "personal_attack" | "mockery" | "demeaning_language" | "threat" | "sexual_remark" | "spam";
+        CommentReason: "personal_attack" | "mockery" | "demeaning_language" | "threat" | "sexual_remark";
         /**
          * @description Where a comment is in its review.
          * @enum {string}
          */
-        CommentState: "waiting" | "published" | "rephrase" | "held";
+        CommentState: "waiting" | "published" | "rephrase" | "held" | "unreviewable";
         /**
          * @description The entries of one category and kind in a month that take-ins entered on
          *     one UTC day, summed.
@@ -1929,7 +1931,8 @@ export interface components {
             comment: string;
             /**
              * @description The comment id of the caller's comment that the reviewer sent back
-             *     for rephrasing and that this one replaces, 66 lowercase hex digits.
+             *     for rephrasing, or that the hub could not review, and that this one
+             *     replaces, 66 lowercase hex digits.
              *     The hub deletes that comment once it accepts this one.
              */
             replaces?: string | null;
@@ -2768,7 +2771,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is not one the reviewer sent back, or answers another post. */
+            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2795,7 +2798,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: the text breaks the publish rule. `too_long`: the text has more than 2000 grapheme clusters. */
+            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: the text breaks the publish rule. `too_long`: the text has more than 2000 grapheme clusters or more than 10000 bytes. `unreviewed_extension`: the comment carries an extension, which the reviewer would not read. */
             422: {
                 headers: {
                     [name: string]: unknown;

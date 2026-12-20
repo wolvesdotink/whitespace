@@ -61,8 +61,8 @@ pub enum Code {
     /// `comment_deleted`: the writer deleted or replaced this comment, and
     /// the hub never accepts it again.
     CommentDeleted,
-    /// `not_replaceable`: the comment named in `replaces` is not one the
-    /// reviewer sent back, or answers another post.
+    /// `not_replaceable`: the comment named in `replaces` is neither sent
+    /// back nor unreviewable, or answers another post.
     NotReplaceable,
     /// `comment_not_found`: the caller has no comment of this id.
     CommentNotFound,

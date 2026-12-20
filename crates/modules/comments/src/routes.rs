@@ -81,7 +81,8 @@ pub struct NewComment {
     /// 64 of docs/protocol/comments.md, in base64url without padding.
     pub comment: String,
     /// The comment id of the caller's comment that the reviewer sent back
-    /// for rephrasing and that this one replaces, 66 lowercase hex digits.
+    /// for rephrasing, or that the hub could not review, and that this one
+    /// replaces, 66 lowercase hex digits.
     /// The hub deletes that comment once it accepts this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
@@ -529,8 +530,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
 ///    `invalid_format`, `cluster_too_long`, `too_long` above 2000
 ///    grapheme clusters or 10000 bytes.
 /// 8. With `replaces`: `comment_not_found` if the caller has no comment
-///    of that id, `not_replaceable` unless the reviewer sent it back and
-///    it answers the same post. The hub deletes it.
+///    of that id, `not_replaceable` unless it was sent back or is
+///    unreviewable, and answers the same post. The hub deletes it.
 ///
 /// The hub then signs the comment record with the hub media key and keeps
 /// the comment waiting for review. The answer shows only the caller's own
@@ -590,8 +591,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
             status = 409,
             description = "`comment_deleted`: the writer deleted or replaced this comment, and \
                            the hub never accepts it again. `not_replaceable`: the comment in \
-                           `replaces` is not one the reviewer sent back, or answers another \
-                           post.",
+                           `replaces` is neither sent back nor unreviewable, or answers \
+                           another post.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -757,7 +758,7 @@ async fn get_comment(
 /// Delete one of the caller's comments.
 ///
 /// The caller deletes one of its own comments, in any state: waiting,
-/// published, sent back or held. Idempotent: 204 also when the comment was
+/// published, sent back, held or unreviewable. Idempotent: 204 also when the comment was
 /// deleted before. The hub never accepts the comment id again. A comment
 /// id the hub never received and a comment of another account get the
 /// same 404.
@@ -823,8 +824,9 @@ async fn delete_comment(
 
 /// The caller's comments that are not published.
 ///
-/// The caller's comments that wait for review, were sent back or were
-/// held, newest first by the time the hub received them, with the reason
+/// The caller's comments that wait for review, were sent back, were held
+/// or could not be reviewed, newest first by the time the hub received
+/// them and, within one second, by comment id descending, with the reason
 /// for each one sent back or held. Published and deleted comments are not
 /// in this list.
 #[utoipa::path(
