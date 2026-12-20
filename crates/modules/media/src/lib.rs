@@ -223,6 +223,11 @@ impl Module for Media {
                 "display hints",
                 include_str!("../migrations/0004_display_hints.sql"),
             ),
+            Migration::new(
+                5,
+                "the delist list",
+                include_str!("../migrations/0005_delisted.sql"),
+            ),
         ]
     }
 
@@ -231,7 +236,7 @@ impl Module for Media {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![erasure::erase_on_deletion()]
+        vec![erasure::erase_on_deletion(), erasure::delist_on_removal()]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {

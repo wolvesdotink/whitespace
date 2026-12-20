@@ -2,21 +2,23 @@
 //! device key and a staff key signs for each only in its own domain, and a
 //! hub started with `WS_STAFF_FIRST_OWNER_KEY` lets its first owner enrol
 //! staff, who as a moderator read and decide a case into the log, and the
-//! decision withholds the reported post through the outbox. The staff,
-//! moderation and posts modules' own tests cover the rest.
+//! decision withholds the reported post and delists its media through the
+//! outbox. The staff, moderation, posts and media modules' own tests cover
+//! the rest.
 
 mod common;
 
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::devices::{Setup, hex, now, request};
+use common::devices::{Device, Setup, hex, now, request};
+use common::storage::{grant, start_hosted, upload_and_register};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::identity::{HttpRequest, RequestDomain, RequestNonce, RequestSignature};
-use ws_protocol::post::{Block, Post, TextBlock};
+use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post};
 use ws_protocol::{AccountId, ContentId};
 use ws_staff::{Chain, FirstOwner};
 
@@ -110,6 +112,32 @@ async fn staff_call(
     (reply.status, json)
 }
 
+/// Stores `photo` at the hub's provider for `device`, registers a
+/// manifest of it and publishes a post that shows it. Returns the post id.
+async fn photo_post(setup: &Setup, device: &Device, photo: &[u8]) -> String {
+    let (grant, _) = grant(setup, device, photo).await;
+    let manifest = upload_and_register(setup, device, &grant, photo).await;
+    let block = ImageBlock::new(ContentId::of(photo), AspectRatio::Square, "A photo.")
+        .unwrap_or_else(|err| panic!("{err}"));
+    let envelope = Post::new(
+        device.account,
+        now(),
+        ContentId::from_text(&manifest).ok(),
+        vec![Block::Image(block)],
+    )
+    .and_then(|post| post.sign(&device.key))
+    .unwrap_or_else(|err| panic!("{err}"))
+    .as_bytes()
+    .to_vec();
+    let post_id = ContentId::of(&envelope).to_text();
+    let body = json!({ "post": URL_SAFE_NO_PAD.encode(&envelope) }).to_string();
+    let reply = setup
+        .send(setup.signed(device, "PUT", &format!("/posts/{post_id}"), &body))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    post_id
+}
+
 #[sqlx::test(migrations = false)]
 async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_log_holds_it(
     pool: PgPool,
@@ -117,7 +145,7 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     let generate =
         || SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
     let (owner, moderator) = (generate(), generate());
-    let setup = Setup::start_with_owner(pool, owner.verifying_key()).await;
+    let (setup, _hosted, _dir) = start_hosted(&pool, Some(owner.verifying_key())).await;
     // The start enrolled the key, so applying the setting again finds it.
     let owner_id =
         match ws_staff::enrol_first_owner(setup.state.pool(), owner.verifying_key()).await {
@@ -133,21 +161,22 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
         staff_call(&setup, by_owner, "POST", "/staff/members", Some(enrolment)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let moderator_id = body["staff"].as_str().unwrap_or_default().to_owned();
-    // An account publishes a post and another reports it.
+    // An account publishes a photo and another reports it. The reporter
+    // posts the same bytes in a post of their own.
     let (author, reporter) = (setup.device().await, setup.device().await);
-    let block = Block::Text(TextBlock::new("Reported.").unwrap_or_else(|err| panic!("{err}")));
-    let envelope = Post::new(author.account, now(), None, vec![block])
-        .and_then(|post| post.sign(&author.key))
-        .unwrap_or_else(|err| panic!("{err}"))
-        .as_bytes()
-        .to_vec();
-    let post_id = ContentId::of(&envelope).to_text();
-    let body = json!({ "post": URL_SAFE_NO_PAD.encode(&envelope) }).to_string();
+    // A PNG of 64 by 64 pixels, for the square image block.
+    let photo = common::images::png(83 + 64 * 193 + 5, 1);
+    let post_id = photo_post(&setup, &author, &photo).await;
     let post_path = format!("/posts/{post_id}");
-    let reply = setup
-        .send(setup.signed(&author, "PUT", &post_path, &body))
-        .await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    let same_bytes = format!("/posts/{}", photo_post(&setup, &reporter, &photo).await);
+    let object = format!(
+        "/hosted-storage/v1/objects/{}",
+        ContentId::of(&photo).to_text()
+    );
+    assert_eq!(
+        setup.send(common::get(&object)).await.status,
+        StatusCode::OK
+    );
     let report = json!({"post_id": post_id, "category": "spam", "ground": "guideline",
                         "explanation": "The same advert ten times a day."})
     .to_string();
@@ -167,8 +196,9 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     let path = format!("/moderation/cases/{case_id}");
     let (status, case) = staff_call(&setup, by_moderator, "GET", &path, None).await;
     assert_eq!(status, StatusCode::OK, "{case}");
-    let decision = json!({"outcome": "removed", "ground": "guideline", "rule": "spam",
-                          "explanation": "The post repeats an advert many times a day."});
+    let decision = json!({"outcome": "removed", "ground": "illegal",
+                          "law": "Section 130 of the Criminal Code", "delist_media": true,
+                          "explanation": "The photo calls for violence against a group."});
     let decide = format!("{path}/decision");
     let (status, decided) = staff_call(&setup, by_moderator, "POST", &decide, Some(decision)).await;
     assert_eq!(status, StatusCode::CREATED, "{decided}");
@@ -196,6 +226,17 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
         setup.send(report_request()).await.status,
         StatusCode::NOT_FOUND
     );
+    // The provider no longer serves the photo, and the other post that
+    // shows the same bytes tells its viewers so.
+    assert_eq!(
+        setup.send(common::get(&object)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let other = setup.send(common::get(&same_bytes)).await;
+    assert_eq!(
+        (other.status, &other.json()["delisted"]),
+        (StatusCode::OK, &json!([ContentId::of(&photo).to_text()]))
+    );
 
     let (status, log) = staff_call(&setup, by_owner, "GET", "/staff/log", None).await;
     let entry = |i: usize| {
@@ -208,8 +249,9 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     };
     assert_eq!(status, StatusCode::OK, "{log}");
     assert_eq!(
-        [entry(0), entry(1), entry(2)],
+        [entry(0), entry(1), entry(2), entry(3)],
         [
+            (json!(moderator_id), json!("media_delist"), json!(case_id)),
             (json!(moderator_id), json!("case_decide"), json!(case_id)),
             (json!(moderator_id), json!("case_read"), json!(case_id)),
             (json!(owner_id), json!("enrol_member"), json!(moderator_id)),

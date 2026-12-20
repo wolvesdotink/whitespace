@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::http::StatusCode;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::Notify;
@@ -1211,6 +1212,89 @@ async fn an_erasure_with_hosted_storage_off_still_completes(pool: PgPool) {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(left, 0);
+}
+
+/// Puts `moderation.post_removed` for `post` into the outbox, as the
+/// moderation module does for a removal.
+async fn removal(world: &World, post: ContentId, delist_media: bool) {
+    let event = ws_core::PostRemoved {
+        case_id: hex(&[9; 16]),
+        post_id: post.to_text(),
+        account: id(account(1)),
+        delist_media,
+    };
+    let mut tx = world
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    ws_core::publish(&mut tx, &event)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// A removal that delists the post's media takes every object of the
+/// post's manifest off the provider at once, whatever its leases, also
+/// from another account's manifest, whose reader is told; the hub then
+/// grants those bytes to nobody. A removal without the choice, a post
+/// without media and a second delivery change nothing.
+#[sqlx::test(migrations = false)]
+async fn a_removal_that_delists_takes_the_bytes_off_every_manifest(pool: PgPool) {
+    let world = World::new(pool).await;
+    let (quill, other) = (
+        world.site.creator(account(1), 1).await,
+        world.site.creator(account(2), 2).await,
+    );
+    let (photo, unrelated) = (object(1, 2500), object(2, 2600));
+    let photo_id = world.upload(&quill, &photo).await;
+    let unrelated_id = world.upload(&other, &unrelated).await;
+    world.upload(&other, &photo).await;
+    let envelope = quill.manifest(&[&photo]);
+    let theirs = other.manifest(&[&photo, &unrelated]);
+    for (creator, envelope) in [(&quill, &envelope), (&other, &theirs)] {
+        world
+            .site
+            .register(creator, envelope)
+            .await
+            .assert_status(StatusCode::CREATED);
+    }
+    let post = world
+        .site
+        .post_naming(b"a post", &ContentId::of(&envelope))
+        .await;
+
+    removal(&world, post, false).await;
+    removal(&world, ContentId::of(b"a post without media"), true).await;
+    world.site.run_outbox().await;
+    assert!(world.served(photo_id).await);
+
+    removal(&world, post, true).await;
+    removal(&world, post, true).await;
+    world.site.run_outbox().await;
+    assert!(!world.served(photo_id).await);
+    assert!(world.served(unrelated_id).await);
+    let read = world.site.read(&manifest_id(&theirs)).await;
+    let objects = &read.assert_status(StatusCode::OK)["objects"];
+    assert_eq!(
+        [
+            (&objects[0]["delisted"], &objects[0]["locations"][0]),
+            (
+                &objects[1]["delisted"],
+                &objects[1]["locations"][0]["base_url"]
+            ),
+        ],
+        [
+            (&json!(true), &Value::Null),
+            (&json!(false), &json!(BASE_URL))
+        ]
+    );
+    let size = u64::try_from(photo.len()).unwrap_or(0);
+    world
+        .site
+        .grant(other.account, photo_id, size, 1, 1)
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "delisted");
 }
 
 /// Registers `envelope` as `creator` with the next lease delivery held at

@@ -306,6 +306,18 @@ impl ManifestUsers for PostsManifests {
                 .map_err(LookupError::Database)
         })
     }
+
+    fn post_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<ContentId>> {
+        Box::pin(async move {
+            store::post_manifest(conn, post_id)
+                .await
+                .map_err(lookup_error)
+        })
+    }
 }
 
 /// The module's answer to modules that keep records about a post, such as
