@@ -132,11 +132,14 @@ impl StaffId {
 /// key.
 ///
 /// Only ws-core builds one: [`StaffRequest`] does, from what the
-/// [`StaffRequestVerifier`] returned after the signature, the replay
-/// check, the standing of the key and of the staff member, and the
-/// permission were verified. So a module holds a caller only through
-/// [`StaffRequest::caller`], and [`StaffLog::append`] never takes an actor
-/// without a verified request behind it.
+/// installed [`StaffRequestVerifier`] answered. The hub installs the staff
+/// module's verifier, which answers after the signature, the replay check,
+/// the standing of the key and of the staff member, and the permission
+/// were verified. The type cannot rule out a caller that another verifier
+/// answered, so two things hold it: a boundary test lets only the staff
+/// module implement the verifier and only the hub binary install one, and
+/// [`StaffLog::append`] checks under the log's lock that the key is
+/// current, belongs to the staff member and holds the action's permission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StaffCaller {
     staff: StaffId,

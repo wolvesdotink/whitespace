@@ -201,6 +201,11 @@ fn bounded(text: &str, max: usize) -> bool {
     !text.trim().is_empty() && text.chars().count() <= max && plain(text)
 }
 
+/// A name: bounded text on one line, so with no control character at all.
+fn one_line(text: &str, max: usize) -> bool {
+    bounded(text, max) && !text.chars().any(char::is_control)
+}
+
 /// An email address as far as the hub checks one: one `@` with text on
 /// both sides, no white space or control character, at most 254
 /// characters.
@@ -251,10 +256,10 @@ fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
                  email address.",
             ));
         }
-        (true, Some(name), _) if !bounded(&name, NAME_MAX_CHARS) => {
+        (true, Some(name), _) if !one_line(&name, NAME_MAX_CHARS) => {
             return Err(Failure::invalid(
                 "/name",
-                "The name is 1 to 200 characters of plain text.",
+                "The name is 1 to 200 characters on one line.",
             ));
         }
         (true, None, _) => {

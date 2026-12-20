@@ -16,7 +16,7 @@ What a client sends to report content, and what staff who moderate read. A repor
 - `ground` is `illegal` or `guideline`.
 - `explanation` is 1 to 2000 characters, not only white space, with no control character but line feed and tab.
 - `good_faith` is sent with the ground `illegal` only, and is then true: the reporter believes the report accurate and complete, in good faith.
-- `name`, 1 to 200 characters of plain text, and `email`, at most 254 characters with one `@` and text on both sides, are sent with the ground `illegal` outside the category `child_sexual_abuse` only, and are then required.
+- `name`, 1 to 200 characters on one line, not only white space, with no control character, and `email`, at most 254 characters with one `@` and text on both sides, are sent with the ground `illegal` outside the category `child_sexual_abuse` only, and are then required.
 
 The answer, 201 for a new report and 200 when the account reported this post in its open case before (the first report, unchanged):
 

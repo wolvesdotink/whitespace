@@ -59,7 +59,7 @@ Refusals are problem details with a `code`, as section 4 of [staff requests](../
 
 ## The staff log
 
-Each change of staff writes one entry in the transaction of the change: its `seq`, counted from 1; `at`, the staff clock in seconds; `actor`, the staff id of who acted, or none for the hub enrolling the first owner from its setting; `action`, one of `ws_core::StaffAction` (`enrol_first_owner`, `enrol_member`, `add_key`, `set_roles`, `revoke_key`, `revoke_member`, and `case_read`, which the moderation module writes when a moderator opens a case); and `resource`, the staff id, key id or case id it was done to. An entry holds no content and no key material. The log records changes, not attempts: a retry that changes nothing and a refused request write no entry.
+Each change of staff writes one entry in the transaction of the change: its `seq`, counted from 1; `at`, the staff clock in seconds; `actor`, the staff id of who acted, or none for the hub enrolling the first owner from its setting; `action`, one of `ws_core::StaffAction` (`enrol_first_owner`, `enrol_member`, `add_key`, `set_roles`, `revoke_key`, `revoke_member`, and `case_read`, which the moderation module writes when a moderator opens a case); and `resource`, the staff id, key id or case id it was done to. An entry holds no content and no key material. The log records changes, and reads where a module asks for an entry (a moderator's read of a case), not attempts: a retry that changes nothing and a refused request write no entry.
 
 Each entry also holds `previous`, the hash of the entry before it (32 zero bytes for the first), and `hash`, BLAKE3 over this encoding:
 

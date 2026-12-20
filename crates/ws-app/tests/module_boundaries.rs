@@ -102,6 +102,37 @@ fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
+/// The packages of a workspace whose `src` holds `needle`, sorted.
+fn sources_holding(metadata: &Value, needle: &str) -> Vec<String> {
+    let root = metadata["workspace_root"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no workspace_root"));
+    let mut found = Vec::new();
+    for package in metadata["packages"].as_array().into_iter().flatten() {
+        let Some(manifest) = package["manifest_path"].as_str().map(Path::new) else {
+            continue;
+        };
+        if !manifest.starts_with(root) {
+            continue;
+        }
+        let mut files = Vec::new();
+        rust_files(
+            &manifest.parent().unwrap_or(manifest).join("src"),
+            &mut files,
+        );
+        let holds_it = files.iter().any(|file| {
+            std::fs::read_to_string(file)
+                .unwrap_or_else(|err| panic!("{}: {err}", file.display()))
+                .contains(needle)
+        });
+        if holds_it {
+            found.push(package["name"].as_str().unwrap_or_default().to_owned());
+        }
+    }
+    found.sort();
+    found
+}
+
 /// The module crates of a workspace whose sources or tests name
 /// `record_signer`, sorted.
 fn signers(metadata: &Value) -> Vec<String> {
@@ -208,6 +239,25 @@ fn only_the_modules_that_sign_records_ask_for_the_signer() {
     );
     // The test is only worth something while it finds the two that do.
     assert_eq!(found, RECORD_SIGNERS);
+}
+
+/// A staff caller is what the installed verifier answered, and the staff
+/// log takes it as the actor. So only the staff module may answer, and only
+/// the hub binary may install a verifier: a module that did either could
+/// write a log entry in a staff member's name with no request behind it.
+#[test]
+fn only_the_staff_module_verifies_staff_requests_and_only_the_hub_installs_it() {
+    let metadata = metadata(&workspace_manifest());
+    assert_eq!(
+        sources_holding(&metadata, "StaffRequestVerifier for "),
+        ["ws-staff"],
+        "only ws-staff may implement StaffRequestVerifier"
+    );
+    assert_eq!(
+        sources_holding(&metadata, ".with_staff_verifier("),
+        ["ws-api"],
+        "only ws-api may install a staff verifier"
+    );
 }
 
 /// Writes a workspace with module crates `a` to `f`, where every crate but

@@ -33,13 +33,17 @@ CREATE TABLE reports (
     seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
     reporter bytea CHECK (octet_length(reporter) = 16),
     received_at bigint NOT NULL CHECK (received_at >= 0),
-    category text NOT NULL,
+    category text NOT NULL CHECK (category IN (
+        'violence_or_threat', 'harassment', 'hate', 'sexual_content',
+        'child_sexual_abuse', 'self_harm', 'fraud', 'intellectual_property',
+        'privacy', 'spam', 'other'
+    )),
     ground text NOT NULL CHECK (ground IN ('illegal', 'guideline')),
-    explanation text NOT NULL,
-    name text,
-    email text,
+    explanation text NOT NULL CHECK (char_length(explanation) BETWEEN 1 AND 2000),
+    name text CHECK (char_length(name) BETWEEN 1 AND 200),
+    email text CHECK (char_length(email) BETWEEN 3 AND 254),
     CHECK ((name IS NULL) = (email IS NULL)),
-    CHECK (name IS NULL OR ground = 'illegal'),
+    CHECK (name IS NULL OR (ground = 'illegal' AND category <> 'child_sexual_abuse')),
     -- One report per account and case: a repeated report converges on the
     -- first. Rows without a reporter never conflict.
     UNIQUE (case_id, reporter)

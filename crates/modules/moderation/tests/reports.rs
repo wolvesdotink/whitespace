@@ -81,7 +81,7 @@ impl StaffRequestVerifier for Staff {
         &'a self,
         _pool: &'a PgPool,
         request: UnverifiedRequest<'a>,
-        _permission: Option<ws_core::Permission>,
+        permission: Option<ws_core::Permission>,
     ) -> StaffVerifyFuture<'a> {
         let text = header_text(&request);
         Box::pin(async move {
@@ -89,7 +89,12 @@ impl StaffRequestVerifier for Staff {
                 "staff moderate" => {
                     Ok((StaffId::from_bytes(MODERATOR), KeyId::from_bytes([2; 32])))
                 }
-                "staff none" => Err(refused(StatusCode::FORBIDDEN, "missing_permission")),
+                // Staff without `moderate`: refused only where a route asks
+                // for it, as the real verifier does.
+                "staff none" if permission == Some(ws_core::Permission::Moderate) => {
+                    Err(refused(StatusCode::FORBIDDEN, "missing_permission"))
+                }
+                "staff none" => Ok((StaffId::from_bytes([9; 16]), KeyId::from_bytes([3; 32]))),
                 _ => Err(refused(StatusCode::UNAUTHORIZED, "not_staff")),
             }
         })
@@ -483,6 +488,13 @@ async fn a_report_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPool)
         (
             "no name",
             with(json!({"name": null})),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("invalid_report"),
+            Some("/name"),
+        ),
+        (
+            "name of two lines",
+            with(json!({"name": "Rowan\nReporter"})),
             StatusCode::UNPROCESSABLE_ENTITY,
             Some("invalid_report"),
             Some("/name"),
