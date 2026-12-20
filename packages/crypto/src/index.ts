@@ -122,4 +122,11 @@ export {
   type StoreName,
   saveViewerState,
 } from "./store.ts";
-export { deleteStory, publishStory, readAccountStories, type StoryList } from "./stories.ts";
+export {
+  deleteStory,
+  type FollowedStory,
+  publishStory,
+  readAccountStories,
+  readFollowedStories,
+  type StoryList,
+} from "./stories.ts";

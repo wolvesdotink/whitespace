@@ -1,5 +1,6 @@
 // Stories over the hub's API (crates/modules/stories/README.md): publish a
-// text story, delete one's own, and read an account's live stories. Every
+// text story, delete one's own, read an account's live stories, and read
+// which followed accounts have one. Every
 // story this returns passed its checks first; one that fails is left out
 // and counted, and one that ended by the viewer's clock is left out.
 
@@ -124,4 +125,37 @@ export async function readAccountStories(options: {
     }
   }
   return { ok: true, stories: Object.freeze(stories), failed };
+}
+
+/** A followed account with a live story, as the hub names it (stories protocol section 15). */
+export type FollowedStory = {
+  /** Hex. */
+  readonly account: string;
+  /** Hex: the id of the account's newest live story. */
+  readonly newestStoryId: string;
+};
+
+/**
+ * Reads which accounts the caller follows have a live story, newest story
+ * first, in the hub's order, which this keeps. The request is signed as the
+ * caller's. The answer is a hint and holds no story: nothing in it is
+ * signed, so show an account's stories only after `readAccountStories`
+ * verified them.
+ */
+export async function readFollowedStories(options: {
+  readonly client: ApiClient;
+  readonly signal?: AbortSignal;
+}): Promise<
+  | { readonly ok: true; readonly accounts: readonly FollowedStory[] }
+  | { readonly ok: false; readonly error: ApiError }
+> {
+  const answer = await options.client.get("/stories/following", {
+    ...(options.signal !== undefined && { signal: options.signal }),
+  });
+  if (!answer.ok) return { ok: false, error: answer.error };
+  const accounts = answer.data.accounts.map(
+    (entry): FollowedStory =>
+      Object.freeze({ account: entry.account, newestStoryId: entry.newest_story_id }),
+  );
+  return { ok: true, accounts: Object.freeze(accounts) };
 }
