@@ -3263,7 +3263,7 @@
           "moderation"
         ],
         "summary": "Complain about a decision.",
-        "description": "The author of a post a decision withheld contests it by the `case_id`\nof its statement of reasons; a reporter contests the decision of their\nreport's case by the `report_id`. The hub takes a complaint for 184\ndays after the decision. The answer is the complainant's confirmation.\nComplaining again about the same decision answers the first complaint\nand changes nothing. Staff who moderate read the complaint with the\ncase; nobody else learns of it. This version decides no complaint: it\nwaits.",
+        "description": "The author of a post a decision withheld contests it by the `case_id`\nof its statement of reasons; a reporter contests the decision of their\nreport's case by the `report_id`. The hub takes a complaint at any\ntime after the decision. The answer is the complainant's confirmation.\nComplaining again about the same decision answers the first complaint\nand changes nothing. Staff who moderate read the complaint with the\ncase; nobody else learns of it. This version decides no complaint: it\nwaits.",
         "operationId": "post_complaint",
         "requestBody": {
           "content": {
@@ -3318,16 +3318,6 @@
           },
           "404": {
             "description": "`decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`complaint_expired`: the time for a complaint against this decision is over.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7238,9 +7228,8 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "The reader can lodge a complaint at `POST /moderation/complaints`\nuntil `until`, in seconds since the Unix epoch, that second\nincluded.",
+            "description": "The reader can lodge a complaint at `POST /moderation/complaints`.\nThe hub takes it at any time.",
             "required": [
-              "until",
               "state"
             ],
             "properties": {
@@ -7249,11 +7238,6 @@
                 "enum": [
                   "possible"
                 ]
-              },
-              "until": {
-                "type": "integer",
-                "format": "int64",
-                "description": "The last second in which the hub takes the complaint."
               }
             }
           },
@@ -7279,21 +7263,6 @@
                 "type": "string",
                 "enum": [
                   "lodged"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "The time for a complaint is over, and none was lodged.",
-            "required": [
-              "state"
-            ],
-            "properties": {
-              "state": {
-                "type": "string",
-                "enum": [
-                  "expired"
                 ]
               }
             }

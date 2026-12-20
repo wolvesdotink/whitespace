@@ -1064,8 +1064,8 @@ fn parse_complaint(body: NewComplaint) -> Result<(store::Contested, String), Fai
 ///
 /// The author of a post a decision withheld contests it by the `case_id`
 /// of its statement of reasons; a reporter contests the decision of their
-/// report's case by the `report_id`. The hub takes a complaint for 184
-/// days after the decision. The answer is the complainant's confirmation.
+/// report's case by the `report_id`. The hub takes a complaint at any
+/// time after the decision. The answer is the complainant's confirmation.
 /// Complaining again about the same decision answers the first complaint
 /// and changes nothing. Staff who moderate read the complaint with the
 /// case; nobody else learns of it. This version decides no complaint: it
@@ -1082,7 +1082,6 @@ fn parse_complaint(body: NewComplaint) -> Result<(store::Contested, String), Fai
         (status = 400, description = "`malformed`: the body is not JSON of this shape, names both or neither of `case_id` and `report_id`, or the id does not parse. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else.", body = Problem, content_type = PROBLEM),
-        (status = 409, description = "`complaint_expired`: the time for a complaint against this decision is over.", body = Problem, content_type = PROBLEM),
         (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_complaint`: the explanation is empty, too long or holds control characters; `pointer` is `/explanation`.", body = Problem, content_type = PROBLEM),
     ),

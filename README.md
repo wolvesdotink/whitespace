@@ -581,7 +581,7 @@ The moderation module in `crates/modules/moderation` holds reports and the cases
 | `POST /moderation/cases/{case_id}/decision` | by a moderator | Decide a case: no action, or the post is no longer shown. The decision closes the case and writes an entry in the staff log |
 | `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts, newest first, in pages |
 | `GET /moderation/reports` | yes | The caller's own reports, each with the decision of its case, newest first, in pages |
-| `POST /moderation/complaints` | yes | Complain about a decision: its author by the case id of a statement, a reporter by their report id, for 184 days. Nothing decides a complaint yet |
+| `POST /moderation/complaints` | yes | Complain about a decision: its author by the case id of a statement, a reporter by their report id, at any time. Nothing decides a complaint yet |
 
 No route tells anyone but a moderator that a post was reported, by whom or how often, and no answer names a reporter's account. The author of a post a moderator removed reads the decision's statement of reasons, and each reporter reads the decision on their own report, without its reasons; a decision of no action tells nobody but the reporters. Each of them can complain about the decision; only a moderator learns of a complaint. A post a moderator removed looks deleted on every route that serves posts; the hub keeps it. `crates/modules/moderation/README.md` lists what a case and a decision hold, each decision and why.
 

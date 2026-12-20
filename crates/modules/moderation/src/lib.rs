@@ -209,13 +209,9 @@ closed_set! {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Complaint {
-    /// The reader can lodge a complaint at `POST /moderation/complaints`
-    /// until `until`, in seconds since the Unix epoch, that second
-    /// included.
-    Possible {
-        /// The last second in which the hub takes the complaint.
-        until: i64,
-    },
+    /// The reader can lodge a complaint at `POST /moderation/complaints`.
+    /// The hub takes it at any time.
+    Possible,
     /// The hub received the reader's complaint. This version decides no
     /// complaint: it waits.
     Lodged {
@@ -226,8 +222,6 @@ pub enum Complaint {
         /// epoch.
         lodged_at: i64,
     },
-    /// The time for a complaint is over, and none was lodged.
-    Expired,
 }
 
 closed_set! {

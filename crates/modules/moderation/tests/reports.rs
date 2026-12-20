@@ -44,14 +44,9 @@ const MODERATOR: [u8; 16] = [0x99; 16];
 const SECOND: [u8; 16] = [0x98; 16];
 const REVOKED: [u8; 16] = [0x97; 16];
 
-/// How long after a decision the hub takes a complaint: 184 days.
-const COMPLAINT_SECONDS: i64 = 15_897_600;
-
-/// The `complaint` of a decision of `decided_at` nobody complained about
-/// yet.
-fn possible(decided_at: &Value) -> Value {
-    json!({"state": "possible",
-           "until": decided_at.as_i64().unwrap_or_default() + COMPLAINT_SECONDS})
+/// The `complaint` of a decision nobody complained about yet.
+fn possible() -> Value {
+    json!({"state": "possible"})
 }
 
 const TEST_SCHEMA: &str = "
@@ -1360,7 +1355,7 @@ async fn an_author_reads_the_statement_of_each_removal_and_nothing_of_the_report
                 "decided_at": decided_at, "started_by": "report", "automated": false,
                 "ground": "illegal", "law": "Section 130 of the Criminal Code", "rule": null,
                 "explanation": "The post calls for violence against a group.",
-                "media_delisted": true, "complaint": possible(&decided_at)})]
+                "media_delisted": true, "complaint": possible()})]
     );
     // Nothing of the reports or the moderator: no reporter, name, address,
     // report text or category.
@@ -1467,7 +1462,7 @@ async fn a_reporter_reads_each_own_report_with_its_case_decision_and_nothing_els
     };
     let decided = |at: Value, outcome: &str, ground: Value| {
         json!({"decided_at": at, "outcome": outcome, "ground": ground,
-               "automated": false, "complaint": possible(&at)})
+               "automated": false, "complaint": possible()})
     };
     let expected = by_id(vec![
         mine(
@@ -1674,7 +1669,7 @@ async fn export(site: &Site, account: AccountId) -> Vec<Value> {
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_author_and_a_reporter_complain_about_their_own_decision_in_time_and_only_staff_see_it(
+async fn the_author_and_a_reporter_complain_about_their_own_decision_and_only_staff_see_it(
     pool: PgPool,
 ) {
     let site = Site::start(pool).await;
@@ -1735,7 +1730,7 @@ async fn the_author_and_a_reporter_complain_about_their_own_decision_in_time_and
     let (status, bobs_complaint) = site.complain(bob, &by_report(&bobs)).await;
     assert_eq!(status, StatusCode::CREATED, "{bobs_complaint}");
     let statement = &statements(&site, author).await[0];
-    assert_eq!(statement["complaint"], possible(&statement["decided_at"]));
+    assert_eq!(statement["complaint"], possible());
     // The author complains, and again with other words: the first stands.
     let (status, authors) = site.complain(author, &by_case(&removed_case)).await;
     assert_eq!(status, StatusCode::CREATED, "{authors}");
@@ -1776,8 +1771,7 @@ async fn the_author_and_a_reporter_complain_about_their_own_decision_in_time_and
         complaint_of(&adas_list, &adas_kept),
         lodged(&adas_complaint)
     );
-    let adas_removed = complaint_of(&adas_list, &adas);
-    assert_eq!(adas_removed["state"], "possible");
+    assert_eq!(complaint_of(&adas_list, &adas), possible());
 
     // Staff see the complaints of the case: party, time and text, no account.
     let path = format!("/moderation/cases/{removed_case}");
@@ -1792,25 +1786,5 @@ async fn the_author_and_a_reporter_complain_about_their_own_decision_in_time_and
             json!({"party": "reporter", "received_at": bobs_complaint["received_at"],
                    "explanation": "Wrong."}),
         ]
-    );
-
-    // Once 184 days have passed, a new complaint is too late, and a
-    // repeated one still answers the first.
-    sqlx::query("UPDATE moderation.decisions SET decided_at = decided_at - $2 WHERE case_id = $1")
-        .bind(unhex(&removed_case))
-        .bind(COMPLAINT_SECONDS + 2)
-        .execute(&site.pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    let (status, refused) = site.complain(ada, &by_report(&adas)).await;
-    assert_eq!(
-        (status, refused["code"].as_str()),
-        (StatusCode::CONFLICT, Some("complaint_expired"))
-    );
-    let adas_list = own_list(&site, ada, "reports").await;
-    assert_eq!(complaint_of(&adas_list, &adas), json!({"state": "expired"}));
-    assert_eq!(
-        site.complain(author, &again).await,
-        (StatusCode::OK, authors)
     );
 }

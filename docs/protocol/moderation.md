@@ -123,7 +123,7 @@ No answer lists the content ids the hub delisted, apart from those of the manife
                  "ground": "illegal", "law": "Section 130 of the Criminal Code", "rule": null,
                  "explanation": "The post calls for violence against a group.",
                  "media_delisted": true,
-                 "complaint": {"state": "possible", "until": 1783126800}}],
+                 "complaint": {"state": "possible"}}],
  "next_cursor": null}
 ```
 
@@ -186,9 +186,9 @@ The two kinds of people a decision concerns can complain about it through the pl
 ```
 
 - `explanation`, the complainant's reasons, has the rule of a report's explanation: 1 to 2000 characters, not only white space, with no control character but line feed and tab.
-- The hub takes a complaint while its clock, in whole seconds since the Unix epoch, is at most the decision's `decided_at` plus 15897600: 184 days of 86400 seconds, never less than six calendar months.
+- The hub takes a complaint against a decision at any time. Article 20 asks for at least six months from the day the person is informed of the decision, and the hub cannot know that day yet, so this version sets no limit. A later version that sets one counts it from the day the person was informed.
 
-The answer, 201 for a new complaint and 200 when the same account complained about this decision before, as the same party (the first complaint, unchanged, whatever the new text says, also once the time is over):
+The answer, 201 for a new complaint and 200 when the same account complained about this decision before, as the same party (the first complaint, unchanged, whatever the new text says):
 
 ```json
 {"complaint_id": "c41e...07", "received_at": 1767312000}
@@ -200,7 +200,6 @@ An account has one complaint per decision and party. Lodging writes no staff log
 |---|---|---|
 | `malformed` | 400 | The body is not JSON of this shape, has another member, names both or neither of `case_id` and `report_id`, or the id does not parse |
 | `decision_not_found` | 404 | The signer may not complain about a decision by this id: no case or report has it, the report's case is not decided, the case's decision withheld no post of the signer, or the report is another account's. All get this same answer |
-| `complaint_expired` | 409 | The time for a complaint against this decision is over, and the signer lodged none |
 | `account_deleted` | 410 | The hub deleted the signer's account |
 | `invalid_complaint` | 422 | The explanation breaks its rule; `pointer` is `/explanation` |
 
@@ -208,9 +207,8 @@ An account has one complaint per decision and party. Lodging writes no staff log
 
 `complaint` in a statement (section 6) and in a decided report (section 7) is an object whose `state` is one of:
 
-- `possible`, with `until`, the last second in which the hub takes the signer's complaint against this decision. A client MAY offer to complain and say until when. It MUST NOT promise when or how a complaint will be decided.
+- `possible`: the signer lodged no complaint against this decision. A client MAY offer to complain. It MUST NOT promise when or how a complaint will be decided, and MUST NOT name a last day for it.
 - `lodged`, with `complaint_id` and `lodged_at`, what the confirmation of section 8.1 gave. A client MAY say that the platform received the complaint on that day, and MUST say that this version of the platform does not decide complaints yet, so the complaint waits. It MUST NOT say that the complaint is being reviewed, that a person will decide it within a time, or anything about an outcome.
-- `expired`: the time is over and the signer lodged no complaint. A client MAY say that the platform no longer takes a complaint against this decision.
 
 For every value a client MUST also show that the person can turn to a certified out-of-court dispute settlement body (article 21) and to the courts, as sections 6 and 7 say.
 

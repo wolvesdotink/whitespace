@@ -737,7 +737,7 @@ pub(crate) async fn statements(
     .fetch_all(pool)
     .await?;
     let case_ids = rows.iter().map(|row| row.2.clone()).collect();
-    let (now, lodged) = lodged(pool, Party::Author, author, case_ids).await?;
+    let lodged = lodged(pool, Party::Author, author, case_ids).await?;
     rows.into_iter()
         .map(
             |(
@@ -758,7 +758,7 @@ pub(crate) async fn statements(
                 delist_media,
                 withheld,
             )| {
-                let complaint = complaint(decided_at, now, lodged.get(&case_id).copied())?;
+                let complaint = complaint(lodged.get(&case_id).copied());
                 Ok(Statement {
                     case_id: id16(case_id)?,
                     content: content(&kind, author.as_bytes().to_vec(), &content_id)?,
@@ -844,7 +844,7 @@ pub(crate) async fn own_reports(
     .fetch_all(pool)
     .await?;
     let case_ids = rows.iter().map(|row| row.2.clone()).collect();
-    let (now, lodged) = lodged(pool, Party::Reporter, reporter, case_ids).await?;
+    let lodged = lodged(pool, Party::Reporter, reporter, case_ids).await?;
     let inconsistent = || Failure::Internal("a stored decision is inconsistent");
     rows.into_iter()
         .map(
@@ -861,7 +861,7 @@ pub(crate) async fn own_reports(
                 let decision = match (verdict, automated, decided_at) {
                     (None, None, None) => None,
                     (Some(verdict), Some(automated), Some(at)) => {
-                        let complaint = complaint(at, now, lodged.get(&case_id).copied())?;
+                        let complaint = complaint(lodged.get(&case_id).copied());
                         Some((verdict, automated, at, complaint))
                     }
                     _ => return Err(inconsistent()),
@@ -877,12 +877,6 @@ pub(crate) async fn own_reports(
         .collect()
 }
 
-/// How long after a decision the people it concerns can complain: 184
-/// days of 86400 seconds, the most six calendar months hold (July to
-/// December), so never less than the six months of article 20(1) of the
-/// Digital Services Act.
-pub(crate) const COMPLAINT_SECONDS: i64 = 15_897_600;
-
 /// A complaint the hub holds: its id and when the hub received it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Lodged {
@@ -890,36 +884,27 @@ pub(crate) struct Lodged {
     pub(crate) received_at: i64,
 }
 
-/// Where a complaint about a decision of `decided_at` stands at `now`,
-/// both by the database clock: lodged, possible while `now` is at most
-/// `decided_at` plus [`COMPLAINT_SECONDS`], expired after.
-pub(crate) fn complaint(
-    decided_at: i64,
-    now: i64,
-    lodged: Option<Lodged>,
-) -> Result<Complaint, Failure> {
-    let until = decided_at
-        .checked_add(COMPLAINT_SECONDS)
-        .ok_or(Failure::Internal("a stored decision time is out of range"))?;
-    Ok(match lodged {
+/// Where the reader's complaint about a decision stands: lodged if they
+/// lodged one, possible otherwise. The hub takes a complaint against a
+/// decision at any time.
+pub(crate) fn complaint(lodged: Option<Lodged>) -> Complaint {
+    match lodged {
         Some(lodged) => Complaint::Lodged {
             complaint_id: hex(&lodged.complaint_id),
             lodged_at: lodged.received_at,
         },
-        None if now <= until => Complaint::Possible { until },
-        None => Complaint::Expired,
-    })
+        None => Complaint::Possible,
+    }
 }
 
-/// The database clock, and the complaints of `party` by `complainant`
-/// against the decisions of `case_ids`, by case id.
+/// The complaints of `party` by `complainant` against the decisions of
+/// `case_ids`, by case id.
 async fn lodged(
     pool: &PgPool,
     party: Party,
     complainant: &AccountId,
     case_ids: Vec<Vec<u8>>,
-) -> Result<(i64, HashMap<Vec<u8>, Lodged>), Failure> {
-    let now = db_now(&mut *pool.acquire().await?).await?;
+) -> Result<HashMap<Vec<u8>, Lodged>, Failure> {
     let rows: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
         "SELECT case_id, complaint_id, received_at FROM moderation.complaints
          WHERE party = $1 AND complainant = $2 AND case_id = ANY($3)",
@@ -942,7 +927,7 @@ async fn lodged(
             ))
         })
         .collect::<Result<_, Failure>>()?;
-    Ok((now, lodged))
+    Ok(lodged)
 }
 
 /// The decision a complaint names, by what the complainant holds.
@@ -971,54 +956,52 @@ pub(crate) async fn complain(
         Contested::Case(case_id) => (
             Party::Author,
             case_id,
-            "SELECT d.case_id, d.decided_at
+            "SELECT d.case_id
              FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
              WHERE d.case_id = $1 AND c.author = $2 AND d.withheld",
         ),
         Contested::Report(report_id) => (
             Party::Reporter,
             report_id,
-            "SELECT d.case_id, d.decided_at
+            "SELECT d.case_id
              FROM moderation.reports r JOIN moderation.decisions d USING (case_id)
              WHERE r.report_id = $1 AND r.reporter = $2",
         ),
     };
-    let found: Option<(Vec<u8>, i64)> = sqlx::query_as(sql)
+    let found: Option<Vec<u8>> = sqlx::query_scalar(sql)
         .bind(&id[..])
         .bind(&complainant.as_bytes()[..])
         .fetch_optional(&mut *tx)
         .await?;
-    let Some((case_id, decided_at)) = found else {
+    let Some(case_id) = found else {
         return Err(Failure::refuse(
             Code::DecisionNotFound,
             "No decision with this id is yours to complain about.",
         ));
     };
     let now = db_now(&mut tx).await?;
-    if let Complaint::Possible { .. } = complaint(decided_at, now, None)? {
-        let inserted: Option<(Vec<u8>, i64)> = sqlx::query_as(
-            "INSERT INTO moderation.complaints
-                 (complaint_id, case_id, party, complainant, received_at, explanation, state)
-             VALUES ($1, $2, $3, $4, $5, $6, 'open')
-             ON CONFLICT (case_id, party, complainant) DO NOTHING
-             RETURNING complaint_id, received_at",
-        )
-        .bind(&random_id()?[..])
-        .bind(&case_id)
-        .bind(party.as_str())
-        .bind(&complainant.as_bytes()[..])
-        .bind(now)
-        .bind(explanation)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some((id, received_at)) = inserted {
-            tx.commit().await?;
-            let complaint_id = id16(id)?;
-            return Ok(Written::New(Lodged {
-                complaint_id,
-                received_at,
-            }));
-        }
+    let inserted: Option<(Vec<u8>, i64)> = sqlx::query_as(
+        "INSERT INTO moderation.complaints
+             (complaint_id, case_id, party, complainant, received_at, explanation, state)
+         VALUES ($1, $2, $3, $4, $5, $6, 'open')
+         ON CONFLICT (case_id, party, complainant) DO NOTHING
+         RETURNING complaint_id, received_at",
+    )
+    .bind(&random_id()?[..])
+    .bind(&case_id)
+    .bind(party.as_str())
+    .bind(&complainant.as_bytes()[..])
+    .bind(now)
+    .bind(explanation)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((id, received_at)) = inserted {
+        tx.commit().await?;
+        let complaint_id = id16(id)?;
+        return Ok(Written::New(Lodged {
+            complaint_id,
+            received_at,
+        }));
     }
     let earlier: Option<(Vec<u8>, i64)> = sqlx::query_as(
         "SELECT complaint_id, received_at FROM moderation.complaints
@@ -1030,9 +1013,8 @@ pub(crate) async fn complain(
     .fetch_optional(&mut *tx)
     .await?;
     let Some((id, received_at)) = earlier else {
-        return Err(Failure::refuse(
-            Code::ComplaintExpired,
-            "The time for a complaint against this decision is over.",
+        return Err(Failure::Internal(
+            "a complaint conflicted with one that is gone",
         ));
     };
     let complaint_id = id16(id)?;
@@ -1143,51 +1125,4 @@ pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Fai
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{COMPLAINT_SECONDS, Lodged, complaint};
-    use crate::Complaint;
-
-    #[test]
-    fn a_complaint_is_possible_through_the_last_second_of_184_days_after_the_decision() {
-        assert_eq!(COMPLAINT_SECONDS, 184 * 86_400);
-        let decided = 1_767_225_600;
-        let until = decided + COMPLAINT_SECONDS;
-        let lodged = Lodged {
-            complaint_id: [7; 16],
-            received_at: until + 1,
-        };
-        for (label, now, lodged, expected) in [
-            (
-                "at the decision",
-                decided,
-                None,
-                Complaint::Possible { until },
-            ),
-            (
-                "the last second",
-                until,
-                None,
-                Complaint::Possible { until },
-            ),
-            ("the second after", until + 1, None, Complaint::Expired),
-            (
-                "lodged",
-                until + 1,
-                Some(lodged),
-                Complaint::Lodged {
-                    complaint_id: "07".repeat(16),
-                    lodged_at: until + 1,
-                },
-            ),
-        ] {
-            assert_eq!(
-                complaint(decided, now, lodged).ok(),
-                Some(expected),
-                "{label}"
-            );
-        }
-    }
 }

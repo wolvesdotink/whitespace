@@ -926,8 +926,8 @@ export interface paths {
          * Complain about a decision.
          * @description The author of a post a decision withheld contests it by the `case_id`
          *     of its statement of reasons; a reporter contests the decision of their
-         *     report's case by the `report_id`. The hub takes a complaint for 184
-         *     days after the decision. The answer is the complainant's confirmation.
+         *     report's case by the `report_id`. The hub takes a complaint at any
+         *     time after the decision. The answer is the complainant's confirmation.
          *     Complaining again about the same decision answers the first complaint
          *     and changes nothing. Staff who moderate read the complaint with the
          *     case; nobody else learns of it. This version decides no complaint: it
@@ -1973,11 +1973,6 @@ export interface components {
         Complaint: {
             /** @enum {string} */
             state: "possible";
-            /**
-             * Format: int64
-             * @description The last second in which the hub takes the complaint.
-             */
-            until: number;
         } | {
             /**
              * @description The complaint id, 32 lowercase hex digits, as the confirmation
@@ -1992,9 +1987,6 @@ export interface components {
             lodged_at: number;
             /** @enum {string} */
             state: "lodged";
-        } | {
-            /** @enum {string} */
-            state: "expired";
         };
         /**
          * @description The complainant's confirmation: the complaint's id and when the hub
@@ -6201,15 +6193,6 @@ export interface operations {
             };
             /** @description `decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `complaint_expired`: the time for a complaint against this decision is over. */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
