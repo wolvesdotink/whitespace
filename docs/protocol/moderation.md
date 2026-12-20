@@ -86,7 +86,7 @@ The answer, 201 for a new decision and 200 when the same moderator sent this sam
  "staff": "7d21...e4", "decided_at": 1767229200}
 ```
 
-The hub adds what it knows without being told: `started_by`, what started the case, `report` for now; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, no end; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served, so a report of it is refused with `post_not_found`.
+The hub adds what it knows without being told: `started_by`, what started the case, `report` for now; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, no end; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served once the hub has delivered the decision to the module that serves posts, which happens shortly after the answer and not within it. From then on a report of it is refused with `post_not_found`.
 
 | Code | Status | When |
 |---|---|---|
