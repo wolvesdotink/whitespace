@@ -283,12 +283,14 @@ async fn published(pool: &sqlx::PgPool) -> usize {
 
 /// Lets every other task run until the loop waits on its timer: until no
 /// connection of `pool` is in use for 1000 turns of the scheduler in a
-/// row, or for at most `turns` turns in all.
-async fn until_the_loop_sleeps(pool: &sqlx::PgPool, turns: usize) {
+/// row, or for at most `turns` turns in all. Answers whether the loop
+/// sleeps. A loop that never sleeps would keep a caller without the bound
+/// waiting for ever.
+async fn until_the_loop_sleeps(pool: &sqlx::PgPool, turns: usize) -> bool {
     let mut quiet = 0;
     for _ in 0..turns {
         if quiet >= 1000 {
-            return;
+            return true;
         }
         tokio::task::yield_now().await;
         if pool.num_idle() == usize::try_from(pool.size()).unwrap_or(usize::MAX) {
@@ -297,6 +299,7 @@ async fn until_the_loop_sleeps(pool: &sqlx::PgPool, turns: usize) {
             quiet = 0;
         }
     }
+    false
 }
 
 /// The module's review task, running on tokio's paused clock beside a
@@ -350,8 +353,18 @@ async fn after_a_full_round_the_loop_starts_the_next_at_once(pool: sqlx::PgPool)
     let envelope = ada.comment(post, "Lovely light.");
     insert_copies(&site.pool, &envelope, ada.account, post, account(9), 1, 1000).await;
     let review = Loop::start(&site);
-    until_the_loop_sleeps(&site.pool, usize::MAX).await;
-    let decided = published(&site.pool).await;
+    // Until all are published, or the loop sleeps twice with no comment
+    // published in between: the clock stands still, so it sleeps for good.
+    let mut decided = 0;
+    let mut slept_at = None;
+    while decided < 1000 {
+        let slept = until_the_loop_sleeps(&site.pool, 100_000).await;
+        decided = published(&site.pool).await;
+        if slept && slept_at == Some(decided) {
+            break;
+        }
+        slept_at = slept.then_some(decided);
+    }
     review.stop().await;
     assert_eq!(decided, 1000);
     assert_eq!(site.reviewer.inputs().len(), 1000);
@@ -370,9 +383,8 @@ async fn after_a_round_that_was_not_full_the_loop_waits_two_seconds(pool: sqlx::
     let ada = site.writer(account(1), 1).await;
     let envelope = ada.comment(post, "Lovely light.");
     let review = Loop::start(&site);
-    // A loop that never sleeps would keep the helper waiting for ever;
-    // the bound on its turns ends each step, and the decision times show
-    // such a loop.
+    // The bound on the turns ends each step of a loop that never sleeps,
+    // and the decision times show such a loop.
     let turns = 200_000;
     let seconds: usize = 20;
     let mut decided = Vec::new();
