@@ -1,18 +1,10 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Notice, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import { Notice, Panel, PillButton, Text, TextField, useTheme, webElement } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
 import { useFocusEffect, useRouter } from "expo-router";
-import {
-  type ComponentRef,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
-import { type Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -33,8 +25,6 @@ import {
 import { PhotoDraft } from "./PhotoDraft";
 import type { ComposeProblem } from "./refusals";
 import { altRoomOf, deviceLanguages, languageName, roomOf } from "./rules";
-
-type ButtonRef = ComponentRef<typeof Pressable>;
 
 const WAIT_REASONS: Record<Extract<Draft["publishing"], { kind: "waiting" }>["reason"], MessageId> =
   {
@@ -66,6 +56,47 @@ function refusalText(intl: IntlShape, refused: PickRefusal): string {
       return intl.formatMessage({ id: "compose.refused.undecodable" }, { name });
     case "duplicate":
       return intl.formatMessage({ id: "compose.refused.duplicate" }, { name });
+  }
+}
+
+/** Whether focus fell to the page, as when the focused control left the screen. */
+function focusFell(): boolean {
+  if (Platform.OS !== "web") return false;
+  const active = document.activeElement;
+  return active === null || active === document.body;
+}
+
+/**
+ * Whether `element` has focus from the keyboard: the browser shows a focus
+ * ring for it. A browser without `:focus-visible` counts as keyboard.
+ */
+function keyboardFocus(element: Element): boolean {
+  try {
+    return element.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The control of the action bar that takes focus when the control that
+ * held it leaves the bar: the one that goes on from here. `null` while the
+ * bar holds no enabled control.
+ */
+function barFocus(publishing: Draft["publishing"], pending: PendingKind): string | null {
+  switch (publishing.kind) {
+    case "open":
+    case "published":
+      return "bar:post";
+    case "sending":
+      return pending === "signed" ? null : "bar:stop";
+    case "waiting":
+      return "bar:try";
+    case "kept":
+      // A post given up offers only "Edit the post", which is then on.
+      return givenUp(pending) ? "bar:edit" : "bar:send";
+    case "checking":
+      return null;
   }
 }
 
@@ -128,23 +159,63 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     }, []),
   );
 
-  // Focus after a change of the photo list: on the moved photo's button;
-  // after a removal, on "Add photos", since the removed card is gone; after
-  // a pick that fills the draft, on the first new photo's description,
-  // since "Add photos" turns off.
-  const addRef = useRef<ButtonRef>(null);
+  // Where focus goes when the control that holds it leaves the screen or
+  // turns off: the table "Focus in the composer" of the README lists each
+  // case. Controls are named "add", "bar:<control>" for the action bar, and
+  // "<photo key>:<control>", with "<photo key>:card" for a photo's card.
   const focusRefs = useRef(new Map<string, FocusTarget>());
   const [focusNext, setFocusNext] = useState<string | null>(null);
   useEffect(() => {
     if (focusNext === null) return;
     setFocusNext(null);
-    const target = focusNext === "add" ? addRef.current : focusRefs.current.get(focusNext);
-    focus(target ?? null);
+    focus(focusRefs.current.get(focusNext) ?? null);
   }, [focusNext]);
   const focusRef = (name: string) => (view: FocusTarget | null) => {
     if (view === null) focusRefs.current.delete(name);
     else focusRefs.current.set(name, view);
   };
+  // On the web: whether the keyboard is in use in the action bar, and which
+  // photo's card holds focus. Keys and pointers are heard in the capture
+  // phase, before a control can stop them. Focus that falls to the page when its control
+  // leaves fires no event, so these still say where it was.
+  const barKeyboard = useRef(false);
+  const focusedPhoto = useRef<string | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const holders = (target: EventTarget | null) =>
+      [...focusRefs.current]
+        .filter(([, view]) => target instanceof Node && webElement(view)?.contains(target) === true)
+        .map(([name]) => name);
+    const inBar = (target: EventTarget | null) =>
+      holders(target).some((name) => name.startsWith("bar:"));
+    const onFocusIn = ({ target }: FocusEvent) => {
+      const names = holders(target);
+      const card = names.find((name) => name.endsWith(":card"));
+      focusedPhoto.current = card === undefined ? null : card.slice(0, -":card".length);
+      // Focus by Tab shows a ring; focus by a pointer does not.
+      barKeyboard.current =
+        names.some((name) => name.startsWith("bar:")) &&
+        target instanceof Element &&
+        keyboardFocus(target);
+    };
+    const onKeyDown = ({ target }: KeyboardEvent) => {
+      if (inBar(target)) barKeyboard.current = true;
+    };
+    const onPointerDown = () => {
+      barKeyboard.current = false;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, []);
+  // The photos of the last pick, in the order picked. Picks never overlap,
+  // so the copies refused while a pick's copies are made are of this pick.
+  const lastPick = useRef<readonly string[]>([]);
 
   const offered = useMemo(
     () => deviceLanguages(locales.map((locale) => locale.languageTag)),
@@ -168,6 +239,31 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
       : room.kind === "over" || altOver
         ? "compose.blocked.over"
         : null;
+
+  // A refused photo leaves the screen. If focus was in its card, it goes on
+  // to the next photo of the same pick still in the draft, or else to "Add
+  // photos", which the refusal turns on again if the post was full.
+  useEffect(() => {
+    const gone = focusedPhoto.current;
+    if (gone === null || !state.refused.some((refused) => refused.key === gone)) return;
+    if (!focusFell()) return;
+    focusedPhoto.current = null;
+    const pick = lastPick.current;
+    const next = pick
+      .slice(pick.indexOf(gone) + 1)
+      .find((key) => photos.some((photo) => photo.key === key));
+    setFocusNext(next === undefined ? "add" : `${next}:alt`);
+  }, [state.refused, photos]);
+
+  // When a control of the action bar that had focus from the keyboard
+  // leaves it, focus goes to the bar's control that goes on from here.
+  // Focus the person moved elsewhere stays, and a press by mouse moves none.
+  const barTarget = barFocus(publishing, state.pending);
+  useEffect(() => {
+    if (barTarget === null || !barKeyboard.current || !focusFell()) return;
+    focus(focusRefs.current.get(barTarget) ?? null);
+    barKeyboard.current = true;
+  }, [barTarget]);
 
   const problem: ComposeProblem | null =
     publishing.kind === "open" || publishing.kind === "kept" ? publishing.problem : null;
@@ -204,9 +300,13 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
       const picked = await kit.pick();
       const before = draft.getSnapshot().photos.length;
       const adding = draft.addPhotos(picked);
-      const first = draft.getSnapshot().photos[before];
+      lastPick.current = draft
+        .getSnapshot()
+        .photos.slice(before)
+        .map((photo) => photo.key);
+      const first = lastPick.current[0];
       if (first !== undefined && before + picked.length >= MAX_PHOTOS) {
-        setFocusNext(`${first.key}:alt`);
+        setFocusNext(`${first}:alt`);
       }
       await adding;
     } finally {
@@ -217,13 +317,25 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // Stop is there while no signed post exists; once one may be at the hub,
   // only sending it again or giving it up ("Edit the post") goes on.
   const signed = state.pending === "signed";
+  // Each control has a key of its own, so a control that takes another's
+  // place in the bar is a new element and not the old one turned off.
+  const stop = (
+    <PillButton
+      key="stop"
+      ref={focusRef("bar:stop")}
+      label={intl.formatMessage({ id: "compose.stop" })}
+      onPress={() => draft.stop()}
+    />
+  );
   const stopOrEdit = signed ? (
     <PillButton
+      key="edit"
+      ref={focusRef("bar:edit")}
       label={intl.formatMessage({ id: "compose.edit" })}
       onPress={() => void draft.edit()}
     />
   ) : (
-    <PillButton label={intl.formatMessage({ id: "compose.stop" })} onPress={() => draft.stop()} />
+    stop
   );
 
   let actions: ReactNode;
@@ -232,6 +344,8 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     case "published":
       actions = (
         <PillButton
+          key="post"
+          ref={focusRef("bar:post")}
           variant="primary"
           label={intl.formatMessage({ id: "compose.post" })}
           disabled={blocked !== null}
@@ -242,13 +356,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     case "sending":
       actions = (
         <>
-          {!signed && (
-            <PillButton
-              label={intl.formatMessage({ id: "compose.stop" })}
-              onPress={() => draft.stop()}
-            />
-          )}
+          {!signed && stop}
           <PillButton
+            key="posting"
             variant="primary"
             label={intl.formatMessage({ id: "compose.posting" })}
             disabled
@@ -262,6 +372,8 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         <>
           {stopOrEdit}
           <PillButton
+            key="try"
+            ref={focusRef("bar:try")}
             variant="primary"
             label={intl.formatMessage({
               id: publishing.dueAt === null ? "compose.tryAgain" : "compose.tryNow",
@@ -275,12 +387,16 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
       actions = (
         <>
           <PillButton
+            key="edit"
+            ref={focusRef("bar:edit")}
             label={intl.formatMessage({ id: "compose.edit" })}
             disabled={state.pending === "none"}
             onPress={() => void draft.edit()}
           />
           {!givenUp(state.pending) && (
             <PillButton
+              key="send"
+              ref={focusRef("bar:send")}
               variant="primary"
               label={intl.formatMessage({ id: "compose.sendAgain" })}
               onPress={() => void publish()}
@@ -292,6 +408,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     case "checking":
       actions = (
         <PillButton
+          key="checking"
           variant="primary"
           label={intl.formatMessage({ id: "compose.checking" })}
           disabled
@@ -457,6 +574,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
               earlierRef={focusRef(`${photo.key}:earlier`)}
               laterRef={focusRef(`${photo.key}:later`)}
               altRef={focusRef(`${photo.key}:alt`)}
+              cardRef={focusRef(`${photo.key}:card`)}
             />
           );
         })}
@@ -465,7 +583,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             {editable && (
               <View style={{ flexDirection: "row" }}>
                 <PillButton
-                  ref={addRef}
+                  ref={focusRef("add")}
                   testID="compose-add-photos"
                   label={intl.formatMessage({
                     id: photos.length === 0 ? "compose.addPhotos" : "compose.addMorePhotos",

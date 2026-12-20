@@ -45,6 +45,8 @@ export type PhotoDraftProps = {
   laterRef?: Ref<ComponentRef<typeof Pressable>>;
   /** The description's input, for a screen that moves focus to it. */
   altRef?: Ref<ComponentRef<typeof TextInput>>;
+  /** The whole card, for a screen that tells whether focus is inside it. */
+  cardRef?: Ref<ComponentRef<typeof View>>;
 };
 
 export function PhotoDraft({
@@ -61,6 +63,7 @@ export function PhotoDraft({
   earlierRef,
   laterRef,
   altRef,
+  cardRef,
 }: PhotoDraftProps) {
   const intl = useIntl();
   const theme = useTheme();
@@ -109,7 +112,11 @@ export function PhotoDraft({
   const fault = problem?.at === "photo" ? problem.fault : null;
 
   return (
-    <View testID={`compose-photo-${place}`} style={{ gap: theme.space.md }}>
+    <View
+      {...(cardRef !== undefined && { ref: cardRef })}
+      testID={`compose-photo-${place}`}
+      style={{ gap: theme.space.md }}
+    >
       <Photo
         ratio={ratio}
         maxHeight={maxHeight}

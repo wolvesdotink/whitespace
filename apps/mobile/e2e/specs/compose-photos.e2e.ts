@@ -595,6 +595,82 @@ test("picking by keyboard keeps focus on Add photos, and a pick that fills the p
   await expect(page.getByLabel("Description of Photo 2 of 31", { exact: true })).toBeFocused();
 });
 
+test("a refused file whose description held focus hands it on to the next photo of its pick", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  const add = page.getByTestId("compose-add-photos");
+  const chooser = page.waitForEvent("filechooser");
+  await add.focus();
+  await page.keyboard.press("Enter");
+  // Thirty-one files fill the post, so focus goes to the first one's
+  // description; then its copy is refused, and the card goes.
+  await (await chooser).setFiles([
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("A shopping list") },
+    ...views(30),
+  ]);
+  await expect(
+    page
+      .getByTestId("compose-refused")
+      .getByText(text("compose.refused.notImage", { name: "notes.txt" })),
+  ).toBeVisible();
+  const first = page.getByLabel("Description of Photo 1 of 30", { exact: true });
+  await expect(first).toBeFocused();
+  await expectDrawn(page, "compose", "Photo 30 of 30, no description yet");
+  await expect(first).toBeFocused();
+  await expect(add).toBeEnabled();
+});
+
+test("the action bar keeps focus from the keyboard as its buttons change, and a click moves none", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  await pick(page, [RIDGE]);
+  await expectDrawn(page, "compose", "Photo 1 of 1, no description yet");
+  const stop = page.getByRole("button", { name: text("compose.stop"), exact: true });
+  const tryNow = page.getByRole("button", { name: text("compose.tryNow"), exact: true });
+  const paused = page.getByText(text("compose.wait.network"));
+
+  // No grant comes back: each run pauses before anything is uploaded.
+  const isGrant = (url: URL) => url.pathname.endsWith("/media/grants");
+  await page.route(isGrant, (route) => route.abort("connectionreset"));
+  try {
+    // "Stop" takes the place of "Post", and keeps focus when the run pauses.
+    await postButton(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(stop).toBeFocused();
+    await expect(paused).toBeVisible({ timeout: 20_000 });
+    await expect(tryNow).toBeVisible();
+    await expect(stop).toBeFocused();
+
+    // "Post" comes back in place of "Stop".
+    await page.keyboard.press("Enter");
+    await expect(postButton(page)).toBeFocused();
+
+    // "Try now" gives way to "Posting…" beside "Stop".
+    await page.keyboard.press("Enter");
+    await expect(tryNow).toBeVisible({ timeout: 20_000 });
+    await tryNow.focus();
+    await page.keyboard.press("Enter");
+    await expect(stop).toBeFocused();
+    await expect(tryNow).toBeVisible({ timeout: 20_000 });
+    await expect(stop).toBeFocused();
+
+    // By pointer, the bar moves no focus.
+    await stop.click();
+    await expect(postButton(page)).toBeVisible();
+    await postButton(page).click();
+    await expect(tryNow).toBeVisible({ timeout: 20_000 });
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await stop.click();
+    await expect(postButton(page)).toBeVisible();
+  } finally {
+    await page.unroute(isGrant);
+  }
+});
+
 /** `count` different photos of several shapes, drawn in code. */
 function views(count: number): { name: string; mimeType: string; buffer: Buffer }[] {
   const shapes = [
