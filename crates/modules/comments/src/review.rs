@@ -25,7 +25,7 @@ use std::fmt;
 use std::time::Duration;
 
 use tracing::{info, warn};
-use ws_core::{AppState, CancellationToken, CommentReviewer, ReviewInput, Task};
+use ws_core::{AppState, CancellationToken, CommentReviewer, ReviewInput, Task, TaskExit};
 use ws_protocol::UnixTime;
 use ws_protocol::comment::SignedComment;
 
@@ -177,22 +177,19 @@ async fn ask(reviewer: &dyn CommentReviewer, due: &Due) -> Option<ws_core::Verdi
 
 /// The review loop, as a task of the worker.
 pub(crate) fn task() -> Task {
-    Task::new(
-        "review",
-        |state: AppState, shutdown: CancellationToken| async move {
-            run(state, shutdown).await;
-        },
-    )
+    Task::new("review", |state: AppState, shutdown: CancellationToken| {
+        run(state, shutdown)
+    })
 }
 
-async fn run(state: AppState, shutdown: CancellationToken) {
+async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
     if state.comment_reviewer().is_none() {
         info!("comments: no reviewer is configured, so comments wait for one");
-        return;
+        return TaskExit::NothingToRun;
     }
     loop {
         let round = tokio::select! {
-            () = shutdown.cancelled() => return,
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
             round = review_round(&state) => round,
         };
         let full = match round {
@@ -206,7 +203,7 @@ async fn run(state: AppState, shutdown: CancellationToken) {
             continue;
         }
         tokio::select! {
-            () = shutdown.cancelled() => return,
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
             () = tokio::time::sleep(POLL_INTERVAL) => {}
         }
     }

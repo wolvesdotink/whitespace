@@ -153,7 +153,7 @@ pub use records::{
     RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
 };
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
-pub use task::Task;
+pub use task::{Task, TaskExit};
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,
     format_day, parse_amount, parse_day,
