@@ -142,6 +142,19 @@ async function expectAmountsWhole(page: Page, screen: string): Promise<number> {
   return measured.length;
 }
 
+/** The fixture's screenshots of the screen in light and dark. */
+type Shoot = (page: Page, name: string) => Promise<void>;
+
+/**
+ * Screenshots the cost page once every amount on it is whole and seen. An
+ * amount is unseen until its first fit, and a month the list mounted last,
+ * as `scrollUntil` does, may not have fitted its amounts yet.
+ */
+async function shootCosts(page: Page, shoot: Shoot, name: string): Promise<void> {
+  await expectAmountsWhole(page, name);
+  await shoot(page, name);
+}
+
 /** The font size of `locator`'s element, in pixels. */
 const fontSize = (locator: Locator) =>
   locator.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
@@ -180,7 +193,7 @@ test("anyone reads the costs from the welcome screen, opens a month and loads ea
   await scrollUntil(page, "2024-08");
   await expect(page.getByRole("button", { name: text("costs.loadMore") })).toHaveCount(0);
   await expectNoHorizontalOverflow(page, "costs");
-  await shoot(page, "costs");
+  await shootCosts(page, shoot, "costs");
   await walkScreen(page, "costs");
   await axe(page, "costs");
 
@@ -200,7 +213,7 @@ test("anyone reads the costs from the welcome screen, opens a month and loads ea
     october.getByRole("button", { name: text("costs.hideEnteredName", { month: "October 2025" }) }),
   ).toHaveAttribute("aria-expanded", "true");
   await expectNoHorizontalOverflow(page, "costs with a month open");
-  await shoot(page, "costs with a month open");
+  await shootCosts(page, shoot, "costs with a month open");
   await axe(page, "costs with a month open");
 
   expect(costReads(sent)).toEqual([
@@ -223,7 +236,7 @@ test("a signed-in account reaches the costs from the account screen, and the rea
   // Every page read before the screenshot, which would otherwise grow the
   // viewport to the list's end, where the list reads the next page meanwhile.
   await scrollUntil(page, "2024-08");
-  await shoot(page, "costs signed in");
+  await shootCosts(page, shoot, "costs signed in");
   expect(costReads(sent)).toEqual([
     "GET /costs/months unsigned",
     "GET /costs/months?before=2024-10 unsigned",
@@ -275,11 +288,11 @@ test.describe("in German", () => {
       );
       await expectNoHorizontalOverflow(page, "costs in German at 180");
       await scrollUntil(page, "2024-08");
-      await shoot(page, "costs at 180");
+      await shootCosts(page, shoot, "costs at 180");
       await page.setViewportSize({ width: 360, height: 780 });
     }
     await scrollUntil(page, "2024-08");
-    await shoot(page, "costs");
+    await shootCosts(page, shoot, "costs");
   });
 });
 
@@ -312,7 +325,7 @@ test("every amount is whole and inside its panel at 360 wide and at 180, where t
   expect(amount.y).toBeGreaterThanOrEqual(name.y + name.height);
   expect(amount.x + amount.width).toBeCloseTo(box.x + box.width, 0);
   await scrollUntil(page, "2024-08");
-  await shoot(page, "costs at 180");
+  await shootCosts(page, shoot, "costs at 180");
 });
 
 test("the refresh button asks the hub itself, past the copy the browser keeps for an hour", async ({
@@ -501,7 +514,7 @@ function largeAnswer(currency: "EUR" | "CHF") {
 async function expectLargeAmountsWhole(
   page: Page,
   locale: "en" | "de",
-  shoot: (page: Page, name: string) => Promise<void>,
+  shoot: Shoot,
 ): Promise<void> {
   for (const currency of ["EUR", "CHF"] as const) {
     await page.unrouteAll();
