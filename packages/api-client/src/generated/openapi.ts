@@ -892,11 +892,14 @@ export interface paths {
          *     that a report started the case, that a person decided, that the
          *     decision reaches the whole platform with no end, who decided and when.
          *     The decision closes the case. A removal stops the hub serving the post
-         *     on every route; the hub keeps the post. A removal of illegal content
-         *     with `delist_media` also delists every object of the post's media,
-         *     for good and for every post that holds the same bytes, shortly after
-         *     the answer. Each decision writes an entry `case_decide` to the staff
-         *     log, and one that delists media a second entry, `media_delist`. The same moderator sending the same
+         *     on every route from the answer on; the hub keeps the post. A removal of
+         *     illegal content with `delist_media` also delists every object of the
+         *     post's media, for good and for every post that holds the same bytes,
+         *     shortly after the answer. A removal of a post its author or the
+         *     account deletion removed before still decides the case, and answers
+         *     `withheld` false: nothing is withheld or delisted. Each decision writes
+         *     an entry `case_decide` to the staff log, and one that delists the
+         *     media of a post it withheld a second entry, `media_delist`. The same moderator sending the same
          *     decision again gets the first, unchanged; any other decision of a
          *     closed case is refused.
          */
@@ -2005,7 +2008,7 @@ export interface components {
              *     epoch.
              */
             decided_at: number;
-            /** @description Whether the decision delists the removed post's media. */
+            /** @description Whether the moderator chose to delist the removed post's media. */
             delist_media: boolean;
             /**
              * Format: int64
@@ -2027,6 +2030,13 @@ export interface components {
             staff: string;
             /** @description What started the case. */
             started_by: components["schemas"]["StartedBy"];
+            /**
+             * @description Whether the decision withheld the post: true for a removal of a
+             *     post the hub still held, false for no action and for a removal of
+             *     a post its author or the account deletion had removed before. A
+             *     removal that withheld nothing delisted nothing either.
+             */
+            withheld: boolean;
         };
         /** @description Where the deletion of an account stands. */
         DeletionView: {
