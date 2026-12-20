@@ -111,7 +111,10 @@ test("the feed shows two accounts' posts newest first, the next page on request,
   // first post, and Page Down with Shift, which extends a selection.
   await page.evaluate(() => {
     window.addEventListener("keydown", (event) => {
-      document.body.dataset.key = `${event.key} ${event.defaultPrevented ? "taken" : "left"}`;
+      document.body.setAttribute(
+        "data-key",
+        `${event.key} ${event.defaultPrevented ? "taken" : "left"}`,
+      );
     });
   });
   for (const [press, key] of [
