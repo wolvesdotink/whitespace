@@ -57,9 +57,10 @@ export function timeoutOf(input: string, init: RequestInit): number {
 
 /**
  * Wraps `fetch` so that every request ends after its time limit: `limit`,
- * or what `limit` answers for the request. The API client then reports a
- * network error, which the screens show as "Whitespace did not answer". A
- * signal the caller passes still works.
+ * or what `limit` answers for the request, with a `TimeoutError`. The API
+ * client then reports a network error that was not aborted, which the screens
+ * show as "Whitespace did not answer". A signal the caller passes still works
+ * and ends the request with its `AbortError`.
  *
  * The global `fetch` is looked up at each call, as the API client does, so a
  * test can replace it.
@@ -71,7 +72,11 @@ export function timedFetch(
   return async (input, init) => {
     const controller = new AbortController();
     const ms = typeof limit === "number" ? limit : limit(input, init);
-    const timer = setTimeout(() => controller.abort(), ms);
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      controller.abort();
+    }, ms);
     const outer = init.signal;
     const forward = () => controller.abort();
     if (outer?.aborted) controller.abort();
@@ -79,6 +84,14 @@ export function timedFetch(
     try {
       const send = base ?? ((i, n) => globalThis.fetch(i, n));
       return await send(input, { ...init, signal: controller.signal });
+    } catch (error) {
+      // A request that ran out of time rejects as a `TimeoutError`, not an
+      // `AbortError`: the API client then reports it as not aborted, and
+      // `publishPost` waits for its next run instead of ending as stopped.
+      if (late && outer?.aborted !== true) {
+        throw new DOMException("The hub did not answer in time.", "TimeoutError");
+      }
+      throw error;
     } finally {
       clearTimeout(timer);
       outer?.removeEventListener("abort", forward);

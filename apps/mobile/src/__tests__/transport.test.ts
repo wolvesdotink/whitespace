@@ -46,7 +46,7 @@ describe("timedFetch", () => {
     expect(signals[0]?.aborted).toBe(false);
     await jest.advanceTimersByTimeAsync(1);
     expect(signals[0]?.aborted).toBe(true);
-    expect(await outcome).toMatchObject({ name: "AbortError" });
+    expect(await outcome).toMatchObject({ name: "TimeoutError" });
   });
 
   it.each([
@@ -68,7 +68,7 @@ describe("timedFetch", () => {
     expect(signals[0]?.aborted).toBe(false);
     await jest.advanceTimersByTimeAsync(1);
     expect(signals[0]?.aborted).toBe(true);
-    expect(await outcome).toMatchObject({ name: "AbortError" });
+    expect(await outcome).toMatchObject({ name: "TimeoutError" });
   });
 
   it("gives an upload 30 seconds and one more second for each 8 KiB of its body", async () => {
@@ -87,7 +87,7 @@ describe("timedFetch", () => {
     expect(signals[0]?.aborted).toBe(false);
     await jest.advanceTimersByTimeAsync(1);
     expect(signals[0]?.aborted).toBe(true);
-    expect(await outcome).toMatchObject({ name: "AbortError" });
+    expect(await outcome).toMatchObject({ name: "TimeoutError" });
   });
 
   it("ends a request when the caller's own signal aborts", async () => {
@@ -131,10 +131,30 @@ describe("timedFetch", () => {
     await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
     const answer = await reading;
     if (answer.ok) throw new Error("expected a failure");
+    // Not aborted: `publishPost` reads an aborted call as one the person stopped.
+    expect(answer.error).toMatchObject({ kind: "network", aborted: false });
     const problem = problemOf(answer.error);
     expect(problem).toEqual({ kind: "unreachable" });
     expect(MESSAGES.en[messageOf(problem).id]).toBe(
       "Whitespace did not answer. Check your connection and try again.",
     );
   });
+});
+
+it("reports a call the caller's signal stopped as aborted, through the API client", async () => {
+  const { fetch } = hanging();
+  const hub = createApiClient({
+    baseUrl: "https://hub.example",
+    fetch: timedFetch(REQUEST_TIMEOUT_MS, fetch),
+  });
+  const caller = new AbortController();
+  const reading = hub.get("/posts/by-account/{account}", {
+    path: { account: "a".repeat(32) },
+    query: {},
+    signal: caller.signal,
+  });
+  caller.abort();
+  const answer = await reading;
+  if (answer.ok) throw new Error("expected a failure");
+  expect(answer.error).toMatchObject({ kind: "network", aborted: true });
 });
