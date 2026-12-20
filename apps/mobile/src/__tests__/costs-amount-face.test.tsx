@@ -8,7 +8,7 @@ import { Stack } from "expo-router";
 import { act, fireEvent, renderRouter, screen, within } from "expo-router/testing-library";
 import { useSyncExternalStore } from "react";
 import { IntlProvider } from "react-intl";
-import { StyleSheet } from "react-native";
+import { type StyleProp, StyleSheet, type TextStyle } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { CostsScreen } from "../costs/CostsScreen";
 import { readCostPage } from "../costs/months";
@@ -36,7 +36,8 @@ const layout = (width: number) => ({ nativeEvent: { layout: { x: 0, y: 0, width,
 
 /** The font size an element is drawn at. */
 const fontSize = (element: ReturnType<typeof screen.getByTestId>): number => {
-  const size: unknown = StyleSheet.flatten(element.props.style).fontSize;
+  const { style }: { style?: StyleProp<TextStyle> } = element.props;
+  const size = StyleSheet.flatten(style)?.fontSize;
   if (typeof size !== "number") throw new Error("no font size");
   return size;
 };
