@@ -192,6 +192,7 @@ const TEST_SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS test_identity.deleted (account bytea PRIMARY KEY);
     CREATE SCHEMA IF NOT EXISTS test_posts;
     CREATE TABLE IF NOT EXISTS test_posts.names (manifest_id bytea PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS test_posts.posts (post_id bytea PRIMARY KEY, manifest_id bytea);
 ";
 
 fn lookup(err: sqlx::Error) -> LookupError {
@@ -595,7 +596,8 @@ pub fn test_hints() -> ws_imaging::DisplayHints {
 
 /// The stand-in for the posts module's answer to "does a post name this
 /// manifest": the manifest ids in `test_posts.names`, which
-/// [`Site::name_manifest`] adds.
+/// [`Site::name_manifest`] adds; and to "which manifest does this post
+/// name": `test_posts.posts`, which [`Site::post_naming`] adds.
 pub struct TestPosts;
 
 impl ws_core::ManifestUsers for TestPosts {
@@ -612,6 +614,22 @@ impl ws_core::ManifestUsers for TestPosts {
             .fetch_one(&mut *conn)
             .await
             .map_err(lookup)
+        })
+    }
+
+    fn post_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<ContentId>> {
+        Box::pin(async move {
+            let id: Option<Vec<u8>> =
+                sqlx::query_scalar("SELECT manifest_id FROM test_posts.posts WHERE post_id = $1")
+                    .bind(post_id.to_bytes().as_slice())
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(lookup)?;
+            Ok(id.map(|id| ContentId::from_bytes(&id).unwrap_or_else(|err| panic!("{err}"))))
         })
     }
 }
@@ -832,6 +850,20 @@ impl Site {
             .unwrap_or_else(|err| panic!("{err}"));
     }
 
+    /// Records a post `post_id` that names `manifest_id`, as the posts
+    /// module would, and returns the post id.
+    pub async fn post_naming(&self, post: &[u8], manifest_id: &ContentId) -> ContentId {
+        let post_id = ContentId::of(post);
+        self.name_manifest(manifest_id, true).await;
+        sqlx::query("INSERT INTO test_posts.posts (post_id, manifest_id) VALUES ($1, $2)")
+            .bind(post_id.to_bytes().as_slice())
+            .bind(manifest_id.to_bytes().as_slice())
+            .execute(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        post_id
+    }
+
     /// A creator with a device key of seed `seed`, recorded in good
     /// standing for `account`.
     pub async fn creator(&self, account: AccountId, seed: u8) -> Creator {
@@ -850,15 +882,15 @@ impl Site {
     }
 
     /// Works off the outbox: runs the dispatcher of the media module until
-    /// nothing is due, as the worker does. The module's handlers read only
-    /// the pool.
+    /// nothing is due, as the worker does. The module's handlers read the
+    /// pool and the posts module's answers.
     pub async fn run_outbox(&self) {
         let mut registry = ModuleRegistry::new();
         registry
             .register(Media::new())
             .unwrap_or_else(|err| panic!("{err}"));
         let dispatcher = ws_core::Dispatcher::new(
-            AppState::new(self.pool.clone()),
+            AppState::new(self.pool.clone()).with_manifest_users(TestPosts),
             &registry,
             ws_core::DispatcherConfig::default(),
         )

@@ -359,6 +359,18 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<ObjectHints>>;
+
+    /// The objects of the manifests of `manifest_ids` that the hub
+    /// delisted (section 16 of `docs/protocol/storage.md`), as pairs of
+    /// manifest id and content id, in no particular order, without
+    /// locking anything. Every answer that serves one of these manifests
+    /// names them, so that a viewer neither shows nor keeps them (section
+    /// 7.2 of `docs/protocol/storage-http.md`).
+    fn delisted<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, ContentId)>>;
 }
 
 /// Whether a published post names a media manifest, for the module that
@@ -384,6 +396,15 @@ pub trait ManifestUsers: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         manifest_id: &'a ContentId,
     ) -> LookupFuture<'a, bool>;
+
+    /// The manifest that `post_id` names, if the hub published that post,
+    /// did not delete it and it names one, also a post it withholds for a
+    /// moderation decision. Locks nothing.
+    fn post_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<ContentId>>;
 }
 
 /// The posts the hub published, for modules that keep records about a

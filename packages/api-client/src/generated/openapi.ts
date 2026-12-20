@@ -892,8 +892,11 @@ export interface paths {
          *     that a report started the case, that a person decided, that the
          *     decision reaches the whole platform with no end, who decided and when.
          *     The decision closes the case. A removal stops the hub serving the post
-         *     on every route; the hub keeps the post. Each decision writes an entry
-         *     `case_decide` to the staff log. The same moderator sending the same
+         *     on every route; the hub keeps the post. A removal of illegal content
+         *     with `delist_media` also delists every object of the post's media,
+         *     for good and for every post that holds the same bytes, shortly after
+         *     the answer. Each decision writes an entry `case_decide` to the staff
+         *     log, and one that delists media a second entry, `media_delist`. The same moderator sending the same
          *     decision again gets the first, unchanged; any other decision of a
          *     closed case is refused.
          */
@@ -2002,6 +2005,8 @@ export interface components {
              *     epoch.
              */
             decided_at: number;
+            /** @description Whether the decision delists the removed post's media. */
+            delist_media: boolean;
             /**
              * Format: int64
              * @description When the decision's effect ends, in seconds since the Unix epoch,
@@ -2526,6 +2531,14 @@ export interface components {
          */
         NewDecision: {
             /**
+             * @description For the ground `illegal` only: delist every object of the removed
+             *     post's media, at once and for good. The hosted provider stops
+             *     serving the bytes and never stores them again, also for every
+             *     other post that holds the same bytes, of any account. Version 1
+             *     cannot undo it. Absent means false.
+             */
+            delist_media?: boolean;
+            /**
              * @description Why, in plain text, for the person who will read it: 1 to 2000
              *     characters, not only white space, no control characters but line
              *     feed and tab.
@@ -2648,9 +2661,16 @@ export interface components {
             /** @description The content id, 66 lowercase hex digits. */
             content_id: string;
             /**
+             * @description The hub delisted the object (section 16 of docs/protocol/storage.md):
+             *     no provider the hub runs serves it, and the hub issues no grant for
+             *     it. A delisted object has no location. A viewer does not show it
+             *     and deletes its cached copies.
+             */
+            delisted: boolean;
+            /**
              * @description Where to fetch the object. A viewer verifies the bytes against the
              *     content id and size, wherever they come from. Empty for an object
-             *     that is lost or unconfirmed.
+             *     that is lost, unconfirmed or delisted.
              */
             locations: components["schemas"]["LocationView"][];
             /**
@@ -2796,6 +2816,14 @@ export interface components {
          *     serves them in this shape.
          */
         PostView: {
+            /**
+             * @description Hub data, outside every signature: the content ids, 66 lowercase
+             *     hex digits each, of the manifest's objects that the hub delisted,
+             *     as of this answer (section 16 of docs/protocol/storage.md). A
+             *     viewer does not show them and deletes its cached copies. Empty for
+             *     a post without media.
+             */
+            delisted: string[];
             /**
              * @description Hub data, outside every signature (section 10.4): the display hints
              *     of each original of the manifest, one for each image block, in the
@@ -3161,7 +3189,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist";
         /**
          * @description What started a case.
          * @enum {string}
@@ -5170,6 +5198,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `delisted`: the hub delisted this content id and issues no grant for it. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `storage_full`: the object would take the account above the bytes it may store at the hosted provider. */
             409: {
                 headers: {
@@ -5719,7 +5756,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content. */
             422: {
                 headers: {
                     [name: string]: unknown;

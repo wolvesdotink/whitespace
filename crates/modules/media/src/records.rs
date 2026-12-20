@@ -53,4 +53,12 @@ impl ManifestRecords for MediaRecords {
     ) -> LookupFuture<'a, Vec<ObjectHints>> {
         Box::pin(async move { store::image_hints(conn, manifest_ids).await.map_err(lookup) })
     }
+
+    fn delisted<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, ContentId)>> {
+        Box::pin(async move { store::delisted(conn, manifest_ids).await.map_err(lookup) })
+    }
 }

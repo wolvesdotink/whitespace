@@ -432,6 +432,16 @@ impl ManifestRecords for TestManifests {
                 .collect())
         })
     }
+
+    /// No test of this module delists: the hub's tests do, with the real
+    /// media module.
+    fn delisted<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, ContentId)>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// One object of a manifest for a post: an original JPEG by default, and

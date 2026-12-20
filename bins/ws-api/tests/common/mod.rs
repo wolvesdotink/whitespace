@@ -7,6 +7,7 @@ pub mod devices;
 pub mod hub;
 pub mod images;
 pub mod scan;
+pub mod storage;
 
 use std::sync::Mutex;
 

@@ -92,6 +92,10 @@ pub enum Code {
     /// `account_deleted`: the hub deleted the caller's account while the
     /// request ran.
     AccountDeleted,
+    /// `delisted`: the hub delisted the content id (section 16 of the
+    /// storage protocol), so it issues no grant for it. The provider's
+    /// code for an upload of a delisted content id.
+    Delisted,
     /// `media_type_not_supported`: an entry has a media type the hub does
     /// not scan yet, which is every type but JPEG, PNG and WebP. With
     /// `objects`.
@@ -125,7 +129,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -151,6 +155,7 @@ impl Code {
         Self::HostedStorageOff,
         Self::Unavailable,
         Self::AccountDeleted,
+        Self::Delisted,
         Self::MediaTypeNotSupported,
         Self::ImageTypeMismatch,
         Self::ImageOverLimit,
@@ -220,6 +225,7 @@ impl Code {
             Self::HostedStorageOff => "hosted_storage_off",
             Self::Unavailable => "unavailable",
             Self::AccountDeleted => "account_deleted",
+            Self::Delisted => "delisted",
             Self::MediaTypeNotSupported => "media_type_not_supported",
             Self::ImageTypeMismatch => "image_type_mismatch",
             Self::ImageOverLimit => "image_over_limit",
@@ -235,7 +241,8 @@ impl Code {
     /// The HTTP status of a refusal with this code.
     ///
     /// Bytes that do not parse are 400. A manifest whose signer, signature
-    /// or account does not hold up is 403. A manifest that verifies but
+    /// or account does not hold up is 403, and so is a grant for a
+    /// delisted content id. A manifest that verifies but
     /// that the hub may not accept, by its clock or by what the hosted
     /// provider holds, is 422, and so are objects that do not match their
     /// entries or that the scan refuses. Objects the provider does not hold, a full account and a
@@ -253,7 +260,9 @@ impl Code {
             | Self::WrongStructureType
             | Self::UnknownMediaType
             | Self::ManifestIdMismatch => StatusCode::BAD_REQUEST,
-            Self::WrongSigner | Self::BadSignature | Self::WrongAccount => StatusCode::FORBIDDEN,
+            Self::WrongSigner | Self::BadSignature | Self::WrongAccount | Self::Delisted => {
+                StatusCode::FORBIDDEN
+            }
             Self::NotYetValid
             | Self::Expired
             | Self::SizeMismatch

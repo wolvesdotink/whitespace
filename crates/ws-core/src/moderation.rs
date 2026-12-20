@@ -16,7 +16,9 @@ use crate::Event;
 /// The moderation module publishes it in the transaction that records the
 /// decision, so the event exists if and only if the decision does. The
 /// posts module withholds the post from every route and keeps it, with
-/// the case id, so that a later change can lift the decision.
+/// the case id, so that a later change can lift the decision. When
+/// `delist_media` is set, the media module delists every object of the
+/// manifest the post names (section 16 of `docs/protocol/storage.md`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostRemoved {
     /// The case id, as 32 lowercase hex digits.
@@ -25,6 +27,11 @@ pub struct PostRemoved {
     pub post_id: String,
     /// The account of the post, as 32 lowercase hex digits.
     pub account: String,
+    /// Whether the moderator chose to delist the post's media: only for a
+    /// removal on the ground `illegal`. Absent in events stored before
+    /// the choice existed, which is false.
+    #[serde(default)]
+    pub delist_media: bool,
 }
 
 impl PostRemoved {

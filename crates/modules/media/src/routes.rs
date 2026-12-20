@@ -148,7 +148,7 @@ pub struct ObjectView {
     pub role: u8,
     /// Where to fetch the object. A viewer verifies the bytes against the
     /// content id and size, wherever they come from. Empty for an object
-    /// that is lost or unconfirmed.
+    /// that is lost, unconfirmed or delisted.
     pub locations: Vec<LocationView>,
     /// `lost` means the latest recorded acknowledgement reported the
     /// object absent. A lost object has no location.
@@ -158,6 +158,11 @@ pub struct ObjectView {
     /// manifest. The object is `unconfirmed` and has no location once the
     /// hub clock reaches that deadline.
     pub unconfirmed: bool,
+    /// The hub delisted the object (section 16 of docs/protocol/storage.md):
+    /// no provider the hub runs serves it, and the hub issues no grant for
+    /// it. A delisted object has no location. A viewer does not show it
+    /// and deletes its cached copies.
+    pub delisted: bool,
 }
 
 /// A manifest of the caller, with its receipt. The JSON receipt is for
@@ -281,6 +286,13 @@ fn receipt_view(manifest_id: &ContentId, receipt: &Receipt) -> ReceiptView {
         (
             status = 401,
             description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 403,
+            description = "`delisted`: the hub delisted this content id and issues no grant for \
+                           it.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -643,8 +655,9 @@ async fn get_manifest(
             role: object.role,
             lost: object.lost,
             unconfirmed: object.unconfirmed,
+            delisted: object.delisted,
             // Every object is at the hosted provider, the one the lease
-            // named. A lost or unconfirmed object has no location. An
+            // named. A lost, unconfirmed or delisted object has no location. An
             // object reported absent has `lost` set, even after the
             // greatest acknowledged retention deadline passes.
             locations: (object.available() && hosted.provider_id() == object.provider_id)
