@@ -8,6 +8,9 @@
 //! - [`SignedRequest`] and [`RequestVerifier`]: a route requires a request
 //!   signed by a device key by taking a `SignedRequest`. The identity
 //!   module implements the verifier, so no module depends on it.
+//! - [`StaffRequest`] and [`StaffRequestVerifier`]: a route requires a
+//!   request signed by a staff key that holds a [`Permission`]. The staff
+//!   module implements the verifier.
 //! - [`KeyDirectory`], [`KeyRecords`], [`FollowGraph`],
 //!   [`ManifestRecords`], [`ManifestUsers`], [`PublishedPosts`] and
 //!   [`AccountStanding`]: how a module reads the device keys and envelopes
@@ -120,6 +123,7 @@ mod problem;
 mod record_signer;
 mod records;
 mod review;
+mod staff;
 mod task;
 mod usage;
 
@@ -154,6 +158,10 @@ pub use records::{
     RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
 };
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
+pub use staff::{
+    Permission, Requirement, StaffCaller, StaffId, StaffRequest, StaffRequestVerifier,
+    StaffVerifyFuture, require,
+};
 pub use task::{Task, TaskExit};
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,

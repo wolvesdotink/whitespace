@@ -19,6 +19,7 @@ use crate::records::{
     ManifestUsers, PublishedPosts,
 };
 use crate::review::CommentReviewer;
+use crate::staff::StaffRequestVerifier;
 use crate::task::Task;
 use crate::{Error, dispatch};
 
@@ -36,6 +37,7 @@ use crate::{Error, dispatch};
 pub struct AppState {
     pool: PgPool,
     verifier: Option<Arc<dyn RequestVerifier>>,
+    staff_verifier: Option<Arc<dyn StaffRequestVerifier>>,
     key_directory: Option<Arc<dyn KeyDirectory>>,
     key_records: Option<Arc<dyn KeyRecords>>,
     follow_graph: Option<Arc<dyn FollowGraph>>,
@@ -58,6 +60,7 @@ impl AppState {
         Self {
             pool,
             verifier: None,
+            staff_verifier: None,
             key_directory: None,
             key_records: None,
             follow_graph: None,
@@ -77,6 +80,12 @@ impl AppState {
     /// Sets the verifier that [`SignedRequest`](crate::SignedRequest) uses.
     pub fn with_request_verifier(mut self, verifier: impl RequestVerifier) -> Self {
         self.verifier = Some(Arc::new(verifier));
+        self
+    }
+
+    /// Sets the verifier that [`StaffRequest`](crate::StaffRequest) uses.
+    pub fn with_staff_verifier(mut self, verifier: impl StaffRequestVerifier) -> Self {
+        self.staff_verifier = Some(Arc::new(verifier));
         self
     }
 
@@ -173,6 +182,11 @@ impl AppState {
         self.verifier.as_deref()
     }
 
+    /// The staff request verifier, if one is set.
+    pub fn staff_verifier(&self) -> Option<&dyn StaffRequestVerifier> {
+        self.staff_verifier.as_deref()
+    }
+
     /// The directory of device keys, if one is set.
     pub fn key_directory(&self) -> Option<&dyn KeyDirectory> {
         self.key_directory.as_deref()
@@ -246,6 +260,7 @@ impl fmt::Debug for AppState {
         f.debug_struct("AppState")
             .field("pool", &self.pool)
             .field("request_verifier", &self.verifier.is_some())
+            .field("staff_verifier", &self.staff_verifier.is_some())
             .field("key_directory", &self.key_directory.is_some())
             .field("key_records", &self.key_records.is_some())
             .field("follow_graph", &self.follow_graph.is_some())

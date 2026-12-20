@@ -365,11 +365,7 @@ impl SignedRequest {
     /// A 400 problem with the code `malformed` if the body is not JSON of
     /// the expected shape.
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, Problem> {
-        serde_json::from_slice(&self.body).map_err(|_| {
-            Problem::new(StatusCode::BAD_REQUEST)
-                .with_code("malformed")
-                .with_detail("The body is not JSON of the shape this endpoint accepts.")
-        })
+        json_body(&self.body)
     }
 
     /// The query as the signature covers it: name and value pairs as bytes,
@@ -530,6 +526,15 @@ impl FromRequest<AppState> for UnspentSignedRequest {
             account_limit: signable.account_limit,
         })
     }
+}
+
+/// `body` parsed as JSON, or a 400 problem with the code `malformed`.
+pub(crate) fn json_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, Problem> {
+    serde_json::from_slice(body).map_err(|_| {
+        Problem::new(StatusCode::BAD_REQUEST)
+            .with_code("malformed")
+            .with_detail("The body is not JSON of the shape this endpoint accepts.")
+    })
 }
 
 /// The response to a request whose signature was refused: the problem,

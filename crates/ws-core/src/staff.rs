@@ -1,0 +1,263 @@
+//! Staff requests: how a route requires a request signed by a staff key
+//! that holds a permission.
+//!
+//! The people who run the platform are staff, not accounts. A staff member
+//! signs every request with a staff key, as `docs/protocol/staff.md`
+//! describes: the canonical form and header of section 10 of
+//! `docs/protocol/identity.md`, under a signing context of its own, so an
+//! account's signature never passes as a staff signature and the reverse.
+//!
+//! A route takes a [`StaffRequest`] as its last extractor and names the
+//! [`Permission`] it requires by a type of [`require`]. The extractor hands
+//! the request to the [`StaffRequestVerifier`] in [`AppState`], which the
+//! staff module implements, and gives the handler the verified
+//! [`StaffCaller`], the body and the query the signature covers. A request
+//! that is not signed by a current staff key holding the permission gets
+//! the verifier's problem, and the handler never runs.
+//!
+//! ```
+//! use axum::Json;
+//! use ws_core::{Problem, StaffRequest, require};
+//!
+//! async fn hide(staff: StaffRequest<require::Moderate>) -> Result<Json<String>, Problem> {
+//!     let reason: String = staff.json()?;
+//!     Ok(Json(format!("{:?} hid it: {reason}", staff.caller().staff())))
+//! }
+//! ```
+//!
+//! As for [`SignedRequest`](crate::SignedRequest), a staff handler reads the
+//! body and the query only through its `StaffRequest`.
+
+use std::future::Future;
+use std::marker::PhantomData;
+use std::pin::Pin;
+
+use axum::body::Bytes;
+use axum::extract::{FromRequest, Request};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use sqlx::PgPool;
+use tracing::error;
+use utoipa::ToSchema;
+use ws_protocol::KeyId;
+use ws_protocol::identity::CanonicalQuery;
+
+use crate::auth::{json_body, signature_rejection};
+use crate::{AppState, Problem, SignableRequest, UnverifiedRequest};
+
+macro_rules! permissions {
+    ($($(#[$doc:meta])* $variant:ident = $name:literal,)*) => {
+        /// What a staff member may do. The staff module maps each role to
+        /// the permissions it holds; a route names the one it requires.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, ToSchema)]
+        pub enum Permission {
+            $($(#[$doc])* #[serde(rename = $name)] $variant,)*
+        }
+
+        impl Permission {
+            /// Every permission, in declaration order.
+            pub const ALL: &'static [Permission] = &[$(Permission::$variant,)*];
+
+            /// The stable name of the permission, as answers name it.
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Permission::$variant => $name,)*
+                }
+            }
+        }
+
+        /// The requirements a [`StaffRequest`] can name: one type for each
+        /// [`Permission`], and [`AnyStaff`](require::AnyStaff).
+        pub mod require {
+            $(
+                $(#[$doc])*
+                #[derive(Debug)]
+                pub struct $variant;
+
+                impl super::Requirement for $variant {
+                    const PERMISSION: Option<super::Permission> =
+                        Some(super::Permission::$variant);
+                }
+            )*
+
+            /// Any current staff member, whatever their roles.
+            #[derive(Debug)]
+            pub struct AnyStaff;
+
+            impl super::Requirement for AnyStaff {
+                const PERMISSION: Option<super::Permission> = None;
+            }
+        }
+    };
+}
+
+permissions! {
+    /// Enrol staff and give and take roles.
+    ManageStaff = "manage_staff",
+    /// Work the moderation queue and decide cases.
+    Moderate = "moderate",
+    /// See and act on infrastructure and deployments.
+    OperateInfrastructure = "operate_infrastructure",
+    /// Enter and correct costs.
+    EnterCosts = "enter_costs",
+    /// Read the staff log.
+    ReadStaffLog = "read_staff_log",
+}
+
+/// What a [`StaffRequest`] requires: a type of [`require`].
+pub trait Requirement: Send + Sync + 'static {
+    /// The permission required, or `None` for any current staff member.
+    const PERMISSION: Option<Permission>;
+}
+
+/// Names a staff member: 16 bytes the staff module draws at random.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StaffId([u8; 16]);
+
+impl StaffId {
+    /// Wraps 16 bytes.
+    pub const fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    /// The 16 bytes.
+    pub const fn as_bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
+}
+
+/// The staff member who signed a request, and the key id of their staff
+/// key.
+///
+/// A handler gets one only from a [`StaffRequest`], after the signature,
+/// the replay check, the standing of the key and of the staff member, and
+/// the permission were verified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct StaffCaller {
+    staff: StaffId,
+    key_id: KeyId,
+}
+
+impl StaffCaller {
+    /// A caller. Only a [`StaffRequestVerifier`] should create one.
+    pub fn new(staff: StaffId, key_id: KeyId) -> Self {
+        Self { staff, key_id }
+    }
+
+    /// The staff member.
+    pub fn staff(&self) -> StaffId {
+        self.staff
+    }
+
+    /// The key id of the staff key that signed.
+    pub fn key_id(&self) -> KeyId {
+        self.key_id
+    }
+}
+
+/// A future returned by [`StaffRequestVerifier::verify`].
+pub type StaffVerifyFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<StaffCaller, Problem>> + Send + 'a>>;
+
+/// Checks a staff request and accepts it at most once.
+///
+/// The staff module implements it. An implementation performs the checks
+/// of `docs/protocol/staff.md`, including the atomic replay step, and in
+/// that same step checks that the key and the staff member are current
+/// and that the staff member holds `permission`, if one is named. Once it
+/// returns `Ok`, the request has been accepted and a copy of it never will
+/// be.
+pub trait StaffRequestVerifier: Send + Sync + 'static {
+    /// Verifies `request` and returns who signed it, or the problem to
+    /// answer with.
+    fn verify<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        request: UnverifiedRequest<'a>,
+        permission: Option<Permission>,
+    ) -> StaffVerifyFuture<'a>;
+}
+
+/// The extractor for routes that require a staff request whose signer
+/// holds the permission `R` names.
+///
+/// It must be the last extractor of a handler, because it reads the body.
+/// The body is limited like every other body. If the state has no staff
+/// verifier, it answers 500 and logs an error, and lets nothing through.
+pub struct StaffRequest<R> {
+    caller: StaffCaller,
+    body: Bytes,
+    query: CanonicalQuery,
+    requirement: PhantomData<fn() -> R>,
+}
+
+impl<R> StaffRequest<R> {
+    /// The staff member who signed the request.
+    pub fn caller(&self) -> StaffCaller {
+        self.caller
+    }
+
+    /// The body, exactly the bytes whose hash the signature covers.
+    pub fn body(&self) -> &Bytes {
+        &self.body
+    }
+
+    /// The body parsed as JSON, as [`SignedRequest::json`](crate::SignedRequest::json).
+    ///
+    /// # Errors
+    ///
+    /// A 400 problem with the code `malformed` if the body is not JSON of
+    /// the expected shape.
+    pub fn json<T: DeserializeOwned>(&self) -> Result<T, Problem> {
+        json_body(&self.body)
+    }
+
+    /// The values of every query pair named `name`, decoded as the
+    /// signature covers them, in the order they were sent.
+    pub fn query_values<'a>(&'a self, name: &'a [u8]) -> impl Iterator<Item = &'a [u8]> + 'a {
+        self.query
+            .pairs()
+            .iter()
+            .filter(move |(n, _)| n == name)
+            .map(|(_, value)| value.as_slice())
+    }
+}
+
+impl<R> std::fmt::Debug for StaffRequest<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StaffRequest")
+            .field("caller", &self.caller)
+            .field("body_len", &self.body.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R: Requirement> FromRequest<AppState> for StaffRequest<R> {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let Some(verifier) = state.staff_verifier() else {
+            error!("a route requires a staff request, but the app has no staff verifier");
+            return Err(Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response());
+        };
+        let signable = SignableRequest::from_request(request, state).await?;
+        let unverified = signable.unverified();
+        let caller = verifier
+            .verify(state.pool(), unverified, R::PERMISSION)
+            .await
+            .map_err(signature_rejection)?;
+        // The verifier built the canonical form from this same raw query.
+        let query = CanonicalQuery::parse(unverified.query).map_err(|_| {
+            error!("a verified staff request has a query that does not parse");
+            Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response()
+        })?;
+        Ok(Self {
+            caller,
+            body: signable.body().clone(),
+            query,
+            requirement: PhantomData,
+        })
+    }
+}
