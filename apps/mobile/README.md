@@ -289,6 +289,7 @@ The viewer state, which the client core keeps to verify the account's own posts,
 - A month left out before the newest month the hub serves gets no line: with October served and November over without entries, only the page's sentence that a month nobody entered costs for is left out says so.
 - After "Show earlier months" by keyboard, focus falls to the page, since the new months replace the button, as in every list of the app. Moving it to the first new month's heading would keep the place.
 - The rate limit's wait is worked out once, when the sentence shows: "Try again in 2 minutes" does not count down, and "Try again" is offered at once, before the wait is over. Every screen that shows `problem.rateLimitedIn` does the same.
+- A refresh of the cost page with later pages on screen shows the newest page only, until the reader scrolls to the end again.
 - The cost page's introduction, its rule "Newest month first" and the sentence about what Whitespace does not record yet stand above the empty ledger too.
 - The browser suite runs in Chromium only, so Safari's storage rules and WebKit's keyboard handling are not checked in a browser yet.
 
