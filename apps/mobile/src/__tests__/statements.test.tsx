@@ -331,9 +331,9 @@ describe("a complaint", () => {
       for (const sentence of said)
         expect(await within(panel).findByText(sentence)).toBeOnTheScreen();
       expect(memory.complaints).toEqual([{ caseId: "9".repeat(32), explanation: REASONS }]);
-      expect(
-        screen.queryAllByLabelText(en["complaint.label"]).map((field) => field.props.value),
-      ).toEqual(kept ? [REASONS] : []);
+      const fields = screen.queryAllByLabelText(en["complaint.label"]);
+      expect(fields).toHaveLength(kept ? 1 : 0);
+      for (const field of fields) expect(field).toHaveProp("value", REASONS);
       expect(screen.queryAllByRole("button", complain)).toHaveLength(0);
     },
   );
