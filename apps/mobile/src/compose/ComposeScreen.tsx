@@ -160,7 +160,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   );
 
   // Where focus goes when the control that holds it leaves the screen or
-  // turns off: the table "Focus in the composer" of the README lists each
+  // turns off: the README's table "The composer by keyboard" lists each
   // case. Controls are named "add", "bar:<control>" for the action bar, and
   // "<photo key>:<control>", with "<photo key>:card" for a photo's card.
   const focusRefs = useRef(new Map<string, FocusTarget>());
@@ -175,9 +175,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     else focusRefs.current.set(name, view);
   };
   // On the web: whether the keyboard is in use in the action bar, and which
-  // photo's card holds focus. Keys and pointers are heard in the capture
-  // phase, before a control can stop them. Focus that falls to the page when its control
-  // leaves fires no event, so these still say where it was.
+  // photo's card holds focus. Focus that falls to the page when its control
+  // leaves fires no event, so these still say where it was. Keys and
+  // pointers are heard in the capture phase, before a control can stop them.
   const barKeyboard = useRef(false);
   const focusedPhoto = useRef<string | null>(null);
   useEffect(() => {
@@ -317,11 +317,8 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // Stop is there while no signed post exists; once one may be at the hub,
   // only sending it again or giving it up ("Edit the post") goes on.
   const signed = state.pending === "signed";
-  // Each control has a key of its own, so a control that takes another's
-  // place in the bar is a new element and not the old one turned off.
   const stop = (
     <PillButton
-      key="stop"
       ref={focusRef("bar:stop")}
       label={intl.formatMessage({ id: "compose.stop" })}
       onPress={() => draft.stop()}
@@ -329,7 +326,6 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   );
   const stopOrEdit = signed ? (
     <PillButton
-      key="edit"
       ref={focusRef("bar:edit")}
       label={intl.formatMessage({ id: "compose.edit" })}
       onPress={() => void draft.edit()}
@@ -344,7 +340,6 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     case "published":
       actions = (
         <PillButton
-          key="post"
           ref={focusRef("bar:post")}
           variant="primary"
           label={intl.formatMessage({ id: "compose.post" })}
@@ -358,7 +353,6 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         <>
           {!signed && stop}
           <PillButton
-            key="posting"
             variant="primary"
             label={intl.formatMessage({ id: "compose.posting" })}
             disabled
@@ -372,7 +366,6 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         <>
           {stopOrEdit}
           <PillButton
-            key="try"
             ref={focusRef("bar:try")}
             variant="primary"
             label={intl.formatMessage({
@@ -387,7 +380,6 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
       actions = (
         <>
           <PillButton
-            key="edit"
             ref={focusRef("bar:edit")}
             label={intl.formatMessage({ id: "compose.edit" })}
             disabled={state.pending === "none"}
@@ -395,7 +387,6 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           />
           {!givenUp(state.pending) && (
             <PillButton
-              key="send"
               ref={focusRef("bar:send")}
               variant="primary"
               label={intl.formatMessage({ id: "compose.sendAgain" })}
@@ -408,7 +399,6 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     case "checking":
       actions = (
         <PillButton
-          key="checking"
           variant="primary"
           label={intl.formatMessage({ id: "compose.checking" })}
           disabled
