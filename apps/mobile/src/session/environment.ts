@@ -3,6 +3,7 @@
 
 import { webDecoder } from "../images/webDecoder";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
+import { storedOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import { buildHubSettings, readHubConfig } from "./config";
 import type { SessionChannel, SessionEnvironment } from "./environment-types";
@@ -26,6 +27,7 @@ export function defaultEnvironment(): SessionEnvironment {
     store: new IndexedDbSecretStore(indexedDB),
     progress:
       typeof localStorage === "undefined" ? memoryProgress() : localStorageProgress(localStorage),
+    opened: storedOpened(typeof localStorage === "undefined" ? undefined : localStorage),
     hub: hub.config,
     fetch: timedFetch(),
     ...(typeof location !== "undefined" && { reload: () => location.reload() }),

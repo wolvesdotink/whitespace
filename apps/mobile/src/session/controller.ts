@@ -42,6 +42,7 @@ import {
   type PickedPhoto,
   preparePhoto,
 } from "../photos/prepare";
+import type { OpenedStorage } from "../stories/opened";
 import {
   checkBundle,
   EXPORT_MEDIA_TYPE,
@@ -258,6 +259,9 @@ export type Outcome<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly problem: Problem };
 
+/** An account of the story row, with the id of its newest live story. */
+export type StoryRowAccount = { readonly account: string; readonly newestStoryId: string };
+
 /** What a signed-in screen can ask the hub, as this account. */
 export interface AccountApi {
   /** The account id, 32 lowercase hex digits. */
@@ -346,10 +350,11 @@ export interface AccountApi {
   readStories(account: string, signal: AbortSignal): Promise<Outcome<AccountStories>>;
   /**
    * The accounts this account follows that have a live story, newest story
-   * first, in the hub's order. Signed. A hint: an account's stories show
-   * only after `readStories` verified them.
+   * first, in the hub's order, each with the id of its newest story.
+   * Signed. A hint: an account's stories show only after `readStories`
+   * verified them.
    */
-  readStoryRow(): Promise<Outcome<readonly string[]>>;
+  readStoryRow(): Promise<Outcome<readonly StoryRowAccount[]>>;
   /**
    * The time a story's end is compared with (`storyStopsAt`): the greater of
    * the device clock and the floor of the viewer state that verified the
@@ -392,6 +397,8 @@ export interface AccountApi {
   abandonPost(run: AbandonRun): Promise<Abandoned>;
   /** A new store of one pending post in memory, for this tab (`MemoryPendingStore`). */
   pendingStore(): MemoryPendingStore;
+  /** The ids of the stories this account opened on this device (`stories/opened.ts`). */
+  openedStorage(): OpenedStorage;
   /**
    * Picking photos and writing their copies, where the platform can: the
    * web build. The native builds have neither yet, and offer text alone.
@@ -562,6 +569,17 @@ export class SessionController {
   };
 
   #set(state: SessionState): void {
+    const before = this.#state;
+    // The opened stories go when this tab's session ends, however it ends:
+    // by its own sign-out or deletion, or by another tab's, which this tab
+    // hears of later and may have written after. From here on `live` is
+    // false for the session, so nothing writes them back.
+    if (
+      before.status === "signed_in" &&
+      !(state.status === "signed_in" && state.record === before.record)
+    ) {
+      this.#ready?.opened.clear(before.account);
+    }
     this.#state = state;
     for (const listener of this.#listeners) listener();
   }
@@ -1673,8 +1691,13 @@ export class SessionController {
       readStoryRow: async () => {
         const answer = await env.core.readFollowedStories({ client: hub });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const accounts = answer.accounts.map((entry) => entry.account);
-        return accounts.every(isAccountId)
+        const accounts = answer.accounts.map(
+          ({ account, newestStoryId }): StoryRowAccount => ({ account, newestStoryId }),
+        );
+        // A story id is a content id, as a post id is (stories protocol section 5).
+        return accounts.every(
+          (entry) => isAccountId(entry.account) && isPostId(entry.newestStoryId),
+        )
           ? { ok: true, value: accounts }
           : { ok: false, problem: { kind: "unexpected" } };
       },
@@ -1912,6 +1935,12 @@ export class SessionController {
       },
       abandonPost: (run) => env.core.abandonPost({ ...run, client: hub, clock: this.#clock(env) }),
       pendingStore: () => new env.core.MemoryPendingStore(),
+      openedStorage: () => {
+        const stored = env.opened.of(account);
+        // A session that ended writes nothing, so a late open cannot bring
+        // back what its end erased (`#set`).
+        return { read: stored.read, write: (ids) => live() && stored.write(ids) };
+      },
       deletePost: async (postId) => {
         const answer = await hub.delete("/posts/{post_id}", { path: { post_id: postId } });
         if (answer.ok) return { ok: true, value: null };

@@ -25,10 +25,11 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   const router = useRouter();
   const linkTo = useLinkTo();
   const theme = useTheme();
-  const { feed, images, likes, storyRow } = storesFor(api);
+  const { feed, images, likes, storyRow, opened } = storesFor(api);
   const focused = useIsFocused();
   const snapshot = useSnapshot(feed);
   const row = useSnapshot(storyRow);
+  const openedIds = useSnapshot(opened);
   const start = useRef<FocusTarget>(null);
   // Only a verified post can be liked: its id is the post the person reads.
   const likeable = useMemo(
@@ -100,12 +101,18 @@ export function FeedScreen({ api }: { api: AccountApi }) {
           <StoryRow
             testID="story-row"
             label={intl.formatMessage({ id: "storyRow.label" })}
-            items={row.shown.map(({ account, byline }) => {
+            items={row.shown.map(({ account, newestStoryId, byline }) => {
               const name = nameOf(byline, intl);
+              // The ring shows a new story to the eye only, so the name says it too.
+              const seen = openedIds.has(newestStoryId);
               return {
                 key: account,
                 name,
-                label: intl.formatMessage({ id: "storyRow.open" }, { name: isolate(name) }),
+                state: seen ? "opened" : "unopened",
+                label: intl.formatMessage(
+                  { id: seen ? "storyRow.open" : "storyRow.openNew" },
+                  { name: isolate(name) },
+                ),
               };
             })}
             onOpen={(account) => router.push(storiesHref(account))}

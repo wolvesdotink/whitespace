@@ -344,6 +344,23 @@ describe("two tabs on one channel", () => {
     expect(state).toMatchObject({ account: y });
   });
 
+  it("erases the opened stories a tab wrote after another tab's sign-out, once it hears of it", async () => {
+    const device = newDevice();
+    const hub = fakeHub(crypto);
+    const channels = memoryChannels();
+    const a = await tab(device, hub, { channel: channels.open() });
+    await a.create();
+    const b = await tab(device, hub, { channel: channels.open() });
+    const state = a.getState();
+    if (state.status !== "signed_in") throw new Error(`expected a session, got ${state.status}`);
+
+    await b.signOut();
+    // The channel delivers on a later turn: this tab still takes a write.
+    expect(state.api.openedStorage().write(new Set(["s1"]))).toBe(true);
+    await stateMatching(a, (s) => s.status === "signed_out");
+    expect(device.opened.of(state.account).read().size).toBe(0);
+  });
+
   it("tells the other tab as soon as a resume sent its creation", async () => {
     const device = newDevice();
     const hub = fakeHub(crypto);

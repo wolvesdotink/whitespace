@@ -277,7 +277,7 @@ describe("creating an account", () => {
     // The site's local storage was cleared, IndexedDB was not. A missing
     // step does not read as "done": the recovery screen comes again, and
     // the profile step ends on its own if the profile exists.
-    const cleared = { store: device.store, progress: memoryProgress() };
+    const cleared = { ...device, progress: memoryProgress() };
     const again = await start(cleared, hub);
     expect(signedIn(again.getState()).step).toBe("recovery");
     expect(cleared.progress.get(account)).toBe("recovery");
@@ -613,10 +613,14 @@ describe("signing out", () => {
     return { device, hub, controller, state: signedIn(controller.getState()) };
   }
 
-  it("signs out once the hub records it, and keeps the root key", async () => {
+  it("signs out once the hub records it, keeps the root key, and forgets the opened stories", async () => {
     const { device, hub, controller, state } = await signedInDevice();
     await state.api.readProfile();
+    state.api.openedStorage().write(new Set(["s1"]));
     await controller.signOut();
+    expect(device.opened.of(state.account).read().size).toBe(0);
+    // The ended session writes none again.
+    expect(state.api.openedStorage().write(new Set(["s2"]))).toBe(false);
     expect(controller.getState()).toEqual({
       status: "signed_out",
       record: state.record,

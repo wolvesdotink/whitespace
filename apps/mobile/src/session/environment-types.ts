@@ -7,6 +7,7 @@ import type * as Core from "@whitespace/crypto";
 import type { SecretStore } from "@whitespace/crypto";
 import type { ImageDecoder } from "../images/read";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
+import type { DeviceOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
 import type { ProgressStore } from "./progress";
@@ -94,6 +95,8 @@ export type SessionEnvironment =
       readonly loadCore: () => Promise<CryptoCore>;
       readonly store: SecretStore;
       readonly progress: ProgressStore;
+      /** The ids of the stories the signed-in account opened on this device. */
+      readonly opened: DeviceOpened;
       readonly hub: HubConfig;
       /** The transport for every hub request, with a timeout. */
       readonly fetch: FetchFunction;

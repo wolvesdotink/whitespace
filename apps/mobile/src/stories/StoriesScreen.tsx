@@ -36,7 +36,8 @@ const NONE: readonly Story[] = [];
  * the protocol's rule, also while it is on screen. Next, previous and
  * close are buttons; a tap on the end half of the story goes on, on the
  * start half back. After the last story the screen closes. Nothing is sent
- * when a story shows, and nothing about what was seen is kept.
+ * when a story shows. The device remembers that it was opened, for the
+ * story row's ring (`OpenedStories`).
  *
  * On the account's own stories, "Delete story" deletes the one on screen
  * after a question. The next story shows then, or the one before it, or
@@ -48,7 +49,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const leave = useLeave();
-  const { announcer } = storesFor(api);
+  const { announcer, opened } = storesFor(api);
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   // The story the person went to; `null` shows the first.
@@ -94,6 +95,11 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   // The first story becomes the chosen one, so its end is noticed too. A
   // story that stopped on screen gives way to the next, and says so.
   const shownId = story?.id;
+  // A story counts as opened once it is on screen: after the render that
+  // drew it was committed. Only this device keeps that.
+  useEffect(() => {
+    if (shownId !== undefined) opened.open(shownId);
+  }, [shownId, opened]);
   useEffect(() => {
     if (shownId === undefined || shownId === chosen) return;
     setChosen(shownId);

@@ -30,9 +30,12 @@ import {
   type PostComment,
   type PublicProfile,
   type Story,
+  type StoryRowAccount,
   storyStopsAt,
 } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { type KeyValue, storedOpened } from "../stories/opened";
+import { memoryStorage } from "./memoryStorage";
 
 export const OWN = "a".repeat(32);
 
@@ -44,6 +47,7 @@ type Method = Exclude<
   | "publishPost"
   | "abandonPost"
   | "pendingStore"
+  | "openedStorage"
   | "signComment"
   | "signStory"
   | "storyTime"
@@ -191,9 +195,15 @@ export function imagePost(
  */
 export function memoryApi(
   world: Partial<World> = {},
-  options: { readonly pageSize?: number; readonly photos?: PhotoKit } = {},
+  options: {
+    readonly pageSize?: number;
+    readonly photos?: PhotoKit;
+    /** The local storage of the opened stories; a new one in memory by default. */
+    readonly storage?: KeyValue;
+  } = {},
 ) {
   const pageSize = options.pageSize ?? 20;
+  const opened = storedOpened(options.storage ?? memoryStorage());
   const state: World = {
     profiles: world.profiles ?? new Map(),
     posts: world.posts ?? new Map(),
@@ -412,17 +422,25 @@ export function memoryApi(
     },
     readStoryRow: async () => {
       requests.push("GET /stories/following");
-      const answer = queued<readonly string[]>("readStoryRow");
+      const answer = queued<readonly StoryRowAccount[]>("readStoryRow");
       if (answer !== undefined) return answer;
-      // Followed accounts with a live story, newest story first.
-      const newest = (account: string) =>
-        Math.max(
-          ...(state.stories.get(account) ?? [])
-            .filter((story) => state.time < storyStopsAt(story))
-            .map((story) => story.publishedAt),
+      // Followed accounts with a live story, by their newest story.
+      const row = state.following.flatMap((account) => {
+        const live = (state.stories.get(account) ?? []).filter(
+          (story) => state.time < storyStopsAt(story),
         );
-      const accounts = state.following.filter((account) => Number.isFinite(newest(account)));
-      return { ok: true, value: accounts.sort((a, b) => newest(b) - newest(a)) };
+        const newest = live.reduce<Story | undefined>(
+          (last, story) =>
+            last === undefined || story.publishedAt > last.publishedAt ? story : last,
+          undefined,
+        );
+        return newest === undefined ? [] : [{ account, newest }];
+      });
+      row.sort((a, b) => b.newest.publishedAt - a.newest.publishedAt);
+      return {
+        ok: true,
+        value: row.map(({ account, newest }) => ({ account, newestStoryId: newest.id })),
+      };
     },
     storyTime: () => state.time,
     signStory: (text, language) => {
@@ -709,6 +727,7 @@ export function memoryApi(
       return { kind: "abandoned" };
     },
     pendingStore: () => new MemoryPendingStore(),
+    openedStorage: () => opened.of(OWN),
     ...(options.photos !== undefined && { photos: options.photos }),
     deletePost: async (postId) => {
       requests.push(`DELETE /posts/${postId}`);

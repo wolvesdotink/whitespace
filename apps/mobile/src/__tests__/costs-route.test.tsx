@@ -10,6 +10,7 @@ import { COSTS_PATH } from "../costs/routes";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
+import { storedOpened } from "../stories/opened";
 import { november, page } from "../testing/costs";
 import { ROUTES } from "../testing/routes";
 
@@ -35,6 +36,7 @@ const loading: SessionEnvironment = {
     replace: async () => false,
   },
   progress: memoryProgress(),
+  opened: storedOpened(undefined),
   hub: {
     baseUrl: "https://hub.example",
     hubRootKey: new Uint8Array(),
