@@ -868,11 +868,12 @@ async fn a_failure_counts_exactly_while_the_window_shows_the_reviewer_healthy(po
     let ada = site.writer(account(1), 1).await;
     let old = 7200;
     let mut minute = START / 60 + 100;
-    // A retry that passes: its verdict is not a 20th.
+    // A retry that passes, of a comment whose one failure counted: its
+    // verdict is not a 20th.
     let passing_retry = Beside {
         text: "Lovely light.",
         failed_reviews: 1,
-        counted_failures: 0,
+        counted_failures: 1,
         left: "published",
     };
     // A retry that fails again, of a comment whose one failure did not
