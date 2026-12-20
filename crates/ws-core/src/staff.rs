@@ -211,6 +211,9 @@ pub enum StaffAction {
     CaseRead,
     /// A moderator decided a moderation case, which closes it.
     CaseDecide,
+    /// A moderator's decision of a moderation case delists the media of
+    /// the removed post, which cannot be undone.
+    MediaDelist,
 }
 
 impl StaffAction {
@@ -224,6 +227,7 @@ impl StaffAction {
         StaffAction::RevokeMember,
         StaffAction::CaseRead,
         StaffAction::CaseDecide,
+        StaffAction::MediaDelist,
     ];
 
     /// The stable name of the action, as the log stores and answers it.
@@ -237,6 +241,7 @@ impl StaffAction {
             StaffAction::RevokeMember => "revoke_member",
             StaffAction::CaseRead => "case_read",
             StaffAction::CaseDecide => "case_decide",
+            StaffAction::MediaDelist => "media_delist",
         }
     }
 }
@@ -274,7 +279,9 @@ impl StaffAction {
             | StaffAction::SetRoles
             | StaffAction::RevokeKey
             | StaffAction::RevokeMember => Permission::ManageStaff,
-            StaffAction::CaseRead | StaffAction::CaseDecide => Permission::Moderate,
+            StaffAction::CaseRead | StaffAction::CaseDecide | StaffAction::MediaDelist => {
+                Permission::Moderate
+            }
         }
     }
 }

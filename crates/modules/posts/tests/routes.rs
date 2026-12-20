@@ -168,6 +168,7 @@ async fn remove(site: &Site, case: [u8; 16], id: &str, creator: &Creator) {
         case_id: case.iter().map(|b| format!("{b:02x}")).collect(),
         post_id: id.to_owned(),
         account: id_of(creator),
+        delist_media: false,
     };
     let mut tx = site
         .pool

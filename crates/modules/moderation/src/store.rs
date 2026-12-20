@@ -332,8 +332,14 @@ pub(crate) async fn read_case(
 /// What a removal rests on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Basis {
-    /// The ground `illegal`, with the law the moderator names.
-    Illegal(String),
+    /// The ground `illegal`, with the law the moderator names, and whether
+    /// the moderator chose to delist the media of the removed post.
+    Illegal {
+        /// The law the content breaks.
+        law: String,
+        /// Whether every object of the post's manifest is delisted.
+        delist_media: bool,
+    },
     /// The ground `guideline`, with the rule the content breaks.
     Guideline(Category),
 }
@@ -353,13 +359,24 @@ impl Ruling {
     pub(crate) fn columns(&self) -> (Outcome, Option<Ground>, Option<&str>, Option<Category>) {
         match self {
             Self::NoAction => (Outcome::NoAction, None, None, None),
-            Self::Removed(Basis::Illegal(law)) => {
+            Self::Removed(Basis::Illegal { law, .. }) => {
                 (Outcome::Removed, Some(Ground::Illegal), Some(law), None)
             }
             Self::Removed(Basis::Guideline(rule)) => {
                 (Outcome::Removed, Some(Ground::Guideline), None, Some(*rule))
             }
         }
+    }
+
+    /// Whether the decision delists the media of the removed post.
+    pub(crate) fn delists_media(&self) -> bool {
+        matches!(
+            self,
+            Self::Removed(Basis::Illegal {
+                delist_media: true,
+                ..
+            })
+        )
     }
 }
 
@@ -395,6 +412,7 @@ type DecisionRow = (
     Option<i64>,
     Vec<u8>,
     i64,
+    bool,
 );
 
 /// The decision of `case_id`, if a moderator decided it.
@@ -404,7 +422,7 @@ async fn decision_of(
 ) -> Result<Option<Decided>, Failure> {
     let row: Option<DecisionRow> = sqlx::query_as(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
-                staff, decided_at
+                staff, decided_at, delist_media
          FROM moderation.decisions WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -422,6 +440,7 @@ async fn decision_of(
         ends_at,
         staff,
         decided_at,
+        delist_media,
     )) = row
     else {
         return Ok(None);
@@ -436,8 +455,9 @@ async fn decision_of(
     let ruling = match (Outcome::parse(&outcome), ground, law, rule) {
         (Some(Outcome::NoAction), None, None, None) => Ruling::NoAction,
         (Some(Outcome::Removed), Some(Ground::Illegal), Some(law), None) => {
-            Ruling::Removed(Basis::Illegal(law))
+            Ruling::Removed(Basis::Illegal { law, delist_media })
         }
+        _ if delist_media => return Err(inconsistent()),
         (Some(Outcome::Removed), Some(Ground::Guideline), None, Some(rule)) => {
             Ruling::Removed(Basis::Guideline(rule))
         }
@@ -459,7 +479,8 @@ async fn decision_of(
 
 /// Decides the case `case_id` for `caller`: stores the decision, closes
 /// the case, publishes [`PostRemoved`] for a removal and appends the
-/// entry `case_decide` to the staff log, on one transaction. If the case
+/// entry `case_decide` to the staff log, and `media_delist` after it for a
+/// decision that delists the post's media, on one transaction. If the case
 /// is decided already, answers that decision when `caller` sent the same
 /// one, and refuses with `case_closed` otherwise, changing nothing.
 pub(crate) async fn decide(
@@ -493,9 +514,9 @@ pub(crate) async fn decide(
     let decided_at: i64 = sqlx::query_scalar(
         "INSERT INTO moderation.decisions
              (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
-              staff, decided_at)
+              staff, decided_at, delist_media)
          VALUES ($1, $2, $3, $4, $5, $6, $7, false, $8, $9,
-                 floor(extract(epoch FROM now()))::bigint)
+                 floor(extract(epoch FROM now()))::bigint, $10)
          RETURNING decided_at",
     )
     .bind(&case_id[..])
@@ -507,6 +528,7 @@ pub(crate) async fn decide(
     .bind(StartedBy::Report.as_str())
     .bind(Reach::Platform.as_str())
     .bind(&caller.staff().as_bytes()[..])
+    .bind(decision.ruling.delists_media())
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query("UPDATE moderation.cases SET state = $2 WHERE case_id = $1")
@@ -521,6 +543,7 @@ pub(crate) async fn decide(
                 case_id: hex(&case_id),
                 post_id: content.post_id.to_text(),
                 account: hex(content.author.as_bytes()),
+                delist_media: decision.ruling.delists_media(),
             };
             ws_core::publish(&mut tx, &event)
                 .await
@@ -532,6 +555,15 @@ pub(crate) async fn decide(
         resource: StaffResource::Case(case_id),
     };
     log.append(&mut tx, caller, entry).await?;
+    if decision.ruling.delists_media() {
+        // An entry of its own, so an auditor can count the delistings,
+        // which cannot be undone.
+        let entry = StaffLogEntry {
+            action: StaffAction::MediaDelist,
+            resource: StaffResource::Case(case_id),
+        };
+        log.append(&mut tx, caller, entry).await?;
+    }
     tx.commit().await?;
     Ok(Written::New(Decided {
         decision: decision.clone(),
