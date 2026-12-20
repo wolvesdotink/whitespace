@@ -163,7 +163,7 @@ describe("a month on the cost page", () => {
     expect(await screen.findByText("Costs, 2 entries")).toBeOnTheScreen();
   });
 
-  it("names what the hub does not measure yet, and never as zero", async () => {
+  it("names what Whitespace does not record yet, and never as zero", async () => {
     await renderCosts(serve(page([november()])));
     await screen.findByTestId("cost-month-2026-11");
     expect(screen.getByText(en["costs.notYet"])).toBeOnTheScreen();
