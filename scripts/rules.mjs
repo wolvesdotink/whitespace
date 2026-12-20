@@ -846,6 +846,7 @@ export const HOSTILE_CRATES = [
   "crates/ws-storage-http",
   "crates/ws-core",
   "crates/ws-imaging",
+  "crates/ws-reviewer-http",
 ];
 
 /** The block every hostile crate's lib.rs carries, verbatim. */

@@ -4196,6 +4196,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-reviewer-http"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "ws-core",
+]
+
+[[package]]
 name = "ws-rootkey"
 version = "0.1.0"
 dependencies = [
