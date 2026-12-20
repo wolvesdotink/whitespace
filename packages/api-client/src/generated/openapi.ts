@@ -3493,8 +3493,8 @@ export interface components {
         /** @description A post of the caller that a moderation decision withheld. */
         WithheldPostAnswer: components["schemas"]["PostAnswer"] & {
             /**
-             * @description The id of the case whose decision withholds the post, 32 lowercase
-             *     hex digits, as the statement of reasons names it.
+             * @description The id of the first case whose decision withheld the post, 32
+             *     lowercase hex digits, as its statement of reasons names it.
              */
             case_id: string;
         };

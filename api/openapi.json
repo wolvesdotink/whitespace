@@ -9496,7 +9496,7 @@
         "allOf": [
           {
             "$ref": "#/components/schemas/PostAnswer",
-            "description": "The post and the directory answers, as `GET /posts/{post_id}`\nserved them before the decision."
+            "description": "The members `GET /posts/{post_id}` answers for a published post,\nfrom the same code, as they stand now: after a decision that\ndelisted the media, `delisted` names every object."
           },
           {
             "type": "object",
@@ -9506,7 +9506,7 @@
             "properties": {
               "case_id": {
                 "type": "string",
-                "description": "The id of the case whose decision withholds the post, 32 lowercase\nhex digits, as the statement of reasons names it."
+                "description": "The id of the first case whose decision withheld the post, 32\nlowercase hex digits, as its statement of reasons names it."
               }
             }
           }

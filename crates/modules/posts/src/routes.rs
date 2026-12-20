@@ -201,12 +201,13 @@ pub struct PostAnswer {
 /// A post of the caller that a moderation decision withheld.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct WithheldPostAnswer {
-    /// The post and the directory answers, as `GET /posts/{post_id}`
-    /// served them before the decision.
+    /// The members `GET /posts/{post_id}` answers for a published post,
+    /// from the same code, as they stand now: after a decision that
+    /// delisted the media, `delisted` names every object.
     #[serde(flatten)]
     pub answer: PostAnswer,
-    /// The id of the case whose decision withholds the post, 32 lowercase
-    /// hex digits, as the statement of reasons names it.
+    /// The id of the first case whose decision withheld the post, 32
+    /// lowercase hex digits, as its statement of reasons names it.
     pub case_id: String,
 }
 
