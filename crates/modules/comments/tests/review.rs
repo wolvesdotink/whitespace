@@ -205,10 +205,11 @@ async fn an_outage_uses_up_no_comment_and_a_recovered_reviewer_answers_within_th
     assert_eq!(site.review().await, Round::default());
     site.set_time(now + OUTAGE_RETRY).await;
     assert_eq!(site.review().await, round(2, 0, 0));
-    assert_eq!(
-        site.page(post, "").await.comment_ids(),
-        [comment_id(&first), comment_id(&second)]
-    );
+    // Both were received in one second, so they are published by comment
+    // id.
+    let mut both = [comment_id(&first), comment_id(&second)];
+    both.sort();
+    assert_eq!(site.page(post, "").await.comment_ids(), both);
 }
 
 /// A comment whose reviews fail while the reviewer answers about other
@@ -428,6 +429,39 @@ async fn two_reviews_after_a_claim_ran_out_publish_the_comment_once(pool: sqlx::
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(positions, 1);
     // Reviewing again changes nothing.
+    assert_eq!(site.review().await, Round::default());
+}
+
+/// Only the holder of a comment's claim records a failure of its review:
+/// a worker whose claim ran out, and whose review then fails, changes
+/// nothing, so it cannot shorten or extend the newer claim, nor count a
+/// failure twice.
+#[sqlx::test(migrations = false)]
+async fn a_failure_after_the_claim_ran_out_records_nothing(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let envelope = ada.comment(post, "fail on this one.");
+    site.comment(ada.account, &envelope)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let mut gate = site.reviewer.gate();
+    let (first, second) = tokio::join!(site.review(), async {
+        gate.arrival().await;
+        site.set_time(START + LEASE).await;
+        let (second, ()) = tokio::join!(site.review(), async {
+            gate.arrival().await;
+            gate.open();
+        });
+        second
+    });
+    let mut rounds = [first, second];
+    rounds.sort_by_key(|r| r.failed);
+    assert_eq!(rounds, [round(0, 0, 1), round(0, 1, 0)]);
+    assert_eq!(site.state_of(ada.account, &envelope).await, "waiting");
+    // The newer claim's failure decides when it is due again.
+    site.set_time(START + LEASE + OUTAGE_RETRY - 1).await;
     assert_eq!(site.review().await, Round::default());
 }
 
