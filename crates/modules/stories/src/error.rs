@@ -8,98 +8,37 @@ use ws_protocol::post::PublishCode;
 
 /// A machine-readable error code, the `code` member of a problem: the
 /// codes of section 12 of `docs/protocol/stories.md` that a refusal of
-/// this module can carry, and the module's own codes.
+/// this module can carry, and the module's own codes. The README says
+/// when each is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Code {
-    /// `malformed`: a path, query or body that does not parse, or an
-    /// envelope or story that breaks the format.
+pub(crate) enum Code {
     Malformed,
-    /// `over_limit`: a language tag or extension list above its limit.
     OverLimit,
-    /// `unknown_version`: an envelope or payload version this hub does not
-    /// know.
     UnknownVersion,
-    /// `unknown_critical_extension`: a critical extension of unknown type.
     UnknownCriticalExtension,
-    /// `unsupported_algorithm`: a key or signature that is not ML-DSA-65,
-    /// or a content id with an unknown hash algorithm.
     UnsupportedAlgorithm,
-    /// `wrong_structure_type`: the envelope is not a story.
     WrongStructureType,
-    /// `unsupported_block`: the story's block is one this version cannot
-    /// show.
     UnsupportedBlock,
-    /// `wrong_signer`: the hub has no record of the story's signing key,
-    /// the key is not a device key of the request's account, or the hub
-    /// recorded its revocation at or before the receipt time.
     WrongSigner,
-    /// `bad_signature`: the story's signature does not verify.
     BadSignature,
-    /// `wrong_account`: the story names another account than the request.
     WrongAccount,
-    /// `not_yet_valid`: created at lies more than 300 seconds after the
-    /// hub clock.
     NotYetValid,
-    /// `expired`: created at lies 300 seconds or more before the hub
-    /// clock, or, for a retry, the story has ended.
     Expired,
-    /// `invalid_characters`: a text with a character the publish rule
-    /// refuses.
     InvalidCharacters,
-    /// `not_normalized`: a text not in NFC.
     NotNormalized,
-    /// `invalid_format`: a text with a space or line break at an end, or
-    /// too many line breaks in a row.
     InvalidFormat,
-    /// `cluster_too_long`: a grapheme cluster of too many code points.
     ClusterTooLong,
-    /// `too_long`: a text above 5000 grapheme clusters.
     TooLong,
-    /// `image_story_not_supported`: the story shows an image, and this hub
-    /// publishes text stories only. The module's own code.
     ImageStoryNotSupported,
-    /// `story_id_mismatch`: the story id in the path is not the content id
-    /// of the envelope in the body.
     StoryIdMismatch,
-    /// `story_deleted`: the story id was deleted and is never published
-    /// again.
     StoryDeleted,
-    /// `story_not_found`: no story of the caller has this id.
     StoryNotFound,
-    /// `account_deleted`: the hub deleted the account the request acts
-    /// for.
     AccountDeleted,
 }
 
 impl Code {
-    /// Every code, for tests and documentation.
-    pub const ALL: [Self; 22] = [
-        Self::Malformed,
-        Self::OverLimit,
-        Self::UnknownVersion,
-        Self::UnknownCriticalExtension,
-        Self::UnsupportedAlgorithm,
-        Self::WrongStructureType,
-        Self::UnsupportedBlock,
-        Self::WrongSigner,
-        Self::BadSignature,
-        Self::WrongAccount,
-        Self::NotYetValid,
-        Self::Expired,
-        Self::InvalidCharacters,
-        Self::NotNormalized,
-        Self::InvalidFormat,
-        Self::ClusterTooLong,
-        Self::TooLong,
-        Self::ImageStoryNotSupported,
-        Self::StoryIdMismatch,
-        Self::StoryDeleted,
-        Self::StoryNotFound,
-        Self::AccountDeleted,
-    ];
-
     /// The code as it appears in the `code` member of a problem.
-    pub const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Malformed => "malformed",
             Self::OverLimit => "over_limit",
@@ -131,7 +70,7 @@ impl Code {
     /// not hold up 403, a story that verifies but breaks a rule of
     /// publishing or of time 422, a deleted story id 409, an unknown story
     /// 404 and a deleted account 410.
-    pub const fn status(self) -> StatusCode {
+    pub(crate) const fn status(self) -> StatusCode {
         match self {
             Self::Malformed
             | Self::OverLimit

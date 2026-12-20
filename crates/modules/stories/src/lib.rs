@@ -56,7 +56,6 @@ use ws_core::{
     AccountExport, AppState, CancellationToken, Migration, Module, Subscription, Task, TaskExit,
 };
 
-pub use error::Code;
 pub use routes::{
     BODY_LIMIT_BYTES, NewStory, StoryDirectory, StoryOrder, StoryPage, StoryPublished, StoryView,
 };
