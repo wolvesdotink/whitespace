@@ -208,7 +208,7 @@ Rejected alternatives: the hub signs the post on the creator's behalf, which wou
 | 34 | reserved: story | device key | ML-DSA-65 | `whitespace/posts/v1/story` |
 | 35 | reserved: post deletion | device key | ML-DSA-65 | `whitespace/posts/v1/post-deletion` |
 
-Codes 32 to 47 are for this document. Version 1 defines codes 32 and 33 and reserves 34 and 35. No other protocol may use a context string that starts with `whitespace/posts/`. Storage section 6.5, identity section 7.3 and directory section 5.2 list the other codes.
+Codes 32 to 47 are for this document. Version 1 defines codes 32 and 33 and reserves 34 and 35. No other protocol may use a context string that starts with `whitespace/posts/`. Storage section 6.5, identity section 7.3, directory section 5.2 and comments section 6.2 list the other codes.
 
 The signed message, the parsing of the envelope and the order of its checks are those of storage section 6.2. The verifier knows that it expects type 32 or 33 from what it does, never from the message. Signers SHOULD sign in the hedged mode of FIPS 204, and verifiers MUST accept both modes (storage section 6.3).
 

@@ -106,6 +106,11 @@ pub const MAX_POST_TEXT_CLUSTERS: usize = 5000;
 /// limit, like [`MAX_POST_TEXT_CLUSTERS`].
 pub const MAX_ALT_TEXT_CLUSTERS: usize = 1500;
 
+/// Most grapheme clusters in the text of one comment. Not a parser limit:
+/// the hub checks it before it accepts a comment, see section 8 of
+/// `docs/protocol/comments.md`.
+pub const MAX_COMMENT_TEXT_CLUSTERS: usize = 2000;
+
 /// Most code points in one grapheme cluster of a post's text. Not a parser
 /// limit, like [`MAX_POST_TEXT_CLUSTERS`].
 pub const MAX_CLUSTER_CHARS: usize = 16;
