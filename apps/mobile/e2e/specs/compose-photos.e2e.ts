@@ -518,6 +518,14 @@ test("the frame choices work by keyboard, and each photo's buttons name their ph
   await page.keyboard.press("Escape");
   await expect(frames).toHaveCount(0);
   await expect.poll(focusedName).toBe("Frame of photo 1");
+
+  // Escape closes them also with focus still on "Frame".
+  await page.keyboard.press("Enter");
+  await expect(frame).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(frames).toHaveCount(0);
+  await expect(frame).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(focusedName).toBe("Frame of photo 1");
 });
 
 /** `count` different photos of several shapes, drawn in code. */

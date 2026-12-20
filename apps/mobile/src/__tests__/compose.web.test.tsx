@@ -169,6 +169,52 @@ describe("focus", () => {
     expect(document.activeElement).toBe(frame);
   });
 
+  it("closes the choices on Escape from Frame, and calls Frame expanded only while they show", async () => {
+    // The first two copies are ready at once; the next waits for `ready`.
+    const quick = quickKit();
+    let made = 0;
+    let ready = () => {};
+    const held = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const kit: PhotoKit = {
+      pick: quick.pick,
+      prepare: async (source, aspect) => {
+        made += 1;
+        if (made > 2) await held;
+        return quick.prepare(source, aspect);
+      },
+    };
+    const memory = memoryApi({}, { photos: kit });
+    await show(memory);
+    await press(await findButton(en["compose.addPhotos"]));
+    const first = document.querySelector<HTMLElement>('[data-testid="compose-photo-1"]');
+    if (first === null) throw new Error("no photo");
+    const frame = await findButton(en["compose.photo.frame"], first);
+    const choices = () => document.querySelector('[data-testid="compose-frames-1"]');
+
+    await press(frame);
+    expect(choices()).not.toBeNull();
+    expect(frame.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => frame.focus());
+    await act(async () => {
+      frame.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(choices()).toBeNull();
+    expect(frame.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(frame);
+
+    // While the new copy is made, Frame opens nothing and says so.
+    await press(frame);
+    await press(await findButton("1:1", first));
+    await press(frame);
+    expect(choices()).toBeNull();
+    expect(frame.getAttribute("aria-expanded")).toBe("false");
+    ready();
+    await findButton("1:1", first);
+    expect(frame.getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("puts each description right after its photo in the reading order", async () => {
     const memory = memoryApi({}, { photos: quickKit() });
     await show(memory);

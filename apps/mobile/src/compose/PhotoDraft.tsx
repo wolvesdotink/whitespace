@@ -63,16 +63,17 @@ export function PhotoDraft({
   const theme = useTheme();
   const [framing, setFraming] = useState(false);
   const frameRef = useRef<ComponentRef<typeof Pressable>>(null);
-  const framesRef = useRef<ComponentRef<typeof View>>(null);
+  const controlsRef = useRef<ComponentRef<typeof View>>(null);
   // Closes the choices and gives focus back to "Frame", which opened them.
   const closeFrames = useCallback(() => {
     setFraming(false);
     focus(frameRef.current);
   }, []);
-  // On the web, Escape closes the choices, as it closes any disclosure.
+  // On the web, Escape closes the choices, as it closes any disclosure,
+  // with focus on "Frame" or on a choice.
   useEffect(() => {
-    const group = webElement(framesRef.current);
-    if (!framing || group === null) return;
+    const group = webElement(controlsRef.current);
+    if (!framing || !editable || group === null) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -80,8 +81,10 @@ export function PhotoDraft({
     };
     group.addEventListener("keydown", onKey);
     return () => group.removeEventListener("keydown", onKey);
-  }, [framing, closeFrames]);
+  }, [framing, editable, closeFrames]);
   const { copy } = photo;
+  // The choices show once a copy is ready; until then "Frame" is not expanded.
+  const framesShown = framing && copy.kind === "ready";
   const position = intl.formatMessage({ id: "compose.photo.position" }, { place, photos: of });
   const ratio = copy.kind === "ready" ? ratioOf(copy.aspect) : 1;
   const label =
@@ -124,13 +127,13 @@ export function PhotoDraft({
         {...(altError !== undefined && { error: altError })}
       />
       {editable && (
-        <View style={{ gap: theme.space.sm }}>
+        <View ref={controlsRef} style={{ gap: theme.space.sm }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             <PillButton
               ref={frameRef}
               label={intl.formatMessage({ id: "compose.photo.frame" })}
               accessibleName={intl.formatMessage({ id: "compose.photo.frameName" }, { place })}
-              expanded={framing}
+              expanded={framesShown}
               // Never disabled: focus comes back here after a choice, while
               // the new copy is made, and a disabled button loses it on the
               // web. The choices show once a copy is ready.
@@ -158,9 +161,8 @@ export function PhotoDraft({
               onPress={onRemove}
             />
           </View>
-          {framing && copy.kind === "ready" && (
+          {framesShown && (
             <View
-              ref={framesRef}
               testID={`compose-frames-${place}`}
               role="group"
               aria-label={intl.formatMessage({ id: "compose.photo.frameGroup" }, { position })}
