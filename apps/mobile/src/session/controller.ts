@@ -149,9 +149,23 @@ export type CommentsPage = {
 export type OwnComment = {
   readonly id: string;
   readonly text: string;
-  readonly state: Exclude<CommentState, "published">;
-  /** Why the reviewer sent it back or held it; `null` in the other states. */
+  /** `unknown` for a state this build does not know, as a later hub may send. */
+  readonly state: Exclude<CommentState, "published"> | "unknown";
+  /**
+   * Why the reviewer sent it back or held it; `null` in the other states
+   * and for a reason this build does not know.
+   */
   readonly reason: CommentReason | null;
+};
+
+/**
+ * The own comments under a post that are not published, and whether the
+ * hub listed any, under this post or another, that did not open with this
+ * device's key, as one another device of the account signed.
+ */
+export type OwnComments = {
+  readonly comments: readonly OwnComment[];
+  readonly failed: boolean;
 };
 
 /** A comment signed on this device, or why the client core did not sign it. */
@@ -285,10 +299,11 @@ export interface AccountApi {
   /**
    * The account's own comments under the post `postId` that are not
    * published, newest first. The hub lists them for every post at once,
-   * so this reads each page of that list and keeps the ones under this
-   * post. A comment that does not open with this device's key is left out.
+   * so this reads each page of that list, up to `OWN_COMMENTS_PAGES`, and
+   * keeps the ones under this post. A comment that does not open with this
+   * device's key is left out and sets `failed`.
    */
-  readOwnComments(postId: string, signal: AbortSignal): Promise<Outcome<readonly OwnComment[]>>;
+  readOwnComments(postId: string, signal: AbortSignal): Promise<Outcome<OwnComments>>;
   /**
    * The post the composer holds as a new pending post (`preparePost` of
    * `@whitespace/crypto`), or, given `from`, as the next value of that one
@@ -1640,14 +1655,17 @@ export class SessionController {
         return { ok: false, problem: problemOf(answer.error, "signed") };
       },
       readOwnComments: async (postId, signal) => {
-        if (!isPostId(postId)) return { ok: true, value: [] };
+        if (!isPostId(postId)) return { ok: true, value: { comments: [], failed: false } };
         const session = this.#session;
         if (!live() || session === undefined || session.accountText !== account) {
           return { ok: false, problem: { kind: "unexpected" } };
         }
         const own: OwnComment[] = [];
+        let failed = false;
         let cursor: string | null = null;
-        do {
+        for (let pages = 0; ; pages += 1) {
+          // A hub that never ends the list gets no more requests than this.
+          if (pages === OWN_COMMENTS_PAGES) return { ok: false, problem: { kind: "server" } };
           const page: CommentPage<CryptoOwnComment> = await env.core.readOwnComments({
             client: hub,
             session,
@@ -1657,13 +1675,20 @@ export class SessionController {
             ...(cursor !== null && { cursor }),
           });
           if (!page.ok) return { ok: false, problem: problemOf(page.error, "signed") };
+          failed ||= page.failed > 0;
           for (const { comment, state, reason } of page.comments) {
             if (comment.postIdText !== postId || state === "published") continue;
-            own.push({ id: comment.commentIdText, text: comment.text, state, reason });
+            own.push({
+              id: comment.commentIdText,
+              text: comment.text,
+              // The state and the reason are the hub's unsigned word.
+              state: isKnown(OWN_STATES, state) ? state : "unknown",
+              reason: reason !== null && isKnown(REASONS, reason) ? reason : null,
+            });
           }
           cursor = page.nextCursor;
-        } while (cursor !== null);
-        return { ok: true, value: own };
+          if (cursor === null) return { ok: true, value: { comments: own, failed } };
+        }
       },
       readLikers: async (postId, cursor) => {
         if (!isPostId(postId)) return { ok: true, value: null };
@@ -2391,6 +2416,34 @@ export function isPostId(value: string): boolean {
 
 /** The largest page of `GET /comments/mine` (comments README), so a long list takes fewest requests. */
 const OWN_COMMENTS_PAGE = 50;
+
+/**
+ * The most pages of `GET /comments/mine` one read of the own comments
+ * takes, 1000 comments that are not published; a longer list is an error.
+ */
+export const OWN_COMMENTS_PAGES = 20;
+
+/** The states of an own comment that is not published, which this build shows in words. */
+const OWN_STATES: Record<Exclude<CommentState, "published">, true> = {
+  waiting: true,
+  rephrase: true,
+  held: true,
+  unreviewable: true,
+  hidden: true,
+};
+
+/** The reasons this build shows in words (comments protocol section 11.1). */
+const REASONS: Record<CommentReason, true> = {
+  personal_attack: true,
+  mockery: true,
+  demeaning_language: true,
+  threat: true,
+  sexual_remark: true,
+};
+
+function isKnown<K extends string>(known: Record<K, true>, value: string): value is K {
+  return Object.hasOwn(known, value);
+}
 
 /** The most post ids one `GET /social/post-likes` may name (social README). */
 export const MAX_LIKES_READ = 50;

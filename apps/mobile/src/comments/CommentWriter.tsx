@@ -13,13 +13,33 @@ import { storesFor } from "../state/accountStores";
 
 /**
  * Where sending stands. `kept` is the comment signed for the text in the
- * field, held after a send that did not end in the hub's yes: the hub may
- * hold it, so "Try again" sends the same bytes, which name the same
- * comment. A change of the text drops it.
+ * field, held after a send that did not end in the hub's yes and that a
+ * retry may still change: the hub may hold it, so "Try sending again"
+ * sends the same bytes, which name the same comment. A change of the text
+ * drops it.
  */
 type Sending =
   | { readonly kind: "open"; readonly problem: Problem | null; readonly kept: SignedComment | null }
   | { readonly kind: "sending" };
+
+/**
+ * Whether sending the same signed comment again may end otherwise: after
+ * no answer, a failure of the hub or a limit. Any other refusal holds for
+ * the same bytes, such as the hub's text rules, a post that is gone or a
+ * comment signed with a clock ahead of the hub's, so the next send signs
+ * anew.
+ */
+function retryMayHelp(problem: Problem): boolean {
+  switch (problem.kind) {
+    case "unreachable":
+    case "server":
+    case "rate_limited":
+    case "too_many_waiting":
+      return true;
+    default:
+      return false;
+  }
+}
 
 /**
  * The field and the send control of the comments screen. The text lives
@@ -82,7 +102,7 @@ export function CommentWriter({
     setSending({ kind: "sending" });
     const answer = await api.sendComment(comment, signal);
     if (signal.aborted) return;
-    if (!answer.ok) return fail(answer.problem, comment);
+    if (!answer.ok) return fail(answer.problem, retryMayHelp(answer.problem) ? comment : null);
     landing.current = field.current;
     setText("");
     setSending({ kind: "open", problem: null, kept: null });
@@ -130,7 +150,7 @@ export function CommentWriter({
               sending.kind === "sending"
                 ? "comments.sending"
                 : kept
-                  ? "common.tryAgain"
+                  ? "comments.sendAgain"
                   : "comments.send",
           })}
           disabled={

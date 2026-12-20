@@ -68,16 +68,19 @@ it("lists a comment the reviewer sent back among the account's own, with its rea
   while (true) {
     const own = await api.readOwnComments(postId, signal);
     if (!own.ok) throw new Error(own.problem.kind);
-    expect(own.value).toHaveLength(1);
-    if (own.value[0]?.state !== "waiting") {
-      expect(own.value).toEqual([
-        {
-          id: comment.commentIdText,
-          text: "Answering myself.",
-          state: "rephrase",
-          reason: "mockery",
-        },
-      ]);
+    expect(own.value.comments).toHaveLength(1);
+    if (own.value.comments[0]?.state !== "waiting") {
+      expect(own.value).toEqual({
+        comments: [
+          {
+            id: comment.commentIdText,
+            text: "Answering myself.",
+            state: "rephrase",
+            reason: "mockery",
+          },
+        ],
+        failed: false,
+      });
       break;
     }
     if (++tries > 100) throw new Error("the comment was not reviewed");
@@ -86,8 +89,11 @@ it("lists a comment the reviewer sent back among the account's own, with its rea
   // Another post's list holds none of it.
   expect(await api.readOwnComments(await publishText(api, "Another post."), signal)).toEqual({
     ok: true,
-    value: [],
+    value: { comments: [], failed: false },
   });
   expect(await api.deleteComment(comment.commentIdText)).toEqual({ ok: true, value: null });
-  expect(await api.readOwnComments(postId, signal)).toEqual({ ok: true, value: [] });
+  expect(await api.readOwnComments(postId, signal)).toEqual({
+    ok: true,
+    value: { comments: [], failed: false },
+  });
 });

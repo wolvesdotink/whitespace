@@ -23,6 +23,7 @@ import {
   isPostId,
   type Outcome,
   type OwnComment,
+  type OwnComments,
   type OwnProfile,
   type PhotoKit,
   type Post,
@@ -444,9 +445,12 @@ export function memoryApi(
     },
     readOwnComments: async (postId) => {
       requests.push("GET /comments/mine");
-      const answer = queued<OwnComment[]>("readOwnComments");
+      const answer = queued<OwnComments>("readOwnComments");
       if (answer !== undefined) return answer;
-      return { ok: true, value: [...(state.ownComments.get(postId) ?? [])] };
+      return {
+        ok: true,
+        value: { comments: [...(state.ownComments.get(postId) ?? [])], failed: false },
+      };
     },
     preparePost: (post, from) => {
       if (from !== null && (from.abandoned || from.post !== null)) {

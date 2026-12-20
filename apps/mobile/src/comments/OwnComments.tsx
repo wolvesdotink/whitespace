@@ -1,17 +1,17 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Panel, Text, useTheme } from "@whitespace/ui";
+import { Notice, Panel, Text, useTheme } from "@whitespace/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { PostMenu } from "../profile/PostMenu";
-import type { AccountApi, OwnComment } from "../session/controller";
+import type { AccountApi, OwnComments as Own, OwnComment } from "../session/controller";
 import type { Problem } from "../session/problems";
 
 /** The account's own comments under a post that are not published, as the hub last listed them. */
 export type OwnCommentsState =
   | { readonly kind: "loading" }
-  | { readonly kind: "ready"; readonly comments: readonly OwnComment[] }
+  | ({ readonly kind: "ready" } & Own)
   | { readonly kind: "error"; readonly problem: Problem };
 
 const STATES: Record<OwnComment["state"], MessageId> = {
@@ -20,6 +20,7 @@ const STATES: Record<OwnComment["state"], MessageId> = {
   held: "comments.state.held",
   unreviewable: "comments.state.unreviewable",
   hidden: "comments.state.hidden",
+  unknown: "comments.state.unknown",
 };
 
 const REASONS: Record<NonNullable<OwnComment["reason"]>, MessageId> = {
@@ -33,12 +34,14 @@ const REASONS: Record<NonNullable<OwnComment["reason"]>, MessageId> = {
 /**
  * The own comments under `post` that are not published. The screen owns
  * them for as long as it is open: read when it opens and by `reload`, as
- * after a send; `remove` takes out one the hub deleted. An answer to a
- * read that a newer read replaced is dropped.
+ * after a send; `remove` takes out one the hub deleted, also from the
+ * answer of every read, so a read that was under way does not bring it
+ * back. An answer to a read that a newer read replaced is dropped.
  */
 export function useOwnComments(api: AccountApi, post: string, signal: AbortSignal) {
   const [state, setState] = useState<OwnCommentsState>({ kind: "loading" });
   const reads = useRef(0);
+  const deleted = useRef(new Set<string>());
   const reload = useCallback(async () => {
     reads.current += 1;
     const read = reads.current;
@@ -46,7 +49,11 @@ export function useOwnComments(api: AccountApi, post: string, signal: AbortSigna
     if (read !== reads.current || signal.aborted) return;
     setState(
       answer.ok
-        ? { kind: "ready", comments: answer.value }
+        ? {
+            kind: "ready",
+            comments: answer.value.comments.filter((comment) => !deleted.current.has(comment.id)),
+            failed: answer.value.failed,
+          }
         : { kind: "error", problem: answer.problem },
     );
   }, [api, post, signal]);
@@ -54,10 +61,10 @@ export function useOwnComments(api: AccountApi, post: string, signal: AbortSigna
     void reload();
   }, [reload]);
   const remove = useCallback((id: string) => {
-    reads.current += 1;
+    deleted.current.add(id);
     setState((current) =>
       current.kind === "ready"
-        ? { kind: "ready", comments: current.comments.filter((comment) => comment.id !== id) }
+        ? { ...current, comments: current.comments.filter((comment) => comment.id !== id) }
         : current,
     );
   }, []);
@@ -65,9 +72,10 @@ export function useOwnComments(api: AccountApi, post: string, signal: AbortSigna
 }
 
 /**
- * The own comments that others do not see, each with its state in words
- * and, for one sent back or held, the reason's sentence. Each has the menu
- * that deletes it.
+ * The own comments that others do not see, under a heading, each with its
+ * state in words and, for one sent back or held, the reason's sentence.
+ * Each has the menu that deletes it. When the hub listed own comments that
+ * did not open on this device, a sentence says so, without a number.
  */
 export function OwnComments({
   state,
@@ -92,12 +100,18 @@ export function OwnComments({
         />
       );
     case "ready":
-      if (state.comments.length === 0) return null;
+      if (state.comments.length === 0 && !state.failed) return null;
       return (
         <View style={{ gap: theme.space.md }} testID="own-comments">
-          <Text variant="caption" tone="muted">
+          <Text variant="caption" tone="muted" level={2}>
             {intl.formatMessage({ id: "comments.ownRule" })}
           </Text>
+          {state.failed && (
+            <Notice
+              testID="own-comments-failed"
+              text={intl.formatMessage({ id: "comments.ownFailed" })}
+            />
+          )}
           {state.comments.map((comment) => (
             <Panel key={comment.id} gap="sm" testID="own-comment">
               <View

@@ -185,7 +185,7 @@ export function CommentsScreen({ api, post }: { api: AccountApi; post: string })
   const ownShown: OwnCommentsState =
     own.state.kind === "ready"
       ? {
-          kind: "ready",
+          ...own.state,
           comments: own.state.comments.filter(
             (comment) => !snapshot.items.some((entry) => entry.id === comment.id),
           ),

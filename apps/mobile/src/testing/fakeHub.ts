@@ -203,6 +203,9 @@ export function fakeHub(
           directory: { key_standings: [], hub_key_certificates: [] },
           next_cursor: null,
         });
+      // The account has no comments of its own, unless a test queues a page.
+      case "GET /comments/mine":
+        return answer(200, { comments: [], next_cursor: null });
       case "GET /profiles/by-account/{account}": {
         const profile = profiles.get(pathname.split("/")[3] ?? "");
         return profile === undefined
