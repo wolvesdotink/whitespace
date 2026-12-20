@@ -19,7 +19,10 @@
 //! [`DirectoryState::verify_published_story`](crate::directory::DirectoryState::verify_published_story),
 //! the one entry point for a viewer, which follows section 9 of the
 //! specification step by step with [`PublishedStory::verify_bytes`]. No
-//! other call verifies a story, so no caller can run part of the checks.
+//! other call verifies a story for a viewer, so no viewer can run part of
+//! the checks. The hub verifies a story before it publishes it with
+//! [`Signed::verify_for_publication`](crate::envelope::Signed), which runs
+//! the same steps against the record it is about to sign.
 //!
 //! ```
 //! use ws_crypto::{SignatureAlgorithm, SigningKey};
@@ -74,8 +77,9 @@
 //! - Show only the original the image names, under the display and
 //!   delisting rules of the storage protocol.
 //! - On the hub, check the publish rules of section 10 of the
-//!   specification, and sign a record only for a story its account asked
-//!   to publish in a signed request.
+//!   specification ([`Story::check_publishable`] among them), and sign a
+//!   record only for a story its account asked to publish in a signed
+//!   request.
 
 use ws_crypto::SigningKey;
 
@@ -84,13 +88,17 @@ use crate::{
     codec::{Reader, Writer},
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     ids::check_not_future,
-    limits::{MAX_CLOCK_SKEW_SECS, MAX_STORY_PUBLISH_DELAY_SECS, STORY_LIFETIME_SECS},
+    limits::{
+        MAX_ALT_TEXT_CLUSTERS, MAX_CLOCK_SKEW_SECS, MAX_POST_TEXT_CLUSTERS,
+        MAX_STORY_PUBLISH_DELAY_SECS, STORY_LIFETIME_SECS,
+    },
     manifest::VerifiedManifest,
     object::{Extension, read_extensions, write_extensions},
     post::{
-        AspectRatio, Block, DirectoryAnswers, ImageBlock, LanguageTag, Publication,
-        SignedPublication, TextBlock, VerifiedPublication,
+        AspectRatio, Block, DirectoryAnswers, ImageBlock, LanguageTag, Publication, PublishCode,
+        Receipts, SignedPublication, TextBlock, VerifiedPublication,
         payload::{check_media, read_language, write_language},
+        text::check_publishable,
     },
 };
 
@@ -248,6 +256,30 @@ impl Story {
     /// [`MAX_PAYLOAD_LEN`](crate::limits::MAX_PAYLOAD_LEN).
     pub fn to_payload_bytes(&self) -> Result<Vec<u8>, Error> {
         envelope::payload_bytes(self)
+    }
+
+    /// Checks step 3 of section 10 of the specification, which the hub
+    /// runs on a story that verified: the publish rule of the posts
+    /// specification (section 9.1) on the text or the alt text, then
+    /// [`PublishCode::TooLong`] for a text of more than
+    /// [`MAX_POST_TEXT_CLUSTERS`] or an alt text of more than
+    /// [`MAX_ALT_TEXT_CLUSTERS`] grapheme clusters (posts section 9.5).
+    ///
+    /// A viewer never calls it: the rule depends on the Unicode version,
+    /// and a viewer shows every story that verifies.
+    ///
+    /// # Errors
+    ///
+    /// The first rule that fails.
+    pub fn check_publishable(&self) -> Result<(), PublishCode> {
+        let (text, limit) = match &self.content {
+            StoryContent::Text(text) => (Some(text.text()), MAX_POST_TEXT_CLUSTERS),
+            StoryContent::Image { image, .. } => (image.alt_text(), MAX_ALT_TEXT_CLUSTERS),
+        };
+        match text.map(check_publishable).transpose()? {
+            Some(clusters) if clusters > limit => Err(PublishCode::TooLong),
+            Some(_) | None => Ok(()),
+        }
     }
 
     /// Signs the story with a creator device key.
@@ -436,48 +468,109 @@ impl PublishedStory {
         if ContentId::of(story) != fields.post() {
             return Err(Error::PublicationMismatch);
         }
-        let signed = SignedStory::from_bytes(story)?;
-        let signer = directory
-            .device_key(&signed.signer_key_id())
-            .ok_or(Error::WrongSigner)?;
-        if signer.account() != fields.account() {
-            return Err(Error::WrongSigner);
-        }
-        signer.check_received(fields.received_at())?;
-        let contents = envelope::open_with(&signed, Ok(signer.key()))?;
-        if contents.account != fields.account() {
-            return Err(Error::WrongAccount);
-        }
-        let received_manifest = fields.manifest();
-        if received_manifest.map(|(id, _)| id) != contents.manifest() {
-            return Err(Error::PublicationMismatch);
-        }
-        check_not_future(contents.created_at, now)?;
-        // The hub publishes a story only while it is fresh, so a record
-        // signed again with a later publication time cannot keep it live.
-        if fields.published_at()
-            >= contents
-                .created_at
-                .saturating_add(MAX_STORY_PUBLISH_DELAY_SECS)
-        {
-            return Err(Error::Expired);
-        }
-        let manifest = check_media(
-            contents.manifest(),
-            contents.account,
-            contents.image(),
-            true,
+        let (story, manifest) = verify_story(
+            &SignedStory::from_bytes(story)?,
+            fields,
             directory,
             manifest,
-            received_manifest.map(|(_, at)| at),
             now,
         )?;
         Ok(Self {
-            story: Verified::new(signed, contents),
+            story,
             publication,
             manifest,
         })
     }
+}
+
+impl Signed<Story> {
+    /// The manifest id the story's payload names, read without checking
+    /// the signature or the signer: `None` for a text story.
+    ///
+    /// For a hub that publishes only some kinds of story and tells the
+    /// creator so before it verifies. Nothing else may rest on this
+    /// answer.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WrongStructureType`] and the payload errors of section 7.
+    pub fn unverified_manifest(&self) -> Result<Option<ContentId>, Error> {
+        Ok(envelope::read_unverified(self)?.manifest())
+    }
+
+    /// Step 1 of section 10 of the specification, for the hub before it
+    /// publishes the story: steps 5 to 12 of section 9, with the
+    /// publication request's `account` in place of the record's, the
+    /// receipt times the hub records for the story and its manifest in
+    /// `receipts`, the publication time `published_at` it is about to
+    /// sign, `directory` from
+    /// [`DirectoryAnswers::from_hub_records`] with its own record of each
+    /// signing key, and its own clock as `now`.
+    ///
+    /// The hub then runs the rest of section 10, among them
+    /// [`Story::check_publishable`], and signs the record.
+    ///
+    /// # Errors
+    ///
+    /// As steps 5 to 11 of [`PublishedStory::verify_bytes`].
+    pub fn verify_for_publication(
+        &self,
+        directory: &DirectoryAnswers<'_>,
+        account: AccountId,
+        receipts: Receipts,
+        published_at: UnixTime,
+        manifest: Option<&[u8]>,
+        now: UnixTime,
+    ) -> Result<(Verified<Story>, Option<VerifiedManifest>), Error> {
+        let fields = Publication::new(self.content_id(), account, receipts, published_at)?;
+        verify_story(self, &fields, directory, manifest, now)
+    }
+}
+
+/// Steps 5 to 12 of section 9 on `signed`, against the record `fields`.
+fn verify_story(
+    signed: &SignedStory,
+    fields: &Publication,
+    directory: &DirectoryAnswers<'_>,
+    manifest: Option<&[u8]>,
+    now: UnixTime,
+) -> Result<(Verified<Story>, Option<VerifiedManifest>), Error> {
+    let signer = directory
+        .device_key(&signed.signer_key_id())
+        .ok_or(Error::WrongSigner)?;
+    if signer.account() != fields.account() {
+        return Err(Error::WrongSigner);
+    }
+    signer.check_received(fields.received_at())?;
+    let contents = envelope::open_with(signed, Ok(signer.key()))?;
+    if contents.account != fields.account() {
+        return Err(Error::WrongAccount);
+    }
+    let received_manifest = fields.manifest();
+    if received_manifest.map(|(id, _)| id) != contents.manifest() {
+        return Err(Error::PublicationMismatch);
+    }
+    check_not_future(contents.created_at, now)?;
+    // The hub publishes a story only while it is fresh, so a record
+    // signed again with a later publication time cannot keep it live.
+    if fields.published_at()
+        >= contents
+            .created_at
+            .saturating_add(MAX_STORY_PUBLISH_DELAY_SECS)
+    {
+        return Err(Error::Expired);
+    }
+    let manifest = check_media(
+        contents.manifest(),
+        contents.account,
+        contents.image(),
+        true,
+        directory,
+        manifest,
+        received_manifest.map(|(_, at)| at),
+        now,
+    )?;
+    Ok((Verified::new(signed.clone(), contents), manifest))
 }
 
 fn expires_at(record: &Publication) -> UnixTime {
