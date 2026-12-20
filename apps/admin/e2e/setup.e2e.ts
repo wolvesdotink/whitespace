@@ -1,7 +1,8 @@
 // The whole path of a staff member on a new device, against the real hub:
 // a key made in the page, enrolled by an owner in the test's process, a
-// staff id typed in, the navigation that follows the roles, and a device
-// forgotten again. Every step is walked with the keyboard and checked by
+// staff id typed in, the navigation that follows the roles, a reported
+// post's case read from the moderation queue, and a device forgotten
+// again, leaving nothing of the case behind. Every step is walked with the keyboard and checked by
 // axe in light and dark, and at 360 wide.
 
 import type { Page } from "@playwright/test";
@@ -126,6 +127,53 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   ]);
   await checkStep(page, "staff list", shoot);
 
+  // A post reported as illegal opens a case, which the member reads from the queue.
+  const notice = {
+    // Markup, an address, a right-to-left override and a word longer than any line.
+    explanation: `Calls for violence. <b>Bold</b> https://example.org \u202Eesrever ${"x".repeat(1500)}`,
+    name: "A. Reporter",
+    email: "reporter@example.org",
+  };
+  const { caseId, author, postId } = await admin.report("A post to report.", notice);
+  await page.getByRole("navigation").getByRole("link", { name: en["moderation.title"] }).click();
+  await expect(heading(page, en["moderation.title"])).toBeVisible();
+  await expect(page.getByText(en["moderation.logged"])).toBeVisible();
+  const row = page.getByTestId(`case-${caseId}`);
+  await expect(page.getByTestId("cases").getByRole("link").first()).toHaveAttribute(
+    "data-testid",
+    `case-${caseId}`,
+  );
+  await expect(row).toHaveAccessibleName(/^Opened .+\. 1 report, which says illegal\.$/);
+  await checkStep(page, "moderation queue", shoot);
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await expect(heading(page, en["case.title"])).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(`/moderation/${caseId}`);
+  await expect(page.getByText(notice.name, { exact: true })).toBeVisible();
+  await expect(page.getByText(notice.email, { exact: true })).toBeVisible();
+  await expect(page.getByText("<b>Bold</b> https://example.org [U+202E]esrever")).toBeVisible();
+  await expect(page.getByRole("link", { name: /example\.org/ })).toHaveCount(0);
+  await expect(page.getByText(`Author's account: ${author}`)).toBeVisible();
+  await expect(page.getByTestId("post-text")).toHaveText("A post to report.");
+  await checkStep(page, "moderation case", shoot);
+  expect(await page.title()).toBe("Whitespace admin");
+  await page.getByRole("link", { name: en["case.back"] }).click();
+  await expect(heading(page, en["moderation.title"])).toBeVisible();
+  await expect(row).toBeFocused();
+  const log = await admin.owner.log();
+  if (!log.ok) throw new Error(log.error.message);
+  expect(
+    log.data.entries
+      .filter(({ action }) => action === "case_read")
+      .map(({ actor, resource }) => ({ actor, resource })),
+  ).toEqual([{ actor: staffId, resource: caseId }]);
+  const kept = await stored(page);
+  expect([kept.keys, kept.entries, kept.cached]).toEqual([
+    ["whitespace-admin/device/key", "whitespace-admin/device/staff"],
+    [],
+    [],
+  ]);
+
   // A key the hub no longer accepts leads back to the staff id, with the reason.
   const revoked = await admin.owner.revokeMember(staffId);
   if (!revoked.ok) throw new Error(revoked.error.message);
@@ -142,7 +190,11 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const left = await stored(page);
   expect([left.keys, left.entries, left.cached]).toEqual([[], [], []]);
 
-  expect(sent.filter((request) => !request.signed)).toEqual([]);
+  // The only unsigned requests are the public reads of the reported post.
+  expect(sent.filter((request) => !request.signed).map(({ line }) => line)).toEqual([
+    `GET /posts/${postId}`,
+    `GET /directory/accounts/${author}/root-key`,
+  ]);
   expect(violations).toEqual([]);
 });
 
