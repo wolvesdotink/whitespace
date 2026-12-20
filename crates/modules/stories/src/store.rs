@@ -495,6 +495,8 @@ pub(crate) async fn following(
     reader: &AccountId,
 ) -> Result<Vec<Live>, Failure> {
     let mut tx = begin_snapshot(pool).await?;
+    // The snapshot starts with this read, so it sees a deletion that
+    // committed after the request's signature was checked.
     if !standing
         .deleted(&mut tx, std::slice::from_ref(reader))
         .await?
