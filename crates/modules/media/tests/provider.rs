@@ -1272,6 +1272,13 @@ async fn a_removal_that_delists_takes_the_bytes_off_every_manifest(pool: PgPool)
     removal(&world, post, true).await;
     removal(&world, post, true).await;
     world.site.run_outbox().await;
+    // The dispatcher retries a failed delivery later, so look for one.
+    let open: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ws_core.deliveries WHERE status <> 'done'")
+            .fetch_one(&world.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(open, 0);
     assert!(!world.served(photo_id).await);
     assert!(world.served(unrelated_id).await);
     let read = world.site.read(&manifest_id(&theirs)).await;
