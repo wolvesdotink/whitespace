@@ -17,7 +17,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { type Refusal, refusalOf } from "../staff/refusal";
+import { endsSignIn, type Refusal, refusalOf } from "../staff/refusal";
 import { parseStaffId, type StaffId } from "../staff/staffId";
 import { buildHub, type Hub } from "./hub";
 import { DeviceStore } from "./store";
@@ -37,7 +37,8 @@ export type Step =
       readonly keyText: string;
       /** The staff id last tried, to show again in the field. */
       readonly tried: string;
-      readonly refusal: Refusal | null;
+      /** `refusal.revoked` when a key that signed in before is no longer taken. */
+      readonly refusal: Refusal | (AdminMessageId & "refusal.revoked") | null;
     }
   | {
       readonly kind: "signed_in";
@@ -63,9 +64,12 @@ interface DeviceContext {
   /**
    * Reads `GET /staff/me` again with the signed-in client, after a change
    * of this member's own row or a refusal that says their roles or keys
-   * changed. A refusal leads back to step 2 with its reason.
+   * changed. The member's roles update the signed-in step, and `not_staff`
+   * leads back to step 2. Any other failure keeps the step, since the hub
+   * checks every request anyway, and answers `false`: the screen is not
+   * confirmed.
    */
-  readMe(): Promise<void>;
+  readMe(): Promise<boolean>;
 }
 
 const Context = createContext<DeviceContext | null>(null);
@@ -214,19 +218,27 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     [change, announce],
   );
 
-  const readMe = useCallback(
-    () =>
-      change(async () => {
-        const held = key.current;
-        const current = signedIn.current;
-        if (held === null || current === null) return null;
-        const began = keyChanges.current;
-        // The same client, so a screen that reads with it is not read again.
-        const next = await check(current.hub, held, current.me.staff, current.client);
-        return keyChanges.current === began ? next : null;
-      }),
-    [change],
-  );
+  const readMe = useCallback(async () => {
+    const held = key.current;
+    const current = signedIn.current;
+    if (held === null || current === null) return true;
+    const began = keyChanges.current;
+    // The same client, so a screen that reads with it is not read again.
+    const me = await current.client.me();
+    if (keyChanges.current !== began) return true;
+    if (me.ok) {
+      setStep({ ...current, me: me.data });
+      return true;
+    }
+    if (!endsSignIn(refusalOf(me.error))) return false;
+    setStep({
+      kind: "staff_id",
+      keyText: held.verifyingKeyText,
+      tried: current.me.staff,
+      refusal: "refusal.revoked",
+    });
+    return true;
+  }, []);
 
   return (
     <Context.Provider value={{ step, announcement, announce, makeKey, signIn, forget, readMe }}>

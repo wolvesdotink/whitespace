@@ -1,5 +1,6 @@
 import type { components } from "@whitespace/api-client";
 import type { StaffClient, StaffRole } from "@whitespace/crypto";
+import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { Notice, Panel, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -68,7 +69,12 @@ function Members({ me, client }: { me: Me; client: StaffClient }) {
   const [reads, setReads] = useState(0);
   const [enrolled, setEnrolled] = useState<Enrolled | null>(null);
   const [open, setOpen] = useState<{ staff: string; action: Change["kind"] } | null>(null);
-  const [stale, setStale] = useState<{ staff: string; refusal: ChangeRefusal } | null>(null);
+  // The sentence at a row after its form closed: the list was out of date,
+  // or the owner's own change stands and the app could not read their roles again.
+  const [note, setNote] = useState<{
+    staff: string;
+    refusal: ChangeRefusal | (AdminMessageId & "change.me_unread");
+  } | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
   const row = useRef<ComponentRef<typeof View>>(null);
   const button = useRef<ComponentRef<typeof Pressable>>(null);
@@ -105,14 +111,16 @@ function Members({ me, client }: { me: Me; client: StaffClient }) {
     setOpen(null);
     setReads((n) => n + 1);
     setFocus({ staff, to: "row" });
-    if ("stale" in result) return setStale({ staff, refusal: result.stale });
+    if ("stale" in result) return setNote({ staff, refusal: result.stale });
     const { change } = result;
     if (change.kind === "roles" && enrolled?.staff === staff) {
       setEnrolled({ ...enrolled, roles: change.roles });
     }
     const after = afterOf(change, me.staff);
     announce(after.announce);
-    if (after.readMe) void readMe();
+    if (after.readMe) {
+      void readMe().then((read) => read || setNote({ staff, refusal: "change.me_unread" }));
+    }
   };
   const members = Array.isArray(read) ? read : null;
   const held = enrolled && members?.find((member) => member.staff === enrolled.staff);
@@ -134,7 +142,7 @@ function Members({ me, client }: { me: Me; client: StaffClient }) {
                 style={{ gap: theme.space.sm }}
               >
                 <Text testID="member">{line(member)}</Text>
-                {stale?.staff === member.staff && <Notice text={t(stale.refusal)} />}
+                {note?.staff === member.staff && <Notice text={t(note.refusal)} />}
                 {open?.staff === member.staff ? (
                   <ChangeForm
                     client={client}
@@ -158,7 +166,7 @@ function Members({ me, client }: { me: Me; client: StaffClient }) {
                           label={t(`change.${action}`)}
                           name={t(`change.${action}_name`, { staff: member.staff })}
                           onPress={() => {
-                            setStale(null);
+                            setNote(null);
                             setOpen({ staff: member.staff, action });
                           }}
                         />
