@@ -38,7 +38,7 @@
 //! |---|---|
 //! | [`send`] | 1; 2 writer and post's account; 3; 4 the comment it replaces, then its own row by inserting it; 5; 7 |
 //! | [`apply`] of a verdict | 1; 2 writer and post's account; 4; 6 for a pass; 7 for a pass |
-//! | [`postpone`] a review | 4 |
+//! | [`claim`], [`fail`], [`defer`] in the review | 4, with `SKIP LOCKED` for a claim |
 //! | [`delete`] | 2 the writer; 4 |
 //! | [`erase`], [`remove_post`], one batch | the rows they delete, nothing else |
 //!
@@ -93,6 +93,7 @@ pub(crate) enum State {
     Published,
     Rephrase,
     Held,
+    Unreviewable,
     Deleted,
 }
 
@@ -103,6 +104,7 @@ impl State {
             Self::Published => "published",
             Self::Rephrase => "rephrase",
             Self::Held => "held",
+            Self::Unreviewable => "unreviewable",
             Self::Deleted => "deleted",
         }
     }
@@ -113,6 +115,7 @@ impl State {
             "published" => Self::Published,
             "rephrase" => Self::Rephrase,
             "held" => Self::Held,
+            "unreviewable" => Self::Unreviewable,
             "deleted" => Self::Deleted,
             _ => {
                 return Err(Failure::Internal(
@@ -171,14 +174,29 @@ pub(crate) struct Page {
     pub(crate) following: Option<Shown>,
 }
 
-/// A comment waiting for review, with what the reviewer gets.
+/// A waiting comment a review loop claimed, with what the reviewer gets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Due {
     pub(crate) comment_id: ContentId,
     pub(crate) post_id: ContentId,
     pub(crate) account: AccountId,
     pub(crate) envelope: Vec<u8>,
-    pub(crate) review_attempts: u32,
+    /// The `review_after` the claim set: only the holder of this claim
+    /// records a failure.
+    pub(crate) claimed_until: UnixTime,
+}
+
+/// What [`fail`] did with a failed review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Failed {
+    /// The comment waits for another review.
+    Waiting,
+    /// The comment failed its last review and is `unreviewable`.
+    Unreviewable,
+    /// The comment no longer waits under this claim: another review
+    /// decided, the writer deleted it, or another loop claimed it after
+    /// this claim ran out. Nothing changed.
+    Gone,
 }
 
 /// What [`apply`] did with a verdict.
@@ -195,16 +213,18 @@ pub(crate) enum Applied {
     Deferred,
 }
 
-/// The longest wait between two reviews of one comment, in seconds.
+/// How long, in seconds, the review leaves a comment whose writer, post or
+/// post's account is deleted, until the deletion's handler removes it.
 pub(crate) const MAX_REVIEW_DELAY: u64 = 3600;
 
 /// How many seconds the review waits before it asks again about a comment
-/// whose review failed `attempts` times: 5, 10, 20 and so on, up to
-/// [`MAX_REVIEW_DELAY`].
-pub(crate) fn review_delay(attempts: u32) -> u64 {
-    2u64.checked_pow(attempts)
-        .and_then(|factor| factor.checked_mul(5))
-        .map_or(MAX_REVIEW_DELAY, |delay| delay.min(MAX_REVIEW_DELAY))
+/// with `attempts` counted failures: 30 after the first, 60 after the
+/// second. The third moves it to `unreviewable`
+/// ([`MAX_FAILED_REVIEWS`](crate::review::MAX_FAILED_REVIEWS)).
+pub(crate) fn retry_delay(attempts: u32) -> u64 {
+    2u64.checked_pow(attempts.saturating_sub(1))
+        .and_then(|factor| factor.checked_mul(crate::review::OUTAGE_RETRY))
+        .unwrap_or(u64::MAX)
 }
 
 /// Begins a writing transaction at `READ COMMITTED`, see the module docs.
@@ -588,22 +608,25 @@ async fn replace(
     let replaced = replaced
         .filter(|r| r.account == *account)
         .ok_or_else(comment_not_found)?;
-    if replaced.state != State::Rephrase || replaced.post_id != *post_id {
+    if !matches!(replaced.state, State::Rephrase | State::Unreviewable)
+        || replaced.post_id != *post_id
+    {
         return Err(Failure::refuse(
             Code::NotReplaceable,
-            "Only a comment the reviewer sent back can be replaced, by a comment on the same post.",
+            "Only a comment the reviewer sent back, or one the hub could not review, can be replaced, by a comment on the same post.",
         ));
     }
     tombstone(conn, id).await
 }
 
-/// Turns the comment `id` into a deleted row.
+/// Turns the comment `id` into a deleted row, which keeps only its id, its
+/// writer, its post, the post's account and its receipt time.
 async fn tombstone(conn: &mut PgConnection, id: &ContentId) -> Result<(), Failure> {
     sqlx::query(
         "UPDATE comments.comments
          SET state = 'deleted', envelope = NULL, signer_key_id = NULL, record = NULL,
              media_key_id = NULL, reason = NULL, position = NULL, published_at = NULL,
-             replaces = NULL
+             replaces = NULL, review_attempts = 0, review_after = 0
          WHERE comment_id = $1",
     )
     .bind(&id.to_bytes()[..])
@@ -692,7 +715,7 @@ pub(crate) async fn mine(
         "SELECT ",
         own_columns!(),
         " FROM comments.comments
-         WHERE account = $1 AND state IN ('waiting', 'rephrase', 'held')
+         WHERE account = $1 AND state IN ('waiting', 'rephrase', 'held', 'unreviewable')
            AND (received_at, comment_id) < ($2, $3)
          ORDER BY received_at DESC, comment_id DESC
          LIMIT $4"
@@ -903,35 +926,71 @@ pub(crate) async fn clock(
     Ok(directory.peek_hub_clock(&mut conn).await?)
 }
 
-type DueRow = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, i32);
+type DueRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>, i64);
 
-/// Up to `limit` comments that wait for review and are due at `now`,
-/// oldest first. Locks nothing: two review loops may get the same
-/// comments, and [`apply`] keeps the first verdict.
-pub(crate) async fn due(pool: &PgPool, now: UnixTime, limit: i64) -> Result<Vec<Due>, Failure> {
+/// Claims up to `limit` comments that wait and are due at `now`, until
+/// `until`, and returns them in the order the hub received them. One
+/// statement, so one short transaction, and no lock outlives it.
+///
+/// The comments are taken in turns across accounts: each account's oldest
+/// due comment by due time, then each account's second, and so on, so no
+/// account's backlog keeps another account's comment out of a round. Rows
+/// another statement is claiming are skipped, not waited for, and the
+/// next rows in turn are taken instead. A row claimed since this
+/// statement's snapshot fails the check of `review_after` that the lock
+/// repeats on the row's newest version. So two loops never claim one
+/// comment while a claim lasts.
+pub(crate) async fn claim(
+    pool: &PgPool,
+    now: UnixTime,
+    until: UnixTime,
+    limit: i64,
+) -> Result<Vec<Due>, Failure> {
     let rows: Vec<DueRow> = sqlx::query_as(
-        "SELECT comment_id, post_id, account, envelope, review_attempts
-         FROM comments.comments
-         WHERE state = 'waiting' AND review_after <= $1
-         ORDER BY review_after, received_at, comment_id
-         LIMIT $2",
+        "WITH turns AS (
+             SELECT comment_id,
+                    row_number() OVER (PARTITION BY account
+                                       ORDER BY review_after, received_at, comment_id) AS turn
+             FROM comments.comments
+             WHERE state = 'waiting' AND review_after <= $1
+         ), locked AS (
+             SELECT c.comment_id FROM comments.comments c JOIN turns USING (comment_id)
+             WHERE c.state = 'waiting' AND c.review_after <= $1
+             ORDER BY turns.turn, c.review_after, c.received_at, c.comment_id
+             LIMIT $3
+             FOR UPDATE OF c SKIP LOCKED
+         )
+         UPDATE comments.comments c SET review_after = $2
+         FROM locked WHERE c.comment_id = locked.comment_id
+         RETURNING c.comment_id, c.post_id, c.account, c.envelope, c.received_at",
     )
     .bind(text::u64_to_db(now.as_secs())?)
+    .bind(text::u64_to_db(until.as_secs())?)
     .bind(limit)
     .fetch_all(pool)
     .await?;
-    rows.into_iter()
-        .map(|(comment_id, post_id, account, envelope, attempts)| {
-            Ok(Due {
-                comment_id: text::id_from_db(&comment_id)?,
-                post_id: text::id_from_db(&post_id)?,
-                account: text::account_from_db(&account)?,
-                envelope,
-                review_attempts: u32::try_from(attempts)
-                    .map_err(|_| Failure::Internal("a negative count in the database"))?,
-            })
+    let mut claimed = rows
+        .into_iter()
+        .map(|(comment_id, post_id, account, envelope, received_at)| {
+            let envelope =
+                envelope.ok_or(Failure::Internal("a waiting comment has no envelope"))?;
+            Ok((
+                received_at,
+                Due {
+                    comment_id: text::id_from_db(&comment_id)?,
+                    post_id: text::id_from_db(&post_id)?,
+                    account: text::account_from_db(&account)?,
+                    envelope,
+                    claimed_until: until,
+                },
+            ))
         })
-        .collect()
+        .collect::<Result<Vec<_>, Failure>>()?;
+    claimed.sort_by(|(a_at, a), (b_at, b)| {
+        a_at.cmp(b_at)
+            .then_with(|| a.comment_id.to_bytes().cmp(&b.comment_id.to_bytes()))
+    });
+    Ok(claimed.into_iter().map(|(_, due)| due).collect())
 }
 
 /// Records `verdict` for the comment `due`, if it still waits.
@@ -1028,25 +1087,69 @@ pub(crate) async fn apply(
     Ok(Applied::Decided)
 }
 
-/// Puts off the review of `due` until `until`, if it still waits, and
-/// counts a failed attempt if `failed`. A failed review waits
-/// [`review_delay`] of its attempts. A comment whose writer, post or
-/// post's account is deleted waits [`MAX_REVIEW_DELAY`]: the reviewer
-/// never sees it, and a deletion handler removes it.
-pub(crate) async fn postpone(
+/// Records a failed review of `due` at `now`, if `due`'s claim still
+/// holds: counted against the comment if `counted`, see the docs of
+/// [`crate::review`]. A counted failure waits [`retry_delay`], or moves the
+/// comment to `unreviewable` once it reaches
+/// [`MAX_FAILED_REVIEWS`](crate::review::MAX_FAILED_REVIEWS). A failure
+/// not counted waits [`OUTAGE_RETRY`](crate::review::OUTAGE_RETRY).
+pub(crate) async fn fail(
     pool: &PgPool,
     due: &Due,
-    until: UnixTime,
-    failed: bool,
-) -> Result<(), Failure> {
-    sqlx::query(
+    now: UnixTime,
+    counted: bool,
+) -> Result<Failed, Failure> {
+    let row: Option<(String, i32)> = sqlx::query_as(
+        "SELECT state, review_attempts FROM comments.comments
+         WHERE comment_id = $1 AND state = 'waiting' AND review_after = $2",
+    )
+    .bind(&due.comment_id.to_bytes()[..])
+    .bind(text::u64_to_db(due.claimed_until.as_secs())?)
+    .fetch_optional(pool)
+    .await?;
+    let Some((_, attempts)) = row else {
+        return Ok(Failed::Gone);
+    };
+    let attempts = u32::try_from(attempts)
+        .map_err(|_| Failure::Internal("a negative count in the database"))?
+        .saturating_add(u32::from(counted));
+    let (state, delay) = if attempts >= crate::review::MAX_FAILED_REVIEWS {
+        (State::Unreviewable, 0)
+    } else if counted {
+        (State::Waiting, retry_delay(attempts))
+    } else {
+        (State::Waiting, crate::review::OUTAGE_RETRY)
+    };
+    let changed = sqlx::query(
         "UPDATE comments.comments
-         SET review_attempts = review_attempts + $3, review_after = $2
+         SET state = $3, review_attempts = $4, review_after = $5
+         WHERE comment_id = $1 AND state = 'waiting' AND review_after = $2",
+    )
+    .bind(&due.comment_id.to_bytes()[..])
+    .bind(text::u64_to_db(due.claimed_until.as_secs())?)
+    .bind(state.as_str())
+    .bind(i32::try_from(attempts).unwrap_or(i32::MAX))
+    .bind(text::u64_to_db(now.as_secs().saturating_add(delay))?)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(match (changed, state) {
+        (0, _) => Failed::Gone,
+        (_, State::Unreviewable) => Failed::Unreviewable,
+        _ => Failed::Waiting,
+    })
+}
+
+/// Puts off the review of `due` until `until`, if it still waits, without
+/// counting a failure: its writer, post or post's account is deleted, the
+/// reviewer never sees it, and a deletion handler removes it.
+pub(crate) async fn defer(pool: &PgPool, due: &Due, until: UnixTime) -> Result<(), Failure> {
+    sqlx::query(
+        "UPDATE comments.comments SET review_after = $2
          WHERE comment_id = $1 AND state = 'waiting'",
     )
     .bind(&due.comment_id.to_bytes()[..])
     .bind(text::u64_to_db(until.as_secs())?)
-    .bind(i32::from(failed))
     .execute(pool)
     .await?;
     Ok(())
@@ -1136,13 +1239,14 @@ pub(crate) async fn remove_post(pool: &PgPool, post_id: &ContentId) -> Result<()
 
 // Export.
 
-/// One comment of the export: the writer's view, or the id and post of a
-/// deleted one.
+/// One comment of the export: the writer's view, or what the row of a
+/// deleted one keeps about it.
 pub(crate) enum Exported {
     Kept(Own),
     Deleted {
         comment_id: ContentId,
         post_id: ContentId,
+        received_at: UnixTime,
     },
 }
 
@@ -1188,6 +1292,7 @@ pub(crate) async fn export_page(
             None => Exported::Deleted {
                 comment_id,
                 post_id,
+                received_at,
             },
         });
     }

@@ -100,6 +100,10 @@ pub enum CommentState {
     Rephrase,
     /// Kept from publication with a reason.
     Held,
+    /// The hub could not review it: its reviews failed while the reviewer
+    /// answered about other comments. No judgement of its manner, and no
+    /// reason. The writer can send it again as a new comment, in its place.
+    Unreviewable,
 }
 
 /// Why the reviewer sent a comment back or held it: a code about the
@@ -370,6 +374,7 @@ fn own_view(own: &Own) -> Result<OwnComment, Failure> {
         Stored::Published => CommentState::Published,
         Stored::Rephrase => CommentState::Rephrase,
         Stored::Held => CommentState::Held,
+        Stored::Unreviewable => CommentState::Unreviewable,
         Stored::Deleted => return Err(Failure::Internal("a deleted comment has no view")),
     };
     Ok(OwnComment {

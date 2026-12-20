@@ -21,8 +21,10 @@
 //!   that name it, and records every call.
 //! - The reviewer answers by the text: a text that starts with
 //!   `rephrase` gets rephrase with `mockery`, one that starts with `hold`
-//!   gets hold with `threat`, every other one passes. It can be set to
-//!   fail, and to wait at a gate the test opens.
+//!   gets hold with `threat`, every other one passes. It never answers a
+//!   text that starts with `hang`, fails on one that starts with `fail`,
+//!   and panics on one that starts with `panic`. It can be set to fail
+//!   every review, and to wait at a gate the test opens.
 //!
 //! The tests in `bins/ws-api` run the routes with the real collaborators.
 
@@ -68,6 +70,14 @@ pub fn account(seed: u8) -> AccountId {
 
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The bytes of lowercase hex `text`, such as a comment id.
+pub fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap_or_else(|err| panic!("{err}")))
+        .collect()
 }
 
 pub fn b64(bytes: &[u8]) -> String {
@@ -508,7 +518,15 @@ impl TestReviewer {
         self.state.failing.store(false, Ordering::SeqCst);
     }
 
-    /// Every input the reviewer got, in order.
+    /// The texts the reviewer got, sorted: a round asks about its comments
+    /// at once, in no fixed order.
+    pub fn texts(&self) -> Vec<String> {
+        let mut texts: Vec<String> = self.inputs().into_iter().map(|i| i.text).collect();
+        texts.sort();
+        texts
+    }
+
+    /// Every input the reviewer got, in the order they arrived.
     pub fn inputs(&self) -> Vec<ReviewInput> {
         self.state
             .inputs
@@ -557,6 +575,18 @@ impl CommentReviewer for TestReviewer {
             if self.state.failing.load(Ordering::SeqCst) {
                 return Err(ReviewError("the stand-in reviewer is down".to_owned()));
             }
+            if input.text.starts_with("hang") {
+                std::future::pending::<()>().await;
+            }
+            if input.text.starts_with("fail") {
+                return Err(ReviewError(
+                    "the stand-in reviewer cannot judge this".to_owned(),
+                ));
+            }
+            assert!(
+                !input.text.starts_with("panic"),
+                "the stand-in reviewer panics on this text"
+            );
             Ok(if input.text.starts_with("rephrase") {
                 Verdict::Rephrase(ReviewReason::Mockery)
             } else if input.text.starts_with("hold") {
@@ -839,6 +869,20 @@ impl Site {
         ws_comments::review_round(&self.state)
             .await
             .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// One round of the review whose calls to the reviewer time out after
+    /// `millis` milliseconds.
+    pub async fn review_within(&self, millis: u64) -> Round {
+        ws_comments::review_round_within(&self.state, std::time::Duration::from_millis(millis))
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// The state of the comment `envelope` of `writer`, as the writer
+    /// reads it.
+    pub async fn state_of(&self, writer: AccountId, envelope: &[u8]) -> Value {
+        self.own(writer, &comment_id(envelope)).await.body["state"].clone()
     }
 
     /// Works off the outbox: runs the dispatcher until nothing is due.

@@ -4,10 +4,11 @@
 //! A writer's device signs a comment that names the post it answers
 //! (`docs/protocol/comments.md`). The hub checks it, signs a record of it
 //! with the hub media key, and keeps it waiting. A loop in the worker
-//! ([`review_round`]) hands each waiting comment to the
-//! [`ws_core::CommentReviewer`] of the app state and records the verdict:
+//! ([`review_round`]) hands waiting comments to the
+//! [`ws_core::CommentReviewer`] of the app state and records the verdicts:
 //! pass publishes the comment, rephrase and hold keep it for its writer
-//! with a reason. The crate README lists the routes, the states and who
+//! with a reason, and a comment the reviewer cannot answer leaves the
+//! queue as unreviewable. The crate README lists the routes, the states and who
 //! sees which, and the decisions.
 //!
 //! The module depends on no other module crate and reads no other
@@ -39,7 +40,10 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription, Task};
 
 pub use error::Code;
-pub use review::{Round, RoundError, review_round};
+pub use review::{
+    LEASE, MAX_FAILED_REVIEWS, OUTAGE_RETRY, REVIEW_TIMEOUT, ROUND_SIZE, Round, RoundError,
+    review_round, review_round_within,
+};
 pub use routes::{
     BODY_LIMIT_BYTES, CommentDirectory, CommentPage, CommentReason, CommentState,
     DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, MyComments, NO_STORE, NewComment, OwnComment,

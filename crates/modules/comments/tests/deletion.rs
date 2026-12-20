@@ -180,14 +180,24 @@ async fn the_export_holds_every_own_comment_with_its_state_and_reason(pool: sqlx
         records,
         [
             record("comment", published.clone()),
+            // A deleted comment's row keeps its id, its post and its
+            // receipt time about it, and the export carries each.
             record(
                 "deleted_comment",
-                json!({"comment_id": id(&sent[1]), "post_id": post.to_text()})
+                json!({
+                    "comment_id": id(&sent[1]),
+                    "post_id": post.to_text(),
+                    "received_at": START + 1,
+                })
             ),
             record("comment", site.own(ada.account, &id(&sent[2])).await.body),
             record(
                 "deleted_comment",
-                json!({"comment_id": id(&sent[3]), "post_id": post.to_text()})
+                json!({
+                    "comment_id": id(&sent[3]),
+                    "post_id": post.to_text(),
+                    "received_at": START + 3,
+                })
             ),
             record("comment", site.own(ada.account, &id(&rephrased)).await.body),
         ]

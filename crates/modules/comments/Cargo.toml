@@ -14,9 +14,9 @@ base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
-# The review loop waits between rounds and bounds each call to the
-# reviewer.
-tokio = { workspace = true, features = ["time"] }
+# The review loop waits between rounds, bounds each call to the reviewer,
+# and runs the reviews of a round as tasks.
+tokio = { workspace = true, features = ["rt", "time"] }
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true

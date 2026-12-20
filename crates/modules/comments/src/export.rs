@@ -25,8 +25,11 @@ fn export_error(failure: Failure) -> ExportError {
 
 /// Writes every comment of the account, oldest first, in every state: a
 /// `comment` record with the envelope, the state, the reason and the
-/// times, and a `deleted_comment` record with only the ids for one the
-/// writer deleted or replaced. The format is in the crate README.
+/// times, and a `deleted_comment` record with what the row of one the
+/// writer deleted or replaced keeps about it: its id, its post and its
+/// receipt time. The row also keeps the post's account, which describes
+/// the post, not the comment, and which an export names only as the other
+/// end of a follow or a like. The format is in the crate README.
 pub(crate) struct CommentsExport;
 
 async fn write(
@@ -58,10 +61,12 @@ async fn write(
                 Exported::Deleted {
                     comment_id,
                     post_id,
+                    received_at,
                 } => {
                     let data = json!({
                         "comment_id": comment_id.to_text(),
                         "post_id": post_id.to_text(),
+                        "received_at": received_at.as_secs(),
                     });
                     sink.record("deleted_comment", &data).await?;
                 }

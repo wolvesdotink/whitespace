@@ -224,7 +224,7 @@ A refusal is a problem details object (RFC 9457) with the code in its `code` mem
 For each comment, the hub keeps outside the writer's signature:
 
 - the receipt time, which the record states;
-- the review state: waiting, published, sent back, held, or deleted;
+- the review state: waiting, published, sent back, held, unreviewable (the hub could not get a verdict about it, which is no judgement of its manner), or deleted;
 - for a comment sent back or held, the reason, a code from a closed set;
 - for a published comment, the publication time and its position among the published comments of its post;
 - for a comment that replaced one sent back, the id of the one it replaced.

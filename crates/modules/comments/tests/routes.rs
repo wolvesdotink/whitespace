@@ -408,6 +408,39 @@ async fn a_writer_deletes_its_comment_in_every_state_and_never_sends_it_again(po
         .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
 }
 
+/// Comments the hub received at the same second are listed by comment id,
+/// descending in the writer's list as the times are, and a page boundary
+/// between two of them misses none and repeats none.
+#[sqlx::test(migrations = false)]
+async fn the_writer_s_list_orders_one_receipt_time_by_comment_id(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let mut ids = Vec::new();
+    for i in 0..4 {
+        let envelope = ada.comment(post, &format!("Same second {i}."));
+        site.comment(ada.account, &envelope)
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+        ids.push(comment_id(&envelope));
+    }
+    ids.sort();
+    ids.reverse();
+    let mut listed = Vec::new();
+    let mut query = "limit=1".to_owned();
+    loop {
+        let page = site.mine(ada.account, &query).await;
+        listed.extend(page.comment_ids());
+        match page.cursor() {
+            Some(cursor) => query = format!("limit=1&cursor={cursor}"),
+            None => break,
+        }
+    }
+    assert_eq!(listed, ids);
+    assert_eq!(site.mine(ada.account, "").await.comment_ids(), ids);
+}
+
 #[sqlx::test(migrations = false)]
 async fn the_writer_s_list_holds_what_is_not_published_newest_first(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;

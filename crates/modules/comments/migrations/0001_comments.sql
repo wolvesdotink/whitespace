@@ -1,5 +1,5 @@
 -- Comments on posts. One row for each comment id the hub ever accepted,
--- in one of five states:
+-- in one of six states:
 --
 -- - waiting: received and signed for, not reviewed yet. Only its writer
 --   sees it.
@@ -9,9 +9,15 @@
 --   sees it, and can send a new comment in its place.
 -- - held: the reviewer kept it from publication with a reason. Only its
 --   writer sees it.
--- - deleted: its writer deleted it, or replaced it after a rephrase. The
---   row keeps only what the hub needs to refuse the comment id again and
---   to erase the row with its writer, its post or the post's author.
+-- - unreviewable: its reviews failed while the reviewer answered about
+--   other comments, so the hub gave up on it. No reason: it is no
+--   judgement of its manner. Only its writer sees it, and can send a new
+--   comment in its place.
+-- - deleted: its writer deleted it, or replaced it. The row keeps only its
+--   id, its writer, its post, the post's account and its receipt time:
+--   what the hub needs to refuse the comment id again, to erase the row
+--   with its writer, its post or the post's author, and to order the
+--   writer's export. Every other column is NULL or 0.
 --
 -- post_account is the post's account as the posts module answered it
 -- when the comment arrived. A post id names one post and its account
@@ -24,16 +30,18 @@
 -- received it (section 7 of docs/protocol/comments.md). The hub serves
 -- the record only while the comment is published.
 --
--- review_attempts and review_after belong to the review: how many times
--- the reviewer failed to answer about this comment, and the hub clock
--- time before which the review loop does not ask again.
+-- review_attempts and review_after belong to the review (src/review.rs):
+-- how many failed reviews count against the comment, and the hub clock
+-- time before which no review loop asks about it. A loop claims a waiting
+-- comment by moving review_after past the time its review may take.
 CREATE TABLE comments (
     comment_id bytea PRIMARY KEY CHECK (octet_length(comment_id) = 33),
     account bytea NOT NULL CHECK (octet_length(account) = 16),
     post_id bytea NOT NULL CHECK (octet_length(post_id) = 33),
     post_account bytea NOT NULL CHECK (octet_length(post_account) = 16),
     state text NOT NULL
-        CHECK (state IN ('waiting', 'published', 'rephrase', 'held', 'deleted')),
+        CHECK (state IN ('waiting', 'published', 'rephrase', 'held', 'unreviewable',
+                         'deleted')),
     received_at bigint NOT NULL CHECK (received_at >= 0),
     envelope bytea,
     signer_key_id bytea CHECK (octet_length(signer_key_id) = 32),
@@ -53,7 +61,8 @@ CREATE TABLE comments (
     CHECK ((state IN ('rephrase', 'held')) = (reason IS NOT NULL)),
     CHECK ((state = 'published') = (position IS NOT NULL)),
     CHECK ((state = 'published') = (published_at IS NOT NULL)),
-    CHECK (state <> 'deleted' OR replaces IS NULL)
+    CHECK (state <> 'deleted' OR replaces IS NULL),
+    CHECK (state <> 'deleted' OR (review_attempts = 0 AND review_after = 0))
 );
 
 -- The published comments of a post, oldest first: the public read.
@@ -66,9 +75,10 @@ CREATE UNIQUE INDEX comments_published_by_post ON comments (post_id, position)
 CREATE INDEX comments_by_account ON comments (account, received_at, comment_id);
 CREATE INDEX comments_unpublished_by_account
     ON comments (account, received_at DESC, comment_id DESC)
-    WHERE state IN ('waiting', 'rephrase', 'held');
+    WHERE state IN ('waiting', 'rephrase', 'held', 'unreviewable');
 
--- The review queue.
+-- The review queue. A claim reads every due row to take turns across
+-- accounts.
 CREATE INDEX comments_waiting ON comments (review_after, received_at, comment_id)
     WHERE state = 'waiting';
 
