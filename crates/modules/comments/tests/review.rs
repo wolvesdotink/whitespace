@@ -9,7 +9,17 @@ mod common;
 
 use axum::http::StatusCode;
 use common::*;
-use ws_comments::{FIRST_RETRY, LEASE, ROUND_SIZE, Round};
+use ws_comments::Round;
+
+/// How many comments a round claims, as the crate README states it.
+const ROUND_SIZE: usize = 10;
+
+/// How long a claim lasts, in seconds: the 30-second timeout and a margin
+/// of 30 seconds, as the crate README states it.
+const LEASE: u64 = 60;
+
+/// The wait after a comment's first failed review, in seconds.
+const FIRST_RETRY: u64 = 30;
 use ws_core::ReviewInput;
 use ws_core::{ReviewReason, Verdict};
 
@@ -208,15 +218,7 @@ async fn a_reviewer_that_panics_on_one_comment_leaves_the_others_reviewed(pool: 
 async fn the_default_round_gives_up_on_a_review_that_never_answers_after_thirty_seconds(
     pool: sqlx::PgPool,
 ) {
-    let quiet = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(4)
-        .test_before_acquire(false)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .acquire_timeout(std::time::Duration::from_secs(86_400))
-        .connect_with((*pool.connect_options()).clone())
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
+    let quiet = quiet_pool(&pool).await;
     let site = Site::start(quiet).await;
     let post = post("a photo");
     site.publish_post(post, account(9)).await;
@@ -239,10 +241,11 @@ async fn the_default_round_gives_up_on_a_review_that_never_answers_after_thirty_
 /// delay another account's comment: a round takes each account's oldest
 /// due comment before anyone's second and asks about all at once, so the
 /// other comment is decided in the first round, which asks the reviewer
-/// at most `ROUND_SIZE` times.
+/// at most `ROUND_SIZE` times. The round runs on tokio's paused clock, so
+/// its hanging reviews time out without real waiting.
 #[sqlx::test(migrations = false)]
 async fn one_writer_s_backlog_does_not_delay_another_writer_s_comment(pool: sqlx::PgPool) {
-    let site = Site::start(pool).await;
+    let site = Site::start(quiet_pool(&pool).await).await;
     let post = post("a photo");
     site.publish_post(post, account(9)).await;
     let ada = site.writer(account(1), 1).await;
@@ -260,10 +263,10 @@ async fn one_writer_s_backlog_does_not_delay_another_writer_s_comment(pool: sqlx
         .await
         .assert_status(StatusCode::ACCEPTED);
 
-    let size = usize::try_from(ROUND_SIZE).unwrap_or(usize::MAX);
-    assert_eq!(site.review_within(200).await, round(1, size - 1, 0));
+    tokio::time::pause();
+    assert_eq!(site.review().await, round(1, ROUND_SIZE - 1, 0));
     assert_eq!(site.state_of(bob.account, &late).await, "published");
-    assert_eq!(site.reviewer.inputs().len(), size);
+    assert_eq!(site.reviewer.inputs().len(), ROUND_SIZE);
 }
 
 /// Two workers at once never ask the reviewer about the same comment: a

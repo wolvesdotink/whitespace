@@ -11,7 +11,7 @@ mod common;
 
 use axum::http::StatusCode;
 use common::*;
-use ws_comments::{MAX_WAITING, Round};
+use ws_comments::Round;
 use ws_protocol::{AccountId, ContentId};
 
 /// The wait after the n-th failed review, as the README states it: 30
@@ -429,7 +429,6 @@ async fn an_account_has_at_most_twenty_waiting_comments(pool: sqlx::PgPool) {
         .await
         .assert_status(StatusCode::ACCEPTED);
     assert_eq!(site.review().await.decided, 1);
-    assert_eq!(MAX_WAITING, 20);
     let mut waiting = Vec::new();
     for i in 0..20 {
         let envelope = ada.comment(post, &format!("Waiting {i}."));

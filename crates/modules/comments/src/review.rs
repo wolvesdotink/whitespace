@@ -24,7 +24,7 @@
 //!    among them before any account's second, and skips rows another loop
 //!    is claiming.
 //! 2. Ask the reviewer about all of them at once, each bounded by the
-//!    timeout ([`REVIEW_TIMEOUT`] by default). No transaction, row lock or
+//!    timeout ([`REVIEW_TIMEOUT`]). No transaction, row lock or
 //!    connection is held while the reviewer answers. A reviewer that
 //!    panics on one comment fails that review only.
 //! 3. Record the verdicts in the order the hub received the comments,
@@ -88,30 +88,30 @@ use crate::store::{self, Applied, Due, Failed, MAX_REVIEW_DELAY};
 /// How many comments one round claims, and so how many reviews one worker
 /// runs at once. A setting of the worker would replace this constant when
 /// a reviewer needs another bound.
-pub const ROUND_SIZE: i64 = 10;
+pub(crate) const ROUND_SIZE: i64 = 10;
 
 /// How many comments of one account may wait for review at once. A send
 /// that would make it one more is refused with `too_many_waiting`.
-pub const MAX_WAITING: i64 = 20;
+pub(crate) const MAX_WAITING: i64 = 20;
 
 /// How many due comments a claim reads at most: [`ROUND_SIZE`] times
 /// [`MAX_WAITING`]. Since no account has more than [`MAX_WAITING`] waiting
 /// comments, these rows hold at least [`ROUND_SIZE`] accounts whenever
 /// that many accounts have due comments.
-pub const CANDIDATES: i64 = ROUND_SIZE * MAX_WAITING;
+pub(crate) const CANDIDATES: i64 = ROUND_SIZE * MAX_WAITING;
 
 /// How long one call to the reviewer may take before the loop counts it
 /// as failed.
-pub const REVIEW_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const REVIEW_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The seconds a claim lasts beyond [`REVIEW_TIMEOUT`]: the time a round
 /// has for its publish checks before the calls and for recording the
 /// verdicts and failures after them.
-pub const LEASE_MARGIN: u64 = 30;
+pub(crate) const LEASE_MARGIN: u64 = 30;
 
 /// How long, in seconds of the hub clock, a claim keeps other loops from a
 /// comment: [`REVIEW_TIMEOUT`] and [`LEASE_MARGIN`].
-pub const LEASE: u64 = REVIEW_TIMEOUT.as_secs() + LEASE_MARGIN;
+pub(crate) const LEASE: u64 = REVIEW_TIMEOUT.as_secs() + LEASE_MARGIN;
 
 const _: () = assert!(
     LEASE > REVIEW_TIMEOUT.as_secs(),
@@ -120,29 +120,29 @@ const _: () = assert!(
 
 /// The seconds a comment waits after its first failed review. Each
 /// further failure doubles the wait, up to [`MAX_RETRY`].
-pub const FIRST_RETRY: u64 = 30;
+pub(crate) const FIRST_RETRY: u64 = 30;
 
 /// The longest wait, in seconds, between two reviews of one comment.
-pub const MAX_RETRY: u64 = 900;
+pub(crate) const MAX_RETRY: u64 = 900;
 
 /// How many counted failures a comment needs before it leaves the queue
 /// as `unreviewable`.
-pub const MAX_COUNTED_FAILURES: u32 = 5;
+pub(crate) const MAX_COUNTED_FAILURES: u32 = 5;
 
 /// How many seconds after the hub received a comment it may leave the
 /// queue as `unreviewable`, at the earliest.
-pub const GIVE_UP_AFTER: u64 = 3600;
+pub(crate) const GIVE_UP_AFTER: u64 = 3600;
 
 /// How many minutes of the hub clock the reviewer's health covers: the
 /// current minute and the ones before it.
-pub const HEALTH_WINDOW_MINUTES: u64 = 5;
+pub(crate) const HEALTH_WINDOW_MINUTES: u64 = 5;
 
 /// How many verdicts the window needs before a failure can count.
-pub const HEALTH_MIN_VERDICTS: u64 = 20;
+pub(crate) const HEALTH_MIN_VERDICTS: u64 = 20;
 
 /// The reviewer is healthy while at most one review in this many failed
 /// over the window.
-pub const HEALTH_ONE_FAILURE_IN: u64 = 10;
+pub(crate) const HEALTH_ONE_FAILURE_IN: u64 = 10;
 
 /// How long the loop waits after a round that claimed less than a full
 /// batch, before it looks again.
@@ -238,24 +238,14 @@ fn input_of(envelope: &[u8]) -> Result<ReviewInput, Failure> {
     ))
 }
 
-/// One round of the review with the default timeout, see the module docs.
-/// Does nothing without a reviewer in `state`.
+/// One round of the review, see the module docs. Does nothing without a
+/// reviewer in `state`.
 ///
 /// # Errors
 ///
 /// If the database fails, or the app state lacks the key directory, the
 /// published posts or the account standing.
 pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
-    review_round_within(state, REVIEW_TIMEOUT).await
-}
-
-/// One round of the review in which each call to the reviewer may take
-/// `timeout`.
-///
-/// # Errors
-///
-/// As for [`review_round`].
-pub async fn review_round_within(state: &AppState, timeout: Duration) -> Result<Round, RoundError> {
     if state.comment_reviewer().is_none() {
         return Ok(Round::default());
     }
@@ -282,7 +272,7 @@ pub async fn review_round_within(state: &AppState, timeout: Duration) -> Result<
             round.unchanged = round.unchanged.saturating_add(1);
         }
     }
-    let verdicts = ask_all(state, &asked, timeout).await;
+    let verdicts = ask_all(state, &asked).await;
     let answered = verdicts.iter().filter(|verdict| verdict.is_some()).count();
     let mut failed = Vec::new();
     for (due, verdict) in asked.iter().zip(verdicts) {
@@ -319,13 +309,13 @@ pub async fn review_round_within(state: &AppState, timeout: Duration) -> Result<
 /// `None` where the review failed. Each review runs in a task of its own,
 /// so a reviewer that panics on one comment fails that review only, and
 /// dropping the returned future aborts every review still running.
-async fn ask_all(state: &AppState, asked: &[Due], timeout: Duration) -> Vec<Option<Verdict>> {
+async fn ask_all(state: &AppState, asked: &[Due]) -> Vec<Option<Verdict>> {
     let mut reviews = JoinSet::new();
     let mut index = std::collections::HashMap::new();
     for (i, due) in asked.iter().enumerate() {
         let state = state.clone();
         let envelope = due.envelope.clone();
-        let handle = reviews.spawn(async move { ask(&state, &envelope, timeout).await });
+        let handle = reviews.spawn(async move { ask(&state, &envelope).await });
         index.insert(handle.id(), i);
     }
     let mut verdicts = vec![None; asked.len()];
@@ -346,7 +336,7 @@ async fn ask_all(state: &AppState, asked: &[Due], timeout: Duration) -> Vec<Opti
 /// The reviewer's verdict about the stored comment `envelope`, or `None`
 /// if the review failed. The log names the failure, never the comment or
 /// its writer.
-async fn ask(state: &AppState, envelope: &[u8], timeout: Duration) -> Option<Verdict> {
+async fn ask(state: &AppState, envelope: &[u8]) -> Option<Verdict> {
     let reviewer = state.comment_reviewer()?;
     let input = match input_of(envelope) {
         Ok(input) => input,
@@ -355,7 +345,7 @@ async fn ask(state: &AppState, envelope: &[u8], timeout: Duration) -> Option<Ver
             return None;
         }
     };
-    match tokio::time::timeout(timeout, reviewer.review(&input)).await {
+    match tokio::time::timeout(REVIEW_TIMEOUT, reviewer.review(&input)).await {
         Ok(Ok(verdict)) => Some(verdict),
         Ok(Err(err)) => {
             warn!(error = %err, "comments: the reviewer gave no verdict");

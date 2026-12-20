@@ -843,6 +843,21 @@ impl Reply {
     }
 }
 
+/// A pool on the database of `pool` that sets no timer a paused tokio
+/// clock could fire early: a test that pauses the clock, which then jumps
+/// to the next timer whenever every task waits, uses it.
+pub async fn quiet_pool(pool: &PgPool) -> PgPool {
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .test_before_acquire(false)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .acquire_timeout(std::time::Duration::from_secs(86_400))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
 /// The comments module on a test database, with the stand-ins.
 #[derive(Clone)]
 pub struct Site {
@@ -1077,14 +1092,6 @@ impl Site {
             all.unreviewable += round.unreviewable;
             all.unchanged += round.unchanged;
         }
-    }
-
-    /// One round of the review whose calls to the reviewer time out after
-    /// `millis` milliseconds.
-    pub async fn review_within(&self, millis: u64) -> Round {
-        ws_comments::review_round_within(&self.state, std::time::Duration::from_millis(millis))
-            .await
-            .unwrap_or_else(|err| panic!("{err}"))
     }
 
     /// The state of the comment `envelope` of `writer`, as the writer
