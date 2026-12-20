@@ -170,9 +170,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   expect([...enrolStops.slice(firstField), ...enrolStops.slice(0, firstField)].slice(0, 7)).toEqual(
     [
       `textbox "${en["enrol.key"]}"`,
-      ...["owner", "moderator", "operator", "finance", "auditor"].map(
-        (role) => `checkbox "${en[`role.${role}` as keyof typeof en]}"`,
-      ),
+      ...(
+        ["role.owner", "role.moderator", "role.operator", "role.finance", "role.auditor"] as const
+      ).map((id) => `checkbox "${en[id]}"`),
       `button "${en["enrol.submit"]}"`,
     ],
   );
