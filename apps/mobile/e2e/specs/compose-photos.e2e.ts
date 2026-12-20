@@ -299,3 +299,53 @@ test("closing the tab asks first while the draft holds a photo, and not for text
   await closed;
   expect(asked).toEqual(["beforeunload"]);
 });
+
+test("the frame choices work by keyboard, and each photo's buttons name their photo", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  await pick(page, [RIDGE, CAMERA]);
+  await expectDrawn(page, "compose", "Photo 2 of 2, no description yet");
+  const focusedName = () =>
+    page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? null);
+
+  // Each button keeps its visible words, and its name says which photo.
+  const second = page.getByTestId("compose-photo-2");
+  for (const [label, name] of [
+    ["Frame", "Frame of photo 2"],
+    ["Move earlier", "Move earlier, photo 2"],
+    ["Remove", "Remove photo 2"],
+  ] as const) {
+    await expect(second.getByRole("button", { name, exact: true })).toHaveText(label);
+  }
+
+  const frame = page.getByRole("button", { name: "Frame of photo 1", exact: true });
+  await frame.focus();
+  await page.keyboard.press("Enter");
+  const frames = page.getByTestId("compose-frames-1");
+  // RIDGE is 4:5: the chosen frame is a state, not a word of the name.
+  await expect(frames.getByRole("button", { name: "4:5", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(frames.getByRole("button", { name: "1:1", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await frames.getByRole("button", { name: "1:1", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(frames).toHaveCount(0);
+  await expect.poll(focusedName).toBe("Frame of photo 1");
+
+  await expectDrawn(page, "compose", "Photo 1 of 2, no description yet");
+  await page.keyboard.press("Enter");
+  await expect(frames.getByRole("button", { name: "1:1", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await frames.getByRole("button", { name: "16:9", exact: true }).focus();
+  await page.keyboard.press("Escape");
+  await expect(frames).toHaveCount(0);
+  await expect.poll(focusedName).toBe("Frame of photo 1");
+});

@@ -1,5 +1,5 @@
 import type { ComponentRef, Ref } from "react";
-import { Pressable } from "react-native";
+import { Platform, Pressable } from "react-native";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import { type LinkTarget, linkPressable } from "./link";
@@ -8,6 +8,13 @@ import { Text } from "./Text";
 type PillButtonCommon = {
   /** What the button does, already translated. */
   label: string;
+  /**
+   * The name screen readers and speech input use, when the visible label
+   * alone is not enough, such as which of several photos the button acts
+   * on. It must contain the words of `label`, so a person who says what
+   * they see reaches the button (WCAG 2.5.3). Defaults to `label`.
+   */
+  accessibleName?: string;
   /**
    * `primary` fills the pill with the surface's foreground colour, for the
    * one main action of a screen. `outline` draws only its edge, for the
@@ -32,6 +39,12 @@ export type PillButtonProps = PillButtonCommon &
         onPress: () => void;
         /** Whether the content it controls is open, for a button that toggles it. */
         expanded?: boolean;
+        /**
+         * Whether the button is on, for a toggle or for the chosen one of a
+         * set of choices: pressed on the web, selected on iOS and Android.
+         * Draw a chosen button as `primary` too, so the state shows.
+         */
+        active?: boolean;
       }
     | ({
         /** A control that goes somewhere else. */
@@ -49,12 +62,22 @@ export function PillButton(props: PillButtonProps) {
   const surface = useSurface();
   const primary = variant === "primary";
   const expanded = props.role === "link" ? undefined : props.expanded;
+  const active = props.role === "link" ? undefined : props.active;
+  // As in `IconButton`: the button role allows `aria-pressed` on the web,
+  // and React Native has no pressed state, so native gets selected.
+  const toggleState =
+    active === undefined
+      ? {}
+      : Platform.OS === "web"
+        ? { "aria-pressed": active }
+        : { "aria-selected": active };
   return (
     <Pressable
       ref={ref}
       testID={testID}
       {...(props.role === "link" ? linkPressable(props) : { role: "button" as const, onPress })}
-      aria-label={label}
+      aria-label={props.accessibleName ?? label}
+      {...toggleState}
       {...(expanded !== undefined && { "aria-expanded": expanded })}
       aria-disabled={disabled}
       disabled={disabled}

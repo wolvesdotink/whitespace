@@ -1,15 +1,16 @@
 // One photo of the post being written: the copy as the post will show it,
 // its alt text right after it, the frame, and the buttons that move it or
-// take it out. The DOM order is the reading order, so a keyboard and a
+// take it out, each named with the photo's place for screen readers. The DOM order is the reading order, so a keyboard and a
 // screen reader meet each photo's description before the next photo.
 
 import type { AspectRatioCode } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
-import { Notice, Photo, PillButton, TextField, useTheme } from "@whitespace/ui";
-import { type ComponentRef, type Ref, useState } from "react";
+import { Notice, Photo, PillButton, TextField, useTheme, webElement } from "@whitespace/ui";
+import { type ComponentRef, type Ref, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import type { Pressable } from "react-native";
 import { View } from "react-native";
+import { focus } from "../components/focus";
 import { ASPECT_CODES, ASPECTS } from "../photos/plan";
 import { ratioOf } from "../session/controller";
 import { postTextMessage } from "../session/problems";
@@ -61,6 +62,25 @@ export function PhotoDraft({
   const intl = useIntl();
   const theme = useTheme();
   const [framing, setFraming] = useState(false);
+  const frameRef = useRef<ComponentRef<typeof Pressable>>(null);
+  const framesRef = useRef<View>(null);
+  // Closes the choices and gives focus back to "Frame", which opened them.
+  const closeFrames = useCallback(() => {
+    setFraming(false);
+    focus(frameRef.current);
+  }, []);
+  // On the web, Escape closes the choices, as it closes any disclosure.
+  useEffect(() => {
+    const group = webElement(framesRef.current);
+    if (!framing || group === null) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      closeFrames();
+    };
+    group.addEventListener("keydown", onKey);
+    return () => group.removeEventListener("keydown", onKey);
+  }, [framing, closeFrames]);
   const { copy } = photo;
   const position = intl.formatMessage({ id: "compose.photo.position" }, { place, photos: of });
   const ratio = copy.kind === "ready" ? ratioOf(copy.aspect) : 1;
@@ -107,15 +127,20 @@ export function PhotoDraft({
         <View style={{ gap: theme.space.sm }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             <PillButton
+              ref={frameRef}
               label={intl.formatMessage({ id: "compose.photo.frame" })}
+              accessibleName={intl.formatMessage({ id: "compose.photo.frameName" }, { place })}
               expanded={framing}
-              disabled={copy.kind !== "ready"}
+              // Never disabled: focus comes back here after a choice, while
+              // the new copy is made, and a disabled button loses it on the
+              // web. The choices show once a copy is ready.
               onPress={() => setFraming((open) => !open)}
             />
             {place > 1 && (
               <PillButton
                 {...(earlierRef !== undefined && { ref: earlierRef })}
                 label={intl.formatMessage({ id: "compose.photo.earlier" })}
+                accessibleName={intl.formatMessage({ id: "compose.photo.earlierName" }, { place })}
                 onPress={() => onMove(-1)}
               />
             )}
@@ -123,16 +148,19 @@ export function PhotoDraft({
               <PillButton
                 {...(laterRef !== undefined && { ref: laterRef })}
                 label={intl.formatMessage({ id: "compose.photo.later" })}
+                accessibleName={intl.formatMessage({ id: "compose.photo.laterName" }, { place })}
                 onPress={() => onMove(1)}
               />
             )}
             <PillButton
               label={intl.formatMessage({ id: "compose.photo.remove" })}
+              accessibleName={intl.formatMessage({ id: "compose.photo.removeName" }, { place })}
               onPress={onRemove}
             />
           </View>
           {framing && copy.kind === "ready" && (
             <View
+              ref={framesRef}
               testID={`compose-frames-${place}`}
               role="group"
               aria-label={intl.formatMessage({ id: "compose.photo.frameGroup" }, { position })}
@@ -144,17 +172,10 @@ export function PhotoDraft({
                   <PillButton
                     key={code}
                     variant={code === copy.aspect ? "primary" : "outline"}
-                    label={intl.formatMessage(
-                      {
-                        id:
-                          code === copy.aspect
-                            ? "compose.photo.ratioChosen"
-                            : "compose.photo.ratio",
-                      },
-                      { a, b },
-                    )}
+                    active={code === copy.aspect}
+                    label={intl.formatMessage({ id: "compose.photo.ratio" }, { a, b })}
                     onPress={() => {
-                      setFraming(false);
+                      closeFrames();
                       onAspect(code);
                     }}
                   />

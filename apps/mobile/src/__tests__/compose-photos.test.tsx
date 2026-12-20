@@ -105,13 +105,13 @@ it("moves a photo earlier and later, and offers no move past either end", async 
   await pick(photos, picked("a.png", 1), picked("b.png", 2));
   const first = screen.getByTestId("compose-photo-1");
   const second = screen.getByTestId("compose-photo-2");
-  expect(within(first).queryByRole("button", { name: en["compose.photo.earlier"] })).toBeNull();
-  expect(within(second).queryByRole("button", { name: en["compose.photo.later"] })).toBeNull();
+  expect(within(first).queryByRole("button", { name: "Move earlier, photo 1" })).toBeNull();
+  expect(within(second).queryByRole("button", { name: "Move later, photo 2" })).toBeNull();
   await fireEvent.changeText(
     within(first).getByLabelText("Description of Photo 1 of 2"),
     "First picked.",
   );
-  await fireEvent.press(within(first).getByRole("button", { name: en["compose.photo.later"] }));
+  await fireEvent.press(within(first).getByRole("button", { name: "Move later, photo 1" }));
   expect(
     within(screen.getByTestId("compose-photo-2")).getByLabelText("Description of Photo 2 of 2"),
   ).toHaveDisplayValue("First picked.");
@@ -125,12 +125,28 @@ it("moves a photo earlier and later, and offers no move past either end", async 
   });
 });
 
+it("names each photo's buttons by its place, with the words they show", async () => {
+  const { photos } = await setup();
+  await pick(photos, picked("a.png", 1), picked("b.png", 2), picked("c.png", 3));
+  const second = screen.getByTestId("compose-photo-2");
+  for (const [label, name] of [
+    [en["compose.photo.frame"], "Frame of photo 2"],
+    [en["compose.photo.earlier"], "Move earlier, photo 2"],
+    [en["compose.photo.later"], "Move later, photo 2"],
+    [en["compose.photo.remove"], "Remove photo 2"],
+  ] as const) {
+    const found = within(second).getByRole("button", { name });
+    expect(found).toHaveTextContent(label);
+    expect(name.toLowerCase()).toContain(label.toLowerCase());
+  }
+});
+
 it("removes a photo and frees its copy", async () => {
   const { memory, photos } = await setup();
   await pick(photos, picked("a.png", 1), picked("b.png", 2));
   await fireEvent.press(
     within(screen.getByTestId("compose-photo-1")).getByRole("button", {
-      name: en["compose.photo.remove"],
+      name: "Remove photo 1",
     }),
   );
   expect(screen.getByLabelText("Photo 1 of 1, no description yet")).toBeOnTheScreen();
@@ -143,9 +159,11 @@ it("removes a photo and frees its copy", async () => {
 it("changes a photo's frame and shows the new copy", async () => {
   const { memory, photos } = await setup();
   await pick(photos, picked("a.png", 1, 160, 120));
-  await fireEvent.press(button(en["compose.photo.frame"]));
+  await fireEvent.press(button("Frame of photo 1"));
   const frames = screen.getByTestId("compose-frames-1");
-  expect(within(frames).getByRole("button", { name: "4:3, chosen" })).toBeOnTheScreen();
+  // The chosen frame says so as its state, not in its name.
+  expect(within(frames).getByRole("button", { name: "4:3" })).toBeSelected();
+  expect(within(frames).getByRole("button", { name: "1:1" })).not.toBeSelected();
   await fireEvent.press(within(frames).getByRole("button", { name: "1:1" }));
   await waitFor(() => expect(photos.made).toEqual(["memory-copy:1", "memory-copy:2"]));
   expect(photos.revoked).toEqual(["memory-copy:1"]);
@@ -260,5 +278,5 @@ it("speaks German", async () => {
   await fireEvent.press(screen.getByRole("button", { name: de["compose.addPhotos"] }));
   expect(await screen.findByLabelText("Foto 1 von 1, noch ohne Beschreibung")).toBeOnTheScreen();
   expect(screen.getByLabelText("Beschreibung von Foto 1 von 1")).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: de["compose.photo.remove"] })).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Foto 1 entfernen" })).toBeOnTheScreen();
 });
