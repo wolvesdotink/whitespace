@@ -1,0 +1,220 @@
+// Comments against the real hub, with the test hub's stand-in reviewer:
+// a comment sent, published and read back verified by another account; a
+// tampered answer refused; a deletion; and a comment sent back, read by its
+// writer and replaced.
+
+import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
+import {
+  createAccount,
+  deleteComment,
+  fromBase64,
+  fromHex,
+  loadCrypto,
+  MemorySecretStore,
+  readOwnComments,
+  readPostComments,
+  type Session,
+  sendComment,
+  systemClock,
+  toBase64Url,
+  type WhitespaceCrypto,
+} from "../src/index.ts";
+import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
+
+let crypto: WhitespaceCrypto;
+
+beforeAll(async () => {
+  crypto = await loadCrypto();
+});
+
+afterAll(async () => {
+  await stopAllHubs();
+});
+
+interface Account {
+  session: Session;
+  client: ApiClient;
+}
+
+async function newAccount(hub: TestHub): Promise<Account> {
+  const created = await createAccount(crypto, {
+    baseUrl: hub.url,
+    hubRootKey: hub.rootKey,
+    store: new MemorySecretStore(),
+    allowCleartextSigning: true,
+  });
+  if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
+  return { session: created.session, client: created.client };
+}
+
+/** A published text post of a new account: its id, hex. */
+async function postOf(hub: TestHub): Promise<string> {
+  const author = await newAccount(hub);
+  const post = author.session.signPost(
+    { blocks: [{ kind: "text", text: "A post to answer." }], language: "en" },
+    { createdAt: systemClock() },
+  );
+  const published = await author.client.put("/posts/{post_id}", {
+    path: { post_id: post.postIdText },
+    body: post.body,
+  });
+  if (!published.ok) throw new Error(published.error.message);
+  return post.postIdText;
+}
+
+function sign(writer: Account, postId: string, text: string) {
+  return writer.session.signComment(fromHex(postId), text, {
+    language: "en",
+    createdAt: systemClock(),
+  });
+}
+
+interface Listed {
+  comments: { comment: string; comment_id: string }[];
+}
+
+/** A transport whose answers with a list of comments pass through `edit` on their way. */
+function editing(path: string, edit: (list: Listed) => void): FetchFunction {
+  return async (input, init) => {
+    const response = await globalThis.fetch(input, init);
+    if (!String(input).includes(path)) return response;
+    const list: Listed = await response.json();
+    edit(list);
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    return new Response(JSON.stringify(list), { status: response.status, headers });
+  };
+}
+
+/** A client without a signature, whose answers to the post's list pass through `edit`. */
+function reader(hub: TestHub, edit: (list: Listed) => void): ApiClient {
+  return createApiClient({ baseUrl: hub.url, fetch: editing("/comments/by-post/", edit) });
+}
+
+test("a comment is published and another account reads it back verified, and not a tampered copy", async () => {
+  const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: "pass" } });
+  const postId = await postOf(hub);
+  const writer = await newAccount(hub);
+  const comment = sign(writer, postId, "The light is lovely.");
+  expect(await sendComment({ client: writer.client, comment })).toEqual({
+    ok: true,
+    state: "waiting",
+  });
+  // A resend of the same bytes names the same comment.
+  expect(await sendComment({ client: writer.client, comment })).toMatchObject({ ok: true });
+
+  const viewer = crypto.createViewerState(hub.rootKey);
+  const client = reader(hub, () => {});
+  let tries = 0;
+  while (true) {
+    const page = await readPostComments({ client, viewer, postId });
+    if (!page.ok) throw new Error(page.error.message);
+    expect(page.failed).toBe(0);
+    if (page.comments.length === 1) {
+      expect(page.comments[0]?.comment).toMatchObject({
+        commentIdText: comment.commentIdText,
+        postIdText: postId,
+        accountText: writer.session.accountText,
+        text: "The light is lovely.",
+        language: "en",
+      });
+      break;
+    }
+    if (++tries > 100) throw new Error("the comment was not published");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  // The same page with one letter of the text changed on the way.
+  const tampered = reader(hub, (page) => {
+    for (const entry of page.comments) {
+      const bytes = fromBase64(entry.comment);
+      const at = Buffer.from(bytes).indexOf("lovely");
+      bytes[at] = "L".charCodeAt(0);
+      entry.comment = toBase64Url(bytes);
+    }
+  });
+  const refused = await readPostComments({ client: tampered, viewer, postId });
+  expect(refused).toMatchObject({ ok: true, comments: [], failed: 1 });
+
+  // Deleted, the comment leaves the list.
+  const id = comment.commentIdText;
+  expect(await deleteComment({ client: writer.client, commentId: id })).toEqual({ ok: true });
+  expect(await readPostComments({ client, viewer, postId })).toMatchObject({
+    ok: true,
+    comments: [],
+    failed: 0,
+  });
+});
+
+test("a comment sent back shows to its writer with its reason, and a rephrasing replaces it", async () => {
+  const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: "rephrase" } });
+  const postId = await postOf(hub);
+  const writer = await newAccount(hub);
+  const first = sign(writer, postId, "Nobody asked.");
+  expect(await sendComment({ client: writer.client, comment: first })).toMatchObject({ ok: true });
+  const mine = { client: writer.client, session: writer.session, clock: systemClock };
+
+  let tries = 0;
+  while (true) {
+    const page = await readOwnComments(mine);
+    if (!page.ok) throw new Error(page.error.message);
+    if (page.comments[0]?.state === "rephrase") {
+      expect(page).toMatchObject({ failed: 0, nextCursor: null });
+      expect(page.comments).toHaveLength(1);
+      expect(page.comments[0]).toMatchObject({
+        reason: "mockery",
+        replaces: null,
+        comment: { commentIdText: first.commentIdText, text: "Nobody asked.", receivedAt: null },
+      });
+      break;
+    }
+    if (++tries > 100) throw new Error("the comment was not sent back");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  const second = sign(writer, postId, "I see it differently.");
+  const sent = await sendComment({
+    client: writer.client,
+    comment: second,
+    replaces: first.commentIdText,
+  });
+  expect(sent).toMatchObject({ ok: true });
+  const page = await readOwnComments(mine);
+  expect(page).toMatchObject({ ok: true, failed: 0 });
+  expect(page.ok && page.comments.map((own) => [own.comment.text, own.replaces])).toEqual([
+    ["I see it differently.", first.commentIdText],
+  ]);
+
+  // The writer's list as the hub might change it: a comment another
+  // device of the account signed, which this device cannot check, and the
+  // id of another comment beside this one's bytes.
+  const other = crypto.generateSession(writer.session.account, hub.rootKey);
+  const forged = other.signComment(fromHex(postId), "Not from this device.", {
+    createdAt: systemClock(),
+  });
+  const edits: [string, (entry: Listed["comments"][number]) => void][] = [
+    [
+      "another device",
+      (entry) => {
+        entry.comment = toBase64Url(forged.envelope);
+        entry.comment_id = forged.commentIdText;
+      },
+    ],
+    [
+      "another id",
+      (entry) => {
+        entry.comment_id = first.commentIdText;
+      },
+    ],
+  ];
+  for (const [label, edit] of edits) {
+    const client = createApiClient({
+      baseUrl: hub.url,
+      signer: writer.session.signer(),
+      allowCleartextSigning: true,
+      fetch: editing("/comments/mine", (list) => list.comments.forEach(edit)),
+    });
+    const page = await readOwnComments({ ...mine, client });
+    expect([label, page]).toMatchObject([label, { ok: true, comments: [], failed: 1 }]);
+  }
+});

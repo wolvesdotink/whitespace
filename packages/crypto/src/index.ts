@@ -20,8 +20,21 @@ export {
 } from "./account.ts";
 export { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 export {
+  type CommentPage,
+  type CommentReason,
+  type CommentState,
+  deleteComment,
+  type OwnComment,
+  type PageOptions,
+  type PublishedComment,
+  readOwnComments,
+  readPostComments,
+  sendComment,
+} from "./comments.ts";
+export {
   type AspectRatioCode,
   type Clock,
+  type CommentToVerify,
   type DraftBlock,
   type DraftFault,
   type DraftImage,
@@ -30,6 +43,7 @@ export {
   type NewAccountBody,
   type NewAccountDeletionBody,
   type NewCertificateBody,
+  type NewCommentBody,
   type NewExportBody,
   type NewManifestBody,
   type NewPostBody,
@@ -41,6 +55,7 @@ export {
   type ReservationBody,
   RootKey,
   Session,
+  type SignedComment,
   type SignedManifest,
   type SignedPost,
   type SignedStatement,
@@ -48,6 +63,7 @@ export {
   type UnixSeconds,
   unixSeconds,
   unixSecondsFromMillis,
+  type VerifiedComment,
   type VerifiedPost,
   ViewerState,
   WhitespaceCrypto,

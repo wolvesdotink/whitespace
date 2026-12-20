@@ -24,6 +24,7 @@ const POSTS: &str = include_str!("../../ws-protocol/tests/vectors/posts-v1.json"
 /// The posts vectors have no hub root key. Posts do not name an audience,
 /// so any ML-DSA-87 key serves to make a session.
 const POSTS_HUB: &str = "creator-ml-dsa-87";
+const COMMENTS: &str = include_str!("../../ws-protocol/tests/vectors/comments-v1.json");
 const STORAGE: &str = include_str!("../../ws-protocol/tests/vectors/storage-v1.json");
 
 fn json(text: &str) -> Value {
@@ -533,6 +534,70 @@ fn text_posts_match_the_vectors_and_verify_with_the_reference() {
         checked += 1;
     }
     assert!(checked >= 3, "{checked}");
+}
+
+#[test]
+fn comments_match_the_vectors_and_only_publishable_ones_are_signed() {
+    let v = json(COMMENTS);
+    let mut signed = 0;
+    for case in v["comments"].as_array().unwrap() {
+        let (name, expected) = (s(case, "name"), &case["expected"]);
+        let contents = &expected["contents"];
+        if s(expected, "result") != "ok" || !contents["extensions"].as_array().unwrap().is_empty() {
+            continue;
+        }
+        let account = unhex(s(contents, "account"));
+        let device = session(
+            &v,
+            s(&case["directory"][0], "key"),
+            &account,
+            "creator-ml-dsa-87",
+        );
+        let result = device.sign_comment(
+            &unhex(s(contents, "post")),
+            s(contents, "text"),
+            contents["language"].as_str().map(str::to_owned),
+            u(contents, "created_at"),
+        );
+        let receive = &case["receive"];
+        if s(receive, "result") == "error" {
+            assert_eq!(code(result).as_str(), s(receive, "code"), "{name}");
+            continue;
+        }
+        let mine = result.unwrap();
+        let theirs = unhex(s(case, "envelope"));
+        assert_eq!(signed_part(&mine.envelope), signed_part(&theirs), "{name}");
+        assert_eq!(mine.comment_id_text, crate::content_id_text(&mine.envelope));
+        assert_eq!(mine.comment_id, crate::content_id(&mine.envelope));
+        assert_eq!(
+            mine.body,
+            format!(
+                "{{\"comment\":\"{}\"}}",
+                crate::encoding::base64url(&mine.envelope)
+            )
+        );
+        let opened = device
+            .open_own_comment(&mine.envelope, u(case, "now"))
+            .unwrap();
+        assert_eq!(opened.text, s(contents, "text"), "{name}");
+        assert_eq!(opened.post_id_text, s(contents, "post"), "{name}");
+        assert_eq!(opened.received_at, None, "{name}");
+        signed += 1;
+    }
+    assert!(signed >= 5, "{signed}");
+    // A comment of another device of the account: this session cannot
+    // check it.
+    let account = account(&v, "account");
+    let device = session(&v, "creator", &account, "creator-ml-dsa-87");
+    let other = v["comments"].as_array().unwrap().iter();
+    let other = other
+        .clone()
+        .find(|c| c["name"] == "second-device")
+        .unwrap();
+    assert_eq!(
+        code(device.open_own_comment(&unhex(s(other, "envelope")), u(other, "now"))),
+        ErrorCode::WrongSigner
+    );
 }
 
 #[test]

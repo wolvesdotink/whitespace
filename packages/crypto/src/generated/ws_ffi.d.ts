@@ -227,6 +227,10 @@ export class Session {
      */
     isSignedOut(): boolean;
     /**
+     * Opens a comment this device signed.
+     */
+    openOwnComment(envelope: Uint8Array | number[], device_time: number): VerifiedComment;
+    /**
      * Loads a session from its stored form. The buffer is wiped.
      *
      * The public hub key comes first. The generated glue copies the
@@ -235,6 +239,10 @@ export class Session {
      * the last argument it copies.
      */
     static restore(hub_root_key: Uint8Array | number[], stored: Uint8Array | number[]): Session;
+    /**
+     * Signs a comment on a post.
+     */
+    signComment(post_id: Uint8Array | number[], text: string, language: string | null | undefined, created_at: number): SignedComment;
     /**
      * Signs the media manifest of the draft's originals at `provider`.
      */
@@ -251,6 +259,31 @@ export class Session {
      * The value of the `Whitespace-Signature` header for one request.
      */
     signRequest(method: string, path: string, query: string, body: Uint8Array | number[], device_time: number): string;
+}
+
+/**
+ * A signed comment.
+ */
+export class SignedComment {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The JSON body.
+     */
+    readonly body: string;
+    /**
+     * The comment id in hex.
+     */
+    readonly commentIdText: string;
+    /**
+     * The comment id, 33 bytes.
+     */
+    readonly commentId: Uint8Array;
+    /**
+     * The envelope.
+     */
+    readonly envelope: Uint8Array;
 }
 
 /**
@@ -318,6 +351,47 @@ export class SignedStatement {
      * The envelope.
      */
     readonly envelope: Uint8Array;
+}
+
+/**
+ * A verified comment, with its times checked by [`number`].
+ */
+export class VerifiedComment {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The writer's account id in hex.
+     */
+    readonly accountText: string;
+    /**
+     * The comment id in hex.
+     */
+    readonly commentIdText: string;
+    /**
+     * When the writer's device says it made the comment.
+     */
+    readonly createdAt: number;
+    /**
+     * The language tag, if any.
+     */
+    readonly language: string | undefined;
+    /**
+     * The post id in hex.
+     */
+    readonly postIdText: string;
+    /**
+     * When the hub first received the comment, from its record.
+     */
+    readonly receivedAt: number | undefined;
+    /**
+     * The key id of the signing device key.
+     */
+    readonly signerKeyId: Uint8Array;
+    /**
+     * The text.
+     */
+    readonly text: string;
 }
 
 /**
@@ -423,6 +497,10 @@ export class ViewerState {
      */
     static restore(hub_root_key: Uint8Array | number[], stored: Uint8Array | number[], system_time: number): ViewerState;
     /**
+     * Verifies a published comment.
+     */
+    verifyComment(record: Uint8Array | number[], comment: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], system_time: number): VerifiedComment;
+    /**
      * Verifies a published post.
      */
     verifyPost(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, standings: Uint8Array[], requested_post: Uint8Array | number[] | null | undefined, requested_account: Uint8Array | number[] | null | undefined, system_time: number): VerifiedPost;
@@ -497,9 +575,11 @@ export interface InitOutput {
     readonly __wbg_postdraft_free: (a: number, b: number) => void;
     readonly __wbg_rootkey_free: (a: number, b: number) => void;
     readonly __wbg_session_free: (a: number, b: number) => void;
+    readonly __wbg_signedcomment_free: (a: number, b: number) => void;
     readonly __wbg_signedmanifest_free: (a: number, b: number) => void;
     readonly __wbg_signedpost_free: (a: number, b: number) => void;
     readonly __wbg_signedstatement_free: (a: number, b: number) => void;
+    readonly __wbg_verifiedcomment_free: (a: number, b: number) => void;
     readonly __wbg_verifiedpost_free: (a: number, b: number) => void;
     readonly __wbg_viewerstate_free: (a: number, b: number) => void;
     readonly checkPostDraft: (a: number) => number;
@@ -552,11 +632,17 @@ export interface InitOutput {
     readonly session_exportForDeviceStorage: (a: number) => [number, number, number];
     readonly session_generate: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_isSignedOut: (a: number) => number;
+    readonly session_openOwnComment: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_restore: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly session_signComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly session_signManifest: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly session_signOut: (a: number, b: number) => [number, number, number];
     readonly session_signPost: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly session_signRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
+    readonly signedcomment_body: (a: number) => [number, number];
+    readonly signedcomment_commentId: (a: number) => [number, number];
+    readonly signedcomment_commentIdText: (a: number) => [number, number];
+    readonly signedcomment_envelope: (a: number) => [number, number];
     readonly signedmanifest_body: (a: number) => [number, number];
     readonly signedmanifest_envelope: (a: number) => [number, number];
     readonly signedmanifest_manifestId: (a: number) => [number, number];
@@ -567,6 +653,14 @@ export interface InitOutput {
     readonly signedpost_postIdText: (a: number) => [number, number];
     readonly signedstatement_body: (a: number) => [number, number];
     readonly signedstatement_envelope: (a: number) => [number, number];
+    readonly verifiedcomment_accountText: (a: number) => [number, number];
+    readonly verifiedcomment_commentIdText: (a: number) => [number, number];
+    readonly verifiedcomment_createdAt: (a: number) => number;
+    readonly verifiedcomment_language: (a: number) => [number, number];
+    readonly verifiedcomment_postIdText: (a: number) => [number, number];
+    readonly verifiedcomment_receivedAt: (a: number) => [number, number];
+    readonly verifiedcomment_signerKeyId: (a: number) => [number, number];
+    readonly verifiedcomment_text: (a: number) => [number, number];
     readonly verifiedpost_account: (a: number) => [number, number];
     readonly verifiedpost_accountText: (a: number) => [number, number];
     readonly verifiedpost_blocks: (a: number) => [number, number];
@@ -588,6 +682,7 @@ export interface InitOutput {
     readonly viewerstate_pinRootKey: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly viewerstate_pinnedRootKey: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_restore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number) => [number, number];
