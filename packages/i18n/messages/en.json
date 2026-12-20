@@ -139,7 +139,7 @@
   "account.signingOut": "Signing out…",
   "account.deleting": "Deleting your account…",
   "account.confirm": "Sign out of this device? You cannot sign in again here in this version.",
-  "account.confirmUnsent": "Sign out of this device? You cannot sign in again here in this version. Your post is not finished. Before signing out, the app withdraws it from Whitespace so it is not published. If Whitespace has already published it, it stays published. If the app cannot reach Whitespace, you stay signed in and the post stays here. If a copy of the post may still reach Whitespace, the app says how long to wait, and you can sign out anyway.",
+  "account.confirmUnsent": "Sign out of this device? You cannot sign in again here in this version. Your post is not finished: the app withdraws it first, unless Whitespace has already published it.",
   "account.signOutAnyway": "Sign out anyway",
   "account.signOutAnywayBody": "If you sign out anyway, this device can no longer withdraw the post, and Whitespace may still publish it.",
   "signedOut.title": "You signed out on this device",

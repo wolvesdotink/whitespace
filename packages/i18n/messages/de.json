@@ -139,7 +139,7 @@
   "account.signingOut": "Wird abgemeldet …",
   "account.deleting": "Dein Konto wird gelöscht …",
   "account.confirm": "Auf diesem Gerät abmelden? In dieser Version kannst du dich hier nicht wieder anmelden.",
-  "account.confirmUnsent": "Auf diesem Gerät abmelden? In dieser Version kannst du dich hier nicht wieder anmelden. Dein Beitrag ist noch nicht fertig. Vor dem Abmelden zieht die App ihn bei Whitespace zurück, damit er nicht veröffentlicht wird. Hat Whitespace ihn schon veröffentlicht, bleibt er veröffentlicht. Erreicht die App Whitespace nicht, bleibst du angemeldet und der Beitrag bleibt hier. Kann noch eine Kopie des Beitrags bei Whitespace ankommen, sagt die App, wie lange du warten musst, und du kannst dich trotzdem abmelden.",
+  "account.confirmUnsent": "Auf diesem Gerät abmelden? In dieser Version kannst du dich hier nicht wieder anmelden. Dein Beitrag ist noch nicht fertig: Die App zieht ihn vorher zurück, außer Whitespace hat ihn schon veröffentlicht.",
   "account.signOutAnyway": "Trotzdem abmelden",
   "account.signOutAnywayBody": "Meldest du dich trotzdem ab, kann dieses Gerät den Beitrag nicht mehr zurückziehen, und Whitespace kann ihn noch veröffentlichen.",
   "signedOut.title": "Du hast dich auf diesem Gerät abgemeldet",
