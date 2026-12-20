@@ -621,6 +621,21 @@ test("a refused file whose description held focus hands it on to the next photo 
   await expect(first).toBeFocused();
   await expect(add).toBeEnabled();
 
+  // The last file of a pick has no next photo: a broken JPEG that fills the
+  // post takes focus to its description, and its refusal on to "Add more
+  // photos", on again.
+  const more = page.waitForEvent("filechooser");
+  await add.focus();
+  await page.keyboard.press("Enter");
+  await (await more).setFiles([BROKEN]);
+  await expect(
+    page
+      .getByTestId("compose-refused")
+      .getByText(text("compose.refused.undecodable", { name: BROKEN.name })),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(add).toBeFocused();
+  await expect(add).toBeEnabled();
+  await expect(add).toHaveText(text("compose.addMorePhotos"));
 });
 
 test("a photo of an earlier pick refused after a new frame hands focus to Add more photos", async ({
@@ -858,6 +873,13 @@ test("the action bar keeps focus from the keyboard as its buttons change, and a 
     await page.unroute(isGrant);
   }
 });
+
+/** A file with a JPEG's first bytes and nothing a decoder can read after them. */
+const BROKEN = {
+  name: "broken.jpg",
+  mimeType: "image/jpeg",
+  buffer: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(400, 0x5a)]),
+};
 
 /** A JPEG of `width` by `height` in one plain colour. */
 function plain(
