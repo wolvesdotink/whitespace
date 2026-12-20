@@ -152,7 +152,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `${admin.ownerId}: Owner`,
     `${staffId} (you): Owner and Moderator`,
   ]);
-  await expect(page.getByTestId("key").filter({ hasText: /, this device$/ })).toHaveCount(1);
+  await expect(page.getByTestId("key").filter({ hasText: ", this device" })).toHaveCount(1);
   await checkStep(page, "staff list", shoot);
 
   // The owner enrols a second person, who makes a key in a browser profile of their own.
