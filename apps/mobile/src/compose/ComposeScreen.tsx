@@ -474,7 +474,8 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         )}
         {(state.refused.length > 0 || state.leftOut > 0) && (
           // One calm alert for the whole pick, at the size of the help text
-          // around it, however many files it names.
+          // around it, however many files it names. Each file's sentences
+          // start a paragraph of their own, with an empty line between them.
           <Notice
             testID="compose-refused"
             size="caption"
@@ -488,7 +489,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
                     ),
                   ]
                 : []),
-            ].join("\n")}
+            ].join("\n\n")}
           />
         )}
       </Panel>
