@@ -261,7 +261,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(newRow).toBeFocused();
   // The enrolment's result does not take the change for a key enrolled before.
   await expect(
-    page.getByText(en["enrol.roles_differ"].split(" {")[0], { exact: false }),
+    page.getByText(en["enrol.roles_differ"].replace("{roles}", "Moderator and Auditor")),
   ).toHaveCount(0);
   // The member's next read shows the new role.
   await newcomer.reload();
