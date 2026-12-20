@@ -83,7 +83,7 @@ A creator is trusted for one thing: the choice of the original bytes of their ow
 The central server. It runs the accounts, stores posts and manifests, issues upload grants, scans media, makes derived objects and can delist any content id. It holds two signing keys for this protocol:
 
 - The hub grant key signs upload grants, leases and delist pages.
-- The hub media key signs derivations. It also signs the publication records of the posts protocol (its section 12.4), which carry the hub's receipt time of a post's manifest.
+- The hub media key signs derivations. It also signs the publication records of the posts protocol (its section 12.4), which carry the hub's receipt time of a post's manifest, and the comment records of the comments protocol (its section 7).
 
 The two keys are separate so that a leak of the grant key, which an online service uses all the time, does not let anyone sign derived media.
 

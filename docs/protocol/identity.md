@@ -215,7 +215,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 
 Codes 1 to 5 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Codes 16 to 31 are for identity structures. 19 is reserved as section 6 says, and 20 is left free for root key rotation (section 18, question 2). 22 is the export header of section 10.9, the one identity structure a hub key signs; codes 23 to 31 are not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
 
-A device key signs five kinds of message: manifests, posts, sign-outs, requests, and later messaging key certificates. Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
+A device key signs five kinds of message: manifests, posts, comments, sign-outs and requests; messaging key certificates will be a sixth. The hub media key signs three: derivations (storage section 9, which the reference hub does not sign yet), publication records and comment records (comments section 7). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
 ### 7.4 Shared payload rules
 
