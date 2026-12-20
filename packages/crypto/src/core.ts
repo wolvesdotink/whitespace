@@ -210,8 +210,10 @@ export interface SignedStory {
 
 /**
  * A text story that passed every check of stories protocol section 9. It
- * ends at `expiresAt`: stop showing it once the clock plus 300 seconds
- * reaches that time (section 8), or verify it again.
+ * ends at `expiresAt`: stop showing it once the greater of the clock and
+ * the viewer's `clockFloor`, plus 300 seconds, reaches that time
+ * (section 8), or verify it again. The floor keeps a clock that was set
+ * back from showing an ended story.
  */
 export interface VerifiedStory {
   readonly storyIdText: string;

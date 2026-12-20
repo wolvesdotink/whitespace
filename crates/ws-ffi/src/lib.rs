@@ -155,9 +155,10 @@ pub struct SignedStory {
 /// A text story that passed every check of stories section 9 at one
 /// reading of the viewer's time floor, with what a viewer shows.
 ///
-/// The story ends at `expires_at`. A viewer stops showing it once its
-/// clock plus 300 seconds reaches that time (stories section 8), or
-/// verifies it again before it shows it later.
+/// The story ends at `expires_at`. A viewer stops showing it once the
+/// greater of its clock and its time floor, plus 300 seconds, reaches
+/// that time (stories section 8), or verifies it again before it shows
+/// it later.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedStory {
     /// The story id, 66 lowercase hex digits.
