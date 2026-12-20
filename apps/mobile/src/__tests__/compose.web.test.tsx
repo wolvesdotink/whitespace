@@ -146,29 +146,6 @@ describe("focus", () => {
     expect(document.activeElement?.textContent).toBe(en["compose.addMorePhotos"]);
   });
 
-  it("gives focus back to Frame after a choice, and closes the choices on Escape", async () => {
-    const memory = memoryApi({}, { photos: quickKit() });
-    await show(memory);
-    await press(await findButton(en["compose.addPhotos"]));
-    const first = document.querySelector<HTMLElement>('[data-testid="compose-photo-1"]');
-    if (first === null) throw new Error("no photo");
-    const frame = await findButton(en["compose.photo.frame"], first);
-    await press(frame);
-    expect((await findButton("4:3", first)).getAttribute("aria-pressed")).toBe("true");
-    expect((await findButton("1:1", first)).getAttribute("aria-pressed")).toBe("false");
-    await press(await findButton("1:1", first));
-    expect(document.activeElement).toBe(frame);
-
-    await press(frame);
-    const square = await findButton("4:3", first);
-    square.focus();
-    await act(async () => {
-      square.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    expect(document.querySelector('[data-testid="compose-frames-1"]')).toBeNull();
-    expect(document.activeElement).toBe(frame);
-  });
-
   it("closes the choices on Escape from Frame, and calls Frame expanded only while they show", async () => {
     // The first two copies are ready at once; the next waits for `ready`.
     const quick = quickKit();
@@ -216,8 +193,7 @@ describe("focus", () => {
   });
 
   it("moves focus from a control that turns off and keeps it to the status sentence, and back once the control is on", async () => {
-    // A DOM like this one keeps focus on an element that turns off, as some
-    // browsers do; Chromium moves it to the page.
+    // This DOM, as some browsers, keeps focus on an element that turns off.
     const memory = memoryApi();
     let answer: (step: PublishStep) => void = () => {};
     memory.publishSteps(

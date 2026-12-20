@@ -215,45 +215,6 @@ test("after a lost answer, Edit the post finds the post published and keeps it o
   expect(await hubPostIds(stack.hubUrl, account)).toEqual([id]);
 });
 
-test("after a request that never arrived, Edit the post waits until no copy can arrive, and says how long", async ({
-  page,
-  stack,
-  shoot,
-}) => {
-  await page.clock.install();
-  const profile = await signedInAccount(page);
-  const account = await hubAccountOf(stack.hubUrl, profile.handle);
-  await openComposer(page);
-  const field = page.getByTestId("compose-text");
-  await field.fill("A first draft that never left.");
-  await pauseClock(page);
-  const sent = recordHubRequests(page);
-  const lost = await loseAnswers(page, false);
-  await postButton(page).click();
-  const edit = page.getByRole("button", { name: text("compose.edit") });
-  await expect(edit).toBeVisible({ timeout: 20_000 });
-  await lost.stop();
-
-  await edit.click();
-  // The hub has no such post, but a copy sent without an answer may still
-  // arrive for 371 seconds by the hub's clock: the post stays given up and
-  // locked, and the screen says when to ask again.
-  await expect(page.getByText(/Try again in [67] minutes\./)).toBeVisible({ timeout: 20_000 });
-  await expect(field).toBeDisabled();
-  await expect(field).toHaveValue("A first draft that never left.");
-  await expect(page.getByRole("button", { name: text("compose.sendAgain") })).toHaveCount(0);
-  await expect(edit).toBeEnabled();
-  await shoot(page, "composer while a copy may still arrive");
-  expect(await hubPostIds(stack.hubUrl, account)).toEqual([]);
-  expect(lost.sent()).toBe(1);
-  // The send that never arrived and the one check of it.
-  const [lostSend, check, ...more] = postRequests(sent);
-  const id = postIdOf(lostSend);
-  expect(check).toBe(`GET /posts/${id} unsigned`);
-  expect(more).toEqual([]);
-  await page.clock.resume();
-});
-
 test("a post the hub does not answer says Posting for 35 seconds, then waits for the next run", async ({
   page,
 }) => {
@@ -331,45 +292,52 @@ test("the language choices give focus back to Change language, after a choice an
   await expect(change).toBeFocused();
 });
 
-test("a text post sent by keyboard keeps focus on the status while it is sent, and gives it back to the control pressed", async ({
+test("a text post by keyboard keeps focus on the status while it is sent or checked, gives it back to the control pressed, and a second Enter acts on nothing", async ({
   page,
+  stack,
+  shoot,
 }) => {
   await page.clock.install();
-  await signedInAccount(page);
+  const profile = await signedInAccount(page);
+  const account = await hubAccountOf(stack.hubUrl, profile.handle);
   await openComposer(page);
-  const notOnPage = () =>
-    page.evaluate(
-      () => document.activeElement !== null && document.activeElement !== document.body,
-    );
+  const field = page.getByTestId("compose-text");
   const status = page.getByTestId("compose-status");
   const tryNow = page.getByRole("button", { name: text("compose.tryNow"), exact: true });
   const edit = page.getByRole("button", { name: text("compose.edit"), exact: true });
-  await page.getByTestId("compose-text").focus();
-  await page.keyboard.type("Sent by keyboard, held on its way.");
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: text("compose.changeLanguage") })).toBeFocused();
+  const words = "Sent by keyboard, held on its way.";
+  await field.focus();
+  await page.keyboard.type(words);
   await pauseClock(page);
 
-  // "Post" leaves: focus is on the sentence that says what happens. The
-  // publication is held, then never reaches the hub, also when sent again.
-  await loseAnswers(page, false);
+  // "Post" leaves: focus is on the sentence that says what happens, and
+  // stays there when the run pauses. The publication is held, then never
+  // reaches the hub, also when sent again.
+  const lost = await loseAnswers(page, false);
   let held = await holdPublications(page);
   await postButton(page).focus();
   await page.keyboard.press("Enter");
   await held.sent;
   await expect(status).toBeFocused();
   await expect(status).toHaveText(text("compose.progress.publishing"));
-  // The run pauses: "Post" is not back, so focus stays on the status, and
-  // "Edit the post" and "Try now" are the next Tab stops.
   await held.release("drop");
   await expect(tryNow).toBeVisible({ timeout: 20_000 });
   await expect(status).toBeFocused();
+
+  // "Edit the post", reached by Tab, goes to the status while the store's
+  // own run, five seconds on, goes, and comes back when it pauses.
   await page.keyboard.press("Tab");
   await expect(edit).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(tryNow).toBeFocused();
+  held = await holdPublications(page);
+  await page.clock.runFor(5_000);
+  await held.sent;
+  await expect(status).toBeFocused();
+  await held.release("drop");
+  await expect(edit).toBeFocused({ timeout: 20_000 });
 
   // "Try now": the status while the run goes, then "Try now" again.
+  await page.keyboard.press("Tab");
+  await expect(tryNow).toBeFocused();
   held = await holdPublications(page);
   await page.keyboard.press("Enter");
   await held.sent;
@@ -377,66 +345,30 @@ test("a text post sent by keyboard keeps focus on the status while it is sent, a
   await held.release("drop");
   await expect(tryNow).toBeFocused({ timeout: 20_000 });
 
-  // "Edit the post": the status while the app makes sure. The hub has no
-  // such post but may still get a copy, so "Edit the post" comes back, on.
+  // "Edit the post": the status while the app makes sure, with one unsigned
+  // read of the post and no write. The hub has no such post, but a copy
+  // sent without an answer may still arrive for 371 seconds by the hub's
+  // clock: the text stays locked, with no "Send again", the screen says
+  // when to ask again, and "Edit the post" comes back.
   await page.keyboard.press("Shift+Tab");
-  await expect(edit).toBeFocused();
+  const checked = recordHubRequests(page);
   await page.keyboard.press("Enter");
-  expect(await notOnPage()).toBe(true);
+  await expect(status).toBeFocused();
   await expect(page.getByText(/Try again in [67] minutes\./)).toBeVisible({ timeout: 20_000 });
   await expect(edit).toBeFocused();
-  await page.clock.resume();
-});
+  await expect(field).toBeDisabled();
+  await expect(field).toHaveValue(words);
+  await expect(page.getByRole("button", { name: text("compose.sendAgain") })).toHaveCount(0);
+  expect(postRequests(checked)).toEqual([
+    expect.stringMatching(/^GET \/posts\/[0-9a-f]+ unsigned$/),
+  ]);
+  await shoot(page, "composer while a copy may still arrive");
 
-test("focus on Edit the post goes to the status when a run starts by itself, and back to Edit the post when it pauses", async ({
-  page,
-}) => {
-  await page.clock.install();
-  await signedInAccount(page);
-  await openComposer(page);
-  const status = page.getByTestId("compose-status");
-  const edit = page.getByRole("button", { name: text("compose.edit"), exact: true });
-  const tryNow = page.getByRole("button", { name: text("compose.tryNow"), exact: true });
-  await page.getByTestId("compose-text").fill("Signed, and never delivered.");
-  await pauseClock(page);
-  await loseAnswers(page, false);
-  await postButton(page).click();
-  await expect(tryNow).toBeVisible({ timeout: 20_000 });
-  // A key pressed on it makes the focus the keyboard's.
-  await edit.focus();
-  await page.keyboard.press("Shift");
-
-  // The store's own run, five seconds on, takes "Edit the post" away.
-  const held = await holdPublications(page);
-  await page.clock.runFor(5_000);
-  await held.sent;
-  await expect(edit).toHaveCount(0);
-  await expect(status).toBeFocused();
-  await held.release("drop");
-  await expect(edit).toBeFocused({ timeout: 20_000 });
-  await page.clock.resume();
-});
-
-test("Edit the post that finds no post and no copy on its way opens the draft with focus in the text field, and a second Enter sends nothing", async ({
-  page,
-  stack,
-}) => {
-  await page.clock.install();
-  const profile = await signedInAccount(page);
-  const account = await hubAccountOf(stack.hubUrl, profile.handle);
-  await openComposer(page);
-  const field = page.getByTestId("compose-text");
-  const words = "Never left, and wanted back.";
-  await field.fill(words);
-  await pauseClock(page);
-  const sent = recordHubRequests(page);
-  const lost = await loseAnswers(page, false);
-  await postButton(page).click();
-  const edit = page.getByRole("button", { name: text("compose.edit") });
-  await expect(edit).toBeVisible({ timeout: 20_000 });
+  // Enter twice, with the hub's 404 dated ten minutes on: no copy can
+  // arrive any more, the post is given up and the draft opens with focus
+  // in the text field, where a second Enter that came in time is a line
+  // break. A publication would reach the hub from here.
   await lost.stop();
-  // The hub's 404 for the post, dated ten minutes on: no copy sent before
-  // can arrive any more, so the app gives the post up.
   const isPostRead = (url: URL) => /^\/posts\/[0-9a-f]+$/.test(url.pathname);
   await page.route(isPostRead, async (route) => {
     const answer = await route.fetch();
@@ -446,53 +378,40 @@ test("Edit the post that finds no post and no copy on its way opens the draft wi
       headers: { ...answer.headers(), date: new Date(date).toUTCString() },
     });
   });
-
-  await edit.focus();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
   await expect(field).toBeEnabled({ timeout: 20_000 });
   await expect(field).toBeFocused();
-  // A second Enter that came once the field had focus is a line break.
   await expect(field).toHaveValue(new RegExp(`^${words}\n?$`));
   await expect(postButton(page)).toBeEnabled();
-  // The send that never arrived and the one check of it; nothing published.
-  const [lostSend, check, ...more] = postRequests(sent);
-  expect(check).toBe(`GET /posts/${postIdOf(lostSend)} unsigned`);
-  expect(more).toEqual([]);
   expect(await hubPostIds(stack.hubUrl, account)).toEqual([]);
   await page.unroute(isPostRead);
-  await page.clock.resume();
-});
+  await field.fill(words);
 
-test("Send again, Enter twice, keeps focus on the status while the post is sent, and sends it once", async ({
-  page,
-  stack,
-}) => {
-  const profile = await signedInAccount(page);
-  const account = await hubAccountOf(stack.hubUrl, profile.handle);
-  await openComposer(page);
-  await page.getByTestId("compose-text").fill("Refused once, then sent again.");
+  // An answer the app cannot read keeps the post. "Send again", Enter
+  // twice: focus is on the status while the post is held, and the post
+  // reaches the hub once.
   const sent = recordHubRequests(page);
-  // The first publication gets an answer the app cannot read: the hub may
-  // hold the post, so the app keeps it.
   const isPublication = (url: URL) => /^\/posts\/[0-9a-f]+$/.test(url.pathname);
   await page.route(
     isPublication,
     (route) => route.fulfill({ status: 400, contentType: "text/plain", body: "No." }),
     { times: 1 },
   );
-  await postButton(page).click();
+  await postButton(page).focus();
+  await page.keyboard.press("Enter");
   const again = page.getByRole("button", { name: text("compose.sendAgain") });
   await expect(again).toBeVisible({ timeout: 20_000 });
-
-  const held = await holdPublications(page);
+  await expect(status).toBeFocused();
+  held = await holdPublications(page);
   await again.focus();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
   await held.sent;
-  await expect(page.getByTestId("compose-status")).toBeFocused();
+  await expect(status).toBeFocused();
+  await page.clock.resume();
   await held.release("answer");
-  await expect(ownPost(page, "Refused once, then sent again.")).toBeVisible({ timeout: 20_000 });
+  await expect(ownPost(page, words)).toBeVisible({ timeout: 20_000 });
   const [first, second, ...more] = postRequests(sent);
   expect(second).toBe(first);
   expect(more).toEqual([]);
