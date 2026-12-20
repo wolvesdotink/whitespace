@@ -522,6 +522,109 @@ async fn the_writer_s_list_holds_what_is_not_published_newest_first(pool: sqlx::
         .assert_refused(StatusCode::BAD_REQUEST, "invalid_cursor");
 }
 
+/// The writer sees its comment's record only once it is published: while
+/// it waits, is sent back or is held, the record is null in every view
+/// (section 7.3 of the protocol).
+#[sqlx::test(migrations = false)]
+async fn the_writer_sees_no_record_before_publication(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let reviewed: Vec<Vec<u8>> = ["Published.", "rephrase one.", "hold one."]
+        .iter()
+        .map(|text| ada.comment(post, text))
+        .collect();
+    for envelope in &reviewed {
+        site.comment(ada.account, envelope)
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+    }
+    site.review().await;
+    let waiting = ada.comment(post, "Waiting.");
+    site.comment(ada.account, &waiting)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+
+    for (envelope, state) in [
+        (&reviewed[1], "rephrase"),
+        (&reviewed[2], "held"),
+        (&waiting, "waiting"),
+    ] {
+        let own = site.own(ada.account, &comment_id(envelope)).await;
+        let body = own.assert_status(StatusCode::OK);
+        assert_eq!(body["state"], state);
+        assert_eq!(body["record"], serde_json::Value::Null, "{state}");
+    }
+    let published = site.own(ada.account, &comment_id(&reviewed[0])).await;
+    let record = published.assert_status(StatusCode::OK)["record"].clone();
+    assert!(record.is_string(), "a published comment has its record");
+    // The list gives the same views.
+    let mine = site.mine(ada.account, "").await;
+    for shown in mine.body["comments"].as_array().into_iter().flatten() {
+        if shown["state"] == "published" {
+            assert_eq!(shown["record"], record);
+        } else {
+            assert_eq!(shown["record"], serde_json::Value::Null);
+        }
+    }
+}
+
+/// `published_at` is the hub clock when the review published the comment,
+/// not its receipt time, in the writer's view and in the post's list.
+#[sqlx::test(migrations = false)]
+async fn published_at_is_the_time_of_publication(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let envelope = ada.comment(post, "Lovely.");
+    let id = comment_id(&envelope);
+    let sent = site.comment(ada.account, &envelope).await;
+    assert_eq!(
+        sent.assert_status(StatusCode::ACCEPTED)["published_at"],
+        serde_json::Value::Null
+    );
+    site.set_time(START + 100).await;
+    site.review().await;
+
+    let own = site.own(ada.account, &id).await;
+    let body = own.assert_status(StatusCode::OK);
+    assert_eq!(body["received_at"], START);
+    assert_eq!(body["published_at"], START + 100);
+    let page = site.page(post, "").await;
+    assert_eq!(page.comment_ids(), [id]);
+    assert_eq!(page.body["comments"][0]["published_at"], START + 100);
+}
+
+/// The post's list leaves out the comments of a deleted writer from the
+/// moment the deletion commits, even while the directory still answers
+/// for the writer's key and before the deletion handler has run.
+#[sqlx::test(migrations = false)]
+async fn the_post_s_list_leaves_out_a_deleted_writer_whose_keys_still_answer(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    site.publish_post(post, account(9)).await;
+    let ada = site.writer(account(1), 1).await;
+    let bob = site.writer(account(2), 2).await;
+    let adas = ada.comment(post, "Ada's.");
+    let bobs = bob.comment(post, "Bob's.");
+    site.comment(ada.account, &adas)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    site.comment(bob.account, &bobs)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    site.review().await;
+    assert_eq!(site.all_published(post, 50).await.len(), 2);
+
+    site.delete_account_keeping_its_keys(ada.account).await;
+    assert_eq!(site.all_published(post, 1).await, [comment_id(&bobs)]);
+    let page = site.page(post, "limit=1").await;
+    assert_eq!(page.comment_ids(), [comment_id(&bobs)]);
+    assert_eq!(page.cursor(), None);
+}
+
 #[sqlx::test(migrations = false)]
 async fn signed_reads_take_no_body_and_no_query(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;

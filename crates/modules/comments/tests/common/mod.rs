@@ -888,15 +888,32 @@ impl Site {
     /// deletes its device keys, records it deleted and publishes the
     /// deletion event, in one transaction.
     pub async fn delete_account(&self, account: AccountId) {
+        self.delete_account_with(account, true).await;
+    }
+
+    /// Deletes `account` as [`Site::delete_account`] does, but leaves its
+    /// device keys in the stand-in directory, as a directory that answers
+    /// from older state would: so only the account's standing tells that
+    /// its comments must not be served.
+    pub async fn delete_account_keeping_its_keys(&self, account: AccountId) {
+        self.delete_account_with(account, false).await;
+    }
+
+    async fn delete_account_with(&self, account: AccountId, drop_keys: bool) {
         let id = &account.as_bytes()[..];
         let mut tx = self
             .pool
             .begin()
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+        let keys = if drop_keys {
+            "DELETE FROM test_directory.devices WHERE account = $1"
+        } else {
+            "SELECT 1 FROM test_directory.devices WHERE account = $1"
+        };
         for sql in [
             "SELECT 1 FROM test_identity.accounts WHERE account = $1 FOR UPDATE",
-            "DELETE FROM test_directory.devices WHERE account = $1",
+            keys,
             "DELETE FROM test_identity.accounts WHERE account = $1",
             "INSERT INTO test_identity.deleted (account) VALUES ($1)",
         ] {
