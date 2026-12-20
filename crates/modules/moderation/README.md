@@ -1,8 +1,8 @@
 # ws-moderation
 
-The moderation module: reports of content and the cases moderators work on, in the Postgres schema `moderation`. It builds the first cut of "Reports" and "Cases" under "Moderation" in [docs/PLAN.md](../../../docs/PLAN.md): a signed-in person reports a published post, the report opens a case or joins the post's open case, and staff with the permission `moderate` read the queue and each case.
+The moderation module: reports of content, the cases moderators work on and their decisions, in the Postgres schema `moderation`. It builds the first cut of "Reports", "Cases", "Decisions and the statement of reasons" and "Signed objects" under "Moderation" in [docs/PLAN.md](../../../docs/PLAN.md): a signed-in person reports a published post, the report opens a case or joins the post's open case, and staff with the permission `moderate` read the queue and each case, and decide it.
 
-It depends on no other module crate and reads no other module's tables. It asks `ws_core::PublishedPosts` whether a post is published and whose it is, `ws_core::AccountStanding` whether the reporter's account was deleted, and writes each case read to the staff log through `ws_core::StaffLog`. It publishes no events.
+It depends on no other module crate and reads no other module's tables. It asks `ws_core::PublishedPosts` whether a post is published and whose it is, `ws_core::AccountStanding` whether the reporter's account was deleted, and writes each case read and each decision to the staff log through `ws_core::StaffLog`. It publishes one event, `moderation.post_removed` (`ws_core::PostRemoved`), which the posts module handles.
 
 ## Routes
 
@@ -10,24 +10,46 @@ It depends on no other module crate and reads no other module's tables. It asks 
 |---|---|---|---|
 | `POST /moderation/reports` | by an account | Reports a post: opens its case or joins the open one | 200, 201, 400, 401, 404, 410, 422 |
 | `GET /moderation/cases` | by staff with `moderate` | The open cases, 50 a page | 200, 400, 401, 403 |
-| `GET /moderation/cases/{case_id}` | by staff with `moderate` | One case with its reports; writes `case_read` to the staff log | 200, 400, 401, 403, 404 |
+| `GET /moderation/cases/{case_id}` | by staff with `moderate` | One case with its reports and its decision; writes `case_read` to the staff log | 200, 400, 401, 403, 404 |
+| `POST /moderation/cases/{case_id}/decision` | by staff with `moderate` | Decides the case and closes it; writes `case_decide` to the staff log | 200, 201, 400, 401, 403, 404, 409, 422 |
 
 [Moderation requests](../../../docs/protocol/moderation.md) gives the bodies and codes. A report answers 201 with its id and the time the hub received it, the reporter's confirmation. The same account reporting the same post again while its case is open gets 200 with its first report, unchanged, whatever the new body says.
 
-Rate limit classes of `ws-api`: the report is `report`, with a budget per account, so one person cannot flood the queue. The two staff routes are `staff`, spent against the client address like every staff route. See "Rate limits" in the [root README](../../../README.md#rate-limits).
+Rate limit classes of `ws-api`: the report is `report`, with a budget per account, so one person cannot flood the queue. The three staff routes are `staff`, spent against the client address like every staff route. See "Rate limits" in the [root README](../../../README.md#rate-limits).
 
 ## What a case holds
 
-- **A case**: its id, 16 random bytes; the content it names, kind `post` with the post's author and post id; its state, `open` for now; the time it opened. A post has at most one open case, also when two reports arrive at the same moment: a report opens the case or finds the open one in one statement on a unique index. The case does not copy the post; the admin app reads it through `GET /posts/{post_id}`, as anyone does.
+- **A case**: its id, 16 random bytes; the content it names, kind `post` with the post's author and post id; its state, `open` or `closed`; the time it opened. A post has at most one open case, also when two reports arrive at the same moment: a report opens the case or finds the open one in one statement on a unique index. The case does not copy the post; the admin app reads it through `GET /posts/{post_id}`, as anyone does.
 - **A report**: its id, its case, the reporter's account id until that account is deleted, the time the hub received it, the category, the ground (`illegal` or `guideline`) and the explanation, at most 2000 characters of plain text. A report on the ground `illegal` exists only with the reporter's statement that they believe it accurate and complete in good faith, and outside the category `child_sexual_abuse` it holds the reporter's name and email address. The name is at most 200 characters on one line, the email address at most 254. This is what article 16(2) of the Digital Services Act asks of a notice. The email address is checked only for one `@` with text on both sides; no mail is sent.
 
 The queue lists open cases with an `illegal` report first, since a notice of illegal content must be handled in a timely way, then the others; oldest first within each group. A case moves to the first group when it gets its first `illegal` report, so a moderator who has paged past that group meets it on the next pass from the top; no case shows twice in one pass. Each entry carries the number of reports and whether one says `illegal`. That number is for the queue alone.
 
 A case read shows the reports in the order received, each with its category, ground, explanation, time and, for an `illegal` report, the name and email address. It never shows the reporter's account id: a moderator does not need it to decide, and the plan lets a moderator see nothing else about anyone. Every case read writes one entry to the staff log on the route's transaction: who, the action `case_read` and the case id, never content, a name or an address. A case can hold a reporter's name and email address, and the log is how an owner sees who read it. The read is answered only once the entry committed, and a moderator revoked or stripped of `moderate` since the request was accepted gets `not_staff`.
 
+## Deciding a case
+
+A moderator with `moderate` decides an open case: `no_action`, or `removed`, the content is no longer shown. The outcome is a closed set that suspending and closing accounts will add to. A decision holds the facts article 17(3) of the Digital Services Act asks a statement of reasons to hold:
+
+- what the moderator gives: the outcome; for `removed` the ground, `illegal` or `guideline`, and what it rests on, for `illegal` the law the moderator names (at most 200 characters on one line), for `guideline` the rule; and for every outcome an explanation for the person who will read it, plain text of at most 2000 characters, the rule of a report's explanation.
+- what the hub adds without being told: that a report started the case, that no automated means decided, that the decision reaches the whole platform with no end date, the moderator's staff id, and the time, from the database clock.
+
+The repository holds a guideline for comments, not for posts. Until the owner writes the guideline's text for posts, the rules of a `guideline` removal are the report categories.
+
+One decision per case. A decision locks the case row, stores the decision, closes the case, publishes `moderation.post_removed` for a removal and appends the entry `case_decide` to the staff log, in one transaction: all of it commits or none. The entry names who, the action and the case id, never the ground, the law, the rule or the explanation. Two moderators deciding at once: the second waits for the row, finds the first decision and is refused with 409 `case_closed`, changing nothing. The same moderator sending the same decision again gets 200 with the first, and nothing is written. A closed case leaves the queue, and `GET /moderation/cases/{case_id}` shows its decision. A new report of the content opens a new case, which the open-case index allows; but a removed post is no longer published, and the report route refuses it with `post_not_found` as it refuses any post that is not published.
+
+A removal reaches the posts module as `moderation.post_removed`, with the case id, the post id and the author's account. The posts module withholds the post from every route and from every module that asks `PublishedPosts`, and keeps the signed post, its record and its manifest, with the case id, so that a later change can lift the decision. To everyone, the author included, a withheld post looks deleted. `no_action` publishes nothing.
+
+What a withheld post's neighbours do:
+
+- **Media.** Not withheld at the provider. The manifest stays, since the post still names it, and the media module refuses to delete it. The hub's provider serves an object to anyone who knows its content id, as it does for a deleted post's objects while their manifest lives. Withholding the objects needs a change in the media module and the provider, which this change does not make.
+- **Comments.** Kept, not served: the comments of the post are listed only for a post `PublishedPosts` finds, and new comments are refused. A comment in review waits, as for a deleted post's.
+- **Likes.** Kept, not served: the author's list of likes answers `post_not_found`, a liker's own view shows the post as gone, and new likes are refused.
+
+A deletion removes comments and likes through `posts.post_deleted`; a withheld post publishes no such event, so they stay for the case where the decision is lifted.
+
 ## Who learns what
 
-No route tells the post's author, or anyone but staff with `moderate`, that a post was reported, by whom or how often. The reporter's answer names only their own report, so the reporter cannot list or count other people's reports. The staff routes refuse an account's signature.
+No route tells the post's author, or anyone but staff with `moderate`, that a post was reported, by whom or how often, or how a case was decided. The decision stores what the statement of reasons to the author and the outcome to the reporter need; telling them is a later change. A withheld post answers as a deleted one on every route, so no route shows that a moderator took it down. The reporter's answer names only their own report, so the reporter cannot list or count other people's reports. The staff routes refuse an account's signature.
 
 ## Account export and deletion
 
@@ -45,8 +67,13 @@ The owner may change any of them.
 - **A report names the post by its post id.** The posts routes name a post by its post id alone, and the hub learns the author from the posts module. Rejected: a body that also names the author, which the hub would have to check against the post and could only refuse.
 - **Every case read is logged, and reads wait on the log.** An append takes the staff log's lock until the read commits, so case reads run one at a time with every other staff action. While staff are few that costs nothing that matters. Rejected: logging only reads of cases with a name and email address, which would leave the log silent on most of what a moderator saw.
 - **One budget per reporter.** `report` allows an account 10 reports, then one every 6 minutes. Rejected: the budget of comments, `comment_write`, which a lively conversation spends.
-- **Times from the database clock.** A report and a case are dated by the database's `now()`, and ordered by a sequence the database assigns. Rejected: the hub clock of the identity module, which orders key revocations: no rule here compares a report's time with a revocation.
+- **Times from the database clock.** A report, a case and a decision are dated by the database's `now()`, and ordered by a sequence the database assigns. Rejected: the hub clock of the identity module, which orders key revocations: no rule here compares a report's time with a revocation.
+- **The report categories as guideline rules.** A `guideline` removal names one of the report categories as its rule until the guideline for posts names its own. Rejected: free text, which no statement of reasons can point to and no transparency number can count.
+- **A repeat converges only for the same moderator and the same body.** Another moderator, or another body, gets `case_closed`. Rejected: answering the first decision to anyone who decides a closed case, which would let a second moderator believe their decision stood.
+- **A removal withholds, it does not delete.** The posts module keeps the post with the case id, and its comments and likes stay. Rejected: deleting the post as its author would, which could not be undone after a successful complaint.
+- **The author cannot delete a withheld post.** Their deletion answers as for a deleted post and changes nothing, so the content stays for a complaint. Rejected: letting the deletion go through, which would end the decision's object before a complaint can reach it. An account deletion still removes it, see "Not here".
+- **The event names the content kind in its topic.** `moderation.post_removed` is for posts; a removal of a comment or a profile gets its own topic. Rejected: one topic with a kind member, which every handler would have to filter.
 
 ## Not here
 
-Each is a later change: decisions and the statement of reasons; telling the reporter or the author anything after the confirmation; complaints; reports of comments, profiles and stories; reports without an account; the comment appeal as a case; orders of an authority; media scan hits; suspending accounts; setting aside the reports of a person who often reports without ground; how long a closed case keeps a reporter's name and email address, which needs the owner's and a lawyer's word; the transparency numbers; sending email; the admin app.
+Each is a later change: telling the reporter the outcome and the author the statement of reasons, in the app and by email; the author's view of their own withheld post, which looks deleted to them too until then; withholding a removed post's media at the provider; complaints, and lifting a decision; decisions on comments, profiles and stories; keeping removed content for six months against account deletion; how long a closed case and its decision are kept; reports of comments, profiles and stories; reports without an account; the comment appeal as a case; orders of an authority; media scan hits; suspending or closing accounts, and a warning before a suspension; a second moderator for complaints; the Commission's transparency database; setting aside the reports of a person who often reports without ground; how long a closed case keeps a reporter's name and email address, which needs the owner's and a lawyer's word; the transparency numbers; sending email; the admin app.

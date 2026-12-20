@@ -1,6 +1,6 @@
 # Whitespace moderation requests, version 1
 
-What a client sends to report content, and what staff who moderate read. A report is an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report and case ids 32 digits, post ids 66. Times are seconds since the Unix epoch.
+What a client sends to report content, and what staff who moderate read and decide. A report is an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report and case ids 32 digits, post ids 66. Times are seconds since the Unix epoch.
 
 ## 1. Reporting a post
 
@@ -54,7 +54,45 @@ The answer, 201 for a new report and 200 when the account reported this post in 
  "state": "open", "opened_at": 1767225600,
  "reports": [{"report_id": "3f0c...a1", "received_at": 1767225600, "category": "hate",
               "ground": "illegal", "explanation": "Calls for violence against a group.",
-              "contact": {"name": "A. Reporter", "email": "reporter@example.org"}}]}
+              "contact": {"name": "A. Reporter", "email": "reporter@example.org"}}],
+ "decision": null}
 ```
 
+`state` is `open` or `closed`. A closed case holds its `decision`, as section 4 answers it; an open one null.
+
 `malformed` (400) refuses a case id that does not parse, `case_not_found` (404) one no case has. Each read writes an entry `case_read` to the staff log. The staff routes also answer the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the read's entry was written.
+
+## 4. Deciding a case
+
+`POST /moderation/cases/{case_id}/decision`. The body holds the facts of a statement of reasons that the moderator gives (article 17(3) of the Digital Services Act):
+
+```json
+{"outcome": "removed", "ground": "illegal", "law": "Section 130 of the Criminal Code",
+ "explanation": "The post calls for violence against a group."}
+```
+
+- `outcome` is `no_action` or `removed`, the content is no longer shown.
+- `ground` is sent with `removed` only, and is then required: `illegal` or `guideline`.
+- `law` is sent with the ground `illegal` only, and is then required: the law the content breaks, 1 to 200 characters on one line, not only white space, with no control character and no line or paragraph separator.
+- `rule` is sent with the ground `guideline` only, and is then required: the guideline rule the content breaks, one of the categories of section 1.
+- `explanation` is required for every outcome, written for the person who will read it, with the rule of a report's explanation: 1 to 2000 characters, not only white space, with no control character but line feed and tab.
+
+The answer, 201 for a new decision and 200 when the same moderator sent this same decision of this case before (the first, unchanged):
+
+```json
+{"outcome": "removed", "ground": "illegal", "law": "Section 130 of the Criminal Code",
+ "rule": null, "explanation": "The post calls for violence against a group.",
+ "started_by": "report", "automated": false, "reach": "platform", "ends_at": null,
+ "staff": "7d21...e4", "decided_at": 1767229200}
+```
+
+The hub adds what it knows without being told: `started_by`, what started the case, `report` for now; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, no end; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served, so a report of it is refused with `post_not_found`.
+
+| Code | Status | When |
+|---|---|---|
+| `malformed` | 400 | The case id does not parse, or the body is not JSON of this shape, has another member, or names an unknown outcome, ground or rule |
+| `case_not_found` | 404 | No case has this id |
+| `case_closed` | 409 | A moderator decided this case before, and this is not the same decision of the same moderator |
+| `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/ground`, `/law` or `/rule` |
+
+Each decision writes an entry `case_decide` to the staff log; a repeated decision writes none. The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.

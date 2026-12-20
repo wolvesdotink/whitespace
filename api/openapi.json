@@ -3118,6 +3118,135 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/moderation/cases/{case_id}/decision": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Decide a case. Requires `moderate`.",
+        "description": "The moderator decides no action, or that the content is no longer\nshown, and gives what a statement of reasons holds: for a removal the\nground and the law or guideline rule it rests on, and for every\noutcome an explanation for the person who will read it. The hub adds\nthat a report started the case, that a person decided, that the\ndecision reaches the whole platform with no end, who decided and when.\nThe decision closes the case. A removal stops the hub serving the post\non every route; the hub keeps the post. Each decision writes an entry\n`case_decide` to the staff log. The same moderator sending the same\ndecision again gets the first, unchanged; any other decision of a\nclosed case is refused.",
+        "operationId": "decide_case",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "description": "The case id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller sent this decision of this case before: the first, unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub recorded the decision now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the case id does not parse, or the body is not JSON of this shape or names an unknown outcome, ground or rule.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`case_not_found`: no case has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`case_closed`: a moderator decided this case before, other than this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/moderation/reports": {
       "post": {
         "tags": [
@@ -6421,9 +6550,10 @@
       },
       "CaseState": {
         "type": "string",
-        "description": "Where a case stands. Decisions, a later change, add states.",
+        "description": "Where a case stands.",
         "enum": [
-          "Open"
+          "Open",
+          "Closed"
         ]
       },
       "CaseSummary": {
@@ -6479,6 +6609,17 @@
           "content": {
             "$ref": "#/components/schemas/ContentRef",
             "description": "What the case names."
+          },
+          "decision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DecisionView",
+                "description": "The decision that closed the case, or null while it is open."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "opened_at": {
             "type": "integer",
@@ -6825,6 +6966,87 @@
             "format": "int32",
             "description": "How many accounts the caller may follow at most: 5,000.",
             "minimum": 0
+          }
+        }
+      },
+      "DecisionView": {
+        "type": "object",
+        "description": "A decision as the hub holds it: what the moderator gave, and what the\nhub adds.",
+        "required": [
+          "outcome",
+          "explanation",
+          "started_by",
+          "automated",
+          "reach",
+          "staff",
+          "decided_at"
+        ],
+        "properties": {
+          "automated": {
+            "type": "boolean",
+            "description": "Whether automated means decided. Always false: a person decides."
+          },
+          "decided_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub recorded the decision, in seconds since the Unix\nepoch."
+          },
+          "ends_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the decision's effect ends, in seconds since the Unix epoch,\nor null for no end."
+          },
+          "explanation": {
+            "type": "string",
+            "description": "The moderator's explanation."
+          },
+          "ground": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Ground",
+                "description": "For `removed`, illegal or against the guideline; otherwise null."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "law": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For the ground `illegal`, the law; otherwise null."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome",
+            "description": "What the moderator decided."
+          },
+          "reach": {
+            "$ref": "#/components/schemas/Reach",
+            "description": "How far the decision reaches."
+          },
+          "rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Category",
+                "description": "For the ground `guideline`, the rule; otherwise null."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "staff": {
+            "type": "string",
+            "description": "The staff id of the moderator who decided, 32 lowercase hex digits."
+          },
+          "started_by": {
+            "$ref": "#/components/schemas/StartedBy",
+            "description": "What started the case."
           }
         }
       },
@@ -7631,6 +7853,54 @@
         },
         "additionalProperties": false
       },
+      "NewDecision": {
+        "type": "object",
+        "description": "A moderator's decision of a case: the facts of a statement of reasons\n(article 17(3) of the Digital Services Act) that the moderator gives.",
+        "required": [
+          "outcome",
+          "explanation"
+        ],
+        "properties": {
+          "explanation": {
+            "type": "string",
+            "description": "Why, in plain text, for the person who will read it: 1 to 2000\ncharacters, not only white space, no control characters but line\nfeed and tab."
+          },
+          "ground": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Ground",
+                "description": "For `removed` only, and then required: whether the content is\nillegal or breaks the guideline."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "law": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For the ground `illegal` only, and then required: the law the\ncontent breaks, 1 to 200 characters on one line."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome",
+            "description": "What the moderator decides."
+          },
+          "rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Category",
+                "description": "For the ground `guideline` only, and then required: the guideline\nrule the content breaks."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "NewExport": {
         "type": "object",
         "description": "The body of an export request.",
@@ -7849,6 +8119,14 @@
             "description": "When the latest acknowledgement reports the object present, the hub\nuses the greatest acknowledged retention deadline recorded for the\nmanifest. The object is `unconfirmed` and has no location once the\nhub clock reaches that deadline."
           }
         }
+      },
+      "Outcome": {
+        "type": "string",
+        "description": "What a moderator decided. Suspending and closing accounts are later\nchanges, which add outcomes.",
+        "enum": [
+          "NoAction",
+          "Removed"
+        ]
       },
       "OwnComment": {
         "type": "object",
@@ -8295,6 +8573,13 @@
           }
         }
       },
+      "Reach": {
+        "type": "string",
+        "description": "How far a decision reaches.",
+        "enum": [
+          "Platform"
+        ]
+      },
       "ReceiptView": {
         "type": "object",
         "description": "What the hub recorded when it accepted a manifest.",
@@ -8543,7 +8828,15 @@
           "set_roles",
           "revoke_key",
           "revoke_member",
-          "case_read"
+          "case_read",
+          "case_decide"
+        ]
+      },
+      "StartedBy": {
+        "type": "string",
+        "description": "What started a case.",
+        "enum": [
+          "Report"
         ]
       },
       "StoryDirectory": {

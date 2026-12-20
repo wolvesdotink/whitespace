@@ -140,8 +140,9 @@
 //! creator's list is public, as posts are in version 1 of the protocol,
 //! and a list can be walked to the end, so the number of an account's
 //! public posts is not secret. The feed is the caller's own. A post that
-//! was never published, one that was deleted, and one whose signing key
-//! was revoked at or before its receipt time all read as `post_not_found`.
+//! was never published, one that was deleted, one withheld for a
+//! moderation decision, and one whose signing key was revoked at or before
+//! its receipt time all read as `post_not_found`.
 //!
 //! # Answers
 //!
@@ -158,6 +159,14 @@
 //! `posts.post_deleted` through the outbox, in the same transaction, see
 //! [`events`]. A retry, a second deletion, and a refused or failed request
 //! publish nothing.
+//!
+//! # Withheld posts
+//!
+//! The handler of `moderation.post_removed` ([`ws_core::PostRemoved`])
+//! withholds a post a moderator removed: every route and
+//! [`PostsRecords`] treat it as deleted, to its author too, and the hub
+//! keeps it with the case id so that a later change can lift the
+//! decision. See the README.
 //!
 //! # Deleted accounts
 //!
