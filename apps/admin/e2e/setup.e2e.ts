@@ -139,8 +139,44 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.getByRole("button", { name: en["forget.confirm"] }).click();
   await expect(heading(page, en["key.title"])).toBeVisible();
   await expectAnnounced(page, "announcement", en["forget.done"]);
-  expect((await stored(page)).keys).toEqual([]);
+  const left = await stored(page);
+  expect([left.keys, left.entries, left.cached]).toEqual([[], [], []]);
 
   expect(sent.filter((request) => !request.signed)).toEqual([]);
   expect(violations).toEqual([]);
+});
+
+test("an answer that arrives after the device was forgotten signs nobody in and stores nothing", async ({
+  page,
+  admin,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: en["key.make"] }).click();
+  await expect(heading(page, en["staff_id.title"])).toBeVisible();
+  const publicKey = (await page.getByTestId("public-key").textContent()) ?? "";
+  const enrolled = await admin.owner.enrol(publicKey, ["moderator"]);
+  if (!enrolled.ok) throw new Error(enrolled.error.message);
+
+  // The hub's answer to the sign-in is held until the device is forgotten.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/staff/me", async (route) => {
+    if (route.request().method() === "GET") await held;
+    await route.continue();
+  });
+  const answered = page.waitForResponse(
+    (response) => response.request().method() === "GET" && response.url().endsWith("/staff/me"),
+  );
+  await page.getByRole("textbox", { name: en["staff_id.label"] }).fill(enrolled.data.staff);
+  await page.getByRole("button", { name: en["staff_id.submit"] }).click();
+  await page.getByRole("button", { name: en["forget.ask"] }).click();
+  await page.getByRole("button", { name: en["forget.confirm"] }).click();
+  await expect(heading(page, en["key.title"])).toBeVisible();
+
+  release();
+  await (await answered).finished();
+  expect((await stored(page)).keys).toEqual([]);
+  await expect(heading(page, en["key.title"])).toBeVisible();
 });

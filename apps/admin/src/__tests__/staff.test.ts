@@ -4,6 +4,8 @@ import {
   ApiProblem,
   ApiResponseError,
 } from "@whitespace/api-client";
+import { writePolicy } from "../../scripts/policy";
+import { readHub } from "../device/hub";
 import { type Refusal, refusalOf } from "../staff/refusal";
 import { sectionsFor } from "../staff/sections";
 import { parseStaffId } from "../staff/staffId";
@@ -65,7 +67,23 @@ test.each([
   ["an owner", ["manage_staff", "moderate", "read_staff_log"], ["/staff"]],
   ["a moderator", ["moderate"], []],
   ["a member with no role", [], []],
-  ["the variant name the API document lists", ["ManageStaff"], []],
-])("the navigation of %s holds %j", (_, permissions, expected) => {
+] as const)("the navigation of %s holds %j", (_, permissions, expected) => {
   expect(sectionsFor(permissions).map((section) => section.href)).toEqual(expected);
+});
+
+// The hub's origin goes into the page's content security policy, so the
+// app and the script that writes the policy refuse the same settings.
+test.each([
+  ["a wildcard host", "https://*"],
+  ["a wildcard subdomain", "https://*.hub.example"],
+  ["a host that ends the directive", "https://hub.example;img-src"],
+  ["cleartext beyond this machine", "http://hub.example"],
+])("a hub setting with %s reaches neither the app nor the policy", (_, url) => {
+  expect(readHub(url, "AQID")).toBeNull();
+  expect(() => writePolicy("no export is read", url)).toThrow("cannot go into the policy");
+});
+
+test("a hub over https and a hub on this machine are taken", () => {
+  expect(readHub("https://hub.example/", "AQID")?.baseUrl).toBe("https://hub.example");
+  expect(readHub("http://127.0.0.1:4000", "AQID")?.baseUrl).toBe("http://127.0.0.1:4000");
 });

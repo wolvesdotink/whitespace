@@ -8262,11 +8262,11 @@
         "type": "string",
         "description": "What a staff member may do. The staff module maps each role to\nthe permissions it holds; a route names the one it requires.",
         "enum": [
-          "ManageStaff",
-          "Moderate",
-          "OperateInfrastructure",
-          "EnterCosts",
-          "ReadStaffLog"
+          "manage_staff",
+          "moderate",
+          "operate_infrastructure",
+          "enter_costs",
+          "read_staff_log"
         ]
       },
       "PostAnswer": {

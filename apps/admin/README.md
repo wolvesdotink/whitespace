@@ -52,7 +52,6 @@ The browser test fails on any violation the page reports.
 - **A key made on request, not on opening.** The app makes a key when the member asks, so opening the page leaves nothing behind. Rejected: a key made on the first visit, which every visitor would leave in the browser.
 - **The staff id kept after a refusal at opening.** A refusal can be a passing one (no answer, the clock), so the id stays and fills the field again. Rejected: dropping it, which would make the member ask the owner again.
 - **One column.** The screens use `Screen` of the design system, a centred column of readable width that also works at 360 wide. Rejected for now: a layout of its own for wide windows, a new component that one section does not need.
-- **Permissions as plain strings.** `api/openapi.json` lists the permissions by their Rust names (`ManageStaff`), while the hub answers their snake case names (`manage_staff`). The app compares with what the hub answers.
 
 ## Not here
 

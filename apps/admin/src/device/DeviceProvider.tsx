@@ -92,6 +92,9 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
   const ready = useRef<Ready | null>(null);
   const key = useRef<StaffKey | null>(null);
+  // Counts the changes of the key. A sign-in that began under an earlier
+  // key is dropped when its answer arrives.
+  const keyChanges = useRef(0);
 
   const announce = useCallback((text: AdminMessageId) => {
     setAnnouncement((last) => ({ id: (last?.id ?? 0) + 1, text }));
@@ -108,8 +111,12 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       const [crypto, device] = await Promise.all([loadCrypto(), store.read()]);
       ready.current = { hub, store, crypto };
       if (device.key === null) return { kind: "no_key" };
-      const restored = crypto.restoreStaffKey(device.key);
-      device.key.fill(0);
+      let restored: StaffKey;
+      try {
+        restored = crypto.restoreStaffKey(device.key);
+      } finally {
+        device.key.fill(0);
+      }
       key.current = restored;
       const staffId = parseStaffId(device.staffId ?? "");
       if (staffId === null) {
@@ -120,12 +127,17 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     open().then(setStep, () => setStep({ kind: "unavailable", reason: "failed" }));
   }, []);
 
-  /** Runs a change of the stored state; a failure of the storage ends on `unavailable`. */
-  const change = useCallback(async (work: (ready: Ready) => Promise<Step>) => {
+  /**
+   * Runs a change of the stored state; a failure of the storage ends on
+   * `unavailable`. Work that answers `null` was overtaken and changes
+   * nothing.
+   */
+  const change = useCallback(async (work: (ready: Ready) => Promise<Step | null>) => {
     const current = ready.current;
     if (current === null) return;
     try {
-      setStep(await work(current));
+      const next = await work(current);
+      if (next !== null) setStep(next);
     } catch {
       setStep({ kind: "unavailable", reason: "failed" });
     }
@@ -134,6 +146,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   const makeKey = useCallback(
     () =>
       change(async ({ store, crypto }) => {
+        keyChanges.current += 1;
         const made = crypto.generateStaffKey();
         const stored = made.exportForDeviceStorage();
         try {
@@ -154,9 +167,14 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       change(async ({ hub, store }) => {
         const held = key.current;
         if (held === null) return { kind: "no_key" };
+        // The member can forget the device while the hub's answer is out.
+        // That answer then signs nobody in and stores nothing.
+        const began = keyChanges.current;
         const next = await check(hub, held, staffId);
+        if (keyChanges.current !== began) return null;
         if (next.kind === "signed_in") {
           await store.saveStaffId(staffId);
+          if (keyChanges.current !== began) return null;
           announce("signed_in");
         }
         return next;
@@ -167,6 +185,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   const forget = useCallback(
     () =>
       change(async ({ store }) => {
+        keyChanges.current += 1;
         await store.forget();
         key.current?.dispose();
         key.current = null;
