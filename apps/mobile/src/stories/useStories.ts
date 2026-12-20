@@ -37,22 +37,27 @@ export function useShownStories(api: AccountApi, stories: readonly Story[]): rea
 }
 
 /**
- * Whether `account` has a story that verified and still shows, from a
- * read each time the screen comes into view, so a story published or
- * deleted on a screen over it shows when the person comes back. A read
+ * Whether `account` has a story that verified and still shows. A read
  * that fails shows nothing, as an account without stories does. Leaving
  * the screen stops the read.
+ *
+ * The signed-in account's own page reads each time it comes into view,
+ * so a story published or deleted on a screen over it shows when the
+ * person comes back. Any other account's page reads once, when it opens:
+ * a second read on coming back from that account's stories or from a
+ * post would tell the hub how long the person looked (principle 3).
  */
 export function useHasStories(api: AccountApi, account: string): boolean {
   const [stories, setStories] = useState<readonly Story[]>([]);
-  useFocusEffect(
-    useCallback(() => {
-      const stop = new AbortController();
-      void api.readStories(account, stop.signal).then((answer) => {
-        if (answer.ok) setStories(answer.value.stories);
-      });
-      return () => stop.abort();
-    }, [api, account]),
-  );
+  const own = account === api.account;
+  const read = useCallback(() => {
+    const stop = new AbortController();
+    void api.readStories(account, stop.signal).then((answer) => {
+      if (answer.ok) setStories(answer.value.stories);
+    });
+    return () => stop.abort();
+  }, [api, account]);
+  useFocusEffect(useCallback(() => (own ? read() : undefined), [own, read]));
+  useEffect(() => (own ? undefined : read()), [own, read]);
   return useShownStories(api, stories).length > 0;
 }

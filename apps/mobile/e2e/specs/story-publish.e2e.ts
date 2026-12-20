@@ -94,13 +94,23 @@ test("a person writes a text story, publishes it from the own profile, and delet
   await expect(ownLink).toBeVisible();
 
   // Another account sees the link and the story.
+  const reads = recordHubRequests(reader.page);
   await openAccountPage(reader.page, profile.handle);
   const readerLink = reader.page
     .getByTestId("account-header")
     .getByRole("link", { name: text("stories.open") });
+  const readerStory = reader.page.getByTestId("story").getByText(WORDS, { exact: true });
   await readerLink.click();
-  await expect(reader.page.getByTestId("story").getByText(WORDS, { exact: true })).toBeVisible();
+  await expect(readerStory).toBeVisible();
   await expect(reader.page.getByRole("button", { name: text("stories.delete") })).toHaveCount(0);
+
+  // Coming back to the page sends no read: the time between two reads
+  // would tell the hub how long the reader looked. The page read once and
+  // each opening of the viewer once.
+  await reader.page.getByRole("button", { name: text("stories.close") }).click();
+  await readerLink.click();
+  await expect(readerStory).toBeVisible();
+  expect(reads.filter(({ path }) => path.startsWith("/stories/by-account/"))).toHaveLength(3);
 
   // The author deletes it after the question.
   await ownLink.click();
