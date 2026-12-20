@@ -2,7 +2,7 @@
 // document is forwarded, no route of the app is, and only requests from this
 // machine get through.
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const { forThisMachine, fromThisMachine, hubRoutes, hubSegments } = require("../../hubProxy") as {
@@ -37,6 +37,24 @@ describe("the hub proxy", () => {
     }
     // A segment that only starts like a hub route stays with the app.
     expect(routes.test("/postsx")).toBe(false);
+  });
+
+  // Where the app and the hub share an origin, a route of the app whose
+  // first segment is the hub's would load the hub's answer instead.
+  it("forwards no route file of the app", () => {
+    const app = join(__dirname, "../app");
+    const segments = readdirSync(app, { recursive: true, encoding: "utf8" })
+      .map((file) =>
+        file
+          .replace(/\.tsx$/, "")
+          .split(/[\\/]/)
+          .filter((part) => !/^\(.*\)$/.test(part)),
+      )
+      .map(([first]) => first)
+      .filter((first): first is string => first !== undefined && !/^[_+[]/.test(first));
+    expect(segments).toContain("welcome");
+    const routes = hubRoutes(document);
+    expect(segments.filter((segment) => routes.test(`/${segment}`))).toEqual([]);
   });
 
   it("forwards only requests from this machine", () => {
