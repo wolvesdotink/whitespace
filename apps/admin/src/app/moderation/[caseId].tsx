@@ -3,17 +3,33 @@
 // a name and an email address: this screen shows them as plain text and
 // keeps them in its own state only, which goes with the screen.
 
-import { createApiClient } from "@whitespace/api-client";
-import { loadCrypto, type PostRead, readPost } from "@whitespace/crypto";
+import { createApiClient, type FetchFunction } from "@whitespace/api-client";
+import {
+  directoryAddresses,
+  downloadImage,
+  imagesOf,
+  loadCrypto,
+  type PostRead,
+  readPost,
+  type ViewerState,
+} from "@whitespace/crypto";
+import { webDecoder } from "@whitespace/crypto/web-decoder";
 import { Notice, Panel, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { router, useLocalSearchParams } from "expo-router";
-import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { useDevice } from "../../device/DeviceProvider";
 import type { Hub } from "../../device/hub";
 import { useText } from "../../i18n";
 import { DecisionForm } from "../../moderation/DecisionForm";
+import { delistedOf, openImage } from "../../moderation/images";
+import {
+  type ImageFrames,
+  type Open,
+  PostImages,
+  useImageFrames,
+} from "../../moderation/PostImages";
 import { useQueue } from "../../moderation/queue";
 import {
   type CaseView,
@@ -88,11 +104,12 @@ function CaseScreen({ caseId }: { caseId: string }) {
           form={
             closed(read)
               ? null
-              : (post) => (
+              : (post, seen) => (
                   <DecisionForm
                     client={step.client}
                     caseId={caseId}
                     post={post}
+                    seen={seen}
                     onDecided={(decision) => {
                       // The hub's answer is the decision the case now holds:
                       // no second read, which the staff log would record.
@@ -123,13 +140,16 @@ function CaseBody({
 }: {
   view: CaseView;
   hub: Hub;
-  /** The form for an open case, given the read of the post it decides on. */
-  form: ((post: PostRead | null) => ReactNode) | null;
+  /** The form for an open case, given the read of the post it decides on and how many of its images showed. */
+  form: ((post: PostRead | null, seen: number) => ReactNode) | null;
   focusDecision: boolean;
 }) {
   const t = useText();
   const intl = useIntl();
-  const post = usePost(hub, view);
+  const { read: post, open } = usePost(hub, view);
+  const decision = view.decision ?? null;
+  const delisted = useMemo(() => delistedOf(post, decision), [post, decision]);
+  const frames = useImageFrames(open, delisted);
   return (
     <>
       <Text>
@@ -157,8 +177,8 @@ function CaseBody({
         </Panel>
       ))}
       {view.decision != null && <DecisionPanel decision={view.decision} focus={focusDecision} />}
-      <ReportedPost view={view} post={post} />
-      {form?.(post)}
+      <ReportedPost view={view} post={post} frames={frames} />
+      {form?.(post, frames.seen)}
     </>
   );
 }
@@ -233,47 +253,65 @@ function DecisionPanel({ decision, focus }: { decision: Decision; focus: boolean
   );
 }
 
+/** The post's read and how to open its images: both `null` while the read runs. */
+type PostState = { readonly read: PostRead | null; readonly open: Open | null };
+
 /**
  * The post the case names, read through the public route, unsigned, and
- * verified as its author's; `null` while the read runs. Images are counted,
- * never fetched: the page's policy allows no image.
+ * verified as its author's. The viewer state that verified it also checks
+ * the provider entries its images are fetched by, so it lives as long as
+ * the case screen. Every read bypasses the browser's HTTP cache: the
+ * author's root key is cacheable for hours and its address names the
+ * author, and an image's bytes are the moderator's to see and drop.
  */
-function usePost(hub: Hub, view: CaseView): PostRead | null {
-  const [post, setPost] = useState<PostRead | null>(null);
+function usePost(hub: Hub, view: CaseView): PostState {
+  const [state, setState] = useState<PostState>({ read: null, open: null });
   const { post_id: postId, author } = view.content;
   useEffect(() => {
     const abort = new AbortController();
-    const run = async (): Promise<PostRead> => {
+    let viewer: ViewerState | null = null;
+    const noStore: FetchFunction = (input, init) => fetch(input, { ...init, cache: "no-store" });
+    const run = async (): Promise<PostState> => {
       const crypto = await loadCrypto();
-      const viewer = crypto.createViewerState(hub.rootKey);
-      try {
-        // The author's root key is cacheable for hours, and its address
-        // names the author: the browser's HTTP cache must not keep it.
-        const client = createApiClient({
-          baseUrl: hub.baseUrl,
-          fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }),
-        });
-        return await readPost({ client, viewer, postId, author, signal: abort.signal });
-      } finally {
-        viewer.dispose();
-      }
+      viewer = crypto.createViewerState(hub.rootKey);
+      const client = createApiClient({ baseUrl: hub.baseUrl, fetch: noStore });
+      const read = await readPost({ client, viewer, postId, author, signal: abort.signal });
+      const deps = {
+        download: (image, addresses, signal) =>
+          downloadImage({ crypto, image, addresses, signal, fetch: noStore }),
+        addresses: directoryAddresses(client, viewer),
+        origin: new URL(hub.baseUrl).origin,
+        decode: webDecoder,
+        types: crypto.hubImageTypes(),
+      } satisfies Parameters<typeof openImage>[0];
+      return { read, open: (image, signal) => openImage(deps, image, signal) };
     };
-    void run().then((read) => {
-      if (!abort.signal.aborted) setPost(read);
+    void run().then((next) => {
+      if (!abort.signal.aborted) setState(next);
     });
-    return () => abort.abort();
+    return () => {
+      abort.abort();
+      viewer?.dispose();
+    };
   }, [hub, postId, author]);
-  return post;
+  return state;
 }
 
-function ReportedPost({ view, post }: { view: CaseView; post: PostRead | null }) {
+function ReportedPost({
+  view,
+  post,
+  frames,
+}: {
+  view: CaseView;
+  post: PostRead | null;
+  frames: ImageFrames;
+}) {
   const t = useText();
   const theme = useTheme();
   const { author } = view.content;
   const notice = post === null ? null : postNotice(post, view.decision ?? null);
-  const { texts, images, unsupported } = postParts(
-    post?.kind === "verified" ? post.post.blocks : [],
-  );
+  const { texts, unsupported } = postParts(post?.kind === "verified" ? post.post.blocks : []);
+  const images = post?.kind === "verified" ? imagesOf(post.post) : [];
   return (
     <>
       <Text variant="title" level={2}>
@@ -296,7 +334,7 @@ function ReportedPost({ view, post }: { view: CaseView; post: PostRead | null })
             </View>
           </View>
         )}
-        {images > 0 && <Text>{t("case.post_images", { count: images })}</Text>}
+        {images.length > 0 && <PostImages images={images} frames={frames} />}
         {unsupported > 0 && <Text>{t("case.post_unsupported", { count: unsupported })}</Text>}
       </Panel>
     </>

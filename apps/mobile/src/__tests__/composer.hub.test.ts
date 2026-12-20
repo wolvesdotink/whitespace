@@ -7,10 +7,10 @@
 // it up first, so the hub keeps no manifest of it. Run with `pnpm test:hub`.
 
 import * as core from "@whitespace/crypto";
+import { headerSize } from "@whitespace/crypto/image-header";
 import { startHub, stopAllHubs, type TestHub } from "@whitespace/crypto/test-hub";
 import { exifLocation, png, scene } from "@whitespace/crypto/test-png";
 import { IDBFactory } from "fake-indexeddb";
-import { headerSize } from "../images/header";
 import type { ImageDecoder, PostImage } from "../images/read";
 import type { PickedPhoto } from "../photos/prepare";
 import { type AccountApi, SessionController } from "../session/controller";

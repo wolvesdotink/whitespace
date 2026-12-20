@@ -3,7 +3,7 @@
 // an address that fails to decode is revoked at once, and a decoded one
 // lives until its owner releases it, once.
 
-import { webDecoder } from "../images/webDecoder";
+import { webDecoder } from "@whitespace/crypto/web-decoder";
 
 const made: Blob[] = [];
 const revoked: string[] = [];

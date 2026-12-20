@@ -8,7 +8,16 @@ import type { VerifiedPost, ViewerState } from "./core.ts";
 
 /** What `readPost` found. */
 export type PostRead =
-  | { readonly kind: "verified"; readonly post: VerifiedPost }
+  | {
+      readonly kind: "verified";
+      readonly post: VerifiedPost;
+      /**
+       * The hub's word, outside every signature: the content ids of the
+       * post's media it delisted as of this answer. A viewer shows none of
+       * them and fetches none (storage protocol section 16).
+       */
+      readonly delisted: readonly string[];
+    }
   /** The hub serves no post with this id: it was deleted, withheld, or never published. */
   | { readonly kind: "not_found" }
   /** The hub served a post that does not verify as the requested author's post of this id. */
@@ -67,7 +76,7 @@ export async function readPost(options: {
       requestedPost: fromHex(postId),
       requestedAccount: account,
     });
-    return { kind: "verified", post };
+    return { kind: "verified", post, delisted: view.delisted };
   } catch {
     return { kind: "unverified" };
   }

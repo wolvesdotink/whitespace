@@ -5,6 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ratioOf } from "@whitespace/crypto/image-ratio";
 import {
   ASPECT_CODES,
   ASPECTS,
@@ -16,7 +17,6 @@ import {
   PUBLISH_LONG_SIDE,
   sniff,
 } from "../photos/plan";
-import { ratioOf } from "../session/controller";
 
 const bytes = (...parts: (number[] | string)[]) =>
   Uint8Array.from(

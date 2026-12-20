@@ -6,7 +6,7 @@
 // of the file's own bytes, and none of its metadata, can reach an upload.
 
 import type { AspectRatioCode } from "@whitespace/crypto";
-import { headerSize } from "../images/header";
+import { headerSize } from "@whitespace/crypto/image-header";
 import {
   type Crop,
   cropFor,

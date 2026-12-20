@@ -149,7 +149,9 @@ const POINTERS = new Map<string | null, Field>([
 export function sentOf(error: ApiError): Sent {
   // An answer that is no problem document of the hub (a gateway's timeout
   // page, a body that does not parse) says nothing of whether the hub
-  // recorded the decision, so it counts as lost, as no answer does.
+  // recorded the decision, so it counts as lost, as no answer does. So
+  // does a server error with no code this mapping knows, such as the hub's
+  // own timeout, which can come after the decision was recorded.
   if (error.kind === "network" || error.kind === "response") return { kind: "lost" };
   if (error.kind === "problem") {
     switch (knownCode(error, moderationProblemCodes)) {
@@ -166,7 +168,9 @@ export function sentOf(error: ApiError): Sent {
       case "post_not_found":
       case "case_not_found":
       case "account_deleted":
+        break;
       case null:
+        if (error.status >= 500) return { kind: "lost" };
         break;
     }
   }
@@ -176,11 +180,13 @@ export function sentOf(error: ApiError): Sent {
 /**
  * What the moderator decides without having seen here, as one message
  * with its values, or `null` when the post verified and every part of it
- * showed.
+ * showed. `seen` counts the images that showed in this visit of the case;
+ * one that failed to show counts as not seen.
  */
-export function unseenOf(t: Format, post: PostRead): string | null {
+export function unseenOf(t: Format, post: PostRead, seen: number): string | null {
   if (post.kind !== "verified") return t("decide.unseen_post");
   const { images, unsupported } = postParts(post.post.blocks);
-  if (images === 0 && unsupported === 0) return null;
-  return t("decide.unseen_parts", { images, parts: unsupported });
+  const unseen = Math.max(images - seen, 0);
+  if (unseen === 0 && unsupported === 0) return null;
+  return t("decide.unseen_parts", { images: unseen, parts: unsupported });
 }
