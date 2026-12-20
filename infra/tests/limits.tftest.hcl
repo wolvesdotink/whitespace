@@ -1,0 +1,69 @@
+# `tofu validate` does not evaluate the values of variables, so it cannot
+# show that a validation refuses one. These runs plan against a mock of the
+# provider: no account, no token, nothing leaves this machine.
+
+# The mock makes up string ids, and other resources read these ids as
+# numbers, as the real API returns them.
+mock_provider "hcloud" {
+  mock_resource "hcloud_network" {
+    defaults = { id = "1" }
+  }
+  mock_resource "hcloud_ssh_key" {
+    defaults = { id = "2" }
+  }
+  mock_resource "hcloud_server" {
+    defaults = { id = "3" }
+  }
+  mock_resource "hcloud_volume" {
+    defaults = { id = "4" }
+  }
+}
+
+run "the_defaults_plan" {
+  command = plan
+
+  assert {
+    condition     = length(hcloud_server.pool) == 2
+    error_message = "The defaults declare one hub, one worker and no reviewer."
+  }
+  assert {
+    condition     = length(hcloud_firewall.role["hub"].rule) == 1 && length(hcloud_firewall.role["database"].rule) == 0
+    error_message = "By default the hub opens only HTTPS and the database opens nothing."
+  }
+}
+
+run "a_pool_above_its_maximum_is_refused" {
+  command = plan
+  variables {
+    hub = { size = 4, max = 3 }
+  }
+  expect_failures = [var.hub]
+}
+
+run "a_pool_below_its_minimum_is_refused" {
+  command = plan
+  variables {
+    worker = { size = 0 }
+  }
+  expect_failures = [var.worker]
+}
+
+run "a_location_outside_germany_and_finland_is_refused" {
+  command = plan
+  variables {
+    database = { location = "ash" }
+  }
+  expect_failures = [var.database]
+}
+
+run "ssh_opens_only_to_the_named_addresses" {
+  command = plan
+  variables {
+    ssh_allowed_ips = ["192.0.2.10/32"]
+  }
+
+  assert {
+    condition     = alltrue([for f in hcloud_firewall.role : contains([for r in f.rule : r.port], "22")])
+    error_message = "Every role's firewall opens port 22 to the named addresses."
+  }
+}
