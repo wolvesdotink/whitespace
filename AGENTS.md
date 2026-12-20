@@ -54,7 +54,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | A `Problem` code changes only together with the client that reads it (`packages/api-client/src/errors.ts`) | review; for the media and posts codes, test `packages/api-client/test/codes.test.ts` |
 | Each piece of state has one owner; no copy kept in a second place that can drift | review |
 | Tests assert what a caller sees, not which internal functions were called | review |
-| One test per behaviour, at the cheapest level that shows it; a dead or duplicate test goes in the same change; a pull request states its lines of tests and of source | review, see "No more tests than the behaviour needs" in `docs/engineering.md` |
+| One test per behaviour, at the cheapest level that can show it; a dead or duplicate test goes in the same change; a pull request states its lines of tests and of source | review, see "No more tests than the behaviour needs" in `docs/engineering.md` |
 | An owner decision states the alternative it rejected (`docs/engineering.md`, "Decisions") | review |
 | A new crate that reads bytes from strangers is in `HOSTILE_CRATES` | review, see "New crates" in `docs/engineering.md` |
 

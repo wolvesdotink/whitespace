@@ -61,14 +61,14 @@ Example: `a_route_without_a_class_stops_the_start` in `bins/ws-api/tests/rate_li
 
 ### No more tests than the behaviour needs
 
-A test costs time on every run and reading on every change, so each test must earn its place.
+A test costs time on every run and reading on every change, so a test that shows nothing another test shows does not belong.
 
-- One test per behaviour, at the cheapest level that can show it: a unit test before a test with a database, that before a test against the hub, that before a browser test. A browser test is for what only a browser shows.
-- Add a case to an existing test before you write a new one. Tests that differ only in their input are one test over a list of cases.
-- When a change makes a test dead, or a duplicate of another, delete it in the same change.
-- A review finding gets a test when the behaviour was wrong. A finding about words gets none.
-- A README states decisions and what a reader needs. It does not state numbers or cases that each need a test to stay true.
-- A pull request says how many lines of tests and of source it adds. Where the tests are more than twice the source, it says why.
+- One test per behaviour, at the cheapest level that can show it: a unit test before a test with a database, that before a test against the hub, that before a browser test. A browser test is for what only a browser shows. A test over a mock does not show what the real database, hub or browser does.
+- Add a case to an existing test before you write a new one. Tests that differ only in their input are one test over a list of cases. Each case carries a label that the failure message prints.
+- When a change makes a test dead, or a duplicate of another, delete it in the same change. A test is a duplicate only when another test fails on every break that it fails on. A test that the table in `AGENTS.md` names stays, or moves together with its row.
+- A review finding gets a test when the behaviour was wrong, or when no test fails if that behaviour breaks. A finding about the words of a document, a comment or a name gets none.
+- A README states decisions and what a reader needs. It does not state numbers or cases that would each need their own test. A table that one test compares with the code, such as the settings table, stays.
+- A pull request says how many lines of tests and of source it adds, from `git diff --numstat` against its base. Tests are the files under a `tests`, `__tests__`, `test` or `e2e` folder, files named `*.test.*`, and Rust modules under `#[cfg(test)]`; generated files count as neither. Where the tests are more than twice the source, it says why.
 
 ## Prove it on the real thing
 
