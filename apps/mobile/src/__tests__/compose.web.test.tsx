@@ -185,6 +185,31 @@ describe("focus", () => {
   });
 });
 
+describe("the form's order", () => {
+  it("puts the text first, then the photos, and what happens right above the buttons", async () => {
+    const memory = memoryApi({}, { photos: quickKit() });
+    memory.publishSteps({ kind: "retry", reason: "network", after: null });
+    await show(memory);
+    await press(await findButton(en["compose.addPhotos"]));
+    await press(await findButton(en["compose.post"]));
+    await findButton(en["compose.stop"]);
+    const text = document.body.textContent ?? "";
+    const at = (part: string) => {
+      const index = text.indexOf(part);
+      if (index === -1) throw new Error(`not on the screen: ${part}`);
+      return index;
+    };
+    expect(at(en["compose.label"])).toBeLessThan(at(en["compose.languageWhy"]));
+    expect(at(en["compose.languageWhy"])).toBeLessThan(at("Photo 1 of 2"));
+    expect(at("Photo 2 of 2")).toBeLessThan(at(en["compose.wait.network"]));
+    // The reason is the last thing before the buttons.
+    const reason = at(en["compose.wait.network"]);
+    expect(reason).toBeGreaterThan(at("Up to 31 photos."));
+    expect(reason).toBeLessThan(at(en["compose.stop"]));
+    expect(at(en["compose.stop"])).toBeLessThan(at(en["compose.tryNow"]));
+  });
+});
+
 describe("closing the tab", () => {
   const unload = () => {
     const event = new Event("beforeunload", { cancelable: true });

@@ -74,6 +74,8 @@ async function pick(
 async function expectDrawn(page: Page, scope: string, name: string): Promise<void> {
   const photo = page.getByTestId(scope).getByRole("img", { name, exact: true });
   await expect(photo).toBeVisible({ timeout: 20_000 });
+  // The browser loads an image only near the viewport.
+  await photo.scrollIntoViewIfNeeded();
   await expect
     .poll(() =>
       photo.evaluate((element) =>
@@ -348,4 +350,68 @@ test("the frame choices work by keyboard, and each photo's buttons name their ph
   await page.keyboard.press("Escape");
   await expect(frames).toHaveCount(0);
   await expect.poll(focusedName).toBe("Frame of photo 1");
+});
+
+/** `count` different photos of several shapes, drawn in code. */
+function views(count: number): { name: string; mimeType: string; buffer: Buffer }[] {
+  const shapes = [
+    [640, 480],
+    [480, 600],
+    [600, 600],
+    [360, 640],
+    [640, 360],
+  ] as const;
+  return Array.from({ length: count }, (_, i) => {
+    const [width, height] = shapes[i % shapes.length] ?? [640, 480];
+    return {
+      name: `view-${i + 1}.png`,
+      mimeType: "image/png",
+      buffer: Buffer.from(scene(width, height, i)),
+    };
+  });
+}
+
+test("the text comes first, and the reason for a pause stays in view above the buttons @desktop", async ({
+  page,
+  shoot,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  await pick(page, views(3));
+  await expectDrawn(page, "compose", "Photo 3 of 3, no description yet");
+  await page.getByTestId("compose-text").fill("Three views from the ridge.");
+
+  // No grant comes back: the run pauses before anything is uploaded.
+  const isGrant = (url: URL) => url.pathname.endsWith("/media/grants");
+  await page.route(isGrant, (route) => route.abort("connectionreset"));
+  try {
+    await postButton(page).click();
+    const reason = page.getByText(text("compose.wait.network"));
+    await expect(reason).toBeVisible({ timeout: 20_000 });
+    // Where the person looks: in view, right above the buttons.
+    await expect(reason).toBeInViewport();
+    await expect(page.getByText(/^The app tries again at /)).toBeInViewport();
+    const stop = page.getByRole("button", { name: text("compose.stop"), exact: true });
+    await expect(stop).toBeInViewport();
+    const [reasonBox, stopBox] = [await reason.boundingBox(), await stop.boundingBox()];
+    expect((reasonBox?.y ?? 0) < (stopBox?.y ?? 0)).toBe(true);
+    await shoot(page, "paused with three photos");
+    await stop.click();
+  } finally {
+    await page.unroute(isGrant);
+  }
+
+  // Ten photos: the text field is still the first thing under the heading.
+  await pick(page, views(10).slice(3));
+  await expectDrawn(page, "compose", "Photo 10 of 10, no description yet");
+  const field = page.getByTestId("compose-text");
+  const firstPhoto = page.getByTestId("compose-photo-1");
+  const [fieldBox, photoBox] = [await field.boundingBox(), await firstPhoto.boundingBox()];
+  expect((fieldBox?.y ?? 1) < (photoBox?.y ?? 0)).toBe(true);
+  await page.getByRole("heading", { name: text("compose.title") }).scrollIntoViewIfNeeded();
+  await expect(field).toBeInViewport();
+  await expect(postButton(page)).toBeInViewport();
+  await shoot(page, "composer with ten photos");
+  await expectAccessible(page, "composer with ten photos");
+  await expectNoHorizontalOverflow(page, "composer with ten photos");
 });

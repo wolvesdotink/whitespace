@@ -93,7 +93,10 @@ function heldMessage(publishing: Draft["publishing"], pending: PendingKind): Mes
  * Writes a post of text, photos or both. The draft lives in the account's
  * `DraftStore`, so leaving the tab keeps it. Nothing leaves the device
  * before "Post": picked photos become copies here, and the copies wait.
- * The post button sits at the bottom, above the tab bar. After the hub
+ * The text and its language come first, then the photos. The post button
+ * sits at the bottom, above the tab bar, with the sentence of what is
+ * happening (progress, a pause, a kept post, a problem) right above it,
+ * so both stay in view however many photos the post has. After the hub
  * took the post, the profile tab opens, where it is the newest post, if
  * the person is still here; if they went elsewhere meanwhile, they stay
  * there, and the app says that the post is published.
@@ -151,6 +154,15 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const altOver = photos.some((photo) => altRoomOf(photo.altText).kind === "over");
   const nothing = room.kind === "empty" && photos.length === 0;
   const withoutAlt = photos.filter((photo) => photo.altText.trim() === "").length;
+  // Why Post is off, said beside it in words, so a disabled button does not
+  // read as a broken one, to a screen reader or to anyone.
+  const blocked: MessageId | null = nothing
+    ? "compose.blocked.empty"
+    : making
+      ? "compose.blocked.making"
+      : room.kind === "over" || altOver
+        ? "compose.blocked.over"
+        : null;
 
   const problem: ComposeProblem | null =
     publishing.kind === "open" || publishing.kind === "kept" ? publishing.problem : null;
@@ -210,7 +222,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         <PillButton
           variant="primary"
           label={intl.formatMessage({ id: "compose.post" })}
-          disabled={nothing || room.kind === "over" || altOver || making}
+          disabled={blocked !== null}
           onPress={() => void publish()}
         />
       );
@@ -281,12 +293,123 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const held = heldMessage(publishing, state.pending);
   const kit = api.photos;
 
+  // What is happening now, said where the person looks when it matters:
+  // right above the buttons that act on it, which stay in view.
+  const status = (
+    <>
+      {publishing.kind === "published" && (
+        <Text aria-live="polite">{intl.formatMessage({ id: "compose.published" })}</Text>
+      )}
+      {progress !== null && (
+        // Not live: the store says once that the post is on its way, and
+        // a line read at each upload would talk over the person.
+        <Text testID="compose-progress" tone="muted">
+          {progress.stage === "uploading"
+            ? intl.formatMessage(
+                { id: "compose.progress.uploading" },
+                // The core reports how many the provider holds, before
+                // and after each upload: the one on its way is the next.
+                { place: Math.min(progress.held + 1, progress.total), photos: progress.total },
+              )
+            : intl.formatMessage({ id: "compose.progress.publishing" })}
+        </Text>
+      )}
+      {publishing.kind === "waiting" && (
+        <View testID="compose-waiting" style={{ gap: theme.space.xs }}>
+          <Text>{intl.formatMessage({ id: WAIT_REASONS[publishing.reason] })}</Text>
+          <Text tone="muted">
+            {publishing.dueAt === null
+              ? intl.formatMessage({ id: "compose.wait.stopped" })
+              : intl.formatMessage(
+                  { id: "compose.wait.at" },
+                  { time: intl.formatTime(publishing.dueAt, { timeStyle: "short" }) },
+                )}
+          </Text>
+        </View>
+      )}
+      {held !== null && <Notice text={intl.formatMessage({ id: held })} />}
+      {screenProblem !== null && <ProblemNotice problem={screenProblem} />}
+      {editable && blocked !== null && (
+        <Text testID="compose-blocked" variant="caption" tone="muted">
+          {intl.formatMessage({ id: blocked })}
+        </Text>
+      )}
+    </>
+  );
+
   return (
-    <ActionScreen testID="compose" endSpace={tabBar} scroll={scroll} actions={actions}>
+    <ActionScreen
+      testID="compose"
+      endSpace={tabBar}
+      scroll={scroll}
+      actions={
+        <>
+          {status}
+          {actions}
+        </>
+      }
+    >
       <Panel gap="lg">
         <Text variant="title" role="heading">
           {intl.formatMessage({ id: "compose.title" })}
         </Text>
+        <TextField
+          testID="compose-text"
+          label={intl.formatMessage({ id: "compose.label" })}
+          value={state.text}
+          onChangeText={(text) => draft.setText(text)}
+          multiline
+          disabled={!editable}
+          {...(hint !== undefined && { hint })}
+          {...(fieldError !== undefined && { error: fieldError })}
+        />
+        <View style={{ gap: theme.space.sm }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: theme.space.sm,
+            }}
+          >
+            <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+              <Text tone="muted">
+                {intl.formatMessage({ id: "compose.language" }, { language: languageLabel })}
+              </Text>
+            </View>
+            {editable && (
+              <PillButton
+                label={intl.formatMessage({ id: "compose.changeLanguage" })}
+                expanded={choosing}
+                onPress={() => setChoosing((open) => !open)}
+              />
+            )}
+          </View>
+          {choosing && editable && (
+            <View
+              testID="compose-languages"
+              style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
+            >
+              {[...offered, null].map((choice) => (
+                <PillButton
+                  key={choice ?? "none"}
+                  label={
+                    choice === null
+                      ? intl.formatMessage({ id: "compose.languageNone" })
+                      : languageName(choice, intl.locale)
+                  }
+                  onPress={() => {
+                    draft.setLanguage(choice);
+                    setChoosing(false);
+                  }}
+                />
+              ))}
+            </View>
+          )}
+          <Text variant="caption" tone="muted">
+            {intl.formatMessage({ id: "compose.languageWhy" })}
+          </Text>
+        </View>
         {photos.map((photo, index) => {
           const photoProblem =
             problem !== null &&
@@ -350,109 +473,24 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           </View>
         )}
         {(state.refused.length > 0 || state.leftOut > 0) && (
-          <View testID="compose-refused" role="alert" style={{ gap: theme.space.xs }}>
-            {state.refused.map((refused) => (
-              <Text key={refused.key}>{refusalText(intl, refused)}</Text>
-            ))}
-            {state.leftOut > 0 && (
-              <Text>
-                {intl.formatMessage(
-                  { id: "compose.leftOut" },
-                  { photos: state.leftOut, max: MAX_PHOTOS },
-                )}
-              </Text>
-            )}
-          </View>
+          // One calm alert for the whole pick, at the size of the help text
+          // around it, however many files it names.
+          <Notice
+            testID="compose-refused"
+            size="caption"
+            text={[
+              ...state.refused.map((refused) => refusalText(intl, refused)),
+              ...(state.leftOut > 0
+                ? [
+                    intl.formatMessage(
+                      { id: "compose.leftOut" },
+                      { photos: state.leftOut, max: MAX_PHOTOS },
+                    ),
+                  ]
+                : []),
+            ].join("\n")}
+          />
         )}
-        <TextField
-          testID="compose-text"
-          label={intl.formatMessage({ id: "compose.label" })}
-          value={state.text}
-          onChangeText={(text) => draft.setText(text)}
-          multiline
-          disabled={!editable}
-          {...(hint !== undefined && { hint })}
-          {...(fieldError !== undefined && { error: fieldError })}
-        />
-        <View style={{ gap: theme.space.sm }}>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: theme.space.sm,
-            }}
-          >
-            <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-              <Text tone="muted">
-                {intl.formatMessage({ id: "compose.language" }, { language: languageLabel })}
-              </Text>
-            </View>
-            {editable && (
-              <PillButton
-                label={intl.formatMessage({ id: "compose.changeLanguage" })}
-                expanded={choosing}
-                onPress={() => setChoosing((open) => !open)}
-              />
-            )}
-          </View>
-          {choosing && editable && (
-            <View
-              testID="compose-languages"
-              style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
-            >
-              {[...offered, null].map((choice) => (
-                <PillButton
-                  key={choice ?? "none"}
-                  label={
-                    choice === null
-                      ? intl.formatMessage({ id: "compose.languageNone" })
-                      : languageName(choice, intl.locale)
-                  }
-                  onPress={() => {
-                    draft.setLanguage(choice);
-                    setChoosing(false);
-                  }}
-                />
-              ))}
-            </View>
-          )}
-          <Text variant="caption" tone="muted">
-            {intl.formatMessage({ id: "compose.languageWhy" })}
-          </Text>
-        </View>
-        {publishing.kind === "published" && (
-          <Text aria-live="polite">{intl.formatMessage({ id: "compose.published" })}</Text>
-        )}
-        {progress !== null && (
-          // Not live: the store says once that the post is on its way, and
-          // a line read at each upload would talk over the person.
-          <Text testID="compose-progress" tone="muted">
-            {progress.stage === "uploading"
-              ? intl.formatMessage(
-                  { id: "compose.progress.uploading" },
-                  // The core reports how many the provider holds, before
-                  // and after each upload: the one on its way is the next.
-                  { place: Math.min(progress.held + 1, progress.total), photos: progress.total },
-                )
-              : intl.formatMessage({ id: "compose.progress.publishing" })}
-          </Text>
-        )}
-        {publishing.kind === "waiting" && (
-          <View testID="compose-waiting" style={{ gap: theme.space.xs }}>
-            <Text>{intl.formatMessage({ id: WAIT_REASONS[publishing.reason] })}</Text>
-            <Text tone="muted">
-              {publishing.dueAt === null
-                ? intl.formatMessage({ id: "compose.wait.stopped" })
-                : intl.formatMessage(
-                    { id: "compose.wait.at" },
-                    { time: intl.formatTime(publishing.dueAt, { timeStyle: "short" }) },
-                  )}
-            </Text>
-          </View>
-        )}
-        {held !== null && <Notice text={intl.formatMessage({ id: held })} />}
-        {screenProblem !== null && <ProblemNotice problem={screenProblem} />}
       </Panel>
     </ActionScreen>
   );

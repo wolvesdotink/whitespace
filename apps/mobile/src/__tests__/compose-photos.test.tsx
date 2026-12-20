@@ -208,6 +208,57 @@ it("names each file it refuses, and why, with what to do instead", async () => {
   expect(screen.queryByTestId("compose-refused")).toBeNull();
 });
 
+it("lists refused files in one alert, at the size of the help text", async () => {
+  const { photos } = await setup();
+  await pick(
+    photos,
+    { name: "notes.txt", blob: new Blob(["A list"]) },
+    { name: "loop.gif", blob: new Blob(["GIF89a......"]) },
+  );
+  const refused = screen.getByTestId("compose-refused");
+  const alerts = within(refused).getAllByRole("alert");
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]).toHaveStyle({ fontSize: 13 });
+});
+
+it("says why Post is off, in words beside it", async () => {
+  // The copy is ready when the test says.
+  const photos = memoryPhotos();
+  let finish = () => {};
+  const held = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const memory = memoryApi(
+    {},
+    {
+      photos: {
+        pick: photos.kit.pick,
+        prepare: async (source, aspect) => {
+          await held;
+          return photos.kit.prepare(source, aspect);
+        },
+      },
+    },
+  );
+  rendered.push(memory.api);
+  await renderScreens(memory.api, { index: () => <ComposeScreen api={memory.api} /> });
+  const blocked = () => screen.getByTestId("compose-blocked");
+  expect(post()).toBeDisabled();
+  expect(blocked()).toHaveTextContent(en["compose.blocked.empty"]);
+  photos.pick(picked("hill.png", 1));
+  await fireEvent.press(add());
+  expect(await screen.findByText(en["compose.blocked.making"])).toBeOnTheScreen();
+  expect(post()).toBeDisabled();
+  finish();
+  await waitFor(() => expect(screen.queryByTestId("compose-blocked")).toBeNull());
+  expect(post()).toBeEnabled();
+  await fireEvent.changeText(
+    screen.getByLabelText("Description of Photo 1 of 1"),
+    "a".repeat(1501),
+  );
+  expect(blocked()).toHaveTextContent(en["compose.blocked.over"]);
+});
+
 it("says how many it left out past the limit", async () => {
   const { photos } = await setup();
   await pick(photos, ...Array.from({ length: 33 }, (_, i) => picked(`${i}.png`, i + 1, 64, 64)));
