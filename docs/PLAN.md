@@ -24,7 +24,7 @@ One monorepo with a Cargo workspace for Rust and a pnpm workspace for the app.
 
 ```
 crates/
-  ws-core         Module trait, migrations, outbox, problem details, signed request interface
+  ws-core         Module trait, migrations, outbox, problem details, signed request interface, staff permission interface
   ws-app          the list of modules and the process setup both binaries share
   ws-crypto       ML-KEM, ML-DSA, AEAD, hashing behind one interface
   ws-protocol     storage, identity and posts protocols: manifests, grants, device certificates, signed requests, posts
@@ -35,19 +35,22 @@ crates/
   modules/
     identity  profiles  media  posts  stories  feed  social  comments
     notifications  messaging  organisations  projects  collabs  support
-    payments  moderation  costs
+    payments  moderation  costs  staff
 bins/
   ws-api          hosted hub
   ws-worker       background jobs
   ws-node         self-hostable storage provider
   ws-conformance  tests any storage provider against the protocol
+  ws-ops          holds the hosting provider's token, serves the admin app's infrastructure views
 apps/
   mobile          Expo app for iOS, Android and web
+  admin           web app for staff: moderation, infrastructure, costs, by role
 packages/
   ui              design system, tokens, icons
   api-client      generated from the OpenAPI spec
   crypto          JS binding to ws-ffi
 docs/
+infra/            the servers, declared with OpenTofu
 ```
 
 | Part | Choice |
@@ -106,7 +109,7 @@ How this plays out:
 - Creators sign their posts and media manifests, so neither the hub nor a storage node can alter them unnoticed.
 - Servers run rustls with ML-KEM key exchange preferred.
 
-What stays classical, because we do not control it: public TLS certificates, Stripe, Apple and Google push services, app store signing. Push messages carry a wake-up signal and no content.
+What stays classical, because we do not control it: public TLS certificates, Stripe, Apple and Google push services, app store signing. Push messages carry a wake-up signal and no content. Code served to a browser, the web build and the admin app included, is only as trustworthy as the TLS that serves it, so a signing key in a browser depends on TLS. See "Staff and roles".
 
 What strict post-quantum rules out: passkeys, Sign in with Apple, Sign in with Google. Login is email plus a device key. Recovery uses a recovery phrase or a second signed-in device.
 
@@ -131,6 +134,14 @@ Two constraints we accept:
 A story's manifest carries an expiry time. Expiry ends that reference, not the bytes behind it: the same content hash can also belong to a post, a highlight or another story. A storage provider deletes an object once no live reference to it remains, and the conformance suite checks that it does. See "Stories" for what expiry can and cannot promise.
 
 S3-compatible buckets as a third option come after `ws-node` works.
+
+## Hosting
+
+Whitespace runs only on hosting powered by renewable energy. Hetzner is the first choice for the start: the hub, the worker, the database, the hosted storage and the reviewer's model server would run in its data centres in Germany and Finland, which Hetzner states run on electricity from renewable sources. The owner confirms the provider's current statement before launch. The cost page names the provider and links its statement. A later provider must document the same.
+
+The rule covers what the platform hosts. It does not reach storage providers that users connect, which are their own choice; services of others that the platform uses but does not host on, such as payments, the app stores, the build service, push delivery, email and DNS; or the phones. Backups, and a content delivery network if one is ever used, hold the platform's content, so the rule covers them.
+
+The servers are declared in the repository, see "Infrastructure in the admin app".
 
 ## Feeds and discovery
 
@@ -238,11 +249,11 @@ A `costs` module with two parts.
 
 **Metering.** Storage backends, the media pipeline and the delivery layer emit usage events: bytes stored, bytes served, transcode seconds. The module aggregates them per account and per day. It stores totals only, never who viewed what. Metering starts in phase 2, because backfilling it later is not possible.
 
-**Ledger.** Real costs enter through `CostSource` adapters: cloud invoices, Stripe fees, app store fees, plus manual entries for everything else. Salaries are included as their own category. Revenue comes from the payments module: the commission, and support given to the platform itself.
+**Ledger.** Real costs enter through `CostSource` adapters: cloud invoices such as the hosting provider's bill, Stripe fees, app store fees, plus manual entries for everything else. Salaries are included as their own category. Revenue comes from the payments module: the commission, and support given to the platform itself.
 
 What users see:
 
-- A public page, in the app and on the web, with one row per month: total cost, breakdown by category, revenue from commissions, support given to the platform, the difference, cost per active account, and the share of media served from self-hosted nodes.
+- A public page, in the app and on the web, with one row per month: total cost, breakdown by category, revenue from commissions, support given to the platform, the difference, cost per active account, and the share of media served from self-hosted nodes. It names where the platform runs, see "Hosting".
 - A personal "Your footprint" screen: storage used, data served, and the estimated monthly cost of the account. It shows what connecting a storage provider would take off the platform's bill.
 - The same numbers through a public API endpoint.
 
@@ -398,9 +409,9 @@ The operating company is a German UG and the platform is open to the world. None
 
 **Legal form.** The UG runs the platform for now. Becoming non-profit later is worth pursuing, because it turns "costs only" from a promise into a legal duty. Two things to raise with the tax adviser early. First, a UG can apply for non-profit status itself by changing its articles, without first becoming a GmbH. Second, whether a social platform funded by commissions counts as a non-profit purpose is the tax office's call, and the answer shapes how the commission and the reserve are set up. Until then we keep the books as if the status already applied: the cost ledger is complete, and no money leaves except as recorded costs.
 
-**Data protection.** GDPR applies to all users we serve from the EU and is the standard we apply everywhere. Primary hosting is in the EU. The app offers data export and account deletion from the first release. Principle 3 removes most of the tracking questions.
+**Data protection.** GDPR applies to all users we serve from the EU and is the standard we apply everywhere. Primary hosting is in the EU, see "Hosting". The app offers data export and account deletion from the first release. Principle 3 removes most of the tracking questions.
 
-**Platform law.** The EU Digital Services Act sets the baseline: a way to report content, a stated reason for every moderation decision, an appeal path, a public contact point and a yearly transparency report. The comment flow above is built to that shape. Germany adds a legal notice page and youth protection rules. The minimum age is 16.
+**Platform law.** The EU Digital Services Act sets the baseline. "Administration and moderation" says how the platform meets it. Germany adds a legal notice page and youth protection rules. The minimum age is 16.
 
 **Illegal content.** The hub scans media at publish time and can delist by hash. Terrorist content must come down within one hour of an order from an authority, so moderation needs an on-call path before public launch.
 
@@ -415,6 +426,59 @@ The operating company is a German UG and the platform is open to the world. None
 **Languages.** German and English at launch. All text goes through a translation layer from the first screen, layouts are tested right-to-left, and prices carry their currency.
 
 **Export rules.** The app stores ask for an encryption declaration at submission. Published open-source cryptography is generally exempt, and we confirm that before the first store build.
+
+## Administration and moderation
+
+The people who run the platform work in a second app, `apps/admin`: a web app for desks, on its own origin. It is not part of the app people post with, and principle 9 is about that app, not this one. The admin app shows each person only what their role allows.
+
+### Staff and roles
+
+Staff are not user accounts. An owner enrols a staff member, and the staff member signs every request with a device key, by the same signed-request scheme the app uses (see "Cryptography"). Staff access depends on no password, and the hub does not trust a request because it arrived over TLS. The key does depend on the browser: the admin app keeps the key in its origin's storage, in software unless the browser offers a store for ML-DSA keys that does not give the key out, and the code that uses it is served over TLS. The admin app therefore runs on its own origin with a strict content security policy and no scripts of others, and an owner can revoke a staff device key at once. Rejected: passwords with a second factor, because a password can be phished and reused, and passkeys, which are not post-quantum. This sign-in is a proposal, see open question 9.
+
+A role is a named set of permissions. The `staff` module holds enrolment, device keys, roles and the staff log. The `moderation` module holds reports, cases, decisions and complaints. A module asks whether a staff member holds a permission through one `ws-core` interface, on every request, and its staff actions reach the log as events through the outbox. `ws-ops` runs apart from the hub, so it accepts a short-lived grant of a staff member's roles that the hub signs. The first roles:
+
+| Role | May | May not |
+|---|---|---|
+| Owner | Enrol staff, give and take roles, answer an authority's order for information about a user, everything the other roles may | Act without a record in the admin app: every action there is logged like anyone's. Their shell and database access sits outside the staff log, see below |
+| Moderator | Work the moderation queue: reports, appeals, complaints, orders to act against content; decide and write the statement of reasons; answer the users' contact point | See or change infrastructure, costs or staff; browse accounts or content that no case names |
+| Operator | See and act on infrastructure, deployments and the reviewer's model server | Open a moderation case or see what it holds |
+| Finance | Enter and correct costs; later, payouts and the tax reports | Moderation and infrastructure |
+| Auditor | Read the staff log and the transparency numbers | Change anything |
+
+A customer support person, for example, gets the moderator role and has no access to the technical side. That access is by role is decided. The roles' names and cut are a proposal, see open question 9.
+
+The roles bind the admin app and the hub's API. Shell and database access to the servers sit outside them: only owners hold it, and the operator role deploys only reviewed builds.
+
+Every staff action writes an entry to the staff log: who, what, when, on which case or resource, never the content itself. No role can edit it through the admin app. It is a hash chain whose head is copied outside the database, to a place the implementation names, so an edit made by other means shows. An owner with shell access to both places could change both: the log guards against everyone else. Principle 3 protects users from staff too: no staff view shows who viewed what, and counts stay with their owner.
+
+### Moderation
+
+"Platform law" names the EU Digital Services Act, Regulation (EU) 2022/2065, as the baseline. This is how the platform meets it, article by article. The reading of the law is a proposal that no lawyer has checked yet. A lawyer confirms it before the public launch, see open question 10.
+
+- **Reports (article 16).** Anyone, with or without an account, can report a post, a comment or a profile, and later a story. A report gives the exact content, a category, whether the reporter holds it to be illegal or against the guideline, and an explanation. A report of illegal content also asks for the reporter's name and email address (not for child sexual abuse material) and a statement that the reporter believes it accurate and complete in good faith. The reporter gets a confirmation, and later the decision with how to contest it. The reported person does not learn who reported, unless the law requires it.
+- **Cases.** Every report, every appeal against the comment reviewer, every complaint, every hit of the media scan and every order of an authority (articles 9 and 10) is a case in one queue. A moderator sees the content, its author and the case's history, and nothing else about anyone.
+- **Decisions and the statement of reasons (article 17).** A moderator decides: no action, the content is no longer shown, the account is suspended, or the account is closed for good. Repeated, manifestly illegal content leads to a suspension for a reasonable time after a prior warning, and a person who often sends manifestly unfounded reports has their reports set aside for a time (article 23, which we follow although article 19 exempts a company of our size). Closing an account for good rests on the terms. The person affected gets a statement of reasons: what was decided, how far it reaches and for how long; the facts it rests on, including whether a report or the platform's own check started it; whether automated means were used; the guideline rule or the law it rests on, and why the content breaks it; and how to contest it. The comment reviewer's hold and rephrase are such decisions, made by automated means. Each carries a full statement, built from its reason in the closed set and the guideline rule behind it.
+- **Complaints and appeals (article 20).** The person affected, and the reporter, can contest a decision for six months, free of charge. A person decides it, never a model, and once there is a second moderator, not the one who made the first decision. The comment appeal, step 5 of "Comments", is this path. Article 19 exempts micro and small enterprises from article 20. We build it anyway, because the plan promises an appeal.
+- **Orders and suspicion of crimes.** An order of an authority is a case with its deadline. The platform tells the authority what it did and, as the order allows, the person affected. An order against terrorist content must be met within one hour (Regulation (EU) 2021/784), which the on-call path of "Illegal content" serves. That regulation also asks for a contact point for such orders, a notice to the person who posted, and that the removed content is kept for six months, which account deletion must not cut short. Once the platform learns of a suspicion of a crime that threatens life or safety, it promptly tells the authorities of the member state concerned, or Europol when that is unclear (article 18).
+- **Contact points (articles 11 and 12).** One for authorities and one for users, both published.
+- **The transparency report (articles 15 and 24).** The numbers come from the cases: orders and reports received, decisions by kind and ground and whether a report or the platform's own check started them, time to decide, complaints and how many were upheld, and the share of comment appeals that moderators overturned, which is one indicator of the reviewer's accuracy, beside its results on the labelled corpus. We publish them yearly beside the cost page, also while the law exempts a company of our size.
+- **The terms (article 14).** The terms say in plain words how moderation works: that a model reviews comments, that a person decides appeals, and how a complaint is handled.
+- **What moderators cannot see.** End-to-end encrypted messages. A report of a message carries what the reporter chooses to forward, as "Messaging" says.
+- **Care for moderators.** Text comes first, and media stays blurred until a moderator opens it. A creator never has to read abuse to decide whether it is abuse: that stays with moderators.
+- **Signed objects.** The author signs a post, and the hub cannot alter it. A moderation decision changes what the hub serves, not the object, and it is a record of its own. It reaches the module that serves the content as an event through the outbox.
+
+### Infrastructure in the admin app
+
+Operators manage the servers from the admin app. The three steps below are a proposal, see open question 9. They are built so that a stolen staff session cannot delete a volume or a backup, or any server beyond what a pool's declared minimum allows, and no server that holds data.
+
+1. **The servers are declared in the repository.** `infra/` declares them with OpenTofu and its provider for Hetzner Cloud, as far as that provider reaches. What it does not reach is written down beside it, and so is whether the provider's API gives the bill. The open source promise then covers how the platform runs, and anyone can run their own.
+2. **A service of its own holds the provider's API token.** That service is `ws-ops`. The hub never holds the token, and no browser ever sees it. The admin app reaches `ws-ops` with the same staff sign-in and roles, and only operators and owners get through.
+3. **What the admin app does,** in the order we build it:
+   - It shows servers and storage, their state and load, which version runs where, and the provider's bill, which it proposes to finance as cost entries for the ledger.
+   - It takes safe actions: restart a service, reboot a server, grow or shrink a pool within the declared limits, take a snapshot. Restoring one is a reviewed change, like deleting. It logs each action. Once there are two operators, a second one confirms each action that interrupts service, and a newly enrolled staff member cannot confirm for a set time.
+   - It does not change what is declared. New servers, new networks and deleting anything stay a reviewed change to the repository that a pipeline applies. The admin app shows the plan of that change and its result.
+
+Rejected: an admin app that creates and deletes any resource directly. It bypasses review and puts the whole platform behind one session.
 
 ## Testing
 
@@ -434,12 +498,14 @@ The operating company is a German UG and the platform is open to the world. None
 
 1. **Foundations.** Public repo and licences, workspaces, CI, `Module` trait and outbox, crypto spike, MLS spike, translation layer, design tokens, icon pipeline, logo, Android and iOS development builds in CI.
 2. **Core social.** Accounts and device keys, profiles, photo and text posts, following feed, hosted storage, usage metering, data export and deletion.
-3. **Video, audio, stories and interaction.** Video and audio pipeline, stories with camera capture, expiry and its tests on hosted storage, likes, reviewed comments with appeals, notifications, Explore, search, reporting and moderation tools, public cost page.
+3. **Video, audio, stories and interaction.** Video and audio pipeline, stories with camera capture, expiry and its tests on hosted storage, likes, reviewed comments with appeals, notifications, Explore, search, public cost page. Reporting, staff and roles, the admin app with the moderation queue, decisions with a statement of reasons, complaints and the staff log. The servers declared in `infra/`, `ws-ops`, and the admin app's view of infrastructure and the provider's bill.
 4. **Organisations and projects.** Organisation pages with members, roles, website verification and legal notice. Project pages with members and roles. Posts and stories in an organisation's voice and in projects. Following organisations and projects. No money yet.
 5. **Storage nodes.** Protocol hardening, `ws-node`, conformance suite including story expiry on self-hosted nodes, connect flow, footprint screen.
 6. **Messaging.** MLS, direct and group chats, encrypted attachments, backups, story replies.
 7. **Money.** Requests, terms and collaborations as projects, partnerships, story and post deliverables, creator directory with audience bands, support for people, organisations, projects and the platform, splits and project funds, Stripe Connect, payouts, commission calculation, tax reporting data.
-8. **Hardening.** Load tests, external crypto review, legal review, moderation on-call, store submission.
+8. **Hardening.** Load tests, external crypto review, legal review, moderation on-call, store submission. The admin app's safe infrastructure actions, the first transparency report.
+
+The public launch needs reports, decisions with a statement of reasons, the on-call path and the published contact points, whichever phase it falls in.
 
 ## Decided
 
@@ -473,6 +539,9 @@ The operating company is a German UG and the platform is open to the world. None
 - People can support the platform itself, and that lowers the commission.
 - Audio posts, with no length limit.
 - No job listings for now.
+- An admin app for staff, with access by role. A moderator has no access to the technical side.
+- Hosting powered by renewable energy only. Hetzner is the first choice for the start.
+- The servers are run from the admin app. How far it changes them is open question 9.
 
 ## Open questions
 
@@ -484,3 +553,5 @@ The operating company is a German UG and the platform is open to the world. None
 6. Music licensing for audio posts. Settle before audio opens to the public.
 7. Four choices are proposals the owner has not yet confirmed: until a member accepts their share of a project's money, that share goes to the project's fund; giving and receiving money needs an adult; the record of a project's fund is a plain list of entries; support to the platform beyond costs and the reserve is carried into the next quarter.
 8. The older word "brand" remains in the protocol texts and in two lists of reserved names, and the storage protocol still gives the older access rule for a collaboration record, "the creator and that brand". A separate change brings both in line with this plan.
+9. Four choices in "Administration and moderation" are proposals the owner has not yet confirmed: the admin app is a web app for desks, outside principle 9; the names and cut of the staff roles; staff sign-in by an enrolled device key; and how far the admin app changes infrastructure without a reviewed change to the repository (it shows, takes safe actions within declared limits, and leaves everything declared to review).
+10. The moderation part of "Administration and moderation" is our reading of the Digital Services Act and the regulation on terrorist content, not a lawyer's. A lawyer confirms it before the public launch.
