@@ -2,8 +2,13 @@
 // the files picked through the browser's file chooser, drawn in code, one
 // of them a JPEG with GPS coordinates in its EXIF block. The composer shows
 // each as the post will, takes a description for each, uploads nothing
-// before Post, and uploads only its own copies, which carry no EXIF block;
-// the post shows on the profile and in a follower's feed. A file the
+// before Post, and uploads only its own copies; the post shows on the
+// profile and in a follower's feed. Each copy is read back segment by
+// segment: only what Chromium's JPEG encoder writes (JFIF, its sRGB
+// profile, the tables of quality 90, one baseline frame and scan), upright
+// for every EXIF orientation, white where the picked file was transparent,
+// and nothing of a camera file's EXIF, GPS, thumbnail, XMP, IPTC, comment
+// or ICC profile. A file the
 // composer does not take is named with the reason, and a sign-out while a
 // photo is still uploading gives the post up first.
 //
@@ -12,7 +17,7 @@
 
 import type { Page, Request, Route } from "@playwright/test";
 import { scene } from "@whitespace/crypto/test-png";
-import { decodePng, encodeJpeg, hasApp1, jpegWithLocation } from "../../src/testing/nodePhotos";
+import { decodePng, encodeJpeg, jpegWithLocation } from "../../src/testing/nodePhotos";
 import { expect, test } from "../fixtures";
 import {
   findByHandle,
@@ -29,6 +34,21 @@ import {
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { recordHubRequests } from "../support/hub";
+import {
+  CAMERA_STRINGS,
+  CHROMIUM_SRGB,
+  COPY_MARKERS,
+  type Colour,
+  cameraFile,
+  halfTransparent,
+  iccProfile,
+  ijgTables,
+  quadrants,
+  RGB,
+  segments,
+  thumbnailOf,
+  UPRIGHT,
+} from "../support/jpeg";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
@@ -124,12 +144,11 @@ test("picked photos show as the post will, and reach the profile and a follower'
   await expectDrawn(page, "own-timeline", ALT_CAMERA);
   await shoot(page, "profile with the photo post");
 
-  // The provider got two copies the composer wrote: JPEGs without an EXIF
-  // block, neither of them a picked file.
+  // The provider got two copies the composer wrote, neither of them a
+  // picked file.
   expect(sent).toHaveLength(2);
   for (const body of sent) {
-    expect(body.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
-    expect(hasApp1(body)).toBe(false);
+    expectBrowserCopy(body);
     expect(body.includes(EXIF)).toBe(false);
     expect(body.equals(CAMERA.buffer)).toBe(false);
     expect(body.equals(RIDGE.buffer)).toBe(false);
@@ -142,6 +161,145 @@ test("picked photos show as the post will, and reach the profile and a follower'
   ).toBeVisible({ timeout: 20_000 });
   await expectDrawn(follower.page, "home-feed", ALT_CAMERA);
   await shoot(follower.page, "follower's feed with the photo post");
+});
+
+/**
+ * Asserts that `body` holds only what Chromium's encoder writes at
+ * `PUBLISH_QUALITY`: the segments of `COPY_MARKERS`, a JFIF header, the
+ * browser's sRGB profile and no other, and the IJG tables of quality 90.
+ */
+function expectBrowserCopy(body: Buffer): void {
+  const found = segments(body);
+  expect(found.map(({ marker }) => marker).filter((marker) => !COPY_MARKERS.has(marker))).toEqual(
+    [],
+  );
+  const of = (marker: number) => found.filter((segment) => segment.marker === marker);
+  expect(of(0xe0).map(({ payload }) => payload.subarray(0, 5).toString("latin1"))).toEqual([
+    "JFIF\0",
+  ]);
+  expect(of(0xe2).map(({ payload }) => iccProfile(payload))).toEqual([CHROMIUM_SRGB]);
+  expect(of(0xc0)).toHaveLength(1);
+  expect(of(0xda)).toHaveLength(1);
+  // Quality 0.9 is IJG quality 90: the luminance table starts 3, 2, 2, 3.
+  expect(Buffer.concat(of(0xdb).map(({ payload }) => payload))).toEqual(
+    Buffer.concat(ijgTables(90)),
+  );
+}
+
+/** The colour nearest to `rgb` among the quadrants' colours, white and black. */
+function nearest(rgb: readonly number[]): Colour | "black" {
+  const named: [Colour | "black", readonly number[]][] = [
+    ["red", RGB.red],
+    ["green", RGB.green],
+    ["blue", RGB.blue],
+    ["yellow", RGB.yellow],
+    ["white", RGB.white],
+    ["black", [0, 0, 0]],
+  ];
+  let best: Colour | "black" = "black";
+  let distance = Number.POSITIVE_INFINITY;
+  for (const [name, value] of named) {
+    const d = value.reduce((sum, channel, index) => sum + (channel - (rgb[index] ?? 0)) ** 2, 0);
+    if (d < distance) {
+      best = name;
+      distance = d;
+    }
+  }
+  return best;
+}
+
+/**
+ * The size of the JPEG `body` as Chromium decodes it, and the colours at
+ * the middle of its quadrants: top left, top right, bottom left, bottom
+ * right.
+ */
+async function quadrantsOf(
+  page: Page,
+  body: Buffer,
+): Promise<{ width: number; height: number; colours: (Colour | "black")[] }> {
+  const read = await page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d");
+    if (context === null) throw new Error("no canvas");
+    context.drawImage(bitmap, 0, 0);
+    const at = (x: number, y: number) => [
+      ...context
+        .getImageData(Math.floor(bitmap.width * x), Math.floor(bitmap.height * y), 1, 1)
+        .data.subarray(0, 3),
+    ];
+    return {
+      width: bitmap.width,
+      height: bitmap.height,
+      rgb: [at(0.25, 0.25), at(0.75, 0.25), at(0.25, 0.75), at(0.75, 0.75)],
+    };
+  }, body.toString("base64"));
+  return { width: read.width, height: read.height, colours: read.rgb.map(nearest) };
+}
+
+test("each copy holds only what the browser's encoder writes: upright, white where the file was transparent, nothing of a camera's metadata", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  const sent = uploads(page);
+  const thumbnail = thumbnailOf(scene(64, 48, 5));
+  const pixels = decodePng(scene(640, 480, 4));
+  if (pixels === null) throw new Error("the scene did not decode");
+  const camera = cameraFile(pixels, thumbnail);
+  const orientations = [2, 3, 4, 5, 6, 7, 8];
+  await pick(page, [
+    ...orientations.map((orientation) => ({
+      name: `turned-${orientation}.jpg`,
+      mimeType: "image/jpeg",
+      buffer: quadrants(orientation),
+    })),
+    { name: "half-clear.png", mimeType: "image/png", buffer: halfTransparent() },
+    { name: "DSC_0001.jpg", mimeType: "image/jpeg", buffer: camera },
+  ]);
+  await expect(page.getByRole("img", { name: /^Photo \d of 9, no description yet$/ })).toHaveCount(
+    9,
+    {
+      timeout: 20_000,
+    },
+  );
+  await expect(page.getByTestId("compose-refused")).toHaveCount(0);
+  await page.getByTestId("compose-text").fill("Nine copies, read back.");
+  await expect(postButton(page)).toBeEnabled({ timeout: 20_000 });
+  await postButton(page).click();
+  await expect(page.getByTestId("own-timeline").getByText("Nine copies, read back.")).toBeVisible({
+    timeout: 30_000,
+  });
+
+  // The core uploads the copies in the post's order.
+  expect(sent).toHaveLength(9);
+  for (const body of sent) expectBrowserCopy(body);
+  for (const [index, orientation] of orientations.entries()) {
+    const body = sent[index] ?? Buffer.alloc(0);
+    expect({ orientation, ...(await quadrantsOf(page, body)) }).toEqual({
+      orientation,
+      width: 256,
+      height: 256,
+      colours: UPRIGHT[orientation],
+    });
+  }
+  expect((await quadrantsOf(page, sent[7] ?? Buffer.alloc(0))).colours).toEqual([
+    "blue",
+    "white",
+    "blue",
+    "white",
+  ]);
+  const copy = sent[8] ?? Buffer.alloc(0);
+  for (const value of Object.values(CAMERA_STRINGS)) {
+    expect({ value, picked: camera.includes(Buffer.from(value)) }).toEqual({ value, picked: true });
+    expect({ value, found: copy.includes(Buffer.from(value)) }).toEqual({ value, found: false });
+  }
+  expect(camera.includes(thumbnail)).toBe(true);
+  expect(copy.includes(thumbnail)).toBe(false);
+  expect(copy.includes(EXIF)).toBe(false);
 });
 
 test("a file the composer does not take is named with the reason, and nothing is sent", async ({
