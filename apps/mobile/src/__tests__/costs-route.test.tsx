@@ -6,6 +6,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
 import type { PropsWithChildren } from "react";
+import { COSTS_PATH } from "../costs/routes";
 import type { SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
@@ -65,7 +66,7 @@ afterEach(() => {
 });
 
 it("opens by its address while the session loads, and shows the months again without a read", async () => {
-  await renderRouter(ROUTES, { initialUrl: "/platform-costs", wrapper });
+  await renderRouter(ROUTES, { initialUrl: COSTS_PATH, wrapper });
   // A real answer's body needs real timers to arrive.
   jest.useRealTimers();
   expect(await screen.findByTestId("cost-month-2026-11")).toBeOnTheScreen();
@@ -75,7 +76,7 @@ it("opens by its address while the session loads, and shows the months again wit
   // Away to the start, which the cover holds while the session loads, and back.
   await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
   expect(await screen.findByTestId("session-loading")).toBeOnTheScreen();
-  await act(() => router.push("/platform-costs"));
+  await act(() => router.push(COSTS_PATH));
   expect(await screen.findByTestId("cost-month-2026-11")).toBeOnTheScreen();
   expect(screen.queryByTestId("session-loading")).toBeNull();
   expect(reads).toHaveLength(1);

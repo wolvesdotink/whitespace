@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { COSTS_PATH } from "../costs/routes";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { SessionState } from "../session/controller";
@@ -116,10 +117,7 @@ function SignedInDevice({
           {intl.formatMessage({ id: "costs.accountTitle" })}
         </Text>
         <Text>{intl.formatMessage({ id: "costs.accountBody" })}</Text>
-        <PillButton
-          label={intl.formatMessage({ id: "costs.link" })}
-          {...linkTo("/platform-costs")}
-        />
+        <PillButton label={intl.formatMessage({ id: "costs.link" })} {...linkTo(COSTS_PATH)} />
       </Panel>
     </ActionScreen>
   );

@@ -25,6 +25,7 @@ import { useIntl } from "react-intl";
 import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
+import { COSTS_PATH } from "../costs/routes";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { DocumentTitle } from "../navigation/DocumentTitle";
 import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
@@ -210,7 +211,7 @@ function Navigation() {
   // The cost page reads nothing of this device, so the cover leaves it be:
   // a link to it does not wait for the client core.
   const pathname = usePathname();
-  const loading = state.status === "loading" && pathname !== "/platform-costs";
+  const loading = state.status === "loading" && pathname !== COSTS_PATH;
   const covered = useRef<ComponentRef<typeof View>>(null);
   // `aria-hidden` hides the tabs from screen readers but leaves their links
   // in the focus order. `inert` takes them out of both. React Native Web

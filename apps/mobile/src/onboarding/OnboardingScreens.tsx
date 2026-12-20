@@ -6,6 +6,7 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { COSTS_PATH } from "../costs/routes";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { ProfileForm } from "../profile/ProfileForm";
 import type { AccountApi, SessionController, SessionState } from "../session/controller";
@@ -107,10 +108,7 @@ export function Welcome({
         {problem !== null && <ProblemNotice problem={problem} />}
       </Panel>
       <View style={{ flexDirection: "row" }}>
-        <PillButton
-          label={intl.formatMessage({ id: "costs.link" })}
-          {...linkTo("/platform-costs")}
-        />
+        <PillButton label={intl.formatMessage({ id: "costs.link" })} {...linkTo(COSTS_PATH)} />
       </View>
     </ActionScreen>
   );
