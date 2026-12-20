@@ -58,3 +58,12 @@ function problemRefusal(problem: ApiProblem): Refusal {
       return "refusal.other";
   }
 }
+
+/**
+ * Whether `refusal` says that this member's roles or keys changed since
+ * `GET /staff/me` was read: the app reads it again, so no screen keeps
+ * offering what the hub now refuses.
+ */
+export function readsMeAgain(refusal: AdminMessageId): boolean {
+  return refusal === "refusal.missing_permission" || refusal === "refusal.not_staff";
+}

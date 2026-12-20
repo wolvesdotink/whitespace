@@ -1,8 +1,9 @@
 // The one owner of this device's staff state. The stored key and staff id
 // live in IndexedDB (`DeviceStore`); the restored key, the hub's answer to
 // `GET /staff/me` and the client signed with both live here, and screens
-// read them through `useDevice`. The answer is read once each time the app
-// opens, so a revoked key or a change of roles shows at the next open.
+// read them through `useDevice`. The answer is read each time the app
+// opens, and again when a screen learns that it may be out of date, so a
+// revoked key or a change of roles shows at the next open or sooner.
 
 import type { components } from "@whitespace/api-client";
 import { loadCrypto, StaffClient, type StaffKey } from "@whitespace/crypto";
@@ -59,6 +60,12 @@ interface DeviceContext {
   makeKey(): Promise<void>;
   signIn(staffId: StaffId): Promise<void>;
   forget(): Promise<void>;
+  /**
+   * Reads `GET /staff/me` again with the signed-in client, after a change
+   * of this member's own row or a refusal that says their roles or keys
+   * changed. A refusal leads back to step 2 with its reason.
+   */
+  readMe(): Promise<void>;
 }
 
 const Context = createContext<DeviceContext | null>(null);
@@ -77,12 +84,16 @@ interface Ready {
 }
 
 /** Reads `GET /staff/me` as `staffId`, signed with `key`. */
-async function check(hub: Hub, key: StaffKey, staffId: StaffId): Promise<Step> {
-  const client = new StaffClient({
+async function check(
+  hub: Hub,
+  key: StaffKey,
+  staffId: string,
+  client = new StaffClient({
     baseUrl: hub.baseUrl,
     signer: key.staffSigner({ hubRootKey: hub.rootKey, staffId }),
     allowCleartextSigning: hub.cleartext,
-  });
+  }),
+): Promise<Step> {
   const me = await client.me();
   if (me.ok) return { kind: "signed_in", me: me.data, client, hub };
   return {
@@ -101,6 +112,8 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   // Counts the changes of the key. A sign-in that began under an earlier
   // key is dropped when its answer arrives.
   const keyChanges = useRef(0);
+  const signedIn = useRef<Extract<Step, { kind: "signed_in" }> | null>(null);
+  signedIn.current = step.kind === "signed_in" ? step : null;
 
   const announce = useCallback((text: AdminMessageId) => {
     setAnnouncement((last) => ({ id: (last?.id ?? 0) + 1, text }));
@@ -201,8 +214,22 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     [change, announce],
   );
 
+  const readMe = useCallback(
+    () =>
+      change(async () => {
+        const held = key.current;
+        const current = signedIn.current;
+        if (held === null || current === null) return null;
+        const began = keyChanges.current;
+        // The same client, so a screen that reads with it is not read again.
+        const next = await check(current.hub, held, current.me.staff, current.client);
+        return keyChanges.current === began ? next : null;
+      }),
+    [change],
+  );
+
   return (
-    <Context.Provider value={{ step, announcement, announce, makeKey, signIn, forget }}>
+    <Context.Provider value={{ step, announcement, announce, makeKey, signIn, forget, readMe }}>
       {children}
     </Context.Provider>
   );
