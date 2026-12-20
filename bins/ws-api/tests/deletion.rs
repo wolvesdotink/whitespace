@@ -34,6 +34,7 @@ use ws_media::GrantKey;
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
 use ws_protocol::identity::AccountDeletion;
 use ws_protocol::post::{Block, Post, TextBlock};
+use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId};
 
 /// The handle of the deleted account. No other account's data contains it.
@@ -46,6 +47,21 @@ fn post(device: &Device, text: &str) -> Vec<u8> {
         .unwrap_or_else(|err| panic!("{err}"))
         .as_bytes()
         .to_vec()
+}
+
+/// Publishes a text story of `device`, and returns its id.
+async fn story(setup: &Setup, device: &Device, text: &str) -> String {
+    let block = TextBlock::new(text).unwrap_or_else(|err| panic!("{err}"));
+    let envelope = Story::new(device.account, now(), StoryContent::Text(block))
+        .and_then(|story| story.sign(&device.key))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let id = envelope.content_id().to_text();
+    let body = json!({ "story": URL_SAFE_NO_PAD.encode(envelope.as_bytes()) }).to_string();
+    let reply = setup
+        .send(setup.signed(device, "PUT", &format!("/stories/{id}"), &body))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    id
 }
 
 async fn publish(setup: &Setup, device: &Device, envelope: &[u8]) -> String {
@@ -275,6 +291,14 @@ async fn fill(setup: &Setup) -> Filled {
         &setup.call(&gone, "DELETE", &path).await,
         StatusCode::NO_CONTENT,
     );
+    // A live story, and one the account deleted.
+    let live_story = story(setup, &gone, "Out today.").await;
+    let deleted_story = story(setup, &gone, "Taken down.").await;
+    let path = format!("/stories/{deleted_story}");
+    assert_status(
+        &setup.call(&gone, "DELETE", &path).await,
+        StatusCode::NO_CONTENT,
+    );
     // The directory signs and stores answers about the account: its root
     // key statement and the key standing of each of its device keys.
     for what in ["root-key", "key-standings"] {
@@ -304,6 +328,8 @@ async fn fill(setup: &Setup) -> Filled {
     needles.insert("handle".to_owned(), HANDLE.to_owned());
     needles.insert("kept post id".to_owned(), kept.clone());
     needles.insert("deleted post id".to_owned(), deleted.clone());
+    needles.insert("live story id".to_owned(), live_story);
+    needles.insert("deleted story id".to_owned(), deleted_story);
     for (name, envelope) in [
         ("published comment id", &gones_comment),
         ("waiting comment id", &waiting),
@@ -636,6 +662,9 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
             StatusCode::NOT_FOUND,
         );
     }
+    let path = format!("/stories/by-account/{}", hex(gone.account.as_bytes()));
+    let stories = setup.send(get(&path)).await;
+    assert_eq!(stories.json()["stories"], json!([]));
     let followers = setup.call(other, "GET", "/social/followers").await;
     assert_status(&followers, StatusCode::OK);
     assert_eq!(followers.json()["accounts"], json!([]));
@@ -807,7 +836,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     assert_eq!(
         header["sections"],
         json!([
-            "identity", "profiles", "social", "posts", "media", "costs", "comments"
+            "identity", "profiles", "social", "posts", "media", "costs", "comments", "stories"
         ])
     );
     let end = &lines[lines.len() - 1];
@@ -839,6 +868,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("costs", "usage"),
         ("comments", "comment"),
         ("comments", "deleted_comment"),
+        ("stories", "story"),
+        ("stories", "deleted_story"),
     ]
     .into_iter()
     .map(|(section, kind)| (section.to_owned(), kind.to_owned()))
@@ -852,7 +883,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     let mut sorted = order.clone();
     let rank = |section: &str| {
         [
-            "identity", "profiles", "social", "posts", "media", "costs", "comments",
+            "identity", "profiles", "social", "posts", "media", "costs", "comments", "stories",
         ]
         .iter()
         .position(|s| *s == section)

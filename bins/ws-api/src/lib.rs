@@ -241,6 +241,15 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
                            names and the display hints of its originals.",
         ),
         (
+            name = "stories",
+            description = "Text stories: publishing, an account's live stories and deleting. \
+                           See docs/protocol/stories.md. A story is served until 86400 seconds \
+                           after the publication time in its record, and never after. How this \
+                           is sorted: newest first by the hub's publication time, and among \
+                           stories of the same second by story id, highest first. Nothing else \
+                           counts. The answer names this rule in `rule` as `newest_first`.",
+        ),
+        (
             name = "costs",
             description = "Usage metering: what an account used of the hub per finished UTC \
                            day, bytes stored in byte-seconds, bytes served of the objects it \
