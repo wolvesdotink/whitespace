@@ -331,22 +331,19 @@ type LiveRow = (Vec<u8>, i64, Vec<u8>, Vec<u8>, Vec<u8>);
 /// [`MAX_LIVE_STORIES`]: not deleted, published less than 86400 seconds
 /// before the hub clock, signed by a key that acts for the account and has
 /// no revocation recorded at or before its receipt time, and which no hub
-/// key certificate names. None when the hub deleted the account. One
-/// snapshot.
+/// key certificate names. One snapshot. The deletion of an account
+/// removes its keys in its transaction, so from its commit no read serves
+/// the account's stories, also before the erasure has run.
 pub(crate) async fn live(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
-    standing: &dyn AccountStanding,
     account: AccountId,
 ) -> Result<Vec<Served>, Failure> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
-    if !standing.deleted(&mut tx, &[account]).await?.is_empty() {
-        return Ok(Vec::new());
-    }
     let now = directory.peek_hub_clock(&mut tx).await?;
     let rows: Vec<LiveRow> = sqlx::query_as(
         "SELECT story_id, published_at, envelope, signer_key_id, record

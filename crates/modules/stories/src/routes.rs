@@ -498,14 +498,7 @@ async fn account_stories(
     let account = path_account(account)?;
     nothing_else(query.0.is_some_and(|q| !q.is_empty()), &[])?;
     for _ in 0..READ_ATTEMPTS {
-        let stories = store::live(
-            state.pool(),
-            directory(&state)?,
-            hub(&state)?,
-            standing(&state)?,
-            account,
-        )
-        .await?;
+        let stories = store::live(state.pool(), directory(&state)?, hub(&state)?, account).await?;
         if let Some(directory) = directory_answers(&state, &stories).await? {
             return Ok(Json(StoryPage {
                 stories: stories
