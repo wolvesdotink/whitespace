@@ -70,14 +70,17 @@ export class StoryRowStore {
     this.#set({ shown, rest: answer.value.slice(ROW_STEP), loadingMore: false });
   }
 
-  /** Shows the next accounts of the answer, once their bylines are read. */
+  /**
+   * Shows the next accounts of the answer, once their bylines are read. A
+   * row that a read replaced or emptied meanwhile keeps nothing of them:
+   * every answer makes its own `rest`.
+   */
   async more(): Promise<void> {
     const { rest, loadingMore } = this.#snapshot;
     if (loadingMore || rest.length === 0) return;
-    const read = this.#read;
     this.#set({ ...this.#snapshot, loadingMore: true });
     const next = await this.#entries(rest.slice(0, ROW_STEP));
-    if (read !== this.#read) return;
+    if (this.#snapshot.rest !== rest) return;
     this.#set({
       shown: [...this.#snapshot.shown, ...next],
       rest: rest.slice(ROW_STEP),

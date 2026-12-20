@@ -163,11 +163,19 @@ test("a follower opens an account's story from the row above the feed and comes 
   await expect(preview).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/");
 
-  // One signed read of the row, with the feed's first page; opening the
-  // story and coming back sent none.
-  expect(
+  // Opening the story and coming back read no row: a read then would let
+  // the hub time the viewing. A refresh after it is the fence: a read on
+  // coming back would have gone out before the refresh's feed page was
+  // answered, so the page sent two signed row reads, one with each first
+  // page of the feed, and no third.
+  const refreshed = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/posts/feed",
+  );
+  await page.getByRole("button", { name: text("feed.refresh") }).click();
+  await refreshed;
+  const rowReads = () =>
     sent
       .filter(({ path }) => path === "/stories/following")
-      .map(({ method, signed }) => `${method} ${signed ? "signed" : "unsigned"}`),
-  ).toEqual(["GET signed"]);
+      .map(({ method, signed }) => `${method} ${signed ? "signed" : "unsigned"}`);
+  await expect.poll(rowReads).toEqual(["GET signed", "GET signed"]);
 });
