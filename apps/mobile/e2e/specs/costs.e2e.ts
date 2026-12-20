@@ -658,7 +658,8 @@ test.describe("a refresh in German", () => {
       }
       await expect(amounts).toHaveText([shown, shown]);
       expect(await expectAmountsWhole(page, `${shown} at 180`)).toBe(2);
-      await expectScaledAmountsFill(page, `${shown} at 180`);
+      // Both amounts of the month are set smaller than body type at every step.
+      expect(await expectScaledAmountsFill(page, `${shown} at 180`)).toBe(2);
     }
   });
 });
