@@ -142,6 +142,40 @@ async function expectAmountsWhole(page: Page, screen: string): Promise<number> {
   return measured.length;
 }
 
+/**
+ * Fails unless every amount set smaller than body type, the size of a row's
+ * name, fills at least 85 percent of the line it stands on, a row or a
+ * month's heading: set from one measurement in body type, an amount comes
+ * out up to about 13 percent smaller than the largest size that fits
+ * (87.9 percent of its line at the least, measured over English and German
+ * and four currencies at 240 and 180 wide). Returns how many amounts are
+ * set smaller. Call it once `expectAmountsWhole` passed, when every amount
+ * shows its last step.
+ */
+async function expectScaledAmountsFill(page: Page, screen: string): Promise<number> {
+  const body = await fontSize(page.getByTestId("cost-name").first());
+  const scaled = await page.getByTestId("cost-amount").evaluateAll(
+    (elements, body) =>
+      elements.flatMap((element) => {
+        if (Number.parseFloat(getComputedStyle(element).fontSize) >= body) return [];
+        // The amount's own box, which neither shrinks nor wraps, and the line it ends.
+        const box = element.parentElement;
+        const line = box?.parentElement;
+        if (box === null || line === null || line === undefined) {
+          return [{ text: element.textContent ?? "", share: 0 }];
+        }
+        const share = box.getBoundingClientRect().width / line.getBoundingClientRect().width;
+        return [{ text: element.textContent ?? "", share }];
+      }),
+    body,
+  );
+  expect(
+    scaled.filter(({ share }) => share < 0.85),
+    `amounts set smaller than they need on ${screen}`,
+  ).toEqual([]);
+  return scaled.length;
+}
+
 /** The fixture's screenshots of the screen in light and dark. */
 type Shoot = (page: Page, name: string) => Promise<void>;
 
@@ -553,6 +587,10 @@ async function expectLargeAmountsWhole(
     expect(await fontSize(total), `the total of 18 digits in ${currency} at 180`).toBeLessThan(
       await fontSize(month(page, "2026-10").getByTestId("cost-name").first()),
     );
+    // At least the total, its category and its entry, each of 18 digits.
+    expect(
+      await expectScaledAmountsFill(page, `${currency} in ${locale} at 180`),
+    ).toBeGreaterThanOrEqual(3);
   }
 }
 
@@ -620,6 +658,7 @@ test.describe("a refresh in German", () => {
       }
       await expect(amounts).toHaveText([shown, shown]);
       expect(await expectAmountsWhole(page, `${shown} at 180`)).toBe(2);
+      await expectScaledAmountsFill(page, `${shown} at 180`);
     }
   });
 });
