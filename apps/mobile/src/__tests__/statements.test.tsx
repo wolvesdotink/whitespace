@@ -199,10 +199,17 @@ describe("the page", () => {
     expect(memory.count("GET /posts/withheld/")).toBe(2);
   });
 
-  it("says in one sentence that there is no decision", async () => {
+  it("shows another account on the device none of the first's, and says so in one sentence", async () => {
+    const first = memoryApi({ statements: [statement()] });
+    const view = await renderScreens(first.api, {
+      index: () => <StatementsScreen api={first.api} />,
+    });
+    expect(await screen.findByTestId("statement")).toBeOnTheScreen();
+    await view.unmount();
     const empty = memoryApi();
     await renderScreens(empty.api, { index: () => <StatementsScreen api={empty.api} /> });
     expect(await screen.findByText(en["statements.empty"])).toBeOnTheScreen();
+    expect(screen.queryByTestId("statement")).toBeNull();
   });
 
   it("reads the next page with Show older decisions", async () => {
