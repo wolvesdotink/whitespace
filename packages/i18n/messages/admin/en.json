@@ -25,7 +25,7 @@
   "refusal.rate_limited": "Too many requests from this address. Wait a minute and try again.",
   "refusal.unreachable": "The hub did not answer. Check the connection and try again.",
   "refusal.other": "The hub refused or failed. Try again later.",
-  "refusal.revoked": "This member or this key is revoked, and the hub never takes this key again. To work again, forget this device, make a new key and give it to an owner.",
+  "refusal.revoked": "The hub no longer accepts this key. Most likely an owner revoked the member or the key, and the hub never takes a revoked key again. To work again, forget this device, make a new key and give it to an owner.",
   "forget.ask": "Forget this device",
   "forget.question": "Forget this device? The staff key and the staff id leave this browser, and it can no longer sign. Ask an owner to revoke the key as well, so that no copy of it can sign either.",
   "forget.cancel": "Keep this device",

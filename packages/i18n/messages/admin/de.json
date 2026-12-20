@@ -25,7 +25,7 @@
   "refusal.rate_limited": "Zu viele Anfragen von dieser Adresse. Warte eine Minute und versuche es noch einmal.",
   "refusal.unreachable": "Der Hub hat nicht geantwortet. Prüfe die Verbindung und versuche es noch einmal.",
   "refusal.other": "Der Hub hat abgelehnt oder ist gescheitert. Versuche es später noch einmal.",
-  "refusal.revoked": "Dieses Mitglied oder dieser Schlüssel ist widerrufen, und der Hub nimmt diesen Schlüssel nie wieder. Um wieder zu arbeiten, vergiss dieses Gerät, erstelle einen neuen Schlüssel und gib ihn einer Person mit der Rolle Owner.",
+  "refusal.revoked": "Der Hub nimmt diesen Schlüssel nicht mehr an. Wahrscheinlich hat eine Person mit der Rolle Owner das Mitglied oder den Schlüssel widerrufen, und einen widerrufenen Schlüssel nimmt der Hub nie wieder. Um wieder zu arbeiten, vergiss dieses Gerät, erstelle einen neuen Schlüssel und gib ihn einer Person mit der Rolle Owner.",
   "forget.ask": "Dieses Gerät vergessen",
   "forget.question": "Dieses Gerät vergessen? Der Staff-Schlüssel und die Staff-ID verlassen diesen Browser, und er kann nicht mehr signieren. Bitte eine Person mit der Rolle Owner, den Schlüssel auch zu widerrufen, damit keine Kopie von ihm mehr signieren kann.",
   "forget.cancel": "Gerät behalten",
