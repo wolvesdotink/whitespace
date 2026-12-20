@@ -1,0 +1,1414 @@
+//! The module's records: comments in their states and the positions of
+//! the published comments of each post. Every query of the module's
+//! schema lives here. Another module's records are read only through the
+//! [`KeyDirectory`], [`PublishedPosts`], [`AccountStanding`] and
+//! [`HubDirectory`] of `ws-core`, on the same connection.
+//!
+//! # Isolation
+//!
+//! A write runs at `READ COMMITTED`, set by [`begin`]: after a statement
+//! waited for a lock, the next statement sees what the lock holder
+//! committed, such as a deletion of the post. A read runs in one
+//! `REPEATABLE READ READ ONLY` transaction, set by [`begin_read`], so the
+//! comments, the post and the key standings of one answer come from one
+//! snapshot.
+//!
+//! # Locking
+//!
+//! Every transaction takes its locks in this order, and holds each until
+//! it commits:
+//!
+//! 1. the post id, shared, through [`PublishedPosts::lock_post`], which a
+//!    deletion of the post takes exclusively;
+//! 2. the standing of the accounts it acts for, shared, through
+//!    [`AccountStanding::lock_standing`], which an account deletion takes
+//!    exclusively;
+//! 3. the directory's configuration row, shared, through
+//!    [`HubDirectory::check_configuration`], for a send, which signs;
+//! 4. the writer's sending lock, an advisory lock of class
+//!    [`WRITER_LOCK_CLASS`], for a send;
+//! 5. rows of `comments`, with `SELECT ... FOR UPDATE` or by inserting
+//!    them;
+//! 6. the signing key's record, shared, through
+//!    [`KeyDirectory::lock_device_key`], which a revocation takes
+//!    exclusively;
+//! 7. the post's row of `commented_posts`, for a publication;
+//! 8. the hub clock row, through [`KeyDirectory::hub_clock_at_least`] or
+//!    [`KeyDirectory::hub_clock`].
+//!
+//! | Transaction | Locks |
+//! |---|---|
+//! | [`send`] | 1; 2 writer and post's account; 3; 4; 5 the comment it replaces, then its own row by inserting it; 6; 8 |
+//! | [`apply`] of a verdict | 1; 2 writer and post's account; 5; 7 for a pass; 8 for a pass |
+//! | [`claim`], [`fail`], [`defer`] in the review | 5, with `SKIP LOCKED` for a claim |
+//! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
+//! | [`delete`] | 2 the writer; 5 |
+//! | [`erase`], [`remove_post`], one batch | the rows they delete, nothing else |
+//!
+//! The posts module takes the post id first and then the account's
+//! standing; the identity module takes an account's standing, then its
+//! device keys, then the clock; a revocation takes the key, then the
+//! clock; the directory takes the configuration row before device keys.
+//! None of them takes a lock of this module. So every chain of waits goes
+//! forward in the order above and never closes into a cycle.
+//!
+//! The receipt time comes from [`KeyDirectory::peek_hub_clock`], which
+//! holds no lock, and the send stores a reading at least as late with
+//! [`KeyDirectory::hub_clock_at_least`] as its last step, so it waits for
+//! the clock row holding nothing another transaction waits for while it
+//! holds the clock row.
+//!
+//! # What lands after a deletion
+//!
+//! - A send and a pass hold the post id shared until they commit. A
+//!   deletion of the post waits for them, and its event's handler
+//!   ([`remove_post`]) then sees their rows. A send or pass that comes
+//!   after the deletion finds no post and writes nothing.
+//! - The same holds for the standing of the writer and of the post's
+//!   account against an account deletion, whose handler ([`erase`])
+//!   removes the comments of the account and the comments on its posts.
+//!
+//! # Positions
+//!
+//! A pass takes the post's row of `commented_posts`, gives the next
+//! position and holds the row until it commits. So the published comments
+//! of one post commit in the order of their positions, and a reader that
+//! sees position n sees every position below it: a walk oldest first never
+//! skips a comment that was published while it walked.
+
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use ws_core::{
+    AccountStanding, DeviceKeyRecord, HubDirectory, HubRecordSigner, KeyDirectory, PublishedPosts,
+    ReviewReason, Standing, Verdict,
+};
+use ws_crypto::VerifyingKey;
+use ws_protocol::comment::{CommentRecord, SignedComment};
+use ws_protocol::post::{DirectoryAnswers, KeyStatus};
+use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
+
+use crate::error::{Code, Failure};
+use crate::review::Health;
+use crate::text;
+
+/// The state of a comment. Section 11 of `docs/protocol/comments.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum State {
+    Waiting,
+    Published,
+    Rephrase,
+    Held,
+    Unreviewable,
+    Deleted,
+}
+
+impl State {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Published => "published",
+            Self::Rephrase => "rephrase",
+            Self::Held => "held",
+            Self::Unreviewable => "unreviewable",
+            Self::Deleted => "deleted",
+        }
+    }
+
+    fn from_db(text: &str) -> Result<Self, Failure> {
+        Ok(match text {
+            "waiting" => Self::Waiting,
+            "published" => Self::Published,
+            "rephrase" => Self::Rephrase,
+            "held" => Self::Held,
+            "unreviewable" => Self::Unreviewable,
+            "deleted" => Self::Deleted,
+            _ => {
+                return Err(Failure::Internal(
+                    "an unknown comment state in the database",
+                ));
+            }
+        })
+    }
+}
+
+/// A comment as its writer sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Own {
+    pub(crate) comment_id: ContentId,
+    pub(crate) post_id: ContentId,
+    pub(crate) state: State,
+    pub(crate) reason: Option<ReviewReason>,
+    pub(crate) received_at: UnixTime,
+    pub(crate) published_at: Option<UnixTime>,
+    pub(crate) replaces: Option<ContentId>,
+    pub(crate) envelope: Vec<u8>,
+    /// The record, only once the comment is published.
+    pub(crate) record: Option<Vec<u8>>,
+}
+
+/// What [`send`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Sent {
+    /// The hub accepted the comment now. It waits for review.
+    New(Own),
+    /// The hub held the comment before. Its state now.
+    Existing(Own),
+}
+
+/// A published comment a viewer may verify: its envelope and record, and
+/// the keys a viewer needs directory answers for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Shown {
+    pub(crate) comment_id: ContentId,
+    pub(crate) account: AccountId,
+    pub(crate) envelope: Vec<u8>,
+    pub(crate) record: Vec<u8>,
+    pub(crate) signer_key_id: KeyId,
+    pub(crate) media_key_id: KeyId,
+    pub(crate) received_at: UnixTime,
+    pub(crate) published_at: UnixTime,
+    pub(crate) position: u64,
+}
+
+/// One page of the published comments of a post.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Page {
+    pub(crate) comments: Vec<Shown>,
+    /// The first comment after the page that the hub may serve, if the
+    /// list goes on.
+    pub(crate) following: Option<Shown>,
+}
+
+/// A waiting comment a review loop claimed, with what the reviewer gets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Due {
+    pub(crate) comment_id: ContentId,
+    pub(crate) post_id: ContentId,
+    pub(crate) account: AccountId,
+    pub(crate) envelope: Vec<u8>,
+    /// The `review_after` the claim set: only the holder of this claim
+    /// records a failure.
+    pub(crate) claimed_until: UnixTime,
+    /// Whether the comment had no failed review when the claim took it.
+    /// Only such a first review adds to the reviewer's health.
+    pub(crate) first: bool,
+}
+
+/// What [`fail`] did with a failed review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Failed {
+    /// The comment waits for another review.
+    Waiting,
+    /// The comment failed its last review and is `unreviewable`.
+    Unreviewable,
+    /// The comment no longer waits under this claim: another review
+    /// decided, the writer deleted it, or another loop claimed it after
+    /// this claim ran out. Nothing changed.
+    Gone,
+}
+
+/// What [`apply`] did with a verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Applied {
+    /// The comment took the verdict.
+    Decided,
+    /// The comment was no longer waiting: another review decided first,
+    /// or the writer deleted it. Nothing changed.
+    Gone,
+    /// The post or an account is deleted. The comment stays waiting until
+    /// a deletion handler removes it, and the review asks again only
+    /// after [`MAX_REVIEW_DELAY`].
+    Deferred,
+}
+
+/// How long, in seconds, the review leaves a comment whose writer, post or
+/// post's account is deleted, until the deletion's handler removes it.
+pub(crate) const MAX_REVIEW_DELAY: u64 = 3600;
+
+/// Begins a writing transaction at `READ COMMITTED`, see the module docs.
+pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Begins a reading transaction with one snapshot, see the module docs.
+async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+fn account_deleted() -> Failure {
+    Failure::refuse(Code::AccountDeleted, "The hub deleted this account.")
+}
+
+fn post_not_found() -> Failure {
+    Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
+}
+
+fn comment_not_found() -> Failure {
+    Failure::refuse(
+        Code::CommentNotFound,
+        "The caller has no comment with this id.",
+    )
+}
+
+/// The columns of a comment as its writer sees it, in the order [`own`]
+/// reads them, as a literal that `concat!` can join into a query.
+macro_rules! own_columns {
+    () => {
+        "comment_id, post_id, state, reason, received_at, published_at, replaces, envelope, record"
+    };
+}
+
+type OwnRow = (
+    Vec<u8>,
+    Vec<u8>,
+    String,
+    Option<String>,
+    i64,
+    Option<i64>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+);
+
+/// The writer's view of a row read with `own_columns!`. A deleted row
+/// has no view.
+fn own(row: OwnRow) -> Result<Option<Own>, Failure> {
+    let (comment_id, post_id, state, reason, received_at, published_at, replaces, envelope, record) =
+        row;
+    let state = State::from_db(&state)?;
+    let Some(envelope) = envelope else {
+        return Ok(None);
+    };
+    let reason = reason
+        .map(|code| {
+            ReviewReason::from_code(&code)
+                .ok_or(Failure::Internal("an unknown reason in the database"))
+        })
+        .transpose()?;
+    Ok(Some(Own {
+        comment_id: text::id_from_db(&comment_id)?,
+        post_id: text::id_from_db(&post_id)?,
+        state,
+        reason,
+        received_at: UnixTime::from_secs(text::u64_from_db(received_at)?),
+        published_at: published_at
+            .map(|at| text::u64_from_db(at).map(UnixTime::from_secs))
+            .transpose()?,
+        replaces: replaces.map(|id| text::id_from_db(&id)).transpose()?,
+        envelope,
+        record: record.filter(|_| state == State::Published),
+    }))
+}
+
+/// What the store holds about a comment id before a send.
+struct Earlier {
+    account: AccountId,
+    state: State,
+    received_at: UnixTime,
+}
+
+async fn earlier(conn: &mut PgConnection, id: &ContentId) -> Result<Option<Earlier>, Failure> {
+    let row: Option<(Vec<u8>, String, i64)> = sqlx::query_as(
+        "SELECT account, state, received_at FROM comments.comments WHERE comment_id = $1",
+    )
+    .bind(&id.to_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|(account, state, received_at)| {
+        Ok(Earlier {
+            account: text::account_from_db(&account)?,
+            state: State::from_db(&state)?,
+            received_at: UnixTime::from_secs(text::u64_from_db(received_at)?),
+        })
+    })
+    .transpose()
+}
+
+/// The writer's view of the comment `id` of `account`, read on `conn`.
+async fn own_of(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    id: &ContentId,
+) -> Result<Option<Own>, Failure> {
+    let row: Option<OwnRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        own_columns!(),
+        " FROM comments.comments WHERE comment_id = $1 AND account = $2"
+    ))
+    .bind(&id.to_bytes()[..])
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(own).transpose().map(Option::flatten)
+}
+
+/// The record of a device key the hub may verify a comment with: none if
+/// a hub key certificate this process loaded names the key, as a verifier
+/// leaves such a key out (section 10.3 of `docs/protocol/directory.md`).
+fn signer_standing(
+    hub: &dyn HubDirectory,
+    signer: &KeyId,
+    standing: Option<DeviceKeyRecord>,
+) -> Option<DeviceKeyRecord> {
+    let hub_keys = hub.certified_hub_keys(std::slice::from_ref(signer));
+    standing.filter(|_| hub_keys.is_empty())
+}
+
+/// Steps 4 to 9 of section 9 of the comments protocol, as section 10 asks:
+/// with the request's account, the receipt time, the key standing the hub
+/// recorded, and the hub clock.
+fn verify(
+    signed: &SignedComment,
+    standing: Option<&DeviceKeyRecord>,
+    account: &AccountId,
+    received_at: UnixTime,
+) -> Result<ws_protocol::comment::VerifiedComment, Failure> {
+    let key = standing
+        .map(|record| {
+            VerifyingKey::from_bytes(&record.key)
+                .map(|key| (record, key))
+                .map_err(|_| Failure::Internal("a recorded device key does not parse"))
+        })
+        .transpose()?;
+    let mut directory = DirectoryAnswers::from_hub_records();
+    if let Some((record, key)) = &key {
+        directory = directory.with_device_key(
+            key,
+            record.account,
+            record
+                .revoked_at
+                .map_or(KeyStatus::Active, KeyStatus::RevokedAt),
+        );
+    }
+    signed
+        .verify(&directory, account, received_at, received_at)
+        .map_err(Failure::protocol)
+}
+
+/// Locks the standing of `writer` and of the post's account `author`.
+/// Refuses if the writer is deleted. Returns whether the author is.
+async fn lock_standing(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    writer: &AccountId,
+    author: &AccountId,
+) -> Result<bool, Failure> {
+    let standings = standing.lock_standing(conn, &[*writer, *author]).await?;
+    match standings.as_slice() {
+        [Standing::Deleted, _] => Err(account_deleted()),
+        [_, author] => Ok(*author == Standing::Deleted),
+        _ => Err(Failure::Internal("the standing of two accounts is not two")),
+    }
+}
+
+/// The collaborators of a send.
+pub(crate) struct Collaborators<'a> {
+    pub(crate) directory: &'a dyn KeyDirectory,
+    pub(crate) hub: &'a dyn HubDirectory,
+    pub(crate) posts: &'a dyn PublishedPosts,
+    pub(crate) standing: &'a dyn AccountStanding,
+    pub(crate) media_key: &'a dyn HubRecordSigner,
+}
+
+/// Accepts `signed` from `account`, or answers with the comment the hub
+/// holds under its id. Section 10 of the comments protocol, in its order,
+/// in one transaction:
+///
+/// 1. Lock the post the comment names, and refuse with `post_not_found`
+///    if the hub serves no such post. The post id comes from the payload
+///    before its signature is checked, only to choose the lock and the
+///    post: verification compares it with the signed one, and a payload
+///    that does not parse goes straight to verification, which refuses
+///    it.
+/// 2. Lock the standing of the writer and the post's account:
+///    `account_deleted` for the writer, `post_not_found` for the author.
+/// 3. Check the hub key configuration, and take the writer's sending
+///    lock ([`lock_writer`]).
+/// 4. With `replaces`, lock that comment's row.
+/// 5. Lock the signing key's record and read the receipt time: the one
+///    stored for a comment the hub holds, else the hub clock.
+/// 6. Verify the comment. For a comment the hub holds: `comment_deleted`
+///    if it is deleted, else its state.
+/// 7. No extension: `unreviewed_extension`. The reviewer reads only the
+///    text and its language, so the hub publishes nothing else.
+///    Then the publish rule. Then the writer's waiting comments: with
+///    [`MAX_WAITING`](crate::review::MAX_WAITING) of them,
+///    `too_many_waiting`.
+/// 8. With `replaces`: that comment must be the caller's
+///    (`comment_not_found`), sent back for rephrasing or unreviewable,
+///    and on the same post (`not_replaceable`). It becomes deleted.
+/// 9. The media key must be able to sign at the receipt time, or
+///    `hub_key_unusable`. Sign the record, insert the comment as waiting
+///    and store the clock reading.
+///
+/// Two sends of one writer at once: the second waits at the writer's
+/// sending lock until the first commits, and then sees its row. So it
+/// answers with that row if it sends the same comment, and counts it if
+/// it sends another.
+pub(crate) async fn send(
+    pool: &PgPool,
+    with: &Collaborators<'_>,
+    account: &AccountId,
+    signed: &SignedComment,
+    replaces: Option<&ContentId>,
+) -> Result<Sent, Failure> {
+    let comment_id = signed.content_id();
+    let mut tx = begin(pool).await?;
+    let unverified = signed.read_stored().ok();
+    let mut post = None;
+    if let Some(comment) = &unverified {
+        let author = with
+            .posts
+            .lock_post(&mut tx, &comment.post())
+            .await?
+            .ok_or_else(post_not_found)?;
+        if lock_standing(&mut tx, with.standing, account, &author).await? {
+            return Err(post_not_found());
+        }
+        post = Some((comment.post(), author));
+    }
+    with.hub.check_configuration(&mut tx).await?;
+    lock_writer(&mut tx, account).await?;
+    let replaced = match replaces {
+        Some(id) => lock_replaced(&mut tx, id).await?,
+        None => None,
+    };
+    let earlier = earlier(&mut tx, &comment_id).await?;
+    let signer = signed.signer_key_id();
+    let standing = with.directory.lock_device_key(&mut tx, &signer).await?;
+    let standing = signer_standing(with.hub, &signer, standing);
+    let received_at = match &earlier {
+        Some(earlier) if earlier.account == *account => earlier.received_at,
+        _ => with.directory.peek_hub_clock(&mut tx).await?,
+    };
+    let verified = verify(signed, standing.as_ref(), account, received_at)?;
+    let Some((post_id, author)) = post else {
+        return Err(Failure::Internal(
+            "a comment verified whose payload did not parse",
+        ));
+    };
+    if let Some(earlier) = &earlier {
+        if earlier.state == State::Deleted {
+            return Err(Failure::refuse(
+                Code::CommentDeleted,
+                "The writer deleted this comment, and the hub never accepts it again.",
+            ));
+        }
+        let held = own_of(&mut tx, account, &comment_id)
+            .await?
+            .ok_or(Failure::Internal("a comment the hub holds has no view"))?;
+        tx.commit().await?;
+        return Ok(Sent::Existing(held));
+    }
+    if !verified.contents().extensions().is_empty() {
+        return Err(Failure::refuse(
+            Code::UnreviewedExtension,
+            "The comment carries an extension, and the hub publishes only what its reviewer reads: the text and its language.",
+        ));
+    }
+    verified
+        .contents()
+        .check_publishable()
+        .map_err(Failure::publish)?;
+    if waiting_of(&mut tx, account).await? >= crate::review::MAX_WAITING {
+        return Err(Failure::refuse(
+            Code::TooManyWaiting,
+            "The writer has as many comments waiting for review as the hub allows. Delete one, or wait until one is reviewed.",
+        ));
+    }
+    if let Some(id) = replaces {
+        replace(&mut tx, replaced, id, account, &post_id).await?;
+    }
+    if let Err(why) = with.media_key.check_signing(received_at) {
+        return Err(Failure::HubKeyUnusable(why));
+    }
+    let record = with
+        .media_key
+        .sign_comment_record(&CommentRecord::new(
+            comment_id,
+            post_id,
+            *account,
+            received_at,
+        ))
+        .map_err(|_| Failure::Internal("signing a comment record failed"))?;
+    let inserted = sqlx::query(
+        "INSERT INTO comments.comments (comment_id, account, post_id, post_account, state,
+                                        received_at, envelope, signer_key_id, record,
+                                        media_key_id, replaces, review_after)
+         VALUES ($1, $2, $3, $4, 'waiting', $5, $6, $7, $8, $9, $10, $5)
+         ON CONFLICT (comment_id) DO NOTHING",
+    )
+    .bind(&comment_id.to_bytes()[..])
+    .bind(&account.as_bytes()[..])
+    .bind(&post_id.to_bytes()[..])
+    .bind(&author.as_bytes()[..])
+    .bind(text::u64_to_db(received_at.as_secs())?)
+    .bind(signed.as_bytes())
+    .bind(&signer.as_bytes()[..])
+    .bind(record.as_bytes())
+    .bind(&with.media_key.key_id().as_bytes()[..])
+    .bind(replaces.map(|id| id.to_bytes().to_vec()))
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    if !inserted {
+        // Another send of the same comment committed first, and it holds
+        // the row. Its answer is this one's too.
+        tx.rollback().await?;
+        let mut conn = pool.acquire().await?;
+        return match own_of(&mut conn, account, &comment_id).await? {
+            Some(held) => Ok(Sent::Existing(held)),
+            None => Err(Failure::refuse(
+                Code::CommentDeleted,
+                "The writer deleted this comment, and the hub never accepts it again.",
+            )),
+        };
+    }
+    with.directory
+        .hub_clock_at_least(&mut tx, received_at)
+        .await?;
+    let sent = own_of(&mut tx, account, &comment_id)
+        .await?
+        .ok_or(Failure::Internal("a comment vanished after its insert"))?;
+    tx.commit().await?;
+    Ok(Sent::New(sent))
+}
+
+/// The class of the advisory lock a send takes for its writer, see
+/// [`lock_writer`].
+pub(crate) const WRITER_LOCK_CLASS: i32 = 0x636d_7473;
+
+/// Takes the writer's sending lock for the rest of the transaction: an
+/// advisory lock of class [`WRITER_LOCK_CLASS`] keyed by the first four
+/// bytes of the account. Every send takes it, and only a send adds a
+/// waiting comment, so the count a send reads under it stays exact until
+/// it commits. Two accounts that share a key only wait for each other.
+async fn lock_writer(conn: &mut PgConnection, account: &AccountId) -> Result<(), Failure> {
+    let bytes = account.as_bytes();
+    let key = i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(WRITER_LOCK_CLASS)
+        .bind(key)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// How many comments of `account` wait for review, from the index
+/// `comments_waiting_by_account`.
+async fn waiting_of(conn: &mut PgConnection, account: &AccountId) -> Result<i64, Failure> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM comments.comments WHERE account = $1 AND state = 'waiting'",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
+/// The row of the comment a send replaces: its account, post and state.
+struct Replaced {
+    account: AccountId,
+    post_id: ContentId,
+    state: State,
+}
+
+async fn lock_replaced(
+    conn: &mut PgConnection,
+    id: &ContentId,
+) -> Result<Option<Replaced>, Failure> {
+    let row: Option<(Vec<u8>, Vec<u8>, String)> = sqlx::query_as(
+        "SELECT account, post_id, state FROM comments.comments
+         WHERE comment_id = $1 FOR UPDATE",
+    )
+    .bind(&id.to_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|(account, post_id, state)| {
+        Ok(Replaced {
+            account: text::account_from_db(&account)?,
+            post_id: text::id_from_db(&post_id)?,
+            state: State::from_db(&state)?,
+        })
+    })
+    .transpose()
+}
+
+/// Step 8 of [`send`]: deletes the comment `id` that `replaced` describes
+/// in favour of a new comment of `account` on `post_id`.
+async fn replace(
+    conn: &mut PgConnection,
+    replaced: Option<Replaced>,
+    id: &ContentId,
+    account: &AccountId,
+    post_id: &ContentId,
+) -> Result<(), Failure> {
+    let replaced = replaced
+        .filter(|r| r.account == *account)
+        .ok_or_else(comment_not_found)?;
+    if !matches!(replaced.state, State::Rephrase | State::Unreviewable)
+        || replaced.post_id != *post_id
+    {
+        return Err(Failure::refuse(
+            Code::NotReplaceable,
+            "Only a comment the reviewer sent back, or one the hub could not review, can be replaced, by a comment on the same post.",
+        ));
+    }
+    tombstone(conn, id).await
+}
+
+/// Turns the comment `id` into a deleted row, which keeps only its id, its
+/// writer, its post, the post's account and its receipt time.
+async fn tombstone(conn: &mut PgConnection, id: &ContentId) -> Result<(), Failure> {
+    sqlx::query(
+        "UPDATE comments.comments
+         SET state = 'deleted', envelope = NULL, signer_key_id = NULL, record = NULL,
+             media_key_id = NULL, reason = NULL, position = NULL, published_at = NULL,
+             replaces = NULL, review_after = 0, failed_reviews = 0, counted_failures = 0
+         WHERE comment_id = $1",
+    )
+    .bind(&id.to_bytes()[..])
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Deletes the comment `id` of `account`, in any state. Idempotent: a
+/// comment deleted before is fine. Refuses with `comment_not_found` if
+/// the account has no comment of this id, and with `account_deleted` for
+/// a deleted account.
+pub(crate) async fn delete(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+    id: &ContentId,
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    let standings = standing
+        .lock_standing(&mut tx, std::slice::from_ref(account))
+        .await?;
+    if standings.first() == Some(&Standing::Deleted) {
+        return Err(account_deleted());
+    }
+    let found = lock_replaced(&mut tx, id)
+        .await?
+        .filter(|row| row.account == *account)
+        .ok_or_else(comment_not_found)?;
+    if found.state != State::Deleted {
+        tombstone(&mut tx, id).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The comment `id` of `account` as its writer sees it, in any state but
+/// deleted.
+pub(crate) async fn read_own(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+    id: &ContentId,
+) -> Result<Own, Failure> {
+    let mut tx = begin_read(pool).await?;
+    if !standing
+        .deleted(&mut tx, std::slice::from_ref(account))
+        .await?
+        .is_empty()
+    {
+        return Err(account_deleted());
+    }
+    let found = own_of(&mut tx, account, id).await?;
+    tx.commit().await?;
+    found.ok_or_else(comment_not_found)
+}
+
+/// A place in the writer's list: the receipt time and the comment id of
+/// the last comment a page served.
+pub(crate) type MinePlace = (UnixTime, ContentId);
+
+/// One page of the comments of `account` that are not published or
+/// deleted, newest first, below `before`, with the place of the last one
+/// if the list goes on.
+pub(crate) async fn mine(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+    before: Option<MinePlace>,
+    limit: u32,
+) -> Result<(Vec<Own>, Option<MinePlace>), Failure> {
+    let mut tx = begin_read(pool).await?;
+    if !standing
+        .deleted(&mut tx, std::slice::from_ref(account))
+        .await?
+        .is_empty()
+    {
+        return Err(account_deleted());
+    }
+    let (at, id) = match before {
+        Some((at, id)) => (text::u64_to_db(at.as_secs())?, id.to_bytes().to_vec()),
+        // Above every row: no time reaches the largest bigint.
+        None => (i64::MAX, vec![0xff; 33]),
+    };
+    let rows: Vec<OwnRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        own_columns!(),
+        " FROM comments.comments
+         WHERE account = $1 AND state IN ('waiting', 'rephrase', 'held', 'unreviewable')
+           AND (received_at, comment_id) < ($2, $3)
+         ORDER BY received_at DESC, comment_id DESC
+         LIMIT $4"
+    ))
+    .bind(&account.as_bytes()[..])
+    .bind(at)
+    .bind(id)
+    .bind(i64::from(limit).saturating_add(1))
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut list = Vec::with_capacity(rows.len());
+    for row in rows {
+        if let Some(view) = own(row)? {
+            list.push(view);
+        }
+    }
+    let take = usize::try_from(limit).unwrap_or(usize::MAX);
+    let next = if list.len() > take {
+        list.truncate(take);
+        list.last().map(|last| (last.received_at, last.comment_id))
+    } else {
+        None
+    };
+    Ok((list, next))
+}
+
+/// The largest batch a page reads at once.
+const MAX_BATCH: i64 = 400;
+
+type ShownRow = (
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    i64,
+    i64,
+    i64,
+);
+
+fn shown(row: ShownRow) -> Result<Shown, Failure> {
+    let (comment_id, account, envelope, record, signer, media, received_at, published_at, position) =
+        row;
+    Ok(Shown {
+        comment_id: text::id_from_db(&comment_id)?,
+        account: text::account_from_db(&account)?,
+        envelope,
+        record,
+        signer_key_id: text::key_id_from_db(&signer)?,
+        media_key_id: text::key_id_from_db(&media)?,
+        received_at: UnixTime::from_secs(text::u64_from_db(received_at)?),
+        published_at: UnixTime::from_secs(text::u64_from_db(published_at)?),
+        position: text::u64_from_db(position)?,
+    })
+}
+
+/// Whether the hub may serve a comment of `account` received at
+/// `received_at`, signed by the key whose record is `standing`: the key
+/// acts for the account, and no revocation is recorded at or before the
+/// receipt time (section 12 of the comments protocol).
+pub(crate) fn may_serve(
+    standing: Option<(&AccountId, Option<UnixTime>)>,
+    account: &AccountId,
+    received_at: UnixTime,
+) -> bool {
+    standing.is_some_and(|(key_account, revoked_at)| {
+        key_account == account && revoked_at.is_none_or(|r| r > received_at)
+    })
+}
+
+/// The comments of `rows` the hub may serve, in their order: the writer
+/// is not deleted, and its signing key may serve them by [`may_serve`]
+/// and is named by no hub key certificate this process loaded.
+async fn servable(
+    conn: &mut PgConnection,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
+    standing: &dyn AccountStanding,
+    rows: Vec<Shown>,
+) -> Result<Vec<Shown>, Failure> {
+    if rows.is_empty() {
+        return Ok(rows);
+    }
+    let mut writers: Vec<AccountId> = rows.iter().map(|row| row.account).collect();
+    writers.sort_unstable();
+    writers.dedup();
+    let deleted = standing.deleted(conn, &writers).await?;
+    let mut signers: Vec<KeyId> = rows.iter().map(|row| row.signer_key_id).collect();
+    signers.sort_unstable();
+    signers.dedup();
+    let standings = directory.device_keys(conn, &signers).await?;
+    let hub_keys = hub.certified_hub_keys(&signers);
+    let standing_of = |id: &KeyId| {
+        standings
+            .iter()
+            .find(|(key, _)| key == id && !hub_keys.contains(id))
+            .map(|(_, record)| (&record.account, record.revoked_at))
+    };
+    Ok(rows
+        .into_iter()
+        .filter(|row| {
+            !deleted.contains(&row.account)
+                && may_serve(
+                    standing_of(&row.signer_key_id),
+                    &row.account,
+                    row.received_at,
+                )
+        })
+        .collect())
+}
+
+/// The collaborators of a read of published comments.
+#[derive(Clone, Copy)]
+pub(crate) struct Readers<'a> {
+    pub(crate) directory: &'a dyn KeyDirectory,
+    pub(crate) hub: &'a dyn HubDirectory,
+    pub(crate) posts: &'a dyn PublishedPosts,
+    pub(crate) standing: &'a dyn AccountStanding,
+}
+
+/// One page of the published comments of `post_id`, oldest first, after
+/// the position `after`, or `None` if the hub serves no such post: it
+/// never published it, deleted it, or deleted its account.
+///
+/// A page reads on past comments it may not serve until it holds `limit`
+/// comments and the one after them, or the comments end. So an answer
+/// with a withheld comment equals the answer with that comment deleted,
+/// and a cursor never names a comment the hub did not serve.
+pub(crate) async fn page(
+    pool: &PgPool,
+    with: &Readers<'_>,
+    post_id: &ContentId,
+    after: u64,
+    limit: u32,
+) -> Result<Option<Page>, Failure> {
+    let Readers {
+        directory,
+        hub,
+        posts,
+        standing,
+    } = *with;
+    let mut tx = begin_read(pool).await?;
+    let accounts = posts
+        .post_accounts(&mut tx, std::slice::from_ref(post_id))
+        .await?;
+    let Some((_, author)) = accounts.first() else {
+        return Ok(None);
+    };
+    if !standing
+        .deleted(&mut tx, std::slice::from_ref(author))
+        .await?
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    let take = usize::try_from(limit).unwrap_or(usize::MAX);
+    let mut above = text::u64_to_db(after)?;
+    let mut batch = i64::from(limit).saturating_add(1);
+    let mut kept: Vec<Shown> = Vec::with_capacity(take.saturating_add(1));
+    loop {
+        let rows: Vec<ShownRow> = sqlx::query_as(
+            "SELECT comment_id, account, envelope, record, signer_key_id, media_key_id,
+                    received_at, published_at, position
+             FROM comments.comments
+             WHERE post_id = $1 AND state = 'published' AND position > $2
+             ORDER BY position
+             LIMIT $3",
+        )
+        .bind(&post_id.to_bytes()[..])
+        .bind(above)
+        .bind(batch)
+        .fetch_all(&mut *tx)
+        .await?;
+        let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
+        let rows: Vec<Shown> = rows.into_iter().map(shown).collect::<Result<_, _>>()?;
+        if let Some(last) = rows.last() {
+            above = text::u64_to_db(last.position)?;
+        }
+        kept.extend(servable(&mut tx, directory, hub, standing, rows).await?);
+        if kept.len() > take || ended {
+            break;
+        }
+        batch = batch.saturating_mul(2).min(MAX_BATCH);
+    }
+    tx.commit().await?;
+    let following = if kept.len() > take {
+        kept.truncate(take.saturating_add(1));
+        kept.pop()
+    } else {
+        None
+    };
+    Ok(Some(Page {
+        comments: kept,
+        following,
+    }))
+}
+
+// The review.
+
+/// The hub clock now, read without storing or locking anything.
+pub(crate) async fn clock(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+) -> Result<UnixTime, Failure> {
+    let mut conn = pool.acquire().await?;
+    Ok(directory.peek_hub_clock(&mut conn).await?)
+}
+
+type DueRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>, i64, i32);
+
+/// Claims up to `limit` comments that wait and are due at `now`, until
+/// `until`, and returns them in the order the hub received them. One
+/// statement, so one short transaction, and no lock outlives it.
+///
+/// The statement reads the first `candidates` due comments in the order
+/// they became due, from the index `comments_waiting`, and nothing else
+/// of the queue: how many comments wait and are not due does not change
+/// its cost, apart from the index entries of rows that left the queue,
+/// which it passes until autovacuum removes them. Among those rows it
+/// takes each account's first before any account's second, and within
+/// one turn the order they became due. With `candidates` at
+/// [`CANDIDATES`](crate::review::CANDIDATES), the rows hold at least
+/// `limit` accounts whenever that many have due comments.
+///
+/// Rows another statement is claiming are skipped, not waited for, and
+/// the next rows in turn are taken instead. A row claimed since this
+/// statement's snapshot fails the check of `review_after` that the lock
+/// repeats on the row's newest version. So two loops never claim one
+/// comment while a claim lasts.
+pub(crate) async fn claim(
+    pool: &PgPool,
+    now: UnixTime,
+    until: UnixTime,
+    limit: i64,
+    candidates: i64,
+) -> Result<Vec<Due>, Failure> {
+    let rows: Vec<DueRow> = sqlx::query_as(CLAIM)
+        .bind(text::u64_to_db(now.as_secs())?)
+        .bind(text::u64_to_db(until.as_secs())?)
+        .bind(limit)
+        .bind(candidates)
+        .fetch_all(pool)
+        .await?;
+    let mut claimed = rows
+        .into_iter()
+        .map(
+            |(comment_id, post_id, account, envelope, received_at, failed_reviews)| {
+                let envelope =
+                    envelope.ok_or(Failure::Internal("a waiting comment has no envelope"))?;
+                Ok((
+                    received_at,
+                    Due {
+                        comment_id: text::id_from_db(&comment_id)?,
+                        post_id: text::id_from_db(&post_id)?,
+                        account: text::account_from_db(&account)?,
+                        envelope,
+                        claimed_until: until,
+                        first: failed_reviews == 0,
+                    },
+                ))
+            },
+        )
+        .collect::<Result<Vec<_>, Failure>>()?;
+    claimed.sort_by(|(a_at, a), (b_at, b)| {
+        a_at.cmp(b_at)
+            .then_with(|| a.comment_id.to_bytes().cmp(&b.comment_id.to_bytes()))
+    });
+    Ok(claimed.into_iter().map(|(_, due)| due).collect())
+}
+
+/// The statement of [`claim`]: `$1` now, `$2` the claim's end, `$3` the
+/// round size, `$4` how many due rows it reads.
+pub(crate) const CLAIM: &str = "WITH due AS (
+         SELECT comment_id, account, review_after, received_at
+         FROM comments.comments
+         WHERE state = 'waiting' AND review_after <= $1
+         ORDER BY review_after, received_at, comment_id
+         LIMIT $4
+     ), turns AS (
+         SELECT comment_id, review_after, received_at,
+                row_number() OVER (PARTITION BY account
+                                   ORDER BY review_after, received_at, comment_id) AS turn
+         FROM due
+     ), locked AS (
+         SELECT c.comment_id FROM comments.comments c JOIN turns USING (comment_id)
+         WHERE c.state = 'waiting' AND c.review_after <= $1
+         ORDER BY turns.turn, turns.review_after, turns.received_at, turns.comment_id
+         LIMIT $3
+         FOR UPDATE OF c SKIP LOCKED
+     )
+     UPDATE comments.comments c SET review_after = $2
+     FROM locked WHERE c.comment_id = locked.comment_id
+     RETURNING c.comment_id, c.post_id, c.account, c.envelope, c.received_at,
+               c.failed_reviews";
+
+/// Records `verdict` for the comment `due`, if it still waits.
+///
+/// Takes the post id and the standing of the writer and of the post's
+/// account first, so a deletion of either commits before, and the comment
+/// is deferred, or after, and its handler sees the verdict. A pass takes
+/// the post's row of `commented_posts`, gives the next position, and
+/// stamps the publication time from the hub clock.
+pub(crate) async fn apply(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+    posts: &dyn PublishedPosts,
+    standing: &dyn AccountStanding,
+    due: &Due,
+    verdict: Verdict,
+) -> Result<Applied, Failure> {
+    let mut tx = begin(pool).await?;
+    let gone = match posts.lock_post(&mut tx, &due.post_id).await? {
+        None => true,
+        Some(author) => {
+            let standings = standing
+                .lock_standing(&mut tx, &[due.account, author])
+                .await?;
+            standings.contains(&Standing::Deleted)
+        }
+    };
+    let row: Option<(String, i64)> = sqlx::query_as(
+        "SELECT state, received_at FROM comments.comments WHERE comment_id = $1 FOR UPDATE",
+    )
+    .bind(&due.comment_id.to_bytes()[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((state, received_at)) = row else {
+        return Ok(Applied::Gone);
+    };
+    if State::from_db(&state)? != State::Waiting {
+        return Ok(Applied::Gone);
+    }
+    if gone {
+        let now = directory.peek_hub_clock(&mut tx).await?;
+        sqlx::query("UPDATE comments.comments SET review_after = $2 WHERE comment_id = $1")
+            .bind(&due.comment_id.to_bytes()[..])
+            .bind(text::u64_to_db(
+                now.as_secs().saturating_add(MAX_REVIEW_DELAY),
+            )?)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        return Ok(Applied::Deferred);
+    }
+    match verdict {
+        Verdict::Pass => {
+            let position: i64 = sqlx::query_scalar(
+                "INSERT INTO comments.commented_posts (post_id, post_account, last_position)
+                 SELECT post_id, post_account, 1 FROM comments.comments WHERE comment_id = $1
+                 ON CONFLICT (post_id)
+                 DO UPDATE SET last_position = comments.commented_posts.last_position + 1
+                 RETURNING last_position",
+            )
+            .bind(&due.comment_id.to_bytes()[..])
+            .fetch_one(&mut *tx)
+            .await?;
+            let received_at = UnixTime::from_secs(text::u64_from_db(received_at)?);
+            let now = directory.hub_clock_at_least(&mut tx, received_at).await?;
+            sqlx::query(
+                "UPDATE comments.comments
+                 SET state = 'published', position = $2, published_at = $3
+                 WHERE comment_id = $1",
+            )
+            .bind(&due.comment_id.to_bytes()[..])
+            .bind(position)
+            .bind(text::u64_to_db(now.as_secs())?)
+            .execute(&mut *tx)
+            .await?;
+        }
+        Verdict::Rephrase(reason) | Verdict::Hold(reason) => {
+            let state = if matches!(verdict, Verdict::Rephrase(_)) {
+                State::Rephrase
+            } else {
+                State::Held
+            };
+            sqlx::query(
+                "UPDATE comments.comments SET state = $2, reason = $3 WHERE comment_id = $1",
+            )
+            .bind(&due.comment_id.to_bytes()[..])
+            .bind(state.as_str())
+            .bind(reason.code())
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(Applied::Decided)
+}
+
+/// Records a failed review of `due` at `now`, if `due`'s claim still
+/// holds, see the docs of [`crate::review`]. The comment waits
+/// [`back_off`](crate::review::back_off) of its failed reviews, counted or
+/// not; `counted` also counts the failure against it. It leaves the queue
+/// as `unreviewable` once it has
+/// [`MAX_COUNTED_FAILURES`](crate::review::MAX_COUNTED_FAILURES) counted
+/// failures and the hub received it at least
+/// [`GIVE_UP_AFTER`](crate::review::GIVE_UP_AFTER) seconds before `now`.
+pub(crate) async fn fail(
+    pool: &PgPool,
+    due: &Due,
+    now: UnixTime,
+    counted: bool,
+) -> Result<Failed, Failure> {
+    use crate::review::{GIVE_UP_AFTER, MAX_COUNTED_FAILURES, back_off};
+    let row: Option<(i64, i32, i32)> = sqlx::query_as(
+        "SELECT received_at, failed_reviews, counted_failures FROM comments.comments
+         WHERE comment_id = $1 AND state = 'waiting' AND review_after = $2",
+    )
+    .bind(&due.comment_id.to_bytes()[..])
+    .bind(text::u64_to_db(due.claimed_until.as_secs())?)
+    .fetch_optional(pool)
+    .await?;
+    let Some((received_at, failed, counted_before)) = row else {
+        return Ok(Failed::Gone);
+    };
+    let count = |value: i32| {
+        u32::try_from(value).map_err(|_| Failure::Internal("a negative count in the database"))
+    };
+    let failed = count(failed)?.saturating_add(1);
+    let counted = count(counted_before)?.saturating_add(u32::from(counted));
+    let old_enough = now.as_secs() >= text::u64_from_db(received_at)?.saturating_add(GIVE_UP_AFTER);
+    let state = if counted >= MAX_COUNTED_FAILURES && old_enough {
+        State::Unreviewable
+    } else {
+        State::Waiting
+    };
+    let changed = sqlx::query(
+        "UPDATE comments.comments
+         SET state = $3, failed_reviews = $4, counted_failures = $5, review_after = $6
+         WHERE comment_id = $1 AND state = 'waiting' AND review_after = $2",
+    )
+    .bind(&due.comment_id.to_bytes()[..])
+    .bind(text::u64_to_db(due.claimed_until.as_secs())?)
+    .bind(state.as_str())
+    .bind(i32::try_from(failed).unwrap_or(i32::MAX))
+    .bind(i32::try_from(counted).unwrap_or(i32::MAX))
+    .bind(text::u64_to_db(
+        now.as_secs().saturating_add(back_off(failed)),
+    )?)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(match (changed, state) {
+        (0, _) => Failed::Gone,
+        (_, State::Unreviewable) => Failed::Unreviewable,
+        _ => Failed::Waiting,
+    })
+}
+
+/// Adds a round's first reviews `round` at `now` to the reviewer's
+/// health, deletes the rows older than the window, and answers the health
+/// of the window with this round's numbers: the current minute and the
+/// [`HEALTH_WINDOW_MINUTES`](crate::review::HEALTH_WINDOW_MINUTES) minus
+/// one before it, every loop's rounds included. One statement: its
+/// snapshot does not see its own changes, so it adds this round's numbers
+/// to the sums it reads.
+pub(crate) async fn record_health(
+    pool: &PgPool,
+    now: UnixTime,
+    round: Health,
+) -> Result<Health, Failure> {
+    let minute = now.as_secs() / 60;
+    let oldest = minute.saturating_sub(crate::review::HEALTH_WINDOW_MINUTES.saturating_sub(1));
+    let verdicts = i64::try_from(round.verdicts).unwrap_or(i64::MAX);
+    let failures = i64::try_from(round.failures).unwrap_or(i64::MAX);
+    let (seen_verdicts, seen_failures): (i64, i64) = sqlx::query_as(
+        "WITH added AS (
+             INSERT INTO comments.reviewer_health (minute, verdicts, failures)
+             VALUES ($1, $3, $4)
+             ON CONFLICT (minute) DO UPDATE
+             SET verdicts = comments.reviewer_health.verdicts + EXCLUDED.verdicts,
+                 failures = comments.reviewer_health.failures + EXCLUDED.failures
+         ), dropped AS (
+             DELETE FROM comments.reviewer_health WHERE minute < $2
+         )
+         SELECT (COALESCE(sum(verdicts), 0) + $3)::bigint,
+                (COALESCE(sum(failures), 0) + $4)::bigint
+         FROM comments.reviewer_health WHERE minute BETWEEN $2 AND $1",
+    )
+    .bind(text::u64_to_db(minute)?)
+    .bind(text::u64_to_db(oldest)?)
+    .bind(verdicts)
+    .bind(failures)
+    .fetch_one(pool)
+    .await?;
+    Ok(Health {
+        verdicts: text::u64_from_db(seen_verdicts)?,
+        failures: text::u64_from_db(seen_failures)?,
+    })
+}
+
+/// Puts off the review of `due` until `until`, if it still waits, without
+/// counting a failure: its writer, post or post's account is deleted, the
+/// reviewer never sees it, and a deletion handler removes it.
+pub(crate) async fn defer(pool: &PgPool, due: &Due, until: UnixTime) -> Result<(), Failure> {
+    sqlx::query(
+        "UPDATE comments.comments SET review_after = $2
+         WHERE comment_id = $1 AND state = 'waiting'",
+    )
+    .bind(&due.comment_id.to_bytes()[..])
+    .bind(text::u64_to_db(until.as_secs())?)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Whether the hub may still publish a comment of `writer` on `post_id`:
+/// the post is published, and neither the writer nor the post's account
+/// is deleted. Locks nothing; [`apply`] decides again under its locks.
+pub(crate) async fn may_publish(
+    pool: &PgPool,
+    posts: &dyn PublishedPosts,
+    standing: &dyn AccountStanding,
+    writer: &AccountId,
+    post_id: &ContentId,
+) -> Result<bool, Failure> {
+    let mut conn = pool.acquire().await?;
+    let accounts = posts
+        .post_accounts(&mut conn, std::slice::from_ref(post_id))
+        .await?;
+    let Some((_, author)) = accounts.first() else {
+        return Ok(false);
+    };
+    Ok(standing
+        .deleted(&mut conn, &[*writer, *author])
+        .await?
+        .is_empty())
+}
+
+// Deletion.
+
+/// How many rows one batch of [`erase`] or [`remove_post`] deletes at
+/// most.
+pub(crate) const ERASE_BATCH: i64 = 100;
+
+/// Runs `sql`, a deletion of at most [`ERASE_BATCH`] rows that match
+/// `key`, until it deletes nothing. Each batch is its own transaction and
+/// only deletes, so a handler that stops in between goes on with the
+/// rows that are left on its next delivery.
+async fn delete_in_batches(pool: &PgPool, sql: &'static str, key: &[u8]) -> Result<(), Failure> {
+    loop {
+        let deleted = sqlx::query(sql)
+            .bind(key)
+            .bind(ERASE_BATCH)
+            .execute(pool)
+            .await?
+            .rows_affected();
+        if deleted == 0 {
+            return Ok(());
+        }
+    }
+}
+
+/// Removes every comment of `account`, in every state, its deleted ones
+/// included, every comment on its posts, and the positions of its posts.
+pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
+    let id = &account.as_bytes()[..];
+    for sql in [
+        "DELETE FROM comments.comments WHERE comment_id IN (
+             SELECT comment_id FROM comments.comments WHERE account = $1 LIMIT $2)",
+        "DELETE FROM comments.comments WHERE comment_id IN (
+             SELECT comment_id FROM comments.comments WHERE post_account = $1 LIMIT $2)",
+        "DELETE FROM comments.commented_posts WHERE post_id IN (
+             SELECT post_id FROM comments.commented_posts WHERE post_account = $1 LIMIT $2)",
+    ] {
+        delete_in_batches(pool, sql, id).await?;
+    }
+    Ok(())
+}
+
+/// Removes every comment on the post `post_id`, in every state, and the
+/// post's positions.
+pub(crate) async fn remove_post(pool: &PgPool, post_id: &ContentId) -> Result<(), Failure> {
+    let id = &post_id.to_bytes()[..];
+    delete_in_batches(
+        pool,
+        "DELETE FROM comments.comments WHERE comment_id IN (
+             SELECT comment_id FROM comments.comments WHERE post_id = $1 LIMIT $2)",
+        id,
+    )
+    .await?;
+    sqlx::query("DELETE FROM comments.commented_posts WHERE post_id = $1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+// Export.
+
+/// One comment of the export: the writer's view, or what the row of a
+/// deleted one keeps about it.
+pub(crate) enum Exported {
+    Kept(Own),
+    Deleted {
+        comment_id: ContentId,
+        post_id: ContentId,
+        received_at: UnixTime,
+    },
+}
+
+/// How many rows one page of the export holds.
+const EXPORT_PAGE: i64 = 100;
+
+/// One page of the comments of `account` for the export, oldest first,
+/// after the place `after`, with the place of the last one if the list
+/// goes on.
+pub(crate) async fn export_page(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: Option<MinePlace>,
+) -> Result<(Vec<Exported>, Option<MinePlace>), Failure> {
+    let (at, id) = match after {
+        Some((at, id)) => (text::u64_to_db(at.as_secs())?, id.to_bytes().to_vec()),
+        None => (-1, Vec::new()),
+    };
+    let rows: Vec<OwnRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        own_columns!(),
+        " FROM comments.comments
+         WHERE account = $1 AND (received_at, comment_id) > ($2, $3)
+         ORDER BY received_at, comment_id
+         LIMIT $4"
+    ))
+    .bind(&account.as_bytes()[..])
+    .bind(at)
+    .bind(id)
+    .bind(EXPORT_PAGE)
+    .fetch_all(&mut *conn)
+    .await?;
+    let full = i64::try_from(rows.len()).unwrap_or(i64::MAX) == EXPORT_PAGE;
+    let mut list = Vec::with_capacity(rows.len());
+    let mut last = None;
+    for row in rows {
+        let comment_id = text::id_from_db(&row.0)?;
+        let post_id = text::id_from_db(&row.1)?;
+        let received_at = UnixTime::from_secs(text::u64_from_db(row.4)?);
+        last = Some((received_at, comment_id));
+        list.push(match own(row)? {
+            Some(view) => Exported::Kept(view),
+            None => Exported::Deleted {
+                comment_id,
+                post_id,
+                received_at,
+            },
+        });
+    }
+    Ok((list, last.filter(|_| full)))
+}

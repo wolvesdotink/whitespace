@@ -8,7 +8,6 @@ use axum::http::StatusCode;
 use common::*;
 use serde_json::json;
 use ws_crypto::ContentHash;
-use ws_posts::HubMediaKey;
 
 #[sqlx::test(migrations = false)]
 async fn a_deleted_account_s_posts_are_hidden_at_once_and_erased_by_their_handler(
@@ -242,7 +241,9 @@ async fn the_export_holds_every_stored_field(pool: sqlx::PgPool) {
     assert_eq!(data["signer_key_id"], json!(hex(quill.key_id().as_bytes())));
     assert_eq!(
         data["media_key_id"],
-        json!(hex(HubMediaKey::from_seed(&MEDIA_SEED).key_id().as_bytes()))
+        json!(hex(TestMediaKey::from_seed(&MEDIA_SEED)
+            .key_id()
+            .as_bytes()))
     );
     assert_eq!(data["request"], request(&id, &body(&first), true));
 

@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { mediaProblemCodes, postProblemCodes } from "../src/index";
+import { commentProblemCodes, mediaProblemCodes, postProblemCodes } from "../src/index";
 
 const repo = join(__dirname, "..", "..", "..");
 
@@ -24,4 +24,10 @@ test("the post codes are those of the posts module", () => {
   const rust = codesOf("crates/modules/posts/src/error.rs");
   expect(rust.length).toBeGreaterThan(20);
   expect([...postProblemCodes]).toEqual(rust);
+});
+
+test("the comment codes are those of the comments module", () => {
+  const rust = codesOf("crates/modules/comments/src/error.rs");
+  expect(rust.length).toBeGreaterThan(20);
+  expect([...commentProblemCodes]).toEqual(rust);
 });

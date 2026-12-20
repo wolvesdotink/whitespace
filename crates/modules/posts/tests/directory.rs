@@ -7,7 +7,6 @@ use axum::http::StatusCode;
 use common::*;
 use serde_json::Value;
 use sqlx::PgPool;
-use ws_posts::HubMediaKey;
 use ws_protocol::{KeyId, UnixTime};
 
 fn strings(value: &Value) -> Vec<Vec<u8>> {
@@ -20,7 +19,7 @@ fn strings(value: &Value) -> Vec<Vec<u8>> {
 }
 
 fn media_id() -> KeyId {
-    HubMediaKey::from_seed(&MEDIA_SEED).key_id()
+    TestMediaKey::from_seed(&MEDIA_SEED).key_id()
 }
 
 #[sqlx::test(migrations = false)]
@@ -112,7 +111,7 @@ async fn a_page_names_every_media_key_that_signed_one_of_its_records(pool: PgPoo
     site.publish(&quill, &old)
         .await
         .assert_status(StatusCode::CREATED);
-    let second = HubMediaKey::from_seed(&[0x77; 32]);
+    let second = TestMediaKey::from_seed(&[0x77; 32]);
     let rotated = Site::build(pool, |posts| posts, Some(second.clone())).await;
     let new = quill.post("Second key.");
     rotated
@@ -131,7 +130,7 @@ async fn a_page_names_every_media_key_that_signed_one_of_its_records(pool: PgPoo
 
 /// A site whose media key may sign from `from` up to `until`.
 async fn windowed(pool: PgPool, from: u64, until: u64) -> Site {
-    let key = HubMediaKey::from_seed(&MEDIA_SEED)
+    let key = TestMediaKey::from_seed(&MEDIA_SEED)
         .with_signing_window(UnixTime::from_secs(from), UnixTime::from_secs(until));
     Site::build(pool, |posts| posts, Some(key)).await
 }

@@ -62,15 +62,24 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
     registry.register(ws_media::Media::new())?;
     registry.register(ws_directory::Directory::new())?;
     registry.register(costs)?;
+    registry.register(ws_comments::Comments::new())?;
 
     Ok(registry)
 }
 
-/// The state the dispatcher runs event handlers with: the pool and the
-/// identity module's account standing, which a handler that writes data
-/// about an account locks first (see `ws_core::erase_account`).
+/// The state the dispatcher runs event handlers with, and the worker runs
+/// the modules' tasks with: the pool and the identity module's account
+/// standing, which a handler that writes data about an account locks first
+/// (see `ws_core::erase_account`), and for the review of comments the
+/// identity module's hub clock and the posts module's published posts.
+///
+/// It holds no comment reviewer, so the review of comments does nothing
+/// and comments wait, until a reviewer service exists to hand in here.
 pub fn handler_state(pool: PgPool) -> AppState {
-    AppState::new(pool).with_account_standing(ws_identity::IdentityDirectory::new())
+    AppState::new(pool)
+        .with_account_standing(ws_identity::IdentityDirectory::new())
+        .with_key_directory(ws_identity::IdentityDirectory::new())
+        .with_published_posts(ws_posts::PostsRecords)
 }
 
 /// Sets up the global `tracing` subscriber that writes to standard output.

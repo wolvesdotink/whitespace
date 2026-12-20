@@ -11,11 +11,11 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
 use sqlx::PgPool;
+use ws_api::HubMediaKey;
 use ws_api::config::HostedConfig;
 use ws_api::config::Limits;
 use ws_api::hosted::Hosted;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_posts::HubMediaKey;
 use ws_protocol::directory::{HubKeyRole, HubKeyState};
 use ws_protocol::identity::{
     Audience, DeviceCertificate, DeviceRevocation, HttpRequest, RequestSignature,
@@ -286,7 +286,7 @@ impl Setup {
             .with_manifest_records(ws_media::MediaRecords)
             .with_manifest_users(ws_posts::PostsManifests)
             .with_published_posts(ws_posts::PostsRecords)
-            .with_extension(media_key.clone());
+            .with_record_signer(media_key.clone());
         // These tests move the hub clock and repeat requests of one account,
         // such as exports, more often than the rate limits allow.
         // tests/rate_limit.rs covers the limits.

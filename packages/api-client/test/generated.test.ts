@@ -55,13 +55,15 @@ describe("generated files", () => {
     // Every other operation is signed. These carry their own authority, come
     // before any device key exists, or are public reads. The directory's
     // answers are signed envelopes a verifier checks itself. The platform's
-    // costs are the same for everyone. A new unsigned operation fails here on
+    // costs are the same for everyone, and so are a post's published
+    // comments. A new unsigned operation fails here on
     // purpose, so that someone looks at it.
     expect(
       Object.keys(actual)
         .filter((key) => !actual[key])
         .sort(),
     ).toEqual([
+      "get /comments/by-post/{post_id}",
       "get /costs/months",
       "get /directory/accounts/{account}/key-standings",
       "get /directory/accounts/{account}/root-key",

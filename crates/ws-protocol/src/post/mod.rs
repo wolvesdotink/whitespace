@@ -153,10 +153,10 @@
 
 mod block;
 mod directory;
-mod payload;
+pub(crate) mod payload;
 mod publication;
 mod publish;
-mod text;
+pub(crate) mod text;
 
 pub use block::{
     AspectRatio, Block, IMAGE_BLOCK, ImageBlock, TEXT_BLOCK, TextBlock, UnsupportedBlock,

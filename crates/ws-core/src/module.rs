@@ -13,10 +13,13 @@ use crate::dispatch::Subscription;
 use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
+use crate::record_signer::HubRecordSigner;
 use crate::records::{
     AccountStanding, FollowGraph, HubDirectory, KeyDirectory, KeyRecords, ManifestRecords,
     ManifestUsers, PublishedPosts,
 };
+use crate::review::CommentReviewer;
+use crate::task::Task;
 use crate::{Error, dispatch};
 
 /// Shared state for route handlers and event handlers.
@@ -39,10 +42,12 @@ pub struct AppState {
     account_standing: Option<Arc<dyn AccountStanding>>,
     account_exports: Arc<[Arc<dyn AccountExport>]>,
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
+    record_signer: Option<Arc<dyn HubRecordSigner>>,
     manifest_records: Option<Arc<dyn ManifestRecords>>,
     manifest_users: Option<Arc<dyn ManifestUsers>>,
     published_posts: Option<Arc<dyn PublishedPosts>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
+    comment_reviewer: Option<Arc<dyn CommentReviewer>>,
     extensions: Arc<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
 }
 
@@ -59,10 +64,12 @@ impl AppState {
             account_standing: None,
             account_exports: Arc::new([]),
             export_signer: None,
+            record_signer: None,
             manifest_records: None,
             manifest_users: None,
             published_posts: None,
             hub_directory: None,
+            comment_reviewer: None,
             extensions: Arc::default(),
         }
     }
@@ -111,6 +118,13 @@ impl AppState {
         self
     }
 
+    /// Sets the signer of publication and comment records, which holds the
+    /// hub media key. Without one, a route that would sign answers 500.
+    pub fn with_record_signer(mut self, signer: impl HubRecordSigner) -> Self {
+        self.record_signer = Some(Arc::new(signer));
+        self
+    }
+
     /// Sets the records of media manifests.
     pub fn with_manifest_records(mut self, records: impl ManifestRecords) -> Self {
         self.manifest_records = Some(Arc::new(records));
@@ -132,6 +146,12 @@ impl AppState {
     /// Sets the key directory that signs answers.
     pub fn with_hub_directory(mut self, directory: impl HubDirectory) -> Self {
         self.hub_directory = Some(Arc::new(directory));
+        self
+    }
+
+    /// Sets the reviewer of comments. Without one, comments wait.
+    pub fn with_comment_reviewer(mut self, reviewer: impl CommentReviewer) -> Self {
+        self.comment_reviewer = Some(Arc::new(reviewer));
         self
     }
 
@@ -183,6 +203,11 @@ impl AppState {
         self.export_signer.as_deref()
     }
 
+    /// The signer of publication and comment records, if one is set.
+    pub fn record_signer(&self) -> Option<&dyn HubRecordSigner> {
+        self.record_signer.as_deref()
+    }
+
     /// The records of media manifests, if they are set.
     pub fn manifest_records(&self) -> Option<&dyn ManifestRecords> {
         self.manifest_records.as_deref()
@@ -201,6 +226,11 @@ impl AppState {
     /// The key directory that signs answers, if one is set.
     pub fn hub_directory(&self) -> Option<&dyn HubDirectory> {
         self.hub_directory.as_deref()
+    }
+
+    /// The reviewer of comments, if one is set.
+    pub fn comment_reviewer(&self) -> Option<&dyn CommentReviewer> {
+        self.comment_reviewer.as_deref()
     }
 
     /// The extension of type `T`, if one is set.
@@ -225,6 +255,7 @@ impl fmt::Debug for AppState {
             .field("manifest_users", &self.manifest_users.is_some())
             .field("published_posts", &self.published_posts.is_some())
             .field("hub_directory", &self.hub_directory.is_some())
+            .field("comment_reviewer", &self.comment_reviewer.is_some())
             .field("extensions", &self.extensions.len())
             .finish()
     }
@@ -285,6 +316,12 @@ pub trait Module: Send + Sync + 'static {
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
         None
     }
+
+    /// The loops the module runs in the worker until shutdown. Defaults to
+    /// none.
+    fn tasks(&self) -> Vec<Task> {
+        Vec::new()
+    }
 }
 
 /// A subscription together with the module that declared it.
@@ -307,6 +344,7 @@ struct RegisteredModule {
     migrations: Vec<Migration>,
     routes: OpenApiRouter<AppState>,
     account_export: Option<Arc<dyn AccountExport>>,
+    tasks: Vec<Task>,
 }
 
 /// Collects the modules of an app and checks them before anything runs.
@@ -357,6 +395,7 @@ impl ModuleRegistry {
             migrations,
             routes: module.routes(),
             account_export: module.account_export(),
+            tasks: module.tasks(),
         });
         self.subscriptions
             .extend(
@@ -398,6 +437,13 @@ impl ModuleRegistry {
             .iter()
             .filter_map(|m| m.account_export.clone())
             .collect()
+    }
+
+    /// Every module's tasks as `(module, task)`, in registration order.
+    pub fn tasks(&self) -> impl Iterator<Item = (&'static str, &Task)> + '_ {
+        self.modules
+            .iter()
+            .flat_map(|m| m.tasks.iter().map(move |task| (m.name, task)))
     }
 
     pub(crate) fn module_subscriptions(&self) -> &[ModuleSubscription] {
