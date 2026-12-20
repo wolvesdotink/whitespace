@@ -1,6 +1,6 @@
 // Comments against the real hub, with the test hub's stand-in reviewer:
 // a comment sent, published and read back verified by another account; a
-// comment served twice shown once; an abort answered; a tampered answer
+// comment served again shown once; an abort answered; a tampered answer
 // refused; a deletion; and a comment sent back, read by its
 // writer and replaced.
 
@@ -125,14 +125,19 @@ test("a comment is published and another account reads it back verified, and not
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 
-  // The same comment served twice on one page shows once; the repeat fails.
+  // The same comment served again on one page, under its own id and under
+  // another, shows once; both repeats fail.
   const twice = reader(hub, (page) => {
-    page.comments.push(...page.comments);
+    const relabelled = page.comments.map((entry) => ({
+      ...entry,
+      comment_id: entry.comment_id.replace(/.$/, (last) => (last === "0" ? "1" : "0")),
+    }));
+    page.comments.push(...page.comments, ...relabelled);
   });
   const once = await readPostComments({ client: twice, viewer, postId });
   expect(once.ok && [once.comments.map((c) => c.comment.commentIdText), once.failed]).toEqual([
     [comment.commentIdText],
-    1,
+    2,
   ]);
 
   // Aborted while the writer's root key is fetched, the read answers the abort.

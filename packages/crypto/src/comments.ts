@@ -167,7 +167,8 @@ function claimedWriter(envelope: Uint8Array): string | null {
  * key of each writer that `viewer` has not pinned is pinned first from the
  * hub's signed statement (`GET /directory/accounts/{account}/root-key`);
  * one that does not verify pins nothing, and that writer's comments fail.
- * Only the comments that pass are returned. Store `viewer` afterwards: the
+ * An entry whose comment id is not the signed comment's fails. Only the
+ * comments that pass are returned. Store `viewer` afterwards: the
  * call can advance its floor and add keys, pins and evidence.
  */
 export async function readPostComments(
@@ -241,6 +242,7 @@ export async function readPostComments(
       standings,
       requestedPost,
     });
+    if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
     return Object.freeze({ comment, publishedAt: entry.published_at });
   });
   return {
