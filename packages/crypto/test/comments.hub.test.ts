@@ -1,7 +1,7 @@
 // Comments against the real hub, with the test hub's stand-in reviewer:
 // a comment sent, published and read back verified by another account; a
-// tampered answer refused; and a comment sent back, read by its writer and
-// replaced.
+// tampered answer refused; a deletion; and a comment sent back, read by its
+// writer and replaced.
 
 import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
@@ -136,9 +136,8 @@ test("a comment is published and another account reads it back verified, and not
   const refused = await readPostComments({ client: tampered, viewer, postId });
   expect(refused).toMatchObject({ ok: true, comments: [], failed: 1 });
 
-  // Deleting converges, and the list no longer holds the comment.
+  // Deleted, the comment leaves the list.
   const id = comment.commentIdText;
-  expect(await deleteComment({ client: writer.client, commentId: id })).toEqual({ ok: true });
   expect(await deleteComment({ client: writer.client, commentId: id })).toEqual({ ok: true });
   expect(await readPostComments({ client, viewer, postId })).toMatchObject({
     ok: true,

@@ -3,7 +3,7 @@
 // comments. Every comment this returns passed its checks first; one that
 // fails is left out and counted, so a page never fails as a whole.
 
-import { type ApiClient, type ApiError, ApiProblem, type components } from "@whitespace/api-client";
+import type { ApiClient, ApiError, components } from "@whitespace/api-client";
 import { fromBase64, fromHex } from "./bytes.ts";
 import type { Clock, Session, SignedComment, VerifiedComment, ViewerState } from "./core.ts";
 
@@ -102,8 +102,9 @@ export async function sendComment(options: {
 }
 
 /**
- * Deletes one of the caller's comments, in any state. A comment that is
- * already gone counts as deleted, so a retry after a lost answer succeeds.
+ * Deletes one of the caller's comments, in any state. The hub answers a
+ * comment it deleted before as it answers the first time, so a retry after
+ * a lost answer succeeds.
  */
 export async function deleteComment(options: {
   readonly client: ApiClient;
@@ -115,10 +116,7 @@ export async function deleteComment(options: {
     path: { comment_id: options.commentId },
     ...(options.signal !== undefined && { signal: options.signal }),
   });
-  if (answer.ok) return { ok: true };
-  const error = answer.error;
-  if (error instanceof ApiProblem && error.is("comment_not_found")) return { ok: true };
-  return { ok: false, error };
+  return answer.ok ? { ok: true } : { ok: false, error: answer.error };
 }
 
 /**
