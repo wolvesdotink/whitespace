@@ -69,9 +69,9 @@ export class CostStore {
   }
 
   /** A reader that throws gives a problem like any other, so nothing stays loading. */
-  async #page(before: string | null): Promise<Outcome<CostPage>> {
+  async #page(before: string | null, fresh = false): Promise<Outcome<CostPage>> {
     try {
-      return await this.#read(before);
+      return await this.#read(before, fresh);
     } catch {
       return { ok: false, problem: { kind: "unexpected" } };
     }
@@ -79,25 +79,28 @@ export class CostStore {
 
   /** Reads the newest page, once: the months stay for the life of the store. */
   load(): Promise<void> {
-    return this.#snapshot.first.kind === "idle" ? this.#first(false) : Promise.resolve();
+    return this.#snapshot.first.kind === "idle" ? this.#first(false, false) : Promise.resolve();
   }
 
   /** After a failed first read: shows loading and reads the newest page again. */
   retry(): Promise<void> {
-    return this.#snapshot.first.kind === "loading" ? Promise.resolve() : this.#first(false);
+    return this.#snapshot.first.kind === "loading" ? Promise.resolve() : this.#first(false, false);
   }
 
-  /** Reads the newest page again and replaces the months with it, keeping them on screen meanwhile. */
+  /**
+   * Reads the newest page again from the hub itself, past any cache, and
+   * replaces the months with it, keeping them on screen meanwhile.
+   */
   refresh(): Promise<void> {
-    return this.#first(this.#snapshot.months.length > 0);
+    return this.#first(this.#snapshot.months.length > 0, true);
   }
 
-  async #first(keep: boolean): Promise<void> {
+  async #first(keep: boolean, fresh: boolean): Promise<void> {
     const walk = ++this.#walk;
     this.#set(
       keep ? { ...this.#snapshot, refreshing: true } : { ...INITIAL, first: { kind: "loading" } },
     );
-    const answer = await this.#page(null);
+    const answer = await this.#page(null, fresh);
     if (walk !== this.#walk) return;
     if (answer.ok) {
       const { ledger, months, next } = answer.value;

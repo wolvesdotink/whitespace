@@ -7,9 +7,13 @@ import type { Outcome } from "../session/controller";
 
 /** A reader whose answers the test hands out one at a time. */
 function heldReader() {
-  const calls: { before: string | null; answer: (page: Outcome<CostPage>) => void }[] = [];
-  const read = (before: string | null) =>
-    new Promise<Outcome<CostPage>>((resolve) => calls.push({ before, answer: resolve }));
+  const calls: {
+    before: string | null;
+    fresh: boolean;
+    answer: (page: Outcome<CostPage>) => void;
+  }[] = [];
+  const read = (before: string | null, fresh = false) =>
+    new Promise<Outcome<CostPage>>((resolve) => calls.push({ before, fresh, answer: resolve }));
   return { read, calls };
 }
 
@@ -129,6 +133,23 @@ describe("the cost store", () => {
     });
     void store.loadMore();
     expect(calls[2]?.before).toBe("2026-11");
+  });
+
+  it("asks the hub itself on a refresh, while the first read and the next page may take a cache's copy", async () => {
+    const { read, calls } = heldReader();
+    const store = new CostStore(read);
+    void store.load();
+    calls[0]?.answer(ok(["2026-11"], "2026-11"));
+    await flush();
+    void store.loadMore();
+    calls[1]?.answer(ok(["2026-10"]));
+    await flush();
+    void store.refresh();
+    expect(calls.map(({ before, fresh }) => [before, fresh])).toEqual([
+      [null, false],
+      ["2026-11", false],
+      [null, true],
+    ]);
   });
 
   it("keeps the months on screen while a refresh runs and after it failed", async () => {

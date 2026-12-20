@@ -304,6 +304,51 @@ test("every amount is whole and inside its panel at 360 wide and at 180, where t
   await shoot(page, "costs at 180");
 });
 
+test("the refresh button asks the hub itself, past the copy the browser keeps for an hour", async ({
+  page,
+}) => {
+  // Chromium's own network events say whether its cache answered a request,
+  // and which headers went out; the second kind may come before the first.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Network.enable");
+  const reads = new Map<string, { cached: boolean; answered: boolean }>();
+  const sent = new Map<string, Record<string, unknown>>();
+  cdp.on("Network.requestWillBeSent", ({ requestId, request }) => {
+    if (new URL(request.url).pathname !== "/costs/months") return;
+    reads.set(requestId, { cached: false, answered: false });
+  });
+  cdp.on("Network.requestWillBeSentExtraInfo", ({ requestId, headers }) => {
+    sent.set(requestId, headers);
+  });
+  cdp.on("Network.requestServedFromCache", ({ requestId }) => {
+    const read = reads.get(requestId);
+    if (read !== undefined) read.cached = true;
+  });
+  cdp.on("Network.responseReceived", ({ requestId, response }) => {
+    const read = reads.get(requestId);
+    if (read === undefined) return;
+    read.answered = true;
+    if (response.fromDiskCache || response.fromPrefetchCache) read.cached = true;
+  });
+  const answered = () =>
+    [...reads.entries()]
+      .filter(([, read]) => read.answered)
+      .map(([id, read]) => {
+        const headers = Object.entries(sent.get(id) ?? {});
+        const control = headers.find(([name]) => name.toLowerCase() === "cache-control");
+        return { ...read, cacheControl: control?.[1] ?? null };
+      });
+
+  await openApp(page, "/platform-costs");
+  await expect(month(page, "2025-10")).toBeVisible();
+  await expect.poll(() => answered().length).toBe(1);
+  await page.getByRole("button", { name: text("costs.refresh") }).click();
+  await expect.poll(() => answered().length).toBe(2);
+  const [, refresh] = answered();
+  expect(refresh).toEqual({ cacheControl: "max-age=0", cached: false, answered: true });
+  await expect(month(page, "2025-10")).toBeVisible();
+});
+
 test("a month whose accounts the hub counted names them as accounts at close @desktop", async ({
   page,
   shoot,

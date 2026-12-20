@@ -5,6 +5,7 @@
 
 import { type components, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
+import { Platform } from "react-native";
 import type { Outcome } from "../session/controller";
 import { problemOf } from "../session/problems";
 
@@ -112,19 +113,24 @@ export type CostPage = {
   readonly next: string | null;
 };
 
-/** Reads one page: the newest months with `before` null, else the months before it. */
-export type CostReader = (before: string | null) => Promise<Outcome<CostPage>>;
+/**
+ * Reads one page: the newest months with `before` null, else the months
+ * before it. `fresh` asks the hub itself, past any copy a cache keeps.
+ */
+export type CostReader = (before: string | null, fresh?: boolean) => Promise<Outcome<CostPage>>;
 
 /**
  * The reader of the hub's public costs. It sends `GET /costs/months`
  * without a signer, so the API client sends no signature and no cookie:
  * the request is the same for every reader, signed in or not, and names
- * none.
+ * none. The hub lets caches keep an answer for an hour; a fresh read goes
+ * past them, and the hub's limit per client bounds how often.
  */
 export function costReader(baseUrl: string, fetch: FetchFunction): CostReader {
-  const hub = createApiClient({ baseUrl, fetch });
-  return async (before) => {
-    const answer = await hub.get("/costs/months", {
+  const cached = createApiClient({ baseUrl, fetch });
+  const fresh = createApiClient({ baseUrl, fetch: (input, init) => fetch(input, pastCache(init)) });
+  return async (before, past = false) => {
+    const answer = await (past ? fresh : cached).get("/costs/months", {
       ...(before !== null && { query: { before } }),
     });
     // A body that is no JSON, such as a proxy's error page, fails in the
@@ -132,6 +138,21 @@ export function costReader(baseUrl: string, fetch: FetchFunction): CostReader {
     if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
     return readCostPage(answer.data, before);
   };
+}
+
+/**
+ * A request that the cache on the way to the hub must not answer from its
+ * copy. A browser revalidates with `cache: "no-cache"` and sends
+ * `Cache-Control: max-age=0` by itself, which needs no preflight. React
+ * Native's fetch turns that option into a `_=<time>` query parameter, which
+ * the hub refuses, so iOS and Android send `Cache-Control: no-cache`, which
+ * their HTTP caches honour, and no `cache` option.
+ */
+function pastCache(init: RequestInit): RequestInit {
+  if (Platform.OS === "web") return { ...init, cache: "no-cache" };
+  const headers = new Headers(init.headers);
+  headers.set("Cache-Control", "no-cache");
+  return { ...init, headers };
 }
 
 /**
