@@ -345,6 +345,16 @@ describe("before a sign-out", () => {
     expect(memory.publications).toEqual([]);
   });
 
+  it("lets a sign-out anyway go on without giving the post up, and stops the run", async () => {
+    const { memory, draft, time } = setup();
+    memory.publishSteps({ kind: "retry", reason: "network", after: null });
+    draft.setText("Left as it is");
+    await draft.publish(null);
+    expect(await draft.beforeSignOut(false)).toEqual({ ok: true });
+    expect(memory.calls()).toEqual({ runs: 1, abandons: 0 });
+    expect(time.pending()).toEqual([]);
+  });
+
   it("lets the sign-out go on when the hub has the post", async () => {
     const { draft } = await unfinished();
     expect(await draft.beforeSignOut()).toEqual({ ok: true });

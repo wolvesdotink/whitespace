@@ -250,3 +250,56 @@ it("gives a post still on its way up before signing out, so the hub keeps no man
     globals.fetch = nodeFetch;
   }
 });
+
+it("signs out anyway while a copy of a post may still arrive, and leaves the post to the hub", async () => {
+  // The post's request leaves the device and is held on the way.
+  let held: { input: string; init: RequestInit } | null = null;
+  globals.fetch = async (input: string, init: RequestInit) => {
+    const method = (init.method ?? "GET").toUpperCase();
+    if (held === null && method === "PUT" && new URL(input).pathname.startsWith("/posts/")) {
+      held = { input, init };
+      throw new TypeError("connection reset");
+    }
+    return nodeFetch(input, init);
+  };
+  try {
+    const author = await newAccount();
+    const { draft } = storesFor(author.api);
+    draft.setText("Sent, and held on the way.");
+    expect(await draft.publish(null)).toBe(false);
+    expect(draft.getSnapshot()).toMatchObject({
+      publishing: { kind: "waiting" },
+      pending: "signed",
+    });
+
+    // The hub has no such post yet, so a copy may still arrive: the
+    // sign-out stops and says how long to wait.
+    const signOut = (withdraw: boolean) =>
+      author.session.signOut(async () => {
+        const gate = await draft.beforeSignOut(withdraw);
+        return gate.ok ? null : gate.problem;
+      });
+    await signOut(true);
+    const stopped = author.session.getState();
+    expect(stopped.status).toBe("signed_in");
+    expect(stopped.status === "signed_in" && stopped.problem?.kind).toBe("post_settling");
+
+    // Sign out anyway.
+    await signOut(false);
+    expect(author.session.getState().status).toBe("signed_out");
+
+    // The copy on its way arrives after the sign-out: the hub no longer
+    // takes the revoked key's post, and serves none. A copy that reached
+    // the hub before the sign-out could still be published.
+    const request = held as { input: string; init: RequestInit } | null;
+    if (request === null) throw new Error("no post was sent");
+    const late = await nodeFetch(request.input, request.init);
+    expect(late.status).toBe(401);
+    expect(await late.json()).toMatchObject({ code: "wrong_signer" });
+    const served = await nodeFetch(request.input, { method: "GET" });
+    expect(served.status).toBe(404);
+    expect(await served.json()).toMatchObject({ code: "post_not_found" });
+  } finally {
+    globals.fetch = nodeFetch;
+  }
+});

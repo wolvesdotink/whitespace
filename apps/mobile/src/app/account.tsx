@@ -17,17 +17,18 @@ import { storesFor, useSnapshot } from "../state/accountStores";
 export default function AccountScreen() {
   const { state, actions } = useSession();
   if (state.status !== "signed_in") return null;
-  const signOut = async () => {
+  const signOut = async (withdraw: boolean) => {
     const { draft } = storesFor(state.api);
     // The composer's pending post is given up first, while the hub still
-    // accepts this device's deletions.
+    // accepts this device's deletions, unless the person chose to sign out
+    // anyway while a copy of it may still arrive.
     await actions.signOut(async () => {
-      const gate = await draft.beforeSignOut();
+      const gate = await draft.beforeSignOut(withdraw);
       return gate.ok ? null : gate.problem;
     });
     if (actions.getState().status === "signed_in") draft.signOutFailed();
   };
-  return <SignedInDevice state={state} signOut={() => void signOut()} />;
+  return <SignedInDevice state={state} signOut={(withdraw) => void signOut(withdraw)} />;
 }
 
 function SignedInDevice({
@@ -35,7 +36,8 @@ function SignedInDevice({
   signOut,
 }: {
   state: Extract<SessionState, { status: "signed_in" }>;
-  signOut: () => void;
+  /** Signs out, after giving the composer's pending post up when `withdraw`. */
+  signOut: (withdraw: boolean) => void;
 }) {
   const intl = useIntl();
   const router = useRouter();
@@ -59,7 +61,7 @@ function SignedInDevice({
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
             onConfirm={() => {
               cancel();
-              signOut();
+              signOut(true);
             }}
             onCancel={cancel}
             busy={busy}
@@ -117,6 +119,19 @@ function SignedInDevice({
         <Text>{intl.formatMessage({ id: "account.body" })}</Text>
         <Text tone="muted">{intl.formatMessage({ id: "account.rootKeyStays" })}</Text>
         {state.problem !== null && <ProblemNotice problem={state.problem} />}
+        {state.problem?.kind === "post_settling" && (
+          // The sign-out stopped because a copy of the pending post may
+          // still arrive. Waiting is the default; a person is never kept
+          // signed in against their will (app README, "Decisions").
+          <>
+            <Text>{intl.formatMessage({ id: "account.signOutAnywayBody" })}</Text>
+            <PillButton
+              label={intl.formatMessage({ id: "account.signOutAnyway" })}
+              onPress={() => signOut(false)}
+              disabled={busy}
+            />
+          </>
+        )}
       </Panel>
     </ActionScreen>
   );

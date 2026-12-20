@@ -191,6 +191,8 @@ it("keeps the device signed in when the hub does not take the sign-out", async (
   await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
   expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
   expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
+  // Only a copy of a post that may still arrive offers to sign out anyway.
+  expect(screen.queryByRole("button", { name: en["account.signOutAnyway"] })).toBeNull();
 });
 
 it("gives an unfinished post up before signing out, and stays signed in while a copy may still arrive", async () => {
@@ -225,6 +227,16 @@ it("gives an unfinished post up before signing out, and stays signed in while a 
   expect(await screen.findByText(/Try again in 6 minutes\./)).toBeOnTheScreen();
   expect(screen.getByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
   expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(0);
+
+  // Waiting is not the only way: the person may sign out now, and is told
+  // what that means.
+  expect(screen.getByText(en["account.signOutAnywayBody"])).toBeOnTheScreen();
+  const asked = hub.count("GET /posts/{post_id}");
+  await fireEvent.press(await button(en["account.signOutAnyway"]));
+  expect(await screen.findByTestId("signed-out")).toBeOnTheScreen();
+  expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(1);
+  // Nothing more was given up: the post was left as it was.
+  expect(hub.count("GET /posts/{post_id}")).toBe(asked);
 });
 
 it("gives up a post with photos that nothing signed yet before signing out", async () => {

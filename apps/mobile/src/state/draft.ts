@@ -720,13 +720,18 @@ export class DraftStore {
    * longer accepts this device, which then can give up nothing anyway. A
    * copy that may still arrive, or an abandon that failed, stops the
    * sign-out with the reason, and the composer keeps the post.
+   *
+   * Without `withdraw`, as after "Sign out anyway", it only stops the run
+   * and its timer and lets the sign-out go on: the pending post is left as
+   * it is, and leaves with the store when the session ends.
    */
-  async beforeSignOut(): Promise<SignOutGate> {
+  async beforeSignOut(withdraw = true): Promise<SignOutGate> {
     if (this.#ended) return { ok: true };
     this.#signingOut = true;
     this.#stopTimer();
     this.#abort?.abort();
     await this.#running;
+    if (!withdraw) return { ok: true };
     // A run stopped here ends unread, so the state is set from what is left.
     const stay = (problem: Problem): SignOutGate => {
       this.#signingOut = false;
