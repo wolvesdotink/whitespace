@@ -25,9 +25,14 @@
 //! the case row, a decision of a removal the post id, for a delisting the
 //! list rows, the case row and the log, a decision of no action the last
 //! two, a case read only the log (it reads the case without locking it).
+//! A complaint takes the complainant's standing, shared, and then its
+//! own row of `moderation.complaints` through the unique index; it reads
+//! the decision without a lock, since no decision changes once made.
 //! The posts module's publication, deletion and handlers, the account
 //! deletion, the media module and [`unlink`] take no case row and no
 //! staff log lock. No two transactions wait for each other in a cycle.
+
+use std::collections::HashMap;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
@@ -37,7 +42,9 @@ use ws_core::{
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::{Code, Failure};
-use crate::{CaseState, Category, ContentKind, Ground, Outcome, Reach, StartedBy, hex};
+use crate::{
+    CaseState, Category, Complaint, ContentKind, Ground, Outcome, Party, Reach, StartedBy, hex,
+};
 
 /// A report as the route checked it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +86,34 @@ fn random_id() -> Result<[u8; 16], Failure> {
     ws_crypto::random_bytes().map_err(|_| Failure::Internal("no random bytes"))
 }
 
+/// The database clock in whole seconds since the Unix epoch.
+async fn db_now(conn: &mut PgConnection) -> Result<i64, Failure> {
+    Ok(
+        sqlx::query_scalar("SELECT floor(extract(epoch FROM now()))::bigint")
+            .fetch_one(conn)
+            .await?,
+    )
+}
+
+/// Takes `account`'s standing shared, and refuses a deleted account, so an
+/// account deletion waits for the write or the write sees the deletion.
+async fn lock_active(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+) -> Result<(), Failure> {
+    let standings = standing
+        .lock_standing(conn, std::slice::from_ref(account))
+        .await?;
+    if standings.first() == Some(&Standing::Deleted) {
+        return Err(Failure::refuse(
+            Code::AccountDeleted,
+            "The hub deleted this account.",
+        ));
+    }
+    Ok(())
+}
+
 /// Takes the report of `reporter`: opens the post's case or joins its open
 /// one, and stores the report, or finds the reporter's earlier report in
 /// that case.
@@ -96,19 +131,8 @@ pub(crate) async fn report(
             "No published post has this id.",
         ));
     };
-    let standings = standing
-        .lock_standing(&mut tx, std::slice::from_ref(reporter))
-        .await?;
-    if standings.first() == Some(&Standing::Deleted) {
-        return Err(Failure::refuse(
-            Code::AccountDeleted,
-            "The hub deleted this account.",
-        ));
-    }
-    // The database clock in whole seconds since the Unix epoch.
-    let now: i64 = sqlx::query_scalar("SELECT floor(extract(epoch FROM now()))::bigint")
-        .fetch_one(&mut *tx)
-        .await?;
+    lock_active(&mut tx, standing, reporter).await?;
+    let now = db_now(&mut tx).await?;
     // A no-op update on the conflict returns the open case and locks it.
     let case_id: Vec<u8> = sqlx::query_scalar(
         "INSERT INTO moderation.cases (case_id, kind, author, content_id, state, opened_at)
@@ -256,6 +280,9 @@ pub(crate) struct Case {
     pub(crate) opened_at: i64,
     pub(crate) reports: Vec<CaseReport>,
     pub(crate) decision: Option<Decided>,
+    /// The complaints against the decision: who lodged each, when, and its
+    /// text, without the complainant's account.
+    pub(crate) complaints: Vec<(Party, i64, String)>,
 }
 
 /// A report of a case, without the reporter's account.
@@ -334,6 +361,7 @@ pub(crate) async fn read_case(
             .map(case_report)
             .collect::<Result<_, _>>()?,
         decision: decision_of(&mut tx, case_id).await?,
+        complaints: complaints_of(&mut tx, case_id).await?,
     };
     let entry = StaffLogEntry {
         action: StaffAction::CaseRead,
@@ -342,6 +370,28 @@ pub(crate) async fn read_case(
     log.append(&mut tx, caller, entry).await?;
     tx.commit().await?;
     Ok(Some(case))
+}
+
+/// The complaints against the decision of `case_id`, in the order
+/// received: party, time and text.
+async fn complaints_of(
+    conn: &mut PgConnection,
+    case_id: [u8; 16],
+) -> Result<Vec<(Party, i64, String)>, Failure> {
+    let rows: Vec<(String, i64, String)> = sqlx::query_as(
+        "SELECT party, received_at, explanation FROM moderation.complaints
+         WHERE case_id = $1 ORDER BY received_at, complaint_id",
+    )
+    .bind(&case_id[..])
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|(party, at, text)| {
+            let party =
+                Party::parse(&party).ok_or(Failure::Internal("a stored party is unknown"))?;
+            Ok((party, at, text))
+        })
+        .collect()
 }
 
 /// What a removal rests on.
@@ -630,6 +680,7 @@ pub(crate) struct Statement {
     pub(crate) case_id: [u8; 16],
     pub(crate) content: Content,
     pub(crate) decided: Decided,
+    pub(crate) complaint: Complaint,
 }
 
 /// A position in a list that runs newest first: a time and an id, the
@@ -685,6 +736,8 @@ pub(crate) async fn statements(
     .bind(PAGE)
     .fetch_all(pool)
     .await?;
+    let case_ids = rows.iter().map(|row| row.2.clone()).collect();
+    let (now, lodged) = lodged(pool, Party::Author, author, case_ids).await?;
     rows.into_iter()
         .map(
             |(
@@ -705,9 +758,11 @@ pub(crate) async fn statements(
                 delist_media,
                 withheld,
             )| {
+                let complaint = complaint(decided_at, now, lodged.get(&case_id).copied())?;
                 Ok(Statement {
                     case_id: id16(case_id)?,
                     content: content(&kind, author.as_bytes().to_vec(), &content_id)?,
+                    complaint,
                     decided: decided((
                         outcome,
                         ground,
@@ -746,8 +801,9 @@ pub(crate) struct OwnReport {
     pub(crate) received: Received,
     pub(crate) post_id: ContentId,
     /// The decision of the report's case, with whether automated means
-    /// made it and when, or `None` while the case is open.
-    pub(crate) decision: Option<(Verdict, bool, i64)>,
+    /// made it, when, and the reporter's complaint, or `None` while the
+    /// case is open.
+    pub(crate) decision: Option<(Verdict, bool, i64, Complaint)>,
 }
 
 /// Up to [`PAGE`] reports `reporter` sent, after `after`, newest first,
@@ -758,11 +814,12 @@ pub(crate) async fn own_reports(
     reporter: &AccountId,
     after: Option<TimePosition>,
 ) -> Result<Vec<OwnReport>, Failure> {
-    // Report id, time received, post id, then outcome, ground, automated
-    // and time of the decision, if any.
+    // Report id, time received, case id, post id, then outcome, ground,
+    // automated and time of the decision, if any.
     type OwnRow = (
         Vec<u8>,
         i64,
+        Vec<u8>,
         Vec<u8>,
         Option<String>,
         Option<String>,
@@ -771,7 +828,7 @@ pub(crate) async fn own_reports(
     );
     let (received_at, report_id) = after.unzip();
     let rows: Vec<OwnRow> = sqlx::query_as(
-        "SELECT r.report_id, r.received_at, c.content_id,
+        "SELECT r.report_id, r.received_at, r.case_id, c.content_id,
                 d.outcome, d.ground, d.automated, d.decided_at
          FROM moderation.reports r JOIN moderation.cases c USING (case_id)
               LEFT JOIN moderation.decisions d USING (case_id)
@@ -786,10 +843,12 @@ pub(crate) async fn own_reports(
     .bind(PAGE)
     .fetch_all(pool)
     .await?;
+    let case_ids = rows.iter().map(|row| row.2.clone()).collect();
+    let (now, lodged) = lodged(pool, Party::Reporter, reporter, case_ids).await?;
     let inconsistent = || Failure::Internal("a stored decision is inconsistent");
     rows.into_iter()
         .map(
-            |(id, at, content_id, outcome, ground, automated, decided_at)| {
+            |(id, at, case_id, content_id, outcome, ground, automated, decided_at)| {
                 let ground = ground
                     .map(|g| Ground::parse(&g).ok_or_else(inconsistent))
                     .transpose()?;
@@ -801,7 +860,10 @@ pub(crate) async fn own_reports(
                 };
                 let decision = match (verdict, automated, decided_at) {
                     (None, None, None) => None,
-                    (Some(verdict), Some(automated), Some(at)) => Some((verdict, automated, at)),
+                    (Some(verdict), Some(automated), Some(at)) => {
+                        let complaint = complaint(at, now, lodged.get(&case_id).copied())?;
+                        Some((verdict, automated, at, complaint))
+                    }
                     _ => return Err(inconsistent()),
                 };
                 Ok(OwnReport {
@@ -813,6 +875,171 @@ pub(crate) async fn own_reports(
             },
         )
         .collect()
+}
+
+/// How long after a decision the people it concerns can complain: 184
+/// days of 86400 seconds, the most six calendar months hold (July to
+/// December), so never less than the six months of article 20(1) of the
+/// Digital Services Act.
+pub(crate) const COMPLAINT_SECONDS: i64 = 15_897_600;
+
+/// A complaint the hub holds: its id and when the hub received it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Lodged {
+    pub(crate) complaint_id: [u8; 16],
+    pub(crate) received_at: i64,
+}
+
+/// Where a complaint about a decision of `decided_at` stands at `now`,
+/// both by the database clock: lodged, possible while `now` is at most
+/// `decided_at` plus [`COMPLAINT_SECONDS`], expired after.
+pub(crate) fn complaint(
+    decided_at: i64,
+    now: i64,
+    lodged: Option<Lodged>,
+) -> Result<Complaint, Failure> {
+    let until = decided_at
+        .checked_add(COMPLAINT_SECONDS)
+        .ok_or(Failure::Internal("a stored decision time is out of range"))?;
+    Ok(match lodged {
+        Some(lodged) => Complaint::Lodged {
+            complaint_id: hex(&lodged.complaint_id),
+            lodged_at: lodged.received_at,
+        },
+        None if now <= until => Complaint::Possible { until },
+        None => Complaint::Expired,
+    })
+}
+
+/// The database clock, and the complaints of `party` by `complainant`
+/// against the decisions of `case_ids`, by case id.
+async fn lodged(
+    pool: &PgPool,
+    party: Party,
+    complainant: &AccountId,
+    case_ids: Vec<Vec<u8>>,
+) -> Result<(i64, HashMap<Vec<u8>, Lodged>), Failure> {
+    let now = db_now(&mut *pool.acquire().await?).await?;
+    let rows: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT case_id, complaint_id, received_at FROM moderation.complaints
+         WHERE party = $1 AND complainant = $2 AND case_id = ANY($3)",
+    )
+    .bind(party.as_str())
+    .bind(&complainant.as_bytes()[..])
+    .bind(case_ids)
+    .fetch_all(pool)
+    .await?;
+    let lodged = rows
+        .into_iter()
+        .map(|(case_id, id, received_at)| {
+            let complaint_id = id16(id)?;
+            Ok((
+                case_id,
+                Lodged {
+                    complaint_id,
+                    received_at,
+                },
+            ))
+        })
+        .collect::<Result<_, Failure>>()?;
+    Ok((now, lodged))
+}
+
+/// The decision a complaint names, by what the complainant holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Contested {
+    /// The case id of a statement of reasons: the author's complaint.
+    Case([u8; 16]),
+    /// The report id of the complainant's report: the reporter's
+    /// complaint against the decision of its case.
+    Report([u8; 16]),
+}
+
+/// Takes the complaint of `complainant` against the decision `contested`
+/// names, or finds their earlier complaint against it. A decision that is
+/// not the complainant's to contest is refused as one that does not exist.
+pub(crate) async fn complain(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    complainant: &AccountId,
+    contested: Contested,
+    explanation: &str,
+) -> Result<Written<Lodged>, Failure> {
+    let mut tx = begin(pool).await?;
+    lock_active(&mut tx, standing, complainant).await?;
+    let (party, id, sql) = match contested {
+        Contested::Case(case_id) => (
+            Party::Author,
+            case_id,
+            "SELECT d.case_id, d.decided_at
+             FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
+             WHERE d.case_id = $1 AND c.author = $2 AND d.withheld",
+        ),
+        Contested::Report(report_id) => (
+            Party::Reporter,
+            report_id,
+            "SELECT d.case_id, d.decided_at
+             FROM moderation.reports r JOIN moderation.decisions d USING (case_id)
+             WHERE r.report_id = $1 AND r.reporter = $2",
+        ),
+    };
+    let found: Option<(Vec<u8>, i64)> = sqlx::query_as(sql)
+        .bind(&id[..])
+        .bind(&complainant.as_bytes()[..])
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some((case_id, decided_at)) = found else {
+        return Err(Failure::refuse(
+            Code::DecisionNotFound,
+            "No decision with this id is yours to complain about.",
+        ));
+    };
+    let now = db_now(&mut tx).await?;
+    if let Complaint::Possible { .. } = complaint(decided_at, now, None)? {
+        let inserted: Option<(Vec<u8>, i64)> = sqlx::query_as(
+            "INSERT INTO moderation.complaints
+                 (complaint_id, case_id, party, complainant, received_at, explanation, state)
+             VALUES ($1, $2, $3, $4, $5, $6, 'open')
+             ON CONFLICT (case_id, party, complainant) DO NOTHING
+             RETURNING complaint_id, received_at",
+        )
+        .bind(&random_id()?[..])
+        .bind(&case_id)
+        .bind(party.as_str())
+        .bind(&complainant.as_bytes()[..])
+        .bind(now)
+        .bind(explanation)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((id, received_at)) = inserted {
+            tx.commit().await?;
+            let complaint_id = id16(id)?;
+            return Ok(Written::New(Lodged {
+                complaint_id,
+                received_at,
+            }));
+        }
+    }
+    let earlier: Option<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT complaint_id, received_at FROM moderation.complaints
+         WHERE case_id = $1 AND party = $2 AND complainant = $3",
+    )
+    .bind(&case_id)
+    .bind(party.as_str())
+    .bind(&complainant.as_bytes()[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, received_at)) = earlier else {
+        return Err(Failure::refuse(
+            Code::ComplaintExpired,
+            "The time for a complaint against this decision is over.",
+        ));
+    };
+    let complaint_id = id16(id)?;
+    Ok(Written::Existing(Lodged {
+        complaint_id,
+        received_at,
+    }))
 }
 
 /// Reports a page of the export holds.
@@ -858,22 +1085,109 @@ pub(crate) async fn export_page(
         .collect())
 }
 
-/// Takes the account off its reports, in batches, each its own
-/// transaction. The reports stay with their cases. A second run finds
+/// The columns of a complaint as its complainant exports it: id, time,
+/// party, text, and the case id for the author or the report id for a
+/// reporter.
+pub(crate) type ComplaintRow = (
+    Vec<u8>,
+    i64,
+    String,
+    String,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+);
+
+/// The complaints of `account` after the complaint id `after`, by
+/// complaint id, at most [`BATCH`]. A reporter's complaint names their
+/// report, never the case.
+pub(crate) async fn export_complaints(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: &[u8],
+) -> Result<Vec<ComplaintRow>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT k.complaint_id, k.received_at, k.party, k.explanation,
+                CASE WHEN k.party = 'author' THEN k.case_id END, r.report_id
+         FROM moderation.complaints k LEFT JOIN moderation.reports r
+              ON k.party = 'reporter' AND r.case_id = k.case_id AND r.reporter = k.complainant
+         WHERE k.complainant = $1 AND k.complaint_id > $2
+         ORDER BY k.complaint_id LIMIT $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(after)
+    .bind(BATCH)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// Takes the account off its reports and its complaints, in batches, each
+/// its own transaction. They stay with their cases. A second run finds
 /// nothing to change.
 pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
-    loop {
-        let count = sqlx::query(
-            "UPDATE moderation.reports SET reporter = NULL WHERE report_id IN (
-                 SELECT report_id FROM moderation.reports WHERE reporter = $1 LIMIT $2)",
-        )
-        .bind(&account.as_bytes()[..])
-        .bind(BATCH)
-        .execute(pool)
-        .await?
-        .rows_affected();
-        if count < BATCH.unsigned_abs() {
-            return Ok(());
+    for sql in [
+        "UPDATE moderation.reports SET reporter = NULL WHERE report_id IN (
+             SELECT report_id FROM moderation.reports WHERE reporter = $1 LIMIT $2)",
+        "UPDATE moderation.complaints SET complainant = NULL WHERE complaint_id IN (
+             SELECT complaint_id FROM moderation.complaints WHERE complainant = $1 LIMIT $2)",
+    ] {
+        loop {
+            let count = sqlx::query(sql)
+                .bind(&account.as_bytes()[..])
+                .bind(BATCH)
+                .execute(pool)
+                .await?
+                .rows_affected();
+            if count < BATCH.unsigned_abs() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{COMPLAINT_SECONDS, Lodged, complaint};
+    use crate::Complaint;
+
+    #[test]
+    fn a_complaint_is_possible_through_the_last_second_of_184_days_after_the_decision() {
+        assert_eq!(COMPLAINT_SECONDS, 184 * 86_400);
+        let decided = 1_767_225_600;
+        let until = decided + COMPLAINT_SECONDS;
+        let lodged = Lodged {
+            complaint_id: [7; 16],
+            received_at: until + 1,
+        };
+        for (label, now, lodged, expected) in [
+            (
+                "at the decision",
+                decided,
+                None,
+                Complaint::Possible { until },
+            ),
+            (
+                "the last second",
+                until,
+                None,
+                Complaint::Possible { until },
+            ),
+            ("the second after", until + 1, None, Complaint::Expired),
+            (
+                "lodged",
+                until + 1,
+                Some(lodged),
+                Complaint::Lodged {
+                    complaint_id: "07".repeat(16),
+                    lodged_at: until + 1,
+                },
+            ),
+        ] {
+            assert_eq!(
+                complaint(decided, now, lodged).ok(),
+                Some(expected),
+                "{label}"
+            );
         }
     }
 }

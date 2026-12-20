@@ -12,8 +12,9 @@ use ws_protocol::{AccountId, ContentId};
 use crate::error::{Failure, loggable};
 use crate::store;
 
-/// Writes the account's own reports, by report id, each with what the
-/// account wrote. The format is in the crate README.
+/// Writes the account's own reports, by report id, then its own
+/// complaints, by complaint id, each with what the account wrote. The
+/// format is in the crate README.
 pub(crate) struct ReportsExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -57,6 +58,29 @@ async fn write(
             Some((row, _)) if i64::try_from(page.len()) == Ok(store::BATCH) => {
                 after.clone_from(&row.0);
             }
+            _ => break,
+        }
+    }
+    let mut after = Vec::new();
+    loop {
+        let page = store::export_complaints(conn, account, &after)
+            .await
+            .map_err(export_error)?;
+        for (complaint_id, received_at, party, explanation, case_id, report_id) in &page {
+            let data = json!({
+                "complaint_id": crate::hex(complaint_id),
+                "received_at": received_at,
+                "party": party,
+                "case_id": case_id.as_deref().map(crate::hex),
+                "report_id": report_id.as_deref().map(crate::hex),
+                "explanation": explanation,
+            });
+            sink.record("complaint", &data).await?;
+        }
+        match page.last() {
+            Some(row) if i64::try_from(page.len()) == Ok(store::BATCH) => {
+                after.clone_from(&row.0);
+            }
             _ => return Ok(()),
         }
     }
@@ -79,7 +103,8 @@ impl AccountExport for ReportsExport {
 }
 
 /// The handler of `identity.account_deleted`: takes the account off its
-/// reports, which stay with their cases.
+/// reports and its complaints, which stay with their cases. The name is
+/// older than the complaints and stays, since deliveries are kept by it.
 pub(crate) fn unlink_on_deletion() -> Subscription {
     Subscription::new(
         "unlink_reporter",
