@@ -100,6 +100,30 @@ export type PostsPage = {
   readonly nextCursor: string | null;
 };
 
+/**
+ * A statement of reasons about this account's content (moderation protocol
+ * section 6), as the hub sent it. The API client does not check an answer
+ * against the schema, so a newer hub's value of an enumerated member
+ * arrives as it is: `statementText` checks each against the values it
+ * has words for.
+ */
+export type Statement = components["schemas"]["Statement"];
+
+export type StatementsPage = {
+  readonly statements: readonly Statement[];
+  readonly nextCursor: string | null;
+};
+
+/** One of this account's posts that a moderation decision withheld, verified on this device. */
+export type WithheldPost = {
+  readonly post: Post;
+  /**
+   * The hub's word, outside every signature: the content ids of the post's
+   * media it delisted (moderation protocol section 5).
+   */
+  readonly delisted: readonly string[];
+};
+
 /** The two lists of the follow graph, which only their own account may read. */
 export type PeopleList = "followers" | "following";
 
@@ -273,6 +297,18 @@ export interface AccountApi {
   readOwnNumbers(): Promise<Outcome<OwnNumbers>>;
   /** One page of the account's posts, newest first. `null` for the first page. */
   readPosts(cursor: string | null): Promise<Outcome<PostsPage>>;
+  /**
+   * One page of the statements of reasons about this account's content,
+   * newest first. Signed.
+   */
+  readStatements(cursor: string | null): Promise<Outcome<StatementsPage>>;
+  /**
+   * One of this account's posts that a moderation decision withheld,
+   * verified as the own posts are, or `null` when the hub serves none: it
+   * no longer holds the post, or, as an older hub, has no such route. An
+   * id that is not a post id gets `null` without a request. Signed.
+   */
+  readWithheldPost(postId: string): Promise<Outcome<WithheldPost | null>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
@@ -1535,6 +1571,37 @@ export class SessionController {
         return posts.ok
           ? { ok: true, value: { posts: posts.value, nextCursor: answer.data.next_cursor ?? null } }
           : posts;
+      },
+      readStatements: async (cursor) => {
+        const answer = await hub.get("/moderation/statements", {
+          query: cursor === null ? {} : { cursor },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const { statements, next_cursor } = answer.data;
+        return { ok: true, value: { statements, nextCursor: next_cursor ?? null } };
+      },
+      readWithheldPost: async (postId) => {
+        if (!isPostId(postId)) return { ok: true, value: null };
+        const answer = await hub.get("/posts/withheld/{post_id}", { path: { post_id: postId } });
+        if (!answer.ok) {
+          const { error } = answer;
+          const absent =
+            (error.kind === "problem" || error.kind === "response") && error.status === 404;
+          return absent
+            ? { ok: true, value: null }
+            : { ok: false, problem: problemOf(error, "signed") };
+        }
+        const verified = await verifyOwn({
+          posts: [answer.data],
+          directory: answer.data.directory,
+        });
+        if (!verified.ok) return verified;
+        // Only the post asked for stands for it.
+        const post = verified.value.find((shown) => shown.id === postId) ?? {
+          id: postId,
+          kind: "unverified",
+        };
+        return { ok: true, value: { post, delisted: answer.data.delisted } };
       },
       readPostsOf: async (other, cursor) => {
         if (other === account) return api.readPosts(cursor);

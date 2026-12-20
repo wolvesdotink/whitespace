@@ -117,6 +117,17 @@ function SignedInDevice({
       </Panel>
       <Panel gap="lg">
         <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "statements.accountTitle" })}
+        </Text>
+        <Text>{intl.formatMessage({ id: "statements.accountBody" })}</Text>
+        <PillButton
+          label={intl.formatMessage({ id: "statements.link" })}
+          onPress={() => router.push("/decisions")}
+          disabled={busy}
+        />
+      </Panel>
+      <Panel gap="lg">
+        <Text variant="title" level={2}>
           {intl.formatMessage({ id: "account.deviceTitle" })}
         </Text>
         <Text>{intl.formatMessage({ id: "account.body" })}</Text>
