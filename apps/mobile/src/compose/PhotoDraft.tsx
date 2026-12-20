@@ -63,7 +63,7 @@ export function PhotoDraft({
   const theme = useTheme();
   const [framing, setFraming] = useState(false);
   const frameRef = useRef<ComponentRef<typeof Pressable>>(null);
-  const framesRef = useRef<View>(null);
+  const framesRef = useRef<ComponentRef<typeof View>>(null);
   // Closes the choices and gives focus back to "Frame", which opened them.
   const closeFrames = useCallback(() => {
     setFraming(false);
