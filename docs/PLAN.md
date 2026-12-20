@@ -35,19 +35,22 @@ crates/
   modules/
     identity  profiles  media  posts  stories  feed  social  comments
     notifications  messaging  organisations  projects  collabs  support
-    payments  moderation  costs
+    payments  moderation  costs  staff
 bins/
   ws-api          hosted hub
   ws-worker       background jobs
   ws-node         self-hostable storage provider
   ws-conformance  tests any storage provider against the protocol
+  ws-ops          holds the hosting provider's token, serves the admin app's infrastructure views
 apps/
   mobile          Expo app for iOS, Android and web
+  admin           web app for staff: moderation, infrastructure, costs, by role
 packages/
   ui              design system, tokens, icons
   api-client      generated from the OpenAPI spec
   crypto          JS binding to ws-ffi
 docs/
+infra/            the servers, declared with OpenTofu
 ```
 
 | Part | Choice |
@@ -246,11 +249,11 @@ A `costs` module with two parts.
 
 **Metering.** Storage backends, the media pipeline and the delivery layer emit usage events: bytes stored, bytes served, transcode seconds. The module aggregates them per account and per day. It stores totals only, never who viewed what. Metering starts in phase 2, because backfilling it later is not possible.
 
-**Ledger.** Real costs enter through `CostSource` adapters: cloud invoices, Stripe fees, app store fees, plus manual entries for everything else. Salaries are included as their own category. Revenue comes from the payments module: the commission, and support given to the platform itself.
+**Ledger.** Real costs enter through `CostSource` adapters: cloud invoices such as the hosting provider's bill, Stripe fees, app store fees, plus manual entries for everything else. Salaries are included as their own category. Revenue comes from the payments module: the commission, and support given to the platform itself.
 
 What users see:
 
-- A public page, in the app and on the web, with one row per month: total cost, breakdown by category, revenue from commissions, support given to the platform, the difference, cost per active account, and the share of media served from self-hosted nodes.
+- A public page, in the app and on the web, with one row per month: total cost, breakdown by category, revenue from commissions, support given to the platform, the difference, cost per active account, and the share of media served from self-hosted nodes. It names where the platform runs, see "Hosting".
 - A personal "Your footprint" screen: storage used, data served, and the estimated monthly cost of the account. It shows what connecting a storage provider would take off the platform's bill.
 - The same numbers through a public API endpoint.
 
@@ -492,12 +495,14 @@ Rejected: an admin app that creates and deletes any resource directly. It bypass
 
 1. **Foundations.** Public repo and licences, workspaces, CI, `Module` trait and outbox, crypto spike, MLS spike, translation layer, design tokens, icon pipeline, logo, Android and iOS development builds in CI.
 2. **Core social.** Accounts and device keys, profiles, photo and text posts, following feed, hosted storage, usage metering, data export and deletion.
-3. **Video, audio, stories and interaction.** Video and audio pipeline, stories with camera capture, expiry and its tests on hosted storage, likes, reviewed comments with appeals, notifications, Explore, search, reporting and moderation tools, public cost page.
+3. **Video, audio, stories and interaction.** Video and audio pipeline, stories with camera capture, expiry and its tests on hosted storage, likes, reviewed comments with appeals, notifications, Explore, search, public cost page. Reporting, staff and roles, the admin app with the moderation queue, decisions with a statement of reasons, complaints and the staff log. The servers declared in `infra/`, `ws-ops`, and the admin app's view of infrastructure and the provider's bill.
 4. **Organisations and projects.** Organisation pages with members, roles, website verification and legal notice. Project pages with members and roles. Posts and stories in an organisation's voice and in projects. Following organisations and projects. No money yet.
 5. **Storage nodes.** Protocol hardening, `ws-node`, conformance suite including story expiry on self-hosted nodes, connect flow, footprint screen.
 6. **Messaging.** MLS, direct and group chats, encrypted attachments, backups, story replies.
 7. **Money.** Requests, terms and collaborations as projects, partnerships, story and post deliverables, creator directory with audience bands, support for people, organisations, projects and the platform, splits and project funds, Stripe Connect, payouts, commission calculation, tax reporting data.
-8. **Hardening.** Load tests, external crypto review, legal review, moderation on-call, store submission.
+8. **Hardening.** Load tests, external crypto review, legal review, moderation on-call, store submission. The admin app's safe infrastructure actions, the first transparency report.
+
+The public launch needs reports, decisions with a statement of reasons, the on-call path and the published contact points, whichever phase it falls in.
 
 ## Decided
 
@@ -531,6 +536,9 @@ Rejected: an admin app that creates and deletes any resource directly. It bypass
 - People can support the platform itself, and that lowers the commission.
 - Audio posts, with no length limit.
 - No job listings for now.
+- An admin app for staff, with access by role. A moderator has no access to the technical side.
+- Hosting powered by renewable energy only, starting with Hetzner.
+- The servers are managed through the admin app.
 
 ## Open questions
 
