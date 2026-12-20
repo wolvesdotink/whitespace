@@ -12,7 +12,7 @@ Every answer carries `Cache-Control: no-store`, so a deleted comment stops being
 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
-| `PUT /comments/{comment_id}` | yes | Sends a comment, or a rephrasing in place of one the reviewer sent back | 202 received, 200 already held, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
+| `PUT /comments/{comment_id}` | yes | Sends a comment, or a new one in place of one the reviewer sent back or the hub could not review | 202 received, 200 already held, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
 | `GET /comments/{comment_id}` | yes | One of the caller's comments, in any state, with its reason | 200, 400, 401, 404, 410, 413 |
 | `DELETE /comments/{comment_id}` | yes | Deletes one of the caller's comments, in any state | 204, 400, 401, 404, 410, 413 |
 | `GET /comments/mine` | yes | The caller's comments that are not published, newest first, in pages | 200, 400, 401, 410, 413 |

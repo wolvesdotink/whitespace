@@ -496,13 +496,13 @@ The comments module in `crates/modules/comments` keeps signed comments under pos
 
 | Route | Signed | Does |
 |---|---|---|
-| `PUT /comments/{comment_id}` | yes | Sends a comment of the caller, or a rephrasing in place of one sent back. A retry gets the comment as the hub holds it |
+| `PUT /comments/{comment_id}` | yes | Sends a comment of the caller, or a new one in place of one sent back or unreviewable. A retry gets the comment as the hub holds it |
 | `GET /comments/{comment_id}` | yes | One of the caller's comments, in any state, with the reviewer's reason |
 | `DELETE /comments/{comment_id}` | yes | Deletes one of the caller's comments, in any state. Idempotent. The comment id is never accepted again |
-| `GET /comments/mine` | yes | The caller's comments that wait, were sent back or were held, newest first, in pages |
+| `GET /comments/mine` | yes | The caller's comments that are not published, newest first, in pages |
 | `GET /comments/by-post/{post_id}` | no | A post's published comments, oldest first, in pages, the same for every caller |
 
-The hub checks a comment as it checks a post, signs a comment record with the hub media key at receipt, and keeps the comment waiting. The review runs in `ws-worker`: it asks a reviewer about the manner of the text, never its opinion, and publishes the comment, sends it back with a reason from a closed list, or holds it. Without a reviewer, comments wait. Only the writer sees a comment that is not published, and no answer holds a count. A comment goes with its writer's account and with its post. `crates/modules/comments/README.md` lists each decision and why.
+The hub checks a comment as it checks a post, signs a comment record with the hub media key at receipt, and keeps the comment waiting. The review runs in `ws-worker`: it asks a reviewer about the manner of the text, never its opinion, and publishes the comment, sends it back with a reason from a closed list, or holds it. Without a reviewer, comments wait, and an outage of the reviewer uses up none; a comment it cannot answer three times while it answers others becomes unreviewable, and its writer may send it again. A comment with an extension is refused, as its reviewer would not read it. Only the writer sees a comment that is not published, and no answer holds a count. A comment goes with its writer's account and with its post. `crates/modules/comments/README.md` lists each decision and why.
 
 ## Costs
 
