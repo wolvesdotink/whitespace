@@ -589,7 +589,7 @@ async fn no_answer_tells_moss_or_a_stranger_about_others_unpublished_comments(po
 type StoredRow = (Vec<u8>, String, Option<i64>, i64, i32, i32);
 
 #[sqlx::test(migrations = false)]
-async fn the_module_stores_nothing_about_reads(pool: PgPool) {
+async fn the_comments_module_stores_nothing_about_reads(pool: PgPool) {
     let site = Site::start(pool).await;
     let e = Envelopes::new();
     build(&site, &e, 2).await;
