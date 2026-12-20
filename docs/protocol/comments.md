@@ -208,7 +208,7 @@ The hub MUST require an identity section 10 signed request from the writer's acc
 5. The publish rule of posts section 9.1 on the text, then the limit of section 8: `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long`.
 6. Signs the record of section 7 with the hub media key, and stores the comment as waiting for review.
 
-A comment the hub already holds is answered with what the hub holds, not received again: the first receipt time stays. A comment the writer deleted stays deleted: the hub refuses to receive the same comment id again with `comment_deleted`.
+After step 4, a comment the hub already holds is answered with what the hub holds, not received again: step 4 uses the first receipt time, and it stays. A comment the writer deleted stays deleted: the hub refuses to receive the same comment id again with `comment_deleted`.
 
 A refusal is a problem details object (RFC 9457) with the code in its `code` member. The HTTP API maps each code to a status.
 
