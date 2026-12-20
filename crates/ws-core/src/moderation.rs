@@ -14,11 +14,14 @@ use crate::Event;
 /// that the post `post_id` of `account` is no longer shown.
 ///
 /// The moderation module publishes it in the transaction that records the
-/// decision, so the event exists if and only if the decision does. The
-/// posts module withholds the post from every route and keeps it, with
-/// the case id, so that a later change can lift the decision. When
+/// decision and withholds the post through
+/// [`PublishedPosts::withhold`](crate::PublishedPosts::withhold), so the
+/// event exists if and only if a decision withheld a post. When
 /// `delist_media` is set, the media module delists every object of the
 /// manifest the post names (section 16 of `docs/protocol/storage.md`).
+/// The posts module's handler withholds the post for an event that a hub
+/// of an earlier version published without withholding it, and changes
+/// nothing for the others.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostRemoved {
     /// The case id, as 32 lowercase hex digits.

@@ -82,13 +82,13 @@ The answer, 201 for a new decision and 200 when the same moderator sent this sam
 
 ```json
 {"outcome": "removed", "ground": "illegal", "law": "Section 130 of the Criminal Code",
- "rule": null, "delist_media": true,
+ "rule": null, "delist_media": true, "withheld": true,
  "explanation": "The post calls for violence against a group.",
  "started_by": "report", "automated": false, "reach": "platform", "ends_at": null,
  "staff": "7d21...e4", "decided_at": 1767229200}
 ```
 
-The hub adds what it knows without being told: `started_by`, what started the case, `report` for now; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, no end; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served once the hub has delivered the decision to the module that serves posts, which happens shortly after the answer and not within it. From then on a report of it is refused with `post_not_found`. A decision with `delist_media` delists the post's media at the same time, also after the answer.
+The hub adds what it knows without being told: `withheld`, whether the decision withheld the post, true for a removal of a post the hub still held and false for no action and for a removal of a post its author deleted, or the hub deleted with its account, before the decision; `started_by`, what started the case, `report` for now; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, no end; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served from the answer on: the decision withholds it as it is recorded, a report of it is refused with `post_not_found`, and its author's deletion changes nothing. A decision with `delist_media` delists the post's media shortly after the answer. A removal with `withheld` false still decides the case, and withholds and delists nothing.
 
 | Code | Status | When |
 |---|---|---|
@@ -97,13 +97,13 @@ The hub adds what it knows without being told: `started_by`, what started the ca
 | `case_closed` | 409 | A moderator decided this case before, and this is not the same decision of the same moderator; a decision that differs only in `delist_media` is another decision |
 | `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/ground`, `/law`, `/rule` or `/delist_media` |
 
-Each decision writes an entry `case_decide` to the staff log, and one with `delist_media` a second entry, `media_delist`, both naming the case; a repeated decision writes none. The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.
+Each decision writes an entry `case_decide` to the staff log, and one with `delist_media` that withheld the post a second entry, `media_delist`, both naming the case; a repeated decision writes none. The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.
 
 ## 5. Delisting a removed post's media
 
 A removal on the ground `illegal` with `delist_media` delists every object of the manifest the post names, as section 16 of [the storage protocol](storage.md) defines it: the hub's hosted provider stops serving the bytes and never stores them again, whatever its leases; the hub issues no grant for them; and every answer that serves a manifest naming one of them lists it as delisted (section 7.2 of [the HTTP binding](storage-http.md)): `delisted` in each post of the posts routes, and in each object of `GET /media/manifests/{manifest_id}`. A content id names bytes, not a post, so this reaches every other post that shows the same bytes, of any account. Version 1 has no relisting: lifting the decision later could bring back the post, never its media.
 
-The hub delists when it delivers the decision to the media module, shortly after the answer, as it withholds the post. A post its author deleted before that delivery names no manifest any more, and nothing is delisted: the provider keeps serving the bytes while that manifest lives.
+The hub delists when it delivers the decision to the media module, shortly after the answer. The post is withheld from the answer on and its author cannot delete it, so the delisting finds the manifest the post named. A removal of a post deleted before the decision (`withheld` false) delists nothing: the provider keeps serving the bytes while their manifest lives. The same holds when the hub deletes the author's account before the delivery: the account's manifests go with it, without a delisting.
 
 A removal without `delist_media` leaves the post's media at the provider, served to anyone who knows a content id, for as long as its manifest lives. Stopping the leases of a withheld post's manifest, so that its media goes when its lease ends, is a later change. So is telling a provider the hub does not run: such a provider learns delistings only from the delist feed (section 7.1 of the HTTP binding), which the hub does not serve yet.
 
