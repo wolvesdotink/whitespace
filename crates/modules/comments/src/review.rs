@@ -47,10 +47,9 @@
 //!    [`GIVE_UP_AFTER`] seconds after the hub received it, the comment
 //!    leaves the queue as `unreviewable`, which its writer sees.
 //!
-//! The loop starts the next round at once after a full round in which a
-//! comment was decided, and waits [`POLL_INTERVAL`] otherwise: after a
-//! round that was not full, and after one in which reviews failed and
-//! none decided a comment. So a round of hanging reviews costs
+//! The loop starts the next round at once after a full round, and waits
+//! [`POLL_INTERVAL`] after a round that was not full and after one in
+//! which reviews failed and none decided a comment. So a round of hanging reviews costs
 //! [`REVIEW_TIMEOUT`] plus the interval, and a reviewer that is down and
 //! answers at once gets at most [`ROUND_SIZE`] calls per interval from
 //! each worker.
@@ -75,15 +74,16 @@
 //!   comment and of each other, uses up a comment with a chance of at
 //!   most p to the power of 9 while rounds keep up with the queue: the
 //!   comment must fail every review for [`GIVE_UP_AFTER`] seconds, which
-//!   the back-off fills with 9 reviews, and [`MAX_COUNTED_FAILURES`] of
+//!   takes 9 failed reviews under the back-off, and
+//!   [`MAX_COUNTED_FAILURES`] of
 //!   them must come while at most one first review in
 //!   [`HEALTH_ONE_FAILURE_IN`] fails. A queue that lags behind can leave
 //!   room for fewer reviews, never fewer than [`MAX_COUNTED_FAILURES`].
 //! - Comments the reviewer never answers leave a busy hub while they are
 //!   fewer than one in ten of the comments it receives: their retries add
-//!   nothing to the health, so each leaves
-//!   at its first review [`GIVE_UP_AFTER`] seconds or more after receipt,
-//!   once it has [`MAX_COUNTED_FAILURES`] counted failures.
+//!   nothing to the health, so each leaves at its first review
+//!   [`GIVE_UP_AFTER`] seconds or more after receipt, once it has
+//!   [`MAX_COUNTED_FAILURES`] counted failures.
 //! - An outage loses nothing, and after it ends a waiting comment is asked
 //!   again within [`FIRST_RETRY`] plus the time from its first failed
 //!   review to the end, and never later than [`MAX_RETRY`] after the end.
