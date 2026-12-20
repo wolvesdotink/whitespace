@@ -1160,6 +1160,55 @@ pub(crate) async fn read(
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *tx)
     .await?;
+    serve_one(tx, directory, hub, records, standing, found).await
+}
+
+/// The post `post_id` of `author` that a moderation decision withheld,
+/// with the id of the case that withheld it, or `None` if `author` has no
+/// such post: never published, published and not withheld, deleted, of
+/// another account, or one the hub may not serve for any reason [`read`]
+/// names besides the decision. The cases are not told apart.
+pub(crate) async fn read_withheld(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
+    standing: &dyn AccountStanding,
+    author: &AccountId,
+    post_id: &ContentId,
+) -> Result<Option<(Served, [u8; 16])>, Failure> {
+    let mut tx = begin_read(pool).await?;
+    let case: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT withheld_by FROM posts.posts
+         WHERE post_id = $1 AND account = $2 AND withheld_by IS NOT NULL",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(&author.as_bytes()[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(case) = case else {
+        return Ok(None);
+    };
+    let case = <[u8; 16]>::try_from(case.as_slice())
+        .map_err(|_| Failure::Internal("a stored case id is not 16 bytes"))?;
+    let found: Option<DbRow> = sqlx::query_as(concat!(select_posts!(), " WHERE post_id = $1"))
+        .bind(&post_id.to_bytes()[..])
+        .fetch_optional(&mut *tx)
+        .await?;
+    let served = serve_one(tx, directory, hub, records, standing, found).await?;
+    Ok(served.map(|served| (served, case)))
+}
+
+/// The post of the row `found`, read in the snapshot of `tx`, if the hub
+/// may serve it: its account is not deleted, and [`servable`] keeps it.
+async fn serve_one(
+    mut tx: Transaction<'static, Postgres>,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
+    standing: &dyn AccountStanding,
+    found: Option<DbRow>,
+) -> Result<Option<Served>, Failure> {
     let Some(found) = found else {
         return Ok(None);
     };
