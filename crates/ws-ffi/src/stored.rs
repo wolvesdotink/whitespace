@@ -2,17 +2,17 @@
 //!
 //! This is not a protocol structure: it never leaves the device, and only
 //! this crate reads it. It exists so that a key always comes back as the
-//! kind of key it was stored as. A root key seed and a device key seed are
-//! both 32 bytes, so raw seeds could be swapped by mistake, and an ML-DSA-87
-//! seed loaded as ML-DSA-65 gives a valid key of the wrong kind. The tag
-//! byte makes that a [`WrongKeyKind`](crate::ErrorCode::WrongKeyKind)
-//! error instead.
+//! kind of key it was stored as. A root key seed, a device key seed and a
+//! staff key seed are all 32 bytes, so raw seeds could be swapped by
+//! mistake, and an ML-DSA-87 seed loaded as ML-DSA-65 gives a valid key of
+//! the wrong kind. The tag byte makes that a
+//! [`WrongKeyKind`](crate::ErrorCode::WrongKeyKind) error instead.
 //!
 //! | Bytes | Field |
 //! |-------|-------|
 //! | 4 | magic, ASCII `wsks` |
 //! | 1 | version, 1 |
-//! | 1 | kind: `0x01` account root key, `0x02` session |
+//! | 1 | kind: `0x01` account root key, `0x02` session, `0x03` staff key |
 //! | 16 | only for a session: the account id |
 //! | 32 | only for a session: the audience, the key id of the hub root key |
 //! | 32 | the FIPS 204 seed of the key |
@@ -31,6 +31,8 @@ pub(crate) enum Kind {
     Root,
     /// A session: a device key, ML-DSA-65, with its account and hub.
     Session,
+    /// A staff key, ML-DSA-65, bound to no account and no hub.
+    Staff,
 }
 
 impl Kind {
@@ -38,12 +40,13 @@ impl Kind {
         match self {
             Self::Root => 0x01,
             Self::Session => 0x02,
+            Self::Staff => 0x03,
         }
     }
 
     const fn prefix_len(self) -> usize {
         match self {
-            Self::Root => 0,
+            Self::Root | Self::Staff => 0,
             Self::Session => 16 + 32,
         }
     }

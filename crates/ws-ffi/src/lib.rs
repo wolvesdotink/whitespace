@@ -2,7 +2,7 @@
 //! account and talk to the hub, behind one small interface that binding
 //! generators can wrap.
 //!
-//! The interface has five handles and a few plain functions:
+//! The interface has these handles and a few plain functions:
 //!
 //! - [`RootKey`]: the account root key. `RootKey` builds the reservation
 //!   body and signs device certificates, revocations and the deletion of
@@ -10,6 +10,8 @@
 //! - [`Session`]: one device key, fixed to one account and one hub. Signs
 //!   API requests, media manifests, posts, comments, text stories and its
 //!   own sign-out.
+//! - [`StaffKey`]: a staff member's key, bound to no account. Signs staff
+//!   requests and nothing else.
 //! - [`ViewerState`]: what a viewer keeps across restarts to verify what
 //!   the hub serves: hub keys, root key pins, revocation evidence and a
 //!   time floor.
@@ -34,8 +36,8 @@
 //!
 //! A private key never leaves its handle except through an
 //! `export_for_device_storage` method, which returns it in a stored form
-//! with a kind tag (see `stored.rs`), so a root key cannot be loaded as a
-//! session or the reverse. Handles print only public data through `Debug`,
+//! with a kind tag (see `stored.rs`), so a root key, a session and a staff
+//! key cannot be loaded as one another. Handles print only public data through `Debug`,
 //! and no error carries an argument. Dropping a signing key wipes its
 //! owned seed and expanded key; temporary copies can remain. The package README of `packages/crypto` says what
 //! each platform can and cannot protect.
@@ -65,6 +67,7 @@ mod export;
 mod media;
 mod root;
 mod session;
+mod staff;
 mod stored;
 mod viewer;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -79,6 +82,7 @@ pub use media::{
 };
 pub use root::RootKey;
 pub use session::Session;
+pub use staff::StaffKey;
 pub use viewer::ViewerState;
 
 use ws_crypto::VerifyingKey;
