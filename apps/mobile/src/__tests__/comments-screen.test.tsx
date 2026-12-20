@@ -107,15 +107,18 @@ it("shows each comment with its writer and its text, oldest first, and pages on 
   expect(screen).toHavePathname("/u/noa");
 });
 
-it("says that some comments could not be checked, without a number, and shows the rest", async () => {
+it("says that some comments could not be checked, without a number, and pages on past them", async () => {
   const memory = memoryApi(world());
   memory.queue("readComments", {
     ok: true,
-    value: { comments: [comment("k1", C, "The light is lovely.")], failed: true, nextCursor: null },
+    value: { comments: [], failed: true, nextCursor: "2" },
   });
   await renderComments(memory);
-  expect(await screen.findByText("The light is lovely.")).toBeOnTheScreen();
-  expect(screen.getByTestId("comments-failed")).toHaveTextContent(en["comments.failed"]);
+  expect(await screen.findByTestId("comments-failed")).toHaveTextContent(en["comments.failed"]);
+  expect(screen.queryByText(en["comments.emptyTitle"])).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: en["comments.loadMore"] }));
+  expect(await screen.findByText("No profile here.")).toBeOnTheScreen();
+  expect(screen.getByTestId("comments-failed")).toBeOnTheScreen();
 });
 
 it.each([

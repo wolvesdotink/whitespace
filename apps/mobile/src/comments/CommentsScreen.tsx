@@ -1,4 +1,4 @@
-import { Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { Notice, Panel, PillButton, Text } from "@whitespace/ui";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
@@ -16,8 +16,9 @@ import { PagedList } from "../state/pagedList";
 
 /**
  * An entry of the list: a comment that verified, with its writer's line, or
- * the mark of a page that held comments that did not. The list owns both,
- * so a refresh that replaces the comments replaces the marks too.
+ * the mark of a page that held comments that did not, ahead of that page's
+ * comments. The list owns both, so a refresh that replaces the comments
+ * replaces the marks too.
  */
 type Entry =
   | {
@@ -43,7 +44,6 @@ const LABELS = {
  */
 export function CommentsScreen({ api, post }: { api: AccountApi; post: string }) {
   const intl = useIntl();
-  const theme = useTheme();
   const linkTo = useLinkTo();
   const leave = useLeave();
   const [stop] = useState(() => new AbortController());
@@ -70,7 +70,7 @@ export function CommentsScreen({ api, post }: { api: AccountApi; post: string })
         return {
           ok: true,
           value: {
-            items: failed ? [...items, { id: `failed:${cursor ?? ""}`, kind: "failed" }] : items,
+            items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...items] : items,
             nextCursor,
           },
         };
@@ -83,11 +83,27 @@ export function CommentsScreen({ api, post }: { api: AccountApi; post: string })
     }, [list]),
   );
 
+  // The first mark is a row with the notice, so a page whose comments all
+  // failed is no empty list and still offers the next page.
+  const firstFailed = snapshot.items.find((entry) => entry.kind === "failed");
   const items = useMemo(
     () =>
       snapshot.items.flatMap((entry) =>
         entry.kind === "failed"
-          ? []
+          ? entry === firstFailed
+            ? [
+                {
+                  id: entry.id,
+                  kind: "row" as const,
+                  row: (
+                    <Notice
+                      testID="comments-failed"
+                      text={intl.formatMessage({ id: "comments.failed" })}
+                    />
+                  ),
+                },
+              ]
+            : []
           : [
               {
                 id: entry.id,
@@ -110,9 +126,8 @@ export function CommentsScreen({ api, post }: { api: AccountApi; post: string })
               },
             ],
       ),
-    [snapshot.items, intl, linkTo],
+    [snapshot.items, firstFailed, intl, linkTo],
   );
-  const failed = snapshot.items.some((entry) => entry.kind === "failed");
   const first = snapshot.first;
   // Reading again cannot bring a post back, so its notice offers no retry.
   const status: TimelineStatus =
@@ -125,17 +140,9 @@ export function CommentsScreen({ api, post }: { api: AccountApi; post: string })
       <Timeline
         testID="comments-timeline"
         header={
-          <View style={{ gap: theme.space.sm }}>
-            <Text variant="title" role="heading">
-              {title}
-            </Text>
-            {failed && (
-              <Notice
-                testID="comments-failed"
-                text={intl.formatMessage({ id: "comments.failed" })}
-              />
-            )}
-          </View>
+          <Text variant="title" role="heading">
+            {title}
+          </Text>
         }
         items={items}
         rule={intl.formatMessage({ id: "comments.rule" })}
