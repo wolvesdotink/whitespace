@@ -323,5 +323,6 @@
   "costs.accountTitle": "Costs",
   "costs.accountBody": "See what running Whitespace costs each month. The page is the same for everyone.",
   "costs.link": "What Whitespace costs",
-  "costs.unreadable": "This version of the app cannot read the costs Whitespace serves. Update the app to see them."
+  "costs.unreadable": "This version of the app cannot read the costs Whitespace serves. Update the app to see them.",
+  "costs.refresh": "Refresh the costs"
 }

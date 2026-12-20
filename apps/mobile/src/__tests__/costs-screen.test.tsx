@@ -4,7 +4,14 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { ThemeProvider } from "@whitespace/ui";
 import { Stack } from "expo-router";
-import { fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
+import {
+  act,
+  fireEvent,
+  renderRouter,
+  screen,
+  waitFor,
+  within,
+} from "expo-router/testing-library";
 import { IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { CostsScreen } from "../costs/CostsScreen";
@@ -18,8 +25,8 @@ import { PHONE } from "../testing/screens";
 const en = MESSAGES.en;
 const de = MESSAGES.de;
 
-/** Plain spaces for the narrow and no-break spaces of formatted amounts. */
-const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, " ");
+/** Plain spaces for the narrow and no-break spaces of formatted amounts, without word joiners. */
+const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, " ").replace(/\u2060/g, "");
 
 /** What the hub answers: a page as it writes it, or a problem the read ends in. */
 type Reply = WireMonths | Problem;
@@ -29,11 +36,14 @@ type Reply = WireMonths | Problem;
  * `reply(before)` through the app's own parser. The reader of the hub, its
  * request and its problems are tested in costs-months.test.ts.
  */
-async function renderCosts(reply: (before: string | null) => Reply, locale: "en" | "de" = "en") {
+async function renderCosts(
+  reply: (before: string | null) => Reply | Promise<Reply>,
+  locale: "en" | "de" = "en",
+) {
   const seen: (string | null)[] = [];
   const store = new CostStore(async (before): Promise<Outcome<CostPage>> => {
     seen.push(before);
-    const answer = reply(before);
+    const answer = await reply(before);
     if ("kind" in answer) return { ok: false, problem: answer };
     return readCostPage(answer, before);
   });
@@ -179,7 +189,7 @@ describe("a month on the cost page", () => {
       within(month).getByRole("button", { name: "Einträge für November 2026 zeigen" }),
     );
     expect(await screen.findByText("Korrektur, 1 Eintrag")).toBeOnTheScreen();
-    expect(screen.getByText("-20,00 €")).toBeOnTheScreen();
+    expect(screen.getByText("-\u206020,00 €")).toBeOnTheScreen();
   });
 });
 
@@ -193,6 +203,27 @@ describe("the cost page in pages", () => {
     expect(await screen.findByTestId("cost-month-2026-10")).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: en["costs.loadMore"] })).toBeNull();
     expect(seen).toEqual([null, "2026-11"]);
+  });
+});
+
+describe("reading the costs again", () => {
+  it("reads the newest months on the refresh button, with the months on screen while it reads", async () => {
+    let release: (reply: Reply) => void = () => {};
+    let reads = 0;
+    const { seen } = await renderCosts(() =>
+      ++reads === 1
+        ? page([plainMonth("2026-10", "100")])
+        : new Promise<Reply>((done) => {
+            release = done;
+          }),
+    );
+    await screen.findByTestId("cost-month-2026-10");
+    await fireEvent.press(screen.getByRole("button", { name: en["costs.refresh"] }));
+    expect(seen).toEqual([null, null]);
+    expect(screen.getByTestId("cost-month-2026-10")).toBeOnTheScreen();
+    await act(async () => release(page([november(), plainMonth("2026-10", "100")])));
+    expect(await screen.findByTestId("cost-month-2026-11")).toBeOnTheScreen();
+    expect(screen.getByTestId("cost-month-2026-10")).toBeOnTheScreen();
   });
 });
 

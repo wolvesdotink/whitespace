@@ -1,6 +1,6 @@
-import { Panel, PillButton, Text, useSurface, useTheme } from "@whitespace/ui";
+import { IconButton, Panel, PillButton, Text, useSurface, useTheme } from "@whitespace/ui";
 import { useFocusEffect } from "expo-router";
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
@@ -62,9 +62,19 @@ export function CostsScreen({ store }: { store: CostStore }) {
         testID="costs-timeline"
         header={
           <View style={{ gap: theme.space.md }}>
-            <Text variant="title" level={1}>
-              {intl.formatMessage({ id: "costs.title" })}
-            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text variant="title" level={1}>
+                  {intl.formatMessage({ id: "costs.title" })}
+                </Text>
+              </View>
+              {/* Pull to refresh does nothing on the web; this does the same everywhere. */}
+              <IconButton
+                icon="refresh"
+                label={intl.formatMessage({ id: "costs.refresh" })}
+                onPress={() => void store.refresh()}
+              />
+            </View>
             <Text>{intl.formatMessage({ id: "costs.intro" })}</Text>
             <Text tone="muted">{intl.formatMessage({ id: "costs.months" })}</Text>
             <Text tone="muted">{intl.formatMessage({ id: "costs.notYet" })}</Text>
@@ -242,15 +252,14 @@ function MonthPanel({
         // One element: a screen reader reads the month and its total together.
         accessible
         {...level}
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          justifyContent: "space-between",
-          columnGap: theme.space.lg,
-        }}
+        style={{ flexDirection: "row", flexWrap: "wrap", columnGap: theme.space.lg }}
       >
         <Text variant="title">{name}</Text>
-        <Text variant="title">{money(month.cost)}</Text>
+        <View style={{ flexShrink: 0, marginStart: "auto" }}>
+          <Text variant="title" testID="cost-amount">
+            {money(month.cost)}
+          </Text>
+        </View>
       </View>
       <View
         role="list"
@@ -353,32 +362,36 @@ function EnteredList({ month, name }: { month: CostMonth; name: string }) {
   );
 }
 
-/** One line of a list: a name, an optional detail under it, and its amount at the end. */
+/**
+ * One line of a list: a name, an optional detail under it, and its amount
+ * at the end. The amount never wraps or shrinks; the name wraps beside it,
+ * and keeps at least half the line. When the two do not fit, the amount
+ * moves below the name, at the line's end.
+ */
 function Row({ name, detail, amount }: { name: string; detail?: string; amount: string }) {
   const theme = useTheme();
-  const text: ReactNode = (
-    <View style={{ flexShrink: 1 }}>
-      <Text>{name}</Text>
-      {detail !== undefined && (
-        <Text variant="caption" tone="muted">
-          {detail}
-        </Text>
-      )}
-    </View>
-  );
   return (
     <View
       role="listitem"
       style={{
         flexDirection: "row",
-        justifyContent: "space-between",
+        flexWrap: "wrap",
         alignItems: "flex-start",
-        gap: theme.space.lg,
+        columnGap: theme.space.lg,
         paddingVertical: theme.space.xs,
       }}
     >
-      {text}
-      <Text>{amount}</Text>
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: "50%" }}>
+        <Text testID="cost-name">{name}</Text>
+        {detail !== undefined && (
+          <Text variant="caption" tone="muted">
+            {detail}
+          </Text>
+        )}
+      </View>
+      <View style={{ flexShrink: 0, marginStart: "auto" }}>
+        <Text testID="cost-amount">{amount}</Text>
+      </View>
     </View>
   );
 }

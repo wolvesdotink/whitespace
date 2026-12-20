@@ -25,8 +25,12 @@ const de = createIntl({
 
 const eur = (minor: bigint) => ({ minor, currency: "EUR", digits: 2 });
 
-/** Spaces and minus signs as plain characters, so the expectations stay readable. */
-const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, " ").replace(/\u2212/g, "-");
+/** Spaces and minus signs as plain characters, without word joiners, so the expectations stay readable. */
+const plain = (text: string) =>
+  text
+    .replace(/[\u00a0\u202f]/g, " ")
+    .replace(/\u2212/g, "-")
+    .replace(/\u2060/g, "");
 
 describe("an amount", () => {
   it("is written in the reader's language", () => {
@@ -49,6 +53,15 @@ describe("an amount", () => {
     expect(plain(formatMoney("en", eur(-20n)))).toBe("-€0.20");
     expect(plain(formatMoney("de", eur(-5n)))).toBe("-0,05 €");
     expect(plain(formatMoney("en", eur(-123_456_789n)))).toBe("-€1,234,567.89");
+  });
+
+  it("leaves no place where a line may break, with the sign the language gives", () => {
+    expect(formatMoney("en", eur(-2000n))).toBe("-\u2060€20.00");
+    expect(formatMoney("de", eur(-2000n))).toBe("-\u206020,00\u00a0€");
+    expect(formatMoney("en", eur(123_456_789n))).toBe("€1,234,567.89");
+    expect(formatMoney("de", eur(123_456_789n))).toBe("1.234.567,89\u00a0€");
+    // Swiss German writes the currency before the sign.
+    expect(formatMoney("de-CH", eur(-2000n))).toBe("EUR\u2060-\u206020.00");
   });
 
   it("writes zero and amounts below one unit with their leading zero", () => {
