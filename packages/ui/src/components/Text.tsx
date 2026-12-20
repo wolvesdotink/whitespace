@@ -23,6 +23,12 @@ export type TextProps = Omit<
    * iOS and Android know headings but no levels.
    */
   level?: 1 | 2 | 3;
+  /**
+   * A factor on the variant's size and line height, 1 by default: for text
+   * that must fit a width it cannot wrap in, such as an amount. The system
+   * font size still multiplies the result.
+   */
+  scale?: number;
 };
 
 /**
@@ -35,11 +41,12 @@ export function Text({
   tone = "default",
   align = "auto",
   level,
+  scale = 1,
   ...props
 }: TextProps) {
   const theme = useTheme();
   const surface = useSurface();
-  const scale = theme.typeScale[variant];
+  const type = theme.typeScale[variant];
   const color =
     tone === "inverse"
       ? surface.background
@@ -57,7 +64,9 @@ export function Text({
       {...props}
       {...heading}
       style={{
-        ...scale,
+        ...type,
+        fontSize: type.fontSize * scale,
+        lineHeight: type.lineHeight * scale,
         fontFamily: theme.fontFamily,
         color,
         textAlign: align,

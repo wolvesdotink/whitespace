@@ -2,7 +2,7 @@ import { IconButton, Panel, PillButton, Text, useSurface, useTheme } from "@whit
 import { useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
-import { type LayoutChangeEvent, Text as NativeText, View } from "react-native";
+import { type LayoutChangeEvent, View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import {
@@ -446,27 +446,15 @@ function Amount({
   variant: "title" | "body";
   column: number | null;
 }) {
-  const theme = useTheme();
-  const surface = useSurface();
   const [fit, setFit] = useState<
     { step: "variant" } | { step: "body" } | { step: "scaled"; scale: number }
   >({ step: "variant" });
   if (fit.step === "scaled") {
-    const body = theme.typeScale.body;
     return (
       <View style={{ flexShrink: 0, marginStart: "auto" }}>
-        <NativeText
-          testID="cost-amount"
-          style={{
-            ...body,
-            fontSize: body.fontSize * fit.scale,
-            lineHeight: body.lineHeight * fit.scale,
-            fontFamily: theme.fontFamily,
-            color: surface.foreground,
-          }}
-        >
+        <Text scale={fit.scale} testID="cost-amount">
           {text}
-        </NativeText>
+        </Text>
       </View>
     );
   }

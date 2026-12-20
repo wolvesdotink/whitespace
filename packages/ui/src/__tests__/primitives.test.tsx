@@ -8,6 +8,7 @@ import { Text } from "../components/Text";
 import { Logo } from "../Logo";
 import { findClippingRisks, PHONE_METRICS, renderWithTheme, SETUPS } from "../test-utils";
 import { palettes } from "../tokens/colors";
+import { typeScale } from "../tokens/typography";
 
 // Made-up names at 60 characters, the longest display name in the worst-case
 // fixtures of docs/PLAN.md, in a left-to-right and a right-to-left script.
@@ -77,6 +78,23 @@ describe("text and the system font size", () => {
     expect(text).not.toHaveProp("allowFontScaling", false);
     expect(text).not.toHaveProp("maxFontSizeMultiplier");
     expect(text).not.toHaveProp("numberOfLines");
+  });
+
+  it("sets a variant at a factor of its size and line height, and leaves font scaling on", async () => {
+    const body = typeScale.body;
+    await renderWithTheme(
+      <>
+        <Text>whole</Text>
+        <Text scale={0.5}>half</Text>
+      </>,
+    );
+    expect(screen.getByText("whole")).toHaveStyle({
+      fontSize: body.fontSize,
+      lineHeight: body.lineHeight,
+    });
+    const half = screen.getByText("half");
+    expect(half).toHaveStyle({ fontSize: body.fontSize / 2, lineHeight: body.lineHeight / 2 });
+    expect(half).not.toHaveProp("allowFontScaling", false);
   });
 
   it("does not compile with props that cap the font size", () => {
