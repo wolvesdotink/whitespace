@@ -1,16 +1,19 @@
 // Comments: an author and a writer in the test's process, a comment the
 // test hub's stand-in reviewer publishes, and a reader who opens the post's
-// comments from its control and reads the comment that verified.
+// comments from its control and reads the comment that verified; and a
+// writer in the browser who sends a comment, sees what became of it, and
+// deletes it.
 
 import type { Page } from "@playwright/test";
 import { createApiClient } from "@whitespace/api-client";
 import { fromHex, loadCrypto, sendComment, systemClock } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
 import { expect, test } from "../fixtures";
-import { followLink, newProfile, openAccountPage, signedInAccount } from "../support/app";
+import { followLink, newProfile, openAccountPage, openApp, signedInAccount } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
+import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
 import { showScheme } from "../support/scheme";
 
@@ -92,4 +95,90 @@ test("a reader opens a post's comments from the post and reads the comment that 
   await shoot(page, "comments");
   await walkScreen(page, "comments");
   await axe(page, "comments");
+});
+
+test("a writer sends a comment, sees it wait or published, reads it in the list and deletes it @desktop", async ({
+  page,
+  stack,
+  shoot,
+}) => {
+  const crypto = await loadCrypto();
+  const hub = { url: stack.hubUrl, rootKey: Buffer.from(stack.hubRootKey, "base64url") };
+  const author = await imageAuthor(crypto, hub, newProfile("Ada Author"));
+  const published = await author.publish(BODY, []);
+  if (published.kind !== "published")
+    throw new Error(`the post was not published: ${published.kind}`);
+  const address = `/post-comments/${published.postId}`;
+  const words = "The harbour looks calm today.";
+
+  const writer = await signedInAccount(page, newProfile("Wren Writer"));
+  await openApp(page, address);
+  const field = page.getByLabel(text("comments.label"));
+  await expect(field).toBeVisible();
+  await walkScreen(page, "comments with the field");
+  await axe(page, "comments with the field");
+
+  // The hub's answer waits until the test saw the control say that it sends.
+  const sent = recordHubRequests(page);
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const isSend = (url: URL) => /^\/comments\/[0-9a-f]{66}$/.test(url.pathname);
+  await page.route(
+    isSend,
+    async (route) => {
+      await answered;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await field.fill(words);
+  await page.getByRole("button", { name: text("comments.send") }).click();
+  await expect(page.getByRole("button", { name: text("comments.sending") })).toBeDisabled();
+  const ownRead = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.startsWith("/comments/mine"),
+  );
+  answer();
+  await expectAnnounced(page, "announcements", text("comments.sent"));
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+  await ownRead;
+  // The stand-in reviewer may have published it before the own comments
+  // were read; until then it waits.
+  const own = page.getByTestId("own-comment");
+  if ((await own.count()) > 0) {
+    await expect(own).toContainText(text("comments.state.waiting"));
+    await expect(own).toContainText(words);
+    await shoot(page, "comments with an own comment waiting");
+  }
+  expect(
+    sent
+      .filter(({ method }) => method === "PUT")
+      .map(({ path, signed }) => `${path.replace(/[0-9a-f]{66}/, "<id>")} ${signed}`),
+  ).toEqual(["/comments/<id> true"]);
+
+  // Once published, it shows in the list with its writer's name, which
+  // only the list shows, and its menu, and no longer among the comments
+  // others do not see.
+  const list = page.getByTestId("comments-timeline");
+  await expect(async () => {
+    await openApp(page, address);
+    await expect(list.getByText(writer.name, { exact: true })).toBeVisible({ timeout: 2_000 });
+  }).toPass();
+  await expect(list.getByText(words, { exact: true })).toBeVisible();
+  await expect(own).toHaveCount(0);
+  await shoot(page, "comments with an own comment published");
+  await walkScreen(page, "comments with an own comment published");
+  await axe(page, "comments with an own comment published");
+
+  await list.getByRole("button", { name: text("commentMenu.label") }).click();
+  await list.getByRole("button", { name: text("commentMenu.delete") }).click();
+  await page
+    .getByTestId("confirm")
+    .getByRole("button", { name: text("commentMenu.delete") })
+    .click();
+  await expect(list.getByText(words, { exact: true })).toHaveCount(0);
+  await expectAnnounced(page, "announcements", text("commentMenu.deleted"));
+  await expect(page.getByTestId("timeline-start")).toBeFocused();
 });
