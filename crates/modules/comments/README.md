@@ -232,14 +232,14 @@ Comments of others on the account's posts are not in its export: they are their 
 - Comments on stories, and likes of comments.
 - Signing comments in `crates/ws-ffi`, and comments in the app.
 - Bounds that only the rate limit sets today: no maximum of comments per post or of comments per writer under one post. A writer can keep 20 comments in 10 minutes coming under one post for as long as it likes, and every one is reviewed. The reviewer's spend is bounded per account (see "What this gives"), not in all.
-- A bound on everyone's wait while reviews hang. Today the number of accounts bounds it: each hanging review costs a slot for the 30-second timeout, a worker has 10 slots, so enough accounts at the cap of 20 comments that the reviewer hangs on use up the reviewer's time, and every comment then waits. An attacker needs a text the reviewer hangs on. One worker modelled round by round, with the 2-second wait after a round without a verdict, honest comments every 10 seconds, and accounts whose 20 comments all hang and stay waiting:
+- A bound on everyone's wait while reviews hang. Today the number of accounts bounds it: each hanging review costs a slot for the 30-second timeout, a worker has 10 slots, so enough accounts at the cap of 20 comments that the reviewer hangs on use up the reviewer's time, and every comment then waits. An attacker needs a text the reviewer hangs on; comments that fail at once cost a round only its queries. With honest comments every 10 seconds and accounts whose 20 comments all hang and stay waiting, one worker gives the waits below, where q is the time a round's queries take. The rows for 1 and 10 accounts are bounds the README derives; those for 100 and 500 come from a model of one worker, not from a hub:
 
-  | Accounts at the cap, comments hang | Honest wait, median | Honest wait, longest | Honest comments still waiting |
+  | Accounts at the cap, comments hang | Honest wait | Honest comments still waiting | Source |
   |---|---|---|---|
-  | 1 | 2 s | 55 s | none |
-  | 10 | 48 s | 802 s | none |
-  | 100 | 7,938 s | 8,302 s | 824 of 2,158 after 6 hours, growing |
-  | 500 | 33,082 s | 34,208 s | 3,414 of 4,320 after 12 hours |
+  | 1 | at most 62 s plus 2q | none | the bound under "No account stalls another", fewer than 10 accounts with due comments |
+  | 10 | at most 22 rounds, 662 s plus 22q | none | the same bound, 200 hanging comments due before it |
+  | 100 | median 7,800 s, longest 8,260 s | 826 after 6 hours, growing | a model of one worker, round by round |
+  | 500 | median 31,500 s, longest 33,030 s | 3,301 of 4,318 after 12 hours | a model of one worker, round by round |
 
-  No honest comment is used up, and comments are served in the order they became due, so the median and the longest wait lie close together. Without the 2-second wait the reviewer measured nearly the same (7,800 s and 31,500 s medians for 100 and 500 accounts): a round of hanging reviews already takes 30 seconds. What would bound it: a share of the reviewer's time per account, or a budget of review attempts per account, so that each account's hanging comments take at most its share of the slots.
+  No honest comment is used up, and comments are served in the order they became due, so the median and the longest wait lie close together. What would bound it: a share of the reviewer's time per account, or a budget of review attempts per account, so that each account's hanging comments take at most its share of the slots.
 - A deletion spends the sending budget: `DELETE` is in the class `comment_write`, so a writer who deletes 20 comments in 10 minutes cannot send one until the budget refills, one comment every 30 seconds. The deletion of a post spends `post_write` instead and removes the post's comments, see "Bounds per account".
