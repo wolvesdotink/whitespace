@@ -3,7 +3,10 @@
 //! Publishing and deleting are signed and act for the account that signed.
 //! Reading an account's live stories is not signed, as a creator's posts
 //! are not: an unsigned read carries no account or device, so the hub
-//! learns nothing about who reads a story.
+//! learns nothing about who reads a story. Which followed accounts have a
+//! live story is signed, as the following feed is, since the answer
+//! depends on whom the caller follows; it carries no story, and the hub
+//! keeps nothing of it.
 
 use axum::Json;
 use axum::extract::rejection::PathRejection;
@@ -18,8 +21,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AnsweredStanding, AppState, HubDirectory, HubRecordSigner, KeyDirectory,
-    LimitClass, Problem, SignedRequest, limited,
+    AccountStanding, AnsweredStanding, AppState, FollowGraph, HubDirectory, HubRecordSigner,
+    KeyDirectory, LimitClass, Problem, SignedRequest, limited,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::story::SignedStory;
@@ -39,7 +42,9 @@ pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN
 /// The routes, with their rate limit classes: a publication and a deletion
 /// spend the budget of posts, `post_write`, since each verifies a signature
 /// and a publication is signed by the same hub media key; the read is a
-/// public read a viewer makes many of, `post_read`.
+/// public read a viewer makes many of, `post_read`; the followed accounts
+/// with a live story are a read of the follow set the app makes next to
+/// the following feed, `feed`.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(
@@ -47,6 +52,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(put_story, delete_story),
         ))
         .routes(limited(LimitClass::PostRead, routes!(account_stories)))
+        .routes(limited(LimitClass::Feed, routes!(following_stories)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
 }
@@ -108,12 +114,14 @@ pub struct StoryDirectory {
     pub hub_key_certificates: Vec<String>,
 }
 
-/// How the stories of an answer are sorted.
+/// How the stories of an answer, or the accounts by their newest story,
+/// are sorted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StoryOrder {
     /// Newest first by the hub's publication time, and among stories of
-    /// the same second by story id, highest first. Nothing else counts.
+    /// the same second by story id, highest first. A list of accounts
+    /// sorts each account by its newest live story. Nothing else counts.
     NewestFirst,
 }
 
@@ -124,6 +132,26 @@ pub struct StoryPage {
     pub stories: Vec<StoryView>,
     /// The directory answers for every story of the answer.
     pub directory: StoryDirectory,
+    /// How the list is sorted.
+    pub rule: StoryOrder,
+}
+
+/// A followed account with a live story.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FollowedStory {
+    /// The account, 32 lowercase hex digits.
+    pub account: String,
+    /// The story id of the account's newest live story, 66 lowercase hex
+    /// digits, for the app to tell whether the person has opened it.
+    pub newest_story_id: String,
+}
+
+/// The accounts the caller follows that have a live story.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FollowedStories {
+    /// The accounts, in the order of `rule` by their newest live story, at
+    /// most 500.
+    pub accounts: Vec<FollowedStory>,
     /// How the list is sorted.
     pub rule: StoryOrder,
 }
@@ -172,6 +200,10 @@ fn nothing_else(query: bool, body: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn b64(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
@@ -193,6 +225,10 @@ fn hub(state: &AppState) -> Result<&dyn HubDirectory, Failure> {
 
 fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     wired(state.account_standing(), "the app has no account standing")
+}
+
+fn graph(state: &AppState) -> Result<&dyn FollowGraph, Failure> {
+    wired(state.follow_graph(), "the app has no follow graph")
 }
 
 fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
@@ -430,7 +466,7 @@ async fn directory_answers(
     };
     if !stories
         .iter()
-        .all(|story| store::may_serve(key_of(story), story))
+        .all(|story| store::may_serve(key_of(story), &story.account, story.published_at))
     {
         return Ok(None);
     }
@@ -515,4 +551,86 @@ async fn account_stories(
         }
     }
     Err(Failure::Busy)
+}
+
+/// The accounts you follow that have a live story.
+///
+/// Each account the caller follows of which `GET
+/// /stories/by-account/{account}` would serve at least one story by the
+/// same reading of the hub clock, with the story id of the newest of them,
+/// newest first by that story's publication time, and among stories of
+/// the same second by story id, highest first. At most 500. The caller's
+/// own stories are not in it. The answer holds no story: the app reads and
+/// verifies an account's stories by account when the person opens them,
+/// so this answer is a hint. The hub stores nothing about the call.
+#[utoipa::path(
+    get,
+    path = "/following",
+    tag = "stories",
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The followed accounts with a live story, newest story first.", body = FollowedStories),
+        (
+            status = 400,
+            description = "`malformed`: the request has a query or a body. Or the signature \
+                           header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 500,
+            description = "Internal error.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "A database failure.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn following_stories(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<FollowedStories>, Failure> {
+    nothing_else(!signed.query_pairs().is_empty(), signed.body())?;
+    let found = store::following(
+        state.pool(),
+        directory(&state)?,
+        hub(&state)?,
+        graph(&state)?,
+        standing(&state)?,
+        &signed.caller().account(),
+    )
+    .await?;
+    Ok(Json(FollowedStories {
+        accounts: found
+            .iter()
+            .map(|story| FollowedStory {
+                account: hex(story.account.as_bytes()),
+                newest_story_id: story.story_id.to_text(),
+            })
+            .collect(),
+        rule: StoryOrder::NewestFirst,
+    }))
 }

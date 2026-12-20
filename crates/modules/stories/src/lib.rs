@@ -14,8 +14,9 @@
 //!
 //! The module reads key standings and the hub clock through
 //! [`ws_core::KeyDirectory`], account standings through
-//! [`ws_core::AccountStanding`], and the signed directory answers it
-//! serves through [`ws_core::HubDirectory`]. It depends on no other module
+//! [`ws_core::AccountStanding`], whom an account follows through
+//! [`ws_core::FollowGraph`], and the signed directory answers it serves
+//! through [`ws_core::HubDirectory`]. It depends on no other module
 //! crate, reads no other module's tables, publishes no events and keeps
 //! nothing about who read a story. The README holds the routes, the
 //! refusals and the decisions; `src/store.rs` the locks.
@@ -57,9 +58,10 @@ use ws_core::{
 };
 
 pub use routes::{
-    BODY_LIMIT_BYTES, NewStory, StoryDirectory, StoryOrder, StoryPage, StoryPublished, StoryView,
+    BODY_LIMIT_BYTES, FollowedStories, FollowedStory, NewStory, StoryDirectory, StoryOrder,
+    StoryPage, StoryPublished, StoryView,
 };
-pub use store::MAX_LIVE_STORIES;
+pub use store::{MAX_FOLLOWED_WITH_STORIES, MAX_LIVE_STORIES};
 
 /// How long the task that removes ended stories waits between rounds. An
 /// ended story's row stays about this long after its end while the worker

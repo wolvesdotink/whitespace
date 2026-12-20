@@ -1,7 +1,8 @@
 //! Text stories with the real identity and directory modules, on a hub
 //! clock the tests set: a story is published, served with what a viewer
 //! that holds only the hub root key needs to verify it, and stops being
-//! served at its end, whether or not the worker has removed it.
+//! served at its end, whether or not the worker has removed it. A reader
+//! learns which accounts it follows have a live story, by the same rule.
 
 mod common;
 
@@ -61,6 +62,56 @@ async fn live(setup: &Setup, device: &Device) -> Value {
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
     assert_eq!(reply.header("cache-control"), "no-store");
     reply.json()
+}
+
+async fn follow(setup: &Setup, reader: &Device, method: &str, account: &Device) {
+    let path = format!("/social/following/{}", hex(account.account.as_bytes()));
+    let reply = setup.call(reader, method, &path).await;
+    assert!(reply.status.is_success(), "{:?}", reply.body);
+}
+
+/// The `(account, newest_story_id)` pairs of `reader`'s row, in order.
+async fn row(setup: &Setup, reader: &Device) -> Vec<(String, String)> {
+    let reply = setup.call(reader, "GET", "/stories/following").await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    assert_eq!(reply.header("cache-control"), "no-store");
+    let body = reply.json();
+    let mut members: Vec<&str> = body
+        .as_object()
+        .into_iter()
+        .flat_map(|object| object.keys().map(String::as_str))
+        .collect();
+    members.sort_unstable();
+    assert_eq!(members, ["accounts", "rule"]);
+    assert_eq!(body["rule"], "newest_first");
+    body["accounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            assert_eq!(entry.as_object().map(serde_json::Map::len), Some(2));
+            let text = |key: &str| entry[key].as_str().unwrap_or_default().to_owned();
+            (text("account"), text("newest_story_id"))
+        })
+        .collect()
+}
+
+/// `reader`'s row, which must hold exactly the accounts of `followed`, the
+/// accounts `reader` follows, whose read by account serves a story, each
+/// with the first story that read serves.
+async fn row_agrees(setup: &Setup, reader: &Device, followed: &[&Device]) -> Vec<(String, String)> {
+    let row = row(setup, reader).await;
+    let accounts: Vec<String> = followed
+        .iter()
+        .map(|device| hex(device.account.as_bytes()))
+        .collect();
+    for (device, account) in followed.iter().zip(&accounts) {
+        let served = ids(&live(setup, device).await).into_iter().next();
+        let shown = row.iter().find(|(a, _)| a == account).map(|(_, id)| id);
+        assert_eq!(shown, served.as_ref(), "{account}");
+    }
+    assert!(row.iter().all(|(a, _)| accounts.contains(a)), "{row:?}");
+    row
 }
 
 fn ids(page: &Value) -> Vec<String> {
@@ -340,4 +391,123 @@ async fn the_hub_refuses_what_section_10_refuses(pool: PgPool) {
             "{path}"
         );
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_row_holds_the_followed_accounts_with_a_live_story_by_the_newest(pool: PgPool) {
+    let (setup, clock) = start(pool).await;
+    let reader = setup.device().await;
+    let quill = setup.device().await;
+    let wren = setup.device().await;
+    let moss = setup.device().await;
+    let stranger = setup.device().await;
+    let entry = |device: &Device, story: &str| (hex(device.account.as_bytes()), story.to_owned());
+    let at = setup.now().as_secs();
+    let story = async |device: &Device, after: u64, words: &str| {
+        clock.set(at + after);
+        let envelope = text(device, at + after, words);
+        let reply = put(&setup, device, &envelope).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        id(&envelope)
+    };
+    let quill_first = story(&quill, 0, "Morning.").await;
+    story(&wren, 10, "Noon.").await;
+    let quill_newest = story(&quill, 20, "Evening.").await;
+    let wren_newest = story(&wren, 20, "Also evening.").await;
+    story(&stranger, 30, "Not followed.").await;
+    story(&reader, 30, "My own.").await;
+    assert_eq!(row_agrees(&setup, &reader, &[]).await, []);
+    let all = [&quill, &wren, &moss];
+    for device in all {
+        follow(&setup, &reader, "PUT", device).await;
+    }
+
+    // Newest story first, and in one second the higher story id first.
+    let mut evening = [entry(&quill, &quill_newest), entry(&wren, &wren_newest)];
+    evening.sort_by(|a, b| b.1.cmp(&a.1));
+    assert_eq!(row_agrees(&setup, &reader, &all).await, evening);
+
+    // A deleted story leaves, and the account's older story takes its place.
+    let path = format!("/stories/{quill_newest}");
+    let deleted = setup.call(&quill, "DELETE", &path).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
+    let quill_now = entry(&quill, &quill_first);
+    let wren_now = entry(&wren, &wren_newest);
+    assert_eq!(
+        row_agrees(&setup, &reader, &all).await,
+        [wren_now.clone(), quill_now.clone()]
+    );
+
+    // A newest story withheld by a revocation in its second leaves the
+    // account with its older story, as the read by account does.
+    let kept = story(&moss, 40, "Before the revocation.").await;
+    story(&moss, 41, "In the second of the revocation.").await;
+    setup.revoke(&moss).await;
+    let moss_now = entry(&moss, &kept);
+    assert_eq!(
+        row_agrees(&setup, &reader, &all).await,
+        [moss_now.clone(), wren_now.clone(), quill_now.clone()]
+    );
+
+    // A story ends for the row in the second it ends for the read.
+    clock.set(at + DAY - 1);
+    assert_eq!(
+        row_agrees(&setup, &reader, &all).await,
+        [moss_now.clone(), wren_now.clone(), quill_now]
+    );
+    clock.set(at + DAY);
+    assert_eq!(
+        row_agrees(&setup, &reader, &all).await,
+        [moss_now.clone(), wren_now]
+    );
+
+    // An unfollowed account leaves.
+    follow(&setup, &reader, "DELETE", &wren).await;
+    assert_eq!(
+        row_agrees(&setup, &reader, &[&quill, &moss]).await,
+        [moss_now]
+    );
+
+    // The refusals of the feed's route for the same causes.
+    let path = "/stories/following";
+    let unsigned = setup.send(request("GET", path, String::new(), None)).await;
+    assert_eq!(
+        unsigned.status,
+        StatusCode::UNAUTHORIZED,
+        "{:?}",
+        unsigned.body
+    );
+    for (label, target, body) in [
+        ("a query", "/stories/following?limit=1", ""),
+        ("a body", path, "{}"),
+    ] {
+        let reply = setup.send(setup.signed(&reader, "GET", target, body)).await;
+        assert_eq!(
+            reply.assert_problem(StatusCode::BAD_REQUEST)["code"],
+            "malformed",
+            "{label}"
+        );
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_row_holds_at_most_its_cap_of_accounts(pool: PgPool) {
+    let (setup, clock) = start(pool).await;
+    let reader = setup.device().await;
+    let at = setup.now().as_secs();
+    let mut newest = Vec::new();
+    for n in 0..=ws_stories::MAX_FOLLOWED_WITH_STORIES as u64 {
+        let device = setup.device().await;
+        clock.set(at + n);
+        let envelope = text(&device, at + n, "Hello.");
+        assert_eq!(
+            put(&setup, &device, &envelope).await.status,
+            StatusCode::CREATED
+        );
+        follow(&setup, &reader, "PUT", &device).await;
+        newest.push((hex(device.account.as_bytes()), id(&envelope)));
+    }
+    newest.reverse();
+    newest.truncate(ws_stories::MAX_FOLLOWED_WITH_STORIES);
+    assert_eq!(row(&setup, &reader).await, newest);
 }
