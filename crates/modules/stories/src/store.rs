@@ -1,8 +1,8 @@
 //! The module's records: each story the hub published, until it ends.
 //! Every query of the schema `stories` lives here. Another module's
 //! records are read only through the [`KeyDirectory`], the
-//! [`HubDirectory`] and the [`AccountStanding`] of `ws-core`, on the same
-//! connection.
+//! [`HubDirectory`], the [`AccountStanding`] and the [`FollowGraph`] of
+//! `ws-core`, on the same connection.
 //!
 //! # Locks
 //!
@@ -33,9 +33,12 @@
 //! read compares E with a reading of the hub clock and serves only stories
 //! before it, so serving never depends on [`remove_ended`] having run.
 
+use std::collections::{HashMap, HashSet};
+
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, DeviceKeyRecord, HubDirectory, HubRecordSigner, KeyDirectory, Standing,
+    AccountStanding, DeviceKeyRecord, FollowGraph, HubDirectory, HubRecordSigner, KeyDirectory,
+    Standing,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::STORY_LIFETIME_SECS;
@@ -277,6 +280,10 @@ fn media_key_of(record: &[u8]) -> Result<KeyId, Failure> {
         .map_err(|_| Failure::Internal("a stored publication record does not parse"))
 }
 
+fn account_deleted() -> Failure {
+    Failure::refuse(Code::AccountDeleted, "The hub deleted this account.")
+}
+
 /// Deletes the story `story_id` of `account` (section 5 of the stories
 /// protocol, as posts section 5.3). Deleting a deleted story succeeds.
 ///
@@ -295,10 +302,7 @@ pub(crate) async fn delete(
     lock_story(&mut tx, story_id).await?;
     let standings = standing.lock_standing(&mut tx, &[account]).await?;
     if standings.contains(&Standing::Deleted) {
-        return Err(Failure::refuse(
-            Code::AccountDeleted,
-            "The hub deleted this account.",
-        ));
+        return Err(account_deleted());
     }
     let owner: Option<Vec<u8>> =
         sqlx::query_scalar("SELECT account FROM stories.stories WHERE story_id = $1")
@@ -323,79 +327,219 @@ pub(crate) async fn delete(
     Ok(())
 }
 
-/// A live story as [`live`] selects it: the story id, P, the envelope,
-/// its signer's key id and the record.
-type LiveRow = (Vec<u8>, i64, Vec<u8>, Vec<u8>, Vec<u8>);
+/// What decides whether the hub serves a story: its id, its account, P
+/// and its signer's key id.
+#[derive(Debug, Clone)]
+pub(crate) struct Live {
+    pub(crate) story_id: ContentId,
+    pub(crate) account: AccountId,
+    pub(crate) published_at: UnixTime,
+    pub(crate) signer_key_id: KeyId,
+}
+
+/// Opens a read of one snapshot that writes nothing.
+async fn begin_snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// A row as [`unended`] selects it: the story id, the account, P and the
+/// signer's key id.
+type LiveRow = (Vec<u8>, Vec<u8>, i64, Vec<u8>);
+
+/// The stories of `accounts` that are not deleted and not ended at `now`,
+/// at most `per_account` of each account, newest first: by P, and in one
+/// second by story id, highest first. One read of `stories_by_account`
+/// per account, which stops after `per_account` rows.
+async fn unended(
+    conn: &mut PgConnection,
+    accounts: &[AccountId],
+    now: UnixTime,
+    per_account: i64,
+) -> Result<Vec<Live>, Failure> {
+    let accounts: Vec<&[u8]> = accounts.iter().map(|a| &a.as_bytes()[..]).collect();
+    let rows: Vec<LiveRow> = sqlx::query_as(
+        "SELECT s.story_id, s.account, s.published_at, s.signer_key_id
+         FROM unnest($1::bytea[]) AS f(account)
+         CROSS JOIN LATERAL (
+             SELECT story_id, account, published_at, signer_key_id
+             FROM stories.stories
+             WHERE account = f.account AND NOT deleted AND published_at > $2
+             ORDER BY published_at DESC, story_id DESC
+             LIMIT $3) AS s
+         ORDER BY s.published_at DESC, s.story_id DESC",
+    )
+    .bind(&accounts)
+    .bind(ended_by(now)?)
+    .bind(per_account)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(story_id, account, published_at, signer)| {
+            Ok(Live {
+                story_id: ContentId::from_bytes(&story_id)
+                    .map_err(|_| Failure::Internal("a story id that does not parse"))?,
+                account: <[u8; 16]>::try_from(account.as_slice())
+                    .map(AccountId::from_bytes)
+                    .map_err(|_| Failure::Internal("an account id of the wrong length"))?,
+                published_at: time_from_db(published_at)?,
+                signer_key_id: <[u8; 32]>::try_from(signer.as_slice())
+                    .map(KeyId::from_bytes)
+                    .map_err(|_| Failure::Internal("a key id of the wrong length"))?,
+            })
+        })
+        .collect()
+}
+
+/// The stories of `stories` the hub may serve by [`may_serve`]: their
+/// signing key acts for their account, has no revocation recorded at or
+/// before P, and no hub key certificate names it. The deletion of an
+/// account removes its keys in its transaction, so from its commit no
+/// story of the account passes, also before the erasure has run.
+async fn servable(
+    conn: &mut PgConnection,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
+    mut stories: Vec<Live>,
+) -> Result<Vec<Live>, Failure> {
+    let mut signers: Vec<KeyId> = stories.iter().map(|s| s.signer_key_id).collect();
+    signers.sort_unstable();
+    signers.dedup();
+    let standings = directory.device_keys(conn, &signers).await?;
+    let hub_keys = hub.certified_hub_keys(&signers);
+    stories.retain(|story| {
+        may_serve(
+            standings
+                .iter()
+                .find(|(key, _)| *key == story.signer_key_id && !hub_keys.contains(key))
+                .map(|(_, record)| (&record.account, record.revoked_at)),
+            &story.account,
+            story.published_at,
+        )
+    });
+    Ok(stories)
+}
 
 /// The live stories of `account`, newest first, at most
-/// [`MAX_LIVE_STORIES`]: not deleted, published less than 86400 seconds
-/// before the hub clock, signed by a key that acts for the account and has
-/// no revocation recorded at or before its receipt time, and which no hub
-/// key certificate names. One snapshot. The deletion of an account
-/// removes its keys in its transaction, so from its commit no read serves
-/// the account's stories, also before the erasure has run.
+/// [`MAX_LIVE_STORIES`]: of the newest stories that are not deleted and
+/// not ended by the hub clock, those [`servable`] keeps. One snapshot.
 pub(crate) async fn live(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     account: AccountId,
 ) -> Result<Vec<Served>, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = begin_snapshot(pool).await?;
     let now = directory.peek_hub_clock(&mut tx).await?;
-    let rows: Vec<LiveRow> = sqlx::query_as(
-        "SELECT story_id, published_at, envelope, signer_key_id, record
-         FROM stories.stories
-         WHERE account = $1 AND NOT deleted AND published_at > $2
-         ORDER BY published_at DESC, story_id DESC
-         LIMIT $3",
+    let stories = unended(&mut tx, &[account], now, MAX_LIVE_STORIES).await?;
+    let stories = servable(&mut tx, directory, hub, stories).await?;
+    let ids: Vec<Vec<u8>> = stories
+        .iter()
+        .map(|s| s.story_id.to_bytes().to_vec())
+        .collect();
+    let bodies: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT story_id, envelope, record FROM stories.stories WHERE story_id = ANY($1)",
     )
-    .bind(&account.as_bytes()[..])
-    .bind(ended_by(now)?)
-    .bind(MAX_LIVE_STORIES)
+    .bind(&ids)
     .fetch_all(&mut *tx)
     .await?;
-    let mut served = Vec::with_capacity(rows.len());
-    for (story_id, published_at, envelope, signer, record) in rows {
-        served.push(Served {
-            story_id: ContentId::from_bytes(&story_id)
-                .map_err(|_| Failure::Internal("a story id that does not parse"))?,
-            media_key_id: media_key_of(&record)?,
-            envelope,
-            record,
-            account,
-            published_at: time_from_db(published_at)?,
-            signer_key_id: <[u8; 32]>::try_from(signer.as_slice())
-                .map(KeyId::from_bytes)
-                .map_err(|_| Failure::Internal("a key id of the wrong length"))?,
-        });
-    }
-    let mut signers: Vec<KeyId> = served.iter().map(|s| s.signer_key_id).collect();
-    signers.sort_unstable();
-    signers.dedup();
-    let standings = directory.device_keys(&mut tx, &signers).await?;
-    let hub_keys = hub.certified_hub_keys(&signers);
     tx.commit().await?;
-    served.retain(|story| {
-        may_serve(
-            standings
-                .iter()
-                .find(|(key, _)| *key == story.signer_key_id && !hub_keys.contains(key))
-                .map(|(_, record)| (&record.account, record.revoked_at)),
-            story,
-        )
-    });
-    Ok(served)
+    let mut bodies: HashMap<Vec<u8>, (Vec<u8>, Vec<u8>)> = bodies
+        .into_iter()
+        .map(|(id, envelope, record)| (id, (envelope, record)))
+        .collect();
+    stories
+        .into_iter()
+        .map(|story| {
+            let (envelope, record) = bodies
+                .remove(&story.story_id.to_bytes()[..])
+                .ok_or(Failure::Internal("a live story without its envelope"))?;
+            Ok(Served {
+                story_id: story.story_id,
+                media_key_id: media_key_of(&record)?,
+                envelope,
+                record,
+                account: story.account,
+                published_at: story.published_at,
+                signer_key_id: story.signer_key_id,
+            })
+        })
+        .collect()
 }
 
-/// Whether the hub may serve `story`, given the account and revocation
-/// time of its signing key: the key acts for the story's account and no
-/// revocation is recorded at or before its receipt time, which is P.
-pub(crate) fn may_serve(key: Option<(&AccountId, Option<UnixTime>)>, story: &Served) -> bool {
-    key.is_some_and(|(account, revoked_at)| {
-        *account == story.account && revoked_at.is_none_or(|r| r > story.published_at)
+/// How many accounts one answer of [`following`] holds at most. With 3000
+/// followed accounts, more would need one in six of them to have posted a
+/// story in the last 24 hours, and the row is scrolled by hand.
+pub const MAX_FOLLOWED_WITH_STORIES: usize = 500;
+
+/// The newest live story of each account `reader` follows that has one,
+/// newest first by P and in one second by story id, highest first, at
+/// most [`MAX_FOLLOWED_WITH_STORIES`]. An account is in it exactly when
+/// [`live`] would serve it a story in the same snapshot, and its story is
+/// the first that [`live`] would serve. One snapshot, which writes
+/// nothing.
+///
+/// # Errors
+///
+/// `account_deleted` if the hub deleted `reader`.
+pub(crate) async fn following(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
+    graph: &dyn FollowGraph,
+    standing: &dyn AccountStanding,
+    reader: &AccountId,
+) -> Result<Vec<Live>, Failure> {
+    let mut tx = begin_snapshot(pool).await?;
+    if !standing
+        .deleted(&mut tx, std::slice::from_ref(reader))
+        .await?
+        .is_empty()
+    {
+        return Err(account_deleted());
+    }
+    let follows = graph.following(&mut tx, reader).await?;
+    let now = directory.peek_hub_clock(&mut tx).await?;
+    let newest = unended(&mut tx, &follows, now, 1).await?;
+    let mut found = servable(&mut tx, directory, hub, newest.clone()).await?;
+    let mut shown: HashSet<AccountId> = found.iter().map(|s| s.account).collect();
+    // An account whose newest story is withheld may have an older one that
+    // [`live`] serves: read those accounts as it reads them.
+    let withheld: Vec<AccountId> = newest
+        .iter()
+        .map(|s| s.account)
+        .filter(|account| !shown.contains(account))
+        .collect();
+    if !withheld.is_empty() {
+        let older = unended(&mut tx, &withheld, now, MAX_LIVE_STORIES).await?;
+        for story in servable(&mut tx, directory, hub, older).await? {
+            if shown.insert(story.account) {
+                found.push(story);
+            }
+        }
+    }
+    tx.commit().await?;
+    found.sort_by(|a, b| {
+        (b.published_at, b.story_id.to_bytes()).cmp(&(a.published_at, a.story_id.to_bytes()))
+    });
+    found.truncate(MAX_FOLLOWED_WITH_STORIES);
+    Ok(found)
+}
+
+/// Whether the hub may serve a story of `account` published at
+/// `published_at`, given the account and revocation time of its signing
+/// key: the key acts for the story's account and no revocation is
+/// recorded at or before its receipt time, which is P.
+pub(crate) fn may_serve(
+    key: Option<(&AccountId, Option<UnixTime>)>,
+    account: &AccountId,
+    published_at: UnixTime,
+) -> bool {
+    key.is_some_and(|(key_account, revoked_at)| {
+        key_account == account && revoked_at.is_none_or(|r| r > published_at)
     })
 }
 

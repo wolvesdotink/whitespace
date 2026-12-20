@@ -643,6 +643,11 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     let status = setup.send(get(&deletion_path(gone))).await;
     assert_status(&status, StatusCode::NOT_FOUND);
     assert_eq!(status.header("cache-control"), "no-store");
+    let row = setup.call(other, "GET", "/stories/following").await;
+    assert_eq!(
+        row.json()["accounts"][0]["account"],
+        hex(gone.account.as_bytes())
+    );
 
     let reply = setup
         .send(request(
@@ -672,6 +677,12 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     let path = format!("/stories/by-account/{}", hex(gone.account.as_bytes()));
     let stories = setup.send(get(&path)).await;
     assert_eq!(stories.json()["stories"], json!([]));
+    let row = setup.call(other, "GET", "/stories/following").await;
+    assert_eq!(row.json()["accounts"], json!([]));
+    assert_status(
+        &setup.call(gone, "GET", "/stories/following").await,
+        StatusCode::UNAUTHORIZED,
+    );
     let followers = setup.call(other, "GET", "/social/followers").await;
     assert_status(&followers, StatusCode::OK);
     assert_eq!(followers.json()["accounts"], json!([]));
