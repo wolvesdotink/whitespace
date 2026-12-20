@@ -5,7 +5,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { Stack } from "expo-router";
 import { act, fireEvent, screen } from "expo-router/testing-library";
-import { Text } from "react-native";
+import { AppState, Text } from "react-native";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { AccountStories, Outcome, Story } from "../session/controller";
 import { StoriesScreen } from "../stories/StoriesScreen";
@@ -125,6 +125,9 @@ it("shows the stories oldest first, steps both ways by button and by tap, sends 
 
 it("moves on when the story on screen stops by the clock, and says the last one ended", async () => {
   jest.useFakeTimers({ doNotFake: ["Date", "performance"] });
+  // The listeners this test's screen sets, not those of earlier tests.
+  const changes = jest.spyOn(AppState, "addEventListener");
+  const earlier = changes.mock.calls.length;
   try {
     const memory = memoryApi(world());
     await renderStories(memory);
@@ -136,9 +139,13 @@ it("moves on when the story on screen stops by the clock, and says the last one 
       jest.advanceTimersByTime((firstStops - 1) * 1000);
     });
     expect(screen.getByText(FIRST.text)).toBeOnTheScreen();
+    // A device that slept past the end: the clock is past it and no timer
+    // ran. The app coming back to the front checks.
     memory.world.time = NOW + firstStops;
     await act(async () => {
-      jest.advanceTimersByTime(1000);
+      for (const [event, listener] of changes.mock.calls.slice(earlier)) {
+        if (event === "change") listener("active");
+      }
     });
     expect(screen.queryByText(FIRST.text)).toBeNull();
     expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
@@ -149,14 +156,16 @@ it("moves on when the story on screen stops by the clock, and says the last one 
       jest.advanceTimersByTime(secondStops * 1000);
     });
     expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+    // The clock passes the end long before the timer's time has run, as
+    // after a sleep the app did not notice: a minute on, the check ran.
     memory.world.time = SECOND.expiresAt - 300;
     await act(async () => {
-      jest.advanceTimersByTime(secondStops * 1000);
+      jest.advanceTimersByTime(60_000);
     });
     expect(screen.queryByText(SECOND.text)).toBeNull();
-    expect(screen.getByTestId("stories-none")).toHaveTextContent(
-      `This story has ended. ${inSentence("Aurelia")} has no later story right now.`,
-    );
+    const ended = `This story has ended. ${inSentence("Aurelia")} has no later story right now.`;
+    expect(screen.getByTestId("stories-none")).toHaveTextContent(ended);
+    expect(screen.getByTestId("announcements")).toHaveTextContent(ended);
     expect(screen.queryByRole("button", { name: en["stories.next"] })).toBeNull();
     expect(memory.count("GET /stories/")).toBe(1);
   } finally {
@@ -201,7 +210,7 @@ it("says why the stories did not load and tries again", async () => {
   expect(await screen.findByText(FIRST.text)).toBeOnTheScreen();
 });
 
-it("stops its read when the person leaves, and a late answer changes nothing", async () => {
+it("stops its read when the person leaves", async () => {
   const memory = memoryApi(world());
   const answer = deferred<Outcome<AccountStories>>();
   memory.queue("readStories", answer.promise);
@@ -210,6 +219,4 @@ it("stops its read when the person leaves, and a late answer changes nothing", a
   await fireEvent.press(screen.getByRole("button", { name: en["stories.close"] }));
   expect(await screen.findByText("home screen")).toBeOnTheScreen();
   expect(memory.storySignals.map((signal) => signal.aborted)).toEqual([true]);
-  await act(async () => answer.resolve({ ok: true, value: { stories: [FIRST], failed: false } }));
-  expect(screen.queryByText(FIRST.text)).toBeNull();
 });

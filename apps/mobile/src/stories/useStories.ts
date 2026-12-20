@@ -1,12 +1,18 @@
 import { useEffect, useState } from "react";
+import { AppState } from "react-native";
 import { type AccountApi, type Story, storyStopsAt } from "../session/controller";
+
+/** The longest time between two checks of which stories still show. */
+const LONGEST_WAIT_MS = 60_000;
 
 /**
  * The stories of `stories` that still show by `api.storyTime`, in their
  * order. The screen draws again when the first of them stops, also while
  * it is on screen, so no ended story stays. A device clock that is behind
  * at that moment only moves the check on: it runs again when the clock
- * has caught up.
+ * has caught up. A timer stands still while the device sleeps, so the
+ * check also runs when the app comes back to the front, and at the latest
+ * a minute after the last one.
  */
 export function useShownStories(api: AccountApi, stories: readonly Story[]): readonly Story[] {
   const [check, setCheck] = useState(0);
@@ -16,8 +22,15 @@ export function useShownStories(api: AccountApi, stories: readonly Story[]): rea
   // biome-ignore lint/correctness/useExhaustiveDependencies: `check` schedules the next check.
   useEffect(() => {
     if (!Number.isFinite(next)) return;
-    const timer = setTimeout(() => setCheck((n) => n + 1), (next - time) * 1000);
-    return () => clearTimeout(timer);
+    const again = () => setCheck((n) => n + 1);
+    const timer = setTimeout(again, Math.min((next - time) * 1000, LONGEST_WAIT_MS));
+    const awake = AppState.addEventListener("change", (state) => {
+      if (state === "active") again();
+    });
+    return () => {
+      clearTimeout(timer);
+      awake.remove();
+    };
   }, [next, time, check]);
   return shown;
 }

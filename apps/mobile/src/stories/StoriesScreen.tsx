@@ -85,7 +85,10 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
       ? shown[0]
       : shown.find((candidate) => candidate.id === chosen || all.indexOf(candidate) > at);
   const index = story === undefined ? -1 : shown.indexOf(story);
-  const ended = read.kind === "ready" && story === undefined && chosen !== null;
+  // The account's name once the last story stopped on screen.
+  const endedFor =
+    read.kind === "ready" && story === undefined && chosen !== null ? read.name : null;
+  const ended = endedFor !== null;
 
   // The first story becomes the chosen one, so its end is noticed too. A
   // story that stopped on screen gives way to the next, and says so.
@@ -95,10 +98,13 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
     setChosen(shownId);
     if (chosen !== null) announcer.say("stories.endedNext");
   }, [shownId, chosen, announcer]);
-  // The buttons left with the last story; its sentence and Close stay.
+  // The buttons left with the last story; its sentence and Close stay,
+  // and the sentence is said.
   useEffect(() => {
-    if (ended) refocus(close.current);
-  }, [ended]);
+    if (endedFor === null) return;
+    refocus(close.current);
+    announcer.say("stories.ended", { name: isolate(endedFor) });
+  }, [endedFor, announcer]);
 
   const go = (step: 1 | -1, button = false) => {
     const target = shown[index + step];
@@ -142,7 +148,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
     case "ready":
       body =
         story === undefined ? (
-          <Text aria-live="polite" testID="stories-none">
+          <Text testID="stories-none">
             {intl.formatMessage(
               { id: ended ? "stories.ended" : "stories.none" },
               { name: isolate(read.name) },
