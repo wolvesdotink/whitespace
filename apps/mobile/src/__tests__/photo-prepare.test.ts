@@ -1,0 +1,134 @@
+// From a picked file to the copy the composer publishes: each kind of
+// refused file is refused before a decoder sees it, and a copy is accepted
+// only when the encoder wrote exactly the crop asked for, as a JPEG.
+
+import { png, pngClaiming } from "@whitespace/crypto/test-png";
+import type { Crop } from "../photos/plan";
+import { type PhotoEncoder, type PhotoTools, preparePhoto } from "../photos/prepare";
+
+const contentId = (data: Uint8Array) => `id-${data.length}-${data[data.length - 1] ?? 0}`;
+
+/** An encoder that records what it got and writes what `write` makes of the crop. */
+function encoder(write: (crop: Crop) => { bytes: Uint8Array; width: number; height: number }) {
+  const got: { mediaType: string; size: number }[] = [];
+  const released: number[] = [];
+  const encode: PhotoEncoder = async (source, mediaType, crop) => {
+    got.push({ mediaType, size: source.size });
+    const asked = crop(400, 300);
+    const out = write(asked);
+    return {
+      blob: new Blob([out.bytes]),
+      width: out.width,
+      height: out.height,
+      uri: "memory:copy",
+      release: () => released.push(1),
+    };
+  };
+  return { tools: { encode, contentId } satisfies PhotoTools, got, released };
+}
+
+const JPEG_START = [0xff, 0xd8, 0xff, 0xe0];
+const asJpeg = (crop: Crop) => ({
+  bytes: Uint8Array.of(...JPEG_START, 1, 2, 3),
+  width: crop.outWidth,
+  height: crop.outHeight,
+});
+
+describe("a picked file", () => {
+  it("becomes a JPEG copy in the nearest frame, named by the copy's own bytes", async () => {
+    const { tools, got } = encoder(asJpeg);
+    const prep = await preparePhoto(new Blob([png(400, 300, 1)]), null, tools);
+    expect(prep).toMatchObject({
+      ok: true,
+      photo: { mediaType: "image/jpeg", width: 400, height: 300, aspect: 5, size: 7 },
+    });
+    expect(prep.ok && prep.photo.contentId).toBe(contentId(Uint8Array.of(...JPEG_START, 1, 2, 3)));
+    expect(got).toEqual([{ mediaType: "image/png", size: png(400, 300, 1).length }]);
+  });
+
+  it("takes the frame the person chose", async () => {
+    const { tools } = encoder(asJpeg);
+    const prep = await preparePhoto(new Blob([png(400, 300, 1)]), 1, tools);
+    expect(prep).toMatchObject({ ok: true, photo: { aspect: 1, width: 300, height: 300 } });
+  });
+});
+
+describe("a refused file", () => {
+  it.each([
+    ["text", new Blob(["Not a photo at all"]), { kind: "not_image" }],
+    ["a GIF", new Blob(["GIF89a........"]), { kind: "format", format: "GIF" }],
+    [
+      "an SVG",
+      new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>']),
+      { kind: "format", format: "SVG" },
+    ],
+    [
+      "a HEIC",
+      new Blob([Uint8Array.of(0, 0, 0, 24), "ftypheic...."]),
+      { kind: "format", format: "HEIC" },
+    ],
+    [
+      "a PNG that states more pixels than the hub scans",
+      new Blob([pngClaiming(9000, 9000)]),
+      {
+        kind: "too_large",
+      },
+    ],
+    ["a PNG without a header", new Blob([png(4, 4, 1).subarray(0, 12)]), { kind: "undecodable" }],
+  ] as const)("is refused as %s and no decoder sees it", async (_, file, refusal) => {
+    const { tools, got } = encoder(asJpeg);
+    expect(await preparePhoto(file, null, tools)).toEqual({ ok: false, refusal });
+    expect(got).toEqual([]);
+  });
+
+  it("is refused unread when it is larger than the hub scans", async () => {
+    const { tools, got } = encoder(asJpeg);
+    const head = png(4, 4, 1);
+    const huge = new Blob([head, new ArrayBuffer(64 * 2 ** 20)]);
+    expect(await preparePhoto(huge, null, tools)).toEqual({
+      ok: false,
+      refusal: { kind: "too_large" },
+    });
+    expect(got).toEqual([]);
+  });
+
+  it("is refused when the platform cannot decode it", async () => {
+    const tools: PhotoTools = { encode: async () => null, contentId };
+    expect(await preparePhoto(new Blob([png(4, 4, 1)]), null, tools)).toEqual({
+      ok: false,
+      refusal: { kind: "undecodable" },
+    });
+  });
+});
+
+describe("a copy the encoder got wrong", () => {
+  it.each([
+    ["another size than the crop", (crop: Crop) => ({ ...asJpeg(crop), width: crop.outWidth + 1 })],
+    ["a PNG", (crop: Crop) => ({ ...asJpeg(crop), bytes: png(crop.outWidth, crop.outHeight, 1) })],
+  ])("is refused and freed: %s", async (_, write) => {
+    const { tools, released } = encoder(write);
+    expect(await preparePhoto(new Blob([png(400, 300, 1)]), null, tools)).toEqual({
+      ok: false,
+      refusal: { kind: "undecodable" },
+    });
+    expect(released).toEqual([1]);
+  });
+
+  it("is refused when the encoder never asked for the crop", async () => {
+    const released: number[] = [];
+    const tools: PhotoTools = {
+      encode: async () => ({
+        blob: new Blob([Uint8Array.of(...JPEG_START)]),
+        width: 400,
+        height: 300,
+        uri: "memory:copy",
+        release: () => released.push(1),
+      }),
+      contentId,
+    };
+    expect(await preparePhoto(new Blob([png(400, 300, 1)]), null, tools)).toMatchObject({
+      ok: false,
+    });
+    expect(released).toEqual([1]);
+  });
+});
