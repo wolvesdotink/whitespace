@@ -1,5 +1,6 @@
-//! Reading, deleting, rotating the hub media key, the outbox, the API
-//! description, and the rule that no answer holds a count.
+//! Reading, deleting, withholding for a moderation decision, rotating the
+//! hub media key, the outbox, the API description, and the rule that no
+//! answer holds a count.
 
 mod common;
 
@@ -8,7 +9,10 @@ use axum::http::StatusCode;
 use common::*;
 use serde_json::Value;
 use sqlx::PgPool;
-use ws_posts::Code;
+use ws_core::{PostRemoved, PublishedPosts};
+use ws_posts::{Code, PostsRecords};
+use ws_protocol::ContentId;
+use ws_protocol::post::AspectRatio;
 
 #[sqlx::test(migrations = false)]
 async fn unknown_and_deleted_posts_read_the_same(pool: PgPool) {
@@ -155,6 +159,94 @@ async fn a_post_is_deleted_by_its_own_account_only(pool: PgPool) {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(kept, (true, None, None));
+}
+
+/// Delivers `moderation.post_removed` for the post `id` of `creator`, in
+/// the case `case`, through the outbox.
+async fn remove(site: &Site, case: [u8; 16], id: &str, creator: &Creator) {
+    let event = PostRemoved {
+        case_id: case.iter().map(|b| format!("{b:02x}")).collect(),
+        post_id: id.to_owned(),
+        account: id_of(creator),
+    };
+    let mut tx = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    ws_core::publish(&mut tx, &event)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    site.run_outbox().await;
+}
+
+/// A moderator's removal withholds a post from every route and from the
+/// modules that ask for published posts, as a deletion would, and the hub
+/// keeps the post with its manifest. A second delivery changes nothing.
+#[sqlx::test(migrations = false)]
+async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    let reader = account(2);
+    site.follow(reader, quill.account).await;
+    let images = [Image::new(1, 1200, 1500)];
+    let manifest = quill.manifest(&images);
+    let manifest_id = site.accept_manifest(&quill, &manifest, &images).await;
+    let envelope = quill.image_post(
+        &manifest,
+        vec![images[0].block(AspectRatio::Portrait4x5, "")],
+    );
+    let id = post_id(&envelope);
+    site.publish(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let post = ContentId::from_text(&id).unwrap_or_else(|err| panic!("{err}"));
+    let published = || async {
+        let mut tx = site
+            .pool
+            .begin()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let locked = PostsRecords.lock_post(&mut tx, &post).await.ok().flatten();
+        let listed = PostsRecords
+            .post_accounts(&mut tx, &[post])
+            .await
+            .unwrap_or_default();
+        tx.rollback().await.unwrap_or_else(|err| panic!("{err}"));
+        (locked, listed.len())
+    };
+    assert_eq!(published().await, (Some(quill.account), 1));
+
+    for case in [[1; 16], [2; 16]] {
+        remove(&site, case, &id, &quill).await;
+        site.read(&id)
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+        assert!(
+            site.account_page(quill.account, "")
+                .await
+                .post_ids()
+                .is_empty()
+        );
+        assert!(site.feed(reader, "").await.post_ids().is_empty());
+        assert_eq!(published().await, (None, 0));
+        // To its author too it looks deleted, and it stays as it is.
+        site.delete(quill.account, &id)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        site.publish(&quill, &envelope)
+            .await
+            .assert_refused(StatusCode::CONFLICT, "post_deleted");
+        assert!(!site.delete_manifest(&manifest_id).await);
+        let kept: (bool, Option<Vec<u8>>, bool) =
+            sqlx::query_as("SELECT deleted, withheld_by, envelope IS NOT NULL FROM posts.posts")
+                .fetch_one(&site.pool)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(kept, (false, Some(vec![1; 16]), true));
+    }
+    assert_eq!(site.events("posts.post_deleted").await, 0);
 }
 
 #[sqlx::test(migrations = false)]

@@ -140,8 +140,9 @@
 //! creator's list is public, as posts are in version 1 of the protocol,
 //! and a list can be walked to the end, so the number of an account's
 //! public posts is not secret. The feed is the caller's own. A post that
-//! was never published, one that was deleted, and one whose signing key
-//! was revoked at or before its receipt time all read as `post_not_found`.
+//! was never published, one that was deleted, one withheld for a
+//! moderation decision, and one whose signing key was revoked at or before
+//! its receipt time all read as `post_not_found`.
 //!
 //! # Answers
 //!
@@ -158,6 +159,14 @@
 //! `posts.post_deleted` through the outbox, in the same transaction, see
 //! [`events`]. A retry, a second deletion, and a refused or failed request
 //! publish nothing.
+//!
+//! # Withheld posts
+//!
+//! The handler of `moderation.post_removed` ([`ws_core::PostRemoved`])
+//! withholds a post a moderator removed: every route and
+//! [`PostsRecords`] treat it as deleted, to its author too, and the hub
+//! keeps it with the case id so that a later change can lift the
+//! decision. See the README.
 //!
 //! # Deleted accounts
 //!
@@ -258,6 +267,11 @@ impl Module for Posts {
                 "the manifest a post names",
                 include_str!("../migrations/0003_manifests.sql"),
             ),
+            Migration::new(
+                4,
+                "posts withheld by a moderation decision",
+                include_str!("../migrations/0004_withheld.sql"),
+            ),
         ]
     }
 
@@ -266,7 +280,7 @@ impl Module for Posts {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![export::erase_on_deletion()]
+        vec![export::erase_on_deletion(), export::withhold_on_removal()]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
@@ -296,7 +310,8 @@ impl ManifestUsers for PostsManifests {
 
 /// The module's answer to modules that keep records about a post, such as
 /// the likes of the social module: whether a post id names a post the hub
-/// published and did not delete, and whose it is. The app puts it into
+/// published, did not delete and does not withhold for a moderation
+/// decision, and whose it is. The app puts it into
 /// the [`AppState`] with [`AppState::with_published_posts`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PostsRecords;
