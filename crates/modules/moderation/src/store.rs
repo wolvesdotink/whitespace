@@ -11,24 +11,28 @@
 //!
 //! A decision runs at `READ COMMITTED`. A removal of a post first
 //! withholds it through [`PublishedPosts::withhold`], which locks the
-//! post id exclusively; then every decision locks the case row, writes the
-//! decision, closes the case, publishes its event and appends its staff
-//! log entries last, all on one transaction. A second decision of the
-//! same case waits for the post id or the row and then finds the first.
+//! post id exclusively, and one that delists media then lists the post's
+//! media through [`MediaDelisting::delist_post_media`], which takes the
+//! media module's delist list rows; then every decision locks the case
+//! row, writes the decision, closes the case, publishes its event and
+//! appends its staff log entries last, all on one transaction. A second
+//! decision of the same case waits for the post id or the row and then
+//! finds the first.
 //!
 //! So every transaction that takes two of these locks takes them in one
-//! order: the post id, the reporter's standing, the case row, the staff
-//! log. A report takes the first three, a decision of a removal the
-//! first, third and fourth, a decision of no action the last two, a case
-//! read only the log (it reads the case without locking it). The posts
-//! module's publication, deletion and handlers, the account deletion and
-//! [`unlink`] take no case row and no staff log lock. No two transactions
-//! wait for each other in a cycle.
+//! order: the post id, the delist list rows, the reporter's standing, the
+//! case row, the staff log. A report takes the post id, the standing and
+//! the case row, a decision of a removal the post id, for a delisting the
+//! list rows, the case row and the log, a decision of no action the last
+//! two, a case read only the log (it reads the case without locking it).
+//! The posts module's publication, deletion and handlers, the account
+//! deletion, the media module and [`unlink`] take no case row and no
+//! staff log lock. No two transactions wait for each other in a cycle.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, PostRemoved, PublishedPosts, StaffAction, StaffCaller, StaffId, StaffLog,
-    StaffLogEntry, StaffResource, Standing,
+    AccountStanding, MediaDelisting, PostRemoved, PublishedPosts, StaffAction, StaffCaller,
+    StaffId, StaffLog, StaffLogEntry, StaffResource, Standing,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -495,17 +499,19 @@ async fn decision_of(
 }
 
 /// Decides the case `case_id` for `caller`: for a removal withholds the
-/// post through `posts`, then stores the decision, closes the case,
+/// post through `posts`, and for one that withheld it and delists media
+/// lists the post's media through `delisting`, then stores the decision, closes the case,
 /// publishes [`PostRemoved`] for a removal that withheld the post and
 /// appends the entry `case_decide` to the staff log, and `media_delist`
 /// after it for such a removal that delists the post's media, on one
 /// transaction. A removal of a post that is gone stands as the case's
-/// decision and withholds, publishes and delists nothing. If the case is
+/// decision and withholds, publishes and lists nothing. If the case is
 /// decided already, answers that decision when `caller` sent the same
 /// one, and refuses with `case_closed` otherwise, changing nothing.
 pub(crate) async fn decide(
     pool: &PgPool,
     posts: &dyn PublishedPosts,
+    delisting: &dyn MediaDelisting,
     log: &dyn StaffLog,
     caller: StaffCaller,
     case_id: [u8; 16],
@@ -530,6 +536,13 @@ pub(crate) async fn decide(
             posts.withhold(&mut tx, &content.post_id, case_id).await?
         }
     };
+    // The delist list's rows after the post id and before the case row,
+    // so the list holds the media if and only if the decision commits.
+    if withheld && decision.ruling.delists_media() {
+        delisting
+            .delist_post_media(&mut tx, &content.post_id)
+            .await?;
+    }
     sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR UPDATE")
         .bind(&case_id[..])
         .execute(&mut *tx)

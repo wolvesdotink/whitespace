@@ -659,8 +659,11 @@ fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Fai
 /// The decision closes the case. A removal stops the hub serving the post
 /// on every route from the answer on; the hub keeps the post. A removal of
 /// illegal content with `delist_media` also delists every object of the
-/// post's media, for good and for every post that holds the same bytes,
-/// shortly after the answer. A removal of a post its author or the
+/// post's media, for good and for every post that holds the same bytes:
+/// from the answer on the hub issues no grant for them and names them
+/// delisted wherever it serves their manifest, and its provider stops
+/// serving them shortly after, also when the author's account is deleted
+/// in between. A removal of a post its author or the
 /// account deletion removed before still decides the case, and answers
 /// `withheld` false: nothing is withheld or delisted. Each decision writes
 /// an entry `case_decide` to the staff log, and one that delists the
@@ -693,9 +696,21 @@ async fn decide_case(
     let case_id = case_id_of(case_id)?;
     let decision = parse_decision(staff.json()?)?;
     let posts = wired(state.published_posts(), "the app has no published posts")?;
+    let delisting = wired(state.media_delisting(), "the app has no delist list")?;
     let log = wired(state.staff_log(), "the app has no staff log")?;
+    let caller = staff.caller();
     Ok(
-        match store::decide(state.pool(), posts, log, staff.caller(), case_id, &decision).await? {
+        match store::decide(
+            state.pool(),
+            posts,
+            delisting,
+            log,
+            caller,
+            case_id,
+            &decision,
+        )
+        .await?
+        {
             Written::New(new) => (StatusCode::CREATED, Json(decision_view(new))).into_response(),
             Written::Existing(old) => (StatusCode::OK, Json(decision_view(old))).into_response(),
         },
