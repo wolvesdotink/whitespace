@@ -9,7 +9,11 @@
 //! sent back and one held, and has deleted one it never published; wren
 //! has a comment held and one waiting under moss's own post. Moss is the
 //! author of that post, and an author sees no comment under it that is
-//! not published. The test asserts that the worlds differ in quill's and
+//! not published. In both worlds moss hid fern's comment under moss's
+//! post, and wren published a comment under quill's post; in the first
+//! world wren deleted it, in the second quill hid it, so a hidden comment
+//! looks to everyone but its writer and the post's author like a deleted
+//! one. The test asserts that the worlds differ in quill's and
 //! wren's unpublished comments before it compares, so an edit of the
 //! worlds cannot make them the same where they must differ.
 //!
@@ -80,6 +84,10 @@ struct Envelopes {
     /// Published in both worlds.
     quill_published: Vec<u8>,
     fern_published: Vec<u8>,
+    /// Published in both worlds. Moss hides fern's in both; wren deletes
+    /// its own in the first world, and quill hides it in the second.
+    fern_on_moss: Vec<u8>,
+    wren_on_quill: Vec<u8>,
     /// The second world's only.
     quill_waiting: Vec<u8>,
     quill_rephrase: Vec<u8>,
@@ -105,6 +113,8 @@ impl Envelopes {
             moss_replacing_quill: moss.comment(q, "In place of quill's."),
             quill_published: quill.comment(m, "Thank you."),
             fern_published: fern.comment(q, "Lovely."),
+            fern_on_moss: fern.comment(m, "Well done."),
+            wren_on_quill: wren.comment(q, "Nice."),
             quill_waiting: quill.comment(m, "Still thinking."),
             quill_rephrase: quill.comment(m, "rephrase: dull."),
             quill_held: quill.comment(q, "hold: a threat."),
@@ -153,6 +163,8 @@ async fn build(site: &Site, e: &Envelopes, which: u8) {
     send(fern.account, &e.fern_published).await;
     send(quill.account, &e.quill_published).await;
     send(moss.account, &e.moss_rephrase).await;
+    send(fern.account, &e.fern_on_moss).await;
+    send(wren.account, &e.wren_on_quill).await;
     if which == 2 {
         // Sent between the others, and reviewed in the same round.
         site.set_time(START + 3).await;
@@ -168,6 +180,20 @@ async fn build(site: &Site, e: &Envelopes, which: u8) {
     }
     site.set_time(START + 10).await;
     site.review().await;
+    let hide = async |author: ws_protocol::AccountId, envelope: &[u8]| {
+        let path = format!("/comments/{}/hidden", comment_id(envelope));
+        site.call("PUT", &path, Some(author))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    };
+    hide(moss.account, &e.fern_on_moss).await;
+    if which == 2 {
+        hide(quill.account, &e.wren_on_quill).await;
+    } else {
+        site.delete(wren.account, &comment_id(&e.wren_on_quill))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    }
     let send = async |writer: ws_protocol::AccountId, envelope: &[u8]| {
         site.comment(writer, envelope)
             .await
@@ -221,6 +247,8 @@ fn requests(e: &Envelopes, template: &str, method: &str) -> Option<Vec<Step>> {
         &e.quill_published,
         &e.fern_published,
         &e.moss_new,
+        &e.fern_on_moss,
+        &e.wren_on_quill,
     ]
     .iter()
     .map(|envelope| comment_id(envelope))
@@ -249,8 +277,16 @@ fn requests(e: &Envelopes, template: &str, method: &str) -> Option<Vec<Step>> {
                 .map(|id| step("DELETE", format!("/comments/{id}")))
                 .collect(),
         ),
+        // Moss hides quill's comment under moss's post and shows it again,
+        // and leaves fern's hidden, so the post's list ends as it began.
+        ("put" | "delete", "/comments/{comment_id}/hidden") => Some(
+            ids.iter()
+                .filter(|id| method == "put" || **id != comment_id(&e.fern_on_moss))
+                .map(|id| step(method_of(method), format!("/comments/{id}/hidden")))
+                .collect(),
+        ),
         ("get", "/comments/mine") => Some(lists("/comments/mine").collect()),
-        ("get", "/comments/by-post/{post_id}") => Some(
+        ("get", "/comments/by-post/{post_id}" | "/comments/by-post/{post_id}/hidden") => Some(
             [
                 quills_post().to_text(),
                 mosss_post().to_text(),
@@ -259,7 +295,7 @@ fn requests(e: &Envelopes, template: &str, method: &str) -> Option<Vec<Step>> {
                 "not-a-post".to_owned(),
             ]
             .iter()
-            .flat_map(|post| lists(&format!("/comments/by-post/{post}")))
+            .flat_map(|post| lists(&template.replace("{post_id}", post)))
             .collect(),
         ),
         ("put", "/comments/{comment_id}") => {
@@ -289,6 +325,15 @@ fn requests(e: &Envelopes, template: &str, method: &str) -> Option<Vec<Step>> {
             Some(steps)
         }
         _ => None,
+    }
+}
+
+/// The request method of a method of the API description.
+fn method_of(method: &str) -> &'static str {
+    match method {
+        "put" => "PUT",
+        "delete" => "DELETE",
+        _ => "GET",
     }
 }
 
@@ -437,7 +482,7 @@ async fn no_answer_tells_moss_or_a_stranger_about_others_unpublished_comments(po
             "{method} {template} is not in the privacy script"
         );
     }
-    assert_eq!(routes.len(), 5, "{routes:?}");
+    assert_eq!(routes.len(), 8, "{routes:?}");
 
     let mut worlds = Vec::new();
     let mut others_have = Vec::new();
@@ -503,6 +548,18 @@ async fn no_answer_tells_moss_or_a_stranger_about_others_unpublished_comments(po
         page(&one.0, mosss_post()).comment_ids(),
         [comment_id(&e.quill_published)]
     );
+    let hidden = |who: &Vec<(String, Reply)>, post: ContentId| {
+        let request = format!("GET /comments/by-post/{}/hidden", post.to_text());
+        who.iter()
+            .find(|(r, _)| *r == request)
+            .map(|(_, reply)| reply.clone())
+            .unwrap_or_else(|| panic!("no {request}"))
+    };
+    assert_eq!(
+        hidden(&one.0, mosss_post()).comment_ids(),
+        [comment_id(&e.fern_on_moss)]
+    );
+    hidden(&one.0, quills_post()).assert_refused(StatusCode::NOT_FOUND, "post_not_found");
     // A page is the same answer for every caller: moss, a stranger, and
     // the post's author.
     for post in [quills_post(), mosss_post()] {
@@ -577,7 +634,8 @@ async fn no_answer_tells_moss_or_a_stranger_about_others_unpublished_comments(po
     }
     // The stranger was refused every signed route.
     for (request, reply) in &one.1 {
-        if request.starts_with("GET /comments/by-post/") || request.starts_with("HEAD ") {
+        let public = request.starts_with("GET /comments/by-post/") && !request.contains("/hidden");
+        if public || request.starts_with("HEAD ") {
             continue;
         }
         reply.assert_refused(StatusCode::UNAUTHORIZED, "missing_signature");
@@ -630,6 +688,7 @@ async fn the_comments_module_stores_nothing_about_reads(pool: PgPool) {
             format!("/comments/by-post/{}", quills_post().to_text()),
             format!("/comments/by-post/{}", mosss_post().to_text()),
             format!("/comments/by-post/{}", unknown_post().to_text()),
+            format!("/comments/by-post/{}/hidden", mosss_post().to_text()),
             format!("/comments/{}", comment_id(&e.quill_waiting)),
             format!("/comments/{}", comment_id(&e.moss_published)),
             "/comments/mine".to_owned(),

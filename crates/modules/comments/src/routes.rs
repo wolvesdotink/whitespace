@@ -1,7 +1,8 @@
 //! The HTTP routes of the comments module, mounted under `/comments`.
 //!
 //! Sending, deleting and reading one's own comments are signed, and act or
-//! read for the account that signed. Reading the published comments of a
+//! read for the account that signed. So are hiding a comment under one's
+//! own post, showing it again, and listing what one hid. Reading the published comments of a
 //! post is not signed: they are public, as posts are, and an unsigned read
 //! carries no account or device, so nothing links a reader to what it
 //! read.
@@ -31,7 +32,9 @@ use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::{ContentId, KeyId, UnixTime};
 
 use crate::error::{Code, Failure};
-use crate::store::{self, Collaborators, MinePlace, Own, Readers, Sent, Shown, State as Stored};
+use crate::store::{
+    self, Collaborators, Listed, MinePlace, Own, Readers, Sent, Shown, State as Stored,
+};
 use crate::text;
 
 /// The largest body the module reads: the JSON of a comment with the
@@ -60,6 +63,11 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(get_comment)))
         .routes(limited(LimitClass::AccountRead, routes!(list_mine)))
         .routes(limited(LimitClass::PostRead, routes!(list_post_comments)))
+        .routes(limited(
+            LimitClass::CommentHide,
+            routes!(hide_comment, show_comment),
+        ))
+        .routes(limited(LimitClass::AccountRead, routes!(list_hidden)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
 }
@@ -105,6 +113,10 @@ pub enum CommentState {
     /// answered about other comments. No judgement of its manner, and no
     /// reason. The writer can send it again as a new comment, in its place.
     Unreviewable,
+    /// Published, then hidden by the post's author: it is out of the
+    /// post's list for everyone. No judgement of its manner, and no reason.
+    /// The author can show it again, in its place.
+    Hidden,
 }
 
 /// Why the reviewer sent a comment back or held it: a code about the
@@ -152,8 +164,8 @@ pub struct OwnComment {
     /// When the hub received the comment, by the hub clock, in seconds
     /// since the Unix epoch.
     pub received_at: u64,
-    /// When the hub published the comment, for `published`. Null
-    /// otherwise.
+    /// When the hub published the comment, for `published` and `hidden`.
+    /// Null otherwise.
     pub published_at: Option<u64>,
     /// The comment this one replaced, if it replaced one.
     pub replaces: Option<String>,
@@ -376,6 +388,7 @@ fn own_view(own: &Own) -> Result<OwnComment, Failure> {
         Stored::Rephrase => CommentState::Rephrase,
         Stored::Held => CommentState::Held,
         Stored::Unreviewable => CommentState::Unreviewable,
+        Stored::Hidden => CommentState::Hidden,
         Stored::Deleted => return Err(Failure::Internal("a deleted comment has no view")),
     };
     Ok(OwnComment {
@@ -827,8 +840,8 @@ async fn delete_comment(
 
 /// The caller's comments that are not published.
 ///
-/// The caller's comments that wait for review, were sent back, were held
-/// or could not be reviewed, newest first by the time the hub received
+/// The caller's comments that wait for review, were sent back, were held,
+/// could not be reviewed or were hidden by the post's author, newest first by the time the hub received
 /// them and, within one second, by comment id descending, with the reason
 /// for each one sent back or held. Published and deleted comments are not
 /// in this list.
@@ -963,21 +976,33 @@ async fn list_post_comments(
     let post_id = path_id(post_id, POST_ID)?;
     let query = unsigned_query(&query)?;
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
+    post_page(&state, &post_id, Listed::Published, cursor, limit).await
+}
+
+/// One page of the comments of `post_id` that `listed` names, with a
+/// cursor and a limit as the query gave them.
+async fn post_page(
+    state: &AppState,
+    post_id: &ContentId,
+    listed: Listed,
+    cursor: Option<&[u8]>,
+    limit: Option<&[u8]>,
+) -> Result<Json<CommentPage>, Failure> {
     let after = read_post_cursor(cursor)?;
     let limit = page_limit(limit)?;
     for _ in 0..READ_ATTEMPTS {
         let readers = Readers {
-            directory: directory(&state)?,
-            hub: hub(&state)?,
-            posts: posts(&state)?,
-            standing: standing(&state)?,
+            directory: directory(state)?,
+            hub: hub(state)?,
+            posts: posts(state)?,
+            standing: standing(state)?,
         };
-        let page = store::page(state.pool(), &readers, &post_id, after, limit)
+        let page = store::page(state.pool(), &readers, post_id, listed, after, limit)
             .await?
             .ok_or_else(|| {
                 Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
             })?;
-        if let Some(answers) = directory_answers(&state, &page).await? {
+        if let Some(answers) = directory_answers(state, &page).await? {
             let next_cursor = page
                 .following
                 .as_ref()
@@ -991,6 +1016,228 @@ async fn list_post_comments(
         }
     }
     Err(Failure::Busy)
+}
+
+/// Hide a comment under one of the caller's posts.
+///
+/// The post's author takes a published comment out of the post's list,
+/// for everyone, the author included. The comment keeps its place: shown
+/// again, it comes back where it was. Its writer still sees it, in the
+/// state `hidden`, and may delete it. Hiding is no judgement of the
+/// comment's manner and carries no reason. Idempotent: 204 also when the
+/// comment was hidden before. A comment that is not published or hidden,
+/// that answers another account's post, or that the hub never received,
+/// gets the same 404.
+#[utoipa::path(
+    put,
+    path = "/{comment_id}/hidden",
+    tag = "comments",
+    params(("comment_id" = String, Path, description = "The comment id, 66 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The comment is hidden."),
+        (
+            status = 400,
+            description = "`malformed`: the comment id is not 66 lowercase hex digits with a \
+                           known hash algorithm, or the request has a query or a body. Or the \
+                           signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`comment_not_found`: no published or hidden comment with this id \
+                           answers a post of the caller.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn hide_comment(
+    State(state): State<AppState>,
+    comment_id: PathParam,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    set_hidden(&state, comment_id, &signed, true).await
+}
+
+/// Show a hidden comment again.
+///
+/// The post's author puts a comment they hid back into the post's list, at
+/// the place it had. Idempotent: 204 also when the comment is published.
+/// The same 404 as for hiding.
+#[utoipa::path(
+    delete,
+    path = "/{comment_id}/hidden",
+    tag = "comments",
+    params(("comment_id" = String, Path, description = "The comment id, 66 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The comment is published."),
+        (
+            status = 400,
+            description = "`malformed`: the comment id is not 66 lowercase hex digits with a \
+                           known hash algorithm, or the request has a query or a body. Or the \
+                           signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`comment_not_found`: no published or hidden comment with this id \
+                           answers a post of the caller.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn show_comment(
+    State(state): State<AppState>,
+    comment_id: PathParam,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    set_hidden(&state, comment_id, &signed, false).await
+}
+
+async fn set_hidden(
+    state: &AppState,
+    comment_id: PathParam,
+    signed: &SignedRequest,
+    hidden: bool,
+) -> Result<StatusCode, Failure> {
+    let comment_id = path_id(comment_id, COMMENT_ID)?;
+    pick(signed.query_pairs(), [])?;
+    no_body(signed.body())?;
+    store::set_hidden(
+        state.pool(),
+        standing(state)?,
+        &signed.caller().account(),
+        &comment_id,
+        hidden,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The comments the caller hid under one of its posts.
+///
+/// The post's author reads the comments they hid, to show one again: the
+/// same page as the post's list, oldest first by position, with the
+/// directory answers to verify them. A post of another account gets the
+/// same 404 as a post the hub does not serve.
+#[utoipa::path(
+    get,
+    path = "/by-post/{post_id}/hidden",
+    tag = "comments",
+    params(
+        ("post_id" = String, Path, description = "The post, 66 lowercase hex digits."),
+        ("cursor" = Option<String>, Query, description = "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page."),
+        ("limit" = Option<u32>, Query, description = "How many comments a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "One page of the comments the caller hid under the post, oldest first.", body = CommentPage),
+        (
+            status = 400,
+            description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
+                           hash algorithm, or the query has another parameter, or one twice, or \
+                           the request has a body. `invalid_cursor`: the cursor is malformed or \
+                           belongs to another list. `invalid_limit`: the limit is not a whole \
+                           number from 1 to 50. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`post_not_found`: the hub serves no post with this id, or the post \
+                           is not the caller's.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 500,
+            description = "Internal error.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the directory cannot serve with its current \
+                           configuration or key, or a record's media key is missing, revoked or \
+                           outside its certificate window. `busy`: the directory reached its \
+                           work limit or comment eligibility changed during all three read \
+                           attempts. Retry after the number of seconds in `Retry-After`. A \
+                           database failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
+    ),
+)]
+async fn list_hidden(
+    State(state): State<AppState>,
+    post_id: PathParam,
+    signed: SignedRequest,
+) -> Result<Json<CommentPage>, Failure> {
+    let post_id = path_id(post_id, POST_ID)?;
+    let [cursor, limit] = pick(signed.query_pairs(), [b"cursor", b"limit"])?;
+    no_body(signed.body())?;
+    let listed = Listed::HiddenFor(signed.caller().account());
+    post_page(&state, &post_id, listed, cursor, limit).await
 }
 
 #[cfg(test)]

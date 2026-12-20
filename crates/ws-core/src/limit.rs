@@ -136,6 +136,9 @@ classes! {
     CostRead = "cost_read",
     /// Sending and deleting comments. Each comment sent costs a review.
     CommentWrite = "comment_write",
+    /// A post's author hiding a comment under the post and showing it
+    /// again.
+    CommentHide = "comment_hide",
 }
 
 impl LimitClass {
@@ -166,7 +169,8 @@ impl LimitClass {
             | LimitClass::Feed
             | LimitClass::MediaGrant
             | LimitClass::MediaManifest
-            | LimitClass::CommentWrite => true,
+            | LimitClass::CommentWrite
+            | LimitClass::CommentHide => true,
             LimitClass::Health
             | LimitClass::Other
             | LimitClass::Preflight
