@@ -397,6 +397,8 @@ export class SessionController {
   #viewer: ViewerState | undefined;
   /** Verifies other accounts' posts. In memory only: see `#verifyOthers`. */
   #othersPins: ViewerState | undefined;
+  /** Pins the writers of the comments read, and the own root key, in memory only. */
+  #commentPins: ViewerState | undefined;
   /** Root key statements being fetched, by account. */
   readonly #pinning = new Map<string, Promise<void>>();
   #running = false;
@@ -1747,11 +1749,10 @@ export class SessionController {
   }
 
   /**
-   * Reads a page of a post's comments with the viewer state of other
-   * accounts' posts, which lives in memory only, so the device keeps no
-   * list of the writers a person read. The own root key is pinned there
-   * first hand, from this device's store, so a comment of the own account
-   * never takes its key from the hub.
+   * Reads a page of a post's comments with a viewer state of their own,
+   * which lives in memory only, so the device keeps no list of the writers
+   * a person read. It is not the state of other accounts' posts, which
+   * holds no pin of the own account (see `#verifyOthers`).
    */
   async #readComments(
     env: Available,
@@ -1764,23 +1765,9 @@ export class SessionController {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
     if (!live()) return unexpected;
     try {
-      this.#othersPins ??= crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
-      const viewer = this.#othersPins;
-      const own = env.core.fromHex(account);
-      if (viewer.pinnedRootKey(own) === null) {
-        // The store must still hold this account's record, or its root key
-        // is another account's.
-        if (!(await stored())) return unexpected;
-        let rootKey: RootKey | null = null;
-        try {
-          rootKey = await env.core.loadRootKey(crypto, env.store);
-          if (rootKey !== null && viewer.pinnedRootKey(own) === null) {
-            viewer.pinOwnRootKey(own, rootKey.verifyingKey);
-          }
-        } finally {
-          rootKey?.dispose();
-        }
-      }
+      const viewer =
+        this.#commentPins ?? (await this.#newCommentPins(env, crypto, account, live, stored));
+      if (viewer === null) return unexpected;
       const page = await env.core.readPostComments({
         client: hub,
         viewer,
@@ -1795,7 +1782,7 @@ export class SessionController {
         }
         return { ok: false, problem: problemOf(error) };
       }
-      if (!live() || this.#othersPins !== viewer) return unexpected;
+      if (!live() || this.#commentPins !== viewer) return unexpected;
       const comments = page.comments.flatMap(({ comment }): PostComment[] =>
         // A published comment carries the hub's record; without its time
         // it counts as one that did not verify.
@@ -1822,6 +1809,42 @@ export class SessionController {
     } catch {
       return unexpected;
     }
+  }
+
+  /**
+   * The viewer state of comments, made on the first read. It pins the own
+   * root key first hand, from this device's store, so a comment of the own
+   * account never takes its key from the hub. `null` once the session ended,
+   * or the store holds another account's record, whose root key is not
+   * this account's.
+   */
+  async #newCommentPins(
+    env: Available,
+    crypto: WhitespaceCrypto,
+    account: string,
+    live: () => boolean,
+    stored: () => Promise<boolean>,
+  ): Promise<ViewerState | null> {
+    if (!(await stored())) return null;
+    const made = crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
+    let rootKey: RootKey | null = null;
+    try {
+      rootKey = await env.core.loadRootKey(crypto, env.store);
+      if (rootKey !== null) made.pinOwnRootKey(env.core.fromHex(account), rootKey.verifyingKey);
+    } catch (error: unknown) {
+      made.dispose();
+      throw error;
+    } finally {
+      rootKey?.dispose();
+    }
+    if (!live()) {
+      made.dispose();
+      return null;
+    }
+    // Two first reads at once keep the state of the one that ended first.
+    this.#commentPins ??= made;
+    if (this.#commentPins !== made) made.dispose();
+    return this.#commentPins;
   }
 
   /**
@@ -1945,6 +1968,8 @@ export class SessionController {
     this.#viewer = undefined;
     this.#othersPins?.dispose();
     this.#othersPins = undefined;
+    this.#commentPins?.dispose();
+    this.#commentPins = undefined;
     this.#pinning.clear();
   }
 
