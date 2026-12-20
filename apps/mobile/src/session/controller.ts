@@ -569,6 +569,17 @@ export class SessionController {
   };
 
   #set(state: SessionState): void {
+    const before = this.#state;
+    // The opened stories go when this tab's session ends, however it ends:
+    // by its own sign-out or deletion, or by another tab's, which this tab
+    // hears of later and may have written after. From here on `live` is
+    // false for the session, so nothing writes them back.
+    if (
+      before.status === "signed_in" &&
+      !(state.status === "signed_in" && state.record === before.record)
+    ) {
+      this.#ready?.opened.clear(before.account);
+    }
     this.#state = state;
     for (const listener of this.#listeners) listener();
   }
@@ -939,7 +950,6 @@ export class SessionController {
       // reload: what it may promise depends on it.
       if (gone === null) env.progress.clear(state.account);
       else env.progress.setGone(state.account, gone);
-      env.opened.clear(state.account);
       await this.#settle({ resumePending: false });
     });
   }
@@ -1082,7 +1092,6 @@ export class SessionController {
         return;
       }
       env.progress.setGone(state.account, gone);
-      env.opened.clear(state.account);
       await this.#settle({ resumePending: false });
     });
   }
@@ -1929,7 +1938,7 @@ export class SessionController {
       openedStorage: () => {
         const stored = env.opened.of(account);
         // A session that ended writes nothing, so a late open cannot bring
-        // back what the sign-out erased.
+        // back what its end erased (`#set`).
         return { read: stored.read, write: (ids) => live() && stored.write(ids) };
       },
       deletePost: async (postId) => {
