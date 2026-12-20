@@ -242,31 +242,61 @@ impl StaffResource {
     }
 }
 
-/// One entry of the staff log: who did what to which resource. The log
-/// adds the time and the hash chain. An entry never holds content or key
-/// material.
+impl StaffAction {
+    /// The permission an actor must hold for the log to take the action
+    /// from them.
+    pub const fn permission(self) -> Permission {
+        match self {
+            StaffAction::EnrolFirstOwner
+            | StaffAction::EnrolMember
+            | StaffAction::AddKey
+            | StaffAction::SetRoles
+            | StaffAction::RevokeKey
+            | StaffAction::RevokeMember => Permission::ManageStaff,
+        }
+    }
+}
+
+/// One entry of the staff log: what was done to which resource. The log
+/// adds the actor, the time and the hash chain. An entry never holds
+/// content or key material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StaffLogEntry {
-    /// The staff member who acted, or `None` for the hub itself.
-    pub actor: Option<StaffId>,
-    /// What they did.
+    /// What was done.
     pub action: StaffAction,
-    /// What they did it to.
+    /// What it was done to.
     pub resource: StaffResource,
 }
 
 /// A future returned by [`StaffLog::append`].
-pub type StaffLogFuture<'a> = Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + 'a>>;
+pub type StaffLogFuture<'a> = Pin<Box<dyn Future<Output = Result<(), Problem>> + Send + 'a>>;
 
 /// The staff log, which the staff module implements: every staff action
 /// writes one entry, on the transaction of the change it records, so the
 /// entry commits with the change or not at all.
 pub trait StaffLog: Send + Sync + 'static {
-    /// Appends `entry` on `conn`, which must be inside the transaction of
-    /// the change. It waits for other appends to commit, so the caller
-    /// takes it after its own row locks.
-    fn append<'a>(&'a self, conn: &'a mut PgConnection, entry: StaffLogEntry)
-    -> StaffLogFuture<'a>;
+    /// Appends `entry` with `caller`, as its [`StaffRequest`] verified
+    /// them, as the actor, on `conn`, which must be inside the
+    /// transaction of the change.
+    ///
+    /// It takes the log's lock and the staff clock's row, and holds both
+    /// until that transaction ends, so every append and every change of
+    /// staff waits for it: append as the last statement before the
+    /// commit. Under the lock it checks again that the caller's key and
+    /// the caller are current and that the caller holds the action's
+    /// [`StaffAction::permission`], so a member revoked or stripped of a
+    /// role since their request was accepted neither acts nor logs.
+    ///
+    /// # Errors
+    ///
+    /// `not_staff` if that check fails: the caller must then not commit.
+    /// A 500 problem if the database fails.
+    fn append<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        caller: StaffCaller,
+        entry: StaffLogEntry,
+    ) -> StaffLogFuture<'a>;
 }
 
 /// The extractor for routes that require a staff request whose signer

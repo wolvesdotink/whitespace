@@ -188,16 +188,6 @@ fn key(text: &str) -> Result<VerifyingKey, Problem> {
     parse_staff_key(text).ok_or_else(|| malformed().with_pointer("/key"))
 }
 
-fn change<'a, R>(state: &'a AppState, staff: &StaffRequest<R>) -> Result<Change<'a>, Problem> {
-    let log = state
-        .staff_log()
-        .ok_or_else(|| Problem::from(Failure::Internal("the app has no staff log")))?;
-    Ok(Change {
-        log,
-        actor: staff.caller().staff(),
-    })
-}
-
 const REFUSED: &str =
     "`not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`.";
 
@@ -299,7 +289,7 @@ async fn enrol(
     let body: NewMember = staff.json()?;
     let key = key(&body.key)?;
     let roles = body.roles.into_iter().collect();
-    let id = change(&state, &staff)?
+    let id = Change(staff.caller())
         .enrol(state.pool(), &key, &roles)
         .await?;
     Ok(Json(Enrolled {
@@ -330,7 +320,7 @@ async fn revoke_member(
     staff: StaffRequest<require::ManageStaff>,
 ) -> Result<StatusCode, Problem> {
     let member = StaffId::from_bytes(path_hex(path)?);
-    change(&state, &staff)?
+    Change(staff.caller())
         .revoke_member(state.pool(), member)
         .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -362,7 +352,7 @@ async fn set_roles(
     let member = StaffId::from_bytes(path_hex(path)?);
     let body: Roles = staff.json()?;
     let roles = body.roles.into_iter().collect();
-    change(&state, &staff)?
+    Change(staff.caller())
         .set_roles(state.pool(), member, &roles)
         .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -395,7 +385,7 @@ async fn add_key(
     let member = StaffId::from_bytes(path_hex(path)?);
     let body: NewKey = staff.json()?;
     let key = key(&body.key)?;
-    let key_id = change(&state, &staff)?
+    let key_id = Change(staff.caller())
         .add_key(state.pool(), member, &key)
         .await?;
     Ok(Json(KeyAdded {
@@ -426,7 +416,7 @@ async fn revoke_key(
     staff: StaffRequest<require::ManageStaff>,
 ) -> Result<StatusCode, Problem> {
     let key_id = KeyId::from_bytes(path_hex(path)?);
-    change(&state, &staff)?
+    Change(staff.caller())
         .revoke_key(state.pool(), &key_id)
         .await?;
     Ok(StatusCode::NO_CONTENT)

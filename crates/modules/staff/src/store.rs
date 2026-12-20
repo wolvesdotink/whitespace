@@ -17,14 +17,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{Permission, StaffAction, StaffId, StaffLog, StaffLogEntry, StaffResource};
+use ws_core::{Permission, StaffAction, StaffCaller, StaffId, StaffLogEntry, StaffResource};
 use ws_crypto::VerifyingKey;
 use ws_protocol::identity::VerifiedRequest;
 use ws_protocol::{KeyId, UnixTime};
 
 use crate::Role;
 use crate::error::{Code, Failure};
-use crate::log::{self, Log};
+use crate::log;
 
 /// What [`enrol_first_owner`](crate::enrol_first_owner) found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,7 +128,7 @@ pub(crate) async fn accept(
 
 /// Whether `staff` holds `permission` through one of their roles. Any
 /// staff member meets no permission.
-async fn holds(
+pub(crate) async fn holds(
     conn: &mut PgConnection,
     staff: StaffId,
     permission: Option<Permission>,
@@ -273,18 +273,12 @@ async fn insert_key(
     Ok(())
 }
 
-/// A transaction for a change of staff, holding the log's lock.
-async fn begin_change(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
-    let mut tx = pool.begin().await?;
-    log::lock(&mut tx).await?;
-    Ok(tx)
-}
-
-/// Appends the entry of a change and commits it, after checking that a
-/// current owner with a current key remains.
+/// Appends the entry of a change by `actor`, `None` for the hub itself,
+/// and commits it, after checking that a current owner with a current key
+/// remains.
 async fn commit_change(
     mut tx: Transaction<'static, Postgres>,
-    staff_log: &dyn StaffLog,
+    actor: Option<StaffId>,
     entry: StaffLogEntry,
 ) -> Result<(), Failure> {
     let owner: bool = sqlx::query_scalar(
@@ -297,7 +291,7 @@ async fn commit_change(
     if !owner {
         return Err(Failure::Refused(Code::LastOwner));
     }
-    staff_log.append(&mut tx, entry).await?;
+    log::write(&mut tx, actor, entry).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -307,7 +301,8 @@ pub(crate) async fn enrol_first_owner(
     key: &VerifyingKey,
 ) -> Result<FirstOwner, Failure> {
     // Two hubs that start at once take turns, so only one enrols.
-    let mut tx = begin_change(pool).await?;
+    let mut tx = pool.begin().await?;
+    log::lock(&mut tx).await?;
     if let Some((staff, _)) = recorded_key(&mut tx, &KeyId::of(key)).await? {
         return Ok(FirstOwner::Recorded(staff));
     }
@@ -320,27 +315,36 @@ pub(crate) async fn enrol_first_owner(
     let staff = new_staff_id()?;
     insert_member(&mut tx, staff, &BTreeSet::from([Role::Owner]), key).await?;
     let entry = StaffLogEntry {
-        actor: None,
         action: StaffAction::EnrolFirstOwner,
         resource: StaffResource::Staff(staff),
     };
-    commit_change(tx, &Log, entry).await?;
+    commit_change(tx, None, entry).await?;
     Ok(FirstOwner::Enrolled(staff))
 }
 
-/// A change an owner makes, for the staff log.
-pub(crate) struct Change<'a> {
-    pub(crate) log: &'a dyn StaffLog,
-    pub(crate) actor: StaffId,
-}
+/// A change of staff by the signer of a request that requires
+/// `manage_staff`.
+pub(crate) struct Change(pub(crate) StaffCaller);
 
-impl Change<'_> {
-    fn entry(&self, action: StaffAction, resource: StaffResource) -> StaffLogEntry {
-        StaffLogEntry {
-            actor: Some(self.actor),
-            action,
-            resource,
-        }
+impl Change {
+    /// A transaction for the change, holding the log's lock, once the
+    /// signer's key and the signer are still current and still hold
+    /// `manage_staff`. The check runs before the change's own writes, so
+    /// an owner may revoke their own key or themselves.
+    async fn begin(&self, pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+        let mut tx = pool.begin().await?;
+        log::lock_as(&mut tx, self.0, Permission::ManageStaff).await?;
+        Ok(tx)
+    }
+
+    /// Appends the entry of the change and commits it.
+    async fn commit(
+        &self,
+        tx: Transaction<'static, Postgres>,
+        action: StaffAction,
+        resource: StaffResource,
+    ) -> Result<(), Failure> {
+        commit_change(tx, Some(self.0.staff()), StaffLogEntry { action, resource }).await
     }
 
     /// Enrols the holder of `key` with `roles`, or finds the member whose
@@ -351,7 +355,7 @@ impl Change<'_> {
         key: &VerifyingKey,
         roles: &BTreeSet<Role>,
     ) -> Result<StaffId, Failure> {
-        let mut tx = begin_change(pool).await?;
+        let mut tx = self.begin(pool).await?;
         match recorded_key(&mut tx, &KeyId::of(key)).await? {
             Some((staff, true)) => return Ok(staff),
             Some((_, false)) => return Err(Failure::Refused(Code::KeyUnavailable)),
@@ -359,8 +363,8 @@ impl Change<'_> {
         }
         let staff = new_staff_id()?;
         insert_member(&mut tx, staff, roles, key).await?;
-        let entry = self.entry(StaffAction::EnrolMember, StaffResource::Staff(staff));
-        commit_change(tx, self.log, entry).await?;
+        self.commit(tx, StaffAction::EnrolMember, StaffResource::Staff(staff))
+            .await?;
         Ok(staff)
     }
 
@@ -372,7 +376,7 @@ impl Change<'_> {
         staff: StaffId,
         key: &VerifyingKey,
     ) -> Result<KeyId, Failure> {
-        let mut tx = begin_change(pool).await?;
+        let mut tx = self.begin(pool).await?;
         lock_current_member(&mut tx, staff).await?;
         let key_id = KeyId::of(key);
         match recorded_key(&mut tx, &key_id).await? {
@@ -381,8 +385,8 @@ impl Change<'_> {
             None => {}
         }
         insert_key(&mut tx, staff, key).await?;
-        let entry = self.entry(StaffAction::AddKey, StaffResource::Key(key_id));
-        commit_change(tx, self.log, entry).await?;
+        self.commit(tx, StaffAction::AddKey, StaffResource::Key(key_id))
+            .await?;
         Ok(key_id)
     }
 
@@ -393,7 +397,7 @@ impl Change<'_> {
         staff: StaffId,
         roles: &BTreeSet<Role>,
     ) -> Result<(), Failure> {
-        let mut tx = begin_change(pool).await?;
+        let mut tx = self.begin(pool).await?;
         lock_current_member(&mut tx, staff).await?;
         if roles_in(&mut tx, staff)
             .await?
@@ -407,13 +411,13 @@ impl Change<'_> {
             .execute(&mut *tx)
             .await?;
         insert_roles(&mut tx, staff, roles).await?;
-        let entry = self.entry(StaffAction::SetRoles, StaffResource::Staff(staff));
-        commit_change(tx, self.log, entry).await
+        self.commit(tx, StaffAction::SetRoles, StaffResource::Staff(staff))
+            .await
     }
 
     /// Revokes the staff key `key_id`. Revoking it again changes nothing.
     pub(crate) async fn revoke_key(&self, pool: &PgPool, key_id: &KeyId) -> Result<(), Failure> {
-        let mut tx = begin_change(pool).await?;
+        let mut tx = self.begin(pool).await?;
         let current: Option<bool> = sqlx::query_scalar(
             "SELECT revoked_at IS NULL FROM staff.keys WHERE key_id = $1 FOR UPDATE",
         )
@@ -431,14 +435,14 @@ impl Change<'_> {
             .bind(now)
             .execute(&mut *tx)
             .await?;
-        let entry = self.entry(StaffAction::RevokeKey, StaffResource::Key(*key_id));
-        commit_change(tx, self.log, entry).await
+        self.commit(tx, StaffAction::RevokeKey, StaffResource::Key(*key_id))
+            .await
     }
 
     /// Revokes the member `staff` with all their keys. Revoking them again
     /// changes nothing.
     pub(crate) async fn revoke_member(&self, pool: &PgPool, staff: StaffId) -> Result<(), Failure> {
-        let mut tx = begin_change(pool).await?;
+        let mut tx = self.begin(pool).await?;
         match lock_current_member(&mut tx, staff).await {
             Err(Failure::Refused(Code::MemberRevoked)) => return Ok(()),
             other => other?,
@@ -449,8 +453,8 @@ impl Change<'_> {
             .bind(now)
             .execute(&mut *tx)
             .await?;
-        let entry = self.entry(StaffAction::RevokeMember, StaffResource::Staff(staff));
-        commit_change(tx, self.log, entry).await
+        self.commit(tx, StaffAction::RevokeMember, StaffResource::Staff(staff))
+            .await
     }
 }
 

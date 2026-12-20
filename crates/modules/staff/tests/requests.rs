@@ -16,7 +16,10 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
-use ws_core::{AppState, ModuleRegistry, Problem, StaffId, StaffRequest, require};
+use ws_core::{
+    AppState, ModuleRegistry, Problem, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffRequest, StaffResource, require,
+};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::identity::{Audience, HttpRequest, RequestDomain, RequestNonce, RequestSignature};
 use ws_protocol::{AccountId, KeyId, UnixTime};
@@ -59,9 +62,7 @@ async fn app(pool: &PgPool) -> Router {
         .migrate(pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    let state = AppState::new(pool.clone())
-        .with_staff_verifier(StaffVerifier::new(audience()))
-        .with_staff_log(Log);
+    let state = AppState::new(pool.clone()).with_staff_verifier(StaffVerifier::new(audience()));
     let (router, _) = registry.router().split_for_parts();
     router
         .route("/moderate", routing::get(moderate))
@@ -608,49 +609,24 @@ async fn no_route_leaves_the_platform_without_a_current_owner(pool: PgPool) {
         );
     }
     let (other_id, other) = member(&app, by_owner, "owner").await;
-    // Both owners revoke each other at the same moment: with the log's
-    // lock held here, both requests pass the signature check and wait.
-    let mut held = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
-    sqlx::query("LOCK TABLE staff.log IN EXCLUSIVE MODE")
-        .execute(&mut *held)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    let revoke = |app: Router, key: SigningKey, by: StaffId, of: StaffId| {
-        tokio::spawn(async move {
-            call(
-                &app,
-                (&key, by),
-                "DELETE",
-                &format!("/staff/members/{}", hex(of.as_bytes())),
-                None,
-            )
-            .await
-            .0
-        })
-    };
-    let one = revoke(app.clone(), owner, owner_id, other_id);
-    let two = revoke(app.clone(), other, other_id, owner_id);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap_or_default();
-        if waiting >= 2 {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the two revocations never waited for the log"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    // Both owners revoke themselves at the same moment: both requests pass
+    // the signature check and wait for the log's lock, held here.
+    let held = hold_log(&pool).await;
+    let one = spawn_call(
+        &app,
+        owner,
+        owner_id,
+        "DELETE",
+        format!("/staff/members/{id}"),
+        None,
+    );
+    let other_target = format!("/staff/members/{}", hex(other_id.as_bytes()));
+    let two = spawn_call(&app, other, other_id, "DELETE", other_target, None);
+    wait_on_log(&pool, 2).await;
     held.commit().await.unwrap_or_else(|err| panic!("{err}"));
     let mut statuses = [
-        one.await.unwrap_or_else(|err| panic!("{err}")),
-        two.await.unwrap_or_else(|err| panic!("{err}")),
+        one.await.unwrap_or_else(|err| panic!("{err}")).0,
+        two.await.unwrap_or_else(|err| panic!("{err}")).0,
     ];
     statuses.sort_unstable();
     assert_eq!(statuses, [StatusCode::NO_CONTENT, StatusCode::CONFLICT]);
@@ -662,6 +638,122 @@ async fn no_route_leaves_the_platform_without_a_current_owner(pool: PgPool) {
     .await
     .unwrap_or_default();
     assert_eq!(owners, 1);
+}
+
+/// Takes the staff log's lock on a transaction of its own.
+async fn hold_log(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut held = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("LOCK TABLE staff.log IN EXCLUSIVE MODE")
+        .execute(&mut *held)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    held
+}
+
+/// Sends a request by `key` of `staff` on a task of its own.
+fn spawn_call(
+    app: &Router,
+    key: SigningKey,
+    staff: StaffId,
+    method: &'static str,
+    target: String,
+    body: Option<Value>,
+) -> tokio::task::JoinHandle<(StatusCode, Value)> {
+    let app = app.clone();
+    tokio::spawn(async move { call(&app, (&key, staff), method, &target, body).await })
+}
+
+/// Waits until `count` connections wait for a lock, the log's while
+/// `hold_log` holds it.
+async fn wait_on_log(pool: &PgPool, count: i64) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap_or_default();
+        if waiting >= count {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{count} requests never waited for the log"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// The actions of the staff log, oldest first, read from the table.
+async fn logged(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar("SELECT action FROM staff.log ORDER BY seq")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_request_accepted_before_its_signer_is_revoked_changes_nothing(pool: PgPool) {
+    let app = app(&pool).await;
+    let first = key();
+    let first_id = first_owner(&pool, &first).await;
+    let (second_id, second) = member(&app, (&first, first_id), "owner").await;
+    // The second owner revokes the first, whose enrolment, accepted
+    // already, waits for the log's lock behind that revocation.
+    let held = hold_log(&pool).await;
+    let target = format!("/staff/members/{}", hex(first_id.as_bytes()));
+    let revoke = spawn_call(&app, second, second_id, "DELETE", target, None);
+    wait_on_log(&pool, 1).await;
+    let body = json!({"key": encoded(&key()), "roles": ["owner"]});
+    let path = "/staff/members".to_owned();
+    let enrol = spawn_call(&app, first, first_id, "POST", path, Some(body));
+    wait_on_log(&pool, 2).await;
+    held.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    let revoke = revoke.await.unwrap_or_else(|err| panic!("{err}"));
+    let enrol = enrol.await.unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        (revoke.0, enrol.0, &enrol.1["code"]),
+        (
+            StatusCode::NO_CONTENT,
+            StatusCode::UNAUTHORIZED,
+            &json!("not_staff")
+        )
+    );
+    assert_eq!(
+        logged(&pool).await,
+        ["enrol_first_owner", "enrol_member", "revoke_member"]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_log_appends_only_for_a_current_caller_who_holds_the_actions_permission(pool: PgPool) {
+    let app = app(&pool).await;
+    let owner = key();
+    let owner_id = first_owner(&pool, &owner).await;
+    let (moderator_id, moderator) = member(&app, (&owner, owner_id), "moderator").await;
+    let entry = StaffLogEntry {
+        action: StaffAction::SetRoles,
+        resource: StaffResource::Staff(moderator_id),
+    };
+    let mut answers = Vec::new();
+    for (staff, key) in [
+        (moderator_id, &moderator),
+        (owner_id, &moderator),
+        (owner_id, &owner),
+    ] {
+        let caller = StaffCaller::new(staff, KeyId::of(key.verifying_key()));
+        let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+        let appended = Log.append(&mut tx, caller, entry).await;
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        answers.push(appended.map_err(|problem| problem.code().map(str::to_owned)));
+    }
+    let refused = Err(Some("not_staff".to_owned()));
+    assert_eq!(answers, [refused.clone(), refused, Ok(())]);
+    assert_eq!(
+        logged(&pool).await,
+        ["enrol_first_owner", "enrol_member", "set_roles"]
+    );
 }
 
 #[sqlx::test(migrations = false)]

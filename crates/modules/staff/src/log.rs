@@ -3,11 +3,13 @@
 //! and how its hash is computed.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::{StaffAction, StaffLog, StaffLogEntry, StaffLogFuture};
+use ws_core::{
+    Permission, Problem, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
+};
 use ws_crypto::ContentHasher;
 
-use crate::error::Failure;
-use crate::store::{clock, to_db};
+use crate::error::{Code, Failure};
+use crate::store::{clock, holds, to_db};
 
 /// The prefix of every entry's hashed encoding.
 const CONTEXT: &[u8] = b"whitespace/staff/v1/log-entry";
@@ -24,9 +26,14 @@ impl StaffLog for Log {
     fn append<'a>(
         &'a self,
         conn: &'a mut PgConnection,
+        caller: StaffCaller,
         entry: StaffLogEntry,
     ) -> StaffLogFuture<'a> {
-        Box::pin(append(conn, entry))
+        Box::pin(async move {
+            lock_as(conn, caller, entry.action.permission()).await?;
+            write(conn, Some(caller.staff()), entry).await?;
+            Ok::<_, Problem>(())
+        })
     }
 }
 
@@ -100,8 +107,40 @@ pub(crate) async fn lock(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
         .map(drop)
 }
 
-async fn append(conn: &mut PgConnection, entry: StaffLogEntry) -> Result<(), sqlx::Error> {
-    let invalid = |what: &str| sqlx::Error::Protocol(what.to_owned());
+/// Takes the log's lock, then refuses with `not_staff` unless the key of
+/// `caller` and their member are current and the member holds
+/// `permission`. Every change of staff holds the lock, so the check sees
+/// every change committed before it and none commits until this
+/// transaction ends.
+pub(crate) async fn lock_as(
+    conn: &mut PgConnection,
+    caller: StaffCaller,
+    permission: Permission,
+) -> Result<(), Failure> {
+    lock(conn).await?;
+    let current: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM staff.keys k JOIN staff.members m USING (staff)
+             WHERE k.key_id = $1 AND k.staff = $2
+             AND k.revoked_at IS NULL AND m.revoked_at IS NULL)",
+    )
+    .bind(&caller.key_id().as_bytes()[..])
+    .bind(&caller.staff().as_bytes()[..])
+    .fetch_one(&mut *conn)
+    .await?;
+    if current && holds(conn, caller.staff(), Some(permission)).await? {
+        Ok(())
+    } else {
+        Err(Failure::Refused(Code::NotStaff))
+    }
+}
+
+/// Writes `entry` with `actor`, `None` for the hub itself, after the
+/// newest entry.
+pub(crate) async fn write(
+    conn: &mut PgConnection,
+    actor: Option<StaffId>,
+    entry: StaffLogEntry,
+) -> Result<(), Failure> {
     lock(conn).await?;
     let last: Option<(i64, Vec<u8>)> =
         sqlx::query_as("SELECT seq, hash FROM staff.log ORDER BY seq DESC LIMIT 1")
@@ -111,16 +150,16 @@ async fn append(conn: &mut PgConnection, entry: StaffLogEntry) -> Result<(), sql
         None => (1, START.to_vec()),
         Some((seq, hash)) => (
             seq.checked_add(1)
-                .ok_or_else(|| invalid("the staff log is full"))?,
+                .ok_or(Failure::Internal("the staff log is full"))?,
             hash,
         ),
     };
-    let at = to_db(clock(conn).await.map_err(crate::store::database)?);
-    let actor = entry.actor.map(|staff| staff.as_bytes().to_vec());
+    let at = to_db(clock(conn).await?);
+    let actor = actor.map(|staff| staff.as_bytes().to_vec());
     let action = entry.action.as_str();
     let resource = entry.resource.as_bytes();
     let hash = hash(seq, at, &previous, actor.as_deref(), action, resource)
-        .ok_or_else(|| invalid("a staff log entry is too long"))?;
+        .ok_or(Failure::Internal("a staff log entry is too long"))?;
     sqlx::query(
         "INSERT INTO staff.log (seq, at, actor, action, resource, previous, hash)
          VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -133,8 +172,8 @@ async fn append(conn: &mut PgConnection, entry: StaffLogEntry) -> Result<(), sql
     .bind(previous)
     .bind(&hash[..])
     .execute(&mut *conn)
-    .await
-    .map(drop)
+    .await?;
+    Ok(())
 }
 
 /// What [`check_log`](crate::check_log) found.
