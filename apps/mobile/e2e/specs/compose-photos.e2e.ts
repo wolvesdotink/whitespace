@@ -956,6 +956,7 @@ test("by keyboard alone, focus never falls to the page on the roads of a text po
 
 test("a control of the action bar pressed by keyboard hands focus to no other control, so a second Enter does nothing, and a click moves none", async ({
   page,
+  shoot,
 }) => {
   await signedInAccount(page);
   await openComposer(page);
@@ -978,6 +979,8 @@ test("a control of the action bar pressed by keyboard hands focus to no other co
     await expect(status).toBeFocused();
     await expect(paused).toBeVisible({ timeout: 20_000 });
     await expect(postButton(page)).toHaveCount(0);
+    await expect(status).toBeFocused();
+    await shoot(page, "composer paused with focus on the status");
     await expect(status).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(stop).toBeFocused();

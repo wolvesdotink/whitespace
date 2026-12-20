@@ -467,7 +467,8 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
       ref={focusRef("bar:status")}
       testID="compose-status"
       tabIndex={-1}
-      style={{ gap: theme.space.sm }}
+      // The browser's focus ring, set off from the text it surrounds.
+      style={{ gap: theme.space.sm, outlineOffset: theme.space.xs }}
     >
       {publishing.kind === "published" && (
         // Not live: the announcements say it once, on every screen.
