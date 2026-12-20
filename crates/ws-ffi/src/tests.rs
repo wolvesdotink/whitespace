@@ -633,6 +633,13 @@ fn a_text_story_matches_the_vector_and_only_a_publishable_one_is_signed() {
             crate::encoding::base64url(&mine.envelope)
         )
     );
+    // The label is the payload's byte after the version, the account, the
+    // created at and the language "en" (stories section 7).
+    let label = ENVELOPE_HEADER_LEN + 1 + 16 + 8 + 1 + 2;
+    let paid = device
+        .sign_story(text, language.clone(), true, u(contents, "created_at"))
+        .unwrap();
+    assert_eq!((mine.envelope[label], paid.envelope[label]), (0, 1));
     // The hub's publish rule refuses a text that ends in a space.
     assert_eq!(
         code(device.sign_story("Off to the lake. ", language, false, 0)),

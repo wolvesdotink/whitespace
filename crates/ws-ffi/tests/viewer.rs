@@ -520,10 +520,11 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
     let (media, device) = (key("hub-media"), key("creator"));
     let cases = v["stories"].as_array().unwrap();
     let text = cases.iter().find(|c| c["name"] == "text").unwrap();
-    // The story's result at the system time `at`, for a state that learned
+    // The story's result at the system time `at` from the list of
+    // `requested`, the vectors' account if `None`, for a state that learned
     // the hub's keys and pinned the account at `answered`, with answers
     // made at that time.
-    let verify = |case: &Value, answered: u64, at: u64| {
+    let verify = |case: &Value, answered: u64, at: u64, requested: Option<&[u8]>| {
         let revoked_at = case["directory"]
             .as_array()
             .unwrap()
@@ -549,7 +550,7 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
             &unhex(case["record"].as_str().unwrap()),
             &unhex(case["story"].as_str().unwrap()),
             vec![answers.standing],
-            answers.account.as_bytes(),
+            requested.unwrap_or(answers.account.as_bytes()),
             at,
         )
     };
@@ -557,7 +558,7 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
         let name = case["name"].as_str().unwrap();
         let now = case["now"].as_u64().unwrap();
         let expected = &case["expected"];
-        let result = verify(case, now, now);
+        let result = verify(case, now, now, None);
         // Images wait for the hub to serve their manifests; only what the
         // payload refuses before that keeps its code.
         let refused = match expected["code"].as_str() {
@@ -594,19 +595,42 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
     }
     // The text story by the viewer's clock: shown until the skew before
     // its end, refused from then on, also once the clock is set back,
-    // because the floor the answers raised stays.
+    // because the floor the answers raised stays. And not in another
+    // account's list.
     let end = text["expected"]["expires_at"].as_u64().unwrap();
-    for (label, answered, at, live) in [
-        ("the last second", end - 301, end - 301, true),
-        ("within the skew", end - 300, end - 300, false),
-        ("past its end", end + 1, end + 1, false),
-        ("a clock set back after the end", end - 300, NOW, false),
+    let other: &[u8] = &[0xbd; 16];
+    for (label, answered, at, requested, refused) in [
+        ("the last second", end - 301, end - 301, None, None),
+        (
+            "within the skew",
+            end - 300,
+            end - 300,
+            None,
+            Some(ErrorCode::Expired),
+        ),
+        (
+            "past its end",
+            end + 1,
+            end + 1,
+            None,
+            Some(ErrorCode::Expired),
+        ),
+        (
+            "a clock set back after the end",
+            end - 300,
+            NOW,
+            None,
+            Some(ErrorCode::Expired),
+        ),
+        (
+            "another account's list",
+            NOW,
+            NOW,
+            Some(other),
+            Some(ErrorCode::WrongAccount),
+        ),
     ] {
-        let result = verify(text, answered, at);
-        if live {
-            assert!(result.is_ok(), "{label}: {result:?}");
-        } else {
-            assert_eq!(code(result), ErrorCode::Expired, "{label}");
-        }
+        let result = verify(text, answered, at, requested);
+        assert_eq!(result.err().map(|e| e.code()), refused, "{label}");
     }
 }

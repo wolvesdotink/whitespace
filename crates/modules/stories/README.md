@@ -114,4 +114,4 @@ These are the choices of the first version. The project owner may change any of 
 
 - Image stories: the manifest, the media gate and the 9:16 check (section 10 steps 2 and 4), and serving the manifest with the story.
 - The row of followed accounts with a live story, likes of a story, the view count, the archive, highlights and collaboration records with the paid-partnership check (section 10 step 5).
-- Stories of organisations and projects, the client core and the app.
+- Stories of organisations and projects, and the app. The client core signs and verifies text stories (`crates/ws-ffi`, `packages/crypto`).
