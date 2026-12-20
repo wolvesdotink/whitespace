@@ -322,5 +322,6 @@
   "costs.kindCorrection": "{entries, plural, one {Korrektur, # Eintrag} other {Korrekturen, # Einträge}}",
   "costs.accountTitle": "Kosten",
   "costs.accountBody": "Sieh dir an, was der Betrieb von Whitespace jeden Monat kostet. Die Seite ist für alle gleich.",
-  "costs.link": "Was Whitespace kostet"
+  "costs.link": "Was Whitespace kostet",
+  "costs.unreadable": "Diese Version der App kann die Kosten, die Whitespace ausliefert, nicht lesen. Aktualisiere die App, um sie zu sehen."
 }

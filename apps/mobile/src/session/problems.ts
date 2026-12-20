@@ -103,6 +103,12 @@ export type Problem =
   | { readonly kind: "account_busy" }
   /** The text of a post breaks a rule of the posts protocol. */
   | { readonly kind: "post_text"; readonly code: PostTextCode }
+  /**
+   * The hub answered the platform's costs with JSON this version of the
+   * app cannot read, such as a category a newer hub knows. The same
+   * request gets the same answer, so only an update of the app helps.
+   */
+  | { readonly kind: "costs_unreadable" }
   /** Storage on this device failed. */
   | { readonly kind: "storage" }
   /** Anything else. The app has no better words for it. */
@@ -317,6 +323,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.accountBusy" };
     case "post_text":
       return postTextMessage(problem.code);
+    case "costs_unreadable":
+      return { id: "costs.unreadable" };
     case "storage":
       return { id: "problem.storage" };
     case "unexpected":

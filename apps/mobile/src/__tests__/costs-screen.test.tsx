@@ -8,7 +8,7 @@ import { fireEvent, renderRouter, screen, waitFor, within } from "expo-router/te
 import { IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { CostsScreen } from "../costs/CostsScreen";
-import { type CostPage, parseCostPage } from "../costs/months";
+import { type CostPage, readCostPage } from "../costs/months";
 import { CostStore } from "../costs/store";
 import type { Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -35,8 +35,7 @@ async function renderCosts(reply: (before: string | null) => Reply, locale: "en"
     seen.push(before);
     const answer = reply(before);
     if ("kind" in answer) return { ok: false, problem: answer };
-    const page = parseCostPage(answer);
-    return page === null ? { ok: false, problem: { kind: "server" } } : { ok: true, value: page };
+    return readCostPage(answer);
   });
   await renderRouter(
     {
@@ -241,6 +240,27 @@ describe("a read that fails", () => {
     await renderCosts(() => ({ kind: "server" }));
     expect(await screen.findByText(en["problem.server"])).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: en["common.tryAgain"] })).toBeOnTheScreen();
+  });
+
+  it("with an answer this version cannot read, says to update the app, without another try", async () => {
+    const unknown = JSON.parse(JSON.stringify(page([november()])));
+    unknown.months[0].categories[0].category = "marketing";
+    await renderCosts(() => unknown);
+    expect(await screen.findByText(en["costs.unreadable"])).toBeOnTheScreen();
+    expect(screen.queryByText(en["problem.server"])).toBeNull();
+    expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+  });
+
+  it("with a next page this version cannot read, keeps the months and offers no other try", async () => {
+    const unknown = JSON.parse(JSON.stringify(page([plainMonth("2026-10", "100")])));
+    unknown.months[0].entered[0].kind = "refund";
+    await renderCosts((before) => (before === null ? page([november()], "2026-11") : unknown));
+    await screen.findByTestId("cost-month-2026-11");
+    await fireEvent.press(screen.getByRole("button", { name: en["costs.loadMore"] }));
+    expect(await screen.findByText(en["costs.unreadable"])).toBeOnTheScreen();
+    expect(screen.getByTestId("cost-month-2026-11")).toBeOnTheScreen();
+    expect(screen.queryByTestId("cost-month-2026-10")).toBeNull();
+    expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
   });
 
   it("refused by the hub, offers no other try", async () => {

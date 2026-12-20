@@ -127,10 +127,22 @@ export function costReader(baseUrl: string, fetch: FetchFunction): CostReader {
     const answer = await hub.get("/costs/months", {
       ...(before !== null && { query: { before } }),
     });
+    // A body that is no JSON, such as a proxy's error page, fails in the
+    // client and reads as a problem of Whitespace.
     if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
-    const page = parseCostPage(answer.data);
-    return page === null ? { ok: false, problem: { kind: "server" } } : { ok: true, value: page };
+    return readCostPage(answer.data);
   };
+}
+
+/**
+ * A page of the hub's JSON, or the problem `costs_unreadable` when this
+ * version of the app cannot read it: another try gets the same answer.
+ */
+export function readCostPage(wire: Wire): Outcome<CostPage> {
+  const page = parseCostPage(wire);
+  return page === null
+    ? { ok: false, problem: { kind: "costs_unreadable" } }
+    : { ok: true, value: page };
 }
 
 const AMOUNT = /^-?(?:0|[1-9][0-9]*)$/;
@@ -145,10 +157,12 @@ const MAX_DIGITS = 4;
 
 /**
  * Checks the hub's answer and turns it into a page, or null when any part
- * of it is not what the API describes: the screen then says that
- * Whitespace has a problem, rather than show a number it cannot trust.
+ * of it is not what the API describes: the screen then says that this
+ * version cannot read it, rather than show a number it cannot trust.
  */
 export function parseCostPage(wire: Wire): CostPage | null {
+  // The types describe the API; the checks hold for any JSON.
+  if (!isObject(wire) || !Array.isArray(wire.months)) return null;
   const currency = wire.currency ?? null;
   const digits = wire.currency_digits ?? null;
   const next = wire.next_before ?? null;
@@ -167,7 +181,7 @@ export function parseCostPage(wire: Wire): CostPage | null {
     AMOUNT.test(text) ? { minor: BigInt(text), currency, digits } : null;
   const months: CostMonth[] = [];
   for (const month of wire.months) {
-    const parsed = parseMonth(month, money);
+    const parsed = isObject(month) ? parseMonth(month, money) : null;
     if (parsed === null) return null;
     months.push(parsed);
   }
@@ -182,14 +196,17 @@ function parseMonth(
   const cost = money(wire.total_cost_minor);
   const lastEnteredOn = dayOf(wire.last_entered_on);
   if (month === null || cost === null || lastEnteredOn === null) return null;
+  if (!Array.isArray(wire.categories) || !Array.isArray(wire.entered)) return null;
   const categories: { category: Category; amount: Money }[] = [];
   for (const row of wire.categories) {
+    if (!isObject(row)) return null;
     const amount = money(row.amount_minor);
     if (amount === null || !isCategory(row.category)) return null;
     categories.push({ category: row.category, amount });
   }
   const entered: Entered[] = [];
   for (const row of wire.entered) {
+    if (!isObject(row)) return null;
     const amount = money(row.amount_minor);
     const on = dayOf(row.entered_on);
     if (amount === null || on === null || !isCategory(row.category)) return null;
@@ -214,6 +231,10 @@ function parseMonth(
     return null;
   }
   return { id: wire.month, month, cost, categories, entered, lastEnteredOn, accounts };
+}
+
+function isObject(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** `YYYY-MM` as a calendar month, or null. */

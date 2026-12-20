@@ -11,7 +11,7 @@ import {
   type TimelineStatus,
 } from "../page/Timeline";
 import { useLeave } from "../people/useLeave";
-import { messageOf } from "../session/problems";
+import { messageOf, type Problem } from "../session/problems";
 import { useSnapshot } from "../state/accountStores";
 import { formatDay, formatMoney, formatMonth } from "./format";
 import {
@@ -90,7 +90,15 @@ export function CostsScreen({ store }: { store: CostStore }) {
   );
 }
 
-/** Another try helps unless the hub refused the request itself. */
+/**
+ * Another try helps unless the hub refused the request itself, or this
+ * version cannot read what the hub serves: the same request gets the same
+ * answer.
+ */
+function tryAgainHelps(problem: Problem): boolean {
+  return problem.kind !== "refused" && problem.kind !== "costs_unreadable";
+}
+
 function statusOf(snapshot: CostSnapshot, store: CostStore, intl: IntlShape): TimelineStatus {
   const { first } = snapshot;
   switch (first.kind) {
@@ -104,7 +112,7 @@ function statusOf(snapshot: CostSnapshot, store: CostStore, intl: IntlShape): Ti
       return {
         kind: "error",
         message: intl.formatMessage({ id }, values),
-        ...(first.problem.kind !== "refused" && {
+        ...(tryAgainHelps(first.problem) && {
           retry: {
             label: intl.formatMessage({ id: "common.tryAgain" }),
             // With months on screen, trying again is a refresh that keeps them.
@@ -128,11 +136,13 @@ function moreOf(snapshot: CostSnapshot, store: CostStore, intl: IntlShape): Time
       return {
         kind: "error",
         message: intl.formatMessage({ id }, values),
-        retry: {
-          label: intl.formatMessage({ id: "common.tryAgain" }),
-          onPress: () => void store.loadMore(),
-          disabled: snapshot.refreshing,
-        },
+        ...(tryAgainHelps(more.problem) && {
+          retry: {
+            label: intl.formatMessage({ id: "common.tryAgain" }),
+            onPress: () => void store.loadMore(),
+            disabled: snapshot.refreshing,
+          },
+        }),
       };
     }
     case "idle":
