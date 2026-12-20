@@ -470,7 +470,8 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
       style={{ gap: theme.space.sm }}
     >
       {publishing.kind === "published" && (
-        <Text aria-live="polite">{intl.formatMessage({ id: "compose.published" })}</Text>
+        // Not live: the announcements say it once, on every screen.
+        <Text>{intl.formatMessage({ id: "compose.published" })}</Text>
       )}
       {publishing.kind === "sending" && (
         // Not live: the store says once that the post is on its way, and

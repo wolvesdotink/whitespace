@@ -264,8 +264,11 @@ it("finds a post the hub stored after a lost answer, on the profile and on edit,
   await act(() => router.navigate("/"));
   await fireEvent.press(await screen.findByRole("button", { name: en["compose.edit"] }));
   const composer = await screen.findByTestId("compose");
-  expect(await within(composer).findByText(en["compose.published"])).toBeOnTheScreen();
+  const published = await within(composer).findByText(en["compose.published"]);
+  // Said once, by the announcements: the line in the composer, which may
+  // hold focus, is not a live region of its own.
   expect(screen.getByTestId("announcements")).toHaveTextContent(en["compose.published"]);
+  expect(published.props["aria-live"]).toBeUndefined();
   expect(field()).toHaveDisplayValue("");
   expect(post()).toBeDisabled();
   expect(sent(memory)).toEqual([{ text: "Only once please" }]);
