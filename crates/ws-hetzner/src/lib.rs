@@ -68,7 +68,7 @@ pub const API: &str = "https://api.hetzner.cloud/v1";
 /// The largest page body the client reads. The API reference's example of
 /// one server, with every documented field, takes 2.8 KB; with prices for
 /// six locations and a few labels a server stays under 8 KB, so a full page
-/// of [`PER_PAGE`] servers stays under 400 KB.
+/// of 50 servers, the most `per_page` allows, stays under 400 KB.
 pub const MAX_PAGE_LEN: usize = 1024 * 1024;
 
 /// The most pages the client asks for: 1000 servers, over a hundred times
