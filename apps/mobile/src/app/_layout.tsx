@@ -299,7 +299,7 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "likers.title" }) }}
         />
       </Stack.Protected>
-      <Stack.Protected guard={signedIn} redirectTo="/">
+      <Stack.Protected guard={signedIn}>
         <Stack.Screen
           name="edit-profile"
           options={{ title: intl.formatMessage({ id: "editProfile.title" }) }}
@@ -314,7 +314,7 @@ function Routes({
       {/* Any signed-in device can sign out, also during onboarding: a hub
           that no longer accepts the device's key stops the profile step.
           The export and the deletion open from the same screen. */}
-      <Stack.Protected guard={withAccount} redirectTo="/">
+      <Stack.Protected guard={withAccount}>
         <Stack.Screen
           name="account"
           options={{ title: intl.formatMessage({ id: "account.title" }) }}
@@ -329,9 +329,9 @@ function Routes({
         />
       </Stack.Protected>
       {/* The platform's costs are public: open in every state. A guard
-          that closes would fall back to the first open route in the
-          router's order of names, which can be this one, so the guards
-          above name "/" instead. */}
+          that closes falls back to the first open route in the router's
+          order (groups, then shorter names), so a public route needs a
+          name longer than "welcome". */}
       <Stack.Screen
         name="platform-costs"
         options={{ title: intl.formatMessage({ id: "costs.title" }) }}
