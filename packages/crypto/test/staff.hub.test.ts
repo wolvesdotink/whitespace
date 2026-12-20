@@ -105,7 +105,6 @@ test("an owner, who may moderate, reads the queue, the case a report opened, and
     body: {
       post_id: post.postIdText,
       category: "other",
-      // @ts-expect-error: api/openapi.json names the moderation enums by their Rust variants, the hub sends lowercase.
       ground: "illegal",
       explanation: "Calls for violence against a group.",
       good_faith: true,

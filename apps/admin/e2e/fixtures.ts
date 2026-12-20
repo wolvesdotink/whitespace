@@ -125,7 +125,6 @@ export const test = base.extend<object, { admin: Admin }>({
               body: {
                 post_id: post.postIdText,
                 category: "other",
-                // @ts-expect-error: api/openapi.json names the moderation enums by their Rust variants, the hub sends lowercase.
                 ground: "illegal",
                 good_faith: true,
                 ...notice,

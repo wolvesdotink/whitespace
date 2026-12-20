@@ -6552,8 +6552,8 @@
         "type": "string",
         "description": "Where a case stands.",
         "enum": [
-          "Open",
-          "Closed"
+          "open",
+          "closed"
         ]
       },
       "CaseSummary": {
@@ -6767,7 +6767,7 @@
         "type": "string",
         "description": "What kind of content a case names.",
         "enum": [
-          "Post"
+          "post"
         ]
       },
       "ContentRef": {
@@ -7032,7 +7032,7 @@
           "rule": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Category",
+                "$ref": "#/components/schemas/ReportCategory",
                 "description": "For the ground `guideline`, the rule; otherwise null."
               },
               {
@@ -7353,8 +7353,8 @@
         "type": "string",
         "description": "Why the reporter holds the content to be wrong.",
         "enum": [
-          "Illegal",
-          "Guideline"
+          "illegal",
+          "guideline"
         ]
       },
       "Health": {
@@ -7890,7 +7890,7 @@
           "rule": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Category",
+                "$ref": "#/components/schemas/ReportCategory",
                 "description": "For the ground `guideline` only, and then required: the guideline\nrule the content breaks."
               },
               {
@@ -7989,7 +7989,7 @@
         ],
         "properties": {
           "category": {
-            "$ref": "#/components/schemas/Category",
+            "$ref": "#/components/schemas/ReportCategory",
             "description": "What the report says is wrong."
           },
           "email": {
@@ -8124,8 +8124,8 @@
         "type": "string",
         "description": "What a moderator decided. Suspending and closing accounts are later\nchanges, which add outcomes.",
         "enum": [
-          "NoAction",
-          "Removed"
+          "no_action",
+          "removed"
         ]
       },
       "OwnComment": {
@@ -8577,7 +8577,7 @@
         "type": "string",
         "description": "How far a decision reaches.",
         "enum": [
-          "Platform"
+          "platform"
         ]
       },
       "ReceiptView": {
@@ -8608,6 +8608,23 @@
             "minimum": 0
           }
         }
+      },
+      "ReportCategory": {
+        "type": "string",
+        "description": "What a report says is wrong with the content. A proposal the owner\nmay change, see the README.",
+        "enum": [
+          "violence_or_threat",
+          "harassment",
+          "hate",
+          "sexual_content",
+          "child_sexual_abuse",
+          "self_harm",
+          "fraud",
+          "intellectual_property",
+          "privacy",
+          "spam",
+          "other"
+        ]
       },
       "ReportReceived": {
         "type": "object",
@@ -8640,7 +8657,7 @@
         ],
         "properties": {
           "category": {
-            "$ref": "#/components/schemas/Category",
+            "$ref": "#/components/schemas/ReportCategory",
             "description": "What the report says is wrong."
           },
           "contact": {
@@ -8836,7 +8853,7 @@
         "type": "string",
         "description": "What started a case.",
         "enum": [
-          "Report"
+          "report"
         ]
       },
       "StoryDirectory": {

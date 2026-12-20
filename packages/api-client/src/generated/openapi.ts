@@ -1730,7 +1730,7 @@ export interface components {
          * @description Where a case stands.
          * @enum {string}
          */
-        CaseState: "Open" | "Closed";
+        CaseState: "open" | "closed";
         /** @description An open case as the queue lists it. */
         CaseSummary: {
             /** @description The case id, 32 lowercase hex digits. */
@@ -1840,7 +1840,7 @@ export interface components {
          * @description What kind of content a case names.
          * @enum {string}
          */
-        ContentKind: "Post";
+        ContentKind: "post";
         /** @description The content a case names. */
         ContentRef: {
             /** @description The account id of the post's author, 32 lowercase hex digits. */
@@ -2017,7 +2017,7 @@ export interface components {
             outcome: components["schemas"]["Outcome"];
             /** @description How far the decision reaches. */
             reach: components["schemas"]["Reach"];
-            rule?: components["schemas"]["Category"] | null;
+            rule?: components["schemas"]["ReportCategory"] | null;
             /** @description The staff id of the moderator who decided, 32 lowercase hex digits. */
             staff: string;
             /** @description What started the case. */
@@ -2242,7 +2242,7 @@ export interface components {
          * @description Why the reporter holds the content to be wrong.
          * @enum {string}
          */
-        Ground: "Illegal" | "Guideline";
+        Ground: "illegal" | "guideline";
         /** @description The body of a successful health check. */
         Health: {
             /**
@@ -2539,7 +2539,7 @@ export interface components {
             law?: string | null;
             /** @description What the moderator decides. */
             outcome: components["schemas"]["Outcome"];
-            rule?: components["schemas"]["Category"] | null;
+            rule?: components["schemas"]["ReportCategory"] | null;
         };
         /** @description The body of an export request. */
         NewExport: {
@@ -2586,7 +2586,7 @@ export interface components {
         /** @description A report of a post. */
         NewReport: {
             /** @description What the report says is wrong. */
-            category: components["schemas"]["Category"];
+            category: components["schemas"]["ReportCategory"];
             /**
              * @description Required with `name`, and only with it: the reporter's email
              *     address, at most 254 characters, with one `@` and text on both
@@ -2686,7 +2686,7 @@ export interface components {
          *     changes, which add outcomes.
          * @enum {string}
          */
-        Outcome: "NoAction" | "Removed";
+        Outcome: "no_action" | "removed";
         /** @description One of the caller's comments, as only its writer sees it. */
         OwnComment: {
             /** @description The comment envelope, in base64url without padding. */
@@ -3001,7 +3001,7 @@ export interface components {
          * @description How far a decision reaches.
          * @enum {string}
          */
-        Reach: "Platform";
+        Reach: "platform";
         /** @description What the hub recorded when it accepted a manifest. */
         ReceiptView: {
             /**
@@ -3019,6 +3019,12 @@ export interface components {
              */
             received_at: number;
         };
+        /**
+         * @description What a report says is wrong with the content. A proposal the owner
+         *     may change, see the README.
+         * @enum {string}
+         */
+        ReportCategory: "violence_or_threat" | "harassment" | "hate" | "sexual_content" | "child_sexual_abuse" | "self_harm" | "fraud" | "intellectual_property" | "privacy" | "spam" | "other";
         /**
          * @description The reporter's confirmation: the report's id and when the hub received
          *     it.
@@ -3038,7 +3044,7 @@ export interface components {
          */
         ReportView: {
             /** @description What the report says is wrong. */
-            category: components["schemas"]["Category"];
+            category: components["schemas"]["ReportCategory"];
             contact?: components["schemas"]["Contact"] | null;
             /** @description The reporter's explanation. */
             explanation: string;
@@ -3160,7 +3166,7 @@ export interface components {
          * @description What started a case.
          * @enum {string}
          */
-        StartedBy: "Report";
+        StartedBy: "report";
         /**
          * @description The key directory's answers a viewer needs to verify the stories of an
          *     answer (section 9 of docs/protocol/stories.md), each once.

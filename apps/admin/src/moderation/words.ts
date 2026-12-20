@@ -28,8 +28,8 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
 /**
  * The message for a closed-set value of the hub, such as a category, as
  * `prefix.value`, or `null` for a value this version does not know. The
- * value is taken as a string: api/openapi.json names these sets by their
- * Rust variants (`Illegal`), while the hub sends `illegal`.
+ * value is taken as a string, since a newer hub can send a value this
+ * version has no word for.
  */
 export function wordFor(
   prefix: "category" | "ground" | "outcome",

@@ -72,12 +72,17 @@ pub use routes::{
 };
 
 /// Declares a closed set stored and sent as snake case text.
+///
+/// The enum renames all its variants to snake case, and each `$text` must
+/// be that name: the API document reads the rename on the enum, and does
+/// not see one a macro passes to a variant. A test holds the two together.
 macro_rules! closed_set {
     ($(#[$doc:meta])* $name:ident { $($(#[$vdoc:meta])* $variant:ident = $text:literal,)* }) => {
-        $(#[$doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+        #[serde(rename_all = "snake_case")]
+        $(#[$doc])*
         pub enum $name {
-            $($(#[$vdoc])* #[serde(rename = $text)] $variant,)*
+            $($(#[$vdoc])* $variant,)*
         }
 
         impl $name {
@@ -102,6 +107,7 @@ macro_rules! closed_set {
 closed_set! {
     /// What a report says is wrong with the content. A proposal the owner
     /// may change, see the README.
+    #[schema(as = ReportCategory)]
     Category {
         /// Violence, or a threat of it.
         ViolenceOrThreat = "violence_or_threat",
@@ -231,5 +237,36 @@ impl Module for Moderation {
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
         Some(Arc::new(export::ReportsExport))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CaseState, Category, ContentKind, Ground, Outcome, Reach, StartedBy};
+
+    /// What serde sends for each value of a closed set, beside its text.
+    macro_rules! sent {
+        ($($set:ident),*) => {
+            vec![$($set::ALL
+                .iter()
+                .map(|value| (serde_json::to_value(value).ok(), value.as_str()))
+                .collect::<Vec<_>>(),)*]
+            .concat()
+        };
+    }
+
+    #[test]
+    fn a_closed_set_is_sent_as_the_text_it_is_stored_as() {
+        for (sent, text) in sent!(
+            Category,
+            Ground,
+            CaseState,
+            Outcome,
+            StartedBy,
+            Reach,
+            ContentKind
+        ) {
+            assert_eq!(sent, Some(serde_json::Value::from(text)));
+        }
     }
 }

@@ -9,7 +9,7 @@ const intl = createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGE
 function summary(report_count: number, illegal: boolean): CaseSummary {
   return {
     case_id: "9a3e8d7b41c2a6e0f1d2c3b4a5965f0c",
-    content: { kind: "Post", author: "5f".repeat(16), post_id: "01".repeat(33) },
+    content: { kind: "post", author: "5f".repeat(16), post_id: "01".repeat(33) },
     opened_at: 1767225600,
     report_count,
     illegal,
