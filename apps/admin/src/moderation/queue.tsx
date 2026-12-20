@@ -2,7 +2,9 @@
 // pages read so far, in the hub's order, and the case left last, so the
 // queue can put focus back on its row. It holds what the queue route
 // answers (ids, times, counts), never what a case holds. It reads the
-// queue when the section opens and again only when asked.
+// queue when the section opens and again only when asked, and drops the
+// row of a case the case screen found closed, since the hub's queue lists
+// open cases only.
 
 import type { StaffClient } from "@whitespace/crypto";
 import {
@@ -39,6 +41,8 @@ interface QueueContext {
   leave(caseId: string): void;
   /** The case noted by `leave`, once: the queue takes it when it appears. */
   takeLeft(): string | null;
+  /** Drops the row of a case that is closed. */
+  drop(caseId: string): void;
 }
 
 const Context = createContext<QueueContext | null>(null);
@@ -104,9 +108,19 @@ export function QueueProvider({ client, children }: { client: StaffClient; child
     return caseId;
   }, []);
 
+  const drop = useCallback((caseId: string) => {
+    setQueue((shown) =>
+      shown.kind === "ready"
+        ? { ...shown, cases: shown.cases.filter((summary) => summary.case_id !== caseId) }
+        : shown,
+    );
+  }, []);
+
   useEffect(reload, [reload]);
 
   return (
-    <Context.Provider value={{ queue, reload, more, leave, takeLeft }}>{children}</Context.Provider>
+    <Context.Provider value={{ queue, reload, more, leave, takeLeft, drop }}>
+      {children}
+    </Context.Provider>
   );
 }

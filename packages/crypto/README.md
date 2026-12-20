@@ -451,7 +451,7 @@ Decisions:
 
 A staff key is what a staff member of the hub signs staff requests with (`docs/protocol/staff.md`). It is an ML-DSA-65 key like a device key, but a type of its own: `crypto.generateStaffKey()` makes one on the member's device, `verifyingKeyText` is the public key an owner sends to `POST /staff/members` or puts into `WS_STAFF_FIRST_OWNER_KEY`, and `exportForDeviceStorage` and `crypto.restoreStaffKey` store and load it in a stored form with its own kind tag, so it never loads as a session or a root key. The key names no staff id: the hub assigns one at enrolment, and the owner hands it to the member.
 
-`staffKey.staffSigner({ hubRootKey, staffId })` gives a `StaffSigner` for that member at that hub, and `new StaffClient({ baseUrl, signer })` gives one call per staff route: `me`, `members`, `enrol`, `setRoles`, `addKey`, `revokeMember`, `revokeKey`, `log`, and for the permission `moderate` the queue, `cases`, and one case, `readCase`, which the hub records in the staff log. Each answers what the generated client answers.
+`staffKey.staffSigner({ hubRootKey, staffId })` gives a `StaffSigner` for that member at that hub, and `new StaffClient({ baseUrl, signer })` gives one call per staff route: `me`, `members`, `enrol`, `setRoles`, `addKey`, `revokeMember`, `revokeKey`, `log`, and for the permission `moderate` the queue, `cases`, one case, `readCase`, which the hub records in the staff log, and its decision, `decide`. Each answers what the generated client answers.
 
 `readPost` reads one post by its id through the public `GET /posts/{post_id}` and verifies it as the author's, given by the caller, pinning the author's root key from the hub's signed statement as `readPostComments` does. It answers `verified`, `not_found` (deleted, withheld or never published: the hub answers all three alike), `unverified` or `failed`. The admin app reads the post a case names with it, unsigned, as anyone reads a post.
 
@@ -459,7 +459,7 @@ The types keep the two kinds of signer apart. A `StaffSigner` is an object with 
 
 Where the secret may live. The plan has the admin app keep the key in its origin's storage, in software unless the browser offers a store for ML-DSA keys that does not give the key out; this package uses none. The key is then only as safe as the browser and as the TLS that serves the admin app's code: script on that origin, or code served in its place, can read the key and sign as the member. Someone who reads the traffic cannot forge a request without the key, but whoever holds the key signs as the member until an owner revokes it, which an owner can do at once.
 
-Not built here: any screen and where the key is stored, which `apps/admin` does; an invitation flow, helpers to rotate a key, and deciding a case.
+Not built here: any screen and where the key is stored, which `apps/admin` does; an invitation flow and helpers to rotate a key.
 
 Decisions:
 
