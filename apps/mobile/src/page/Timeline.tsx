@@ -296,20 +296,30 @@ export function Timeline({
     const move = feedMove(event);
     const entry = webElement(event.currentTarget);
     if (move === null || entry === null) return;
-    event.preventDefault();
+    // The key is taken from the browser only where it moves focus or
+    // starts the wait for the next page. Otherwise it scrolls as usual.
     if (move === "previous" || move === "next") {
       const to = document.getElementById(entryId(move === "next" ? index + 1 : index - 1));
-      if (to !== null) to.focus();
-      else if (move === "next" && index === items.length - 1) {
+      if (to !== null) {
+        event.preventDefault();
+        to.focus();
+      } else if (move === "next" && index === items.length - 1) {
         const loads = more.kind === "idle" && more.load.disabled !== true;
-        if (loads || more.kind === "loading") awaited.current = { index: index + 1, from: entry };
+        if (loads || more.kind === "loading") {
+          event.preventDefault();
+          awaited.current = { index: index + 1, from: entry };
+        }
         if (loads) more.load.onPress();
       }
       return;
     }
     const entries = Array.from(document.querySelectorAll<HTMLElement>(`[id^="${feedId}-"]`));
     const [first, last] = [entries.at(0), entries.at(-1)];
-    if (first !== undefined && last !== undefined) controlBeside(first, last, move)?.focus();
+    if (first === undefined || last === undefined) return;
+    const control = controlBeside(first, last, move);
+    if (control === null) return;
+    event.preventDefault();
+    control.focus();
   };
   const arrived = (index: number) => (node: FocusTarget | null) => {
     const waiting = awaited.current;

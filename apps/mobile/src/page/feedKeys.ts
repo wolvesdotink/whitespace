@@ -12,10 +12,13 @@ export type FeedMove = "next" | "previous" | "after" | "before";
 /**
  * The move a key asks for, or `null` for any other key. Only an entry
  * listens, and no entry holds a text field, so a person who types in the
- * composer or in a field below the list never reaches this.
+ * composer or in a field below the list never reaches this. A key with any
+ * further modifier stays the browser's: Shift extends a selection, Alt and
+ * Meta belong to the browser or the system.
  */
 export function feedMove(event: KeyEvent): FeedMove | null {
-  const { key, ctrlKey } = event.nativeEvent;
+  const { key, ctrlKey, shiftKey, altKey, metaKey } = event.nativeEvent;
+  if (shiftKey || altKey || metaKey) return null;
   if (key === "PageDown" && !ctrlKey) return "next";
   if (key === "PageUp" && !ctrlKey) return "previous";
   if (key === "End" && ctrlKey) return "after";

@@ -107,6 +107,21 @@ test("the feed shows two accounts' posts newest first, the next page on request,
   await expect(post(2)).toBeFocused();
   await page.keyboard.press("PageUp");
   await expect(post(1)).toBeFocused();
+  // A key the list does not act on stays the browser's: Page Up on the
+  // first post, and Page Down with Shift, which extends a selection.
+  await page.evaluate(() => {
+    window.addEventListener("keydown", (event) => {
+      document.body.dataset.key = `${event.key} ${event.defaultPrevented ? "taken" : "left"}`;
+    });
+  });
+  for (const [press, key] of [
+    ["PageUp", "PageUp"],
+    ["Shift+PageDown", "PageDown"],
+  ] as const) {
+    await page.keyboard.press(press);
+    await expect(page.locator("body")).toHaveAttribute("data-key", `${key} left`);
+    await expect(post(1)).toBeFocused();
+  }
   for (let n = 2; n <= PAGE; n++) {
     await page.keyboard.press("PageDown");
     await expect(post(n)).toBeFocused();

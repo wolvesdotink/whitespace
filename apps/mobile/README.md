@@ -268,7 +268,7 @@ The viewer state, which the client core keeps to verify the account's own posts,
 | What a screen reader gets of a month | One heading, level 2, that reads the month and its total together; the categories, and each day's entries, as lists labelled with the month | A table: React Native has no table roles on iOS and Android, and on the web a table of two columns adds nothing to a labelled list |
 | Which lists are feeds | Every list `Timeline` draws, people and cost lists too, so the keys work wherever a list is long | A switch per screen, for posts and comments only: one more prop, and the people lists grow as long as a feed |
 | Where the `feed` role sits | On an empty element after the list's header that owns the articles through `aria-owns` | The role on the list's own element: it holds the header and the "more" control, and a feed may hold only articles (axe `aria-required-children`). A wrapper around the rows: the virtualised list measures each row against its parent, so a wrapper below the header shifts every measure by the header's height. Safari's support of `aria-owns` is not checked here |
-| What Page Down does on the last entry with nothing to load | Nothing; focus stays | Moving on to the control after the list: Control+End does that, and a key that leaves the list without being asked to would surprise |
+| What Page Down does on the last entry with nothing to load | Focus stays, and the page scrolls as the browser scrolls it | Moving on to the control after the list: Control+End does that, and a key that leaves the list without being asked to would surprise |
 | The keys on iOS and Android | None, and the entries carry no role or name there | The roles React Native offers: VoiceOver and TalkBack have no feed navigation, and a name on a native group can change what a touch screen reader focuses |
 
 ## The composer by keyboard
@@ -312,8 +312,8 @@ On the web, every list `Timeline` draws is a feed after the feed pattern of the 
 
 With focus on an entry or on a control inside it:
 
-- Page Down moves focus to the next entry, Page Up to the one before. On the last entry Page Down reads the next page, as the "more" control does, and moves focus on when the entry arrives, if focus is still in the entry it left. When no further page can load, or reading it failed, Page Down does nothing: Control+End reaches the error's "Try again".
-- Control+End moves focus to the control Tab reaches after the list (the "more" control, the bar below, or, round the page, the tab bar), Control+Home to the control before it.
+- Page Down moves focus to the next entry, Page Up to the one before. On the last entry Page Down reads the next page, as the "more" control does, and moves focus on when the entry arrives, if focus is still in the entry it left. When no further page can load, or reading it failed, Page Down moves no focus and scrolls the page as usual: Control+End reaches the error's "Try again". The list takes a key from the browser only where it acts on it, and never one pressed with Shift, Alt or Meta, so Shift+Page Down still extends a selection.
+- Control+End moves focus to the control Tab reaches after the list (the "more" control, the bar below, or, round the page, the tab bar), Control+Home to the control before it. On a Mac keyboard without these keys, End and Home are fn+Right and fn+Left. A click on a post's text puts focus on its article, without a ring, so Page Down then moves from post to post, as the pattern's own example does.
 - Only an entry listens for these keys, and no entry holds a text field, so a person who types in the composer or in a field below a list never moves focus with them.
 
 Tab is unchanged and still stops at every control of every entry. On iOS and Android nothing changes: no roles, no names, no keys.
