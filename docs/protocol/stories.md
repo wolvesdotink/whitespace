@@ -60,7 +60,7 @@ The plan says it plainly, and so does this protocol: expiry means viewers that f
 - Anyone who saw a story can have kept a screenshot, or the bytes.
 - A storage provider that ignores the protocol can keep the bytes (storage section 17.5).
 - A viewer whose clock is behind by more than the skew, or that lost its time floor, can show a story it already holds after its end (section 8.4).
-- A dishonest hub can date the publication up to 300 seconds later than the story's created at, and a creator whose device clock runs ahead can sign a created at up to 300 seconds after a viewer's clock. Each extends the story by up to 300 seconds, both together by up to 600. By a viewer's clock, no viewer shows a story at or after its created at plus 86400 seconds.
+- A dishonest hub can date the publication up to 300 seconds later than the story's created at, and so extend the story by up to 300 seconds. If the creator's device clock also runs ahead, so that its created at lies up to 300 seconds after a viewer's clock, such a hub can extend the story by up to 600 seconds. By a viewer's clock, no viewer shows a story at or after its created at plus 86400 seconds.
 
 ## 5. Identity of a story
 
@@ -217,7 +217,7 @@ What the viewer may conclude: the creator's device signed this content for this 
 The hub MUST require a signed request of identity section 10 from the story's account that binds the exact story id, as posts section 12.1 requires for a post. Before it publishes a story, the hub MUST, in this order:
 
 1. Verify the story by steps 5 to 12 of section 9, with the request's account in place of the record's, the receipt times it records for the story and its manifest, each signer key's standing as it recorded it, and its own clock as now, with P the time it is about to publish at. So it refuses a story whose created at lies 300 seconds or more before its clock with `expired`.
-2. For an image, have published the manifest through the publish gate of storage section 8, with its rules for a story's age, or publish it in the same step. In both cases the manifest's created at MUST lie after P minus 300 seconds, or the hub refuses the story with `expired`: an older manifest would end before the story does.
+2. For an image, have published the manifest through the publish gate of storage section 8, with its rules for a story's age, or publish it in the same step. In both cases the manifest's created at MUST lie after P minus 300 seconds, or the hub refuses the story with `expired`: an older manifest would end before the story does. The composer SHOULD send the manifest and the story together, so that the hub publishes them in one step.
 3. Check the publish rule of posts section 9.1 on the text or the alt text, and the alt text limit of posts section 9.5, with the codes of posts section 18.2.
 4. For an image, check that the original's pixel size matches 9:16 (posts section 10.5): `aspect_mismatch`; and that the manifest lists no other original: `unused_media`.
 5. For a story that a collaboration names as its deliverable, the paid-partnership label: `missing_partnership_label`.

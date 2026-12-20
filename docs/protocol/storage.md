@@ -1098,7 +1098,7 @@ A story is a manifest with an expiry time (section 8). Expiry ends that manifest
 
 ### 17.1 What expiry promises and what it cannot
 
-When the viewer's app, the hub and the provider follow this document:
+When the viewer's app, the hub and the provider follow this document, with the expiry time of the manifest as the latest moment; the story itself ends earlier, by the stories protocol (`docs/protocol/stories.md`, section 8):
 
 - The viewer's app stops showing the story at its expiry time plus at most the clock skew, and deletes its cached copies, unless another manifest that has not expired lists the same objects.
 - The hub stops listing the story at its expiry time, refuses access to it except through the archive and a collaboration record (section 17.3), and deletes the preview and renditions it holds for it, unless another live reference uses the same bytes.
