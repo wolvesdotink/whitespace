@@ -441,8 +441,11 @@ async function flush() {
 }
 
 it("shows nothing of an older story row once a refresh replaced it while more names were read", async () => {
-  const older = Array.from({ length: ROW_STEP + 3 }, (_, i) => `a${i}`);
-  const newer = [older[ROW_STEP] ?? "", ...older.slice(0, ROW_STEP)];
+  const older = Array.from({ length: ROW_STEP + 3 }, (_, i) => ({
+    account: `a${i}`,
+    newestStoryId: `s${i}`,
+  }));
+  const newer = [...older.slice(ROW_STEP, ROW_STEP + 1), ...older.slice(0, ROW_STEP)];
   let answer = older;
   let hold: Promise<void> | undefined;
   const store = new StoryRowStore(
@@ -463,7 +466,9 @@ it("shows nothing of an older story row once a refresh replaced it while more na
   names.resolve();
   await more;
   const { shown, rest, loadingMore } = store.getSnapshot();
-  expect(shown.map(({ account }) => account)).toEqual(newer.slice(0, ROW_STEP));
+  expect(shown.map(({ account }) => account)).toEqual(
+    newer.slice(0, ROW_STEP).map(({ account }) => account),
+  );
   expect(rest).toEqual(newer.slice(ROW_STEP));
   expect(loadingMore).toBe(false);
 });

@@ -7,12 +7,18 @@ import * as core from "@whitespace/crypto";
 import { SessionController, type SessionState } from "../session/controller";
 import type { SessionChannel, SessionEnvironment } from "../session/environment-types";
 import { memoryProgress, type ProgressStore } from "../session/progress";
+import { type DeviceOpened, storedOpened } from "../stories/opened";
+import { memoryStorage } from "./memoryStorage";
 
-export type TestDevice = { store: SecretStore; progress: ProgressStore };
+export type TestDevice = { store: SecretStore; progress: ProgressStore; opened: DeviceOpened };
 
-/** A device: its key store and its onboarding progress, which outlive one controller. */
+/** A device: its key store, its onboarding progress and its opened stories, which outlive one controller. */
 export function newDevice(): TestDevice {
-  return { store: new core.MemorySecretStore(), progress: memoryProgress() };
+  return {
+    store: new core.MemorySecretStore(),
+    progress: memoryProgress(),
+    opened: storedOpened(memoryStorage()),
+  };
 }
 
 /** What a test can add to or change in an environment. */
@@ -34,6 +40,7 @@ export function environmentFor(
     loadCore: async () => core,
     store: device.store,
     progress: device.progress,
+    opened: device.opened,
     hub: {
       baseUrl,
       hubRootKey: hub.hubRootKey,

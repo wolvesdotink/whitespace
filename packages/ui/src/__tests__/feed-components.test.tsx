@@ -168,13 +168,13 @@ describe("StoryRing", () => {
 
 describe("StoryRow", () => {
   const items: StoryRowItem[] = [
-    { key: "c", name: LONG_NAME, label: "c" },
-    { key: "a", name: LONG_RTL_NAME, label: "a" },
-    { key: "b", name: EMOJI_NAME, label: "b", uri: IMAGE },
-    { key: "d", name: "", label: "d" },
+    { key: "c", name: LONG_NAME, label: "c", state: "unopened" },
+    { key: "a", name: LONG_RTL_NAME, label: "a", state: "opened" },
+    { key: "b", name: EMOJI_NAME, label: "b", uri: IMAGE, state: "unopened" },
+    { key: "d", name: "", label: "d", state: "opened" },
   ];
 
-  it("keeps the order it is given and draws every preview alike, without a ring", async () => {
+  it("keeps the order it is given and draws each preview's ring by its state", async () => {
     const onOpen = jest.fn();
     await renderWithTheme(<StoryRow items={items} onOpen={onOpen} label="Stories" />, {
       direction: "rtl",
@@ -185,12 +185,14 @@ describe("StoryRow", () => {
     expect(labels).toEqual(["c", "a", "b", "d"]);
     await fireEvent.press(screen.getByRole("button", { name: "a" }));
     expect(onOpen).toHaveBeenCalledWith("a");
-    for (const id of ["story-a", "story-b", "story-c", "story-d"]) {
-      expect(byID(`${id}-thumbnail`)).toHaveStyle({
+    for (const { key, state } of items) {
+      expect(byID(`story-${key}-thumbnail`)).toHaveStyle({
         width: avatarSize.story,
         borderRadius: radius.thumbnail,
       });
-      expect(byID(`${id}-ring`)).toHaveStyle({ borderWidth: 0 });
+      expect(byID(`story-${key}-ring`)).toHaveStyle({
+        borderWidth: state === "unopened" ? storyRing.unopened : storyRing.opened,
+      });
     }
   });
 
