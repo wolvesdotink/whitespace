@@ -410,6 +410,20 @@ export function memoryApi(
       );
       return { ok: true, value: { stories, failed: false } };
     },
+    readStoryRow: async () => {
+      requests.push("GET /stories/following");
+      const answer = queued<readonly string[]>("readStoryRow");
+      if (answer !== undefined) return answer;
+      // Followed accounts with a live story, newest story first.
+      const newest = (account: string) =>
+        Math.max(
+          ...(state.stories.get(account) ?? [])
+            .filter((story) => state.time < storyStopsAt(story))
+            .map((story) => story.publishedAt),
+        );
+      const accounts = state.following.filter((account) => Number.isFinite(newest(account)));
+      return { ok: true, value: accounts.sort((a, b) => newest(b) - newest(a)) };
+    },
     storyTime: () => state.time,
     signStory: (text, language) => {
       // The id stands for the signed bytes: the same text signed twice is

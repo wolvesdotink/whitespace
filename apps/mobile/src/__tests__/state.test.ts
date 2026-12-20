@@ -6,6 +6,7 @@ import type { Outcome, Post } from "../session/controller";
 import { authorOf, endStores, inBatches, storesFor } from "../state/accountStores";
 import { FollowStore } from "../state/follows";
 import { PagedList } from "../state/pagedList";
+import { ROW_STEP, StoryRowStore } from "../state/storyRow";
 import { deferred, memoryApi, profileOf, refused, textPost } from "../testing/memoryApi";
 
 const B = "b".repeat(32);
@@ -438,3 +439,31 @@ describe("helpers", () => {
 async function flush() {
   for (let i = 0; i < 5; i += 1) await Promise.resolve();
 }
+
+it("shows nothing of an older story row once a refresh replaced it while more names were read", async () => {
+  const older = Array.from({ length: ROW_STEP + 3 }, (_, i) => `a${i}`);
+  const newer = [older[ROW_STEP] ?? "", ...older.slice(0, ROW_STEP)];
+  let answer = older;
+  let hold: Promise<void> | undefined;
+  const store = new StoryRowStore(
+    async () => ({ ok: true, value: answer }),
+    async () => {
+      const wait = hold;
+      hold = undefined;
+      await wait;
+      return new Map();
+    },
+  );
+  await store.read();
+  const names = deferred<void>();
+  hold = names.promise;
+  const more = store.more();
+  answer = newer;
+  await store.read();
+  names.resolve();
+  await more;
+  const { shown, rest, loadingMore } = store.getSnapshot();
+  expect(shown.map(({ account }) => account)).toEqual(newer.slice(0, ROW_STEP));
+  expect(rest).toEqual(newer.slice(ROW_STEP));
+  expect(loadingMore).toBe(false);
+});

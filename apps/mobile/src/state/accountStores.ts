@@ -10,6 +10,7 @@ import { FollowStore } from "./follows";
 import { ImageStore } from "./images";
 import { LikeStore } from "./likes";
 import { type Page, PagedList } from "./pagedList";
+import { StoryRowStore } from "./storyRow";
 
 /** Who wrote a post of the feed, as far as the app could tell. */
 export type Byline =
@@ -41,6 +42,8 @@ export type AccountStores = {
   readonly announcer: Announcer;
   /** The images of posts, by what their author signed of them: the one owner of their bytes. */
   readonly images: ImageStore;
+  /** The followed accounts with a live story, above the feed. */
+  readonly storyRow: StoryRowStore;
 };
 
 const stores = new WeakMap<AccountApi, AccountStores>();
@@ -49,7 +52,17 @@ const stores = new WeakMap<AccountApi, AccountStores>();
 export function storesFor(api: AccountApi): AccountStores {
   const existing = stores.get(api);
   if (existing !== undefined) return existing;
-  const feed: PagedList<FeedEntry> = new PagedList((cursor) => readFeedPage(api, feed, cursor));
+  const storyRow = new StoryRowStore(
+    () => api.readStoryRow(),
+    (accounts) => bylinesOf(api, accounts),
+  );
+  const feed: PagedList<FeedEntry> = new PagedList((cursor) => {
+    // The row is read with the feed's first page, and at no other time: a
+    // read on coming back from a viewer would tell the hub how long the
+    // person looked at an account's stories (principle 3).
+    if (cursor === null) void storyRow.read();
+    return readFeedPage(api, feed, cursor);
+  });
   const ownPosts = new PagedList<Post>(async (cursor) => {
     const answer = await api.readPosts(cursor);
     return answer.ok
@@ -89,7 +102,7 @@ export function storesFor(api: AccountApi): AccountStores {
     api.pendingStore(),
   );
   const images = new ImageStore(api.readImage);
-  const made = { feed, ownPosts, followStore, likes, draft, announcer, images };
+  const made = { feed, ownPosts, followStore, likes, draft, announcer, images, storyRow };
   stores.set(api, made);
   return made;
 }

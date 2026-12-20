@@ -295,6 +295,13 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
   },
   {
     file: "apps/mobile/src/session/controller.ts",
+    name: "readFollowedStories",
+    reason:
+      "Signs GET /stories/following: which accounts the signer follows have a live story, " +
+      "answered only to the signer, with no number.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
     name: "readLikers",
     reason: "Signs GET /social/post-likes/{post_id}/likers, which answers only the author.",
   },

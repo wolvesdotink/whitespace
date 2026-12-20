@@ -345,6 +345,12 @@ export interface AccountApi {
    */
   readStories(account: string, signal: AbortSignal): Promise<Outcome<AccountStories>>;
   /**
+   * The accounts this account follows that have a live story, newest story
+   * first, in the hub's order. Signed. A hint: an account's stories show
+   * only after `readStories` verified them.
+   */
+  readStoryRow(): Promise<Outcome<readonly string[]>>;
+  /**
    * The time a story's end is compared with (`storyStopsAt`): the greater of
    * the device clock and the floor of the viewer state that verified the
    * stories, which never goes back, so a clock set back does not show an
@@ -1664,6 +1670,14 @@ export class SessionController {
       },
       readStories: (story, signal) =>
         this.#readStories(env, crypto, hub, { account, story, signal }, live, stored),
+      readStoryRow: async () => {
+        const answer = await env.core.readFollowedStories({ client: hub });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const accounts = answer.accounts.map((entry) => entry.account);
+        return accounts.every(isAccountId)
+          ? { ok: true, value: accounts }
+          : { ok: false, problem: { kind: "unexpected" } };
+      },
       storyTime: () => {
         const time = this.#clock(env)();
         // The state is disposed once the session ended.
