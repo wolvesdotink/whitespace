@@ -2006,7 +2006,11 @@ export class SessionController {
     }
   }
 
-  /** Reads an account's live stories with the viewer state of other accounts, as `#readComments`. */
+  /**
+   * Reads an account's live stories with the viewer state of other
+   * accounts, as `#readComments`, so the own account's stories verify only
+   * against the device's root key.
+   */
   async #readStories(
     env: Available,
     crypto: WhitespaceCrypto,

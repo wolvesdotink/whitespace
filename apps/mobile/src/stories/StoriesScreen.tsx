@@ -1,4 +1,11 @@
-import { IconButton, Notice, Text, textPostLayout, useTheme } from "@whitespace/ui";
+import {
+  IconButton,
+  Notice,
+  SurfaceProvider,
+  Text,
+  textPostLayout,
+  useTheme,
+} from "@whitespace/ui";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { Pressable, ScrollView, View } from "react-native";
@@ -249,27 +256,29 @@ function StoryFrame({
           width.current = event.nativeEvent.layout.width;
         }}
       >
-        <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
-          <Pressable
-            accessible={false}
-            focusable={false}
-            onPress={(event) => {
-              const start = event.nativeEvent.locationX < width.current / 2;
-              onStep(start === (theme.direction === "rtl") ? 1 : -1);
-            }}
-            style={{
-              flexGrow: 1,
-              justifyContent: "center",
-              gap: theme.space.md,
-              padding: theme.space.xl,
-            }}
-          >
-            <Text variant="caption" tone="muted">
-              {caption}
-            </Text>
-            <Text variant={layout === "display" ? "display" : "body"}>{story.text}</Text>
-          </Pressable>
-        </ScrollView>
+        <SurfaceProvider surface="panel">
+          <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+            <Pressable
+              accessible={false}
+              focusable={false}
+              onPress={(event) => {
+                const start = event.nativeEvent.locationX < width.current / 2;
+                onStep(start === (theme.direction === "rtl") ? 1 : -1);
+              }}
+              style={{
+                flexGrow: 1,
+                justifyContent: "center",
+                gap: theme.space.md,
+                padding: theme.space.xl,
+              }}
+            >
+              <Text variant="caption" tone="muted">
+                {caption}
+              </Text>
+              <Text variant={layout === "display" ? "display" : "body"}>{story.text}</Text>
+            </Pressable>
+          </ScrollView>
+        </SurfaceProvider>
       </View>
     </View>
   );

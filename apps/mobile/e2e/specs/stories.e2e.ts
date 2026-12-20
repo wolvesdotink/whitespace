@@ -1,0 +1,114 @@
+// Stories: an author in the test's process publishes two text stories, and
+// a reader opens the author's page, opens the stories from its header,
+// reads both by keyboard and comes back to the page after the last.
+
+import type { Page } from "@playwright/test";
+import { loadCrypto, publishStory, systemClock } from "@whitespace/crypto";
+import { imageAuthor } from "@whitespace/crypto/test-author";
+import { expect, test } from "../fixtures";
+import {
+  expectAccountPage,
+  followLink,
+  newProfile,
+  openAccountPage,
+  signedInAccount,
+} from "../support/app";
+import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
+import { recordHubRequests } from "../support/hub";
+import { tabTo, walkScreen } from "../support/keyboard";
+import { expectAnnounced } from "../support/live";
+import { text } from "../support/messages";
+import { showScheme } from "../support/scheme";
+
+async function axe(page: Page, screen: string): Promise<void> {
+  for (const scheme of ["light", "dark"] as const) {
+    await showScheme(page, scheme);
+    await expectAccessible(page, `${screen} (${scheme})`);
+  }
+  await showScheme(page, null);
+}
+
+const WORDS = ["Fog over the harbour this morning.", "The fog lifted. Boats are out."] as const;
+
+test("a reader opens an account's stories from its page, reads them by keyboard and comes back after the last @desktop", async ({
+  page,
+  stack,
+  shoot,
+}) => {
+  const crypto = await loadCrypto();
+  const hub = { url: stack.hubUrl, rootKey: Buffer.from(stack.hubRootKey, "base64url") };
+  const authorProfile = newProfile("Ada Author");
+  const author = await imageAuthor(crypto, hub, authorProfile);
+  for (const words of WORDS) {
+    const story = author.session.signStory(words, { language: "en", createdAt: systemClock() });
+    expect(await publishStory({ client: author.client, story })).toEqual({ ok: true });
+  }
+
+  await signedInAccount(page, newProfile("Rita Reader"));
+  await openAccountPage(page, authorProfile.handle);
+  const link = page.getByTestId("account-header").getByRole("link", { name: text("stories.open") });
+  await expect(link).toHaveAttribute("href", `/account-stories/${author.account}`);
+  await shoot(page, "account page with the way to stories");
+  await walkScreen(page, "account page with the way to stories");
+  await axe(page, "account page with the way to stories");
+  const sent = recordHubRequests(page);
+  await followLink(
+    page,
+    link,
+    () => link.click(),
+    () => expect(page.getByTestId("story")).toBeVisible(),
+  );
+
+  const story = page.getByTestId("story");
+  await expect(page.getByRole("heading", { name: authorProfile.name })).toBeVisible();
+  // Stories published within one second have no order of their own.
+  const [one, two] =
+    (await story.getByText(WORDS[0], { exact: true }).count()) > 0
+      ? WORDS
+      : ([WORDS[1], WORDS[0]] as const);
+  await expect(story.getByText(one, { exact: true })).toBeVisible();
+  await expect(
+    story.getByText(text("stories.published", { ago: text("stories.justNow") })),
+  ).toBeVisible();
+  await expect(page).toHaveTitle(text("stories.title"));
+  await expect(page.getByTestId("stories-failed")).toHaveCount(0);
+  await expectNoHorizontalOverflow(page, "stories");
+  await shoot(page, "stories");
+  await walkScreen(page, "stories");
+  await axe(page, "stories");
+
+  // Next by keyboard: focus stays on it, and the change is announced.
+  const next = page.getByRole("button", { name: text("stories.next") });
+  await tabTo(page, new RegExp(`^button "${text("stories.next")}"$`));
+  await page.keyboard.press("Enter");
+  await expect(story.getByText(two, { exact: true })).toBeVisible();
+  await expect(next).toBeFocused();
+  await expectAnnounced(
+    page,
+    "announcements",
+    text("stories.shown", { ago: text("stories.justNow") }),
+  );
+  // Previous to the first story turns itself off and hands focus to Next.
+  const previous = page.getByRole("button", { name: text("stories.previous") });
+  await previous.focus();
+  await page.keyboard.press("Enter");
+  await expect(story.getByText(one, { exact: true })).toBeVisible();
+  await expect(previous).toBeDisabled();
+  await expect(next).toBeFocused();
+
+  // The viewer read the profile and the list once, unsigned, and reading
+  // sent nothing.
+  expect(
+    sent.map(({ method, path, signed }) => `${method} ${path} ${signed ? "signed" : "unsigned"}`),
+  ).toEqual([
+    `GET /profiles/by-account/${author.account} unsigned`,
+    `GET /stories/by-account/${author.account} unsigned`,
+  ]);
+
+  // After the last story the viewer closes, back on the page it came from.
+  await page.keyboard.press("Enter");
+  await expect(story.getByText(two, { exact: true })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expectAccountPage(page, authorProfile.handle);
+  expect(new URL(page.url()).pathname).toBe(`/u/${authorProfile.handle}`);
+});
