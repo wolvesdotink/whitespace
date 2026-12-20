@@ -117,6 +117,7 @@ ws-posts = { path = "crates/modules/posts" }
 ws-directory = { path = "crates/modules/directory" }
 ws-comments = { path = "crates/modules/comments" }
 ws-protocol = { path = "crates/ws-protocol" }
+ws-reviewer-http = { path = "crates/ws-reviewer-http" }
 ws-storage = { path = "crates/ws-storage" }
 ws-storage-http = { path = "crates/ws-storage-http" }
 zeroize = "1.9.2"

@@ -23,6 +23,7 @@ ws-media.workspace = true
 ws-directory.workspace = true
 ws-costs.workspace = true
 ws-comments.workspace = true
+ws-reviewer-http.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

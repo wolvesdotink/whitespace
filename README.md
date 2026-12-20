@@ -266,6 +266,9 @@ Both processes read their settings from environment variables:
 | `WS_API_TRUSTED_PROXY_HOPS` | `0` | ws-api | How many proxies in front of the hub append the address they got the connection from to `X-Forwarded-For`, 0 to 16. With 0 the header is ignored and the rate limit counts by the peer address. See "Rate limits" below before you change it |
 | `WS_API_RATE_LIMIT_MAX_KEYS` | `100000` | ws-api | Most keys each of the two rate limit tables (clients, accounts) holds, 1000 to 10000000, split over up to 32 shards as "A full table" below says. A key is one class for one client address, IPv6 prefix or account |
 | `WS_API_RATE_LIMIT_<CLASS>` | see "Rate limits" | ws-api | The budgets of one rate limit class, with the class name in upper case, such as `WS_API_RATE_LIMIT_PROFILE_WRITE=client=6000/60,account=10/600`. Each budget is `<requests>/<seconds>`, requests 1 to 1000000 and seconds 1 to 86400, or `off`. A budget the value leaves out keeps its default, and a plain `off` turns both off. An `account=` budget for a class whose routes never spend one stops the start |
+| `WS_REVIEWER_URL` | unset: comments wait | ws-worker | Base URL of the comment reviewer's model server, such as `http://127.0.0.1:8000`. The worker asks it at `/v1/chat/completions`, the chat completions API that vLLM, llama.cpp's server and Ollama serve (see `crates/ws-reviewer-http`). Plain `http` only: run the server on the platform's own network, or put a proxy in front for TLS. Without it, the worker hands no reviewer in and comments wait |
+| `WS_REVIEWER_MODEL` | required with `WS_REVIEWER_URL` | ws-worker | The model's name, as the server knows it |
+| `WS_REVIEWER_TOKEN` | unset | ws-worker | Optional bearer token the model server asks for. Never shown in messages or logs |
 
 ### Cross-origin requests
 

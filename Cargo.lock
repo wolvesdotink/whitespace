@@ -3956,6 +3956,7 @@ dependencies = [
  "ws-media",
  "ws-posts",
  "ws-profiles",
+ "ws-reviewer-http",
  "ws-social",
 ]
 
@@ -4285,6 +4286,7 @@ dependencies = [
  "tracing",
  "ws-app",
  "ws-core",
+ "ws-reviewer-http",
 ]
 
 [[package]]
