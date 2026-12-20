@@ -16,7 +16,7 @@ use crate::name::{validate_handler_name, validate_module_name, validate_topic};
 use crate::record_signer::HubRecordSigner;
 use crate::records::{
     AccountStanding, FollowGraph, HubDirectory, KeyDirectory, KeyRecords, ManifestRecords,
-    ManifestUsers, PublishedPosts,
+    ManifestUsers, MediaDelisting, PublishedPosts,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -49,6 +49,7 @@ pub struct AppState {
     manifest_records: Option<Arc<dyn ManifestRecords>>,
     manifest_users: Option<Arc<dyn ManifestUsers>>,
     published_posts: Option<Arc<dyn PublishedPosts>>,
+    media_delisting: Option<Arc<dyn MediaDelisting>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
     comment_reviewer: Option<Arc<dyn CommentReviewer>>,
     extensions: Arc<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
@@ -73,6 +74,7 @@ impl AppState {
             manifest_records: None,
             manifest_users: None,
             published_posts: None,
+            media_delisting: None,
             hub_directory: None,
             comment_reviewer: None,
             extensions: Arc::default(),
@@ -157,6 +159,12 @@ impl AppState {
     /// Sets the source of published posts and their accounts.
     pub fn with_published_posts(mut self, posts: impl PublishedPosts) -> Self {
         self.published_posts = Some(Arc::new(posts));
+        self
+    }
+
+    /// Sets the hub's delist list.
+    pub fn with_media_delisting(mut self, delisting: impl MediaDelisting) -> Self {
+        self.media_delisting = Some(Arc::new(delisting));
         self
     }
 
@@ -250,6 +258,11 @@ impl AppState {
         self.published_posts.as_deref()
     }
 
+    /// The hub's delist list, if it is set.
+    pub fn media_delisting(&self) -> Option<&dyn MediaDelisting> {
+        self.media_delisting.as_deref()
+    }
+
     /// The key directory that signs answers, if one is set.
     pub fn hub_directory(&self) -> Option<&dyn HubDirectory> {
         self.hub_directory.as_deref()
@@ -283,6 +296,7 @@ impl fmt::Debug for AppState {
             .field("manifest_records", &self.manifest_records.is_some())
             .field("manifest_users", &self.manifest_users.is_some())
             .field("published_posts", &self.published_posts.is_some())
+            .field("media_delisting", &self.media_delisting.is_some())
             .field("hub_directory", &self.hub_directory.is_some())
             .field("comment_reviewer", &self.comment_reviewer.is_some())
             .field("extensions", &self.extensions.len())

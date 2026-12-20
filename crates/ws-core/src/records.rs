@@ -21,6 +21,8 @@
 //!   module.
 //! - [`ManifestUsers`]: whether a published post names a manifest, from
 //!   the posts module.
+//! - [`MediaDelisting`]: the hub's delist list, from the media module,
+//!   which a moderation decision writes to in its own transaction.
 //! - [`PublishedPosts`]: whether a post id names a published post that was
 //!   not deleted or withheld, and whose it is, from the posts module,
 //!   which also withholds a post for a moderation decision through it.
@@ -406,6 +408,36 @@ pub trait ManifestUsers: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<ContentId>>;
+}
+
+/// The hub's delist list (section 16 of `docs/protocol/storage.md`), for
+/// the module that decides a removal: it lists a removed post's media in
+/// the transaction of its decision, so the list holds the media if and
+/// only if the decision commits.
+///
+/// The media module implements it. It runs on the caller's connection,
+/// inside the caller's transaction.
+pub trait MediaDelisting: Any + Send + Sync + 'static {
+    /// Puts the content id of every object of the manifest that `post_id`
+    /// names on the hub's delist list, also one the hub withholds for a
+    /// moderation decision. Once the caller commits, the hub issues no
+    /// grant for them and every answer that serves a manifest that lists
+    /// one names it delisted; the media module tells its hosted provider
+    /// when it handles [`PostRemoved`](crate::PostRemoved), from the list
+    /// alone. If the caller does not commit, nothing is listed. A post
+    /// that names no manifest, or whose manifest's objects are gone with
+    /// its account, lists nothing.
+    ///
+    /// Takes the list's rows of those content ids in the order of the
+    /// content ids, and waits for another transaction that is putting one
+    /// of them on the list until it ends. Takes no other lock. Run it at
+    /// `READ COMMITTED`, so that after such a wait it sees what the other
+    /// transaction committed.
+    fn delist_post_media<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+    ) -> LookupFuture<'a, ()>;
 }
 
 /// The posts the hub published, for modules that keep records about a

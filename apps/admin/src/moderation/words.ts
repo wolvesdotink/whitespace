@@ -64,6 +64,22 @@ export function postNotice(
   }
 }
 
+/**
+ * What a decision did beyond what the moderator gave, for a removal: that
+ * it withholds the post and orders its media delisted, or, for a removal
+ * of a post already gone (`withheld` false), that it withheld and delisted
+ * nothing, whatever it chose.
+ */
+export function decisionNotes(
+  decision: Decision,
+): readonly (readonly [AdminMessageId, Record<string, string>?])[] {
+  if (outcomeOf(decision) !== "removed") return [];
+  if (!decision.withheld) {
+    return [["case.not_withheld", { delist: decision.delist_media ? "yes" : "no" }]];
+  }
+  return decision.delist_media ? [["case.withheld"], ["case.delist_media"]] : [["case.withheld"]];
+}
+
 function outcomeOf(decision: Decision | null): string | null {
   return decision === null ? null : decision.outcome;
 }
