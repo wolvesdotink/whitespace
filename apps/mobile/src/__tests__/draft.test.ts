@@ -299,7 +299,7 @@ describe("an edit of a kept post", () => {
     expect(draft.getSnapshot()).toMatchObject({
       text: "Kept",
       publishing: { kind: "kept", problem: { at: "screen", problem } },
-      pending: "abandoning",
+      pending: "abandoning_signed",
     });
     // Sending again is over: the value is given up.
     expect(await draft.publish(null)).toBe(false);

@@ -107,11 +107,12 @@ export type Publishing =
   | { readonly kind: "published" };
 
 /**
- * What the pending post holds, read from it whenever it changes:
- * nothing; a value with no signed post; a signed post the hub may hold;
- * or a value given up whose abandon has not finished.
+ * What the pending post holds, read from it whenever it changes: nothing;
+ * a value with no signed post; a signed post the hub may hold; or a value
+ * given up whose abandon has not finished, without a signed post
+ * (`abandoning`), or with one the hub may hold (`abandoning_signed`).
  */
-export type PendingKind = "none" | "unsigned" | "signed" | "abandoning";
+export type PendingKind = "none" | "unsigned" | "signed" | "abandoning" | "abandoning_signed";
 
 export type Draft = {
   readonly text: string;
@@ -162,6 +163,11 @@ const platformClock: DraftClock = {
     return () => clearTimeout(handle);
   },
 };
+
+/** Whether the pending post was given up, so only finishing the abandon goes on. */
+export function givenUp(pending: PendingKind): boolean {
+  return pending === "abandoning" || pending === "abandoning_signed";
+}
 
 const EMPTY: Omit<Draft, "pending"> = {
   text: "",
@@ -227,7 +233,9 @@ export class DraftStore {
       value === null
         ? "none"
         : value.abandoned
-          ? "abandoning"
+          ? value.post !== null
+            ? "abandoning_signed"
+            : "abandoning"
           : value.post !== null
             ? "signed"
             : "unsigned";
@@ -478,7 +486,7 @@ export class DraftStore {
       }
       case "waiting":
       case "kept":
-        if (this.#ended || this.#signingOut || this.#draft.pending === "abandoning") return false;
+        if (this.#ended || this.#signingOut || givenUp(this.#draft.pending)) return false;
         break;
       case "sending":
       case "checking":

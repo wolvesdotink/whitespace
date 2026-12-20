@@ -23,7 +23,13 @@ import { PUBLISH_SHORT_SIDE } from "../photos/plan";
 import type { AccountApi } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
-import { type Draft, MAX_PHOTOS, type PickRefusal } from "../state/draft";
+import {
+  type Draft,
+  givenUp,
+  MAX_PHOTOS,
+  type PendingKind,
+  type PickRefusal,
+} from "../state/draft";
 import { PhotoDraft } from "./PhotoDraft";
 import type { ComposeProblem } from "./refusals";
 import { altRoomOf, deviceLanguages, languageName, roomOf } from "./rules";
@@ -60,6 +66,26 @@ function refusalText(intl: IntlShape, refused: PickRefusal): string {
       return intl.formatMessage({ id: "compose.refused.undecodable" }, { name });
     case "duplicate":
       return intl.formatMessage({ id: "compose.refused.duplicate" }, { name });
+  }
+}
+
+/**
+ * What the composer says of a post it holds while the hub may have it, or
+ * while the app gives it up: only a post someone signed can be at the hub.
+ */
+function heldMessage(publishing: Draft["publishing"], pending: PendingKind): MessageId | null {
+  if (publishing.kind !== "kept" && publishing.kind !== "checking") return null;
+  const checking = publishing.kind === "checking";
+  switch (pending) {
+    case "none":
+      return null;
+    case "signed":
+      return checking ? "compose.withdrawing" : "compose.unknown";
+    case "abandoning_signed":
+      return checking ? "compose.withdrawing" : "compose.notWithdrawnSigned";
+    case "unsigned":
+    case "abandoning":
+      return checking ? "compose.withdrawingUnsigned" : "compose.notWithdrawn";
   }
 }
 
@@ -229,7 +255,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             disabled={state.pending === "none"}
             onPress={() => void draft.edit()}
           />
-          {state.pending !== "abandoning" && (
+          {!givenUp(state.pending) && (
             <PillButton
               variant="primary"
               label={intl.formatMessage({ id: "compose.sendAgain" })}
@@ -252,6 +278,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   }
 
   const progress = publishing.kind === "sending" ? publishing.progress : null;
+  const held = heldMessage(publishing, state.pending);
   const kit = api.photos;
 
   return (
@@ -424,9 +451,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             </Text>
           </View>
         )}
-        {(publishing.kind === "kept" || publishing.kind === "checking") && (
-          <Notice text={intl.formatMessage({ id: "compose.unknown" })} />
-        )}
+        {held !== null && <Notice text={intl.formatMessage({ id: held })} />}
         {screenProblem !== null && <ProblemNotice problem={screenProblem} />}
       </Panel>
     </ActionScreen>

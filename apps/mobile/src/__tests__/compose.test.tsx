@@ -10,7 +10,7 @@ import { ComposeScreen } from "../compose/ComposeScreen";
 import { POST_MAX } from "../compose/rules";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { AccountApi } from "../session/controller";
-import { endStores } from "../state/accountStores";
+import { endStores, storesFor } from "../state/accountStores";
 import { LONGEST_POST, RTL_TEXT } from "../testing/fixtures";
 import { type AbandonStep, deferred, memoryApi, OWN, type PublishStep } from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
@@ -284,17 +284,43 @@ it("says that it checks while it gives the kept post up, and takes no tap meanwh
   const checking = button(en["compose.checking"]);
   expect(checking).toBeDisabled();
   expect(field()).toBeDisabled();
+  expect(screen.getByText(en["compose.withdrawing"])).toBeOnTheScreen();
   await fireEvent.press(checking);
   await act(async () => answer.resolve({ kind: "retry" }));
   // The hub could not be asked: the post stays given up, so only asking
   // again goes on, and the screen says why.
   expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
-  expect(screen.getByText(en["compose.unknown"])).toBeOnTheScreen();
+  expect(screen.getByText(en["compose.notWithdrawnSigned"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["compose.unknown"])).toBeNull();
   expect(field()).toBeDisabled();
   expect(screen.queryByRole("button", { name: en["compose.sendAgain"] })).toBeNull();
   await fireEvent.press(button(en["compose.edit"]));
   await waitFor(() => expect(field()).toBeEnabled());
   expect(memory.calls().abandons).toBe(2);
+});
+
+it("says that a post nothing signed is not published when a sign-out could not withdraw it", async () => {
+  const memory = memoryApi();
+  memory.publishSteps({ kind: "hang" });
+  memory.abandonSteps({ kind: "retry" });
+  await renderCompose(memory.api);
+  await fireEvent.changeText(field(), "Never signed");
+  await fireEvent.press(post());
+  await fireEvent.press(button(en["compose.stop"]));
+  await waitFor(() => expect(field()).toBeEnabled());
+  const { draft } = storesFor(memory.api);
+  await act(async () => {
+    expect(await draft.beforeSignOut()).toEqual({
+      ok: false,
+      problem: { kind: "unreachable" },
+    });
+  });
+  expect(screen.getByText(en["compose.notWithdrawn"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["compose.unknown"])).toBeNull();
+  expect(screen.queryByRole("button", { name: en["compose.sendAgain"] })).toBeNull();
+  await fireEvent.press(button(en["compose.edit"]));
+  await waitFor(() => expect(field()).toBeEnabled());
+  expect(memory.publications).toEqual([]);
 });
 
 it("says how long to wait when a copy of the post may still arrive", async () => {
