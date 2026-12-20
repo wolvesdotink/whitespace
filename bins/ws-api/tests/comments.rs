@@ -161,3 +161,57 @@ async fn a_comment_signed_with_a_revoked_key_is_refused(pool: PgPool) {
         "wrong_signer"
     );
 }
+
+/// The worker's reviewer setting, with a stub model server on 127.0.0.1
+/// that passes every comment: a waiting comment is published.
+#[sqlx::test(migrations = false)]
+async fn a_waiting_comment_is_published_through_the_model_server_the_setting_names(pool: PgPool) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let base = format!(
+        "http://{}",
+        listener.local_addr().unwrap_or_else(|err| panic!("{err}"))
+    );
+    let answer = json!({"choices": [{
+        "message": {"role": "assistant", "content": r#"{"verdict":"pass","reason":null}"#},
+        "finish_reason": "stop",
+    }]});
+    let model_server = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move || async move { axum::Json(answer) }),
+    );
+    tokio::spawn(async move { axum::serve(listener, model_server).await });
+
+    let setup = Setup::start(pool).await;
+    let quill = setup.device().await;
+    let moss = setup.device().await;
+    let post = publish(&setup, &quill, "A photo.").await;
+    let envelope = comment(&moss, &post, "The colours are flat.");
+    assert_eq!(
+        send(&setup, &moss, &envelope).await.status,
+        StatusCode::ACCEPTED
+    );
+
+    let settings = [
+        ("WS_REVIEWER_URL", base),
+        ("WS_REVIEWER_MODEL", "m".to_owned()),
+    ];
+    let vars = ws_app::config::Vars::new(|name| {
+        settings
+            .iter()
+            .find(|(var, _)| *var == name)
+            .map(|(_, value)| value.clone())
+    });
+    let reviewer = ws_app::config::comment_reviewer(&vars)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .unwrap_or_else(|| panic!("the setting names no reviewer"));
+    let state = setup.state.clone().with_comment_reviewer(reviewer);
+    let round = ws_comments::review_round(&state)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(round.decided, 1, "{round:?}");
+    let page = setup.send(get(&format!("/comments/by-post/{post}"))).await;
+    let shown = page.json()["comments"][0]["comment"].clone();
+    assert_eq!(unb64(&shown), envelope);
+}

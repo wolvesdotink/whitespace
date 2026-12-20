@@ -2056,10 +2056,12 @@ mod tests {
     }
 
     /// The variables of the settings tables, each with its default when
-    /// the table gives it as a value in backticks.
+    /// the table gives it as a value in backticks, apart from the worker's
+    /// own, which `ws_app::config` tests.
     fn documented_settings() -> Vec<(String, Option<String>)> {
         table_rows(README, "Variable")
             .into_iter()
+            .filter(|row| row.get(2) != Some(&"ws-worker"))
             .filter_map(|row| {
                 let name = code(row.first()?)?.to_owned();
                 Some((
