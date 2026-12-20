@@ -61,6 +61,8 @@ export {
   type SignedPost,
   type SignedStatement,
   type SignedStory,
+  StaffKey,
+  StaffSigner,
   type StoryToVerify,
   systemClock,
   type UnixSeconds,
@@ -119,4 +121,5 @@ export {
   type StoreName,
   saveViewerState,
 } from "./store.ts";
+export { StaffClient, type StaffRole } from "./staff.ts";
 export { deleteStory, publishStory, readAccountStories, type StoryList } from "./stories.ts";

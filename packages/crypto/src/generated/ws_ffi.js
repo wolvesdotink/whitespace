@@ -1309,6 +1309,141 @@ export class SignedStory {
 if (Symbol.dispose) SignedStory.prototype[Symbol.dispose] = SignedStory.prototype.free;
 
 /**
+ * A staff key.
+ */
+export class StaffKey {
+    static __wrap(ptr) {
+        const obj = Object.create(StaffKey.prototype);
+        obj.__wbg_ptr = ptr;
+        StaffKeyFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        StaffKeyFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_staffkey_free(ptr, 0);
+    }
+    /**
+     * The stored form of the secret key.
+     * @returns {Uint8Array}
+     */
+    exportForDeviceStorage() {
+        const ret = wasm.staffkey_exportForDeviceStorage(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * Generates a new staff key.
+     * @returns {StaffKey}
+     */
+    static generate() {
+        const ret = wasm.staffkey_generate();
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return StaffKey.__wrap(ret[0]);
+    }
+    /**
+     * The key id.
+     * @returns {Uint8Array}
+     */
+    keyId() {
+        const ret = wasm.staffkey_keyId(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * Loads a staff key from its stored form. The buffer is wiped.
+     * @param {Uint8Array | number[]} stored
+     * @returns {StaffKey}
+     */
+    static restore(stored) {
+        const ptr0 = passArray8ToWasm0(stored, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.staffkey_restore(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return StaffKey.__wrap(ret[0]);
+    }
+    /**
+     * The value of the `Whitespace-Signature` header for one staff request.
+     * @param {Uint8Array | number[]} hub_root_key
+     * @param {Uint8Array | number[]} staff
+     * @param {string} method
+     * @param {string} path
+     * @param {string} query
+     * @param {Uint8Array | number[]} body
+     * @param {number} device_time
+     * @returns {string}
+     */
+    signRequest(hub_root_key, staff, method, path, query, body, device_time) {
+        let deferred9_0;
+        let deferred9_1;
+        try {
+            const val7 = +device_time;
+            let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5;
+            try {
+                ptr0 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray8ToWasm0(staff, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passStringToWasm0(method, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len2 = WASM_VECTOR_LEN;
+                ptr3 = passStringToWasm0(path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len3 = WASM_VECTOR_LEN;
+                ptr4 = passStringToWasm0(query, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len4 = WASM_VECTOR_LEN;
+                ptr5 = passArray8ToWasm0(body, wasm.__wbindgen_malloc);
+                len5 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr5) { wasm.__wbindgen_free(ptr5, len5 * 1, 1); }
+                if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+                if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.staffkey_signRequest(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, val7);
+            var ptr8 = ret[0];
+            var len8 = ret[1];
+            if (ret[3]) {
+                ptr8 = 0; len8 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred9_0 = ptr8;
+            deferred9_1 = len8;
+            return getStringFromWasm0(ptr8, len8);
+        } finally {
+            wasm.__wbindgen_free(deferred9_0, deferred9_1, 1);
+        }
+    }
+    /**
+     * The encoded verifying key in base64url.
+     * @returns {string}
+     */
+    verifyingKeyText() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.staffkey_verifyingKeyText(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) StaffKey.prototype[Symbol.dispose] = StaffKey.prototype.free;
+
+/**
  * A verified comment, with its times checked by [`number`].
  */
 export class VerifiedComment {
@@ -2283,6 +2418,9 @@ const SignedStatementFinalization = (typeof FinalizationRegistry === 'undefined'
 const SignedStoryFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_signedstory_free(ptr, 1));
+const StaffKeyFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_staffkey_free(ptr, 1));
 const VerifiedCommentFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_verifiedcomment_free(ptr, 1));
