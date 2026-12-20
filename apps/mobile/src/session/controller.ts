@@ -14,7 +14,11 @@ import type {
   AccountRecord,
   AspectRatioCode,
   Clock,
+  CommentPage,
+  CommentReason,
+  CommentState,
   CreateAccountResult,
+  OwnComment as CryptoOwnComment,
   DraftBlock,
   ExportRequest,
   MemoryPendingStore,
@@ -26,6 +30,7 @@ import type {
   RootKey,
   SecretStore,
   Session,
+  SignedComment,
   ViewerState,
   WhitespaceCrypto,
 } from "@whitespace/crypto";
@@ -45,6 +50,7 @@ import {
 import type { HubConfig } from "./config";
 import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
 import {
+  isCommentTextCode,
   type Problem,
   problemOf,
   problemOfDeletion,
@@ -134,6 +140,24 @@ export type CommentsPage = {
   readonly failed: boolean;
   readonly nextCursor: string | null;
 };
+
+/**
+ * One of the account's own comments that is not published, as the hub
+ * keeps it: the text this device signed, checked against this device's
+ * key, and the hub's unsigned word on its review.
+ */
+export type OwnComment = {
+  readonly id: string;
+  readonly text: string;
+  readonly state: Exclude<CommentState, "published">;
+  /** Why the reviewer sent it back or held it; `null` in the other states. */
+  readonly reason: CommentReason | null;
+};
+
+/** A comment signed on this device, or why the client core did not sign it. */
+export type SignedOutcome =
+  | { readonly ok: true; readonly comment: SignedComment }
+  | { readonly ok: false; readonly problem: Problem };
 
 /** One photo of a post the composer holds: the copy it publishes, and how the post shows it. */
 export type ComposedPhoto = {
@@ -243,6 +267,28 @@ export interface AccountApi {
     cursor: string | null,
     signal: AbortSignal,
   ): Promise<Outcome<CommentsPage | null>>;
+  /**
+   * Signs a comment on the post `postId` with this device's key. The text
+   * goes through the text construction of the posts protocol first, and
+   * the client core runs the publish rule of the comments protocol
+   * (section 8) before it signs.
+   */
+  signComment(postId: string, text: string, language: string | null): SignedOutcome;
+  /**
+   * Sends a signed comment and answers the state the hub keeps it in.
+   * Sending the same signed comment again names the same comment, so a
+   * retry after a lost answer makes no second one.
+   */
+  sendComment(comment: SignedComment, signal: AbortSignal): Promise<Outcome<CommentState>>;
+  /** Deletes one of the account's comments, in any state. Deleting it twice is safe. */
+  deleteComment(commentId: string): Promise<Outcome<null>>;
+  /**
+   * The account's own comments under the post `postId` that are not
+   * published, newest first. The hub lists them for every post at once,
+   * so this reads each page of that list and keeps the ones under this
+   * post. A comment that does not open with this device's key is left out.
+   */
+  readOwnComments(postId: string, signal: AbortSignal): Promise<Outcome<readonly OwnComment[]>>;
   /**
    * The post the composer holds as a new pending post (`preparePost` of
    * `@whitespace/crypto`), or, given `from`, as the next value of that one
@@ -1550,6 +1596,75 @@ export class SessionController {
           stored,
         );
       },
+      signComment: (postId, text, language) => {
+        const session = this.#session;
+        if (!live() || session === undefined || session.accountText !== account) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        const constructed = constructText(text);
+        // The format rule bounds a text to 65535 bytes of UTF-8; the core
+        // would refuse it as malformed.
+        if (new TextEncoder().encode(constructed).length > MAX_TEXT_BYTES) {
+          return { ok: false, problem: { kind: "comment_text", code: "too_long" } };
+        }
+        try {
+          const comment = session.signComment(env.core.fromHex(postId), constructed, {
+            ...(language !== null && { language }),
+            createdAt: this.#clock(env)(),
+          });
+          return { ok: true, comment };
+        } catch (error: unknown) {
+          const code = error instanceof Error && "code" in error ? String(error.code) : "";
+          return {
+            ok: false,
+            problem: isCommentTextCode(code)
+              ? { kind: "comment_text", code }
+              : { kind: "unexpected" },
+          };
+        }
+      },
+      sendComment: async (comment, signal) => {
+        const answer = await env.core.sendComment({ client: hub, comment, signal });
+        return answer.ok
+          ? { ok: true, value: answer.state }
+          : { ok: false, problem: problemOf(answer.error, "comment") };
+      },
+      deleteComment: async (commentId) => {
+        const answer = await env.core.deleteComment({ client: hub, commentId });
+        if (answer.ok) return { ok: true, value: null };
+        // No comment of this account has the id any more: it is gone, which
+        // is what the person asked for.
+        if (answer.error.kind === "problem" && answer.error.is("comment_not_found")) {
+          return { ok: true, value: null };
+        }
+        return { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      readOwnComments: async (postId, signal) => {
+        if (!isPostId(postId)) return { ok: true, value: [] };
+        const session = this.#session;
+        if (!live() || session === undefined || session.accountText !== account) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        const own: OwnComment[] = [];
+        let cursor: string | null = null;
+        do {
+          const page: CommentPage<CryptoOwnComment> = await env.core.readOwnComments({
+            client: hub,
+            session,
+            clock: this.#clock(env),
+            limit: OWN_COMMENTS_PAGE,
+            signal,
+            ...(cursor !== null && { cursor }),
+          });
+          if (!page.ok) return { ok: false, problem: problemOf(page.error, "signed") };
+          for (const { comment, state, reason } of page.comments) {
+            if (comment.postIdText !== postId || state === "published") continue;
+            own.push({ id: comment.commentIdText, text: comment.text, state, reason });
+          }
+          cursor = page.nextCursor;
+        } while (cursor !== null);
+        return { ok: true, value: own };
+      },
       readLikers: async (postId, cursor) => {
         if (!isPostId(postId)) return { ok: true, value: null };
         const answer = await hub.get("/social/post-likes/{post_id}/likers", {
@@ -2273,6 +2388,9 @@ function isAccountIdValue(value: unknown): value is string {
 export function isPostId(value: string): boolean {
   return /^01[0-9a-f]{64}$/.test(value);
 }
+
+/** The largest page of `GET /comments/mine` (comments README), so a long list takes fewest requests. */
+const OWN_COMMENTS_PAGE = 50;
 
 /** The most post ids one `GET /social/post-likes` may name (social README). */
 export const MAX_LIKES_READ = 50;
