@@ -1,7 +1,7 @@
 // The read of the platform's costs: what the request carries, and what the
 // app makes of each answer of the hub.
 
-import { costReader, parseCostPage } from "../costs/months";
+import { CATEGORY_NAMES, costReader, KIND_NAMES, parseCostPage } from "../costs/months";
 import { costFetch, EMPTY_LEDGER, november, page, plainMonth } from "../testing/costs";
 
 const HUB = "https://hub.example";
@@ -84,6 +84,28 @@ describe("an answer of the hub", () => {
         perAccount: eur(449n),
       },
     });
+  });
+
+  it("reads every category and kind the page has a name for", () => {
+    const categories = Object.keys(CATEGORY_NAMES);
+    const kinds = Object.keys(KIND_NAMES);
+    // An untyped copy, so the test lists the names the page has, not the API's.
+    const month = JSON.parse(JSON.stringify(plainMonth("2026-10", "1")));
+    month.categories = categories.map((category) => ({ category, amount_minor: "0" }));
+    month.entered = kinds.flatMap((kind) =>
+      categories.map((category) => ({
+        category,
+        kind,
+        entered_on: "2026-11-01",
+        amount_minor: "0",
+        entries: 1,
+      })),
+    );
+    const parsed = parseCostPage(page([month]));
+    expect(parsed?.months[0]?.categories.map((row) => row.category)).toEqual(categories);
+    expect(parsed?.months[0]?.entered.map((row) => row.kind)).toEqual(
+      kinds.flatMap((kind) => categories.map(() => kind)),
+    );
   });
 
   it("keeps an amount past 2^53 exact", () => {

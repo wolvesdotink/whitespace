@@ -4,6 +4,7 @@
 // they are: the app adds, rounds and estimates nothing of its own.
 
 import { type components, createApiClient, type FetchFunction } from "@whitespace/api-client";
+import type { MessageId } from "@whitespace/i18n";
 import type { Outcome } from "../session/controller";
 import { problemOf } from "../session/problems";
 
@@ -12,14 +13,36 @@ type Wire = components["schemas"]["CostMonths"];
 /** What a cost was for, in the order the hub lists them. */
 export type Category = components["schemas"]["Category"];
 
-const CATEGORIES: readonly Category[] = [
-  "infrastructure",
-  "comment_review",
-  "payment_fees",
-  "app_store_fees",
-  "salaries",
-  "other",
-];
+/** Whether an entry is a cost, or a correction of a cost entered before. */
+export type EntryKind = components["schemas"]["EntryKind"];
+
+/**
+ * Every category the app reads, with the message that names it: the one
+ * list of categories. A category the API gains fails the type check here,
+ * and the parser accepts it once it has a name.
+ */
+export const CATEGORY_NAMES = {
+  infrastructure: "costs.category.infrastructure",
+  comment_review: "costs.category.commentReview",
+  payment_fees: "costs.category.paymentFees",
+  app_store_fees: "costs.category.appStoreFees",
+  salaries: "costs.category.salaries",
+  other: "costs.category.other",
+} as const satisfies Record<Category, MessageId>;
+
+/** Every kind of entry the app reads, with the message that names it. */
+export const KIND_NAMES = {
+  cost: "costs.kindCost",
+  correction: "costs.kindCorrection",
+} as const satisfies Record<EntryKind, MessageId>;
+
+function isCategory(value: unknown): value is Category {
+  return typeof value === "string" && Object.hasOwn(CATEGORY_NAMES, value);
+}
+
+function isKind(value: unknown): value is EntryKind {
+  return typeof value === "string" && Object.hasOwn(KIND_NAMES, value);
+}
 
 /**
  * An amount of the ledger: whole minor units of `currency`, with `digits`
@@ -42,7 +65,7 @@ export type CalendarDay = CalendarMonth & { readonly day: number };
 export type Entered = {
   readonly category: Category;
   /** `correction` for entries that change a cost entered before. */
-  readonly kind: "cost" | "correction";
+  readonly kind: EntryKind;
   readonly on: CalendarDay;
   readonly amount: Money;
   /** How many ledger entries the hub summed into `amount`. */
@@ -162,15 +185,15 @@ function parseMonth(
   const categories: { category: Category; amount: Money }[] = [];
   for (const row of wire.categories) {
     const amount = money(row.amount_minor);
-    if (amount === null || !CATEGORIES.includes(row.category)) return null;
+    if (amount === null || !isCategory(row.category)) return null;
     categories.push({ category: row.category, amount });
   }
   const entered: Entered[] = [];
   for (const row of wire.entered) {
     const amount = money(row.amount_minor);
     const on = dayOf(row.entered_on);
-    if (amount === null || on === null || !CATEGORIES.includes(row.category)) return null;
-    if (row.kind !== "cost" && row.kind !== "correction") return null;
+    if (amount === null || on === null || !isCategory(row.category)) return null;
+    if (!isKind(row.kind)) return null;
     if (!Number.isSafeInteger(row.entries) || row.entries < 1) return null;
     entered.push({ category: row.category, kind: row.kind, on, amount, entries: row.entries });
   }

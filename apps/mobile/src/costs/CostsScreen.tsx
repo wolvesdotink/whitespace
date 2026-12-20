@@ -14,17 +14,14 @@ import { useLeave } from "../people/useLeave";
 import { messageOf } from "../session/problems";
 import { useSnapshot } from "../state/accountStores";
 import { formatDay, formatMoney, formatMonth } from "./format";
-import type { CalendarMonth, Category, CostMonth, Entered } from "./months";
+import {
+  CATEGORY_NAMES,
+  type CalendarMonth,
+  type CostMonth,
+  type Entered,
+  KIND_NAMES,
+} from "./months";
 import type { CostSnapshot, CostStore } from "./store";
-
-const CATEGORY_NAMES = {
-  infrastructure: "costs.category.infrastructure",
-  comment_review: "costs.category.commentReview",
-  payment_fees: "costs.category.paymentFees",
-  app_store_fees: "costs.category.appStoreFees",
-  salaries: "costs.category.salaries",
-  other: "costs.category.other",
-} as const satisfies Record<Category, string>;
 
 /**
  * The platform's costs, one finished month per row, newest first, in pages
@@ -340,7 +337,7 @@ function EnteredList({ month, name }: { month: CostMonth; name: string }) {
                   key={`${row.category}-${row.kind}`}
                   name={intl.formatMessage({ id: CATEGORY_NAMES[row.category] })}
                   detail={intl.formatMessage(
-                    { id: row.kind === "cost" ? "costs.kindCost" : "costs.kindCorrection" },
+                    { id: KIND_NAMES[row.kind] },
                     { entries: row.entries },
                   )}
                   amount={formatMoney(intl.locale, row.amount)}
