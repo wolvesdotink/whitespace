@@ -217,6 +217,8 @@ Codes 1 to 5 are defined in the storage protocol. Codes 32 and 33 are defined in
 
 A device key signs five kinds of message: manifests, posts, comments, sign-outs and requests; messaging key certificates will be a sixth. The hub media key signs three: derivations (storage section 9, which the reference hub does not sign yet), publication records and comment records (comments section 7). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
+A staff key, which acts for a staff member and not for an account, signs requests in the canonical form of section 10.3 under the context `whitespace/staff/v1/api-request`, see [staff requests](staff.md).
+
 ### 7.4 Shared payload rules
 
 Payloads follow the rules of storage section 6.6: fields in the order of the tables, `malformed` for running out of bytes, the extension list at the end, and `malformed` for bytes after it. The extension list is the one of storage section 6.6, and version 1 defines no extension types for identity structures either.
