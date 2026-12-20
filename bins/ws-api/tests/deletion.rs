@@ -20,6 +20,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::comments;
 use common::devices::{Device, Setup, hex, now, request};
 use common::scan::{every_column, places, scan};
 use common::{Reply, get};
@@ -247,6 +248,33 @@ async fn fill(setup: &Setup) -> Filled {
     // The deleted account likes the other account's post.
     let path = format!("/social/post-likes/{others}");
     assert_status(&setup.call(&gone, "PUT", &path).await, StatusCode::OK);
+    // The deleted account comments on the other account's post, and the
+    // other account on the deleted account's: one of each is published,
+    // one of the deleted account's waits, and one it deleted.
+    let gones_comment = comments::comment(&gone, &others, "Published, then gone.");
+    let others_comment = comments::comment(&other, &kept, "On the kept post.");
+    for (device, envelope) in [(&gone, &gones_comment), (&other, &others_comment)] {
+        assert_status(
+            &comments::send(setup, device, envelope).await,
+            StatusCode::ACCEPTED,
+        );
+    }
+    assert_eq!(comments::review(setup).await.decided, 2);
+    let waiting = comments::comment(&gone, &others, "Still waiting.");
+    assert_status(
+        &comments::send(setup, &gone, &waiting).await,
+        StatusCode::ACCEPTED,
+    );
+    let withdrawn = comments::comment(&gone, &others, "Taken back.");
+    assert_status(
+        &comments::send(setup, &gone, &withdrawn).await,
+        StatusCode::ACCEPTED,
+    );
+    let path = format!("/comments/{}", comments::comment_id(&withdrawn));
+    assert_status(
+        &setup.call(&gone, "DELETE", &path).await,
+        StatusCode::NO_CONTENT,
+    );
     // The directory signs and stores answers about the account: its root
     // key statement and the key standing of each of its device keys.
     for what in ["root-key", "key-standings"] {
@@ -276,6 +304,14 @@ async fn fill(setup: &Setup) -> Filled {
     needles.insert("handle".to_owned(), HANDLE.to_owned());
     needles.insert("kept post id".to_owned(), kept.clone());
     needles.insert("deleted post id".to_owned(), deleted.clone());
+    for (name, envelope) in [
+        ("published comment id", &gones_comment),
+        ("waiting comment id", &waiting),
+        ("deleted comment id", &withdrawn),
+        ("comment id on its post", &others_comment),
+    ] {
+        needles.insert(name.to_owned(), comments::comment_id(envelope));
+    }
     if setup.state.extension::<ws_media::HostedMedia>().is_some() {
         // A registered manifest with its object stored at the provider,
         // and a grant the account has not used yet.
@@ -534,12 +570,20 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         before.contains_key("costs.account_days.account"),
         "{before:#?}"
     );
-    // The likes the account gave and the likes of its post.
+    // The likes the account gave and the likes of its post, its comments
+    // and the comments on its post.
     for place in [
         "social.post_likes.liker",
         "social.post_likes.post_id",
         "social.liked_posts.post_id",
         "social.liked_posts.author",
+        "comments.comments.comment_id",
+        "comments.comments.account",
+        "comments.comments.post_account",
+        "comments.comments.post_id",
+        "comments.comments.signer_key_id",
+        "comments.commented_posts.post_id",
+        "comments.commented_posts.post_account",
     ] {
         assert!(before.contains_key(place), "{place}: {before:#?}");
     }
@@ -762,7 +806,9 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     assert_eq!(header["hub"], json!(hex(setup.audience.as_bytes())));
     assert_eq!(
         header["sections"],
-        json!(["identity", "profiles", "social", "posts", "media", "costs"])
+        json!([
+            "identity", "profiles", "social", "posts", "media", "costs", "comments"
+        ])
     );
     let end = &lines[lines.len() - 1];
     assert_eq!(end["type"], "end");
@@ -791,6 +837,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("posts", "post"),
         ("posts", "deleted_post"),
         ("costs", "usage"),
+        ("comments", "comment"),
+        ("comments", "deleted_comment"),
     ]
     .into_iter()
     .map(|(section, kind)| (section.to_owned(), kind.to_owned()))
@@ -803,9 +851,11 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         .collect();
     let mut sorted = order.clone();
     let rank = |section: &str| {
-        ["identity", "profiles", "social", "posts", "media", "costs"]
-            .iter()
-            .position(|s| *s == section)
+        [
+            "identity", "profiles", "social", "posts", "media", "costs", "comments",
+        ]
+        .iter()
+        .position(|s| *s == section)
     };
     sorted.sort_by_key(|section| rank(section));
     assert_eq!(order, sorted);

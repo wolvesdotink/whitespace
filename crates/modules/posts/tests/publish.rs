@@ -9,7 +9,7 @@ use common::*;
 use serde_json::json;
 use sqlx::PgPool;
 use ws_crypto::{ContentHash, SignatureAlgorithm, SigningKey};
-use ws_posts::{BODY_LIMIT_BYTES, HubMediaKey};
+use ws_posts::BODY_LIMIT_BYTES;
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, LanguageTag, Post, UnsupportedBlock};
 use ws_protocol::{AccountId, ContentId, StructureType, UnixTime};
 
@@ -70,7 +70,7 @@ async fn a_post_is_published_once_and_verifies_from_the_read_route(pool: PgPool)
     // The post and the record from the read route verify, with directory
     // answers taken from the hub's own records and the configured hub media
     // key, in place of the signed key directory that does not exist yet.
-    let configured = HubMediaKey::from_seed(&MEDIA_SEED);
+    let configured = TestMediaKey::from_seed(&MEDIA_SEED);
     let published = site
         .verify_read(&read, configured.verifying_key(), START)
         .await;
@@ -81,7 +81,7 @@ async fn a_post_is_published_once_and_verifies_from_the_read_route(pool: PgPool)
     assert_eq!(publication.published_at(), UnixTime::from_secs(START));
 
     // Directory answers that list another hub media key refuse the record.
-    let other = HubMediaKey::from_seed(&[0x01; 32]);
+    let other = TestMediaKey::from_seed(&[0x01; 32]);
     let result = site
         .try_verify_read(&read, other.verifying_key(), START)
         .await;

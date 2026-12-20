@@ -6,6 +6,43 @@
  * `Whitespace-Signature` header, and which success statuses carry a JSON body.
  */
 export const operationTable = {
+  "/comments/by-post/{post_id}": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/comments/mine": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/comments/{comment_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "202": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/costs/months": {
     "get": {
       "signed": false,

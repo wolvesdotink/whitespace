@@ -134,6 +134,8 @@ classes! {
     MediaManifest = "media_manifest",
     /// The platform's public cost numbers.
     CostRead = "cost_read",
+    /// Sending and deleting comments. Each comment sent costs a review.
+    CommentWrite = "comment_write",
 }
 
 impl LimitClass {
@@ -163,7 +165,8 @@ impl LimitClass {
             | LimitClass::PostWrite
             | LimitClass::Feed
             | LimitClass::MediaGrant
-            | LimitClass::MediaManifest => true,
+            | LimitClass::MediaManifest
+            | LimitClass::CommentWrite => true,
             LimitClass::Health
             | LimitClass::Other
             | LimitClass::Preflight

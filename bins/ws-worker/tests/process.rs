@@ -73,7 +73,17 @@ struct Worker {
 
 impl Worker {
     fn start(database_url: &str) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_ws-worker"))
+        Self::start_with(database_url, None)
+    }
+
+    /// Starts the worker with the debug build's test task `fault`, see the
+    /// docs of `src/main.rs`.
+    fn start_with(database_url: &str, fault: Option<&str>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ws-worker"));
+        if let Some(fault) = fault {
+            command.env("WS_WORKER_TEST_FAULT", fault);
+        }
+        let mut child = command
             .env("DATABASE_URL", database_url)
             .env("WS_LOG_FORMAT", "json")
             .env("RUST_LOG", "info")
@@ -158,6 +168,29 @@ async fn runs_until_sigterm_then_exits_cleanly(pool: PgPool) {
     worker.wait_for_log("stopped");
 }
 
+/// The worker runs the tasks of the modules. Without a reviewer, the
+/// comment review task says that comments wait, and that it has nothing to
+/// run; the worker goes on delivering events.
+#[sqlx::test(migrations = false)]
+async fn runs_the_module_tasks(pool: PgPool) {
+    let mut worker = Worker::start(&database_url(&pool));
+    let started = worker.wait_for_log("starting a module task");
+    assert_eq!(started["fields"]["module"], "comments");
+    assert_eq!(started["fields"]["task"], "review");
+    worker.wait_for_log("comments: no reviewer is configured, so comments wait for one");
+    let idle = worker.wait_for_log("a module task has nothing to run");
+    assert_eq!(idle["fields"]["module"], "comments");
+    assert_eq!(idle["fields"]["task"], "review");
+    let status = worker
+        .child
+        .try_wait()
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(status, None, "ws-worker exited without a signal");
+    worker.terminate();
+    let status = worker.wait_for_exit();
+    assert!(status.success(), "ws-worker exited with {status}");
+}
+
 #[sqlx::test(migrations = false)]
 async fn sigterm_while_the_worker_waits_for_the_migration_lock_exits_cleanly(pool: PgPool) {
     // Another process holds the migration lock, so ws-worker waits at
@@ -200,9 +233,44 @@ async fn sigterm_while_the_database_stalls_a_round_still_exits(pool: PgPool) {
     worker.terminate();
     let status = worker.wait_for_exit_within(SHUTDOWN_BOUND);
     assert!(status.success(), "ws-worker exited with {status}");
-    worker.wait_for_log("the dispatcher did not finish its round in time and was stopped");
+    worker.wait_for_log("the dispatcher or a module task did not stop in time and was stopped");
     worker.wait_for_log("stopped");
     stall.rollback().await.unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// A module task that panics, or returns before the signal, stops the
+/// worker with a status other than 0 and a log line that names the task.
+#[sqlx::test(migrations = false)]
+async fn a_task_that_panics_or_returns_stops_the_worker_with_a_failure(pool: PgPool) {
+    for fault in ["panic", "return"] {
+        let mut worker = Worker::start_with(&database_url(&pool), Some(fault));
+        let line = worker
+            .wait_for_log("a module task ended before the shutdown signal, so the worker stops");
+        assert_eq!(line["level"], "ERROR", "{line}");
+        assert_eq!(line["fields"]["module"], "test", "{line}");
+        assert_eq!(line["fields"]["task"], "fault", "{line}");
+        assert_eq!(line["fields"]["panicked"], fault == "panic", "{line}");
+        let status = worker.wait_for_exit();
+        assert_eq!(
+            status.code(),
+            Some(1),
+            "{fault}: ws-worker exited with {status}"
+        );
+        worker.wait_for_log("ws-worker failed");
+    }
+}
+
+/// A task that never returns and ignores the signal does not keep the
+/// worker from exiting within its bound.
+#[sqlx::test(migrations = false)]
+async fn sigterm_with_a_task_that_never_returns_still_exits(pool: PgPool) {
+    let mut worker = Worker::start_with(&database_url(&pool), Some("hang"));
+    worker.wait_for_log("dispatcher started");
+    worker.terminate();
+    let status = worker.wait_for_exit_within(SHUTDOWN_BOUND);
+    assert!(status.success(), "ws-worker exited with {status}");
+    worker.wait_for_log("the dispatcher or a module task did not stop in time and was stopped");
+    worker.wait_for_log("stopped");
 }
 
 #[test]

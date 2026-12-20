@@ -18,7 +18,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Rule | Enforced by |
 | --- | --- |
 | No module crate depends on another | test `crates/ws-app/tests/module_boundaries.rs` |
-| Counts only for their owner | tests `apps/mobile/src/__tests__/no-counts.test.ts`, `crates/modules/profiles/tests/no_counts.rs`, `crates/modules/social/tests/privacy.rs` (follows and likes) |
+| Counts only for their owner | tests `apps/mobile/src/__tests__/no-counts.test.ts`, `crates/modules/profiles/tests/no_counts.rs`, `crates/modules/social/tests/privacy.rs` (follows and likes), `crates/modules/comments/tests/privacy.rs` (comments) |
 | Every user-facing string goes through the translation layer, in English and German | tests `apps/mobile/src/__tests__/no-hardcoded-strings.test.ts`, `apps/mobile/src/__tests__/messages.test.ts` |
 | `api/openapi.json` matches the code | test `bins/ws-api/tests/openapi.rs` |
 | The generated client matches `api/openapi.json` | test `packages/api-client/test/generated.test.ts` |
@@ -47,11 +47,12 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | No em dashes, sentence-case headings | `scripts/rules.mjs`: `em-dash`, `heading-case` |
 | No home paths or personal email addresses in files | `scripts/rules.mjs`: `home-path`, `email` |
 | Every tool CI downloads is pinned by version and checksum or commit | review |
+| Only the hub binary holds the hub media key; only ws-posts and ws-comments ask for its signer, which signs only publication and comment records | test `only_the_modules_that_sign_records_ask_for_the_signer` in `crates/ws-app/tests/module_boundaries.rs`; `HubMediaKey` lives in `bins/ws-api`, which no module can depend on |
 | Errors are `ws_core::Problem`; routes use `#[utoipa::path]` | review |
 | Plain words, active voice, no filler | review |
 | Expo packages added with `npx expo install`; no analytics or tracking SDKs | review |
 | Tests claim behaviour; state changes converge | review, see `docs/engineering.md` |
-| A `Problem` code changes only together with the client that reads it (`packages/api-client/src/errors.ts`) | review; for the media and posts codes, test `packages/api-client/test/codes.test.ts` |
+| A `Problem` code changes only together with the client that reads it (`packages/api-client/src/errors.ts`) | review; for the media, posts and comments codes, test `packages/api-client/test/codes.test.ts` |
 | Each piece of state has one owner; no copy kept in a second place that can drift | review |
 | Tests assert what a caller sees, not which internal functions were called | review |
 | One test per behaviour, at the cheapest level that can show it; a dead or duplicate test goes in the same change; a pull request states its lines of tests and of source | review, see "No more tests than the behaviour needs" in `docs/engineering.md` |

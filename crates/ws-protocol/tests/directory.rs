@@ -7,6 +7,7 @@ mod support;
 use support::directory::*;
 use support::{DAY, NOW};
 use ws_crypto::SigningKey;
+use ws_protocol::comment::{Comment, CommentRecord};
 use ws_protocol::{
     AccountId, ContentId, Error, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId,
     StructureType, UnixTime,
@@ -271,6 +272,56 @@ fn revocation_keeps_what_the_hub_received_before_r() {
         t(NOW),
     );
     assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
+}
+
+/// A comment by `device` on one fixed post, received at `received`,
+/// and the comment record the hub media key signed for it.
+fn comment_published(device: &str, received: u64) -> (Vec<u8>, Vec<u8>) {
+    let post = ContentId::of(b"a post");
+    let comment = Comment::new(account(), post, t(received), "Lovely light.")
+        .unwrap()
+        .sign(&dkey(device))
+        .unwrap();
+    let record = CommentRecord::new(comment.content_id(), post, account(), t(received))
+        .sign(&dkey("hub-media"))
+        .unwrap();
+    (record.as_bytes().to_vec(), comment.as_bytes().to_vec())
+}
+
+#[test]
+fn chain_from_hub_root_to_a_published_comment() {
+    let post = ContentId::of(b"a post");
+    let answer = standing("device", NOW - 60, Some((R, device_revocation("device"))));
+    let mut state = state();
+    let (record, comment) = comment_published("device", R - 1);
+    let shown = state
+        .verify_published_comment(&record, &comment, [answer.as_slice()], Some(&post), t(NOW))
+        .unwrap();
+    assert_eq!(shown.comment().contents().text(), "Lovely light.");
+    // Under another post, the same bytes do not verify.
+    let other = ContentId::of(b"another post");
+    assert_eq!(
+        state
+            .verify_published_comment(&record, &comment, [answer.as_slice()], Some(&other), t(NOW))
+            .map(|_| ()),
+        Err(Error::PublicationMismatch)
+    );
+    // Received at the revocation: refused.
+    let (record, comment) = comment_published("device", R);
+    assert_eq!(
+        state
+            .verify_published_comment(&record, &comment, [answer.as_slice()], Some(&post), t(NOW))
+            .map(|_| ()),
+        Err(Error::WrongSigner)
+    );
+    // Without a fresh standing answer for the signer: refused.
+    let (record, comment) = comment_published("device", NOW - 100);
+    assert_eq!(
+        state
+            .verify_published_comment(&record, &comment, [], Some(&post), t(NOW))
+            .map(|_| ()),
+        Err(Error::WrongSigner)
+    );
 }
 
 #[test]

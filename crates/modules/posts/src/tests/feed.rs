@@ -96,7 +96,7 @@ async fn a_publication_that_waits_for_the_counter_reads_the_clock_after_it(pool:
     assert_never_decreasing(&site.signed_times_by_seq().await);
     // The record the hub serves verifies, with its two times.
     let read = site.read(&post_id(&b)).await;
-    let media_key = ws_posts::HubMediaKey::from_seed(&MEDIA_SEED);
+    let media_key = TestMediaKey::from_seed(&MEDIA_SEED);
     let published = site
         .verify_read(&read, media_key.verifying_key(), START + 9)
         .await;

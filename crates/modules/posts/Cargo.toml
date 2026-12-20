@@ -20,7 +20,6 @@ utoipa-axum.workspace = true
 ws-core.workspace = true
 ws-crypto.workspace = true
 ws-protocol.workspace = true
-zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

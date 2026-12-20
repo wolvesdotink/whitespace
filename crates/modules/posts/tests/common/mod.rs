@@ -51,13 +51,13 @@ use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use utoipa::openapi::OpenApi;
 use ws_core::{
-    AnsweredStanding, AppState, Caller, DeviceKeyRecord, FollowGraph, HubDirectory, ImageHints,
-    KeyDirectory, LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers,
-    ModuleRegistry, ObjectHints, Problem, RequestVerifier, SignedAnswers, UnverifiedRequest,
-    VerifyFuture,
+    AnsweredStanding, AppState, Caller, DeviceKeyRecord, FollowGraph, HubDirectory,
+    HubRecordSigner, ImageHints, KeyDirectory, LookupError, LookupFuture, ManifestReceipt,
+    ManifestRecords, ManifestUsers, ModuleRegistry, ObjectHints, Problem, RequestVerifier,
+    SignedAnswers, UnverifiedRequest, VerifyFuture,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
-use ws_posts::{HubMediaKey, Posts, PostsManifests};
+use ws_posts::{Posts, PostsManifests};
 use ws_protocol::post::{
     AspectRatio, Block, DirectoryAnswers, ImageBlock, KeyStatus, Post, PublishedPost, SignedPost,
     SignedPublication, TextBlock,
@@ -164,6 +164,78 @@ pub fn device_key(seed: u8) -> SigningKey {
 
 /// The seed of the hub media key of every site.
 pub const MEDIA_SEED: [u8; 32] = [0x6d; 32];
+
+/// The stand-in for the hub media key, which only the hub binary holds: a
+/// key from a seed, with an optional signing window, that signs the two
+/// records of the [`HubRecordSigner`] as the hub's key does.
+#[derive(Clone)]
+pub struct TestMediaKey {
+    key: Arc<SigningKey>,
+    window: Option<(UnixTime, UnixTime)>,
+}
+
+impl TestMediaKey {
+    /// The ML-DSA-65 key that `seed` generates, with no window.
+    pub fn from_seed(seed: &[u8; 32]) -> Self {
+        Self {
+            key: Arc::new(SigningKey::from_random_seed(
+                SignatureAlgorithm::MlDsa65,
+                seed,
+            )),
+            window: None,
+        }
+    }
+
+    /// The key that may sign from `from` up to, but not at, `until`.
+    #[must_use]
+    pub fn with_signing_window(mut self, from: UnixTime, until: UnixTime) -> Self {
+        self.window = Some((from, until));
+        self
+    }
+
+    /// The key id of the verifying key.
+    pub fn key_id(&self) -> KeyId {
+        KeyId::of(self.key.verifying_key())
+    }
+
+    /// The verifying key.
+    pub fn verifying_key(&self) -> &VerifyingKey {
+        self.key.verifying_key()
+    }
+}
+
+impl HubRecordSigner for TestMediaKey {
+    fn key_id(&self) -> KeyId {
+        Self::key_id(self)
+    }
+
+    fn verifying_key(&self) -> &VerifyingKey {
+        Self::verifying_key(self)
+    }
+
+    fn check_signing(&self, at: UnixTime) -> Result<(), String> {
+        match self.window {
+            Some((from, until)) if at < from || at >= until => {
+                Err("the test media key is outside its window".to_owned())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn sign_publication(
+        &self,
+        record: &ws_protocol::post::Publication,
+    ) -> Result<SignedPublication, ws_protocol::Error> {
+        record.sign(&self.key)
+    }
+
+    fn sign_comment_record(
+        &self,
+        record: &ws_protocol::comment::CommentRecord,
+    ) -> Result<ws_protocol::comment::SignedCommentRecord, ws_protocol::Error> {
+        record.sign(&self.key)
+    }
+}
 
 /// The stand-in verifier: `Whitespace-Signature: test <account>` signs as
 /// `account`. No header is `missing_signature`, anything else is
@@ -735,7 +807,7 @@ pub fn signed_time(record: &[u8]) -> u64 {
 /// record that the hub media key of [`MEDIA_SEED`] signed, after its
 /// signature verified.
 pub fn signed_times(record: &[u8]) -> (u64, u64) {
-    let key = HubMediaKey::from_seed(&MEDIA_SEED);
+    let key = TestMediaKey::from_seed(&MEDIA_SEED);
     let directory = DirectoryAnswers::from_hub_records()
         .with_hub_media_key(key.verifying_key(), KeyStatus::Active);
     let verified = SignedPublication::from_bytes(record)
@@ -890,7 +962,7 @@ impl Site {
     pub async fn start_with(pool: PgPool, configure: impl FnOnce(Posts) -> Posts) -> Self {
         let slot = database_slot().await;
         let mut site =
-            Self::build(pool, configure, Some(HubMediaKey::from_seed(&MEDIA_SEED))).await;
+            Self::build(pool, configure, Some(TestMediaKey::from_seed(&MEDIA_SEED))).await;
         site.slot = Some(slot);
         site
     }
@@ -901,7 +973,7 @@ impl Site {
     pub async fn build(
         pool: PgPool,
         configure: impl FnOnce(Posts) -> Posts,
-        media_key: Option<HubMediaKey>,
+        media_key: Option<TestMediaKey>,
     ) -> Self {
         let posts = configure(Posts::new());
         let mut registry = ModuleRegistry::new();
@@ -944,7 +1016,7 @@ impl Site {
             .with_manifest_records(TestManifests)
             .with_manifest_users(PostsManifests);
         if let Some(key) = media_key {
-            state = state.with_extension(key);
+            state = state.with_record_signer(key);
         }
         let (router, openapi) = registry.router().split_for_parts();
         Self {

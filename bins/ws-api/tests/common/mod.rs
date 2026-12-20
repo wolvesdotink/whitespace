@@ -2,6 +2,7 @@
 
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
+pub mod comments;
 pub mod devices;
 pub mod hub;
 pub mod images;

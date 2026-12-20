@@ -136,6 +136,7 @@ pub mod config;
 pub mod cors;
 mod health;
 pub mod hosted;
+mod media_key;
 pub mod metering;
 pub mod middleware;
 pub mod rate_limit;
@@ -150,6 +151,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::response::IntoResponse;
 use axum::routing::get;
+pub use media_key::HubMediaKey;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio_util::task::TaskTracker;
@@ -173,7 +175,6 @@ use ws_directory::{
 };
 use ws_identity::{IdentityDirectory, IdentityVerifier};
 use ws_media::{HostedMedia, MediaRecords};
-use ws_posts::HubMediaKey;
 use ws_protocol::directory::HubKeyRole;
 use ws_protocol::identity::Audience;
 use ws_social::SocialGraph;
@@ -371,7 +372,7 @@ pub fn state(
         .with_manifest_records(MediaRecords)
         .with_manifest_users(ws_posts::PostsManifests)
         .with_published_posts(ws_posts::PostsRecords)
-        .with_extension(media_key)
+        .with_record_signer(media_key)
 }
 
 /// The hub's keys as the settings give them, before they are checked.

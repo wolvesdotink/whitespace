@@ -1,10 +1,11 @@
 //! Data formats and verification rules of the Whitespace storage,
-//! identity and posts protocols.
+//! identity, posts and comments protocols.
 //!
 //! This crate is the reference implementation of
 //! `docs/protocol/storage.md`, in the [`identity`] module of
 //! `docs/protocol/identity.md`, in the [`post`] module of
-//! `docs/protocol/posts.md`, in the [`directory`] module of
+//! `docs/protocol/posts.md`, in the [`comment`] module of
+//! `docs/protocol/comments.md`, in the [`directory`] module of
 //! `docs/protocol/directory.md`, and in the [`http`] module of the wire
 //! types of `docs/protocol/storage-http.md`. It has no I/O, no networking and no async
 //! code, so the hub, the storage node and the app bindings can all use it.
@@ -36,6 +37,9 @@
 //! The [`post`] module adds the signed post: an ordered list of typed
 //! blocks that names its media manifest, and the hub's signed
 //! publication record that a viewer needs before it shows a post.
+//!
+//! The [`comment`] module adds the signed comment on a post, and the
+//! hub's signed record of it that a viewer needs before it shows one.
 //!
 //! The [`directory`] module adds the signed answers of the key directory:
 //! hub key certificates from the hub root key, key standing answers for
@@ -141,6 +145,7 @@ mod base64;
 mod base_url;
 mod clock;
 mod codec;
+pub mod comment;
 mod delist;
 mod derivation;
 pub mod directory;
