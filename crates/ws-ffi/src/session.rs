@@ -4,16 +4,18 @@ use core::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ws_crypto::SigningKey;
+use ws_protocol::comment::Comment;
 use ws_protocol::identity::{
     Audience, DEVICE_KEY_ALGORITHM, HttpRequest, RequestSignature, SignOut, SignedDeviceCertificate,
 };
+use ws_protocol::post::{DirectoryAnswers, KeyStatus, LanguageTag};
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ProviderId, UnixTime, VerifiedManifest};
 
 use crate::encoding::{self, base64url, hex};
 use crate::error::{ErrorCode, Result};
 use crate::media::{self, PostDraft};
 use crate::stored::{self, Kind};
-use crate::{SignedManifest, SignedPost, SignedStatement};
+use crate::{SignedComment, SignedManifest, SignedPost, SignedStatement, VerifiedComment};
 
 /// A device key and the one account and hub it acts for.
 ///
@@ -423,6 +425,78 @@ impl Session {
             body: format!("{{\"post\":\"{}\"}}", base64url(&envelope)),
             envelope,
         })
+    }
+
+    /// Builds and signs a comment on the post `post_id`, 33 bytes
+    /// (comments protocol, section 6), and returns the envelope, the
+    /// comment id and the JSON body of `PUT /comments/{comment_id}`.
+    /// `created_at` is the device's clock.
+    ///
+    /// The hub's publish rule of comments section 8 runs first, so a text
+    /// the hub would refuse is not signed. A comment in place of one the
+    /// reviewer sent back is a new comment: sign it here, and name the old
+    /// one in the body's `replaces`, outside the signed bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`SignedOut`](ErrorCode::SignedOut),
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for a post id that is not
+    /// 33 bytes, [`Malformed`](ErrorCode::Malformed) for an empty text, a
+    /// text that breaks the format rule or a language tag that is not
+    /// well-formed, [`OverLimit`](ErrorCode::OverLimit), the publish codes
+    /// ([`TooLong`](ErrorCode::TooLong) for more than 2000 grapheme
+    /// clusters or 10000 bytes), and the signing errors.
+    pub fn sign_comment(
+        &self,
+        post_id: &[u8],
+        text: &str,
+        language: Option<String>,
+        created_at: u64,
+    ) -> Result<SignedComment> {
+        let post = ContentId::from_bytes(post_id).map_err(|_| ErrorCode::InvalidInput)?;
+        let language = language.as_deref().map(LanguageTag::parse).transpose()?;
+        let comment = Comment::new(self.account, post, UnixTime::from_secs(created_at), text)?
+            .with_language(language);
+        comment.check_publishable()?;
+        let signed = self.with_key(|key| Ok(comment.sign(key)?))?;
+        let envelope = signed.as_bytes().to_vec();
+        let id = signed.content_id();
+        Ok(SignedComment {
+            comment_id: id.to_bytes().to_vec(),
+            comment_id_text: id.to_text(),
+            body: format!("{{\"comment\":\"{}\"}}", base64url(&envelope)),
+            envelope,
+        })
+    }
+
+    /// Opens a comment envelope this device signed for this account, such
+    /// as one the hub serves back in the writer's own list, at
+    /// `device_time`. A comment another device of the account signed fails
+    /// with [`WrongSigner`](ErrorCode::WrongSigner): this session knows no
+    /// other device key.
+    ///
+    /// # Errors
+    ///
+    /// The envelope and payload errors of comments section 6,
+    /// [`WrongSigner`](ErrorCode::WrongSigner),
+    /// [`BadSignature`](ErrorCode::BadSignature),
+    /// [`WrongAccount`](ErrorCode::WrongAccount) for a comment of another
+    /// account, and [`NotYetValid`](ErrorCode::NotYetValid).
+    pub fn open_own_comment(&self, envelope: &[u8], device_time: u64) -> Result<VerifiedComment> {
+        let key = encoding::verifying_key(&self.verifying_key, DEVICE_KEY_ALGORITHM)?;
+        let directory = DirectoryAnswers::from_hub_records().with_device_key(
+            &key,
+            self.account,
+            KeyStatus::Active,
+        );
+        let now = UnixTime::from_secs(device_time);
+        let verified = ws_protocol::comment::SignedComment::from_bytes(envelope)?.verify(
+            &directory,
+            &self.account,
+            now,
+            now,
+        )?;
+        Ok(crate::viewer::comment_view(&verified, None))
     }
 
     /// Verifies `bytes` as a manifest this session signed. A device key

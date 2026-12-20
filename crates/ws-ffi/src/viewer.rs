@@ -13,7 +13,7 @@ use ws_protocol::{
 
 use crate::encoding::{self, hex};
 use crate::error::{ErrorCode, Result};
-use crate::{BlockKind, PostBlock, VerifiedPost};
+use crate::{BlockKind, PostBlock, VerifiedComment, VerifiedPost};
 
 /// The key directory state of one viewer of one hub: the hub key
 /// certificates it learned, the root keys it pinned, the device
@@ -362,6 +362,49 @@ impl ViewerState {
         })
     }
 
+    /// Verifies one published comment from the bytes the hub served, the
+    /// one entry point for a viewer (comments section 9): the comment
+    /// record, the comment envelope, and the key standing answers the hub
+    /// serves beside the page.
+    ///
+    /// `requested_post` is the post id whose comments the viewer asked
+    /// for, 33 bytes. Only what this returns may be shown. Persist the
+    /// state afterwards, as for [`verify_post`](Self::verify_post).
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for a requested id of the
+    /// wrong length, then the errors of comments section 9 in its order:
+    /// [`PublicationMismatch`](ErrorCode::PublicationMismatch) for a record
+    /// of another post or another comment, or a comment of another post;
+    /// [`WrongSigner`](ErrorCode::WrongSigner) for a signer without
+    /// standing that counts at the receipt time; and the envelope and
+    /// signature errors of the record and the comment.
+    pub fn verify_comment(
+        &self,
+        record: &[u8],
+        comment: &[u8],
+        standings: Vec<Vec<u8>>,
+        requested_post: &[u8],
+        system_time: u64,
+    ) -> Result<VerifiedComment> {
+        let requested_post =
+            ContentId::from_bytes(requested_post).map_err(|_| ErrorCode::InvalidInput)?;
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let published = inner.state.verify_published_comment(
+            record,
+            comment,
+            standings.iter().map(Vec::as_slice),
+            Some(&requested_post),
+            now,
+        )?;
+        Ok(comment_view(
+            published.comment(),
+            Some(published.record().contents().received_at()),
+        ))
+    }
+
     /// Verifies the provider entry `envelope` the hub's directory served
     /// for the provider `provider`, 32 bytes, with the hub directory key
     /// this state holds (directory section 11.5), and returns the
@@ -391,6 +434,25 @@ impl ViewerState {
         let now = inner.now(system_time);
         let verified = signed.verify(inner.state.keyring(), &provider, now)?;
         Ok(verified.contents().addresses().to_vec())
+    }
+}
+
+/// What a client shows of a verified comment, with the receipt time of its
+/// verified record if it has one.
+pub(crate) fn comment_view(
+    verified: &ws_protocol::comment::VerifiedComment,
+    received_at: Option<UnixTime>,
+) -> VerifiedComment {
+    let contents = verified.contents();
+    VerifiedComment {
+        comment_id_text: verified.id().to_text(),
+        post_id_text: contents.post().to_text(),
+        account_text: hex(contents.account().as_bytes()),
+        signer_key_id: verified.signer().as_bytes().to_vec(),
+        created_at: contents.created_at().as_secs(),
+        received_at: received_at.map(UnixTime::as_secs),
+        language: contents.language().map(|l| l.as_str().to_owned()),
+        text: contents.text().to_owned(),
     }
 }
 

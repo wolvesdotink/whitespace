@@ -26,6 +26,12 @@
 //! the ledger refuses them. Without it the ledger is empty. The hub does
 //! not close cost months, so every month it serves has no number of
 //! accounts.
+//! `WS_TEST_HUB_REVIEWER` hands the hub's state a stand-in
+//! `CommentReviewer` and runs the comments module's review task in this
+//! process, as `ws-worker` runs it beside `ws-api`, so a test can see what
+//! the review does: `pass` passes every comment, `rephrase` sends every
+//! comment back with the reason `mockery`. Without it comments wait, as on
+//! a hub without a reviewer; another value refuses to start.
 //! The database is named by `WS_TEST_HUB_DATABASE` if
 //! that is set, and otherwise gets a random name; either way it is
 //! `ws_test_hub_` followed by 16 lowercase hex digits. `WS_TEST_HUB_OWNER`
@@ -326,8 +332,9 @@ impl Drop for StorageDir {
     }
 }
 
-/// How long the dispatcher of `--handlers` may take to finish its round
-/// once stdin closed. A round waits for its handlers, so a test that ends
+/// How long the dispatcher of `--handlers`, and the review task of
+/// `WS_TEST_HUB_REVIEWER`, may take to finish its round once stdin closed.
+/// A round waits for its handlers, so a test that ends
 /// while one runs gets a stop within this time; the deliveries of a round
 /// cut short keep their lease, as after a crash, and the database goes
 /// anyway.
@@ -414,6 +421,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     let started =
         ws_api::start_hub(&pool, &clock, settings, Some((&hosted, provider_pool))).await?;
     let stored = started.hosted.ok_or("hosted storage did not start")?;
+    let reviewer = comment_reviewer()?;
     let state = ws_api::with_hosted_media(
         ws_api::state(
             &registry,
@@ -424,6 +432,11 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         ),
         stored.media.clone(),
     );
+    let state = match reviewer {
+        Some(reviewer) => state.with_comment_reviewer(reviewer),
+        None => state,
+    };
+    let review_state = state.clone();
     // Every client of the tests comes from 127.0.0.1, so the budgets are
     // off but for the `WS_API_RATE_LIMIT_<CLASS>` settings a test passes.
     let limits = Limits {
@@ -453,6 +466,11 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     } else {
         None
     };
+    let review: Vec<_> = registry
+        .tasks()
+        .filter(|(module, _)| reviewer.is_some() && *module == "comments")
+        .map(|(_, task)| tokio::spawn(task.run(review_state.clone(), shutdown.clone())))
+        .collect();
     let stdin_closed = shutdown.clone();
     tokio::spawn(async move {
         // Reading stdin blocks, so it runs on a thread of its own.
@@ -474,18 +492,49 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     )
     .await;
     if let Some(dispatcher) = dispatcher {
-        let abort = dispatcher.abort_handle();
-        if tokio::time::timeout(HANDLERS_STOP, dispatcher)
-            .await
-            .is_err()
-        {
-            abort.abort();
-        }
+        stop(dispatcher).await;
+    }
+    for task in review {
+        stop(task).await;
     }
     stored.shut_down(std::time::Duration::from_secs(30)).await;
     pool.close().await;
     drop(storage_dir);
     Ok(())
+}
+
+/// Waits up to [`HANDLERS_STOP`] for `background` to see the shutdown,
+/// then aborts it.
+async fn stop<T>(background: tokio::task::JoinHandle<T>) {
+    let abort = background.abort_handle();
+    if tokio::time::timeout(HANDLERS_STOP, background)
+        .await
+        .is_err()
+    {
+        abort.abort();
+    }
+}
+
+/// The stand-in reviewer `WS_TEST_HUB_REVIEWER` names: the one verdict it
+/// gives every comment.
+#[derive(Clone, Copy)]
+struct StandIn(ws_core::Verdict);
+
+impl ws_core::CommentReviewer for StandIn {
+    fn review<'a>(&'a self, _: &'a ws_core::ReviewInput) -> ws_core::ReviewFuture<'a> {
+        Box::pin(async move { Ok(self.0) })
+    }
+}
+
+/// The reviewer `WS_TEST_HUB_REVIEWER` names, or `None` without it.
+fn comment_reviewer() -> Result<Option<StandIn>, Error> {
+    use ws_core::{ReviewReason, Verdict};
+    match std::env::var("WS_TEST_HUB_REVIEWER").as_deref() {
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Ok("pass") => Ok(Some(StandIn(Verdict::Pass))),
+        Ok("rephrase") => Ok(Some(StandIn(Verdict::Rephrase(ReviewReason::Mockery)))),
+        _ => Err("WS_TEST_HUB_REVIEWER is pass, rephrase, or unset".into()),
+    }
 }
 
 /// Takes the cost entries of `WS_TEST_HUB_COSTS` into the ledger, as

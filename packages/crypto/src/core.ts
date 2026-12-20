@@ -17,6 +17,7 @@ export type ReservationBody = Schemas["ReservationRequest"];
 export type NewAccountBody = Schemas["NewAccount"];
 export type NewCertificateBody = Schemas["NewCertificate"];
 export type NewPostBody = Schemas["NewPost"];
+export type NewCommentBody = Schemas["NewComment"];
 export type NewManifestBody = Schemas["NewManifest"];
 export type NewRevocationBody = Schemas["NewRevocation"];
 export type NewSignOutBody = Schemas["NewSignOut"];
@@ -152,6 +153,50 @@ export interface SignedPost {
   readonly body: NewPostBody;
 }
 
+/**
+ * A signed comment and the body of `PUT /comments/{comment_id}`. A comment
+ * in place of one sent back names it in the body's `replaces`, outside the
+ * signed bytes, so the same signed comment serves either way.
+ */
+export interface SignedComment {
+  readonly envelope: Uint8Array;
+  /** 33 bytes. */
+  readonly commentId: Uint8Array;
+  /** 66 lowercase hex digits, the `{comment_id}` of the route. */
+  readonly commentIdText: string;
+  readonly body: NewCommentBody;
+}
+
+/**
+ * A comment that passed its checks: every check of comments protocol
+ * section 9 for a published one (`ViewerState.verifyComment`), or this
+ * device's signature for one of its own (`Session.openOwnComment`).
+ */
+export interface VerifiedComment {
+  readonly commentIdText: string;
+  readonly postIdText: string;
+  readonly accountText: string;
+  readonly signerKeyId: Uint8Array;
+  /** What the writer's device says. */
+  readonly createdAt: UnixSeconds;
+  /** When the hub first received it, from its signed record; `null` for one of this device's own. */
+  readonly receivedAt: UnixSeconds | null;
+  readonly language: string | null;
+  readonly text: string;
+}
+
+/** What `ViewerState.verifyComment` checks. */
+export interface CommentToVerify {
+  /** The comment record, decoded. */
+  readonly record: Uint8Array;
+  /** The comment envelope, decoded. */
+  readonly comment: Uint8Array;
+  /** The key standing answers the hub served beside the page. */
+  readonly standings: readonly Uint8Array[];
+  /** The post id whose comments the viewer asked for, 33 bytes. */
+  readonly requestedPost: Uint8Array;
+}
+
 /** A signed media manifest and the body of `PUT /media/manifests/{manifest_id}`. */
 export interface SignedManifest {
   readonly envelope: Uint8Array;
@@ -281,6 +326,37 @@ function signedPost(made: wasm.SignedPost): SignedPost {
       postId: made.postId,
       postIdText: made.postIdText,
       body: parse<NewPostBody>(made.body, ["post"]),
+    });
+  } finally {
+    made.free();
+  }
+}
+
+function signedComment(made: wasm.SignedComment): SignedComment {
+  try {
+    return Object.freeze({
+      envelope: made.envelope,
+      commentId: made.commentId,
+      commentIdText: made.commentIdText,
+      body: parse<NewCommentBody>(made.body, ["comment"]),
+    });
+  } finally {
+    made.free();
+  }
+}
+
+function verifiedComment(made: wasm.VerifiedComment): VerifiedComment {
+  try {
+    const receivedAt = made.receivedAt;
+    return Object.freeze({
+      commentIdText: made.commentIdText,
+      postIdText: made.postIdText,
+      accountText: made.accountText,
+      signerKeyId: made.signerKeyId,
+      createdAt: unixSeconds(made.createdAt),
+      receivedAt: receivedAt === undefined ? null : unixSeconds(receivedAt),
+      language: made.language ?? null,
+      text: made.text,
     });
   } finally {
     made.free();
@@ -629,6 +705,35 @@ export class Session {
   }
 
   /**
+   * Signs a comment on the post `postId` (33 bytes), after the hub's
+   * publish rule of comments protocol section 8. Keep the result until the
+   * hub answers: a resend must carry the same bytes, which name the same
+   * comment. Text with a lone surrogate fails with `invalid_input`.
+   */
+  signComment(
+    postId: Uint8Array,
+    text: string,
+    options: { readonly language?: string; readonly createdAt: UnixSeconds },
+  ): SignedComment {
+    const time = unixSeconds(options.createdAt);
+    const post = plainCopy(postId);
+    const words = wellFormed(text);
+    const language = options.language === undefined ? undefined : wellFormed(options.language);
+    return signedComment(call(() => this.#session.signComment(post, words, language, time)));
+  }
+
+  /**
+   * Opens a comment envelope this device signed for this account, such as
+   * one of `GET /comments/mine`. One another device signed fails with
+   * `wrong_signer`: this session knows no other device key.
+   */
+  openOwnComment(envelope: Uint8Array, deviceTime: UnixSeconds): VerifiedComment {
+    const time = unixSeconds(deviceTime);
+    const bytes = plainCopy(envelope);
+    return verifiedComment(call(() => this.#session.openOwnComment(bytes, time)));
+  }
+
+  /**
    * Signs the sign-out statement. The result is the body of
    * `POST /identity/accounts/{account}/sign-outs`.
    *
@@ -742,6 +847,21 @@ export class ViewerState {
       ),
     );
     return verifiedPost(this.#module, made);
+  }
+
+  /** Verifies a published comment (comments protocol section 9). */
+  verifyComment(input: CommentToVerify): VerifiedComment {
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifyComment(
+        input.record,
+        input.comment,
+        [...input.standings],
+        input.requestedPost,
+        now,
+      ),
+    );
+    return verifiedComment(made);
   }
 
   /**

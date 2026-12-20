@@ -522,6 +522,28 @@ impl Session {
         .map(SignedPost::from)
     }
 
+    /// Signs a comment on a post.
+    #[wasm_bindgen(js_name = signComment)]
+    pub fn sign_comment(
+        &self,
+        post_id: &[u8],
+        text: &str,
+        language: Option<String>,
+        created_at: f64,
+    ) -> JsResult<SignedComment> {
+        wrap(
+            self.0
+                .sign_comment(post_id, text, language, time(created_at)?),
+        )
+        .map(SignedComment)
+    }
+
+    /// Opens a comment this device signed.
+    #[wasm_bindgen(js_name = openOwnComment)]
+    pub fn open_own_comment(&self, envelope: &[u8], device_time: f64) -> JsResult<VerifiedComment> {
+        VerifiedComment::new(wrap(self.0.open_own_comment(envelope, time(device_time)?))?)
+    }
+
     /// Signs out and drops the device key.
     #[wasm_bindgen(js_name = signOut)]
     pub fn sign_out(&self, device_time: f64) -> JsResult<SignedStatement> {
@@ -648,6 +670,26 @@ impl ViewerState {
             published_at: number(verified.published_at)?,
             post: verified,
         })
+    }
+
+    /// Verifies a published comment.
+    #[wasm_bindgen(js_name = verifyComment)]
+    pub fn verify_comment(
+        &self,
+        record: &[u8],
+        comment: &[u8],
+        standings: Vec<Uint8Array>,
+        requested_post: &[u8],
+        system_time: f64,
+    ) -> JsResult<VerifiedComment> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        VerifiedComment::new(wrap(self.0.verify_comment(
+            record,
+            comment,
+            standings,
+            requested_post,
+            time(system_time)?,
+        ))?)
     }
 }
 
@@ -891,5 +933,105 @@ impl PostBlock {
     #[wasm_bindgen(getter, js_name = imageLocations)]
     pub fn image_locations(&self) -> Vec<String> {
         self.0.image_locations.clone()
+    }
+}
+
+/// A signed comment.
+#[wasm_bindgen]
+pub struct SignedComment(crate::SignedComment);
+
+#[wasm_bindgen]
+impl SignedComment {
+    /// The envelope.
+    #[wasm_bindgen(getter)]
+    pub fn envelope(&self) -> Vec<u8> {
+        self.0.envelope.clone()
+    }
+
+    /// The comment id, 33 bytes.
+    #[wasm_bindgen(getter, js_name = commentId)]
+    pub fn comment_id(&self) -> Vec<u8> {
+        self.0.comment_id.clone()
+    }
+
+    /// The comment id in hex.
+    #[wasm_bindgen(getter, js_name = commentIdText)]
+    pub fn comment_id_text(&self) -> String {
+        self.0.comment_id_text.clone()
+    }
+
+    /// The JSON body.
+    #[wasm_bindgen(getter)]
+    pub fn body(&self) -> String {
+        self.0.body.clone()
+    }
+}
+
+/// A verified comment, with its times checked by [`number`].
+#[wasm_bindgen]
+pub struct VerifiedComment {
+    comment: crate::VerifiedComment,
+    created_at: f64,
+    received_at: Option<f64>,
+}
+
+impl VerifiedComment {
+    fn new(comment: crate::VerifiedComment) -> JsResult<Self> {
+        Ok(Self {
+            created_at: number(comment.created_at)?,
+            received_at: comment.received_at.map(number).transpose()?,
+            comment,
+        })
+    }
+}
+
+#[wasm_bindgen]
+impl VerifiedComment {
+    /// The comment id in hex.
+    #[wasm_bindgen(getter, js_name = commentIdText)]
+    pub fn comment_id_text(&self) -> String {
+        self.comment.comment_id_text.clone()
+    }
+
+    /// The post id in hex.
+    #[wasm_bindgen(getter, js_name = postIdText)]
+    pub fn post_id_text(&self) -> String {
+        self.comment.post_id_text.clone()
+    }
+
+    /// The writer's account id in hex.
+    #[wasm_bindgen(getter, js_name = accountText)]
+    pub fn account_text(&self) -> String {
+        self.comment.account_text.clone()
+    }
+
+    /// The key id of the signing device key.
+    #[wasm_bindgen(getter, js_name = signerKeyId)]
+    pub fn signer_key_id(&self) -> Vec<u8> {
+        self.comment.signer_key_id.clone()
+    }
+
+    /// When the writer's device says it made the comment.
+    #[wasm_bindgen(getter, js_name = createdAt)]
+    pub fn created_at(&self) -> f64 {
+        self.created_at
+    }
+
+    /// When the hub first received the comment, from its record.
+    #[wasm_bindgen(getter, js_name = receivedAt)]
+    pub fn received_at(&self) -> Option<f64> {
+        self.received_at
+    }
+
+    /// The language tag, if any.
+    #[wasm_bindgen(getter)]
+    pub fn language(&self) -> Option<String> {
+        self.comment.language.clone()
+    }
+
+    /// The text.
+    #[wasm_bindgen(getter)]
+    pub fn text(&self) -> String {
+        self.comment.text.clone()
     }
 }
