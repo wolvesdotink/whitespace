@@ -228,7 +228,7 @@ A refusal is a problem details object (RFC 9457) with the code in its `code` mem
 For each comment, the hub keeps outside the writer's signature:
 
 - the receipt time, which the record states;
-- the review state: waiting, published, sent back, held, unreviewable (the hub could not get a verdict about it, which is no judgement of its manner), or deleted;
+- the review state: waiting, published, sent back, held, unreviewable (the hub could not get a verdict about it, which is no judgement of its manner), hidden (the post's author took it out of the post's list, which is no judgement of its manner either), or deleted;
 - for a comment sent back or held, the reason, a code from a closed set;
 - for a published comment, the publication time and its position among the published comments of its post;
 - for a comment that replaced one sent back, the id of the one it replaced.
@@ -337,4 +337,4 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 
 ## 16. Open questions
 
-1. Removal by the post's author. The hub would need a new state and a migration of the checks on its table (the comments module README); the protocol needs nothing new for it.
+None at present.
