@@ -119,15 +119,16 @@ async fn run(config: CommonConfig) -> Result<(), Box<dyn std::error::Error>> {
         tokio::select! {
             () = work => {}
             // Dropping the dispatcher's future cancels its round, including
-            // any handlers still running, and dropping the tasks aborts
-            // them. A task keeps its state in its module's tables, so it
-            // goes on from its last commit on the next start. Deliveries it claimed and did not
+            // any handlers still running. Deliveries it claimed and did not
             // record keep their claim until the lease runs out. Then a
             // dispatcher retries them, as after a crash. That is what the
-            // leases are for.
+            // leases are for. A module task returns as soon as the signal
+            // comes, so only the dispatcher can run out the deadline. A
+            // task cut off anyway keeps its state in its module's tables
+            // and goes on from its last commit on the next start.
             () = deadline => warn!(
                 grace_secs = grace.as_secs(),
-                "the dispatcher or a module task did not finish in time and was stopped",
+                "the dispatcher did not finish its round in time and was stopped",
             ),
         }
     }

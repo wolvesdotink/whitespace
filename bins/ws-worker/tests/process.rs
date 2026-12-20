@@ -158,6 +158,26 @@ async fn runs_until_sigterm_then_exits_cleanly(pool: PgPool) {
     worker.wait_for_log("stopped");
 }
 
+/// The worker runs the tasks of the modules. Without a reviewer, the
+/// comment review task says that comments wait, and returns; the worker
+/// goes on delivering events.
+#[sqlx::test(migrations = false)]
+async fn runs_the_module_tasks(pool: PgPool) {
+    let mut worker = Worker::start(&database_url(&pool));
+    let started = worker.wait_for_log("starting a module task");
+    assert_eq!(started["fields"]["module"], "comments");
+    assert_eq!(started["fields"]["task"], "review");
+    worker.wait_for_log("comments: no reviewer is configured, so comments wait for one");
+    let status = worker
+        .child
+        .try_wait()
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(status, None, "ws-worker exited without a signal");
+    worker.terminate();
+    let status = worker.wait_for_exit();
+    assert!(status.success(), "ws-worker exited with {status}");
+}
+
 #[sqlx::test(migrations = false)]
 async fn sigterm_while_the_worker_waits_for_the_migration_lock_exits_cleanly(pool: PgPool) {
     // Another process holds the migration lock, so ws-worker waits at
