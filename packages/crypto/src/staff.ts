@@ -123,6 +123,28 @@ export class StaffClient {
   }
 
   /**
+   * `GET /moderation/cases`: a page of the open cases, in the hub's order,
+   * after the page whose `next_cursor` is `cursor`, if given.
+   */
+  cases(cursor?: string, signal?: AbortSignal): Answer<"get", "/moderation/cases"> {
+    return this.#client.get("/moderation/cases", {
+      ...(cursor !== undefined && { query: { cursor } }),
+      ...withSignal(signal),
+    });
+  }
+
+  /**
+   * `GET /moderation/cases/{case_id}`: one case with its reports and its
+   * decision. The hub writes each read to the staff log as `case_read`.
+   */
+  readCase(caseId: string, signal?: AbortSignal): Answer<"get", "/moderation/cases/{case_id}"> {
+    return this.#client.get("/moderation/cases/{case_id}", {
+      path: { case_id: caseId },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `GET /staff/log`: up to 100 entries, newest first, before the seq
    * `before` if given, and the head hash.
    */

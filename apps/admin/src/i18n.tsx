@@ -24,7 +24,10 @@ export function AdminIntl({ children }: { children: ReactNode }) {
 }
 
 /** Formats an admin message. Every text a screen shows or says comes from here. */
-export function useText(): (id: AdminMessageId, values?: Record<string, string>) => string {
+export function useText(): (
+  id: AdminMessageId,
+  values?: Record<string, string | number>,
+) => string {
   const intl = useIntl();
   return useCallback((id, values) => intl.formatMessage({ id }, values), [intl]);
 }
