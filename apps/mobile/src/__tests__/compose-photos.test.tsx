@@ -220,7 +220,7 @@ it("lists refused files in one alert, at the size of the help text, each file ap
   expect(alerts).toHaveLength(1);
   expect(alerts[0]).toHaveStyle({ fontSize: 13 });
   // An empty line between the files, not one run of sentences.
-  expect(alerts[0]?.props.children).toBe(
+  expect(alerts[0]?.props["children"]).toBe(
     [
       "notes.txt is not a photo the app can read. Choose a JPEG, PNG or WebP photo.",
       "loop.gif is a GIF file. The app takes JPEG, PNG and WebP photos. Save it as JPEG and add it again.",
