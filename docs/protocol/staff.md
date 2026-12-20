@@ -56,7 +56,7 @@ The routes that change staff add these codes:
 
 ## 5. Staff routes
 
-Every route is a staff request as section 2 says, and requires the permission named. Staff ids are 32 lowercase hex digits and key ids 64; a staff key in a body is encoded as section 1 says. Times are seconds since the Unix epoch. Every change converges: the same request, signed again, answers the same and changes nothing more.
+Every route is a staff request as section 2 says, and requires the permission named. Staff ids are 32 lowercase hex digits and key ids 64; a staff key in a body is encoded as section 1 says. Times are seconds since the Unix epoch. A change signed and sent again, with nothing changed in between, answers the same and changes nothing more. Once the changes before it have committed, a change checks again that the signer's key and the signer are current and hold `manage_staff`, and answers `not_staff` otherwise, so a request accepted just before its signer was revoked or lost the role changes nothing.
 
 `POST /staff/members` (`manage_staff`) enrols a member. The member makes their key pair on their own device and hands the public key to the owner by any means; no secret passes through the hub. Body:
 

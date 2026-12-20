@@ -280,9 +280,10 @@ pub trait StaffLog: Send + Sync + 'static {
     /// transaction of the change.
     ///
     /// It takes the log's lock and the staff clock's row, and holds both
-    /// until that transaction ends, so every append and every change of
-    /// staff waits for it: append as the last statement before the
-    /// commit. Under the lock it checks again that the caller's key and
+    /// until that transaction ends, so every append, every change of staff
+    /// and the acceptance of staff requests wait for it: staff actions run
+    /// one at a time, and a module appends as the last statement before
+    /// its commit. Under the lock it checks again that the caller's key and
     /// the caller are current and that the caller holds the action's
     /// [`StaffAction::permission`], so a member revoked or stripped of a
     /// role since their request was accepted neither acts nor logs.

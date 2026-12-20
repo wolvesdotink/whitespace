@@ -840,7 +840,8 @@ pub async fn serve_until(
 
 /// Applies `WS_STAFF_FIRST_OWNER_KEY`: enrols its key as the first owner
 /// while the hub has no staff member, and changes nothing after that. It
-/// logs the staff id of the key's member, which the owner signs with.
+/// logs the staff id of the key's member, which the owner signs with, on
+/// every start while the key is a staff key, also once it is revoked.
 async fn enrol_first_owner(pool: &PgPool, key: &VerifyingKey) -> Result<(), RunError> {
     let hex = |staff: ws_core::StaffId| -> String {
         staff
