@@ -235,6 +235,11 @@ fn each_failure_has_its_error() {
             Error::Changed,
         ),
         (
+            "ids out of order on one page",
+            Stub::Answers(vec![page(1, None, Some(2), vec![with_id(2), with_id(1)])]),
+            Error::Malformed,
+        ),
+        (
             "total is not the count",
             Stub::Answers(vec![page(1, None, Some(2), vec![with_id(1)])]),
             Error::Changed,

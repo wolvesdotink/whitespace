@@ -157,7 +157,7 @@ pub enum Error {
     RateLimited {
         /// When the provider says its limit is full again
         /// (`RateLimit-Reset`), if it named a time that can be read and
-        /// that is at most an hour away.
+        /// that is at most an hour after the system clock's time.
         reset: Option<OffsetDateTime>,
     },
     /// The provider cannot be reached, broke off, or answered that it is
@@ -176,9 +176,11 @@ pub enum Error {
     /// The provider answered "next" past [`MAX_PAGES`].
     #[error("Hetzner's answer has more pages than the client reads")]
     TooManyPages,
-    /// The list changed between two pages: an id repeats or goes back, or
-    /// the count of servers differs from page to page or from the list.
-    /// Reading again is the answer.
+    /// The list changed between two pages: a page starts at or below the
+    /// last id of the page before, or the count of servers differs from
+    /// page to page or from the list. Reading again is the answer. Ids out
+    /// of order within one page are [`Error::Malformed`]: one page is one
+    /// read, and reading again does not help.
     #[error("the list of servers changed while it was read")]
     Changed,
     /// The answer is not what the API documents, or holds a number out of
@@ -334,16 +336,19 @@ impl Hetzner {
     /// The servers of the project, by rising id, page by page.
     ///
     /// The API keeps no snapshot between pages, so the client checks that
-    /// the pages fit together: ids rise strictly across the whole list, and
+    /// the pages fit together: ids rise strictly from page to page, and
     /// every page that gives `total_entries` gives the same number, which
     /// is the length of the list. A list that fails either check is
     /// [`Error::Changed`], and the caller may read again.
     ///
-    /// What still slips through: with more than one page, a server deleted
+    /// What still slips through, with more than one page: a server deleted
     /// and another created between the reads of two pages leave the total
-    /// as it was, and a server can be missing from the list; the API offers
-    /// no way to close that. A project that fits on one page is read in one
-    /// answer and is not affected.
+    /// as it was, and a server can be missing from the list. The API also
+    /// allows a page to give no `total_entries`; such a page checks
+    /// nothing, so a server deleted before the first page that gives the
+    /// total can be missing too. The API offers no way to close either. A
+    /// project that fits on one page is read in one answer and is not
+    /// affected.
     ///
     /// # Errors
     ///
@@ -542,7 +547,8 @@ struct WireLocation {
 }
 
 /// Page `page`. The next page must be the one after, so a provider cannot
-/// send the client back or keep it on one page.
+/// send the client back or keep it on one page. The ids must rise strictly,
+/// as the order the client asks for gives them.
 fn parse_page(body: &[u8], page: u32) -> Result<Found, Error> {
     let parsed: Page = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
     let after = page.checked_add(1);
@@ -561,6 +567,13 @@ fn parse_page(body: &[u8], page: u32) -> Result<Found, Error> {
         .map(server)
         .collect::<Option<Vec<_>>>()
         .ok_or(Error::Malformed)?;
+    if servers
+        .iter()
+        .zip(servers.iter().skip(1))
+        .any(|(before, after)| after.id <= before.id)
+    {
+        return Err(Error::Malformed);
+    }
     Ok(Found {
         servers,
         next: parsed.meta.pagination.next_page,
@@ -635,7 +648,7 @@ fn in_maintenance(body: &[u8]) -> bool {
 const MAX_RESET_AHEAD: i64 = 3600;
 
 /// The time `RateLimit-Reset` names, a UNIX time in seconds, if it is at
-/// most [`MAX_RESET_AHEAD`] from now.
+/// most [`MAX_RESET_AHEAD`] after the system clock's time.
 fn rate_limit_reset(headers: &HeaderMap) -> Option<OffsetDateTime> {
     let seconds: i64 = headers
         .get("ratelimit-reset")?
