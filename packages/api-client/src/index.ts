@@ -2,7 +2,9 @@ export {
   type ApiClient,
   type ApiClientConfig,
   createApiClient,
+  createOpsClient,
   type FetchFunction,
+  type OpsClient,
 } from "./client.ts";
 export {
   type ApiError,
@@ -19,6 +21,8 @@ export {
   type ModerationProblemCode,
   mediaProblemCodes,
   moderationProblemCodes,
+  type OpsProblemCode,
+  opsProblemCodes,
   type PostProblemCode,
   type ProblemData,
   postProblemCodes,
@@ -43,6 +47,8 @@ export type {
   components,
   HttpMethod,
   Operation,
+  opsComponents,
+  opsPaths,
   PathsWith,
   paths,
   RequestOptions,

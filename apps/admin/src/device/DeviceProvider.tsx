@@ -6,7 +6,7 @@
 // revoked key or a change of roles shows at the next open or sooner.
 
 import type { components } from "@whitespace/api-client";
-import { loadCrypto, StaffClient, type StaffKey, toHex } from "@whitespace/crypto";
+import { loadCrypto, StaffClient, type StaffKey, StaffOpsClient, toHex } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import {
   createContext,
@@ -19,7 +19,7 @@ import {
 } from "react";
 import { endsSignIn, type Refusal, refusalOf } from "../staff/refusal";
 import { parseStaffId, type StaffId } from "../staff/staffId";
-import { buildHub, type Hub } from "./hub";
+import { buildHub, buildOps, type Hub } from "./hub";
 import { DeviceStore } from "./store";
 
 /** The hub's answer to `GET /staff/me`. */
@@ -44,6 +44,8 @@ export type Step =
       readonly kind: "signed_in";
       readonly me: Me;
       readonly client: StaffClient;
+      /** The same signer's client of the operations service, or `null` when the build names none. */
+      readonly ops: StaffOpsClient | null;
       /** The key id this device signs with, 64 lowercase hex digits. */
       readonly keyId: string;
       /** The hub, for its public routes and its root key. */
@@ -90,21 +92,27 @@ interface Ready {
 }
 
 /** Reads `GET /staff/me` as `staffId`, signed with `key`. */
-async function check(
-  hub: Hub,
-  key: StaffKey,
-  staffId: string,
-  client = new StaffClient({
+async function check(hub: Hub, key: StaffKey, staffId: string): Promise<Step> {
+  const signer = key.staffSigner({ hubRootKey: hub.rootKey, staffId });
+  const client = new StaffClient({
     baseUrl: hub.baseUrl,
-    signer: key.staffSigner({ hubRootKey: hub.rootKey, staffId }),
+    signer,
     allowCleartextSigning: hub.cleartext,
-  }),
-): Promise<Step> {
+  });
+  const opsAt = buildOps();
+  const ops =
+    opsAt === null
+      ? null
+      : new StaffOpsClient({
+          baseUrl: opsAt.baseUrl,
+          signer,
+          allowCleartextSigning: opsAt.cleartext,
+        });
   // Read before the answer: forgetting the device meanwhile disposes the key.
   const keyId = toHex(key.keyId);
   const keyText = key.verifyingKeyText;
   const me = await client.me();
-  if (me.ok) return { kind: "signed_in", me: me.data, client, keyId, hub };
+  if (me.ok) return { kind: "signed_in", me: me.data, client, ops, keyId, hub };
   return {
     kind: "staff_id",
     keyText,

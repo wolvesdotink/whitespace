@@ -11,7 +11,7 @@ describe("generated files", () => {
   // The generator runs in its own Node process, because openapi-typescript is
   // an ES module that Jest's module system does not load. With --print it
   // renders the files in memory and writes nothing.
-  test("match a fresh rendering of api/openapi.json", () => {
+  test("match a fresh rendering of the API documents", () => {
     const output = execFileSync(process.execPath, ["scripts/generate.ts", "--print"], {
       cwd: packageDir,
       encoding: "utf8",

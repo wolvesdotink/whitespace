@@ -310,9 +310,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Before the tests, so their wait for the hub does not include the
       # build. The hub also runs the event handlers (`--handlers`), so the
-      # tests need no other binary.
-      - name: Build the test hub
-        run: cargo build --locked -p ws-api --example test_hub
+      # tests need no other binary but the operations service that the
+      # admin app's browser test runs beside it.
+      - name: Build the test hub and the test operations service
+        run: |
+          cargo build --locked -p ws-api --example test_hub
+          cargo build --locked -p ws-ops --example test_ops
       - run: pnpm --filter @whitespace/crypto test:hub
       - run: pnpm --filter @whitespace/mobile test:hub
       - name: Read the Playwright version

@@ -1,13 +1,16 @@
 // The browser suite's fixtures of apps/mobile/e2e, with a stack of the
 // admin app's own: a test hub whose first owner is a staff key this
-// process made, the admin app's export for that hub, and a server that
-// serves it on its own origin. The page reaches the hub on the hub's
-// origin, as a deployment does, and the gate lets through only the two.
+// process made, the operations service on the hub's database
+// (bins/ws-ops/examples/test_ops.rs), the admin app's export for both,
+// and a server that serves it on its own origin. The page reaches the hub
+// and the service on their own origins, as a deployment does, and the
+// gate lets through only the three.
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import {
   createAccount,
@@ -18,7 +21,8 @@ import {
 } from "@whitespace/crypto";
 import { imageAuthor, type Picture } from "@whitespace/crypto/test-author";
 import { startHub } from "@whitespace/crypto/test-hub";
-import { test as base } from "../../mobile/e2e/fixtures";
+import { test as base, guardFor } from "../../mobile/e2e/fixtures";
+import { openGate } from "../../mobile/e2e/harness/gate";
 import { serveApp } from "../../mobile/e2e/harness/server";
 import type { Stack } from "../../mobile/e2e/harness/stack";
 import { writePolicy } from "../scripts/policy";
@@ -30,6 +34,8 @@ export interface Admin {
   readonly owner: StaffClient;
   /** The first owner's staff id. */
   readonly ownerId: string;
+  /** The operations service's origin, `http://127.0.0.1:PORT`. */
+  readonly opsUrl: string;
   /** The admin app's origin and the hub's, for the harness of apps/mobile/e2e. */
   readonly stack: Stack;
   /**
@@ -69,9 +75,53 @@ async function account(crypto: WhitespaceCrypto, hub: { url: string; rootKey: Ui
   return made;
 }
 
-/** Exports the admin app for the hub at `hubUrl` and fills in its policy. */
-async function buildExport(hubUrl: string, rootKey: string): Promise<string> {
-  const dir = join(__dirname, "output", "build");
+const buildDir = join(__dirname, "output", "build");
+
+/**
+ * Starts the operations service of test_ops.rs on the database of
+ * `hubDatabase`, for staff of the hub with `rootKey`, open to pages of
+ * `adminOrigin`. Answers its origin and how to stop it, by its process
+ * group, which holds the service under Cargo.
+ */
+async function startOps(hubDatabase: string, rootKey: string, adminOrigin: string) {
+  const databaseUrl = new URL(process.env["DATABASE_URL"] ?? "");
+  databaseUrl.pathname = `/${hubDatabase}`;
+  const child = spawn(
+    "cargo",
+    ["run", "--quiet", "--locked", "-p", "ws-ops", "--example", "test_ops"],
+    {
+      cwd: join(appDir, "..", ".."),
+      env: {
+        ...process.env,
+        DATABASE_URL: databaseUrl.href,
+        WS_TEST_OPS_HUB_ROOT_KEY: rootKey,
+        WS_OPS_ADMIN_ORIGIN: adminOrigin,
+      },
+      stdio: ["pipe", "pipe", "inherit"],
+      detached: true,
+    },
+  );
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  const stop = async () => {
+    child.stdin?.end();
+    await exited;
+  };
+  const line = await new Promise<string>((resolve, reject) => {
+    child.once("exit", (code) => reject(new Error(`test_ops exited with ${code}`)));
+    if (child.stdout !== null) createInterface({ input: child.stdout }).once("line", resolve);
+  });
+  const value: unknown = JSON.parse(line);
+  const url = typeof value === "object" && value !== null && "url" in value ? value.url : null;
+  if (typeof url !== "string" || !/^http:\/\/127\.0\.0\.1:\d+$/.test(url)) {
+    await stop();
+    throw new Error("test_ops printed no url of 127.0.0.1");
+  }
+  return { url, stop };
+}
+
+/** Exports the admin app for the hub at `hubUrl` and the service at `opsUrl`, and fills in its policy. */
+async function buildExport(hubUrl: string, rootKey: string, opsUrl: string): Promise<string> {
+  const dir = buildDir;
   rmSync(dir, { recursive: true, force: true });
   await promisify(execFile)(
     join(appDir, "node_modules", ".bin", "expo"),
@@ -82,6 +132,7 @@ async function buildExport(hubUrl: string, rootKey: string): Promise<string> {
         ...process.env,
         EXPO_PUBLIC_HUB_URL: hubUrl,
         EXPO_PUBLIC_HUB_ROOT_KEY: rootKey,
+        EXPO_PUBLIC_OPS_URL: opsUrl,
         EXPO_NO_TELEMETRY: "1",
         CI: "1",
       },
@@ -92,11 +143,24 @@ async function buildExport(hubUrl: string, rootKey: string): Promise<string> {
   if (!texts.some((text) => text.includes(rootKey))) {
     throw new Error(`The export in ${dir} lacks the hub's root key: Metro used a stale cache.`);
   }
-  writePolicy(dir, hubUrl);
+  writePolicy(dir, hubUrl, opsUrl);
   return dir;
 }
 
 export const test = base.extend<object, { admin: Admin }>({
+  // The gate and the guard of apps/mobile/e2e, with the service's origin
+  // beside the app's and the hub's.
+  gate: async ({ admin }, use) => {
+    const gate = await openGate(origins(admin));
+    try {
+      await use(gate);
+    } finally {
+      await gate.close();
+    }
+  },
+  guard: async ({ admin, gate, requests }, use) => {
+    await use(guardFor(gate, origins(admin), requests));
+  },
   admin: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what a fixture needs from this pattern.
     async ({}, use) => {
@@ -107,8 +171,16 @@ export const test = base.extend<object, { admin: Admin }>({
         const ownerId = hub.firstOwner;
         if (ownerId === null) throw new Error("The test hub enrolled no first owner.");
         const rootKey = Buffer.from(hub.rootKey).toString("base64url");
-        const server = await serveApp(await buildExport(hub.url, rootKey), null);
+        // The server reads the folder at each request, so it starts before
+        // the export: the service needs the app's origin, the export the
+        // service's.
+        const server = await serveApp(buildDir, null);
+        const ops = await startOps(hub.database, rootKey, server.url).catch(async (error) => {
+          await server.close();
+          throw error;
+        });
         try {
+          await buildExport(hub.url, rootKey, ops.url);
           const signer = ownerKey.staffSigner({ hubRootKey: hub.rootKey, staffId: ownerId });
           const owner = new StaffClient({ baseUrl: hub.url, signer, allowCleartextSigning: true });
           const stack: Stack = {
@@ -151,8 +223,9 @@ export const test = base.extend<object, { admin: Admin }>({
             };
             return { caseId, author: author.account, postId: post.postIdText, complain };
           };
-          await use({ owner, ownerId, stack, report });
+          await use({ owner, ownerId, opsUrl: ops.url, stack, report });
         } finally {
+          await ops.stop();
           await server.close();
         }
       } finally {
@@ -163,5 +236,10 @@ export const test = base.extend<object, { admin: Admin }>({
   ],
   stack: [async ({ admin }, use) => use(admin.stack), { scope: "worker" }],
 });
+
+/** The origins the page may reach: the app's, the hub's and the operations service's. */
+function origins(admin: Admin): string[] {
+  return [admin.stack.url, admin.stack.hubUrl, admin.opsUrl].map((url) => new URL(url).origin);
+}
 
 export { expect } from "../../mobile/e2e/fixtures";

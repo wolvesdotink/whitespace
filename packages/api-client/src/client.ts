@@ -12,13 +12,16 @@ import {
   parseProblem,
 } from "./errors.ts";
 import { operationTable } from "./generated/operations.ts";
+import { opsOperationTable } from "./generated/ops.ts";
 import { type SealedExport, SealedExportFramer } from "./sealed.ts";
 import type {
   ApiFailure,
   ApiResult,
   HttpMethod,
   Operation,
+  opsPaths,
   PathsWith,
+  paths,
   RequestArgs,
   Signer,
 } from "./types.ts";
@@ -51,23 +54,27 @@ export interface ApiClientConfig {
   readonly allowCleartextSigning?: boolean;
 }
 
-type Call<M extends HttpMethod> = <P extends PathsWith<M>>(
+type Call<M extends HttpMethod, S> = <P extends PathsWith<M, S> & keyof S>(
   path: P,
-  ...args: RequestArgs<Operation<P, M>>
-) => Promise<ApiResult<Operation<P, M>>>;
+  ...args: RequestArgs<Operation<P, M, S>>
+) => Promise<ApiResult<Operation<P, M, S>>>;
 
 /**
- * One method per HTTP method. Each takes a path of the spec, as written there
- * with its `{parameters}`, and the operation's options. It never throws and
- * never retries: every failure comes back as `{ ok: false, error }`.
+ * One method per HTTP method. Each takes a path of the spec `S`, the hub's
+ * by default, as written there with its `{parameters}`, and the operation's
+ * options. It never throws and never retries: every failure comes back as
+ * `{ ok: false, error }`.
  */
-export interface ApiClient {
-  readonly get: Call<"get">;
-  readonly put: Call<"put">;
-  readonly post: Call<"post">;
-  readonly delete: Call<"delete">;
-  readonly patch: Call<"patch">;
+export interface ApiClient<S = paths> {
+  readonly get: Call<"get", S>;
+  readonly put: Call<"put", S>;
+  readonly post: Call<"post", S>;
+  readonly delete: Call<"delete", S>;
+  readonly patch: Call<"patch", S>;
 }
+
+/** A client of the operations service, typed by `api/ops.openapi.json`. */
+export type OpsClient = ApiClient<opsPaths>;
 
 interface UntypedOptions {
   path?: Record<string, unknown>;
@@ -82,8 +89,9 @@ interface OperationEntry {
   readonly success: Readonly<Record<string, "json" | "sealed" | "none">>;
 }
 
-const operations: Readonly<Record<string, Readonly<Partial<Record<HttpMethod, OperationEntry>>>>> =
-  operationTable;
+type OperationTable = Readonly<
+  Record<string, Readonly<Partial<Record<HttpMethod, OperationEntry>>>>
+>;
 
 const encoder = new TextEncoder();
 const sealedExportType = "application/vnd.whitespace.sealed-export";
@@ -405,6 +413,19 @@ async function readSealed(
 }
 
 export function createApiClient(config: ApiClientConfig): ApiClient {
+  return clientOver(config, operationTable);
+}
+
+/**
+ * A client of the operations service (`bins/ws-ops`) at `config.baseUrl`,
+ * which works as the hub's client does over the operations of
+ * `api/ops.openapi.json`.
+ */
+export function createOpsClient(config: ApiClientConfig): OpsClient {
+  return clientOver(config, opsOperationTable);
+}
+
+function clientOver<S>(config: ApiClientConfig, operations: OperationTable): ApiClient<S> {
   const base = parseBaseUrl(config.baseUrl);
   const fetchFunction: FetchFunction = config.fetch ?? ((input, init) => fetch(input, init));
   const signer = config.signer;
