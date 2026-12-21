@@ -946,6 +946,243 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId, env: &Env) -> Resu
     Ok(())
 }
 
+// Search.
+
+/// The sort orders a search caller may choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SearchSort {
+    /// Newest profile first, by `created_at` descending then `account`
+    /// descending.
+    Newest,
+    /// By handle from a to z.
+    HandleAsc,
+}
+
+/// A cursor into a search result. The kind byte prevents a cursor of one
+/// sort from being used in another.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SearchCursor {
+    pub(crate) sort: SearchSort,
+    pub(crate) created_at: i64,
+    pub(crate) account: [u8; 16],
+    pub(crate) handle: [u8; 30],
+    pub(crate) handle_len: u8,
+}
+
+impl SearchCursor {
+    /// Encodes the cursor as lowercase hex. The first byte is the sort
+    /// kind, then the two key fields for that sort.
+    pub(crate) fn encode(&self) -> String {
+        let mut bytes = Vec::with_capacity(48);
+        match self.sort {
+            SearchSort::Newest => {
+                bytes.push(0x01);
+                bytes.extend_from_slice(&self.created_at.to_be_bytes());
+                bytes.extend_from_slice(&self.account);
+            }
+            SearchSort::HandleAsc => {
+                bytes.push(0x02);
+                bytes.push(self.handle_len);
+                bytes.extend_from_slice(&self.handle[..usize::from(self.handle_len)]);
+            }
+        }
+        text::hex(&bytes)
+    }
+
+    /// Decodes a hex cursor of `sort`.
+    pub(crate) fn decode(hex: &[u8], sort: SearchSort) -> Option<Self> {
+        let bytes = text::parse_hex_vec(hex)?;
+        match sort {
+            SearchSort::Newest => {
+                if bytes.len() != 25 || bytes[0] != 0x01 {
+                    return None;
+                }
+                let created_at =
+                    i64::from_be_bytes(bytes[1..9].try_into().ok()?);
+                let account: [u8; 16] = bytes[9..25].try_into().ok()?;
+                Some(SearchCursor {
+                    sort,
+                    created_at,
+                    account,
+                    handle: [0; 30],
+                    handle_len: 0,
+                })
+            }
+            SearchSort::HandleAsc => {
+                if bytes.len() < 3 || bytes[0] != 0x02 {
+                    return None;
+                }
+                let handle_len = bytes[1];
+                if usize::from(handle_len) != bytes.len() - 2 || handle_len > 30 {
+                    return None;
+                }
+                let mut handle = [0u8; 30];
+                handle[..usize::from(handle_len)]
+                    .copy_from_slice(&bytes[2..]);
+                Some(SearchCursor {
+                    sort,
+                    created_at: 0,
+                    account: [0; 16],
+                    handle,
+                    handle_len,
+                })
+            }
+        }
+    }
+}
+
+/// A page of search results.
+pub(crate) struct SearchPage {
+    pub(crate) profiles: Vec<Profile>,
+    pub(crate) next: Option<SearchCursor>,
+}
+
+/// The largest page a search returns.
+pub(crate) const MAX_SEARCH_PAGE: u32 = 50;
+
+/// The default page size.
+pub(crate) const DEFAULT_SEARCH_PAGE: u32 = 20;
+
+/// The shortest query the search accepts, in characters.
+pub(crate) const MIN_QUERY_LEN: usize = 2;
+
+/// The longest query the search accepts, in characters.
+pub(crate) const MAX_QUERY_LEN: usize = 100;
+
+/// The most words the search reads from the query.
+pub(crate) const MAX_QUERY_WORDS: usize = 5;
+
+/// Searches profiles whose handle starts with `query` or whose display
+/// name contains every word of `query` as a word prefix, without regard
+/// to case. Deleted accounts are excluded. Returns at most `limit`
+/// profiles in the given `sort` order, after `after` if given.
+pub(crate) async fn search(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    query: &str,
+    sort: SearchSort,
+    after: Option<SearchCursor>,
+    limit: u32,
+) -> Result<SearchPage, Failure> {
+    let handle_pattern = format!("{}%", query.to_ascii_lowercase());
+    let tsquery = build_tsquery(query);
+    let fetch = i64::from(limit).saturating_add(1);
+    let mut conn = pool.acquire().await?;
+
+    let rows: Vec<ProfileRow> = match sort {
+        SearchSort::Newest => {
+            let (after_created, after_account) = match &after {
+                Some(c) => (Some(c.created_at), Some(c.account.to_vec())),
+                None => (None, None),
+            };
+            sqlx::query_as(
+                "SELECT p.account, p.handle, p.display_name, p.bio, \
+                        p.created_at, p.updated_at
+                 FROM profiles.profiles p
+                 WHERE (p.handle LIKE $1 OR p.display_name_tsv @@ $2::tsquery)
+                   AND ($3::bigint IS NULL
+                        OR (p.created_at, p.account) < ($3, $4::bytea))
+                 ORDER BY p.created_at DESC, p.account DESC
+                 LIMIT $5",
+            )
+            .bind(&handle_pattern)
+            .bind(&tsquery)
+            .bind(after_created)
+            .bind(after_account)
+            .bind(fetch)
+            .fetch_all(&mut *conn)
+            .await?
+        }
+        SearchSort::HandleAsc => {
+            let after_handle = after.as_ref().map(|c| {
+                std::str::from_utf8(&c.handle[..usize::from(c.handle_len)])
+                    .unwrap_or_default()
+                    .to_owned()
+            });
+            sqlx::query_as(
+                "SELECT p.account, p.handle, p.display_name, p.bio, \
+                        p.created_at, p.updated_at
+                 FROM profiles.profiles p
+                 WHERE (p.handle LIKE $1 OR p.display_name_tsv @@ $2::tsquery)
+                   AND ($3::text IS NULL OR p.handle > $3)
+                 ORDER BY p.handle ASC
+                 LIMIT $4",
+            )
+            .bind(&handle_pattern)
+            .bind(&tsquery)
+            .bind(after_handle)
+            .bind(fetch)
+            .fetch_all(&mut *conn)
+            .await?
+        }
+    };
+
+    let mut profiles = Vec::with_capacity(rows.len());
+    for row in rows {
+        let profile = profile_from_row(row)?;
+        if !is_deleted(&mut conn, standing, &profile.account).await? {
+            profiles.push(profile);
+        }
+    }
+
+    let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
+    let has_more = profiles.len() > limit_usize;
+    if has_more {
+        profiles.truncate(limit_usize);
+    }
+
+    let next = if has_more {
+        profiles.last().map(|p| cursor_of(p, sort))
+    } else {
+        None
+    };
+
+    Ok(SearchPage { profiles, next })
+}
+
+fn cursor_of(p: &Profile, sort: SearchSort) -> SearchCursor {
+    let mut handle = [0u8; 30];
+    let handle_bytes = p.handle.as_bytes();
+    let handle_len = handle_bytes.len().min(30);
+    handle[..handle_len].copy_from_slice(&handle_bytes[..handle_len]);
+    SearchCursor {
+        sort,
+        created_at: i64::try_from(p.created_at).unwrap_or(i64::MAX),
+        account: *p.account.as_bytes(),
+        handle,
+        handle_len: u8::try_from(handle_len).unwrap_or(30),
+    }
+}
+
+/// Builds a tsquery string for word-prefix matching with the simple
+/// dictionary. Each word becomes `word:*` and they are joined with `&`.
+fn build_tsquery(query: &str) -> String {
+    let words: Vec<&str> = query
+        .split_whitespace()
+        .filter(|w| !w.is_empty())
+        .take(MAX_QUERY_WORDS)
+        .collect();
+    if words.is_empty() {
+        return String::new();
+    }
+    words
+        .iter()
+        .map(|w| {
+            let sanitised: String = w
+                .chars()
+                .filter(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if sanitised.is_empty() {
+                String::new()
+            } else {
+                format!("{sanitised}:*")
+            }
+        })
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" & ")
+}
+
 // The account export.
 
 /// How many held handles one export query reads at most.

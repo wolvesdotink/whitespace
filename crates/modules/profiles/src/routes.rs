@@ -2,7 +2,7 @@
 
 use axum::extract::path::ErrorKind;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
@@ -16,7 +16,7 @@ use ws_core::{AccountStanding, AppState, LimitClass, Problem, SignedRequest, lim
 use crate::env::Env;
 use crate::error::{Code, Failure, Refused};
 use crate::fields::{Bio, DisplayName, FieldError, Handle};
-use crate::store::{self, NewProfile, OwnProfile, Profile, Saved};
+use crate::store::{self, NewProfile, OwnProfile, Profile, Saved, SearchSort};
 use crate::text;
 
 /// The largest body the module reads: 96 KiB. The largest valid profile
@@ -61,6 +61,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
     let public = OpenApiRouter::default()
         .routes(limited(LimitClass::HandleLookup, routes!(by_handle)))
         .routes(limited(LimitClass::HandleLookup, routes!(by_account)))
+        .routes(limited(LimitClass::HandleLookup, routes!(search_profiles)))
         .layer(map_response(public_cache));
     own.merge(public).layer(Extension(Shared { env }))
 }
@@ -245,6 +246,18 @@ fn new_profile(body: &[u8]) -> Result<NewProfile, Failure> {
             None => None,
         },
     })
+}
+
+/// A page of search results.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SearchPage {
+    /// The profiles that match, in the requested order.
+    pub profiles: Vec<ProfileView>,
+    /// The cursor of the next page, or null on the last page. Treat it as
+    /// opaque.
+    pub next_cursor: Option<String>,
+    /// How the results are sorted, as a sentence a person can read.
+    pub rule: &'static str,
 }
 
 /// A path parameter, as axum extracted it or failed to.
@@ -535,6 +548,248 @@ async fn by_account(
         .await?
         .map(|profile| Json(profile_view(profile)))
         .ok_or_else(Failure::not_found)
+}
+
+/// The rule sentences for each sort order.
+const RULE_NEWEST: &str = "Newest profile first.";
+const RULE_HANDLE: &str = "By handle, A to Z.";
+
+fn sort_rule(sort: SearchSort) -> &'static str {
+    match sort {
+        SearchSort::Newest => RULE_NEWEST,
+        SearchSort::HandleAsc => RULE_HANDLE,
+    }
+}
+
+fn parse_sort(value: Option<&str>) -> Result<SearchSort, Failure> {
+    match value {
+        None | Some("newest") => Ok(SearchSort::Newest),
+        Some("handle") => Ok(SearchSort::HandleAsc),
+        _ => Err(Failure::refuse(
+            Code::InvalidSort,
+            "sort is \"newest\" or \"handle\".",
+        )),
+    }
+}
+
+fn parse_search_limit(value: Option<&str>) -> Result<u32, Failure> {
+    let Some(value) = value else {
+        return Ok(store::DEFAULT_SEARCH_PAGE);
+    };
+    let refused = || {
+        Failure::refuse(
+            Code::InvalidLimit,
+            format!("limit is a whole number from 1 to {}.", store::MAX_SEARCH_PAGE),
+        )
+    };
+    if value.is_empty() || value.len() > 3 || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(refused());
+    }
+    let limit: u32 = value.parse().map_err(|_| refused())?;
+    if (1..=store::MAX_SEARCH_PAGE).contains(&limit) {
+        Ok(limit)
+    } else {
+        Err(refused())
+    }
+}
+
+/// Parses query string pairs from a raw query. Returns at most 4 pairs.
+fn parse_query_pairs(raw: Option<&str>) -> Vec<(&str, &str)> {
+    let Some(raw) = raw else {
+        return Vec::new();
+    };
+    raw.split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (name, value)
+        })
+        .collect()
+}
+
+/// Search profiles by handle or display name.
+///
+/// A profile matches when its handle starts with the query or every word
+/// of the query starts a word of the display name, without regard to
+/// case. The query is at least 2 characters. A deleted account's profile
+/// is never in the results.
+///
+/// The route is unsigned: the hub does not learn who searched. It writes
+/// nothing: no search history, no count. The request log records only
+/// the route template `/profiles/search`, not the query string.
+#[utoipa::path(
+    get,
+    path = "/search",
+    tag = "profiles",
+    params(
+        ("q" = String, Query, description = "The search query, 2 to 100 characters."),
+        ("sort" = Option<String>, Query, description = "The sort order: `newest` (default) or `handle`."),
+        ("cursor" = Option<String>, Query, description = "The cursor of the next page, from a previous answer."),
+        ("limit" = Option<u32>, Query, description = "How many profiles per page, 1 to 50, default 20."),
+    ),
+    responses(
+        (
+            status = 200,
+            description = "The matching profiles.",
+            body = SearchPage,
+            headers(("Cache-Control" = String, description = "`public, no-cache`")),
+        ),
+        (
+            status = 400,
+            description = "`query_too_short`: the query has fewer than 2 characters. \
+                           `invalid_sort`: the sort parameter is not `newest` or `handle`. \
+                           `invalid_cursor`: the cursor does not parse or belongs to another sort. \
+                           `invalid_limit`: limit is not a whole number from 1 to 50. \
+                           `malformed`: the query string has a parameter this endpoint does not \
+                           take, or one twice, or `q` is missing.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+        ),
+    ),
+)]
+async fn search_profiles(
+    State(state): State<AppState>,
+    raw_query: RawQuery,
+) -> Result<Json<SearchPage>, Failure> {
+    let pairs = parse_query_pairs(raw_query.0.as_deref());
+
+    let mut q_val = None;
+    let mut sort_val = None;
+    let mut cursor_val = None;
+    let mut limit_val = None;
+
+    for (name, value) in &pairs {
+        match *name {
+            "q" => {
+                if q_val.replace(*value).is_some() {
+                    return Err(Failure::refuse(
+                        Code::Malformed,
+                        "The query string has a parameter twice.",
+                    ));
+                }
+            }
+            "sort" => {
+                if sort_val.replace(*value).is_some() {
+                    return Err(Failure::refuse(
+                        Code::Malformed,
+                        "The query string has a parameter twice.",
+                    ));
+                }
+            }
+            "cursor" => {
+                if cursor_val.replace(*value).is_some() {
+                    return Err(Failure::refuse(
+                        Code::Malformed,
+                        "The query string has a parameter twice.",
+                    ));
+                }
+            }
+            "limit" => {
+                if limit_val.replace(*value).is_some() {
+                    return Err(Failure::refuse(
+                        Code::Malformed,
+                        "The query string has a parameter twice.",
+                    ));
+                }
+            }
+            _ => {
+                return Err(Failure::refuse(
+                    Code::Malformed,
+                    "The query string has a parameter this endpoint does not take.",
+                ));
+            }
+        }
+    }
+
+    let q_raw = q_val.ok_or_else(|| {
+        Failure::refuse(Code::Malformed, "The q parameter is required.")
+    })?;
+
+    let q = percent_decode(q_raw);
+    let q = q.trim();
+    let char_len = q.chars().fold(0usize, |n, _| n.saturating_add(1));
+    if char_len < store::MIN_QUERY_LEN {
+        return Err(Failure::refuse(
+            Code::QueryTooShort,
+            format!(
+                "The query must be at least {} characters.",
+                store::MIN_QUERY_LEN
+            ),
+        ));
+    }
+    if char_len > store::MAX_QUERY_LEN {
+        return Err(Failure::refuse(
+            Code::Malformed,
+            format!(
+                "The query must be at most {} characters.",
+                store::MAX_QUERY_LEN
+            ),
+        ));
+    }
+
+    let sort = parse_sort(sort_val)?;
+    let limit = parse_search_limit(limit_val)?;
+
+    let cursor = match cursor_val {
+        Some(raw) => {
+            Some(store::SearchCursor::decode(raw.as_bytes(), sort).ok_or_else(|| {
+                Failure::refuse(
+                    Code::InvalidCursor,
+                    "The cursor is malformed or belongs to another sort.",
+                )
+            })?)
+        }
+        None => None,
+    };
+
+    let page = store::search(
+        state.pool(),
+        standing(&state)?,
+        q,
+        sort,
+        cursor,
+        limit,
+    )
+    .await?;
+
+    Ok(Json(SearchPage {
+        profiles: page.profiles.into_iter().map(profile_view).collect(),
+        next_cursor: page.next.map(|c| c.encode()),
+        rule: sort_rule(sort),
+    }))
+}
+
+/// Percent-decodes a query parameter value.
+fn percent_decode(input: &str) -> String {
+    let mut out = Vec::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex_digit(bytes[i + 1]), hex_digit(bytes[i + 2])) {
+                out.push((high << 4) | low);
+                i += 3;
+                continue;
+            }
+        }
+        if bytes[i] == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+fn hex_digit(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 /// The text of a path parameter. A parameter that is not UTF-8 is the

@@ -169,7 +169,7 @@ pub use error::Code;
 pub use reserved::RESERVED_HANDLES;
 pub use routes::{
     BODY_LIMIT_BYTES, HeldHandleView, NO_STORE, OwnProfileView, PROFILE_CACHE, PUBLIC_CACHE,
-    ProfileInput, ProfileView,
+    ProfileInput, ProfileView, SearchPage,
 };
 pub use store::{HANDLE_CHANGE_INTERVAL_SECS, HOLD_SECS};
 
@@ -222,6 +222,11 @@ impl Module for Profiles {
                 2,
                 "holds of deleted accounts",
                 include_str!("../migrations/0002_deletion.sql"),
+            ),
+            Migration::new(
+                3,
+                "indexes for profile search",
+                include_str!("../migrations/0003_search.sql"),
             ),
         ]
     }
