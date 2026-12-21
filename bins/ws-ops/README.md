@@ -25,11 +25,50 @@ A refused staff request gets what the hub answers: 401 `not_staff`, `not_yet_val
 
 ## How a staff request is checked
 
-The service links the staff module and checks each request with its verifier, against the hub's database and for the hub's audience, the key id of the hub root key. So the members, roles, keys, replay records and replay clock are the hub's: a role taken or a member revoked at the hub holds for the next request here, and there is no second copy of staff to drift. The service runs no migrations. At start it checks that the staff schema is at the version this binary knows, and stops with a sentence that says to start the hub of the same version first if it is not. Its database login needs to read the staff schema and `ws_core.schema_migrations`, and write the staff replay records and clock; it needs nothing else.
+The service links the staff module and checks each request with its verifier, against the hub's database and for the hub's audience, the key id of the hub root key. So the members, roles, keys, replay records and replay clock are the hub's: a role taken or a member revoked at the hub holds for the next request here, and there is no second copy of staff to drift. The service runs no migrations. At start it checks that the staff schema is at the version this binary knows, and stops with a sentence that says to start the hub of the same version first if it is not. It checks only at start, so a hub that migrates the staff schema under a running service can break it. The two are therefore deployed together: a deployment that changes the staff schema stops `ws-ops`, starts the new hub, which migrates, and then starts the `ws-ops` of the same version, which checks the schema again.
+
+The service's clock matters. The verifier checks a request's time against the clock of the host the service runs on, five minutes either way, and accepting the request then raises the hub's staff clock to that host's time if it is later. The staff clock never goes back. So a service host whose clock runs some seconds ahead moves the hub's staff clock as far ahead, and until real time catches up, the hub refuses a staff request as `expired` once its time is more than five minutes, less those seconds, behind. A host ahead by five minutes or more refuses, itself, every request whose signer's clock is right, and moves the hub's clock only for a signer whose clock is as far ahead. Both hosts keep their clocks synchronised.
 
 A staff request signs the audience, the method, the path, the query and the body, but not the service. The prefix `/ops/` is reserved for this service: the hub has no route under it and the service no route outside it, and a test of this crate fails if `api/openapi.json` gains a path there. A request signed for one of the two names a path the other does not serve, and both accept a request only once, in the same replay records, so a request is accepted at most once, at one of them.
 
 Reading the list writes no staff log entry. The log records changes, and reads of people's data; a list of servers is neither. The service puts no staff log into its state, so a later route that tries to log fails until a change adds one.
+
+## The database login
+
+Never give the service the hub's login. That login owns the staff schema, so a taken-over service that held it could enrol staff, give roles and write the staff log. Give the service a login of its own with these rights and no other. A run of the check against the staff schema showed that it needs each of them:
+
+```sql
+CREATE ROLE ws_ops LOGIN;
+GRANT USAGE ON SCHEMA staff, ws_core TO ws_ops;
+GRANT SELECT ON ws_core.schema_migrations TO ws_ops;
+GRANT SELECT ON staff.members, staff.keys, staff.roles, staff.clock, staff.replay_records TO ws_ops;
+GRANT UPDATE (value) ON staff.clock TO ws_ops;
+GRANT INSERT, DELETE ON staff.replay_records TO ws_ops;
+-- Accepting a request locks the key's row and shares its member's row,
+-- which Postgres allows only with UPDATE on a column of each table.
+GRANT UPDATE (enrolled_at) ON staff.keys, staff.members TO ws_ops;
+```
+
+With these rights a taken-over service cannot enrol a member, add or revoke a key, change a role, read or write the staff log, or read anything outside the staff schema but the table of applied migrations and what the database grants every login. It reads who is staff, their roles and their public keys. It can still:
+
+- push the staff clock ahead. The clock never goes back, so every staff request at the hub, the owners' too, is then refused as `expired` until someone with a login that may write the clock sets it back.
+- delete replay records, so that a staff request someone captured can be accepted again at the hub within five minutes of its time.
+- write replay records: these refuse the requests whose nonces it knows, and records that never expire only fill the table.
+- hold the clock's row, a key's row or the table of replay records in a transaction it does not end, so that staff requests at the hub wait until that transaction ends or someone ends its connection.
+- change when a key or a member was enrolled, which `GET /staff/members` shows.
+
+## Two designs for the staff check
+
+This branch checks each staff request against the hub's database, because that is the smaller change and keeps one staff state. The plan named another design: the hub signs a short-lived grant of a staff member's roles, and the service verifies the grant and the request and needs no database. The choice is the owner's and still open, as open question 9 in [docs/PLAN.md](../../docs/PLAN.md).
+
+| | Check against the hub's database (built) | Grant the hub signs |
+| --- | --- | --- |
+| A taken-over hub | Can enrol a member with a key it holds, and list the servers as an operator | Can sign a grant for a key it holds, and list the servers as an operator |
+| A taken-over service | Holds the token. With the login above, it can make the hub refuse or hold every staff request, and let captured ones be accepted again there | Holds the token. It can do nothing to the hub's staff state |
+| The hub down, its database up | Works | Works until the grants already issued end, then refuses |
+| The hub's database down | Refuses every request | Works until the grants already issued end; the hub issues none |
+| A role taken or a member revoked | Holds for the next request | Holds here once the grant ends |
+| What it costs | Built: a database login, one installer more for the staff verifier, the two deployed together | A signing key of the hub for grants, a route that issues them, replay records of the service's own, a client that fetches a grant before it calls, and a section of the protocol |
 
 ## What protects the provider's budget
 
@@ -59,7 +98,7 @@ The token file should be readable by the service's user alone; the service does 
 ## Decisions
 
 - **A binary of its own.** The token lives in a process the hub is not, so a fault in the hub does not hand out the token. Rejected: a module of the hub, which would put the token into the hub's memory.
-- **The staff check against the hub's database.** Rejected: asking the hub over HTTP who signed, which would let the hub act as any operator and make the service depend on the hub being up; a grant of roles the hub signs, which the plan named before, with the same power for the hub and a revocation that holds only once the grant ends; a staff table of the service's own, which would be a second owner of the same state.
+- **The staff check against the hub's database, for now.** "Two designs for the staff check" compares it with a grant the hub signs; the owner chooses. Rejected in either case: asking the hub over HTTP who signed each request, which adds a call to the hub to every request and makes every request depend on the hub being up; a staff table of the service's own, which would be a second owner of the same state.
 - **One installer more for the staff verifier.** `AGENTS.md` and `crates/ws-app/tests/module_boundaries.rs` let the hub and `ws-ops` install it. What the rule protects stands: no module installs a verifier, so no module can make the caller the staff log takes as its actor.
 - **A reserved prefix, not an audience of its own.** Rejected: an audience for the service, which would need an identity key for it and a change to the protocol and to every client; the prefix and the shared replay records keep the two apart with neither.
 - **One status for every failure of the provider, 502.** The service stands in front of the provider as a gateway. Rejected: 503, which a proxy or a load balancer reads as the service itself being down; a status per failure, which a screen would have to map back to the same few sentences.
