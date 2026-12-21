@@ -52,4 +52,4 @@ Building aws-lc-sys compiles C with the system's C compiler; it needs no cmake o
 
 ## Not here
 
-Each is a later change: the admin app's view; volumes, networks, firewalls, load balancers, prices and metrics; any call that changes something at the provider. `ws-ops` keeps the last answer for a minute; the crate keeps nothing. The token is not wiped from memory when the client is dropped: `hyper`'s header value cannot be wiped.
+Each is a later change: volumes, networks, firewalls, load balancers, prices and metrics; any call that changes something at the provider. `ws-ops` keeps the last answer for a minute; the crate keeps nothing. The token is not wiped from memory when the client is dropped: `hyper`'s header value cannot be wiped.

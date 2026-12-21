@@ -79,7 +79,7 @@ The provider allows 3600 requests an hour for the whole project. An unsigned or 
 
 ## A browser of the admin app
 
-With `WS_OPS_ADMIN_ORIGIN` set, a page of that origin, and of no other, may call the service: a preflight gets `GET` and the request headers a signed request carries (`whitespace-signature`, `content-type`) with a lifetime of two hours, and every answer to that origin carries `Access-Control-Allow-Origin` with it and exposes `Date`, `Retry-After` and `WWW-Authenticate`. Answers to another origin carry none of these. The admin app's content security policy names the hub alone today, so it cannot call the service until a change adds its origin to `connect-src`. Every answer carries `Cache-Control: no-store`.
+With `WS_OPS_ADMIN_ORIGIN` set, a page of that origin, and of no other, may call the service: a preflight gets `GET` and the request headers a signed request carries (`whitespace-signature`, `content-type`) with a lifetime of two hours, and every answer to that origin carries `Access-Control-Allow-Origin` with it and exposes `Date`, `Retry-After` and `WWW-Authenticate`. Answers to another origin carry none of these. The admin app's export adds the service's origin to `connect-src` when its build names the service (`EXPO_PUBLIC_OPS_URL`, see [apps/admin/README.md](../../apps/admin/README.md)). Every answer carries `Cache-Control: no-store`.
 
 ## Settings
 
@@ -109,7 +109,11 @@ The token file should be readable by the service's user alone; the service does 
 - **Failures are kept for 60 seconds as lists are.** A provider that is down or out of budget is not asked again for each caller. Rejected: keeping lists alone, which lets a stolen key spend the budget while the provider fails.
 - **The provider's base is a seam for tests, not a setting.** `state` takes a built client; the binary builds it for `https://api.hetzner.cloud/v1` and nothing else, and the tests for a stand-in on 127.0.0.1. Rejected: a setting, which a mistake in the settings could point at a host that would then receive the token.
 - **The token from a file.** Rejected: an environment variable, which a process listing or a crash report can show.
-- **No problem codes in the client yet.** `packages/api-client/src/errors.ts` lists the codes of routes a client calls, held to the Rust sources by its test. No client calls this route yet; the change that adds the admin app's view adds the codes, read from `Code::as_str` in `src/lib.rs`. Rejected: adding them now, a list nothing reads.
+- **The client's types from this document.** `packages/api-client` renders `api/ops.openapi.json` into a file of its own beside the hub's and lists the codes of `Code::as_str` in `opsProblemCodes`; its tests fail when either drifts. The admin app's Infrastructure section reads the route through it.
+
+## The service in tests
+
+`examples/test_ops.rs` runs the router for the admin app's browser test: on the test hub's database, for the audience of its root key, so the hub's staff are the service's, and with a stand-in for the provider on 127.0.0.1 that lists one server with the labels `infra/` sets and one without. It prints its address as a line of JSON and stops when stdin closes. No real token, and no request to the provider's address.
 
 ## Dependencies
 
@@ -117,4 +121,4 @@ No crate from outside the tree. `tower-http` gains its `cors` feature for the an
 
 ## Not here
 
-Each is a later change: the admin app's view and the generated client; volumes, prices, metrics and versions; any action at the provider and a second operator confirming one; the deployment (a unit, a container, `infra/`); metrics and tracing of the service beyond the log lines it writes; a rate limit per address inside the service.
+Each is a later change: volumes, prices, metrics and versions; any action at the provider and a second operator confirming one; the deployment (a unit, a container, `infra/`); metrics and tracing of the service beyond the log lines it writes; a rate limit per address inside the service.

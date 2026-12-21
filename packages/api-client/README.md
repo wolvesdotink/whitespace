@@ -133,7 +133,9 @@ The result of a failed call is `{ ok: false, error }` and holds nothing else. A 
 pnpm --filter @whitespace/api-client generate
 ```
 
-This writes `src/generated/openapi.ts` with `openapi-typescript` and `src/generated/operations.ts` with the table of signed operations and success bodies, which `scripts/operations.ts` reads from the spec. Commit both. A test renders them again in memory and fails if the committed files differ.
+This writes `src/generated/openapi.ts` with `openapi-typescript` and `src/generated/operations.ts` with the table of signed operations and success bodies, which `scripts/operations.ts` reads from the spec, and `src/generated/ops.ts` with both for the operations service's document, `api/ops.openapi.json`. Commit them. A test renders them again in memory and fails if the committed files differ.
+
+`createOpsClient(config)` is the same client over the operations service's routes (`bins/ws-ops`), typed by `ops.ts`, so the admin app's types follow that document as the hub's follow `api/openapi.json`. `opsProblemCodes` lists the service's own codes, held to `bins/ws-ops/src/lib.rs` by the test of the code lists. Rejected: one client over both documents, which would let a hub request name a route of the service and the other way round; a hand-written type of the answer, which no test would hold to the document.
 
 The generator stops with an error on anything in the spec that the client does not handle yet, such as a header parameter, a request body that is not JSON, a security scheme other than `whitespace_signature`, or a response key other than an exact 2xx, 4xx or 5xx status or the ranges `4XX` and `5XX`. A success range such as `2XX`, a `default` response and 1xx or 3xx statuses are refused, because the client and its result types know only the exact success statuses the spec lists. Teach `scripts/operations.ts` and `src/client.ts` about it first. `test/operations.test.ts` has a small spec for each refusal.
 
