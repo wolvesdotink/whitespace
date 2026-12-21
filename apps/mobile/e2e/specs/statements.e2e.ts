@@ -369,7 +369,7 @@ test("the writer of a removed comment reads the statement with the comment and c
   await expect
     .poll(async () => {
       const answer = await writer.client.get("/notifications/mine");
-      return answer.ok && answer.data.notifications.length;
+      return answer.ok ? answer.data.notifications.length : answer.error.message;
     })
     .toBe(1);
   await openApp(page, "/profile");

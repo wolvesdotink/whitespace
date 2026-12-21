@@ -440,7 +440,7 @@ Tab is unchanged and still stops at every control of every entry. On iOS and And
 - A notification shows only on the account page, and only once the person opens it; nothing outside the app tells them.
 - The highest notification id shown lives on one device and goes at sign-out, so a second device, a new sign-in or a cleared storage marks every notification as new once. A failed read of the mark shows no mark and says nothing.
 - A complaint's text is lost when the tab closes or reloads or the person leaves the decisions page or the reports page, with only the form's sentence said beforehand; the browser's own question before unload is not asked for it.
-- Reporting a comment the post's author hid, sentences for a removed comment, reports of profiles and stories, a report without an account, and blocking or muting an account are later changes.
+- Reporting a comment the post's author hid, reports of profiles and stories, a report without an account, and blocking or muting an account are later changes.
 - The redress names no out-of-court dispute settlement body, no court and no contact: the owner must say which, and the sentences then name them.
 - The decisions page shows the alt text of a removed post's photos, never the photos. It and the reports page are reached through the account screen only: an address typed by hand lands on the tabs while the session loads, as the account screen's does.
 - A failure's sentence sits inside the photo's frame. At very large text sizes on a wide, short frame (16:9 at 360 wide) the sentence and "Try again" can be taller than the frame and are cut off.
