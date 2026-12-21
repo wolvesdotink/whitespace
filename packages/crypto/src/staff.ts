@@ -5,6 +5,7 @@
 
 import {
   type ApiClient,
+  type ApiError,
   type ApiResult,
   type components,
   createApiClient,
@@ -17,10 +18,25 @@ import {
   type PathsWith,
   type SignatureInput,
 } from "@whitespace/api-client";
-import type { StaffSigner } from "./core.ts";
+import { type PublishedComment, verifyComments } from "./comments.ts";
+import type { StaffSigner, ViewerState } from "./core.ts";
 
 /** A staff role, as the hub names it. */
 export type StaffRole = components["schemas"]["Role"];
+
+/**
+ * The comment a case names, as a moderator reads it: the hub's word on who
+ * it is served to now, and the comment if it verified as the case's. A
+ * comment that is `gone` has no text; one in another state whose answer
+ * does not verify is `null`.
+ */
+export type CaseCommentRead =
+  | {
+      readonly ok: true;
+      readonly state: components["schemas"]["CaseCommentState"];
+      readonly comment: PublishedComment | null;
+    }
+  | { readonly ok: false; readonly error: ApiError };
 
 /** The answer of the generated client for one staff route. */
 type Answer<M extends HttpMethod, P extends PathsWith<M>> = Promise<ApiResult<Operation<P, M>>>;
@@ -154,6 +170,47 @@ export class StaffClient {
       path: { case_id: caseId },
       ...withSignal(signal),
     });
+  }
+
+  /**
+   * `GET /moderation/cases/{case_id}/comment`: the comment of a comment's
+   * case, in any state, verified with `viewer` as a comment of the post's
+   * list is (`verifyComments`), and only as the comment `commentId` of the
+   * writer `writer` under the post `postId`, all hex, as the case names
+   * them. `directory` reads the writer's root key statement, unsigned. The
+   * hub writes each read to the staff log as `case_read`.
+   */
+  async caseComment(options: {
+    readonly caseId: string;
+    readonly postId: string;
+    readonly commentId: string;
+    readonly writer: string;
+    readonly viewer: ViewerState;
+    readonly directory: ApiClient;
+    readonly signal?: AbortSignal;
+  }): Promise<CaseCommentRead> {
+    const { signal } = options;
+    const answer = await this.#client.get("/moderation/cases/{case_id}/comment", {
+      path: { case_id: options.caseId },
+      ...withSignal(signal),
+    });
+    if (!answer.ok) return { ok: false, error: answer.error };
+    const { state, comment, record, published_at: publishedAt } = answer.data;
+    if (state === "gone" || comment == null || record == null || publishedAt == null) {
+      return { ok: true, state, comment: null };
+    }
+    const checked = await verifyComments({
+      client: options.directory,
+      viewer: options.viewer,
+      postId: options.postId,
+      directory: answer.data.directory,
+      entries: [{ comment_id: options.commentId, comment, record, published_at: publishedAt }],
+      ...withSignal(signal),
+    });
+    if (!checked.ok) return checked;
+    const [verified = null] = checked.comments;
+    const own = verified?.comment.accountText === options.writer;
+    return { ok: true, state, comment: own ? verified : null };
   }
 
   /**
