@@ -24,7 +24,6 @@ pub(crate) enum Code {
     ComplaintDecided,
     ReversalNotBuilt,
     CommentNotFound,
-    RemovalNotBuilt,
 }
 
 impl Code {
@@ -45,13 +44,12 @@ impl Code {
             Self::ComplaintDecided => "complaint_decided",
             Self::ReversalNotBuilt => "reversal_not_built",
             Self::CommentNotFound => "comment_not_found",
-            Self::RemovalNotBuilt => "removal_not_built",
         }
     }
 
     /// The HTTP status of a refusal with this code: what does not parse is
     /// 400, a report, a decision or a complaint that parses but breaks a
-    /// rule 422, as does a reversal or a removal this version cannot make,
+    /// rule 422, as does a reversal this version cannot make,
     /// what does not exist 404, a case or a complaint decided before 409,
     /// and a deleted account 410.
     pub(crate) const fn status(self) -> StatusCode {
@@ -60,8 +58,7 @@ impl Code {
             Self::InvalidReport
             | Self::InvalidDecision
             | Self::InvalidComplaint
-            | Self::ReversalNotBuilt
-            | Self::RemovalNotBuilt => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::ReversalNotBuilt => StatusCode::UNPROCESSABLE_ENTITY,
             Self::PostNotFound
             | Self::CommentNotFound
             | Self::CaseNotFound

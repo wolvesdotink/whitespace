@@ -38,8 +38,8 @@ export type ComplaintField = Field | "reasons";
  * since an earlier complaint reversed the same decision and removed the
  * post; `not_built` cannot be sent (a reporter's complaint against a
  * removal, or against a decision this version has no word for); `comment`
- * cannot be sent either, since it would remove a comment, which the hub
- * refuses with `removal_not_built`; `unknown` is a case of a kind this
+ * cannot be sent either, since this version has no form to remove or
+ * restore a comment; `unknown` is a case of a kind this
  * version cannot show, whose complaints it does not decide.
  */
 export type Reversal = "lift" | "remove" | "repeat" | "not_built" | "comment" | "unknown";
@@ -205,7 +205,6 @@ export async function complaintSentOf(
   const sent = sentWith<ComplaintField>(error, (problem) => {
     if (problem.is("complaint_decided")) return { kind: "first" };
     if (problem.is("busy")) return refused("complaint.busy");
-    if (problem.is("removal_not_built")) return refused("complaint.comment_only");
     if (problem.is("reversal_not_built") && reversal === "repeat") {
       return refused("complaint.not_built_reversed");
     }

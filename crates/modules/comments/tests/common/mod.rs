@@ -1137,6 +1137,20 @@ impl Site {
             .unwrap_or_else(|err| panic!("{err}"))
     }
 
+    /// Lifts the withholding of the comment `id` by the case `case_id`, as
+    /// a reversal on a complaint does through `PublishedComments`.
+    pub async fn lift(&self, id: &str, case_id: [u8; 16]) {
+        let id = ContentId::from_text(id).unwrap_or_else(|err| panic!("{err:?}"));
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        ws_core::PublishedComments::lift(&ws_comments::CommentRecords, &mut conn, &id, case_id)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
     /// Works off the outbox: runs the dispatcher until nothing is due.
     pub async fn run_outbox(&self) {
         let dispatcher = ws_core::Dispatcher::new(

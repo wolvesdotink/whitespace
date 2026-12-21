@@ -991,16 +991,19 @@ export interface paths {
          *     the complainant reads. Reversing the author's complaint against a
          *     removal serves the post again from the answer on, where it was served
          *     before; media the removal delisted stays delisted, and a post its
-         *     author deleted while it was withheld is deleted instead. Reversing a
-         *     reporter's complaint against no action removes the post with the
-         *     `removal` it names, as a decision of a case removes it: it decides the
-         *     post's open case, or a new case closed at once, whose id the answer
-         *     gives; the author reads its statement of reasons and can complain
-         *     about it. A later reversal of another complaint against the same
-         *     decision names no removal and makes none. A reporter's complaint
-         *     against a removal can only be upheld in this version, as can one
-         *     against no action while another case's removal of the post stands or
-         *     once the removal an earlier complaint made was reversed. The contested
+         *     author deleted while it was withheld is deleted instead. On a
+         *     comment's case it serves the comment again in its place, hidden if the
+         *     post's author had hidden it, unless its writer deleted it meanwhile.
+         *     Reversing a reporter's complaint against no action removes the post or
+         *     the comment with the `removal` it names, as a decision of a case
+         *     removes it: it decides the content's open case, or a new case closed
+         *     at once, whose id the answer gives; the author or the writer reads its
+         *     statement of reasons and can complain about it. A later reversal of
+         *     another complaint against the same decision names no removal and makes
+         *     none. A reporter's complaint against a removal can only be upheld in
+         *     this version, as can one against no action while another case's
+         *     removal of the content stands or once the removal an earlier complaint
+         *     made was reversed. The contested
          *     case and its decision stay as they are. Each decision writes an entry
          *     `complaint_decide` to the staff log, after the entries of the removal's
          *     decision. The same moderator sending the same decision again gets the
@@ -6814,7 +6817,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; the writer's complaint against the removal of a comment, which would lift its withholding; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed. `removal_not_built`: `reversed` on a reporter's complaint against no action on a comment, which would remove the comment; nothing changes. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6832,7 +6835,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `busy`: the post's open case changed on every attempt; ask again after `Retry-After`. */
+            /** @description `busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`. */
             503: {
                 headers: {
                     [name: string]: unknown;

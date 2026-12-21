@@ -165,11 +165,6 @@ test.each<[string, ApiError, Sent<Field>]>([
   ],
   ["own timeout, a 503 problem without a code", problem(503, null), { kind: "lost" }],
   ["case_closed", problem(409, "case_closed"), { kind: "first" }],
-  [
-    "removal_not_built, a removal of a comment",
-    problem(422, "removal_not_built"),
-    { kind: "refused", refusal: "decide.comment_only" },
-  ],
   ...(["explanation", "ground", "law", "rule", "delist_media"] as const).map(
     (field): [string, ApiError, Sent<Field>] => [
       `invalid_decision at /${field}`,
@@ -649,12 +644,6 @@ test.each<Answer>([
     { kind: "refused", refusal: "complaint.not_built_reversed" },
   ],
   ["busy", problem(503, "busy"), "remove", { kind: "refused", refusal: "complaint.busy" }],
-  [
-    "removal_not_built, a reversal that would remove a comment",
-    problem(422, "removal_not_built"),
-    "comment",
-    { kind: "refused", refusal: "complaint.comment_only" },
-  ],
   [
     "not_staff",
     problem(401, "not_staff"),

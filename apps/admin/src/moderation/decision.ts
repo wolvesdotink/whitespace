@@ -218,7 +218,6 @@ export function fieldAt(pointer: string | null, prefix = ""): Field | null {
 export function sentOf(error: ApiError): Sent<Field> {
   return sentWith(error, (problem) => {
     if (problem.is("case_closed")) return { kind: "first" };
-    if (problem.is("removal_not_built")) return { kind: "refused", refusal: "decide.comment_only" };
     if (!problem.is("invalid_decision")) return null;
     const field = fieldAt(problem.read().pointer);
     return field === null ? null : { kind: "field", field };
