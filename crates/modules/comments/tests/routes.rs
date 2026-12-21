@@ -793,3 +793,105 @@ async fn the_post_s_author_hides_a_comment_and_shows_it_again_in_its_place(pool:
         .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
     assert_eq!(site.all_published(post, 50).await, [first, hidden]);
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_withheld_comment_answers_as_deleted_but_to_its_writer(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let post = post("a photo");
+    let author = account(9);
+    site.publish_post(post, author).await;
+    let ada = site.writer(account(1), 1).await;
+    let envelopes = ["Published.", "Hidden.", "Kept.", "Deleted."].map(|t| ada.comment(post, t));
+    for envelope in &envelopes {
+        site.comment(ada.account, envelope)
+            .await
+            .assert_status(StatusCode::ACCEPTED);
+    }
+    site.review().await;
+    let [published, hidden, kept, deleted] = envelopes.each_ref().map(|e| comment_id(e));
+    let path = |id: &str| format!("/comments/{id}/hidden");
+    site.call("PUT", &path(&hidden), Some(author))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.delete(ada.account, &deleted)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    // A published and a hidden comment are withheld; a second case keeps
+    // the first. A deleted comment and an unknown id withhold nothing.
+    let (case, later) = ([1; 16], [2; 16]);
+    for id in [&published, &hidden, &published] {
+        assert!(site.withhold(id, case).await, "{id}");
+    }
+    assert!(site.withhold(&published, later).await);
+    let never = ContentId::of(b"never sent").to_text();
+    for id in [&deleted, &never] {
+        assert!(!site.withhold(id, case).await, "{id}");
+    }
+
+    // Out of every list, and the post's author cannot show either.
+    assert_eq!(
+        site.all_published(post, 50).await,
+        std::slice::from_ref(&kept)
+    );
+    let hidden_list = format!("/comments/by-post/{}/hidden", post.to_text());
+    assert!(
+        site.call("GET", &hidden_list, Some(author))
+            .await
+            .comment_ids()
+            .is_empty()
+    );
+    for id in [&published, &hidden] {
+        for method in ["PUT", "DELETE"] {
+            site.call(method, &path(id), Some(author))
+                .await
+                .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+        }
+        // The writer's own reads answer as for a deleted comment, and so
+        // does sending it again.
+        site.own(ada.account, id)
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+    }
+    assert!(site.mine(ada.account, "").await.comment_ids().is_empty());
+    site.comment(ada.account, &envelopes[0])
+        .await
+        .assert_refused(StatusCode::CONFLICT, "comment_deleted");
+
+    // The writer alone reads it, with the case.
+    let withheld = |id: &str| format!("/comments/withheld/{id}");
+    let read = site
+        .call("GET", &withheld(&published), Some(ada.account))
+        .await;
+    assert_eq!(
+        *read.assert_status(StatusCode::OK),
+        json!({"comment_id": published, "post_id": post.to_text(), "case_id": hex(&case),
+               "received_at": START, "published_at": START, "comment": b64(&envelopes[0])})
+    );
+    for (caller, id) in [
+        (author, &published),
+        (ada.account, &kept),
+        (ada.account, &deleted),
+    ] {
+        site.call("GET", &withheld(id), Some(caller))
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+    }
+    let exported = site.export(ada.account).await;
+    let state = |id: &str| {
+        exported
+            .iter()
+            .find(|r| r["data"]["comment_id"] == id)
+            .map(|r| (r["data"]["state"].clone(), r["data"]["record"].clone()))
+    };
+    assert_eq!(state(&published), Some((json!("withheld"), json!(null))));
+
+    // Its writer may delete it, and then it is gone for good.
+    site.delete(ada.account, &published)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    site.call("GET", &withheld(&published), Some(ada.account))
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+    assert!(!site.withhold(&published, case).await);
+}

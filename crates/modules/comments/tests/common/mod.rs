@@ -1122,6 +1122,21 @@ impl Site {
         self.own(writer, &comment_id(envelope)).await.body["state"].clone()
     }
 
+    /// Withholds the comment `id` for the case `case_id`, as a moderator's
+    /// removal does through `PublishedComments`, and answers whether it is
+    /// withheld.
+    pub async fn withhold(&self, id: &str, case_id: [u8; 16]) -> bool {
+        let id = ContentId::from_text(id).unwrap_or_else(|err| panic!("{err:?}"));
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        ws_core::PublishedComments::withhold(&ws_comments::CommentRecords, &mut conn, &id, case_id)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
     /// Works off the outbox: runs the dispatcher until nothing is due.
     pub async fn run_outbox(&self) {
         let dispatcher = ws_core::Dispatcher::new(

@@ -20,7 +20,8 @@
 //!   locks shared and a withholding exclusively, as the post id lock of
 //!   the posts module; a withheld post has `withheld_by`, which lifting
 //!   the case's withholding clears. Published comments are rows of
-//!   `test_comments.comments`. Deleted accounts
+//!   `test_comments.comments`; a withheld comment has `withheld_by`.
+//!   Deleted accounts
 //!   are rows of `test_identity.deleted`, and a report takes the
 //!   reporter's standing as a shared advisory lock.
 //!
@@ -58,7 +59,8 @@ const TEST_SCHEMA: &str = "
         post_id bytea PRIMARY KEY, account bytea NOT NULL, withheld_by bytea);
     CREATE SCHEMA test_comments;
     CREATE TABLE test_comments.comments (
-        comment_id bytea PRIMARY KEY, post_id bytea NOT NULL, account bytea NOT NULL);
+        comment_id bytea PRIMARY KEY, post_id bytea NOT NULL, account bytea NOT NULL,
+        withheld_by bytea);
     CREATE SCHEMA test_identity;
     CREATE TABLE test_identity.deleted (account bytea PRIMARY KEY);
     CREATE SCHEMA test_media;
@@ -238,7 +240,8 @@ impl PublishedComments for Comments {
     ) -> LookupFuture<'a, Option<CommentOf>> {
         Box::pin(async move {
             let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-                "SELECT account, post_id FROM test_comments.comments WHERE comment_id = $1",
+                "SELECT account, post_id FROM test_comments.comments
+                 WHERE comment_id = $1 AND withheld_by IS NULL",
             )
             .bind(&comment_id.to_bytes()[..])
             .fetch_optional(conn)
@@ -249,6 +252,25 @@ impl PublishedComments for Comments {
                     post_id: ContentId::from_bytes(&post_id).ok()?,
                 })
             }))
+        })
+    }
+
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let withheld = sqlx::query(
+                "UPDATE test_comments.comments SET withheld_by = coalesce(withheld_by, $2)
+                 WHERE comment_id = $1",
+            )
+            .bind(&comment_id.to_bytes()[..])
+            .bind(&case_id[..])
+            .execute(conn)
+            .await?;
+            Ok(withheld.rows_affected() > 0)
         })
     }
 }

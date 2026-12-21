@@ -44,14 +44,18 @@
 //! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
 //! | [`delete`] | 2 the writer; 5 |
 //! | [`set_hidden`] | 2 the post's author; 5 |
+//! | [`withhold`], in a moderation decision | 5, before the decision's own locks |
 //! | [`erase`], [`remove_post`], one batch | the rows they delete, nothing else |
 //!
 //! The posts module takes the post id first and then the account's
 //! standing; the identity module takes an account's standing, then its
 //! device keys, then the clock; a revocation takes the key, then the
 //! clock; the directory takes the configuration row before device keys.
-//! None of them takes a lock of this module. So every chain of waits goes
-//! forward in the order above and never closes into a cycle.
+//! None of them takes a lock of this module, but for the moderation
+//! module's decision of a removal, which takes a comment's row through
+//! [`withhold`] while it holds no other lock, and after it only locks of
+//! its own schema, which no transaction here takes. So every chain of
+//! waits goes forward in the order above and never closes into a cycle.
 //!
 //! The receipt time comes from [`KeyDirectory::peek_hub_clock`], which
 //! holds no lock, and the send stores a reading at least as late with
@@ -102,6 +106,10 @@ pub(crate) enum State {
     /// Published, then taken out of the post's list by the post's author.
     /// It keeps its position and publication time.
     Hidden,
+    /// Withheld by a moderator's removal. It keeps its position and
+    /// publication time, and only its writer reads it, at
+    /// [`read_withheld`].
+    Withheld,
     Deleted,
 }
 
@@ -114,6 +122,7 @@ impl State {
             Self::Held => "held",
             Self::Unreviewable => "unreviewable",
             Self::Hidden => "hidden",
+            Self::Withheld => "withheld",
             Self::Deleted => "deleted",
         }
     }
@@ -126,6 +135,7 @@ impl State {
             "held" => Self::Held,
             "unreviewable" => Self::Unreviewable,
             "hidden" => Self::Hidden,
+            "withheld" => Self::Withheld,
             "deleted" => Self::Deleted,
             _ => {
                 return Err(Failure::Internal(
@@ -501,10 +511,12 @@ pub(crate) async fn send(
         ));
     };
     if let Some(earlier) = &earlier {
-        if earlier.state == State::Deleted {
+        // A withheld comment answers as a deleted one, as on every route
+        // but the writer's read of it.
+        if matches!(earlier.state, State::Deleted | State::Withheld) {
             return Err(Failure::refuse(
                 Code::CommentDeleted,
-                "The writer deleted this comment, and the hub never accepts it again.",
+                "The hub no longer holds this comment, and never accepts it again.",
             ));
         }
         let held = own_of(&mut tx, account, &comment_id)
@@ -677,7 +689,8 @@ async fn tombstone(conn: &mut PgConnection, id: &ContentId) -> Result<(), Failur
         "UPDATE comments.comments
          SET state = 'deleted', envelope = NULL, signer_key_id = NULL, record = NULL,
              media_key_id = NULL, reason = NULL, position = NULL, published_at = NULL,
-             replaces = NULL, review_after = 0, failed_reviews = 0, counted_failures = 0
+             replaces = NULL, review_after = 0, failed_reviews = 0, counted_failures = 0,
+             withheld_by = NULL
          WHERE comment_id = $1",
     )
     .bind(&id.to_bytes()[..])
@@ -686,8 +699,9 @@ async fn tombstone(conn: &mut PgConnection, id: &ContentId) -> Result<(), Failur
     Ok(())
 }
 
-/// Deletes the comment `id` of `account`, in any state. Idempotent: a
-/// comment deleted before is fine. Refuses with `comment_not_found` if
+/// Deletes the comment `id` of `account`, in any state, a withheld one
+/// too, which no lifting can bring back then. Idempotent: a comment
+/// deleted before is fine. Refuses with `comment_not_found` if
 /// the account has no comment of this id, and with `account_deleted` for
 /// a deleted account.
 pub(crate) async fn delete(
@@ -760,7 +774,7 @@ pub(crate) async fn set_hidden(
 }
 
 /// The comment `id` of `account` as its writer sees it, in any state but
-/// deleted.
+/// deleted and withheld.
 pub(crate) async fn read_own(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -777,7 +791,43 @@ pub(crate) async fn read_own(
     }
     let found = own_of(&mut tx, account, id).await?;
     tx.commit().await?;
-    found.ok_or_else(comment_not_found)
+    found
+        .filter(|own| own.state != State::Withheld)
+        .ok_or_else(comment_not_found)
+}
+
+/// The withheld comment `id` of `account`, with the case whose decision
+/// withholds it, or `comment_not_found` for any other comment id.
+pub(crate) async fn read_withheld(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+    id: &ContentId,
+) -> Result<(Own, [u8; 16]), Failure> {
+    let mut tx = begin_read(pool).await?;
+    if !standing
+        .deleted(&mut tx, std::slice::from_ref(account))
+        .await?
+        .is_empty()
+    {
+        return Err(account_deleted());
+    }
+    let found = own_of(&mut tx, account, id).await?;
+    let case: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT withheld_by FROM comments.comments WHERE comment_id = $1")
+            .bind(&id.to_bytes()[..])
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
+    tx.commit().await?;
+    match (found, case) {
+        (Some(own), Some(case)) if own.state == State::Withheld => {
+            let case = <[u8; 16]>::try_from(case)
+                .map_err(|_| Failure::Internal("a stored case id is not 16 bytes"))?;
+            Ok((own, case))
+        }
+        _ => Err(comment_not_found()),
+    }
 }
 
 /// A place in the writer's list: the receipt time and the comment id of
@@ -1428,6 +1478,29 @@ pub(crate) async fn published(
         ))
     })
     .transpose()
+}
+
+/// Withholds the comment `id` for the decision of the case `case_id`, on
+/// the caller's transaction, see [`ws_core::PublishedComments::withhold`].
+/// A published or hidden comment becomes withheld, and one withheld before
+/// keeps its first case. Returns whether the comment is withheld now.
+/// Takes the comment's row.
+pub(crate) async fn withhold(
+    conn: &mut PgConnection,
+    id: &ContentId,
+    case_id: [u8; 16],
+) -> Result<bool, Failure> {
+    let withheld = sqlx::query(
+        "UPDATE comments.comments
+         SET state = 'withheld', withheld_by = coalesce(withheld_by, $2)
+         WHERE comment_id = $1 AND state IN ('published', 'hidden', 'withheld')",
+    )
+    .bind(&id.to_bytes()[..])
+    .bind(&case_id[..])
+    .execute(conn)
+    .await?
+    .rows_affected();
+    Ok(withheld > 0)
 }
 
 /// Removes every comment of `account`, in every state, its deleted ones
