@@ -1,9 +1,9 @@
 //! The events of the moderation module that other modules consume.
 //!
-//! [`PostRemoved`], [`CommentRemoved`] and [`ReportDecided`] live here, like
-//! [`PostDeleted`](crate::PostDeleted), so that the posts and
-//! notifications modules can subscribe to them without depending on the
-//! moderation module.
+//! [`PostRemoved`], [`CommentRemoved`], [`ReportDecided`] and
+//! [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
+//! so that the posts and notifications modules can subscribe to them without
+//! depending on the moderation module.
 
 use serde::{Deserialize, Serialize};
 use ws_protocol::{AccountId, ContentId};

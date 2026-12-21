@@ -289,6 +289,13 @@ async fn a_removal_and_a_decided_report_notify_their_account_once_and_nobody_els
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(ran, [1; 7], "the events were delivered again");
+    let (_, page) = site.read(1, "").await;
+    let after = page["notifications"].as_array().expect("after redelivery");
+    assert_eq!(after.len(), 2, "redelivery adds no duplicate");
+    assert!(
+        after[0]["made_at"].as_i64().unwrap_or_default() > 0,
+        "made_at is above zero"
+    );
     for (label, seed, expected) in [
         (
             "reporter 4: complaint_decided then report_decided",
