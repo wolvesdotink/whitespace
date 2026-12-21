@@ -1,15 +1,23 @@
 // The Infrastructure section: the project's servers as the operations
-// service answers `GET /ops/servers`. The read's outcome lives in the
-// screen's state alone and goes with it; nothing reaches storage. Every
-// string of the answer is shown as text.
+// service answers `GET /ops/servers`, and a reboot of a declared server
+// through `POST /ops/servers/{id}/reboot`. The answers live in the screen's
+// state alone and go with it; nothing reaches storage. Every string of the
+// answer is shown as text.
 
 import type { StaffOpsClient } from "@whitespace/crypto";
-import { Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useEffect, useRef, useState } from "react";
+import { Notice, Panel, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { View } from "react-native";
+import { type Pressable, View } from "react-native";
 import { useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
+import {
+  acceptedSaid,
+  type RebootSaid,
+  rebootable,
+  rebootQuestion,
+  refusedSaid,
+} from "../infra/reboot";
 import {
   type InfraRefusal,
   infraRefusalOf,
@@ -63,6 +71,9 @@ function Servers({ ops }: { ops: StaffOpsClient }) {
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const reading = useRef(false);
+  // The action id of each server's accepted reboot in this visit, by server
+  // id. It outlives a read of the list, so a repeat reads as one.
+  const held = useRef(new Map<number, number>());
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` starts a new read.
   useEffect(() => {
     const abort = new AbortController();
@@ -120,11 +131,128 @@ function Servers({ ops }: { ops: StaffOpsClient }) {
                     {line}
                   </Text>
                 ))}
+                {rebootable(server) ? (
+                  <Reboot ops={ops} server={server} held={held.current} />
+                ) : (
+                  <Text tone="muted">{t("infra.reboot.undeclared")}</Text>
+                )}
               </View>
             ))}
           </View>
         </Panel>
       )}
     </>
+  );
+}
+
+type Stage =
+  | { readonly kind: "idle"; readonly said: RebootSaid | null }
+  | { readonly kind: "asking" }
+  | { readonly kind: "sending" };
+
+/**
+ * "Reboot" for one server: a question that takes focus, "Cancel" that sends
+ * nothing, and one signed request on confirming. The answer shows below and
+ * focus goes back to "Reboot". The page reads the list again only when the
+ * operator presses "Read again".
+ */
+function Reboot({
+  ops,
+  server,
+  held,
+}: {
+  ops: StaffOpsClient;
+  server: OpsServer;
+  held: Map<number, number>;
+}) {
+  const t = useText();
+  const intl = useIntl();
+  const theme = useTheme();
+  const { announce, readMe } = useDevice();
+  const [stage, setStage] = useState<Stage>({ kind: "idle", said: null });
+  const question = useRef<ComponentRef<typeof View>>(null);
+  const button = useRef<ComponentRef<typeof Pressable>>(null);
+  const toButton = useRef(false);
+  const shown = useRef(true);
+  useEffect(
+    () => () => {
+      shown.current = false;
+    },
+    [],
+  );
+  useEffect(() => {
+    if (stage.kind === "asking") webElement(question.current)?.focus();
+    else if (toButton.current) webElement(button.current)?.focus();
+    toButton.current = false;
+  }, [stage]);
+
+  const send = async () => {
+    setStage({ kind: "sending" });
+    // Not aborted when the list is read again: the answer still sets `held`.
+    const answer = await ops.reboot(server.id);
+    let said: RebootSaid;
+    if (answer.ok) {
+      const accepted = acceptedSaid(answer.data, held.get(server.id));
+      said = accepted.said;
+      if (accepted.keep !== undefined) held.set(server.id, accepted.keep);
+    } else {
+      said = refusedSaid(answer.error);
+    }
+    if (!shown.current) return;
+    toButton.current = true;
+    setStage({ kind: "idle", said });
+    if (!said.alert) announce(said.sentence);
+    if (said.readMe) void readMe();
+  };
+  const name = (label: string) => `${label}: ${plain(server.name)}`;
+
+  if (stage.kind === "idle") {
+    const { said } = stage;
+    return (
+      <View style={{ gap: theme.space.sm, marginTop: theme.space.sm }}>
+        {said !== null &&
+          (said.alert ? <Notice text={t(said.sentence)} /> : <Text>{t(said.sentence)}</Text>)}
+        {said?.retryAt != null && (
+          <Text>
+            {t("infra.reboot.retry_at", {
+              time: intl.formatTime(said.retryAt, { timeStyle: "medium" }),
+            })}
+          </Text>
+        )}
+        <View style={{ alignItems: "flex-start" }}>
+          <PillButton
+            ref={button}
+            label={t("infra.reboot")}
+            name={name(t("infra.reboot"))}
+            onPress={() => setStage({ kind: "asking" })}
+          />
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View style={{ gap: theme.space.md, marginTop: theme.space.sm }}>
+      <View ref={question} tabIndex={-1}>
+        <Text role="alert">{rebootQuestion(intl, server)}</Text>
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+        <PillButton
+          label={t("infra.reboot.cancel")}
+          name={name(t("infra.reboot.cancel"))}
+          disabled={stage.kind === "sending"}
+          onPress={() => {
+            toButton.current = true;
+            setStage({ kind: "idle", said: null });
+          }}
+        />
+        <PillButton
+          variant="primary"
+          label={t(stage.kind === "sending" ? "infra.reboot.sending" : "infra.reboot.confirm")}
+          name={name(t(stage.kind === "sending" ? "infra.reboot.sending" : "infra.reboot.confirm"))}
+          disabled={stage.kind === "sending"}
+          onPress={() => void send()}
+        />
+      </View>
+    </View>
   );
 }
