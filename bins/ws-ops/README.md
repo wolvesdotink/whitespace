@@ -50,11 +50,11 @@ Read once at start. `ws-ops` stops with a sentence that names the setting if one
 | `WS_LOG_FORMAT` | `text` | `text` or `json` |
 | `RUST_LOG` | `info` | Log filter in `tracing-subscriber` syntax |
 | `WS_HUB_ROOT_KEY_FILE` | required | The hub root public key, the hub's own file: its key id is the audience of staff requests |
-| `WS_OPS_HETZNER_TOKEN_FILE` | required | A file that holds the project's API token and nothing else; a final line break is dropped |
+| `WS_OPS_HETZNER_TOKEN_FILE` | required | A file that holds the project's API token and nothing else; carriage returns and line feeds at its end are dropped, nothing else is trimmed, and a token with a space or a tab stops the start |
 | `WS_OPS_ADDR` | `127.0.0.1:8090` | The address to listen on |
 | `WS_OPS_ADMIN_ORIGIN` | none | The origin of the admin app, such as `https://admin.example.org`; unset, no browser page may call the service |
 
-The token is read once and kept in the provider client, whose `Debug` does not print it. The file's content reaches no error message, log line or answer. The service listens on the loopback address by default: a deployment puts a reverse proxy in front that ends TLS and bounds requests per address, as for the hub. The service trusts no part of that: a request counts by its signature alone.
+The token file should be readable by the service's user alone; the service does not check its permissions. The token is read once and kept in the provider client, whose `Debug` does not print it. The file's content reaches no error message, log line or answer. The service listens on the loopback address by default: a deployment puts a reverse proxy in front that ends TLS and bounds requests per address, as for the hub. The service trusts no part of that: a request counts by its signature alone.
 
 ## Decisions
 

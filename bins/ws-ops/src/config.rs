@@ -83,8 +83,10 @@ fn audience(vars: &Vars<'_>) -> Result<Audience, ConfigError> {
     Ok(Audience::from_bytes(*KeyId::of(&key).as_bytes()))
 }
 
-/// The token from its file, with one line end dropped. The file's content
-/// never reaches an error.
+/// The token from its file, with every carriage return and line feed at
+/// its end dropped and nothing else trimmed. A space or a tab left in it
+/// can only be a mistake, and stops the start. The file's content never
+/// reaches an error.
 fn token(vars: &Vars<'_>) -> Result<Token, ConfigError> {
     let path = vars.get(TOKEN_FILE).ok_or_else(|| {
         error(
@@ -102,15 +104,16 @@ fn token(vars: &Vars<'_>) -> Result<Token, ConfigError> {
         .map_err(|err| error(TOKEN_FILE, format!("cannot read {path}: {err}")));
     let token = read.and_then(|len| {
         let fits = u64::try_from(len).is_ok_and(|len| len <= MAX_TOKEN_FILE);
-        let token = Token::new(text.trim_end_matches(['\r', '\n']))
+        let trimmed = text.trim_end_matches(['\r', '\n']);
+        let token = Token::new(trimmed)
             .ok()
-            .filter(|_| fits);
+            .filter(|_| fits && !trimmed.contains([' ', '\t']));
         token.ok_or_else(|| {
             error(
                 TOKEN_FILE,
                 format!(
                     "{path} holds no token: it is empty, longer than {MAX_TOKEN_FILE} bytes, \
-                     or holds a character an HTTP header cannot carry"
+                     or holds a space, a tab or a character an HTTP header cannot carry"
                 ),
             )
         })
@@ -151,6 +154,7 @@ mod tests {
             ("empty", "\n", "holds no token"),
             ("too long", &"x".repeat(2000), "holds no token"),
             ("a control character", "secret-\u{0}", "holds no token"),
+            ("a space at the end", "secret-token \n", "holds no token"),
         ] {
             let path = dir.join(label.replace(' ', "-"));
             std::fs::write(&path, content).unwrap_or_else(|err| panic!("{err}"));
