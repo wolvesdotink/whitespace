@@ -35,6 +35,9 @@ pub(crate) enum Subject {
     PostRemoved([u8; 16]),
     /// A decision closed the case of the account's report with this id.
     ReportDecided([u8; 16]),
+    /// A decision in the case with this id removed one of the account's
+    /// comments.
+    CommentRemoved([u8; 16]),
 }
 
 impl Subject {
@@ -42,12 +45,13 @@ impl Subject {
         match self {
             Self::PostRemoved(_) => "post_removed",
             Self::ReportDecided(_) => "report_decided",
+            Self::CommentRemoved(_) => "comment_removed",
         }
     }
 
     fn id(&self) -> &[u8] {
         match self {
-            Self::PostRemoved(id) | Self::ReportDecided(id) => id,
+            Self::PostRemoved(id) | Self::ReportDecided(id) | Self::CommentRemoved(id) => id,
         }
     }
 
@@ -55,6 +59,7 @@ impl Subject {
         let make = match kind {
             "post_removed" => Self::PostRemoved,
             "report_decided" => Self::ReportDecided,
+            "comment_removed" => Self::CommentRemoved,
             _ => return Err(Failure::Internal("a stored kind is unknown")),
         };
         <[u8; 16]>::try_from(id)

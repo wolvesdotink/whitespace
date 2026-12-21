@@ -8,8 +8,8 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use tracing::warn;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, Event, ExportError,
-    ExportFuture, ExportSink, HandlerError, PostRemoved, ReportDecided, Subscription,
+    AccountDeleted, AccountExport, AccountStanding, AppState, CommentRemoved, Delivery, Event,
+    ExportError, ExportFuture, ExportSink, HandlerError, PostRemoved, ReportDecided, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -31,6 +31,13 @@ impl Notice for PostRemoved {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let account = self.accounts().into_iter().next()?;
         Some((account, Subject::PostRemoved(self.case()?)))
+    }
+}
+
+impl Notice for CommentRemoved {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::CommentRemoved(self.case()?)))
     }
 }
 
@@ -74,8 +81,9 @@ impl<E: Notice> Event for Raw<E> {
 /// nothing, an account that is deleted or unknown gets nothing, and a
 /// payload that does not parse is logged and dropped.
 ///
-/// `moderation.post_removed` exists if and only if a decision withheld a
-/// post, so a removal of a post its author had deleted makes none.
+/// `moderation.post_removed` and `moderation.comment_removed` exist if and
+/// only if a decision withheld a post or a comment, so a removal of
+/// content its author had deleted makes none.
 /// `moderation.report_decided` comes once for each report of a decided
 /// case that still names its reporter.
 pub(crate) fn notify<E: Notice>(name: &'static str) -> Subscription {

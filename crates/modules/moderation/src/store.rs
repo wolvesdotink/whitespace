@@ -57,9 +57,9 @@ use std::collections::HashMap;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, HeldComment, MediaDelisting, PostRemoved, PublishedComments, PublishedPosts,
-    ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
-    Standing,
+    AccountStanding, CommentRemoved, HeldComment, MediaDelisting, PostRemoved, PublishedComments,
+    PublishedPosts, ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffResource, Standing,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -802,9 +802,9 @@ pub(crate) struct Restrictions<'a> {
 /// Decides the case `case_id` for `caller`: for a removal withholds the
 /// post or the comment through `with`, and for one that withheld a post
 /// and delists media lists the post's media, then stores the decision,
-/// closes the case, publishes [`PostRemoved`] for a removal that withheld
-/// the post and [`ReportDecided`] for each report that still names its
-/// reporter, and appends the entry `case_decide` to the staff log, and
+/// closes the case, publishes [`PostRemoved`] or [`CommentRemoved`] for a
+/// removal that withheld the post or the comment, and [`ReportDecided`]
+/// for each report that still names its reporter, and appends the entry `case_decide` to the staff log, and
 /// `media_delist` after it for such a removal that delists the post's
 /// media, on one transaction. A removal of a post that is gone stands as
 /// the case's decision and withholds and lists nothing, as does one of a
@@ -921,9 +921,8 @@ fn decided_now(
 
 /// Stores `decision` of the case `case_id`, whose row the caller locked,
 /// closes the case, publishes [`PostRemoved`] for a removal that
-/// withheld a post, nothing yet for one that withheld a comment, and
-/// [`ReportDecided`] for each report that still
-/// names its reporter. Returns when the hub recorded it. A decision of a
+/// withheld a post, [`CommentRemoved`] for one that withheld a comment,
+/// and [`ReportDecided`] for each report that still names its reporter. Returns when the hub recorded it. A decision of a
 /// case and a removal on a complaint's reversal share it.
 async fn record_decision(
     tx: &mut Transaction<'static, Postgres>,
@@ -960,17 +959,26 @@ async fn record_decision(
         .bind(CaseState::Closed.as_str())
         .execute(&mut **tx)
         .await?;
-    if withheld && content.comment_id.is_none() {
-        let event = PostRemoved {
-            case_id: hex(&case_id),
-            post_id: content.post_id.to_text(),
-            account: hex(content.author.as_bytes()),
-            delist_media: decision.ruling.delists_media(),
-        };
-        ws_core::publish(tx, &event)
-            .await
-            .map_err(|_| Failure::Internal("publishing an event failed"))?;
-    }
+    let published = match (withheld, content.comment_id) {
+        (false, _) => Ok(()),
+        (true, None) => {
+            let event = PostRemoved {
+                case_id: hex(&case_id),
+                post_id: content.post_id.to_text(),
+                account: hex(content.author.as_bytes()),
+                delist_media: decision.ruling.delists_media(),
+            };
+            ws_core::publish(tx, &event).await.map(drop)
+        }
+        (true, Some(_)) => {
+            let event = CommentRemoved {
+                case_id: hex(&case_id),
+                writer: hex(content.author.as_bytes()),
+            };
+            ws_core::publish(tx, &event).await.map(drop)
+        }
+    };
+    published.map_err(|_| Failure::Internal("publishing an event failed"))?;
     tell_reporters(tx, case_id).await?;
     Ok(decided_at)
 }
