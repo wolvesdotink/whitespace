@@ -6,6 +6,7 @@ import {
   type CaseSummary,
   type ContentRef,
   caseRow,
+  commentAbsent,
   type Decision,
   plain,
   postNotice,
@@ -61,7 +62,7 @@ test.each([
 });
 
 // The hub sends the closed sets in lowercase, whatever api/openapi.json says.
-const removed = { outcome: "removed" } as unknown as Decision;
+const removed = { outcome: "removed", withheld: true } as unknown as Decision;
 const noAction = { outcome: "no_action" } as unknown as Decision;
 const verified: PostRead = { kind: "verified", post: {} as VerifiedPost, delisted: [] };
 
@@ -82,6 +83,13 @@ test.each<[string, PostRead, Decision | null, boolean, string | null]>([
     "case.post_not_found",
   ],
   ["a post this case removed", { kind: "not_found" }, removed, false, "case.post_withheld"],
+  [
+    "a post this case removed after it was gone",
+    { kind: "not_found" },
+    { ...removed, withheld: false },
+    false,
+    "case.post_not_found",
+  ],
   [
     "a post whose removal a complaint reversed",
     { kind: "not_found" },
@@ -107,6 +115,24 @@ test.each<[string, PostRead, Decision | null, boolean, string | null]>([
 ])("%s gets its sentence", (_, read, decision, reversed, expected) => {
   expect(postNotice(read, decision, reversed)).toBe(expected);
 });
+
+test.each<[string, Decision | null, boolean, string]>([
+  ["in an open case", null, false, "case.comment_absent"],
+  ["that this case removed", removed, false, "case.comment_withheld"],
+  [
+    "that this case removed after it was gone",
+    { ...removed, withheld: false },
+    false,
+    "case.comment_absent",
+  ],
+  ["whose removal a complaint reversed", removed, true, "case.comment_absent"],
+  ["that a complaint's reversal of no action removed", noAction, true, "case.comment_removed"],
+])(
+  "a comment the post's list does not hold, %s, gets its sentence",
+  (_, decision, reversed, expected) => {
+    expect(commentAbsent(decision, reversed)).toBe(expected);
+  },
+);
 
 test.each([
   ["plain words", "Calls for violence.", "Calls for violence."],

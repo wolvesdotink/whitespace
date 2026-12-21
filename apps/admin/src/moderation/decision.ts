@@ -14,7 +14,8 @@ import {
 import type { PostRead } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { refusalOf } from "../staff/refusal";
-import { type ContentRef, kindOf, postParts } from "./words";
+import type { Found } from "./comment";
+import { type Kind, postParts } from "./words";
 
 export type NewDecision = components["schemas"]["NewDecision"];
 export type NewRemoval = components["schemas"]["NewRemoval"];
@@ -38,22 +39,6 @@ export const RULES = [
   "spam",
   "other",
 ] as const satisfies readonly Rule[];
-
-/**
- * The outcomes the case's form offers for what the case names: both for a
- * post; no action alone for a comment, whose removal this version has no
- * form for; none for a kind this version cannot show.
- */
-export function outcomesOf(content: ContentRef): readonly Outcome[] {
-  switch (kindOf(content)) {
-    case "post":
-      return OUTCOMES;
-    case "comment":
-      return ["no_action"];
-    case null:
-      return [];
-  }
-}
 
 /**
  * The hub's limits of section 4, counted in characters (code points) as
@@ -110,12 +95,14 @@ export function explanationFits(text: string): boolean {
 }
 
 /**
- * The body for `draft`, holding only the members its outcome and ground
- * take, since the hub refuses a member that does not belong; or the
- * fields that break a rule of section 4.
+ * The body for `draft` on content of `kind`, holding only the members its
+ * outcome and ground take, since the hub refuses a member that does not
+ * belong: a comment has no media, so its removal never holds
+ * `delist_media`. Or the fields that break a rule of section 4.
  */
 export function bodyOf(
   draft: Draft,
+  kind: Kind,
 ):
   | { readonly ok: true; readonly body: NewDecision }
   | { readonly ok: false; readonly fields: Field[] } {
@@ -130,22 +117,25 @@ export function bodyOf(
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
   if (outcome === "no_action") return { ok: true, body: { outcome, explanation } };
   if (ground === "illegal") {
-    return { ok: true, body: { outcome, ground, law, delist_media: draft.delist, explanation } };
+    const delist = kind === "post" ? { delist_media: draft.delist } : {};
+    return { ok: true, body: { outcome, ground, law, ...delist, explanation } };
   }
   return { ok: true, body: { outcome, ground, rule, explanation } };
 }
 
 /**
- * The members of a removal for `draft`, whatever outcome it holds, as a
- * reversal of a reporter's complaint sends them (section 8.4), checked by
- * the rules of a case's removal; or the fields that break one.
+ * The members of a removal for `draft` on content of `kind`, whatever
+ * outcome it holds, as a reversal of a reporter's complaint sends them
+ * (section 8.4), checked by the rules of a case's removal; or the fields
+ * that break one.
  */
 export function removalOf(
   draft: Draft,
+  kind: Kind,
 ):
   | { readonly ok: true; readonly removal: NewRemoval }
   | { readonly ok: false; readonly fields: Field[] } {
-  const checked = bodyOf({ ...draft, outcome: "removed" });
+  const checked = bodyOf({ ...draft, outcome: "removed" }, kind);
   if (!checked.ok) return checked;
   const { outcome: _removed, ...removal } = checked.body;
   return { ok: true, removal };
@@ -154,14 +144,16 @@ export function removalOf(
 /** Formats an admin message, as `useText` does. */
 export type Format = (id: AdminMessageId, values?: Record<string, string | number>) => string;
 
-/** What the question before the decision says: the decision in words, then that it is final. */
-export function questionOf(t: Format, body: NewDecision): string {
+/** What the question before the decision on content of `kind` says: the decision in words, then that it is final. */
+export function questionOf(t: Format, body: NewDecision, kind: Kind): string {
   const decision =
     body.outcome === "no_action"
-      ? t("decide.question_no_action")
+      ? t("decide.question_no_action", { kind })
       : body.ground === "guideline"
-        ? t("decide.question_guideline", { rule: t(`category.${body.rule ?? "other"}`) })
-        : t(body.delist_media === true ? "decide.question_delist" : "decide.question_illegal");
+        ? t("decide.question_guideline", { kind, rule: t(`category.${body.rule ?? "other"}`) })
+        : t(body.delist_media === true ? "decide.question_delist" : "decide.question_illegal", {
+            kind,
+          });
   return `${decision} ${t("decide.question_once")}`;
 }
 
@@ -236,4 +228,15 @@ export function unseenOf(t: Format, post: PostRead, seen: number): string | null
   const unseen = Math.max(images - seen, 0);
   if (unseen === 0 && unsupported === 0) return null;
   return t("decide.unseen_parts", { images: unseen, parts: unsupported });
+}
+
+/**
+ * What the moderator decides without having read here on a comment's
+ * case, or `null` when the search found the comment and it verified, and
+ * while it runs. A removal may still be sent, as for a post the page could
+ * not show: the reports may suffice, and a comment the post's author hid
+ * is withheld by a removal too, although the public list never shows it.
+ */
+export function commentUnseenOf(t: Format, found: Found | null): string | null {
+  return found === null || found.kind === "found" ? null : t("decide.unseen_comment");
 }
