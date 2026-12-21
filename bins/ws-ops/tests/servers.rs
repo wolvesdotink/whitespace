@@ -644,46 +644,60 @@ async fn each_refusal_of_a_reboot_has_its_code_and_is_kept_with_its_entry(pool: 
         let body = json!({"error": {"code": code, "message": "text from strangers"}});
         answer(status, "", &body.to_string())
     };
+    // The last member: whether the provider may have accepted the reboot,
+    // so that the service keeps the outcome as long as an accepted one.
     let cases = [
         (
             "deleted since the list",
             error(404, "not_found"),
             404,
             "server_not_found",
+            false,
         ),
-        ("an action runs", error(423, "locked"), 409, "server_busy"),
+        (
+            "an action runs",
+            error(423, "locked"),
+            409,
+            "server_busy",
+            false,
+        ),
         (
             "a token that may only read",
             error(403, "forbidden"),
             502,
             "token_read_only",
+            false,
         ),
         (
             "token refused",
             error(401, "unauthorized"),
             502,
             "token_refused",
+            false,
         ),
         (
             "budget spent",
             error(429, "rate_limit_exceeded"),
             502,
             "provider_rate_limited",
+            false,
         ),
         (
             "down",
             error(503, "unavailable"),
             502,
             "provider_unavailable",
+            true,
         ),
         (
             "unclear",
             answer(201, "", "not json"),
             502,
             "provider_answer_unusable",
+            true,
         ),
     ];
-    for (n, (label, reply, status, code)) in cases.into_iter().enumerate() {
+    for (n, (label, reply, status, code, unknown)) in cases.into_iter().enumerate() {
         let provider = provider(vec![declared_and_not(), reply]).await;
         let ops = ops(&pool, &provider);
         for attempt in ["first", "again"] {
@@ -700,6 +714,8 @@ async fn each_refusal_of_a_reboot_has_its_code_and_is_kept_with_its_entry(pool: 
                 (status, &json!(code), true),
                 "{label}, {attempt}: {body}"
             );
+            let wait = headers["retry-after"].to_str().unwrap().parse::<u64>();
+            assert_eq!(wait.unwrap() > 60, unknown, "{label}, {attempt}");
         }
         assert_eq!(provider.asked.load(Ordering::SeqCst), 2, "{label}");
         assert_eq!(reboots_logged(&pool).await.len(), n + 1, "{label}");

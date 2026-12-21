@@ -534,11 +534,21 @@ async fn servers(
 type Rebooted = Result<RebootAccepted, ProviderError>;
 
 /// How long the service keeps `outcome` and answers it again: an accepted
-/// reboot for [`REBOOT_HOLD`], a failure, or an action that failed at
-/// once, for [`FRESH_FOR`], as a failed read.
+/// reboot for [`REBOOT_HOLD`], and so a failure after which the provider
+/// may still have accepted the reboot (no answer, or one the client cannot
+/// use), so that asking again does not reboot the server a second time. A
+/// refusal, or an action that failed at once, for [`FRESH_FOR`], as a
+/// failed read.
 fn kept_for(outcome: &Rebooted) -> Duration {
     match outcome {
         Ok(accepted) if accepted.status != ActionStatus::Error => REBOOT_HOLD,
+        Err(
+            ProviderError::Unavailable
+            | ProviderError::TimedOut
+            | ProviderError::TooLarge
+            | ProviderError::Malformed
+            | ProviderError::UnexpectedStatus(_),
+        ) => REBOOT_HOLD,
         Ok(_) | Err(_) => FRESH_FOR,
     }
 }

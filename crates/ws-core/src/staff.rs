@@ -325,7 +325,10 @@ pub type StaffLogFuture<'a> = Pin<Box<dyn Future<Output = Result<(), Problem>> +
 
 /// The staff log, which the staff module implements: every staff action
 /// writes one entry, on the transaction of the change it records, so the
-/// entry commits with the change or not at all.
+/// entry commits with the change or not at all. An action at a provider
+/// has no such transaction: [`StaffAction::ServerReboot`] records that the
+/// provider was asked, commits before it is asked, and stays when the
+/// provider refuses or does not answer.
 pub trait StaffLog: Send + Sync + 'static {
     /// Appends `entry` with `caller`, as its [`StaffRequest`] verified
     /// them, as the actor, on `conn`, which must be inside the
