@@ -233,4 +233,19 @@ export class StaffOpsClient {
   servers(signal?: AbortSignal): Promise<ApiResult<Operation<"/ops/servers", "get", opsPaths>>> {
     return this.#client.get("/ops/servers", withSignal(signal));
   }
+
+  /**
+   * `POST /ops/servers/{id}/reboot`: asks the provider to reboot the server
+   * `id` of the list gracefully. Within five minutes of an accepted reboot
+   * the service answers every request for that server with the same action.
+   */
+  reboot(
+    id: number,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<Operation<"/ops/servers/{id}/reboot", "post", opsPaths>>> {
+    return this.#client.post("/ops/servers/{id}/reboot", {
+      path: { id: String(id) },
+      ...withSignal(signal),
+    });
+  }
 }

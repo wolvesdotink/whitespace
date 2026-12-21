@@ -15,6 +15,7 @@ import {
   serverLines,
   statusWord,
 } from "../infra/servers";
+import { acceptedSaid, rebootable, rebootQuestion, refusedSaid } from "../infra/reboot";
 
 const intl = {
   en: createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en }),
@@ -57,19 +58,63 @@ function server(service: string | null, role: string | null): OpsServer {
 }
 
 test.each([
-  ["both labels", "example", "hub", "For service example, role hub"],
-  ["a service label alone", "example", null, "For service example, with no role label"],
-  ["a role label alone", null, "hub", "Role hub, with no service label"],
-  ["no label", null, null, "No labels: the declared infrastructure did not make this server."],
-  ["a label with a hidden mark", "exa\u202Emple", "hub", "For service exa[U+202E]mple, role hub"],
-])("a server with %s says what it is for", (_, service, role, purpose) => {
-  expect(serverLines(intl.en, server(service, role))).toEqual([
-    "Type cpx22: 2 cores, 4.5 GB memory, 80 GB disk",
-    "Location fsn1, country DE",
-    "Created Nov 2, 2026, 9:30 AM",
-    purpose,
-  ]);
+  ["both labels", "example", "hub", "For service example, role hub", true],
+  ["a service label alone", "example", null, "For service example, with no role label", true],
+  ["a role label alone", null, "hub", "Role hub, with no service label", false],
+  [
+    "no label",
+    null,
+    null,
+    "No labels: the declared infrastructure did not make this server.",
+    false,
+  ],
+  [
+    "a label with a hidden mark",
+    "exa\u202Emple",
+    "hub",
+    "For service exa[U+202E]mple, role hub",
+    true,
+  ],
+])(
+  "a server with %s says what it is for, and whether it offers a reboot",
+  (_, service, role, purpose, offers) => {
+    expect(serverLines(intl.en, server(service, role))).toEqual([
+      "Type cpx22: 2 cores, 4.5 GB memory, 80 GB disk",
+      "Location fsn1, country DE",
+      "Created Nov 2, 2026, 9:30 AM",
+      purpose,
+    ]);
+    expect(rebootable(server(service, role))).toBe(offers);
+  },
+);
+
+test.each([
+  [
+    "a role",
+    "hub",
+    "Reboot example-hub-1, id 4711, role hub? ",
+    "example-hub-1, Id 4711, Rolle hub neu starten? ",
+  ],
+  ["no role", null, "Reboot example-hub-1, id 4711? ", "example-hub-1, Id 4711 neu starten? "],
+])("the question names the server with %s and says what a reboot does", (_, role, en, de) => {
+  const question = rebootQuestion(intl.en, server("example", role));
+  expect(question.startsWith(en)).toBe(true);
+  for (const part of ["gracefully", "interrupted", "staff log", "no second operator"]) {
+    expect(question).toContain(part);
+  }
+  expect(rebootQuestion(intl.de, server("example", role)).startsWith(de)).toBe(true);
 });
+
+test.each([
+  ["a first answer", 13, undefined, "infra.reboot.accepted"],
+  ["the same action again", 13, 13, "infra.reboot.repeat"],
+  ["another action", 14, 13, "infra.reboot.accepted"],
+])(
+  "an accepted reboot after %s says whether it is the one asked for earlier",
+  (_, id, held, sentence) => {
+    expect(acceptedSaid(id, held).sentence).toBe(sentence);
+  },
+);
 
 function problem(status: number, code: string | null, headers: Record<string, string> = {}) {
   const members = {
@@ -143,4 +188,52 @@ test.each<[string, ApiError, InfraRefusal, number | null]>([
 ])("the service's %s gets its sentence and when reading again helps", (_, error, refusal, at) => {
   expect(infraRefusalOf(error)).toBe(refusal);
   expect(retryAt(error)).toBe(at);
+});
+
+test.each<[string, ApiError, string, number | null]>([
+  ["server_not_found", problem(404, "server_not_found"), "infra.reboot.server_not_found", null],
+  [
+    "server_not_declared",
+    problem(409, "server_not_declared"),
+    "infra.reboot.server_not_declared",
+    null,
+  ],
+  ["server_busy", problem(409, "server_busy"), "infra.reboot.server_busy", null],
+  ["token_read_only", problem(502, "token_read_only", waits), "infra.reboot.token_read_only", null],
+  ["token_refused", problem(502, "token_refused", waits), "infra.refusal.token_refused", null],
+  [
+    "provider_rate_limited",
+    problem(502, "provider_rate_limited", waits),
+    "infra.refusal.provider_rate_limited",
+    LATER,
+  ],
+  [
+    "servers_changed",
+    problem(502, "servers_changed", waits),
+    "infra.refusal.servers_changed",
+    LATER,
+  ],
+  [
+    "provider_unavailable",
+    problem(502, "provider_unavailable", waits),
+    "infra.reboot.provider_unavailable",
+    null,
+  ],
+  [
+    "provider_answer_unusable",
+    problem(502, "provider_answer_unusable", waits),
+    "infra.reboot.provider_answer_unusable",
+    null,
+  ],
+  ["missing_permission", problem(403, "missing_permission"), "refusal.missing_permission", null],
+  ["no answer", new ApiNetworkError(false), "infra.reboot.lost", null],
+  [
+    "a gateway's page",
+    new ApiResponseError(504, "not_a_problem", new Headers()),
+    "infra.reboot.lost",
+    null,
+  ],
+])("a reboot refused with %s gets its sentence", (_, error, sentence, at) => {
+  const said = refusedSaid(error);
+  expect([said.sentence, said.retryAt, said.alert]).toEqual([sentence, at, true]);
 });
