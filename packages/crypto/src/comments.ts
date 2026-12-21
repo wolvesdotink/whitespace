@@ -228,7 +228,6 @@ async function verifyPostPage(
     | { readonly ok: false; readonly error: ApiError },
   options: PostPageOptions,
 ): Promise<CommentPage<PublishedComment>> {
-  const { viewer } = options;
   if (!answer.ok) return { ok: false, error: answer.error };
   const page = answer.data;
   // The first entry of each comment id counts; a repeat fails, so no
