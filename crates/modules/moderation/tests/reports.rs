@@ -540,6 +540,36 @@ impl Site {
         .unwrap_or_else(|err| panic!("{err}"))
     }
 
+    /// The case id and writer of each `moderation.comment_removed`, in the
+    /// order published, each the whole payload and the one account the
+    /// outbox records for it.
+    async fn comment_removals(&self) -> Vec<(String, AccountId)> {
+        let rows: Vec<(Value, Vec<String>)> = sqlx::query_as(
+            "SELECT e.payload, array(SELECT encode(a.account, 'hex') FROM ws_core.event_accounts a
+                                     WHERE a.event_id = e.id)
+             FROM ws_core.events e WHERE e.topic = 'moderation.comment_removed' ORDER BY e.id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        rows.into_iter()
+            .map(|(payload, named)| {
+                let writer = payload["writer"].as_str().unwrap_or_default();
+                let case_id = payload["case_id"].as_str().unwrap_or_default();
+                let expected = json!({"case_id": case_id, "writer": writer});
+                assert_eq!(
+                    (&payload, &named[..]),
+                    (&expected, &[writer.to_owned()][..])
+                );
+                let account = unhex(writer).and_then(|b| b.try_into().ok());
+                (
+                    case_id.to_owned(),
+                    AccountId::from_bytes(account.unwrap_or_default()),
+                )
+            })
+            .collect()
+    }
+
     /// The report id and reporter of each `moderation.report_decided`, in
     /// the order published, each the whole payload and the one account
     /// the outbox records for it.
@@ -2922,6 +2952,10 @@ async fn a_comment_case_closes_on_no_action_and_a_reporters_reversal_removes_the
         ]
     );
     assert_eq!(site.events().await, Vec::<Value>::new());
+    assert_eq!(
+        site.comment_removals().await,
+        [(later.clone(), writer), (open.clone(), writer)]
+    );
 
     // Bob's reversal of the same decision names no removal and makes none.
     let (status, bobs) =
@@ -2998,8 +3032,9 @@ async fn a_removal_withholds_the_comment_and_a_reversal_of_the_writers_complaint
         site.logged().await,
         [(MODERATOR.to_vec(), "case_decide".to_owned(), case_bytes)]
     );
-    // The reporter is told; the writer's notification is a later change.
+    // The writer and the reporter are told, and no module of posts.
     assert_eq!(site.events().await, Vec::<Value>::new());
+    assert_eq!(site.comment_removals().await, [(case_id.clone(), writer)]);
     assert_eq!(
         site.notices().await,
         [(
@@ -3095,4 +3130,7 @@ async fn a_removal_withholds_the_comment_and_a_reversal_of_the_writers_complaint
             .map(Vec::len),
         Some(1)
     );
+    // Neither the reversal nor the removal that withheld nothing tells
+    // the writer.
+    assert_eq!(site.comment_removals().await, [(case_id, writer)]);
 }
