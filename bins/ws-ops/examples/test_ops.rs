@@ -8,8 +8,10 @@
 //! test hub's staff are the service's. `WS_OPS_ADMIN_ORIGIN` is the admin
 //! app's origin, as for `ws-ops`. The provider is a stand-in on another
 //! port of 127.0.0.1, as in `tests/servers.rs`, that answers every read
-//! with the same list of two servers, one with the labels `infra/` sets
-//! and one without, every reboot with an accepted action of the first that
+//! of servers with the same list of two servers, one with the labels
+//! `infra/` sets and one without, every read of volumes with one volume
+//! attached to the database server, protected, with the labels `infra/`
+//! gives it, every reboot with an accepted action of the first server that
 //! is `running`, and every read of an action with that action ended in
 //! `success`: it ends by the time anyone reads it, so a test needs no clock.
 //! No token reaches it but a made-up one, and nothing is sent to the
@@ -61,6 +63,28 @@ fn servers_page() -> String {
     )
 }
 
+/// The provider's page of volumes: one volume attached to the database
+/// server, protected, with the labels `infra/` gives it.
+fn volumes_page() -> String {
+    respond(
+        "200 OK",
+        &json!({
+            "volumes": [json!({
+                "id": 200, "name": "example-database-data", "status": "available",
+                "size": 50, "created": "2026-11-02T09:30:00+00:00",
+                "server": 4711,
+                "assignee": {"id": 4711, "type": "server"},
+                "location": {"name": "fsn1", "country": "DE"},
+                "linux_device": "/dev/disk/by-id/scsi-0HC_Volume_200",
+                "protection": {"delete": true},
+                "labels": {"service": "example", "role": "database"},
+                "format": "ext4",
+            })],
+            "meta": {"pagination": {"page": 1, "next_page": null, "total_entries": 1}},
+        }),
+    )
+}
+
 /// The provider's answer to a reboot of the declared server, with `status`
 /// and `finished`.
 fn reboot_action(status: &str, finished: Option<&str>) -> serde_json::Value {
@@ -84,7 +108,8 @@ fn respond(status: &str, body: &serde_json::Value) -> String {
 async fn provider() -> Result<String, Error> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}/v1", listener.local_addr()?);
-    let page = servers_page();
+    let servers = servers_page();
+    let volumes = volumes_page();
     let accepted = respond("201 Created", &reboot_action("running", None));
     let ended = respond(
         "200 OK",
@@ -101,8 +126,10 @@ async fn provider() -> Result<String, Error> {
                 &accepted
             } else if head.starts_with(b"GET /v1/actions/") {
                 &ended
+            } else if head.starts_with(b"GET /v1/volumes") {
+                &volumes
             } else {
-                &page
+                &servers
             };
             let _ = socket.write_all(answer.as_bytes()).await;
         }
