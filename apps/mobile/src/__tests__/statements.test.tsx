@@ -16,7 +16,10 @@ const en = MESSAGES.en;
 const POST = `01${"1".repeat(64)}`;
 const DECIDED = 1_800_000_000;
 
-function statement(change: Partial<Record<keyof Statement, unknown>> = {}): Statement {
+/** Members to change or add, also ones a newer hub sends that the generated types do not name. */
+type Change = Readonly<Record<string, unknown>>;
+
+function statement(change: Change = {}): Statement {
   const base: Statement = {
     case_id: "9".repeat(32),
     content: { kind: "post", author: OWN, post_id: POST },
@@ -47,6 +50,24 @@ function ids(lines: readonly { id: MessageId }[]): MessageId[] {
   return lines.map((line) => line.id);
 }
 
+/** The ids of every sentence of `text`, in order. */
+function allIds(text: ReturnType<typeof statementText>): MessageId[] {
+  const { complaint } = text;
+  return ids([
+    ...text.decision,
+    ...text.facts,
+    ...(complaint === null ? [] : [...complaint.lines, ...complaint.after]),
+    ...text.redress,
+  ]);
+}
+
+const REASONS = "The post quotes the call in order to criticise it.";
+function decided(outcome: string) {
+  const at = { lodged_at: DECIDED + 86_400, decided_at: DECIDED + 2 * 86_400 };
+  return { state: "decided", complaint_id: "c".repeat(32), ...at, outcome, reasons: REASONS };
+}
+const REVERSED = { reversed_at: DECIDED + 2 * 86_400, complaint: decided("reversed") };
+
 describe("the sentences of a statement", () => {
   it("say every member of an illegal removal in order, with the redress", () => {
     const intl = createIntl({ locale: "en", messages: en, timeZone: "UTC" });
@@ -65,7 +86,7 @@ describe("the sentences of a statement", () => {
       en["statements.byPerson"],
       en["statements.mediaDelisted"],
     ]);
-    expect(text.complaint?.id).toBe("statements.complaintPossible");
+    expect(text.complaint?.lines.map((line) => line.id)).toEqual(["statements.complaintPossible"]);
     expect(say(text.redress)).toEqual([en["statements.disputeBody"], en["statements.courts"]]);
     expect(text.complete).toBe(true);
   });
@@ -76,7 +97,26 @@ describe("the sentences of a statement", () => {
     expect(text.complete).toBe(true);
   });
 
-  it.each<[string, Partial<Record<keyof Statement, unknown>>, MessageId[], MessageId[]]>([
+  it("say a reversed removal first as reversed, then what it was, with its photos still off", () => {
+    const text = statementText(statement({ ...REVERSED, ends_at: DECIDED + 86_400 }));
+    expect(ids(text.decision)).toEqual([
+      "statements.reversed",
+      "statements.reversedPost",
+      "statements.removed",
+      "statements.reachPlatformWas",
+      "statements.illegal",
+    ]);
+    expect(ids(text.facts)).toEqual([
+      "statements.startedByReport",
+      "statements.byPerson",
+      "statements.mediaDelisted",
+      "statements.reversedMediaStaysOff",
+    ]);
+    expect(text.decision[0]?.values).toEqual({ date: new Date((DECIDED + 2 * 86_400) * 1000) });
+    expect(text.complete).toBe(true);
+  });
+
+  it.each<[string, Change, MessageId[], MessageId[]]>([
     ["an end date", { ends_at: DECIDED + 86_400 }, ["statements.endsAt"], ["statements.noEnd"]],
     ["automated means", { automated: true }, ["statements.automated"], ["statements.byPerson"]],
     [
@@ -91,14 +131,26 @@ describe("the sentences of a statement", () => {
       ["statements.complaintLodged"],
       ["statements.complaintPossible"],
     ],
+    [
+      "a complaint upheld",
+      { complaint: decided("upheld") },
+      ["statements.complaintUpheld", "statements.complaintFinal"],
+      ["statements.complaintPossible", "statements.complaintReversed"],
+    ],
+    [
+      "a complaint reversed",
+      { complaint: decided("reversed") },
+      ["statements.complaintReversed", "statements.complaintFinal"],
+      ["statements.complaintPossible", "statements.complaintUpheld"],
+    ],
+    [
+      "a reversed removal that kept the photos",
+      { ...REVERSED, media_delisted: false },
+      ["statements.reversed", "statements.mediaKept"],
+      ["statements.reversedMediaStaysOff"],
+    ],
   ])("say %s", (_, change, present, absent) => {
-    const text = statementText(statement(change));
-    const all = ids([
-      ...text.decision,
-      ...text.facts,
-      ...(text.complaint === null ? [] : [text.complaint]),
-      ...text.redress,
-    ]);
+    const all = allIds(statementText(statement(change)));
     expect(all).toEqual(expect.arrayContaining(present));
     for (const id of absent) expect(all).not.toContain(id);
   });
@@ -112,22 +164,23 @@ describe("the sentences of a statement", () => {
     "statements.byPerson",
     "statements.mediaDelisted",
   ];
-  it.each<[string, Partial<Record<keyof Statement, unknown>>, MessageId[]]>([
+  it.each<[string, Change, MessageId[]]>([
     ["outcome", { outcome: "suspended" }, REMOVAL],
     ["reach", { reach: "germany" }, ["statements.reachPlatform"]],
     ["ground", { ground: "contract" }, ["statements.illegal"]],
     ["rule", { ground: "guideline", law: null, rule: "misinformation" }, ["statements.illegal"]],
     ["start", { started_by: "own_check" }, ["statements.startedByReport"]],
-    ["complaint", { complaint: { state: "decided" } }, ["statements.complaintPossible"]],
+    ["complaint", { complaint: { state: "withdrawn" } }, ["statements.complaintPossible"]],
+    [
+      "complaint outcome",
+      { complaint: decided("partly") },
+      ["statements.complaintUpheld", "statements.complaintReversed", "statements.complaintFinal"],
+    ],
+    ["member", { suspended_until: DECIDED }, []],
     ["content", { content: { kind: "comment", author: OWN, post_id: POST } }, REMOVAL],
   ])("show an unknown %s as nothing else, and say the decision is not whole", (_, change, gone) => {
     const text = statementText(statement(change));
-    const all = ids([
-      ...text.decision,
-      ...text.facts,
-      ...(text.complaint === null ? [] : [text.complaint]),
-      ...text.redress,
-    ]);
+    const all = allIds(text);
     for (const id of gone) expect(all).not.toContain(id);
     expect(all.some((id) => id.startsWith("statements.rule."))).toBe(false);
     expect(all).toEqual(expect.arrayContaining(["statements.disputeBody", "statements.courts"]));
@@ -190,22 +243,25 @@ describe("the page", () => {
     expect(screen.getByRole("heading", { name: en["statements.title"] })).toBeOnTheScreen();
   });
 
-  it.each<[string, Partial<Record<keyof Statement, unknown>>]>([
-    ["another outcome", { outcome: "suspended" }],
-    ["another content", { content: { kind: "comment", author: OWN, post_id: POST } }],
-  ])("reads no post and shows no removed post for a decision of %s", async (_, change) => {
+  it.each<[string, Change, boolean]>([
+    ["another outcome", { outcome: "suspended" }, false],
+    ["another content", { content: { kind: "comment", author: OWN, post_id: POST } }, false],
+    ["a removal that was reversed", REVERSED, true],
+  ])("reads no post and shows no removed post for %s", async (_, change, complete) => {
     const memory = memoryApi({ statements: [statement(change)] });
     await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
     const panel = await screen.findByTestId("statement");
-    expect(within(panel).getByText(en["statements.incomplete"])).toBeOnTheScreen();
+    expect(within(panel).queryAllByText(en["statements.incomplete"])).toHaveLength(
+      complete ? 0 : 1,
+    );
     expect(within(panel).queryByText(en["statements.postTitle"])).toBeNull();
     expect(within(panel).getByText(en["statements.courts"])).toBeOnTheScreen();
     expect(memory.count("GET /posts/withheld/")).toBe(0);
   });
 
-  it("marks the explanation and the post's text with their languages", async () => {
+  it("marks the explanation, the reasons and the post's text with their languages", async () => {
     const memory = memoryApi({
-      statements: [statement()],
+      statements: [statement({ complaint: decided("upheld") })],
       withheld: new Map([
         [
           POST,
@@ -218,6 +274,8 @@ describe("the page", () => {
     });
     await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
     expect(await screen.findByTestId("statement-explanation")).toHaveProp("lang", "");
+    expect(screen.getByTestId("complaint-reasons")).toHaveProp("lang", "");
+    expect(screen.getByTestId("complaint-reasons")).toHaveTextContent(REASONS);
     expect(screen.getByTestId("statement-post-text")).toHaveProp("lang", "de");
   });
 
@@ -264,9 +322,17 @@ describe("the page", () => {
 describe("a complaint", () => {
   const LODGED = { state: "lodged", complaint_id: "c".repeat(32), lodged_at: DECIDED + 86_400 };
   const lodgedSentence =
-    "Whitespace received your complaint about this decision on January 16, 2027. It is not decided yet. This version of the app cannot show the decision of a complaint.";
-  const complain = { name: "Complain about this decision of January 15, 2027" };
-  const REASONS = "The post quotes the call in order to criticise it.";
+    "Whitespace received your complaint about this decision on January 16, 2027. It is not decided yet.";
+  const local = createIntl({ locale: "en", messages: en });
+  const complain = {
+    name: local.formatMessage({ id: "complaint.openName" }, { date: new Date(DECIDED * 1000) }),
+  };
+  const upheldSentences = [
+    "On January 17, 2027, Whitespace looked at your complaint and decided that the decision stands.",
+    en["statements.complaintReasonsLabel"],
+    REASONS,
+    en["statements.complaintFinal"],
+  ].join("");
 
   async function open(memory: ReturnType<typeof memoryApi>) {
     await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
@@ -274,9 +340,10 @@ describe("a complaint", () => {
     return screen.getByLabelText(en["complaint.label"]);
   }
 
-  it.each<[string, Partial<Record<keyof Statement, unknown>>, string, boolean]>([
+  it.each<[string, Change, string, boolean]>([
     ["possible", {}, en["statements.complaintPossible"], true],
     ["lodged", { complaint: LODGED }, lodgedSentence, false],
+    ["decided", { complaint: decided("upheld") }, upheldSentences, false],
   ])(
     "offers the form beside a statement whose complaint is %s",
     async (_, change, said, offered) => {

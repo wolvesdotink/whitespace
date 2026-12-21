@@ -14,8 +14,12 @@ export const NAMED_LABELS = {
   photoEarlier: { label: "compose.photo.earlier", name: "compose.photo.earlierName" },
   photoLater: { label: "compose.photo.later", name: "compose.photo.laterName" },
   photoRemove: { label: "compose.photo.remove", name: "compose.photo.removeName" },
-  /** The button that opens a complaint, with the decision's date in its name. */
+  /**
+   * The button that opens a complaint, named with what its entry's heading
+   * shows: the day and time of the decision, or of the report.
+   */
   complain: { label: "complaint.open", name: "complaint.openName" },
+  complainReport: { label: "complaint.open", name: "complaint.openNameReport" },
   /** The link that reports another account's post, with its author in its name. */
   report: { label: "report.open", name: "report.openName" },
 } as const satisfies Record<string, { label: MessageId; name: MessageId }>;

@@ -4,7 +4,14 @@
 
 import type { AccountApi, Outcome, OwnReport } from "../session/controller";
 import type { Page } from "../state/pagedList";
-import { complaintLine, dateOf, type Line, REDRESS } from "../statements/sentences";
+import {
+  type ComplaintText,
+  complaintText,
+  dateOf,
+  type Line,
+  onlyKnownMembers,
+  REDRESS,
+} from "../statements/sentences";
 
 export type ReportEntry = {
   /** The report id. */
@@ -28,25 +35,29 @@ export type ReportText = {
   /** Where the report stands: not yet decided, or what was decided, when and by whom. */
   readonly status: readonly Line[];
   /** Where a complaint to the platform stands; null while open or for a state without words. */
-  readonly complaint: Line | null;
+  readonly complaint: ComplaintText | null;
   /** The ways to contest the decision outside the platform; none while open. */
   readonly redress: readonly Line[];
   /** False when a value has no words in this version, which then says so. */
   readonly complete: boolean;
 };
 
-/**
- * The members of a decision this version has words for. Another member,
- * such as one a newer hub adds to say a decision was reversed, may change
- * what the others mean, so unless it is null or false, which say nothing
- * happened, the text says it is not whole.
- */
-const KNOWN_MEMBERS = new Set(["decided_at", "outcome", "ground", "automated", "complaint"]);
+/** The members of a decision this version has words for (section 7). */
+const KNOWN_MEMBERS: ReadonlySet<string> = new Set([
+  "decided_at",
+  "outcome",
+  "ground",
+  "automated",
+  "complaint",
+  "reversed_at",
+]);
 
 /**
  * The sentences of `report`. A value without words leaves its sentence out
  * and marks the text incomplete; it never stands for another value. The
- * hub sends no reasons to a reporter, so no sentence says why.
+ * hub sends no reasons to a reporter, so no sentence says why. A reversed
+ * decision says first that it was reversed and no longer applies, and
+ * nothing of who complained or why (section 7); then what it was.
  */
 export function reportText(report: OwnReport): ReportText {
   const decision = report.decision ?? null;
@@ -57,10 +68,12 @@ export function reportText(report: OwnReport): ReportText {
   const outcome: string = decision.outcome;
   const ground: string | null = decision.ground ?? null;
   const date = dateOf(decision.decided_at);
-  const known: boolean[] = Object.entries(decision).map(
-    ([member, value]) => KNOWN_MEMBERS.has(member) || value === null || value === false,
-  );
+  const known: boolean[] = [onlyKnownMembers(decision, KNOWN_MEMBERS)];
   const status: Line[] = [];
+  const reversedAt = decision.reversed_at ?? null;
+  if (reversedAt !== null) {
+    status.push({ id: "reports.reversed", values: { date: dateOf(reversedAt) } });
+  }
   if (outcome === "no_action") {
     status.push({ id: "reports.noAction", values: { date } });
   } else if (outcome === "removed") {
@@ -72,7 +85,7 @@ export function reportText(report: OwnReport): ReportText {
     known.push(false);
   }
   status.push({ id: decision.automated ? "reports.automated" : "reports.byPerson" });
-  const complaint = complaintLine(decision.complaint);
+  const complaint = complaintText(decision.complaint);
   known.push(complaint !== null);
   return { status, complaint, redress: REDRESS, complete: known.every(Boolean) };
 }

@@ -9,6 +9,14 @@ import { useSnapshot } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
 import type { Line } from "./sentences";
 
+/**
+ * The language of text whose language the app does not know, such as a
+ * moderator's explanation or reasons: the empty value of HTML's `lang`, so
+ * a screen reader does not read it as the app's language. React Native's
+ * types do not name `lang`, which react-native-web passes on to the element.
+ */
+export const UNKNOWN_LANGUAGE: Record<string, unknown> = { lang: "" };
+
 /** One sentence in the app's language. */
 export function say(intl: IntlShape, line: Line): string {
   return intl.formatMessage({ id: line.id }, line.values);
