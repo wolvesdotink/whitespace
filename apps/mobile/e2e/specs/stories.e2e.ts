@@ -70,6 +70,9 @@ test("a reader opens an account's stories from its page, reads them by keyboard 
   await shoot(page, "account page with the way to stories");
   await walkScreen(page, "account page with the way to stories");
   await axe(page, "account page with the way to stories");
+  // With reduced motion the viewer starts paused, so no story moves on
+  // while the walk below reads the screen.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const sent = recordHubRequests(page);
   await followLink(
     page,
@@ -86,6 +89,7 @@ test("a reader opens an account's stories from its page, reads them by keyboard 
   ).toBeVisible();
   await expect(page).toHaveTitle(text("stories.title"));
   await expect(page.getByTestId("stories-failed")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: text("stories.play") })).toBeVisible();
   await expectNoHorizontalOverflow(page, "stories");
   await shoot(page, "stories");
   await walkScreen(page, "stories");
@@ -160,6 +164,9 @@ test("a follower opens an account's new story from the row above the feed, and t
   await walkScreen(page, "feed with the story row");
   await axe(page, "feed with the story row");
 
+  // Paused, so the one story does not end by its reading time and close
+  // the viewer under the steps below.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await preview.click();
   await expect(page.getByTestId("story").getByText(words, { exact: true })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(`/account-stories/${author.account}`);
