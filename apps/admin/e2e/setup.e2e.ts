@@ -797,7 +797,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.getByRole("navigation").getByRole("link", { name: en["log.title"] }).click();
   await expect(entries.filter({ hasText: "asked for a reboot of the server" }).first()).toHaveText(
     new RegExp(
-      `^No\\. ${rebootEntry?.seq}, ${time}Member ${rebootEntry?.actor} asked for a reboot of the server with the hexadecimal id 000000000000126f\\.$`,
+      `^No\\. ${rebootEntry?.seq}, ${time}Member ${rebootEntry?.actor} asked for a reboot of the server with the hexadecimal id 0000000000001267\\.$`,
     ),
   );
   const afterLogStored = await stored(page);
