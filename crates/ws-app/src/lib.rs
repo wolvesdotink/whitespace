@@ -66,6 +66,7 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
     registry.register(ws_staff::Staff::new())?;
     registry.register(ws_stories::Stories::new())?;
     registry.register(ws_moderation::Moderation::new())?;
+    registry.register(ws_notifications::Notifications::new())?;
 
     Ok(registry)
 }

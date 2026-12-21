@@ -4335,6 +4335,7 @@ dependencies = [
  "ws-identity",
  "ws-media",
  "ws-moderation",
+ "ws-notifications",
  "ws-posts",
  "ws-profiles",
  "ws-reviewer-http",
@@ -4557,6 +4558,23 @@ dependencies = [
  "utoipa-axum",
  "ws-core",
  "ws-crypto",
+ "ws-protocol",
+]
+
+[[package]]
+name = "ws-notifications"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
  "ws-protocol",
 ]
 

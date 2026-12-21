@@ -1,0 +1,91 @@
+//! The notifications module: each account's list of what was done to it
+//! or decided about it, in the Postgres schema `notifications`.
+//!
+//! A notification is a pointer: its kind, the id of what it points to,
+//! and when it happened. It holds no content of its own. The one kind so
+//! far, [`About::PostRemoved`], says that a moderator's decision removed
+//! one of the account's posts and names the case, whose statement of
+//! reasons the account reads at `GET /moderation/statements`. The handler
+//! of `moderation.post_removed` ([`ws_core::PostRemoved`]) writes it.
+//!
+//! The account reads its own at `GET /notifications/mine`, newest first,
+//! in pages, or only those newer than the newest its device has shown.
+//! The hub keeps no record of what an account has read, and reading
+//! writes nothing. Nothing here sends anything to a device or counts.
+//!
+//! The module asks [`ws_core::AccountStanding`] whether the account
+//! exists before it writes. It depends on no other module crate and reads
+//! no other module's tables. The README holds the route, the kind, the
+//! bound and the decisions.
+
+// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic, cast or call in the lists of clippy.toml may panic or
+// wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
+// "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
+
+mod error;
+mod events;
+mod routes;
+mod store;
+
+use std::sync::Arc;
+
+use utoipa_axum::router::OpenApiRouter;
+use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
+
+pub use routes::{About, Notification, NotificationList};
+pub use store::{KEPT, PAGE};
+
+/// The notifications module.
+#[derive(Debug, Default)]
+pub struct Notifications;
+
+impl Notifications {
+    /// The module.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Module for Notifications {
+    fn name(&self) -> &'static str {
+        "notifications"
+    }
+
+    fn migrations(&self) -> Vec<Migration> {
+        vec![Migration::new(
+            1,
+            "notifications",
+            include_str!("../migrations/0001_notifications.sql"),
+        )]
+    }
+
+    fn routes(&self) -> OpenApiRouter<AppState> {
+        routes::router()
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![events::notify_on_removal(), events::erase_on_deletion()]
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(events::NotificationsExport))
+    }
+}

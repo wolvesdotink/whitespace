@@ -305,6 +305,14 @@ export const operationTable = {
       }
     }
   },
+  "/notifications/mine": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/posts/by-account/{account}": {
     "get": {
       "signed": false,

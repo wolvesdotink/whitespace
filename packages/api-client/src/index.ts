@@ -21,6 +21,8 @@ export {
   type ModerationProblemCode,
   mediaProblemCodes,
   moderationProblemCodes,
+  type NotificationProblemCode,
+  notificationProblemCodes,
   type OpsProblemCode,
   opsProblemCodes,
   type PostProblemCode,
