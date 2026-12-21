@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 use tower::ServiceExt;
 use ws_core::{
     AppState, ModuleRegistry, Permission, StaffId, StaffRequestVerifier, UnverifiedRequest,
@@ -53,6 +54,12 @@ struct Provider {
 }
 
 async fn provider(answers: Vec<Vec<u8>>) -> Provider {
+    gated(answers, Arc::new(Semaphore::new(Semaphore::MAX_PERMITS))).await
+}
+
+/// A stand-in that answers each connection only once `gate` has a permit,
+/// and is silent until then.
+async fn gated(answers: Vec<Vec<u8>>, gate: Arc<Semaphore>) -> Provider {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     let asked = Arc::new(AtomicUsize::new(0));
@@ -70,6 +77,7 @@ async fn provider(answers: Vec<Vec<u8>>) -> Provider {
                 }
                 head.push(byte[0]);
             }
+            let _open = gate.acquire().await.unwrap();
             if let Some(answer) = answers.next() {
                 let _ = socket.write_all(&answer).await;
             }
@@ -256,6 +264,52 @@ async fn an_operator_and_an_owner_get_the_servers_from_one_read(pool: PgPool) {
         provider.asked.load(Ordering::SeqCst),
         1,
         "one read serves both"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn callers_who_go_away_cancel_no_read(pool: PgPool) {
+    let hub = hub(&pool).await;
+    let owner = owner(&pool).await;
+    let operator = member(&hub, &owner, "operator").await;
+    let gate = Arc::new(Semaphore::new(0));
+    let list = page(1, None, 1, vec![server(5, "off", json!({}))]);
+    let provider = gated(vec![list], Arc::clone(&gate)).await;
+    let ops = ops(&pool, &provider);
+    let call = || {
+        let ops = ops.clone();
+        let signature = sign(&operator.0, operator.1, "GET", "/ops/servers", b"");
+        tokio::spawn(async move {
+            let header = [("whitespace-signature", signature.as_str())];
+            send(&ops, "GET", "/ops/servers", &header, Vec::new()).await
+        })
+    };
+
+    let first = call();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while provider.asked.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the first caller never asked");
+        tokio::task::yield_now().await;
+    }
+    first.abort();
+    let second = call();
+    // Long enough for a second read to connect, were one started.
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline && provider.asked.load(Ordering::SeqCst) == 1 {
+        tokio::task::yield_now().await;
+    }
+    second.abort();
+    gate.add_permits(1);
+    let (status, _, body) = servers(&ops, (&operator.0, operator.1)).await;
+    assert_eq!(
+        (status, &body["servers"][0]["id"]),
+        (StatusCode::OK, &json!(5)),
+        "{body}"
+    );
+    assert_eq!(
+        provider.asked.load(Ordering::SeqCst),
+        1,
+        "one read for three callers"
     );
 }
 

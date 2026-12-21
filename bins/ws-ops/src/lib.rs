@@ -299,35 +299,47 @@ type Outcome = Result<Arc<ServerList>, ProviderError>;
 /// Reads the servers, one read at a time, and keeps the last outcome for
 /// [`FRESH_FOR`]. It sits in the state as an extension.
 struct Reader {
-    hetzner: Hetzner,
-    last: Mutex<Option<(Instant, Outcome)>>,
+    hetzner: Arc<Hetzner>,
+    last: Arc<Mutex<Option<(Instant, Outcome)>>>,
 }
 
 impl Reader {
     /// The outcome of a read at most [`FRESH_FOR`] old, and when the next
     /// read may ask the provider. Callers wait for a read in progress, so
     /// the provider sees one read at a time.
-    async fn read(&self) -> (Outcome, Option<Instant>) {
-        let mut last = self.last.lock().await;
+    ///
+    /// The read runs in a task of its own that holds the lock and stores
+    /// the outcome, so a caller who goes away cancels nothing and the next
+    /// caller gets that read's outcome. The crate bounds each call, so the
+    /// task ends; a panic in it releases the lock with nothing stored, and
+    /// the next caller reads again. The runtime drops the task when the
+    /// process ends.
+    async fn read(&self) -> Result<(Outcome, Option<Instant>), tokio::task::JoinError> {
+        let mut last = Arc::clone(&self.last).lock_owned().await;
         if let Some((at, outcome)) = &*last
             && at.elapsed() < FRESH_FOR
         {
-            return (outcome.clone(), at.checked_add(FRESH_FOR));
+            return Ok((outcome.clone(), at.checked_add(FRESH_FOR)));
         }
-        // The crate does not read again behind its caller's back. A list
-        // that changed between two pages is read once more at once: that
-        // is the answer the crate names, and the screen could do no better.
-        let outcome = match self.hetzner.servers().await {
-            Err(ProviderError::Changed) => self.hetzner.servers().await,
-            other => other,
-        }
-        .map(|servers| Arc::new(ServerList::from(servers)));
-        if let Err(err) = &outcome {
-            warn!(error = %err, "no list of servers");
-        }
-        let at = Instant::now();
-        *last = Some((at, outcome.clone()));
-        (outcome, at.checked_add(FRESH_FOR))
+        let hetzner = Arc::clone(&self.hetzner);
+        tokio::spawn(async move {
+            // The crate does not read again behind its caller's back. A
+            // list that changed between two pages is read once more at
+            // once: that is the answer the crate names, and the screen
+            // could do no better.
+            let outcome = match hetzner.servers().await {
+                Err(ProviderError::Changed) => hetzner.servers().await,
+                other => other,
+            }
+            .map(|servers| Arc::new(ServerList::from(servers)));
+            if let Err(err) = &outcome {
+                warn!(error = %err, "no list of servers");
+            }
+            let at = Instant::now();
+            *last = Some((at, outcome.clone()));
+            (outcome, at.checked_add(FRESH_FOR))
+        })
+        .await
     }
 }
 
@@ -352,8 +364,12 @@ async fn servers(
         return Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response();
     };
     let (error, next_read) = match reader.read().await {
-        (Ok(list), _) => return Json(&*list).into_response(),
-        (Err(error), next_read) => (error, next_read),
+        Ok((Ok(list), _)) => return Json(&*list).into_response(),
+        Ok((Err(error), next_read)) => (error, next_read),
+        Err(err) => {
+            error!(error = %err, "the read of servers failed");
+            return Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response();
+        }
     };
     let code = Code::of(error);
     let mut response = Problem::new(StatusCode::BAD_GATEWAY)
@@ -403,8 +419,8 @@ pub fn state(pool: PgPool, audience: Audience, hetzner: Hetzner) -> AppState {
     AppState::new(pool)
         .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
         .with_extension(Reader {
-            hetzner,
-            last: Mutex::new(None),
+            hetzner: Arc::new(hetzner),
+            last: Arc::default(),
         })
 }
 
