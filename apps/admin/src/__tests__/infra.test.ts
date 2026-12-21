@@ -7,6 +7,7 @@ import {
 } from "@whitespace/api-client";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
+import { acceptedSaid, rebootable, rebootQuestion, refusedSaid } from "../infra/reboot";
 import {
   type InfraRefusal,
   infraRefusalOf,
@@ -15,7 +16,6 @@ import {
   serverLines,
   statusWord,
 } from "../infra/servers";
-import { acceptedSaid, rebootable, rebootQuestion, refusedSaid } from "../infra/reboot";
 
 const intl = {
   en: createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en }),

@@ -12,6 +12,13 @@ import { type Pressable, View } from "react-native";
 import { useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
 import {
+  acceptedSaid,
+  type RebootSaid,
+  rebootable,
+  rebootQuestion,
+  refusedSaid,
+} from "../infra/reboot";
+import {
   type InfraRefusal,
   infraRefusalOf,
   type OpsServer,
@@ -19,13 +26,6 @@ import {
   serverLines,
   statusWord,
 } from "../infra/servers";
-import {
-  acceptedSaid,
-  type RebootSaid,
-  rebootable,
-  rebootQuestion,
-  refusedSaid,
-} from "../infra/reboot";
 import { plain } from "../moderation/words";
 import { Heading } from "../screens/Heading";
 import { readsMeAgain } from "../staff/refusal";
@@ -209,8 +209,8 @@ function Reboot({
     const { said } = stage;
     return (
       <View style={{ gap: theme.space.sm, marginTop: theme.space.sm }}>
-        {said !== null && said.alert && <Notice text={t(said.sentence)} />}
-        {said !== null && !said.alert && <Text>{t(said.sentence)}</Text>}
+        {said !== null &&
+          (said.alert ? <Notice text={t(said.sentence)} /> : <Text>{t(said.sentence)}</Text>)}
         {said?.retryAt != null && (
           <Text>
             {t("infra.reboot.retry_at", {
