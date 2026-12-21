@@ -46,6 +46,18 @@ it.each<[string, Record<string, unknown> | null, MessageId, string | null]>([
     "notifications.unknown",
     null,
   ],
+  [
+    "a removed comment",
+    { kind: "comment_removed", case_id: CASE },
+    "notifications.commentRemoved",
+    "/decisions",
+  ],
+  [
+    "a removed comment with a member it does not know",
+    { kind: "comment_removed", case_id: CASE, comment_id: "c" },
+    "notifications.unknown",
+    null,
+  ],
   ["a notification that says nothing of what it is about", null, "notifications.unknown", null],
 ])("an entry for %s says what its kind and members allow", (_, about, sentence, href) => {
   const words = notificationSentence(notification(1, about));

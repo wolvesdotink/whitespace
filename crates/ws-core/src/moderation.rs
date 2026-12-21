@@ -1,6 +1,6 @@
 //! The events of the moderation module that other modules consume.
 //!
-//! [`PostRemoved`] and [`ReportDecided`] live here, like
+//! [`PostRemoved`], [`CommentRemoved`] and [`ReportDecided`] live here, like
 //! [`PostDeleted`](crate::PostDeleted), so that the posts and
 //! notifications modules can subscribe to them without depending on the
 //! moderation module.
@@ -58,6 +58,41 @@ impl Event for PostRemoved {
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `moderation.comment_removed`: a moderator decided in the case
+/// `case_id` that a comment of `writer` is no longer shown.
+///
+/// The moderation module publishes it in the transaction that records the
+/// decision and withholds the comment through
+/// [`PublishedComments::withhold`](crate::PublishedComments::withhold), so
+/// the event exists if and only if a decision withheld a comment. It
+/// names nothing else of the comment: the writer reads the statement with
+/// this case id at `GET /moderation/statements`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentRemoved {
+    /// The case id, as 32 lowercase hex digits.
+    pub case_id: String,
+    /// The comment's writer, as 32 lowercase hex digits.
+    pub writer: String,
+}
+
+impl CommentRemoved {
+    /// The case id, or `None` if the payload does not hold one.
+    pub fn case(&self) -> Option<[u8; 16]> {
+        // 16 bytes in 32 hex digits, the form of an account id.
+        crate::usage::parse_account(&self.case_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for CommentRemoved {
+    const TOPIC: &'static str = "moderation.comment_removed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.writer)
             .into_iter()
             .collect()
     }

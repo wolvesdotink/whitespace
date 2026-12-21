@@ -2,7 +2,7 @@
 // hub's answers, so the logic has cases of its own without a browser.
 
 import type { components } from "@whitespace/api-client";
-import type { PostBlock, PostRead } from "@whitespace/crypto";
+import type { CaseCommentRead, PostBlock, PostRead, PublishedComment } from "@whitespace/crypto";
 import { ADMIN_MESSAGES, type AdminMessageId } from "@whitespace/i18n/admin";
 import type { IntlShape } from "react-intl";
 import { type Refusal, refusalOf } from "../staff/refusal";
@@ -77,7 +77,7 @@ export function postNotice(
     case "verified":
       return null;
     case "not_found":
-      return NOT_SERVED.post[notServed(decision, reversed)];
+      return NOT_SERVED[notServed(decision, reversed)];
     case "unverified":
       return "case.post_unverified";
     case "failed":
@@ -86,28 +86,46 @@ export function postNotice(
 }
 
 /**
- * The sentence for a comment the post's list does not hold. The list
- * leaves a withheld comment out as it leaves out a deleted or hidden one,
- * and this version does not use the hub's staff read of a case's comment
- * yet, so the page cannot show one; only the case's decision tells the
- * causes apart.
+ * What the page shows of the reported comment, from the hub's staff read
+ * of it: its text with the hub's state, or why it shows none. The state is
+ * read as a string, see `wordFor`: a later hub may add states.
  */
-export function commentAbsent(decision: Decision | null, reversed: boolean): AdminMessageId {
-  return NOT_SERVED.comment[notServed(decision, reversed)];
+export type CommentShown =
+  | { readonly kind: "text"; readonly comment: PublishedComment; readonly state: string }
+  | { readonly kind: "gone" }
+  | { readonly kind: "unverified" }
+  | { readonly kind: "failed"; readonly refusal: Refusal };
+
+export function commentShown(read: CaseCommentRead): CommentShown {
+  if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
+  const state: string = read.state;
+  if (state === "gone") return { kind: "gone" };
+  return read.comment === null
+    ? { kind: "unverified" }
+    : { kind: "text", comment: read.comment, state };
+}
+
+/** The sentence the page shows with the comment's text, or in its place. */
+export function commentSentence(
+  shown: CommentShown,
+): readonly [AdminMessageId | Refusal, Record<string, string>] {
+  switch (shown.kind) {
+    case "text":
+      return ["case.comment_state", { state: shown.state }];
+    case "gone":
+      return ["case.comment_absent", {}];
+    case "unverified":
+      return ["case.comment_unverified", {}];
+    case "failed":
+      return [shown.refusal, {}];
+  }
 }
 
 const NOT_SERVED = {
-  post: {
-    withheld: "case.post_withheld",
-    removed: "case.post_removed",
-    other: "case.post_not_found",
-  },
-  comment: {
-    withheld: "case.comment_withheld",
-    removed: "case.comment_removed",
-    other: "case.comment_absent",
-  },
-} as const satisfies Record<Kind, Record<string, AdminMessageId>>;
+  withheld: "case.post_withheld",
+  removed: "case.post_removed",
+  other: "case.post_not_found",
+} as const satisfies Record<string, AdminMessageId>;
 
 /**
  * Why the hub does not serve the content, as far as the case tells:

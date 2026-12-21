@@ -10,8 +10,8 @@
 //!
 //! A moderator decides a case once: no action, or the content is no
 //! longer shown. The decision closes the case, and its staff log entry and,
-//! for a removal of a post, the event [`ws_core::PostRemoved`] commit with
-//! it. A removal withholds the post through
+//! for a removal, the event [`ws_core::PostRemoved`] or
+//! [`ws_core::CommentRemoved`] commit with it. A removal withholds the post through
 //! [`ws_core::PublishedPosts::withhold`], or the comment through
 //! [`ws_core::PublishedComments::withhold`], in the decision's
 //! transaction.
