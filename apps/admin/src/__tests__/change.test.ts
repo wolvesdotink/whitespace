@@ -211,10 +211,14 @@ test.each<[string, ApiError, Sent, Change?]>([
 // The hub answers `key_unavailable` both for another member's key and for
 // a revoked one; the list read before the question tells which, if it holds the key.
 test.each([
-  ["a revoked key of this member", [holder([], [key(KEY, 5)])], "keys.error.revoked"],
   [
-    "a key of a revoked member",
-    [{ ...holder([], [key(KEY)]), revoked_at: 5 }],
+    "another member's revoked key",
+    [{ ...holder([], [key(KEY, 5)]), staff: ME }],
+    "keys.error.revoked",
+  ],
+  [
+    "a key of another member who was revoked",
+    [{ ...holder([], [key(KEY)]), staff: ME, revoked_at: 5 }],
     "keys.error.revoked",
   ],
   [
