@@ -1,22 +1,25 @@
 // A page of the statements of reasons about this account's content, each
-// with the removed post it is about, read and verified with the page.
+// with the removed post or comment it is about, read and checked with the
+// page.
 
-import type { AccountApi, Outcome, Post, Statement } from "../session/controller";
+import type { AccountApi, Outcome, Post, Statement, WithheldComment } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { inBatches } from "../state/accountStores";
-import type { Page } from "../state/pagedList";
-import { removedPost } from "./sentences";
+import { newestFirst, type Page } from "../state/pagedList";
+import { removedContent } from "./sentences";
 
-/** The post a statement is about, as far as this device could read it. */
-export type PostOfStatement =
+/** The content a statement is about, as far as this device could read it. */
+export type ContentOfStatement =
   /** Verified, not verified or not shown by this version, as `Post` says. */
-  | { readonly kind: "read"; readonly post: Post; readonly delisted: readonly string[] }
+  | { readonly kind: "post"; readonly post: Post; readonly delisted: readonly string[] }
+  /** Opened with this device's key or not, as `WithheldComment` says. */
+  | { readonly kind: "comment"; readonly comment: WithheldComment }
   /** The hub no longer serves it, or has no route for it. The statement stands. */
   | { readonly kind: "gone" }
   | { readonly kind: "failed"; readonly problem: Problem }
   /**
    * Nothing to read: the statement names content of a kind this version
-   * cannot read, or a removal that was reversed, whose post the hub no
+   * cannot read, or a removal that was reversed, whose content the hub no
    * longer serves as withheld (moderation protocol section 8.4).
    */
   | { readonly kind: "none" };
@@ -25,49 +28,73 @@ export type StatementEntry = {
   /** The case id. */
   readonly id: string;
   readonly statement: Statement;
-  readonly post: PostOfStatement;
+  readonly content: ContentOfStatement;
 };
 
 /**
- * How many posts one page reads at once. The hub's `account_read` budget
- * (root README, "Rate limits") lets an account send 120 at once and two a
- * second after, shared with every other read of its own records.
+ * How many posts and comments one page reads at once. The hub's
+ * `account_read` budget (root README, "Rate limits") lets an account send
+ * 120 at once and two a second after, shared with every other read of its
+ * own records.
  */
 const READS_AT_ONCE = 4;
 
-function postIdOf(statement: Statement): string | null {
-  const withheld = removedPost(statement) && (statement.reversed_at ?? null) === null;
-  return withheld ? statement.content.post_id : null;
+/** The withheld content a statement names, to read. */
+type Withheld = { readonly kind: "post" | "comment"; readonly id: string };
+
+/** What a statement names to read; null for none. */
+function withheldOf(statement: Statement): Withheld | null {
+  if ((statement.reversed_at ?? null) !== null) return null;
+  const kind = removedContent(statement);
+  if (kind === null) return null;
+  const id = kind === "post" ? statement.content.post_id : statement.content.comment_id;
+  return id == null ? null : { kind, id };
 }
 
-/** Reads one page of statements, then the post of each, a few at once. */
+const keyOf = ({ kind, id }: Withheld) => `${kind}:${id}`;
+
+async function readWithheld(api: AccountApi, { kind, id }: Withheld): Promise<ContentOfStatement> {
+  const read = kind === "post" ? await api.readWithheldPost(id) : await api.readWithheldComment(id);
+  if (!read.ok) return { kind: "failed", problem: read.problem };
+  if (read.value === null) return { kind: "gone" };
+  return "kind" in read.value
+    ? { kind: "comment", comment: read.value }
+    : { kind: "post", ...read.value };
+}
+
+/**
+ * Reads one page of statements about posts and about comments, as one list
+ * in the hub's order, newest first and by case id within a second; then
+ * the content of each that is still withheld, a few at once.
+ */
 export async function readStatementsPage(
   api: AccountApi,
   cursor: string | null,
 ): Promise<Outcome<Page<StatementEntry>>> {
   const answer = await api.readStatements(cursor);
   if (!answer.ok) return answer;
-  const { statements, nextCursor } = answer.value;
-  const posts = new Map<string, PostOfStatement>();
-  const ids = statements.flatMap((statement) => postIdOf(statement) ?? []);
-  await inBatches([...new Set(ids)], READS_AT_ONCE, async (postId) => {
-    const read = await api.readWithheldPost(postId);
-    posts.set(
-      postId,
-      !read.ok
-        ? { kind: "failed", problem: read.problem }
-        : read.value === null
-          ? { kind: "gone" }
-          : { kind: "read", ...read.value },
-    );
+  const { statements, commentStatements, nextCursor } = answer.value;
+  const merged = newestFirst(
+    [statements, commentStatements],
+    (statement) => statement.decided_at,
+    (statement) => statement.case_id,
+  );
+  const toRead = new Map<string, Withheld>();
+  for (const statement of merged) {
+    const withheld = withheldOf(statement);
+    if (withheld !== null) toRead.set(keyOf(withheld), withheld);
+  }
+  const contents = new Map<string, ContentOfStatement>();
+  await inBatches([...toRead], READS_AT_ONCE, async ([key, withheld]) => {
+    contents.set(key, await readWithheld(api, withheld));
   });
-  const items = statements.map((statement): StatementEntry => {
-    const postId = postIdOf(statement);
-    const post: PostOfStatement =
-      postId === null
+  const items = merged.map((statement): StatementEntry => {
+    const withheld = withheldOf(statement);
+    const content: ContentOfStatement =
+      withheld === null
         ? { kind: "none" }
-        : (posts.get(postId) ?? { kind: "failed", problem: { kind: "unexpected" } });
-    return { id: statement.case_id, statement, post };
+        : (contents.get(keyOf(withheld)) ?? { kind: "failed", problem: { kind: "unexpected" } });
+    return { id: statement.case_id, statement, content };
   });
   return { ok: true, value: { items, nextCursor } };
 }

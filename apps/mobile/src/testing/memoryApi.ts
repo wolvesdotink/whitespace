@@ -36,9 +36,11 @@ import {
   type PublicProfile,
   type ReportsPage,
   type Statement,
+  type StatementsPage,
   type Story,
   type StoryRowAccount,
   storyStopsAt,
+  type WithheldComment,
   type WithheldPost,
 } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -137,10 +139,12 @@ export type World = {
   stories: Map<string, Story[]>;
   /** The time `storyTime` answers, in seconds; the test moves it. */
   time: number;
-  /** The statements of reasons about the own account's posts, newest first. */
+  /** The statements of reasons about the own account's posts and comments, newest first. */
   statements: Statement[];
   /** The own posts a decision withheld, by post id; one missing here reads as gone. */
   withheld: Map<string, WithheldPost>;
+  /** The own comments a decision withheld, by comment id; one missing here reads as gone. */
+  withheldComments: Map<string, WithheldComment>;
   /** The own account's reports of posts and of comments with their decisions, newest first. */
   reports: OwnReport[];
   /** The own account's notifications, newest first. */
@@ -239,6 +243,7 @@ export function memoryApi(
     time: world.time ?? 1_800_000_000,
     statements: world.statements ?? [],
     withheld: world.withheld ?? new Map(),
+    withheldComments: world.withheldComments ?? new Map(),
     reports: world.reports ?? [],
     notifications: world.notifications ?? [],
   };
@@ -328,12 +333,19 @@ export function memoryApi(
     },
     readStatements: async (cursor) => {
       requests.push("GET /moderation/statements");
-      const answer = queued<{ statements: Statement[]; nextCursor: string | null }>(
-        "readStatements",
-      );
+      const answer = queued<StatementsPage>("readStatements");
       if (answer !== undefined) return answer;
+      // As the hub: one page of both, then split by what was removed.
       const { items, nextCursor } = page(state.statements, cursor);
-      return { ok: true, value: { statements: items, nextCursor } };
+      const ofComment = (statement: Statement) => statement.content.kind === "comment";
+      return {
+        ok: true,
+        value: {
+          statements: items.filter((statement) => !ofComment(statement)),
+          commentStatements: items.filter(ofComment),
+          nextCursor,
+        },
+      };
     },
     readReports: async (cursor) => {
       requests.push("GET /moderation/reports");
@@ -384,6 +396,12 @@ export function memoryApi(
       const answer = queued<WithheldPost | null>("readWithheldPost");
       if (answer !== undefined) return answer;
       return { ok: true, value: state.withheld.get(postId) ?? null };
+    },
+    readWithheldComment: async (commentId) => {
+      requests.push(`GET /comments/withheld/${commentId}`);
+      const answer = queued<WithheldComment | null>("readWithheldComment");
+      if (answer !== undefined) return answer;
+      return { ok: true, value: state.withheldComments.get(commentId) ?? null };
     },
     readPostsOf: async (account, cursor) => {
       requests.push(`GET /posts/by-account/${account}`);
