@@ -14,9 +14,9 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountDeleted, AccountStanding, AppState, Caller, CommentRemoved, ComplaintDecided, Dispatcher,
-    DispatcherConfig, Event, LookupFuture, ModuleRegistry, PostRemoved, Problem, ReportDecided,
-    RequestVerifier, Standing, UnverifiedRequest, VerifyFuture,
+    AccountDeleted, AccountStanding, AppState, Caller, CommentRemoved, ComplaintDecided,
+    Dispatcher, DispatcherConfig, Event, LookupFuture, ModuleRegistry, PostRemoved, Problem,
+    ReportDecided, RequestVerifier, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_notifications::Notifications;
 use ws_protocol::{AccountId, KeyId};
