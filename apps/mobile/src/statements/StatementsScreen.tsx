@@ -1,17 +1,15 @@
-import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
-import { useRouter } from "expo-router";
-import { useEffect } from "react";
-import { type IntlShape, useIntl } from "react-intl";
-import { ActionScreen } from "../components/ActionScreen";
+import { Panel, Text } from "@whitespace/ui";
+import { useIntl } from "react-intl";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { languageName } from "../compose/rules";
 import { isolate } from "../i18n/isolate";
 import type { AccountApi } from "../session/controller";
-import { storesFor, useSnapshot } from "../state/accountStores";
+import { storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
 import { Complaint } from "./Complaint";
+import { DecisionsPage, type DecisionsWords, say } from "./DecisionsPage";
 import type { PostOfStatement, StatementEntry } from "./read";
-import { type Line, statementText } from "./sentences";
+import { statementText } from "./sentences";
 
 /**
  * The language of text whose language the app does not know, such as a
@@ -25,78 +23,22 @@ function languageOf(language: string | null): Record<string, unknown> {
   return language === null ? UNKNOWN_LANGUAGE : { lang: language };
 }
 
-function say(intl: IntlShape, line: Line): string {
-  return intl.formatMessage({ id: line.id }, line.values);
-}
+const WORDS: DecisionsWords = {
+  title: "statements.title",
+  intro: "statements.intro",
+  loading: "statements.loading",
+  empty: "statements.empty",
+  more: "statements.more",
+  loadingMore: "statements.loadingMore",
+};
 
-/**
- * The statements of reasons about the account's posts, newest first, each
- * with its post and the ways to contest it. The list is read again each
- * time the page opens.
- */
+/** The statements of reasons about the account's posts, each with its post and the redress. */
 export function StatementsScreen({ api }: { api: AccountApi }) {
-  const intl = useIntl();
-  const router = useRouter();
   const list = storesFor(api).statements;
-  const snapshot = useSnapshot(list);
-  useEffect(() => {
-    void list.refresh();
-  }, [list]);
-  const { first, items, more } = snapshot;
   return (
-    <ActionScreen testID="statements">
-      <IconButton
-        icon="back"
-        label={intl.formatMessage({ id: "common.back" })}
-        onPress={() => (router.canGoBack() ? router.back() : router.replace("/account"))}
-      />
-      <Text variant="title" level={1}>
-        {intl.formatMessage({ id: "statements.title" })}
-      </Text>
-      <Text>{intl.formatMessage({ id: "statements.intro" })}</Text>
-      {(first.kind === "idle" || first.kind === "loading") && (
-        <Text tone="muted" aria-live="polite">
-          {intl.formatMessage({ id: "statements.loading" })}
-        </Text>
-      )}
-      {first.kind === "error" && (
-        <ProblemNotice
-          problem={first.problem}
-          action={{
-            label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: () => void list.refresh(),
-          }}
-        />
-      )}
-      {first.kind === "ready" && items.length === 0 && (
-        <Text testID="statements-empty">{intl.formatMessage({ id: "statements.empty" })}</Text>
-      )}
-      {items.map((entry) => (
-        <StatementPanel key={entry.id} api={api} entry={entry} list={list} />
-      ))}
-      {more.kind === "idle" && (
-        <PillButton
-          label={intl.formatMessage({ id: "statements.more" })}
-          onPress={() => void list.loadMore()}
-          disabled={snapshot.refreshing}
-        />
-      )}
-      {more.kind === "loading" && (
-        <Text tone="muted" aria-live="polite">
-          {intl.formatMessage({ id: "statements.loadingMore" })}
-        </Text>
-      )}
-      {more.kind === "error" && (
-        <ProblemNotice
-          problem={more.problem}
-          action={{
-            label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: () => void list.loadMore(),
-            disabled: snapshot.refreshing,
-          }}
-        />
-      )}
-    </ActionScreen>
+    <DecisionsPage list={list} words={WORDS} testID="statements">
+      {(entry) => <StatementPanel key={entry.id} api={api} entry={entry} list={list} />}
+    </DecisionsPage>
   );
 }
 
@@ -141,8 +83,15 @@ function StatementPanel({
       </Text>
       <Complaint
         api={api}
-        entry={entry}
-        list={list}
+        about={{ case_id: entry.id }}
+        complaint={entry.statement.complaint}
+        decidedAt={entry.statement.decided_at}
+        onLodged={(complaint) =>
+          list.update(entry.id, (current) => ({
+            ...current,
+            statement: { ...current.statement, complaint },
+          }))
+        }
         sentence={text.complaint === null ? null : say(intl, text.complaint)}
       />
       {text.redress.map((line) => (

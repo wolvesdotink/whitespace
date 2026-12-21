@@ -19,6 +19,7 @@ import FollowingScreen from "../app/following";
 import LikersScreen from "../app/likes/[post]";
 import CostsScreen from "../app/platform-costs";
 import CommentsScreen from "../app/post-comments/[post]";
+import ReportsScreen from "../app/reports";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
 
@@ -41,6 +42,7 @@ export const ROUTES = {
   "platform-costs": CostsScreen,
   "export-data": ExportDataScreen,
   decisions: DecisionsScreen,
+  reports: ReportsScreen,
   "delete-account": DeleteAccountScreen,
   welcome: WelcomeScreen,
   "+not-found": NotFoundScreen,

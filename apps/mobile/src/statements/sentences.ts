@@ -6,6 +6,7 @@ import type { components } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
 import { isolate } from "../i18n/isolate";
 import type { Statement } from "../session/controller";
+import type { ComplaintState } from "./complaint";
 
 type Rule = components["schemas"]["ReportCategory"];
 
@@ -65,17 +66,29 @@ function isRule(value: string): value is Rule {
   return Object.hasOwn(RULES, value);
 }
 
-/** The time of a decision, in seconds since the Unix epoch, as a date to format. */
-function dateOf(seconds: number): Date {
+/**
+ * The ways to contest a decision outside the platform, for the author and
+ * the reporter alike. Article 21 and the courts are the same for every
+ * decision, and the hub sends nothing for them (moderation protocol
+ * sections 6, letter f, and 7).
+ */
+export const REDRESS: readonly Line[] = [
+  { id: "statements.disputeBody" },
+  { id: "statements.courts" },
+];
+
+/** A time in seconds since the Unix epoch, as a date to format. */
+export function dateOf(seconds: number): Date {
   return new Date(seconds * 1000);
 }
 
 /**
  * Where a complaint to the platform stands, in the words section 8.2 of
  * the moderation protocol allows: no last day, no promise of when or how
- * it is decided. Null for a state this version has no words for.
+ * it is decided. Null for a state this version has no words for. The one
+ * place for these words, for the author and the reporter alike.
  */
-function complaintLine(complaint: Statement["complaint"]): Line | null {
+export function complaintLine(complaint: ComplaintState): Line | null {
   // Read as a string: a newer hub may send a state the generated types do not name.
   const state: string = complaint.state;
   if (complaint.state === "lodged") {
@@ -128,15 +141,12 @@ export function statementText(statement: Statement): StatementText {
   }
   const complaint = complaintLine(statement.complaint);
   known.push(complaint !== null);
-  // Article 21 and the courts are the same for every decision, and the
-  // hub sends nothing for them (moderation protocol section 6, letter f).
-  const redress: Line[] = [{ id: "statements.disputeBody" }, { id: "statements.courts" }];
   return {
     decision,
     explanation: statement.explanation,
     facts,
     complaint,
-    redress,
+    redress: REDRESS,
     complete: known.every(Boolean),
   };
 }
