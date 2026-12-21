@@ -57,6 +57,14 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map([
     },
   ],
   [
+    "comment_removed",
+    {
+      members: new Set(["kind", "case_id"]),
+      sentence: "notifications.commentRemoved",
+      link: { label: "statements.link", href: "/decisions" },
+    },
+  ],
+  [
     "report_decided",
     {
       members: new Set(["kind", "report_id"]),

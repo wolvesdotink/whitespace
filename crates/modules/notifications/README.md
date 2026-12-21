@@ -82,4 +82,4 @@ The plan's principle "No pull-back mechanics" limits what this module may ever h
 
 ## Not here
 
-Each is a later change: the phone app's sentence for `comment_removed`, which this version shows as something it cannot show, with no link; push to a device; a mark for something new outside the app's account page; email; a daily digest; settings per kind; the kinds for a complaint's outcome and for a reversal to the author, the writer and the reporters, which each need an event of the moderation module that does not exist yet; filling in the decisions made before `report_decided` existed; likes, comments, follows and messages.
+Each is a later change: push to a device; a mark for something new outside the app's account page; email; a daily digest; settings per kind; the kinds for a complaint's outcome and for a reversal to the author, the writer and the reporters, which each need an event of the moderation module that does not exist yet; filling in the decisions made before `report_decided` existed; likes, comments, follows and messages.
