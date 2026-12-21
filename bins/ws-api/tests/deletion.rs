@@ -707,8 +707,19 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         )],
         platform: Vec::new(),
     };
+    // A moderator's removal of a post, which notifies its author. The post
+    // id names no post, so no other module changes.
+    let removal = ws_core::PostRemoved {
+        case_id: "0c".repeat(16),
+        post_id: "00".repeat(33),
+        account: hex(gone.account.as_bytes()),
+        delist_media: false,
+    };
     let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
     ws_core::publish(&mut tx, &usage)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    ws_core::publish(&mut tx, &removal)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
@@ -747,7 +758,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "costs",
             "comments",
             "stories",
-            "moderation"
+            "moderation",
+            "notifications"
         ])
     );
     let end = &lines[lines.len() - 1];
@@ -782,6 +794,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("stories", "story"),
         ("stories", "deleted_story"),
         ("moderation", "report"),
+        ("notifications", "notification"),
     ]
     .into_iter()
     .map(|(section, kind)| (section.to_owned(), kind.to_owned()))
@@ -804,6 +817,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "comments",
             "stories",
             "moderation",
+            "notifications",
         ]
         .iter()
         .position(|s| *s == section)

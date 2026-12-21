@@ -1052,6 +1052,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notifications/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's notifications.
+         * @description Newest first, 50 a page: what was done to the caller or decided about
+         *     them, each a pointer to where they read it. Today one kind,
+         *     `post_removed`. Pass `cursor` from the last page for the next. Pass
+         *     `newer_than`, the highest `id` the device has shown, to get only the
+         *     newer ones. The hub keeps no record of what the caller read, and
+         *     reading writes nothing.
+         */
+        get: operations["list_own"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/by-account/{account}": {
         parameters: {
             query?: never;
@@ -1819,6 +1844,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description What a notification points to. `kind` names what happened, and the
+         *     other members, which each kind names for itself, the ids to follow.
+         */
+        About: {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
+            kind: "post_removed";
+        };
         /**
          * @description The answer to an account creation: which account was created, with
          *     which root key and which first device key.
@@ -3062,6 +3097,33 @@ export interface components {
              *     34 of docs/protocol/stories.md, in base64url without padding.
              */
             story: string;
+        };
+        /** @description One notification of the caller. */
+        Notification: {
+            /** @description What it points to. */
+            about: components["schemas"]["About"];
+            /**
+             * Format: int64
+             * @description The notification's id, which grows with each notification of the
+             *     caller, so a newer one has a higher id. Pass the highest a device
+             *     has shown as `newer_than`.
+             */
+            id: number;
+            /**
+             * Format: int64
+             * @description When it happened, in seconds since the Unix epoch.
+             */
+            made_at: number;
+        };
+        /** @description A page of the caller's notifications. */
+        NotificationList: {
+            /**
+             * @description The cursor of the next page, or null on the last page. Treat it as
+             *     opaque.
+             */
+            next_cursor?: string | null;
+            /** @description The notifications, newest first. */
+            notifications: components["schemas"]["Notification"][];
         };
         /** @description One object of a manifest, from the manifest the hub verified. */
         ObjectView: {
@@ -6761,6 +6823,58 @@ export interface operations {
                 };
             };
             /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_own: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+                /** @description Only notifications with a higher `id` than this one. */
+                newer_than?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the caller's notifications, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationList"];
+                };
+            };
+            /** @description `malformed`: more than one `cursor` or `newer_than`. `invalid_cursor`: either is not an id. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;
