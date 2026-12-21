@@ -1383,6 +1383,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/profiles/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search profiles by handle or display name.
+         * @description A profile matches when its handle starts with the query or every word
+         *     of the query starts a word of the display name, without regard to
+         *     case. The query is at least 2 characters. A deleted account's profile
+         *     is never in the results.
+         *
+         *     The route is unsigned: the hub does not learn who searched. It writes
+         *     nothing: no search history, no count. The request log records only
+         *     the route template `/profiles/search`, not the query string.
+         */
+        get: operations["search_profiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/profiles/{handle}": {
         parameters: {
             query?: never;
@@ -3870,6 +3897,18 @@ export interface components {
          *     decapsulation key.
          */
         SealedExportBytes: string;
+        /** @description A page of search results. */
+        SearchPage: {
+            /**
+             * @description The cursor of the next page, or null on the last page. Treat it as
+             *     opaque.
+             */
+            next_cursor?: string | null;
+            /** @description The profiles that match, in the requested order. */
+            profiles: components["schemas"]["ProfileView"][];
+            /** @description How the results are sorted, as a sentence a person can read. */
+            rule: string;
+        };
         /**
          * @description What a staff action did: the closed set of action names of the staff
          *     log. A module that logs a new kind of action adds it here.
@@ -8002,6 +8041,57 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search_profiles: {
+        parameters: {
+            query: {
+                /** @description The search query, 2 to 100 characters. */
+                q: string;
+                /** @description The sort order: `newest` (default) or `handle`. */
+                sort?: string;
+                /** @description The cursor of the next page, from a previous answer. */
+                cursor?: string;
+                /** @description How many profiles per page, 1 to 50, default 20. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matching profiles. */
+            200: {
+                headers: {
+                    /** @description `public, no-cache` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchPage"];
+                };
+            };
+            /** @description `query_too_short`: the query has fewer than 2 characters. `invalid_sort`: the sort parameter is not `newest` or `handle`. `invalid_cursor`: the cursor does not parse or belongs to another sort. `invalid_limit`: limit is not a whole number from 1 to 50. `malformed`: the query string has a parameter this endpoint does not take, or one twice, or `q` is missing. */
+            400: {
+                headers: {
+                    /** @description `public, max-age=60` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
