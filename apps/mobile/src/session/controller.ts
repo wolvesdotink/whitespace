@@ -110,7 +110,10 @@ export type PostsPage = {
  */
 export type Statement = components["schemas"]["Statement"];
 
-/** A report of a post, as `POST /moderation/reports` takes it (moderation protocol section 1). */
+/**
+ * A report of a post, or with `comment_id` of a comment under it, as
+ * `POST /moderation/reports` takes it (moderation protocol section 1).
+ */
 export type NewReport = components["schemas"]["NewReport"];
 
 /**
@@ -136,7 +139,10 @@ export type StatementsPage = {
 export type OwnReport = components["schemas"]["OwnReport"];
 
 export type ReportsPage = {
+  /** The reports of posts, newest first. */
   readonly reports: readonly OwnReport[];
+  /** The reports of comments on the same page, newest first, each with `comment_id`. */
+  readonly commentReports: readonly OwnReport[];
   readonly nextCursor: string | null;
 };
 
@@ -366,10 +372,11 @@ export interface AccountApi {
    */
   lodgeComplaint(about: ComplaintAbout, explanation: string): Promise<Outcome<ComplaintReceived>>;
   /**
-   * Reports a post. The hub answers a repeat while the post's case is open
-   * with the first report, so sending the same again after a lost answer
-   * changes nothing. A post id that is not one gets the answer of a post
-   * that is gone without a request. Signed.
+   * Reports a post, or a comment under it. The hub answers a repeat while
+   * the case is open with the first report, so sending the same again
+   * after a lost answer changes nothing. A post id or comment id that is
+   * not one gets the answer of a post or comment that is gone without a
+   * request. Signed.
    */
   reportPost(report: NewReport): Promise<Outcome<ReportReceipt>>;
   /** One page of another account's posts, newest first. */
@@ -1652,8 +1659,11 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const { reports, next_cursor } = answer.data;
-        return { ok: true, value: { reports, nextCursor: next_cursor ?? null } };
+        const { reports, comment_reports, next_cursor } = answer.data;
+        return {
+          ok: true,
+          value: { reports, commentReports: comment_reports, nextCursor: next_cursor ?? null },
+        };
       },
       readNotifications: async ({ cursor, newerThan }) => {
         const answer = await hub.get("/notifications/mine", {
@@ -1681,6 +1691,11 @@ export class SessionController {
       },
       reportPost: async (report) => {
         if (!isPostId(report.post_id)) return { ok: false, problem: { kind: "post_gone" } };
+        // A comment id has the form of a post id (moderation protocol section 1).
+        const comment = report.comment_id ?? null;
+        if (comment !== null && !isPostId(comment)) {
+          return { ok: false, problem: { kind: "comment_gone" } };
+        }
         const answer = await hub.post("/moderation/reports", { body: report });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "report") };
         // As for a complaint: an answer without a day the page can show is unreadable.

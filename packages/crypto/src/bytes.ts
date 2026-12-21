@@ -33,3 +33,22 @@ export function toBase64Url(bytes: Uint8Array): string {
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
+
+/**
+ * The account an envelope of `structureType` names first in its payload,
+ * as a post and a comment do, read without any check, to know whose root
+ * key to pin: the envelope header (storage protocol section 6.2) is 42
+ * bytes, then the payload's version byte, then the account. `null` for
+ * bytes that are not such an envelope.
+ */
+export function claimedAccount(envelope: Uint8Array, structureType: number): string | null {
+  const magic = [0x77, 0x73, 0x73, 0x70];
+  if (
+    envelope.length < 59 ||
+    magic.some((byte, i) => envelope[i] !== byte) ||
+    envelope[5] !== structureType
+  ) {
+    return null;
+  }
+  return toHex(envelope.subarray(43, 59));
+}

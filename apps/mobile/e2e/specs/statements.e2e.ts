@@ -282,12 +282,8 @@ test("the account page marks a notification of a removal until the author opened
   // The page moved the remembered id: the hub holds nothing newer.
   await openApp(page, "/profile");
   const afterwards = recordHubRequests(page);
-  // The link shows before the hub answers: wait for the answer, then look.
-  const answered = page.waitForResponse((response) =>
-    response.url().endsWith("/notifications/mine?newer_than=1"),
-  );
+  // The link shows before the hub answers: `openAccount` waits for the answer.
   await openAccount(page);
-  await answered;
   await expect(link("notifications.link")).toBeVisible();
   expect(afterwards).toEqual([{ ...mine, path: "/notifications/mine?newer_than=1" }]);
 });

@@ -14,9 +14,12 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import {
   createAccount,
+  fromHex,
   loadCrypto,
   MemorySecretStore,
   StaffClient,
+  sendComment,
+  systemClock,
   type WhitespaceCrypto,
 } from "@whitespace/crypto";
 import { imageAuthor, type Picture } from "@whitespace/crypto/test-author";
@@ -54,6 +57,21 @@ export interface Admin {
     readonly postId: string;
     complain(explanation: string): Promise<string>;
     reporterComplains(explanation: string): Promise<string>;
+  }>;
+  /**
+   * A new account publishes a post of `text`, a second one writes a comment
+   * of `comment` under it, which the stand-in reviewer publishes, and a
+   * third reports the comment against the guideline. Answers the case it
+   * opened, the post's id and its author, and the comment's writer.
+   */
+  reportComment(
+    text: string,
+    comment: string,
+  ): Promise<{
+    readonly caseId: string;
+    readonly postId: string;
+    readonly author: string;
+    readonly writer: string;
   }>;
 }
 
@@ -167,7 +185,10 @@ export const test = base.extend<object, { admin: Admin }>({
     async ({}, use) => {
       const crypto = await loadCrypto();
       const ownerKey = crypto.generateStaffKey();
-      const hub = await startHub({ env: { WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText } });
+      // The stand-in reviewer publishes every comment, for the comment case.
+      const hub = await startHub({
+        env: { WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText, WS_TEST_HUB_REVIEWER: "pass" },
+      });
       try {
         const ownerId = hub.firstOwner;
         if (ownerId === null) throw new Error("The test hub enrolled no first owner.");
@@ -236,7 +257,50 @@ export const test = base.extend<object, { admin: Admin }>({
                 lodge(reporter.client, { report_id: reportId }, explanation),
             };
           };
-          await use({ owner, ownerId, opsUrl: ops.url, stack, report });
+          const reportComment: Admin["reportComment"] = async (text, words) => {
+            const handle = `author${randomBytes(4).toString("hex")}`;
+            const author = await imageAuthor(crypto, hub, { handle, name: "Post author" });
+            const published = await author.publish(text, []);
+            if (published.kind !== "published") throw new Error(`publish: ${published.kind}`);
+            const { postId } = published;
+            const writer = await account(crypto, hub);
+            const comment = writer.session.signComment(fromHex(postId), words, {
+              language: "en",
+              createdAt: systemClock(),
+            });
+            const sent = await sendComment({ client: writer.client, comment });
+            if (!sent.ok) throw new Error(sent.error.message);
+            const reporter = await account(crypto, hub);
+            const body = {
+              post_id: postId,
+              comment_id: comment.commentIdText,
+              category: "harassment",
+              ground: "guideline",
+              explanation: "The comment insults the author.",
+            } as const;
+            // The hub takes the report once the reviewer has published the comment.
+            let tries = 0;
+            while (true) {
+              const reported = await reporter.client.post("/moderation/reports", { body });
+              if (reported.ok) break;
+              tries += 1;
+              if (tries > 100) throw new Error(reported.error.message);
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+            const queue = await owner.cases();
+            if (!queue.ok) throw new Error(queue.error.message);
+            const opened = queue.data.cases.find(
+              (entry) => entry.content.comment_id === comment.commentIdText,
+            );
+            if (opened === undefined) throw new Error("The report opened no case.");
+            return {
+              caseId: opened.case_id,
+              postId,
+              author: author.account,
+              writer: writer.session.accountText,
+            };
+          };
+          await use({ owner, ownerId, opsUrl: ops.url, stack, report, reportComment });
         } finally {
           await ops.stop();
           await server.close();

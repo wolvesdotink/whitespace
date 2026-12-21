@@ -12,6 +12,7 @@ import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { PostMenu } from "../profile/PostMenu";
+import { ReportLink } from "../report/ReportLink";
 import type { AccountApi, PostComment } from "../session/controller";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
@@ -117,9 +118,9 @@ export function CommentsScreen({ api, post }: { api: AccountApi; post: string })
   const firstFailed = snapshot.items.find((entry) => entry.kind === "failed");
   const items = useMemo(
     () =>
-      snapshot.items.flatMap((entry) =>
-        entry.kind === "failed"
-          ? entry === firstFailed
+      snapshot.items.flatMap((entry) => {
+        if (entry.kind === "failed") {
+          return entry === firstFailed
             ? [
                 {
                   id: entry.id,
@@ -132,47 +133,46 @@ export function CommentsScreen({ api, post }: { api: AccountApi; post: string })
                   ),
                 },
               ]
-            : []
-          : [
-              {
-                id: entry.id,
-                kind: "row" as const,
-                row: (
-                  <Panel gap="sm">
-                    <BylineView
-                      byline={bylineOf(entry.byline, intl, (handle) =>
-                        linkTo(pageHref(handle, entry.comment.writer)),
-                      )}
-                    />
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        flexWrap: "wrap",
-                        alignItems: "center",
-                        gap: theme.space.sm,
-                      }}
-                    >
-                      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-                        <Text variant="caption" tone="muted">
-                          {intl.formatDate(new Date(entry.comment.receivedAt * 1000), {
-                            dateStyle: "medium",
-                          })}
-                        </Text>
-                      </View>
-                      {entry.comment.writer === api.account && (
-                        <PostMenu
-                          subject="comment"
-                          onDelete={() => deleteComment(entry.comment.id)}
-                        />
-                      )}
-                    </View>
-                    <Text variant="body">{entry.comment.text}</Text>
-                  </Panel>
-                ),
-              },
-            ],
-      ),
-    [snapshot.items, firstFailed, intl, linkTo, theme, api, deleteComment],
+            : [];
+        }
+        const byline = bylineOf(entry.byline, intl, (handle) =>
+          linkTo(pageHref(handle, entry.comment.writer)),
+        );
+        return [
+          {
+            id: entry.id,
+            kind: "row" as const,
+            row: (
+              <Panel gap="sm">
+                <BylineView byline={byline} />
+                <View
+                  style={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    gap: theme.space.sm,
+                  }}
+                >
+                  <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+                    <Text variant="caption" tone="muted">
+                      {intl.formatDate(new Date(entry.comment.receivedAt * 1000), {
+                        dateStyle: "medium",
+                      })}
+                    </Text>
+                  </View>
+                  {entry.comment.writer === api.account ? (
+                    <PostMenu subject="comment" onDelete={() => deleteComment(entry.comment.id)} />
+                  ) : (
+                    <ReportLink postId={post} commentId={entry.comment.id} author={byline.name} />
+                  )}
+                </View>
+                <Text variant="body">{entry.comment.text}</Text>
+              </Panel>
+            ),
+          },
+        ];
+      }),
+    [snapshot.items, firstFailed, intl, linkTo, theme, api, post, deleteComment],
   );
   const first = snapshot.first;
   // Reading again cannot bring a post back, so its notice offers no retry.

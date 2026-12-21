@@ -19,15 +19,31 @@ export type ReportEntry = {
   readonly report: OwnReport;
 };
 
-/** Reads one page of the account's reports. */
+/** The comment `report` names, or null for a report of a post. */
+export function commentOf(report: OwnReport): string | null {
+  return report.comment_id ?? null;
+}
+
+/**
+ * Reads one page of the account's reports of posts and of comments, as one
+ * list in the hub's order, newest first and by report id within a second.
+ * The hub cuts one page from both lists and its cursor follows the last of
+ * both, so the page merged is in order with the pages before and after.
+ */
 export async function readReportsPage(
   api: AccountApi,
   cursor: string | null,
 ): Promise<Outcome<Page<ReportEntry>>> {
   const answer = await api.readReports(cursor);
   if (!answer.ok) return answer;
-  const { reports, nextCursor } = answer.value;
-  const items = reports.map((report) => ({ id: report.report_id, report }));
+  const { reports, commentReports, nextCursor } = answer.value;
+  const items = [...reports, ...commentReports]
+    .sort(
+      (a, b) =>
+        b.received_at - a.received_at ||
+        (a.report_id < b.report_id ? 1 : a.report_id > b.report_id ? -1 : 0),
+    )
+    .map((report) => ({ id: report.report_id, report }));
   return { ok: true, value: { items, nextCursor } };
 }
 
@@ -77,7 +93,10 @@ function sayGround(lines: Line[], ground: string | null, replacing: boolean): bo
 }
 
 /**
- * The sentences of `report`. A value without words leaves its sentence out
+ * The sentences of `report`, of a post or of a comment. This version has
+ * words for no action on a comment only: the hub cannot remove a comment
+ * yet, so a removal of one, or one in place of a reversed decision, is a
+ * value without words. A value without words leaves its sentence out
  * and marks the text incomplete; it never stands for another value. The
  * hub sends no reasons to a reporter, so no sentence says why. A reversed
  * decision says first that it was reversed and no longer applies, and
@@ -89,6 +108,7 @@ function sayGround(lines: Line[], ground: string | null, replacing: boolean): bo
  */
 export function reportText(report: OwnReport): ReportText {
   const decision = report.decision ?? null;
+  const ofComment = commentOf(report) !== null;
   if (decision === null) {
     return { status: [{ id: "reports.open" }], complaint: null, redress: [], complete: true };
   }
@@ -103,7 +123,9 @@ export function reportText(report: OwnReport): ReportText {
     status.push({ id: "reports.reversed", values: { date: dateOf(reversedAt) } });
   }
   const replacing = decision.replaced_by ?? null;
-  if (replacing !== null) {
+  if (replacing !== null && ofComment) {
+    known.push(false);
+  } else if (replacing !== null) {
     known.push(onlyKnownMembers(replacing, REPLACING_MEMBERS));
     const replacingOutcome: string = replacing.outcome;
     if (replacingOutcome === "removed") {
@@ -121,8 +143,11 @@ export function reportText(report: OwnReport): ReportText {
     }
   }
   if (outcome === "no_action") {
-    status.push({ id: "reports.noAction", values: { date } });
-  } else if (outcome === "removed") {
+    status.push({
+      id: ofComment ? "reports.commentNoAction" : "reports.noAction",
+      values: { date },
+    });
+  } else if (outcome === "removed" && !ofComment) {
     status.push({ id: "reports.removed", values: { date } });
     known.push(sayGround(status, ground, false));
   } else {

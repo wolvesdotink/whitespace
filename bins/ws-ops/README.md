@@ -147,7 +147,7 @@ The token file should be readable by the service's user alone; the service does 
 
 ## The service in tests
 
-`examples/test_ops.rs` runs the router for the admin app's browser test: on the test hub's database, for the audience of its root key, so the hub's staff are the service's, and with a stand-in for the provider on 127.0.0.1 that lists one server with the labels `infra/` sets and one without, and accepts a reboot of the first. It prints its address as a line of JSON and stops when stdin closes. No real token, and no request to the provider's address.
+`examples/test_ops.rs` runs the router for the admin app's browser test: on the test hub's database, for the audience of its root key, so the hub's staff are the service's, and with a stand-in for the provider on 127.0.0.1 that lists one server with the labels `infra/` sets and one without, and accepts a reboot of the first, which the admin app's browser test asks for from the Infrastructure section. It prints its address as a line of JSON and stops when stdin closes. No real token, and no request to the provider's address.
 
 ## Dependencies
 
@@ -155,4 +155,4 @@ No crate from outside the tree. `tower-http` gains its `cors` feature for the an
 
 ## Not here
 
-Each is a later change: volumes, prices, metrics and versions; reading how an accepted action ended; a second operator confirming an action; every other action (reset, power off, shutdown, power on, restarting a service, growing or shrinking a pool, snapshots) and any resource but a server; the admin app's button for a reboot; the deployment (a unit, a container, `infra/`); metrics and tracing of the service beyond the log lines it writes; a rate limit per address inside the service.
+Each is a later change: volumes, prices, metrics and versions; reading how an accepted action ended; a second operator confirming an action; every other action (reset, power off, shutdown, power on, restarting a service, growing or shrinking a pool, snapshots) and any resource but a server; the deployment (a unit, a container, `infra/`); metrics and tracing of the service beyond the log lines it writes; a rate limit per address inside the service.

@@ -22,9 +22,12 @@ export function commentsHref(postId: string): Href {
   return { pathname: "/post-comments/[post]", params: { post: postId } };
 }
 
-/** The form that reports another account's post. */
-export function reportHref(postId: string): Href {
-  return { pathname: "/report/[post]", params: { post: postId } };
+/** The form that reports another account's post, or with `commentId` a comment under it. */
+export function reportHref(postId: string, commentId?: string): Href {
+  return {
+    pathname: "/report/[post]",
+    params: { post: postId, ...(commentId !== undefined && { comment: commentId }) },
+  };
 }
 
 /** The live stories of an account, by id. */

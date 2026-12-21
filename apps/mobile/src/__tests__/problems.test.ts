@@ -153,6 +153,7 @@ describe("reporting", () => {
     [422, "invalid_report", "/email", { kind: "report_field", field: "email" }],
     [422, "invalid_report", undefined, { kind: "refused" }],
     [404, "post_not_found", undefined, { kind: "post_gone" }],
+    [404, "comment_not_found", undefined, { kind: "comment_gone" }],
     [410, "account_deleted", undefined, { kind: "account_deleted" }],
     [401, "wrong_signer", undefined, { kind: "device_not_accepted" }],
     [429, "rate_limited", undefined, { kind: "rate_limited" }],

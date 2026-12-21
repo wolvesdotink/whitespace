@@ -29,13 +29,14 @@ import {
   type Field,
   type Format,
   type NewDecision,
+  outcomesOf,
   questionOf,
   type Sent,
   sentOf,
   unseenOf,
 } from "../moderation/decision";
 import type { Stage } from "../moderation/form";
-import { type CaseView, type Decision, decisionNotes } from "../moderation/words";
+import { type CaseView, type ContentRef, type Decision, decisionNotes } from "../moderation/words";
 
 const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
 const t: Format = (id, values) => intl.formatMessage({ id }, values);
@@ -164,6 +165,11 @@ test.each<[string, ApiError, Sent<Field>]>([
   ],
   ["own timeout, a 503 problem without a code", problem(503, null), { kind: "lost" }],
   ["case_closed", problem(409, "case_closed"), { kind: "first" }],
+  [
+    "removal_not_built, a removal of a comment",
+    problem(422, "removal_not_built"),
+    { kind: "refused", refusal: "decide.comment_only" },
+  ],
   ...(["explanation", "ground", "law", "rule", "delist_media"] as const).map(
     (field): [string, ApiError, Sent<Field>] => [
       `invalid_decision at /${field}`,
@@ -319,11 +325,24 @@ test.each<[string, Decision, boolean, string[]]>([
 });
 
 // The hub sends the closed sets in lowercase, whatever api/openapi.json says.
-const caseOf = (outcome: string, complaintOutcomes: (string | null)[]) =>
+const content = (kind: string, comment_id: string | null = null) =>
+  ({ kind, author: "5f".repeat(16), post_id: "01".repeat(33), comment_id }) as ContentRef;
+const comment = content("comment", "02".repeat(33));
+const caseOf = (outcome: string, complaintOutcomes: (string | null)[], of = content("post")) =>
   ({
+    content: of,
     decision: { outcome },
     complaints: complaintOutcomes.map((o) => ({ decision: o === null ? null : { outcome: o } })),
   }) as unknown as CaseView;
+
+test.each<[string, ContentRef, string[]]>([
+  ["a post", content("post"), ["no_action", "removed"]],
+  ["a comment", comment, ["no_action"]],
+  ["a comment without its id", content("comment"), []],
+  ["a kind this version does not know", content("profile"), []],
+])("the case's form for %s offers what the hub takes", (_, of, outcomes) => {
+  expect(outcomesOf(of)).toEqual(outcomes);
+});
 
 test.each<[string, CaseView, Party, Reversal, string[]]>([
   ["the author's complaint", caseOf("removed", [null]), "author", "lift", ["upheld", "reversed"]],
@@ -361,6 +380,20 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
     "reporter",
     "not_built",
     ["upheld"],
+  ],
+  [
+    "a reporter's complaint against no action on a comment",
+    caseOf("no_action", [null], comment),
+    "reporter",
+    "comment",
+    ["upheld"],
+  ],
+  [
+    "a complaint on a case of a kind this version does not know",
+    caseOf("no_action", [null], content("profile")),
+    "reporter",
+    "unknown",
+    [],
   ],
 ])("%s reverses as %s and offers what the hub takes", (_, view, party, reversal, outcomes) => {
   expect([reversalOf(view, party), outcomesFor(reversalOf(view, party))]).toEqual([
@@ -429,6 +462,11 @@ test.each<[string, Parameters<typeof complaintBodyOf>, ReturnType<typeof complai
   [
     "a reversal this version cannot send",
     ["reversed", why, "not_built", EMPTY_DRAFT],
+    { ok: false, fields: ["outcome"] },
+  ],
+  [
+    "a reversal that would remove a comment",
+    ["reversed", why, "comment", spam],
     { ok: false, fields: ["outcome"] },
   ],
 ])("the complaint's body for %s", (_, given, expected) => {
@@ -611,6 +649,12 @@ test.each<Answer>([
     { kind: "refused", refusal: "complaint.not_built_reversed" },
   ],
   ["busy", problem(503, "busy"), "remove", { kind: "refused", refusal: "complaint.busy" }],
+  [
+    "removal_not_built, a reversal that would remove a comment",
+    problem(422, "removal_not_built"),
+    "comment",
+    { kind: "refused", refusal: "complaint.comment_only" },
+  ],
   [
     "not_staff",
     problem(401, "not_staff"),

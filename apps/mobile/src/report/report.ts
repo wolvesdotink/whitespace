@@ -1,5 +1,6 @@
-// A report of a post (moderation protocol section 1): what the form holds,
-// the body it sends, and what the hub's answer makes of the form.
+// A report of a post or of a comment under a post (moderation protocol
+// section 1): what the form holds, the body it sends, and what the hub's
+// answer makes of the form.
 
 import type { components } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
@@ -31,6 +32,32 @@ export const CATEGORIES: Readonly<Record<Category, MessageId>> = {
 function isCategory(value: string): value is Category {
   return Object.hasOwn(CATEGORIES, value);
 }
+
+/**
+ * What the form reports: a post, or a comment, which the hub names together
+ * with the post it stands under.
+ */
+export type Subject =
+  | { readonly kind: "post"; readonly post: string }
+  | { readonly kind: "comment"; readonly post: string; readonly comment: string };
+
+/** The sentences of the form that name what it reports. */
+export const SUBJECT_WORDS: Readonly<
+  Record<Subject["kind"], Readonly<Record<"title" | "intro" | "repeat" | "gone", MessageId>>>
+> = {
+  post: {
+    title: "report.title",
+    intro: "report.intro",
+    repeat: "report.repeat",
+    gone: "report.gone",
+  },
+  comment: {
+    title: "report.commentTitle",
+    intro: "report.commentIntro",
+    repeat: "report.commentRepeat",
+    gone: "report.commentGone",
+  },
+};
 
 /** The categories in the order the form offers them, the protocol's. */
 export const CATEGORY_ORDER: readonly Category[] = Object.keys(CATEGORIES).filter(isCategory);
@@ -76,17 +103,23 @@ export function asksIdentity(draft: Pick<ReportDraft, "category" | "ground">): b
 }
 
 /**
- * The body the form sends for `post`, or null while the draft lacks
+ * The body the form sends for `subject`, or null while the draft lacks
  * something the report needs. A member that does not apply is left out:
  * the hub refuses it, and it would be personal data the hub has no use for.
  * `good_faith` is sent only as the person's tick.
  */
-export function reportBody(post: string, draft: ReportDraft): NewReport | null {
+export function reportBody(subject: Subject, draft: ReportDraft): NewReport | null {
   const { category, ground, explanation } = draft;
   if (category === null || ground === null) return null;
   const room = complaintRoomOf(explanation).kind;
   if (room === "empty" || room === "over") return null;
-  const report = { post_id: post, category, ground, explanation };
+  const report = {
+    post_id: subject.post,
+    ...(subject.kind === "comment" && { comment_id: subject.comment }),
+    category,
+    ground,
+    explanation,
+  };
   if (ground === "guideline") return report;
   if (!draft.goodFaith) return null;
   if (!asksIdentity(draft)) return { ...report, good_faith: true };
@@ -104,12 +137,16 @@ export type ReportForm =
   | { readonly kind: "sending" }
   /** The hub holds the report: the confirmation takes the form's place. */
   | { readonly kind: "received"; readonly receipt: ReportReceipt }
-  /** The post was deleted or taken down meanwhile: nothing is left to report. */
+  /**
+   * The post, or the comment, is no longer there for everyone to see:
+   * nothing is left to report.
+   */
   | { readonly kind: "gone" };
 
 /** What the hub's answer to the report makes of the form. */
 export function formAfter(answer: Outcome<ReportReceipt>): ReportForm {
   if (answer.ok) return { kind: "received", receipt: answer.value };
-  if (answer.problem.kind === "post_gone") return { kind: "gone" };
+  const { kind } = answer.problem;
+  if (kind === "post_gone" || kind === "comment_gone") return { kind: "gone" };
   return { kind: "open", problem: answer.problem };
 }

@@ -1,9 +1,17 @@
 // The body a report sends for each ground and category, and what the hub's
 // answer makes of the form.
 
-import { changed, EMPTY_DRAFT, formAfter, type ReportDraft, reportBody } from "../report/report";
+import {
+  changed,
+  EMPTY_DRAFT,
+  formAfter,
+  type ReportDraft,
+  reportBody,
+  type Subject,
+} from "../report/report";
 
 const POST = `01${"ab".repeat(32)}`;
+const COMMENT = `01${"cd".repeat(32)}`;
 const FILLED: ReportDraft = {
   category: "harassment",
   ground: "illegal",
@@ -15,7 +23,7 @@ const FILLED: ReportDraft = {
 const SENT = { post_id: POST, explanation: " Threatens a person by name. " };
 
 describe("the body of a report", () => {
-  it.each<[string, Partial<ReportDraft>, object | null]>([
+  it.each<[string, Partial<ReportDraft>, object | null, Subject?]>([
     [
       "illegal: every member, the name and address without white space around them",
       {},
@@ -66,8 +74,14 @@ describe("the body of a report", () => {
     ],
     ["reasons of 2001 characters: nothing", { explanation: "😀".repeat(2001) }, null],
     ["the empty form: nothing", EMPTY_DRAFT, null],
-  ])("%s", (_, change, expected) => {
-    expect(reportBody(POST, { ...FILLED, ...change })).toEqual(expected);
+    [
+      "a comment: its id beside its post's",
+      { ground: "guideline" },
+      { ...SENT, comment_id: COMMENT, category: "harassment", ground: "guideline" },
+      { kind: "comment", post: POST, comment: COMMENT },
+    ],
+  ])("%s", (_, change, expected, subject = { kind: "post", post: POST }) => {
+    expect(reportBody(subject, { ...FILLED, ...change })).toEqual(expected);
   });
 });
 
@@ -78,6 +92,11 @@ describe("the form after the hub's answer", () => {
     [
       "post_not_found: closed, nothing left to report",
       { ok: false, problem: { kind: "post_gone" } },
+      { kind: "gone" },
+    ],
+    [
+      "comment_not_found: closed, nothing left to report",
+      { ok: false, problem: { kind: "comment_gone" } },
       { kind: "gone" },
     ],
     [
