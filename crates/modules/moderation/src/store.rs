@@ -743,10 +743,11 @@ fn decided(
 /// post through `posts`, and for one that withheld it and delists media
 /// lists the post's media through `delisting`, then stores the decision,
 /// closes the case, publishes [`PostRemoved`] for a removal that withheld
-/// the post and [`ReportDecided`] for each of its reporters, and appends the entry `case_decide` to the staff log, and
+/// the post and [`ReportDecided`] for each report that still names its
+/// reporter, and appends the entry `case_decide` to the staff log, and
 /// `media_delist` after it for such a removal that delists the post's
-/// media, on one transaction. A removal of a post that is gone stands as the case's
-/// decision and withholds, publishes and lists nothing. If the case is
+/// media, on one transaction. A removal of a post that is gone stands as
+/// the case's decision and withholds and lists nothing. If the case is
 /// decided already, answers that decision when `caller` sent the same
 /// one, and refuses with `case_closed` otherwise, changing nothing.
 pub(crate) async fn decide(

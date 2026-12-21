@@ -46,8 +46,13 @@
 //! account's standing lock first, and the identity module takes the
 //! conflicting lock to record the deletion. So every such event committed
 //! before the deletion did, and every later write sees the account as
-//! deleted and publishes nothing. The dispatcher therefore sees every
-//! event that names the account when it finishes the erasure.
+//! deleted and publishes nothing. A write may take another lock in place
+//! of the standing's when a handler of the deletion must wait for that
+//! lock before the erasure can finish, and the write names only accounts
+//! its locked rows still name: a moderator's decision locks the reports
+//! of its case, which the deletion's handler unlinks. The dispatcher
+//! therefore sees every event that names the account when it finishes
+//! the erasure.
 
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
