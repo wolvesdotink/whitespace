@@ -283,11 +283,19 @@ async fn a_deleted_accounts_profile_is_not_in_the_search(pool: PgPool) {
     let body = reply.assert_status(StatusCode::OK);
     assert_eq!(body["profiles"].as_array().unwrap().len(), 1);
 
-    // Delete quill's account
+    // Delete quill's account. The profile row still exists until the
+    // outbox handler runs, but the search must exclude it at once.
     TestStanding::delete(&site.pool, quill).await;
-    site.run_outbox().await;
 
-    // quill is gone from search results
+    let reply = site.get("/profiles/search?q=quill").await;
+    let body = reply.assert_status(StatusCode::OK);
+    assert!(
+        body["profiles"].as_array().unwrap().is_empty(),
+        "deleted account appears before erase"
+    );
+
+    // After the outbox handler removes the row, still gone.
+    site.run_outbox().await;
     let reply = site.get("/profiles/search?q=quill").await;
     let body = reply.assert_status(StatusCode::OK);
     assert!(body["profiles"].as_array().unwrap().is_empty());
