@@ -153,10 +153,10 @@ test("the feed shows two accounts' posts newest first, the next page on request,
   ]);
   await expect(older).toHaveCount(0);
   await shoot(page, "feed with two authors");
-  // 22 posts of three stops each (byline, like, comments), the refresh
-  // button and the tab bar: more than the walk's usual 60. Tab still stops
-  // at every control; Page Down is the way past a post.
-  await walkScreen(page, "feed", 90);
+  // 22 posts of four stops each (byline, like, comments, report), the
+  // refresh button and the tab bar: more than the walk's usual 60. Tab
+  // still stops at every control; Page Down is the way past a post.
+  await walkScreen(page, "feed", 110);
 
   // A new post shows after a refresh.
   await writePost(ben.page, "Ben, after the refresh.");
