@@ -48,6 +48,11 @@ test("the first owner enrols a moderator, who reads their roles, is refused an o
   if (!enrolled.ok) throw new Error(enrolled.error.message);
   const moderator = enrolled.data.staff;
   const moderators = client(moderatorKey, moderator);
+  const listed = await owners.members();
+  if (!listed.ok) throw new Error(listed.error.message);
+  expect(listed.data.members.find((member) => member.staff === moderator)?.keys).toMatchObject([
+    { key_id: crypto.staffKeyIdText(stored.verifyingKeyText) },
+  ]);
 
   const seen = await moderators.me();
   if (!seen.ok) throw new Error(seen.error.message);

@@ -9,7 +9,16 @@ import { type Me, useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
 import { Heading } from "../screens/Heading";
 import { ChangeForm, type ChangeResult } from "../staff/ChangeForm";
-import { afterOf, type Change, type ChangeRefusal } from "../staff/change";
+import {
+  type Action,
+  addedText,
+  afterOf,
+  type ChangeRefusal,
+  currentKeys,
+  keyLine,
+  sameAction,
+  shortKeyId,
+} from "../staff/change";
 import { EnrolForm } from "../staff/EnrolForm";
 import { rolesDiffer } from "../staff/enrol";
 import { type Refusal, readsMeAgain, refusalOf } from "../staff/refusal";
@@ -39,7 +48,7 @@ export default function Staff() {
       {/* A new key when the roles close the section, so the heading takes focus again. */}
       <Heading key={String(allowed)}>{t("staff.title")}</Heading>
       {allowed ? (
-        <Members me={step.me} client={step.client} />
+        <Members me={step.me} client={step.client} keyId={step.keyId} />
       ) : (
         <Text>{t("staff.not_in_role")}</Text>
       )}
@@ -50,7 +59,7 @@ export default function Staff() {
 /** Where focus goes once a change form closes: its row, or the button that opened it. */
 interface Focus {
   readonly staff: string;
-  readonly to: "row" | Change["kind"];
+  readonly to: "row" | Action;
 }
 
 /**
@@ -60,7 +69,7 @@ interface Focus {
  * next answer replaces it. Rows are keyed by staff id, so a row keeps focus
  * across a read.
  */
-function Members({ me, client }: { me: Me; client: StaffClient }) {
+function Members({ me, client, keyId }: { me: Me; client: StaffClient; keyId: string }) {
   const t = useText();
   const intl = useIntl();
   const theme = useTheme();
@@ -68,7 +77,7 @@ function Members({ me, client }: { me: Me; client: StaffClient }) {
   const [read, setRead] = useState<Member[] | Refusal | null>(null);
   const [reads, setReads] = useState(0);
   const [enrolled, setEnrolled] = useState<Enrolled | null>(null);
-  const [open, setOpen] = useState<{ staff: string; action: Change["kind"] } | null>(null);
+  const [open, setOpen] = useState<{ staff: string; action: Action } | null>(null);
   // The sentence at a row after its form closed: the list was out of date,
   // or the owner's own change stands and the app could not read their roles again.
   const [note, setNote] = useState<{
@@ -116,13 +125,36 @@ function Members({ me, client }: { me: Me; client: StaffClient }) {
     if (change.kind === "roles" && enrolled?.staff === staff) {
       setEnrolled({ ...enrolled, roles: change.roles });
     }
-    const after = afterOf(change, me.staff);
+    const after = afterOf(change, me.staff, result.held);
     announce(after.announce);
     if (after.readMe) {
       void readMe().then((read) => read || setNote({ staff, refusal: "change.me_unread" }));
     }
   };
   const members = Array.isArray(read) ? read : null;
+  /** The button that opens `action` on the row of `member`. */
+  const actionButton = (member: Member, action: Action, label: string, name: string) => (
+    <PillButton
+      key={action.kind}
+      ref={
+        focus?.staff === member.staff && focus.to !== "row" && sameAction(focus.to, action)
+          ? button
+          : null
+      }
+      label={label}
+      name={name}
+      onPress={() => {
+        setNote(null);
+        setOpen({ staff: member.staff, action });
+      }}
+    />
+  );
+  const wrap = {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: theme.space.sm,
+  } as const;
   const held = enrolled && members?.find((member) => member.staff === enrolled.staff);
   return (
     <>
@@ -142,6 +174,27 @@ function Members({ me, client }: { me: Me; client: StaffClient }) {
                 style={{ gap: theme.space.sm }}
               >
                 <Text testID="member">{line(member)}</Text>
+                {member.revoked_at === null &&
+                  (currentKeys(member).length === 0 ? (
+                    <Text>{t("keys.none")}</Text>
+                  ) : (
+                    currentKeys(member).map((key) => (
+                      <View key={key.key_id} testID="key" style={wrap}>
+                        <Text>{keyLine(t, intl, key, keyId)}</Text>
+                        {open === null &&
+                          actionButton(
+                            member,
+                            { kind: "revoke_key", keyId: key.key_id },
+                            t("keys.revoke"),
+                            t("keys.revoke_name", {
+                              key: shortKeyId(key.key_id),
+                              added: addedText(intl, key.enrolled_at),
+                              staff: member.staff,
+                            }),
+                          )}
+                      </View>
+                    ))
+                  ))}
                 {note?.staff === member.staff && <Notice text={t(note.refusal)} />}
                 {open?.staff === member.staff ? (
                   <ChangeForm
@@ -149,6 +202,7 @@ function Members({ me, client }: { me: Me; client: StaffClient }) {
                     member={member}
                     action={open.action}
                     self={member.staff === me.staff}
+                    ownKeyId={keyId}
                     onCancel={() => {
                       setOpen(null);
                       setFocus({ staff: member.staff, to: open.action });
@@ -158,19 +212,15 @@ function Members({ me, client }: { me: Me; client: StaffClient }) {
                 ) : (
                   open === null &&
                   member.revoked_at === null && (
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-                      {(["roles", "revoke"] as const).map((action) => (
-                        <PillButton
-                          key={action}
-                          ref={focus?.staff === member.staff && focus.to === action ? button : null}
-                          label={t(`change.${action}`)}
-                          name={t(`change.${action}_name`, { staff: member.staff })}
-                          onPress={() => {
-                            setNote(null);
-                            setOpen({ staff: member.staff, action });
-                          }}
-                        />
-                      ))}
+                    <View style={wrap}>
+                      {(["roles", "add_key", "revoke"] as const).map((kind) =>
+                        actionButton(
+                          member,
+                          { kind },
+                          t(`change.${kind}`),
+                          t(`change.${kind}_name`, { staff: member.staff }),
+                        ),
+                      )}
                     </View>
                   )
                 )}
