@@ -84,6 +84,12 @@ test.each([
     `Mitglied ${A} hat eine Beschwerde zum Fall ${R} entschieden.`,
   ],
   [
+    "server_reboot",
+    A,
+    `Member ${A} asked for a reboot of the server with the hexadecimal id ${R}.`,
+    `Mitglied ${A} hat den Neustart des Servers mit der hexadezimalen Id ${R} angefordert.`,
+  ],
+  [
     "from_a_newer_hub\u202E",
     A,
     `Member ${A}: “from_a_newer_hub[U+202E]” on ${R}. This version of the admin app does not know this action.`,

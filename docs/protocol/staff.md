@@ -100,4 +100,4 @@ Answer 200, also when the key is already a current staff key, which answers its 
               "action": "enrol_member", "resource": "9a3e8d7b41c2a6e0f1d2c3b4a5965f0c", "hash": "c1..."}]}
 ```
 
-`actor` is null for the entry the hub writes when it enrols the first owner from its setting. The README of the staff module gives the encoding each `hash` is computed over, so a client can check the chain from a head it kept.
+`actor` is null for the entry the hub writes when it enrols the first owner from its setting. `resource` is the id the action was done to in hex: a staff id, a key id, a case id, or for `server_reboot`, which `ws-ops` writes when an operator asks it to reboot a server, the provider's id of the server as 8 bytes big endian. The README of the staff module gives the encoding each `hash` is computed over, so a client can check the chain from a head it kept.

@@ -304,6 +304,7 @@
   "log.action.case_decide": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat den Fall {resource} entschieden.",
   "log.action.media_delist": "Eine Entscheidung {actor, select, none {des Hubs} other {von Mitglied {actor}}} hat die Medien des Falls {resource} delistet.",
   "log.action.complaint_decide": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat eine Beschwerde zum Fall {resource} entschieden.",
+  "log.action.server_reboot": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat den Neustart des Servers mit der hexadezimalen Id {resource} angefordert.",
   "log.action_unknown": "{actor, select, none {Der Hub} other {Mitglied {actor}}}: „{action}“ an {resource}. Diese Version der Admin-App kennt diese Aktion nicht.",
   "infra.title": "Infrastruktur",
   "infra.not_in_role": "Deine Rollen umfassen die Infrastruktur nicht.",

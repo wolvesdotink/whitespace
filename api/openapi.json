@@ -10306,7 +10306,8 @@
           "case_read",
           "case_decide",
           "media_delist",
-          "complaint_decide"
+          "complaint_decide",
+          "server_reboot"
         ]
       },
       "StartedBy": {
