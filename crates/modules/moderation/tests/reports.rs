@@ -1482,7 +1482,8 @@ async fn a_reporter_reads_each_own_report_with_its_case_decision_and_nothing_els
     };
     let decided = |at: Value, outcome: &str, ground: Value| {
         json!({"decided_at": at, "outcome": outcome, "ground": ground,
-               "automated": false, "complaint": possible(), "reversed_at": null})
+               "automated": false, "complaint": possible(), "reversed_at": null,
+               "replaced_by": null})
     };
     let expected = by_id(vec![
         mine(
@@ -1835,9 +1836,34 @@ async fn decide_complaint(
     reasons: &str,
 ) -> (StatusCode, Value) {
     let body = json!({"outcome": outcome, "reasons": reasons});
+    send_complaint_decision(site, complaint, signature, &body).await
+}
+
+/// Sends `body` as a decision of the complaint `complaint`.
+async fn send_complaint_decision(
+    site: &Site,
+    complaint: &str,
+    signature: &str,
+    body: &Value,
+) -> (StatusCode, Value) {
     let path = format!("/moderation/complaints/{complaint}/decision");
     site.send("POST", &path, signature, body.to_string().into_bytes())
         .await
+}
+
+/// A reversal of a reporter's complaint against no action, which removes
+/// the post with [`delisting`].
+fn reversal_removing() -> Value {
+    let mut removal = delisting();
+    removal.as_object_mut().map(|o| o.remove("outcome"));
+    json!({"outcome": "reversed", "reasons": "It is a call, not satire.", "removal": removal})
+}
+
+/// The decision of `report` in the list `by` reads.
+async fn decision_read(site: &Site, by: AccountId, report: &Value) -> Value {
+    let list = own_list(site, by, "reports").await;
+    let entry = list.iter().find(|r| r["report_id"] == report["report_id"]);
+    entry.map_or(Value::Null, |r| r["decision"].clone())
 }
 
 #[sqlx::test(migrations = false)]
@@ -1968,7 +1994,7 @@ async fn a_moderator_decides_a_complaint_once_and_a_reversal_serves_the_post_aga
     assert_eq!(
         decided,
         json!({"outcome": "upheld", "reasons": "The post is spam.", "staff": hex(&SECOND),
-               "same_moderator": false, "decided_at": upheld_at})
+               "same_moderator": false, "decided_at": upheld_at, "removal_case_id": null})
     );
     let again = uphold("staff second", "upheld", "The post is spam.").await;
     assert_eq!(again, (StatusCode::OK, decided.clone()));
@@ -2068,7 +2094,7 @@ async fn a_moderator_decides_a_complaint_once_and_a_reversal_serves_the_post_aga
         decision_of(&adas),
         json!({"decided_at": decision_of(&adas)["decided_at"], "outcome": "removed",
                "ground": "illegal", "automated": false, "reversed_at": reversed_at,
-               "complaint": {"state": "lodged", "complaint_id": reporters["complaint_id"],
+               "replaced_by": null, "complaint": {"state": "lodged", "complaint_id": reporters["complaint_id"],
                              "lodged_at": reporters["received_at"]}})
     );
     assert_eq!(decision_of(&adas_upheld)["reversed_at"], Value::Null);
@@ -2099,4 +2125,282 @@ async fn a_moderator_decides_a_complaint_once_and_a_reversal_serves_the_post_aga
         site.queue().await[0]["content"]["post_id"],
         reversed.to_text()
     );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reversal_of_a_reporters_complaint_against_no_action_removes_the_post(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (author, ada, bob) = (account(1), account(10), account(11));
+    let kept = post("kept");
+    site.publish(kept, author).await;
+    let (_, adas) = site.report(ada, &illegal(kept)).await;
+    let (_, bobs) = site.report(bob, &guideline(kept)).await;
+    let no_action_case = site.first_case().await;
+    let no_action = json!({"outcome": "no_action", "explanation": "Satire."});
+    site.decide(&no_action_case, "staff moderate", &no_action)
+        .await;
+    let by_report =
+        |report: &Value| json!({"report_id": report["report_id"], "explanation": "No."});
+    let (_, adas_complaint) = site.complain(ada, &by_report(&adas)).await;
+    let (_, bobs_complaint) = site.complain(bob, &by_report(&bobs)).await;
+    let id = |answer: &Value| {
+        answer["complaint_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let (logged, listed) = (site.logged().await, open_complaints(&site).await);
+
+    // A reversal without its removal, or with a removal that breaks a rule,
+    // and a removal on an upheld complaint are refused and change nothing.
+    let mut bad_law = reversal_removing();
+    bad_law["removal"]["law"] = json!("");
+    let mut upheld = reversal_removing();
+    upheld["outcome"] = json!("upheld");
+    for (label, body, pointer) in [
+        (
+            "no removal",
+            json!({"outcome": "reversed", "reasons": "Yes."}),
+            "/removal",
+        ),
+        ("an empty law", bad_law, "/removal/law"),
+        ("upheld with a removal", upheld, "/removal"),
+    ] {
+        let (status, answer) =
+            send_complaint_decision(&site, &id(&adas_complaint), "staff second", &body).await;
+        assert_eq!(
+            (status, &answer["code"], &answer["pointer"]),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &json!("invalid_decision"),
+                &json!(pointer)
+            ),
+            "{label}"
+        );
+    }
+    assert_eq!(site.withheld(kept).await, None);
+    assert_eq!(
+        (site.logged().await, open_complaints(&site).await),
+        (logged.clone(), listed)
+    );
+
+    // The reversal removes the post as a case's removal does, on a new
+    // case; the same decision again answers the first and removes nothing
+    // twice, and another removal is refused.
+    let reverse = |body: Value| {
+        let (site, complaint) = (&site, id(&adas_complaint));
+        async move { send_complaint_decision(site, &complaint, "staff second", &body).await }
+    };
+    let (status, decided) = reverse(reversal_removing()).await;
+    assert_eq!(status, StatusCode::CREATED, "{decided}");
+    let removal_case = decided["removal_case_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(
+        reverse(reversal_removing()).await,
+        (StatusCode::OK, decided.clone())
+    );
+    let mut other = reversal_removing();
+    other["removal"]["explanation"] = json!("Other words.");
+    assert_eq!(reverse(other).await.0, StatusCode::CONFLICT);
+    let removal_bytes = unhex(&removal_case).unwrap_or_default();
+    assert_eq!(site.withheld(kept).await, Some(removal_bytes.clone()));
+    assert_eq!(site.delisted().await, [kept.to_bytes().to_vec()]);
+    let events = site.events().await;
+    assert_eq!(
+        (
+            events.len(),
+            &events[0]["case_id"],
+            &events[0]["delist_media"]
+        ),
+        (1, &json!(removal_case), &json!(true))
+    );
+    let no_action_bytes = unhex(&no_action_case).unwrap_or_default();
+    let mut log = site.logged().await;
+    let entry = |action: &str, case: &[u8]| (SECOND.to_vec(), action.to_owned(), case.to_vec());
+    assert_eq!(
+        log.split_off(logged.len()),
+        [
+            entry("case_decide", &removal_bytes),
+            entry("media_delist", &removal_bytes),
+            entry("complaint_decide", &no_action_bytes),
+        ]
+    );
+
+    // The author reads the removal's statement and can complain about it.
+    let statement = &statements(&site, author).await[0];
+    assert_eq!(
+        ["case_id", "ground", "law", "explanation", "complaint"].map(|m| statement[m].clone()),
+        [
+            json!(removal_case),
+            json!("illegal"),
+            json!("Section 130 of the Criminal Code"),
+            json!("The post calls for violence against a group."),
+            possible(),
+        ]
+    );
+    let (status, authors) = site
+        .complain(
+            author,
+            &json!({"case_id": removal_case, "explanation": "Satire."}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{authors}");
+
+    // Ada reads her complaint reversed, and both reporters read the
+    // decision reversed with the removal in its place, and nothing of who
+    // complained.
+    let reversed_at = decided["decided_at"].clone();
+    let removed_at = statement["decided_at"].clone();
+    let adas_read = decision_read(&site, ada, &adas).await;
+    let bobs_read = decision_read(&site, bob, &bobs).await;
+    let in_place = json!({"outcome": "removed", "ground": "illegal",
+                          "decided_at": removed_at, "reversed_at": null});
+    for (label, decision, complaint) in [
+        (
+            "ada",
+            &adas_read,
+            json!({"state": "decided", "complaint_id": adas_complaint["complaint_id"],
+                                   "lodged_at": adas_complaint["received_at"], "outcome": "reversed",
+                                   "decided_at": reversed_at, "reasons": "It is a call, not satire."}),
+        ),
+        (
+            "bob",
+            &bobs_read,
+            json!({"state": "lodged", "complaint_id": bobs_complaint["complaint_id"],
+                                   "lodged_at": bobs_complaint["received_at"]}),
+        ),
+    ] {
+        assert_eq!(
+            ["outcome", "complaint", "reversed_at", "replaced_by"].map(|m| decision[m].clone()),
+            [
+                json!("no_action"),
+                complaint,
+                reversed_at.clone(),
+                in_place.clone()
+            ],
+            "{label}"
+        );
+    }
+    let text = bobs_read.to_string();
+    for needle in [
+        id(&adas_complaint),
+        "not satire".to_owned(),
+        removal_case.clone(),
+    ] {
+        assert!(!text.contains(&needle), "{needle} in {text}");
+    }
+
+    // Bob's complaint, still open, is reversed on its own: the post is
+    // removed already, so it names no removal and makes none.
+    let bobs_id = id(&bobs_complaint);
+    let (status, refused) =
+        send_complaint_decision(&site, &bobs_id, "staff moderate", &reversal_removing()).await;
+    assert_eq!(
+        (status, refused["pointer"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("/removal"))
+    );
+    let (status, bobs_decided) =
+        decide_complaint(&site, &bobs_id, "staff moderate", "reversed", "Agreed.").await;
+    assert_eq!(
+        (status, &bobs_decided["removal_case_id"]),
+        (StatusCode::CREATED, &Value::Null)
+    );
+    assert_eq!(site.events().await.len(), 1);
+    let (_, case) = site
+        .staff_get(
+            &format!("/moderation/cases/{no_action_case}"),
+            "staff moderate",
+        )
+        .await;
+    assert_eq!(case["complaints"][0]["decision"], decided);
+
+    // The author's complaint reverses the removal: the post is served
+    // again, and the reporters read that the removal was reversed too.
+    let (status, _) = decide_complaint(
+        &site,
+        &id(&authors),
+        "staff moderate",
+        "reversed",
+        "Satire.",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(site.withheld(kept).await, None);
+    let replaced = decision_read(&site, bob, &bobs).await["replaced_by"].clone();
+    assert!(replaced["reversed_at"].is_i64(), "{replaced}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reversal_removes_the_post_once_whatever_became_of_it_meanwhile(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (author, ada, carol) = (account(1), account(10), account(12));
+    let no_action = json!({"outcome": "no_action", "explanation": "Satire."});
+    for meanwhile in [
+        "reported again",
+        "removed by a later case",
+        "deleted by its author",
+    ] {
+        let post_id = post(meanwhile);
+        site.publish(post_id, author).await;
+        let (_, adas) = site.report(ada, &guideline(post_id)).await;
+        site.decide(&site.first_case().await, "staff moderate", &no_action)
+            .await;
+        let body = json!({"report_id": adas["report_id"], "explanation": "No."});
+        let (_, complaint) = site.complain(ada, &body).await;
+        let (_, carols) = site.report(carol, &guideline(post_id)).await;
+        let open_case = site.queue().await.first().map(|c| c["case_id"].clone());
+        match meanwhile {
+            "removed by a later case" => {
+                let later = open_case.clone().unwrap_or_default();
+                let later = later.as_str().unwrap_or_default();
+                site.decide(later, "staff moderate", &removal()).await;
+            }
+            "deleted by its author" => {
+                sqlx::query("DELETE FROM test_posts.posts WHERE post_id = $1")
+                    .bind(&post_id.to_bytes()[..])
+                    .execute(&site.pool)
+                    .await
+                    .unwrap_or_else(|err| panic!("{err}"));
+            }
+            _ => {}
+        }
+        let complaint = complaint["complaint_id"].as_str().unwrap_or_default();
+        let (status, decided) =
+            send_complaint_decision(&site, complaint, "staff second", &reversal_removing()).await;
+        assert_eq!(status, StatusCode::CREATED, "{meanwhile}: {decided}");
+        let removal_case = decided["removal_case_id"].clone();
+        let withholding: Vec<Value> = statements(&site, author)
+            .await
+            .into_iter()
+            .filter(|s| s["content"]["post_id"] == post_id.to_text())
+            .map(|s| s["case_id"].clone())
+            .collect();
+        let carols_outcome = decision_read(&site, carol, &carols).await["outcome"].clone();
+        // An open case is decided by the removal, and its reporters read it;
+        // a removal that stands keeps withholding the post alone, and the
+        // reversal's removal withholds nothing; a post that is gone is
+        // withheld by nobody.
+        let (decides_open, withheld_by) = match meanwhile {
+            "reported again" => (true, vec![removal_case.clone()]),
+            "removed by a later case" => (false, open_case.clone().into_iter().collect()),
+            _ => (true, vec![]),
+        };
+        assert_eq!(
+            (
+                open_case.as_ref() == Some(&removal_case),
+                withholding,
+                carols_outcome
+            ),
+            (decides_open, withheld_by, json!("removed")),
+            "{meanwhile}"
+        );
+        let replaced = decision_read(&site, ada, &adas).await["replaced_by"]["outcome"].clone();
+        assert_eq!(replaced, "removed", "{meanwhile}");
+        assert!(site.queue().await.is_empty(), "{meanwhile}");
+    }
+    // Only the removal that withheld the post delisted its media.
+    let delisted = post("reported again").to_bytes().to_vec();
+    assert_eq!(site.delisted().await, [delisted]);
 }

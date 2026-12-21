@@ -227,12 +227,44 @@ pub struct ComplaintList {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewComplaintDecision {
-    /// Whether the decision stands or is reversed. Only the author's
-    /// complaint can be reversed in this version.
+    /// Whether the decision stands or is reversed. A reporter's complaint
+    /// against a removal cannot be reversed in this version.
     pub outcome: ComplaintOutcome,
     /// Why, in plain text, for the complainant: 1 to 2000 characters, not
     /// only white space, no control characters but line feed and tab.
     pub reasons: String,
+    /// For `reversed` on a reporter's complaint against no action only,
+    /// and then required unless another complaint reversed the decision
+    /// before: the removal of the post, with the members and the rules of
+    /// a case's removal.
+    #[serde(default)]
+    pub removal: Option<NewRemoval>,
+}
+
+/// The removal a reversal of a reporter's complaint against no action
+/// makes: what a decision of a case gives for `removed`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewRemoval {
+    /// Required: whether the content is illegal or breaks the guideline.
+    #[serde(default)]
+    pub ground: Option<Ground>,
+    /// For the ground `illegal` only, and then required: the law the
+    /// content breaks, 1 to 200 characters on one line.
+    #[serde(default)]
+    pub law: Option<String>,
+    /// For the ground `guideline` only, and then required: the guideline
+    /// rule the content breaks.
+    #[serde(default)]
+    pub rule: Option<Category>,
+    /// Why, in plain text, for the author, who reads it in the statement
+    /// of reasons: 1 to 2000 characters, not only white space, no control
+    /// characters but line feed and tab.
+    pub explanation: String,
+    /// For the ground `illegal` only: delist every object of the post's
+    /// media, as a case's removal does. Absent means false.
+    #[serde(default)]
+    pub delist_media: bool,
 }
 
 /// A complaint's decision as the hub holds it.
@@ -250,6 +282,10 @@ pub struct ComplaintDecisionView {
     pub same_moderator: bool,
     /// When the hub recorded it, in seconds since the Unix epoch.
     pub decided_at: i64,
+    /// For a reversal of a reporter's complaint that removed the post: the
+    /// case whose decision is the removal, 32 lowercase hex digits;
+    /// otherwise null.
+    pub removal_case_id: Option<String>,
 }
 
 /// A complaint against a decision (article 20 of the Digital Services
@@ -431,6 +467,26 @@ pub struct OwnReportDecision {
     /// When a moderator reversed the decision on a complaint, in seconds
     /// since the Unix epoch, or null while it stands. It never says who
     /// complained.
+    pub reversed_at: Option<i64>,
+    /// What holds in place of a decision of no action that a complaint
+    /// reversed: the removal of the post. Null while the decision stands,
+    /// and for a reversed removal, which no decision replaces.
+    pub replaced_by: Option<ReplacingRemoval>,
+}
+
+/// The removal that holds in place of a reversed decision of no action.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReplacingRemoval {
+    /// What was decided: `removed`.
+    pub outcome: Outcome,
+    /// Whether the post was removed as illegal or as against the
+    /// guideline.
+    pub ground: Option<Ground>,
+    /// When the hub recorded the removal, in seconds since the Unix
+    /// epoch.
+    pub decided_at: i64,
+    /// When a moderator reversed the removal on the author's complaint, in
+    /// seconds since the Unix epoch, or null while it stands.
     pub reversed_at: Option<i64>,
 }
 
@@ -649,6 +705,38 @@ fn parse_decision(body: NewDecision) -> Result<store::Decision, Failure> {
     Ok(store::Decision {
         ruling,
         explanation: body.explanation,
+    })
+}
+
+/// The removal of a reversal, checked by the rules of a case's removal;
+/// a refusal names the member under `/removal`.
+fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure> {
+    let decision = NewDecision {
+        outcome: Outcome::Removed,
+        ground: body.ground,
+        law: body.law,
+        rule: body.rule,
+        explanation: body.explanation,
+        delist_media: body.delist_media,
+    };
+    parse_decision(decision).map_err(|failure| match failure {
+        Failure::Refused {
+            code,
+            detail,
+            pointer,
+        } => Failure::Refused {
+            code,
+            detail,
+            pointer: pointer.map(|pointer| match pointer {
+                "/explanation" => "/removal/explanation",
+                "/ground" => "/removal/ground",
+                "/law" => "/removal/law",
+                "/rule" => "/removal/rule",
+                "/delist_media" => "/removal/delist_media",
+                _ => "/removal",
+            }),
+        },
+        other @ (Failure::Problem(_) | Failure::Database(_) | Failure::Internal(_)) => other,
     })
 }
 
@@ -1049,22 +1137,33 @@ fn own_report_view(report: store::OwnReport) -> OwnReport {
         report_id: hex(&report.received.report_id),
         received_at: report.received.received_at,
         post_id: report.post_id.to_text(),
-        decision: report.decision.map(
-            |(verdict, automated, decided_at, complaint, reversed_at)| {
-                let (outcome, ground) = match verdict {
-                    Verdict::NoAction => (Outcome::NoAction, None),
-                    Verdict::Removed(ground) => (Outcome::Removed, Some(ground)),
-                };
-                OwnReportDecision {
-                    decided_at,
-                    outcome,
-                    ground,
-                    automated,
-                    complaint,
-                    reversed_at,
-                }
-            },
-        ),
+        decision: report.decision.map(|decision| {
+            let (outcome, ground) = verdict_columns(decision.verdict);
+            OwnReportDecision {
+                decided_at: decision.decided_at,
+                outcome,
+                ground,
+                automated: decision.automated,
+                complaint: decision.complaint,
+                reversed_at: decision.reversed_at,
+                replaced_by: decision.replaced_by.map(|replacement| {
+                    let (outcome, ground) = verdict_columns(replacement.verdict);
+                    ReplacingRemoval {
+                        outcome,
+                        ground,
+                        decided_at: replacement.decided_at,
+                        reversed_at: replacement.reversed_at,
+                    }
+                }),
+            }
+        }),
+    }
+}
+
+fn verdict_columns(verdict: Verdict) -> (Outcome, Option<Ground>) {
+    match verdict {
+        Verdict::NoAction => (Outcome::NoAction, None),
+        Verdict::Removed(ground) => (Outcome::Removed, Some(ground)),
     }
 }
 
@@ -1188,6 +1287,7 @@ fn complaint_decision_view(decided: store::ComplaintDecided) -> ComplaintDecisio
         staff: hex(decided.staff.as_bytes()),
         same_moderator: decided.same_moderator,
         decided_at: decided.decided_at,
+        removal_case_id: decided.removal_case.map(|case_id| hex(&case_id)),
     }
 }
 
@@ -1251,12 +1351,18 @@ async fn list_complaints(
 /// the complainant reads. Reversing the author's complaint against a
 /// removal serves the post again from the answer on, where it was served
 /// before; media the removal delisted stays delisted, and a post its
-/// author deleted while it was withheld is deleted instead. A reporter's
-/// complaint can only be upheld in this version. The case and its
-/// decision stay as they are. Each decision writes an entry
-/// `complaint_decide` to the staff log. The same moderator sending the
-/// same decision again gets the first, unchanged; any other decision of a
-/// decided complaint is refused.
+/// author deleted while it was withheld is deleted instead. Reversing a
+/// reporter's complaint against no action removes the post with the
+/// `removal` it names, as a decision of a case removes it: it decides the
+/// post's open case, or a new case closed at once, whose id the answer
+/// gives; the author reads its statement of reasons and can complain
+/// about it. A later reversal of another complaint against the same
+/// decision names no removal and makes none. A reporter's complaint
+/// against a removal can only be upheld in this version. The contested
+/// case and its decision stay as they are. Each decision writes an entry
+/// `complaint_decide` to the staff log, after the entries of the removal's
+/// decision. The same moderator sending the same decision again gets the
+/// first, unchanged; any other decision of a decided complaint is refused.
 #[utoipa::path(
     post,
     path = "/complaints/{complaint_id}/decision",
@@ -1272,7 +1378,7 @@ async fn list_complaints(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`complaint_not_found`: no complaint has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: the reasons are empty, too long or hold control characters; `pointer` is `/reasons`. `reversal_not_built`: a reporter's complaint can only be upheld in this version.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: a reporter's complaint against a removal can only be upheld in this version.", body = Problem, content_type = PROBLEM),
     ),
 )]
 async fn decide_complaint(
@@ -1294,12 +1400,15 @@ async fn decide_complaint(
     let ruling = store::ComplaintRuling {
         outcome: body.outcome,
         reasons: body.reasons,
+        removal: body.removal.map(parse_removal).transpose()?,
     };
     let posts = wired(state.published_posts(), "the app has no published posts")?;
+    let delisting = wired(state.media_delisting(), "the app has no delist list")?;
     let log = wired(state.staff_log(), "the app has no staff log")?;
     let written = store::decide_complaint(
         state.pool(),
         posts,
+        delisting,
         log,
         staff.caller(),
         complaint_id,

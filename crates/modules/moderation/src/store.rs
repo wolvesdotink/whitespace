@@ -28,8 +28,12 @@
 //! A complaint takes the complainant's standing, shared, and then its
 //! own row of `moderation.complaints` through the unique index; it reads
 //! the decision without a lock, since no decision changes once made. A
-//! decision of a complaint takes, for a reversal, the post id through
-//! [`PublishedPosts::lift`], then the complaint row and the staff log.
+//! decision of a complaint takes, for a reversal of the author's
+//! complaint, the post id through [`PublishedPosts::lift`]; for a reversal
+//! of a reporter's complaint that removes the post, the post id through
+//! [`PublishedPosts::withhold`], the delist list rows and the case row of
+//! the removal, as a decision of a case does; then the complaint row and
+//! the staff log.
 //! The posts module's publication, deletion and handlers, the account
 //! deletion, the media module and [`unlink`] take no case row and no
 //! staff log lock. No two transactions wait for each other in a cycle.
@@ -307,20 +311,25 @@ pub(crate) struct ComplaintDecided {
     /// Whether the moderator of the case's decision decided the complaint.
     pub(crate) same_moderator: bool,
     pub(crate) decided_at: i64,
+    /// The case whose decision removed the post on this reversal of a
+    /// reporter's complaint, if it removed it.
+    pub(crate) removal_case: Option<[u8; 16]>,
 }
 
 /// The columns of a complaint's decision: outcome, reasons, staff, same
-/// moderator and time, all null while it is open.
+/// moderator and time, all null while it is open, and the case whose
+/// decision names the complaint.
 type ComplaintDecidedRow = (
     Option<String>,
     Option<String>,
     Option<Vec<u8>>,
     Option<bool>,
     Option<i64>,
+    Option<Vec<u8>>,
 );
 
 fn complaint_decided(
-    (outcome, reasons, staff, same_moderator, decided_at): ComplaintDecidedRow,
+    (outcome, reasons, staff, same_moderator, decided_at, removal): ComplaintDecidedRow,
 ) -> Result<Option<ComplaintDecided>, Failure> {
     let inconsistent = || Failure::Internal("a stored complaint decision is inconsistent");
     match (outcome, reasons, staff, same_moderator, decided_at) {
@@ -332,6 +341,7 @@ fn complaint_decided(
                 staff: StaffId::from_bytes(id16(staff)?),
                 same_moderator,
                 decided_at,
+                removal_case: removal.map(id16).transpose()?,
             }))
         }
         _ => Err(inconsistent()),
@@ -441,23 +451,27 @@ async fn complaints_of(
         Option<Vec<u8>>,
         Option<bool>,
         Option<i64>,
+        Option<Vec<u8>>,
     );
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT complaint_id, party, received_at, explanation, outcome, reasons, staff, same_moderator, decided_at
-         FROM moderation.complaints WHERE case_id = $1 ORDER BY seq",
+        "SELECT k.complaint_id, k.party, k.received_at, k.explanation, k.outcome, k.reasons,
+                k.staff, k.same_moderator, k.decided_at, r.case_id
+         FROM moderation.complaints k
+              LEFT JOIN moderation.cases r ON r.complaint_id = k.complaint_id
+         WHERE k.case_id = $1 ORDER BY k.seq",
     )
     .bind(&case_id[..])
     .fetch_all(conn)
     .await?;
     rows.into_iter()
-        .map(|(id, party, received_at, explanation, o, r, s, m, d)| {
+        .map(|(id, party, received_at, explanation, o, r, s, m, d, c)| {
             Ok(CaseComplaint {
                 complaint_id: id16(id)?,
                 party: Party::parse(&party)
                     .ok_or(Failure::Internal("a stored party is unknown"))?,
                 received_at,
                 explanation,
-                decided: complaint_decided((o, r, s, m, d))?,
+                decided: complaint_decided((o, r, s, m, d, c))?,
             })
         })
         .collect()
@@ -678,6 +692,53 @@ pub(crate) async fn decide(
             "A moderator decided this case before, and it is closed.",
         ));
     }
+    let decided_at =
+        record_decision(&mut tx, caller, case_id, &content, decision, withheld).await?;
+    log_decision(
+        &mut tx,
+        log,
+        caller,
+        case_id,
+        withheld && decision.ruling.delists_media(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Written::New(decided_now(
+        decision, withheld, caller, decided_at,
+    )))
+}
+
+/// What the hub holds of a decision `caller` recorded now.
+fn decided_now(
+    decision: &Decision,
+    withheld: bool,
+    caller: StaffCaller,
+    decided_at: i64,
+) -> Decided {
+    Decided {
+        decision: decision.clone(),
+        withheld,
+        started_by: StartedBy::Report,
+        automated: false,
+        reach: Reach::Platform,
+        ends_at: None,
+        staff: caller.staff(),
+        decided_at,
+    }
+}
+
+/// Stores `decision` of the case `case_id`, whose row the caller locked,
+/// closes the case and publishes [`PostRemoved`] for a removal that
+/// withheld the post. Returns when the hub recorded it. A decision of a
+/// case and a removal on a complaint's reversal share it.
+async fn record_decision(
+    tx: &mut Transaction<'static, Postgres>,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+    content: &Content,
+    decision: &Decision,
+    withheld: bool,
+) -> Result<i64, Failure> {
     let (outcome, ground, law, rule) = decision.ruling.columns();
     let decided_at: i64 = sqlx::query_scalar(
         "INSERT INTO moderation.decisions
@@ -698,12 +759,12 @@ pub(crate) async fn decide(
     .bind(&caller.staff().as_bytes()[..])
     .bind(decision.ruling.delists_media())
     .bind(withheld)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     sqlx::query("UPDATE moderation.cases SET state = $2 WHERE case_id = $1")
         .bind(&case_id[..])
         .bind(CaseState::Closed.as_str())
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     if withheld {
         let event = PostRemoved {
@@ -712,35 +773,35 @@ pub(crate) async fn decide(
             account: hex(content.author.as_bytes()),
             delist_media: decision.ruling.delists_media(),
         };
-        ws_core::publish(&mut tx, &event)
+        ws_core::publish(tx, &event)
             .await
             .map_err(|_| Failure::Internal("publishing an event failed"))?;
     }
-    let entry = StaffLogEntry {
-        action: StaffAction::CaseDecide,
-        resource: StaffResource::Case(case_id),
+    Ok(decided_at)
+}
+
+/// Appends the entry `case_decide` of the case `case_id` to the staff
+/// log, and `media_delist` after it when `delisted`: an entry of its own,
+/// so an auditor can count the delistings, which cannot be undone.
+async fn log_decision(
+    tx: &mut Transaction<'static, Postgres>,
+    log: &dyn StaffLog,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+    delisted: bool,
+) -> Result<(), Failure> {
+    let actions: &[StaffAction] = match delisted {
+        true => &[StaffAction::CaseDecide, StaffAction::MediaDelist],
+        false => &[StaffAction::CaseDecide],
     };
-    log.append(&mut tx, caller, entry).await?;
-    if withheld && decision.ruling.delists_media() {
-        // An entry of its own, so an auditor can count the delistings,
-        // which cannot be undone.
+    for &action in actions {
         let entry = StaffLogEntry {
-            action: StaffAction::MediaDelist,
+            action,
             resource: StaffResource::Case(case_id),
         };
-        log.append(&mut tx, caller, entry).await?;
+        log.append(tx, caller, entry).await?;
     }
-    tx.commit().await?;
-    Ok(Written::New(Decided {
-        decision: decision.clone(),
-        withheld,
-        started_by: StartedBy::Report,
-        automated: false,
-        reach: Reach::Platform,
-        ends_at: None,
-        staff: caller.staff(),
-        decided_at,
-    }))
+    Ok(())
 }
 
 /// A decision that restricts content of its author, with what it names.
@@ -869,15 +930,52 @@ pub(crate) enum Verdict {
     Removed(Ground),
 }
 
+impl Verdict {
+    /// The verdict of a stored outcome and ground.
+    fn parse(outcome: &str, ground: Option<String>) -> Result<Self, Failure> {
+        let inconsistent = || Failure::Internal("a stored decision is inconsistent");
+        let ground = ground
+            .map(|g| Ground::parse(&g).ok_or_else(inconsistent))
+            .transpose()?;
+        match (Outcome::parse(outcome), ground) {
+            (Some(Outcome::NoAction), None) => Ok(Self::NoAction),
+            (Some(Outcome::Removed), Some(ground)) => Ok(Self::Removed(ground)),
+            _ => Err(inconsistent()),
+        }
+    }
+}
+
+/// The decision that holds in place of a reporter's decision of no action
+/// that a complaint reversed: the removal the reversal made, when, and
+/// when a complaint reversed that in turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Replacement {
+    pub(crate) verdict: Verdict,
+    pub(crate) decided_at: i64,
+    pub(crate) reversed_at: Option<i64>,
+}
+
+/// The decision of a report's case as its reporter reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OwnDecision {
+    pub(crate) verdict: Verdict,
+    pub(crate) automated: bool,
+    pub(crate) decided_at: i64,
+    /// Where the reporter's own complaint against it stands.
+    pub(crate) complaint: Complaint,
+    /// When a complaint reversed it, if one did.
+    pub(crate) reversed_at: Option<i64>,
+    pub(crate) replaced_by: Option<Replacement>,
+}
+
 /// A report as its reporter reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OwnReport {
     pub(crate) received: Received,
     pub(crate) post_id: ContentId,
-    /// The decision of the report's case, with whether automated means
-    /// made it, when, the reporter's complaint and when a complaint
-    /// reversed it, or `None` while the case is open.
-    pub(crate) decision: Option<(Verdict, bool, i64, Complaint, Option<i64>)>,
+    /// The decision of the report's case, or `None` while the case is
+    /// open.
+    pub(crate) decision: Option<OwnDecision>,
 }
 
 /// Up to [`PAGE`] reports `reporter` sent, after `after`, newest first,
@@ -919,27 +1017,22 @@ pub(crate) async fn own_reports(
     .await?;
     let case_ids: Vec<Vec<u8>> = rows.iter().map(|row| row.2.clone()).collect();
     let reversed = reversals(pool, &case_ids).await?;
+    let replaced = replacements(pool, &case_ids).await?;
     let lodged = lodged(pool, Party::Reporter, reporter, case_ids).await?;
     let inconsistent = || Failure::Internal("a stored decision is inconsistent");
     rows.into_iter()
         .map(
             |(id, at, case_id, content_id, outcome, ground, automated, decided_at)| {
-                let ground = ground
-                    .map(|g| Ground::parse(&g).ok_or_else(inconsistent))
-                    .transpose()?;
-                let verdict = match (outcome.as_deref().map(Outcome::parse), ground) {
-                    (None, None) => None,
-                    (Some(Some(Outcome::NoAction)), None) => Some(Verdict::NoAction),
-                    (Some(Some(Outcome::Removed)), Some(ground)) => Some(Verdict::Removed(ground)),
-                    _ => return Err(inconsistent()),
-                };
-                let decision = match (verdict, automated, decided_at) {
-                    (None, None, None) => None,
-                    (Some(verdict), Some(automated), Some(at)) => {
-                        let complaint = complaint(lodged.get(&case_id).cloned());
-                        let reversed_at = reversed.get(&case_id).copied();
-                        Some((verdict, automated, at, complaint, reversed_at))
-                    }
+                let decision = match (outcome, automated, decided_at) {
+                    (None, None, None) if ground.is_none() => None,
+                    (Some(outcome), Some(automated), Some(at)) => Some(OwnDecision {
+                        verdict: Verdict::parse(&outcome, ground)?,
+                        automated,
+                        decided_at: at,
+                        complaint: complaint(lodged.get(&case_id).cloned()),
+                        reversed_at: reversed.get(&case_id).copied(),
+                        replaced_by: replaced.get(&case_id).copied(),
+                    }),
                     _ => return Err(inconsistent()),
                 };
                 Ok(OwnReport {
@@ -950,6 +1043,40 @@ pub(crate) async fn own_reports(
                 })
             },
         )
+        .collect()
+}
+
+/// The removal a reversal made in place of the decision of each of
+/// `case_ids`, by case id; a decision no reversal replaced is left out.
+/// Says nothing of who complained.
+async fn replacements(
+    pool: &PgPool,
+    case_ids: &[Vec<u8>],
+) -> Result<HashMap<Vec<u8>, Replacement>, Failure> {
+    // The contested case id, the removal's case id, outcome, ground and
+    // time.
+    type Row = (Vec<u8>, Vec<u8>, String, Option<String>, i64);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT k.case_id, d.case_id, d.outcome, d.ground, d.decided_at
+         FROM moderation.complaints k
+              JOIN moderation.cases r ON r.complaint_id = k.complaint_id
+              JOIN moderation.decisions d ON d.case_id = r.case_id
+         WHERE k.case_id = ANY($1)",
+    )
+    .bind(case_ids)
+    .fetch_all(pool)
+    .await?;
+    let removals: Vec<Vec<u8>> = rows.iter().map(|row| row.1.clone()).collect();
+    let reversed = reversals(pool, &removals).await?;
+    rows.into_iter()
+        .map(|(contested, removal, outcome, ground, decided_at)| {
+            let replacement = Replacement {
+                verdict: Verdict::parse(&outcome, ground)?,
+                decided_at,
+                reversed_at: reversed.get(&removal).copied(),
+            };
+            Ok((contested, replacement))
+        })
         .collect()
 }
 
@@ -1014,7 +1141,7 @@ async fn lodged(
                 complaint_id: id16(id)?,
                 received_at,
             };
-            Ok((case_id, (lodged, complaint_decided((o, r, s, m, d))?)))
+            Ok((case_id, (lodged, complaint_decided((o, r, s, m, d, None))?)))
         })
         .collect()
 }
@@ -1172,30 +1299,65 @@ pub(crate) async fn open_complaints(
 pub(crate) struct ComplaintRuling {
     pub(crate) outcome: ComplaintOutcome,
     pub(crate) reasons: String,
+    /// The removal of the post that a reversal of a reporter's complaint
+    /// against no action makes, checked as a case's removal.
+    pub(crate) removal: Option<Decision>,
 }
 
-/// Decides the complaint `complaint_id` for `caller`: for a reversal of
-/// the author's complaint lifts the case's withholding of the post through
-/// `posts`, then stores the decision and appends the entry
-/// `complaint_decide` to the staff log, on one transaction. A reporter's
-/// complaint is refused a reversal with `reversal_not_built`. If the
-/// complaint is decided already, answers that decision when `caller` sent
-/// the same one, and refuses with `complaint_decided` otherwise, changing
-/// nothing.
+/// Attempts of [`decide_complaint`]: one retries only when a report or a
+/// decision of no action changed the post's open case between the read
+/// and the post id lock, which a second attempt sees.
+const ATTEMPTS: usize = 3;
+
+/// Decides the complaint `complaint_id` for `caller`, on one transaction:
+/// for a reversal of the author's complaint lifts the case's withholding
+/// of the post through `posts`; for a reversal of a reporter's complaint
+/// against no action removes the post as a case's decision does (see
+/// [`remove_on_reversal`]); then stores the decision and appends the
+/// staff log entries, `complaint_decide` last. A reporter's complaint
+/// against a removal is refused a reversal with `reversal_not_built`. If
+/// the complaint is decided already, answers that decision when `caller`
+/// sent the same one, and refuses with `complaint_decided` otherwise,
+/// changing nothing.
 pub(crate) async fn decide_complaint(
     pool: &PgPool,
     posts: &dyn PublishedPosts,
+    delisting: &dyn MediaDelisting,
     log: &dyn StaffLog,
     caller: StaffCaller,
     complaint_id: [u8; 16],
     ruling: &ComplaintRuling,
 ) -> Result<Written<ComplaintDecided>, Failure> {
+    for _ in 0..ATTEMPTS {
+        let decided =
+            decide_complaint_once(pool, posts, delisting, log, caller, complaint_id, ruling)
+                .await?;
+        if let Some(decided) = decided {
+            return Ok(decided);
+        }
+    }
+    Err(Failure::Internal(
+        "the post's open case changed on every attempt",
+    ))
+}
+
+/// One attempt of [`decide_complaint`], or `None` to try again.
+async fn decide_complaint_once(
+    pool: &PgPool,
+    posts: &dyn PublishedPosts,
+    delisting: &dyn MediaDelisting,
+    log: &dyn StaffLog,
+    caller: StaffCaller,
+    complaint_id: [u8; 16],
+    ruling: &ComplaintRuling,
+) -> Result<Option<Written<ComplaintDecided>>, Failure> {
     let mut tx = begin(pool).await?;
     // What a complaint names never changes, so it is read before the locks.
-    // Case id, party, the case's content, and the moderator of its decision.
-    type Row = (Vec<u8>, String, String, Vec<u8>, Vec<u8>, Vec<u8>);
+    // Case id, party, the case's content, and the moderator and outcome of
+    // its decision.
+    type Row = (Vec<u8>, String, String, Vec<u8>, Vec<u8>, Vec<u8>, String);
     let row: Option<Row> = sqlx::query_as(
-        "SELECT k.case_id, k.party, c.kind, c.author, c.content_id, d.staff
+        "SELECT k.case_id, k.party, c.kind, c.author, c.content_id, d.staff, d.outcome
          FROM moderation.complaints k JOIN moderation.decisions d USING (case_id)
               JOIN moderation.cases c USING (case_id)
          WHERE k.complaint_id = $1",
@@ -1203,7 +1365,7 @@ pub(crate) async fn decide_complaint(
     .bind(&complaint_id[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((case_id, party, kind, author, content_id, first_staff)) = row else {
+    let Some((case_id, party, kind, author, content_id, first_staff, contested)) = row else {
         return Err(Failure::refuse(
             Code::ComplaintNotFound,
             "No complaint has this id.",
@@ -1212,35 +1374,70 @@ pub(crate) async fn decide_complaint(
     let case_id = id16(case_id)?;
     let content = content(&kind, author, &content_id)?;
     let party = Party::parse(&party).ok_or(Failure::Internal("a stored party is unknown"))?;
-    // The post id before the complaint row, as a decision of a case takes
-    // it before the case row. A decision that does not commit lifts
-    // nothing.
-    match (ruling.outcome, party, content.kind) {
-        (ComplaintOutcome::Upheld, ..) => {}
-        (ComplaintOutcome::Reversed, Party::Reporter, _) => {
+    let contested =
+        Outcome::parse(&contested).ok_or(Failure::Internal("a stored outcome is unknown"))?;
+    // The post id before the case and complaint rows, as a decision of a
+    // case takes it before the case row. A decision that does not commit
+    // lifts and withholds nothing.
+    let removal = match (ruling.outcome, party, contested, &ruling.removal) {
+        (ComplaintOutcome::Upheld, _, _, None) => None,
+        (ComplaintOutcome::Reversed, Party::Reporter, Outcome::Removed, _) => {
             return Err(Failure::refuse(
                 Code::ReversalNotBuilt,
-                "A reporter's complaint can only be upheld: reversing this decision needs a \
-                 new decision on the post, which this version does not build.",
+                "A reporter's complaint against a removal can only be upheld: reversing it \
+                 changes the ground of a removal that stands, which this version does not build.",
             ));
         }
-        (ComplaintOutcome::Reversed, Party::Author, ContentKind::Post) => {
-            posts.lift(&mut tx, &content.post_id, case_id).await?;
+        (ComplaintOutcome::Reversed, Party::Reporter, Outcome::NoAction, removal) => {
+            let reversal = Reversal {
+                complaint_id,
+                case_id,
+                content: &content,
+                removal: removal.as_ref(),
+            };
+            match remove_on_reversal(&mut tx, posts, delisting, caller, &reversal).await? {
+                Removed::Now(removal) => Some(removal),
+                Removed::Before => None,
+                Removed::Changed => return Ok(None),
+            }
         }
-    }
+        // An author's complaint is always against a removal that withheld
+        // the post.
+        (ComplaintOutcome::Reversed, Party::Author, _, None) => {
+            posts.lift(&mut tx, &content.post_id, case_id).await?;
+            None
+        }
+        (ComplaintOutcome::Upheld, _, _, Some(_))
+        | (ComplaintOutcome::Reversed, Party::Author, _, Some(_)) => {
+            return Err(Failure::invalid_decision(
+                "/removal",
+                "Only a reversal of a reporter's complaint against no action removes the post.",
+            ));
+        }
+    };
     let earlier: ComplaintDecidedRow = sqlx::query_as(
-        "SELECT outcome, reasons, staff, same_moderator, decided_at FROM moderation.complaints
-         WHERE complaint_id = $1 FOR UPDATE",
+        "SELECT k.outcome, k.reasons, k.staff, k.same_moderator, k.decided_at, r.case_id
+         FROM moderation.complaints k
+              LEFT JOIN moderation.cases r ON r.complaint_id = k.complaint_id
+         WHERE k.complaint_id = $1 FOR UPDATE OF k",
     )
     .bind(&complaint_id[..])
     .fetch_one(&mut *tx)
     .await?;
     if let Some(earlier) = complaint_decided(earlier)? {
+        let same_removal = match (earlier.removal_case, &ruling.removal) {
+            (Some(case), Some(removal)) => decision_of(&mut tx, case)
+                .await?
+                .is_some_and(|made| made.decision == *removal),
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+        };
         if earlier.staff == caller.staff()
             && earlier.outcome == ruling.outcome
             && earlier.reasons == ruling.reasons
+            && same_removal
         {
-            return Ok(Written::Existing(earlier));
+            return Ok(Some(Written::Existing(earlier)));
         }
         return Err(Failure::refuse(
             Code::ComplaintDecided,
@@ -1262,19 +1459,175 @@ pub(crate) async fn decide_complaint(
     .bind(same_moderator)
     .fetch_one(&mut *tx)
     .await?;
+    if let Some(made) = &removal {
+        log_decision(&mut tx, log, caller, made.case_id, made.delisted).await?;
+    }
     let entry = StaffLogEntry {
         action: StaffAction::ComplaintDecide,
         resource: StaffResource::Case(case_id),
     };
     log.append(&mut tx, caller, entry).await?;
     tx.commit().await?;
-    Ok(Written::New(ComplaintDecided {
+    Ok(Some(Written::New(ComplaintDecided {
         outcome: ruling.outcome,
         reasons: ruling.reasons.clone(),
         staff: caller.staff(),
         same_moderator,
         decided_at,
-    }))
+        removal_case: removal.map(|made| made.case_id),
+    })))
+}
+
+/// A reversal of a reporter's complaint against a decision of no action.
+struct Reversal<'a> {
+    complaint_id: [u8; 16],
+    /// The case whose decision of no action the complaint contests.
+    case_id: [u8; 16],
+    content: &'a Content,
+    removal: Option<&'a Decision>,
+}
+
+/// A removal a reversal made, for its staff log entries.
+struct Removal {
+    case_id: [u8; 16],
+    /// Whether it withheld the post and delists its media.
+    delisted: bool,
+}
+
+/// What [`remove_on_reversal`] did.
+enum Removed {
+    /// It recorded the removal on this transaction, or found the one this
+    /// complaint made before.
+    Now(Removal),
+    /// Another complaint reversed the decision and removed the post
+    /// before, so this reversal removes nothing.
+    Before,
+    /// The post's open case changed since it was read: try again.
+    Changed,
+}
+
+/// Removes the post of a reversal as a decision of a case removes it, on
+/// `tx`, before the complaint row: withholds the post through `posts`,
+/// unless another removal of it stands, which already withholds it; for a
+/// removal that withheld the post and delists media, lists the media
+/// through `delisting`; then decides the post's open case with the
+/// removal, or a new case closed at once, which names the complaint.
+///
+/// The first reversal of a decision of no action names the removal, and
+/// a later one does not: the post is removed already.
+async fn remove_on_reversal(
+    tx: &mut Transaction<'static, Postgres>,
+    posts: &dyn PublishedPosts,
+    delisting: &dyn MediaDelisting,
+    caller: StaffCaller,
+    reversal: &Reversal<'_>,
+) -> Result<Removed, Failure> {
+    let content = reversal.content;
+    let (kind, post_id) = (content.kind.as_str(), &content.post_id.to_bytes()[..]);
+    // The case the removal decides is needed before the post id lock, which
+    // a withholding takes, so it is read first and checked under the lock.
+    let open: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT case_id FROM moderation.cases
+         WHERE kind = $1 AND content_id = $2 AND state = 'open'",
+    )
+    .bind(kind)
+    .bind(post_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let case_id = match &open {
+        Some(open) => id16(open.clone())?,
+        None => random_id()?,
+    };
+    let withheld = match reversal.removal {
+        Some(_) => posts.withhold(tx, &content.post_id, case_id).await?,
+        None => false,
+    };
+    let earlier: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT r.case_id, r.complaint_id
+         FROM moderation.cases r JOIN moderation.complaints k ON k.complaint_id = r.complaint_id
+         WHERE k.case_id = $1",
+    )
+    .bind(&reversal.case_id[..])
+    .fetch_optional(&mut **tx)
+    .await?;
+    let removal = match (earlier, reversal.removal) {
+        (Some((made, by)), _) if by == reversal.complaint_id => {
+            // A repeat: the complaint row shows what it decided.
+            return Ok(Removed::Now(Removal {
+                case_id: id16(made)?,
+                delisted: false,
+            }));
+        }
+        (Some(_), None) => return Ok(Removed::Before),
+        (Some(_), Some(_)) => {
+            return Err(Failure::invalid_decision(
+                "/removal",
+                "Another complaint reversed this decision and removed the post before: send the \
+                 reversal without a removal.",
+            ));
+        }
+        (None, None) => {
+            return Err(Failure::invalid_decision(
+                "/removal",
+                "A reversal of a reporter's complaint against no action names the removal.",
+            ));
+        }
+        (None, Some(removal)) => removal,
+    };
+    // A removal that stands withholds the post already, and the posts
+    // module keeps one withholding case per post.
+    let stands: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
+             WHERE c.kind = $1 AND c.content_id = $2 AND d.withheld
+               AND NOT EXISTS (SELECT FROM moderation.complaints k
+                               WHERE k.case_id = d.case_id AND k.outcome = 'reversed'))",
+    )
+    .bind(kind)
+    .bind(post_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let withheld = withheld && !stands;
+    let delisted = withheld && removal.ruling.delists_media();
+    if delisted {
+        delisting.delist_post_media(tx, &content.post_id).await?;
+    }
+    // The case row: the open case read above, still open, or a new one
+    // when there was none and still is none.
+    let locked: Option<Vec<u8>> = match open {
+        Some(_) => {
+            sqlx::query_scalar(
+                "UPDATE moderation.cases SET complaint_id = $2
+                 WHERE case_id = $1 AND state = 'open' RETURNING case_id",
+            )
+            .bind(&case_id[..])
+            .bind(&reversal.complaint_id[..])
+            .fetch_optional(&mut **tx)
+            .await?
+        }
+        None => {
+            sqlx::query_scalar(
+                "INSERT INTO moderation.cases
+                     (case_id, kind, author, content_id, state, opened_at, complaint_id)
+                 VALUES ($1, $2, $3, $4, $5, floor(extract(epoch FROM now()))::bigint, $6)
+                 ON CONFLICT (kind, content_id) WHERE state = 'open' DO NOTHING
+                 RETURNING case_id",
+            )
+            .bind(&case_id[..])
+            .bind(kind)
+            .bind(&content.author.as_bytes()[..])
+            .bind(post_id)
+            .bind(CaseState::Open.as_str())
+            .bind(&reversal.complaint_id[..])
+            .fetch_optional(&mut **tx)
+            .await?
+        }
+    };
+    if locked.is_none() {
+        return Ok(Removed::Changed);
+    }
+    record_decision(tx, caller, case_id, content, removal, withheld).await?;
+    Ok(Removed::Now(Removal { case_id, delisted }))
 }
 
 /// Reports a page of the export holds.
