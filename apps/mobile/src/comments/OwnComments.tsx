@@ -1,9 +1,10 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Notice, Panel, Text, useTheme } from "@whitespace/ui";
+import { Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { isolate } from "../i18n/isolate";
 import { PostMenu } from "../profile/PostMenu";
 import type { AccountApi, OwnComments as Own, OwnComment } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -74,17 +75,21 @@ export function useOwnComments(api: AccountApi, post: string, signal: AbortSigna
 /**
  * The own comments that others do not see, under a heading, each with its
  * state in words and, for one sent back or held, the reason's sentence.
- * Each has the menu that deletes it. When the hub listed own comments that
- * did not open on this device, a sentence says so, without a number.
+ * Each has the menu that deletes it. A comment in the state `rephrase` or
+ * `unreviewable` offers a control beside its menu to write it in other
+ * words or send it again. When the hub listed own comments that did not
+ * open on this device, a sentence says so, without a number.
  */
 export function OwnComments({
   state,
   retry,
   onDelete,
+  onReplace,
 }: {
   state: OwnCommentsState;
   retry: () => void;
   onDelete: (id: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
+  onReplace: (comment: OwnComment) => void;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -127,6 +132,24 @@ export function OwnComments({
                     {intl.formatMessage({ id: STATES[comment.state] })}
                   </Text>
                 </View>
+                {(comment.state === "rephrase" || comment.state === "unreviewable") && (
+                  <PillButton
+                    testID="replace-comment"
+                    label={intl.formatMessage({
+                      id: comment.state === "rephrase" ? "comments.rephrase" : "comments.resend",
+                    })}
+                    name={intl.formatMessage(
+                      {
+                        id:
+                          comment.state === "rephrase"
+                            ? "comments.rephraseName"
+                            : "comments.resendName",
+                      },
+                      { id: isolate(comment.id.slice(0, 8)) },
+                    )}
+                    onPress={() => onReplace(comment)}
+                  />
+                )}
                 <PostMenu subject="comment" onDelete={() => onDelete(comment.id)} />
               </View>
               {comment.reason !== null && (

@@ -14,11 +14,17 @@ import { hiddenCommentsHref, pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { PostMenu } from "../profile/PostMenu";
 import { ReportLink } from "../report/ReportLink";
-import type { AccountApi, CommentsPage, Outcome, PostComment } from "../session/controller";
+import type {
+  AccountApi,
+  CommentsPage,
+  Outcome,
+  OwnComment,
+  PostComment,
+} from "../session/controller";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { CommentAction } from "./CommentAction";
-import { CommentWriter } from "./CommentWriter";
+import { CommentWriter, type Replacing } from "./CommentWriter";
 import { OwnComments, type OwnCommentsState, useOwnComments } from "./OwnComments";
 
 /**
@@ -159,7 +165,10 @@ export function useCommentRows(
  * under the post that others do not see, with what became of each. It can
  * delete each of its own comments, published or not, after a question, as
  * it deletes a post: focus then goes to the start of the list, and the
- * announcements say that the comment is deleted.
+ * announcements say that the comment is deleted. A comment in `rephrase`
+ * or `unreviewable` offers a control to write it in other words or send it
+ * again: pressing it puts its text into the field and enters replacing
+ * mode.
  *
  * For the post's `author`, when it is this account, each comment of
  * another account offers "Hide" beside "Report", after a question, with
@@ -193,6 +202,7 @@ export function CommentsScreen({
       void list.load();
     }, [list]),
   );
+  const [replacing, setReplacing] = useState<Replacing>(null);
 
   const { remove } = own;
   const deleteComment = useCallback(
@@ -201,7 +211,6 @@ export function CommentsScreen({
       if (!answer.ok) return answer;
       remove(id);
       list.filter((entry) => entry.id !== id);
-      // The focused menu left with its comment.
       focus(start.current);
       announcer.say("commentMenu.deleted");
       return { ok: true } as const;
@@ -220,6 +229,10 @@ export function CommentsScreen({
     },
     [api, list, announcer],
   );
+
+  const handleReplace = useCallback((comment: OwnComment) => {
+    setReplacing({ id: comment.id, text: comment.text });
+  }, []);
 
   const items = useCommentRows(
     snapshot.items,
@@ -244,13 +257,10 @@ export function CommentsScreen({
     ),
   );
   const first = snapshot.first;
-  // Reading again cannot bring a post back, so its notice offers no retry.
   const gone = first.kind === "error" && first.problem.kind === "post_gone";
   const status: TimelineStatus = gone
     ? { kind: "error", message: intl.formatMessage({ id: "problem.postGone" }) }
     : listStatus(snapshot, list, intl, LABELS);
-  // The two lists are read apart, so the hub can publish a comment between
-  // the two answers: one the published list shows is left out here.
   const ownShown: OwnCommentsState =
     own.state.kind === "ready"
       ? {
@@ -284,6 +294,8 @@ export function CommentsScreen({
                 api={api}
                 post={post}
                 signal={stop.signal}
+                replacing={replacing}
+                onReplacingChange={setReplacing}
                 onSent={(state) => {
                   void own.reload();
                   if (state === "published") void list.refresh();
@@ -294,6 +306,7 @@ export function CommentsScreen({
               state={ownShown}
               retry={() => void own.reload()}
               onDelete={deleteComment}
+              onReplace={handleReplace}
             />
           </View>
         }

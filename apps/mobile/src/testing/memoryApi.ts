@@ -641,7 +641,7 @@ export function memoryApi(
         },
       };
     },
-    sendComment: async (signed) => {
+    sendComment: async (signed, _signal, replaces) => {
       const id = signed.commentIdText;
       const { postId, text } = signedComments.get(id) ?? { postId: "", text: "" };
       requests.push(`PUT /comments/${id}`);
@@ -650,6 +650,17 @@ export function memoryApi(
       const answer = await queued<"waiting">("sendComment");
       if (answer?.ok === false) return answer;
       if (authorOfPost(postId) === undefined) return refused({ kind: "post_gone" });
+      if (replaces !== undefined) {
+        const found = (state.ownComments.get(postId) ?? []).find((c) => c.id === replaces);
+        if (found === undefined) return refused({ kind: "not_replaceable" });
+        if (found.state !== "rephrase" && found.state !== "unreviewable") {
+          return refused({ kind: "not_replaceable" });
+        }
+        state.ownComments.set(
+          postId,
+          (state.ownComments.get(postId) ?? []).filter((c) => c.id !== replaces),
+        );
+      }
       const own = state.ownComments.get(postId) ?? [];
       if (!own.some((comment) => comment.id === id)) {
         state.ownComments.set(postId, [{ id, text, state: "waiting", reason: null }, ...own]);
