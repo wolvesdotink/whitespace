@@ -214,7 +214,7 @@ async fn signed_blocks_end_follows_and_prevent_new_ones(pool: PgPool) {
 
     // The blocks list shows moss.
     let reply = setup.call(&quill, "GET", "/social/blocks").await;
-    assert_eq!(accounts(&reply), [&moss_id]);
+    assert_eq!(accounts(&reply), std::slice::from_ref(&moss_id));
 
     // Quill lifts the block, and moss can follow again.
     let reply = setup
