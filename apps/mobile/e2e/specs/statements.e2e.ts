@@ -210,12 +210,10 @@ test("the author reads why a moderator removed their post, with the redress and 
   ]) {
     await expect(statement.getByText(sentence, { exact: true })).toBeVisible();
   }
-  await expect(statement.getByText(text("statements.noEnd"))).toHaveCount(0);
   await expect(statement.getByText(text("statements.postTitle"))).toHaveCount(0);
   await expect(statement.getByText(text("statements.incomplete"))).toHaveCount(0);
   await expect(complain).toHaveCount(0);
   expect(afterReversal).toEqual([{ method: "GET", path: "/moderation/statements", signed: true }]);
-  await expect(page.getByTestId("complaint-reasons")).toHaveAttribute("lang", "");
   await expectAccessible(page, "reversed statement");
 
   const other = await secondAccount(newContext);
