@@ -1,13 +1,14 @@
 // An account's stories through the screens: the way in from a page, the
 // viewer with its steps and its end, a story that stops on a set clock,
-// and the states of the read.
+// the viewer moving on by itself, and the states of the read.
 
 import { MESSAGES } from "@whitespace/i18n";
 import { Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
-import { AppState, Text } from "react-native";
+import { AccessibilityInfo, AppState, Text } from "react-native";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { AccountStories, Outcome, Story } from "../session/controller";
+import { readingTimeMs } from "../stories/advance";
 import { StoriesScreen } from "../stories/StoriesScreen";
 import { inSentence } from "../testing/fixtures";
 import { deferred, memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
@@ -125,8 +126,52 @@ it("shows the stories oldest first, steps both ways by button and by tap, sends 
   ]);
 });
 
-it("moves on when the story on screen stops by the clock, and says the last one ended", async () => {
+it.each([
+  ["a few words", "Fog.", 5_000],
+  ["83 characters", "a".repeat(83), 5_000],
+  ["100 characters", "a".repeat(100), 6_000],
+  ["100 characters of two code points each", "👍🏽".repeat(100), 6_000],
+  ["1000 characters", "a".repeat(1000), 60_000],
+  ["5000 characters", "a".repeat(5000), 60_000],
+])("gives a story of %s its reading time", (_, text, ms) => {
+  expect(readingTimeMs(text)).toBe(ms);
+});
+
+it("moves on by itself, keeps the time left across a pause, goes back after the last, and sends nothing for it", async () => {
+  jest.useFakeTimers({ doNotFake: ["Date"] });
+  try {
+    const memory = memoryApi(world());
+    await renderStories(memory);
+    expect(await screen.findByText(FIRST.text)).toBeOnTheScreen();
+    await act(async () => {
+      jest.advanceTimersByTime(readingTimeMs(FIRST.text) - 1);
+    });
+    await fireEvent.press(screen.getByRole("button", { name: en["stories.pause"] }));
+    await act(async () => {
+      jest.advanceTimersByTime(3_600_000);
+    });
+    expect(screen.getByText(FIRST.text)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["stories.play"] }));
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+    await act(async () => {
+      jest.advanceTimersByTime(readingTimeMs(SECOND.text));
+    });
+    expect(screen.getByText("home screen")).toBeOnTheScreen();
+    expect(memory.requests).toEqual([
+      `GET /profiles/by-account/${B}`,
+      `GET /stories/by-account/${B}`,
+    ]);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("starts paused with reduced motion, moves on when the story on screen stops by the clock, and says the last one ended", async () => {
   jest.useFakeTimers({ doNotFake: ["Date", "performance"] });
+  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValueOnce(true);
   // The listeners this test's screen sets, not those of earlier tests.
   const changes = jest.spyOn(AppState, "addEventListener");
   const earlier = changes.mock.calls.length;
@@ -134,6 +179,7 @@ it("moves on when the story on screen stops by the clock, and says the last one 
     const memory = memoryApi(world());
     await renderStories(memory);
     expect(await screen.findByText(FIRST.text)).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: en["stories.play"] })).toBeOnTheScreen();
     // One second before the first stops, it still shows.
     const firstStops = FIRST.expiresAt - 300 - NOW;
     memory.world.time = NOW + firstStops - 1;

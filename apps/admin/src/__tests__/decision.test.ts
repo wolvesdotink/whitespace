@@ -4,9 +4,10 @@ import {
   ApiProblem,
   ApiResponseError,
 } from "@whitespace/api-client";
-import type { PostBlock, PostRead, VerifiedPost } from "@whitespace/crypto";
+import type { PostBlock, PostRead, PublishedComment, VerifiedPost } from "@whitespace/crypto";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
+import type { Found } from "../moderation/comment";
 import {
   type Asked,
   askedBefore,
@@ -24,19 +25,26 @@ import {
 } from "../moderation/complaint";
 import {
   bodyOf,
+  commentUnseenOf,
   type Draft,
   EMPTY_DRAFT,
+  FIELD_ERRORS,
   type Field,
   type Format,
   type NewDecision,
-  outcomesOf,
   questionOf,
   type Sent,
   sentOf,
   unseenOf,
 } from "../moderation/decision";
 import type { Stage } from "../moderation/form";
-import { type CaseView, type ContentRef, type Decision, decisionNotes } from "../moderation/words";
+import {
+  type CaseView,
+  type ContentRef,
+  type Decision,
+  decisionNotes,
+  type Kind,
+} from "../moderation/words";
 
 const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
 const t: Format = (id, values) => intl.formatMessage({ id }, values);
@@ -45,7 +53,8 @@ const why = "The post calls for violence.";
 const draft = (fields: Partial<Draft>): Draft => ({ ...EMPTY_DRAFT, explanation: why, ...fields });
 const illegal = { outcome: "removed", ground: "illegal", law: "Section 130" } as const;
 
-test.each<[string, Draft, ReturnType<typeof bodyOf>]>([
+// A row's last column is what the case names, a post when left out.
+test.each<[string, Draft, ReturnType<typeof bodyOf>, Kind?]>([
   [
     "no action, with whatever a removal would take left over",
     draft({ outcome: "no_action", ground: "illegal", law: "x", rule: "hate", delist: true }),
@@ -60,6 +69,12 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>]>([
     "a removal against the law, with delisting",
     draft({ ...illegal, delist: true }),
     { ok: true, body: { ...illegal, delist_media: true, explanation: why } },
+  ],
+  [
+    "a comment's removal against the law, which holds no delisting",
+    draft({ ...illegal, delist: true }),
+    { ok: true, body: { ...illegal, explanation: why } },
+    "comment",
   ],
   [
     "a removal against the guideline",
@@ -124,12 +139,30 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>]>([
     draft({ outcome: "no_action", explanation: "a\n\tb" }),
     { ok: true, body: { outcome: "no_action", explanation: "a\n\tb" } },
   ],
-])("the form's body for %s", (_, given, expected) => {
-  expect(bodyOf(given)).toEqual(expected);
+])("the form's body for %s", (_, given, expected, kind = "post") => {
+  expect(bodyOf(given, kind)).toEqual(expected);
 });
 
-test.each<[string, NewDecision, string]>([
+test.each<[string, NewDecision, string, Kind?]>([
   ["no action", { outcome: "no_action", explanation: why }, "Decide: no action. The post stays."],
+  [
+    "no action on a comment",
+    { outcome: "no_action", explanation: why },
+    "Decide: no action. The comment stays.",
+    "comment",
+  ],
+  [
+    "a comment's removal against the guideline",
+    { outcome: "removed", ground: "guideline", rule: "harassment", explanation: why },
+    "Decide: remove the comment as against the guideline, rule: harassment.",
+    "comment",
+  ],
+  [
+    "a comment's removal against the law",
+    { ...illegal, explanation: why },
+    "Decide: remove the comment as against the law.",
+    "comment",
+  ],
   [
     "a removal against the guideline",
     { outcome: "removed", ground: "guideline", rule: "spam", explanation: why },
@@ -145,8 +178,8 @@ test.each<[string, NewDecision, string]>([
     { ...illegal, delist_media: true, explanation: why },
     "Decide: remove the post as against the law, and take its media off the platform for good.",
   ],
-])("the question before %s repeats it and says it is final", (_, body, decision) => {
-  expect(questionOf(t, body)).toBe(
+])("the question before %s repeats it and says it is final", (_, body, decision, kind = "post") => {
+  expect(questionOf(t, body, kind)).toBe(
     `${decision} A case is decided once: this version of the admin app cannot change or lift a decision.`,
   );
 });
@@ -242,6 +275,18 @@ test.each<[string, PostRead, number, string | null]>([
   },
 );
 
+test.each<[string, Found | null, string | null]>([
+  ["a search that runs", null, null],
+  ["a comment found and verified", { kind: "found", comment: {} as PublishedComment }, null],
+  [
+    "a comment the list does not hold",
+    { kind: "absent" },
+    "You decide without having read the comment here: the page did not find it in the post's list of comments, it did not verify, or the list could not be read.",
+  ],
+])("what the moderator has not read of %s on a comment's case", (_, found, expected) => {
+  expect(commentUnseenOf(t, found)).toBe(expected);
+});
+
 const delists = draft({ ...illegal, delist: true });
 
 test.each<[string, ComplaintOutcome, Reversal, Draft, PostRead | null]>([
@@ -262,7 +307,7 @@ test.each<[string, ComplaintOutcome, Reversal, Draft, PostRead | null]>([
 
 const decision = (fields: Partial<Decision>) => ({ ...fields }) as Decision;
 
-test.each<[string, Decision, boolean, string[]]>([
+test.each<[string, Decision, boolean, string[], Kind?]>([
   [
     "no action",
     decision({ outcome: "no_action", withheld: false, delist_media: false }),
@@ -283,6 +328,29 @@ test.each<[string, Decision, boolean, string[]]>([
       "The decision withholds the post: the hub no longer serves it.",
       "The decision orders the post's media taken off the platform (delisted). This cannot be undone.",
     ],
+  ],
+  [
+    "a removal that withheld a comment",
+    decision({ outcome: "removed", withheld: true, delist_media: false }),
+    false,
+    ["The decision withholds the comment: the hub no longer serves it."],
+    "comment",
+  ],
+  [
+    "a removal of a comment already gone",
+    decision({ outcome: "removed", withheld: false, delist_media: false }),
+    false,
+    ["Nothing was withheld: the comment was already gone when the case was decided."],
+    "comment",
+  ],
+  [
+    "a removal of a comment, reversed by a complaint",
+    decision({ outcome: "removed", withheld: true, delist_media: false }),
+    true,
+    [
+      "A complaint reversed this decision: it no longer applies, and the comment is back as it stood before the removal, if it still exists.",
+    ],
+    "comment",
   ],
   [
     "a removal of a post already gone",
@@ -315,8 +383,10 @@ test.each<[string, Decision, boolean, string[]]>([
       "A complaint reversed this decision: it no longer applies, and a removal on a case of its own took its place.",
     ],
   ],
-])("a decision of %s says what it did", (_, given, reversed, expected) => {
-  expect(decisionNotes(given, reversed).map(([id, values]) => t(id, values))).toEqual(expected);
+])("a decision of %s says what it did", (_, given, reversed, expected, kind = "post") => {
+  expect(decisionNotes(given, reversed, kind).map(([id, values]) => t(id, values))).toEqual(
+    expected,
+  );
 });
 
 // The hub sends the closed sets in lowercase, whatever api/openapi.json says.
@@ -329,15 +399,6 @@ const caseOf = (outcome: string, complaintOutcomes: (string | null)[], of = cont
     decision: { outcome },
     complaints: complaintOutcomes.map((o) => ({ decision: o === null ? null : { outcome: o } })),
   }) as unknown as CaseView;
-
-test.each<[string, ContentRef, string[]]>([
-  ["a post", content("post"), ["no_action", "removed"]],
-  ["a comment", comment, ["no_action"]],
-  ["a comment without its id", content("comment"), []],
-  ["a kind this version does not know", content("profile"), []],
-])("the case's form for %s offers what the hub takes", (_, of, outcomes) => {
-  expect(outcomesOf(of)).toEqual(outcomes);
-});
 
 test.each<[string, CaseView, Party, Reversal, string[]]>([
   ["the author's complaint", caseOf("removed", [null]), "author", "lift", ["upheld", "reversed"]],
@@ -377,11 +438,39 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
     ["upheld"],
   ],
   [
+    "the writer's complaint against a comment's removal",
+    caseOf("removed", [null], comment),
+    "author",
+    "lift",
+    ["upheld", "reversed"],
+  ],
+  [
+    "a reporter's complaint against a comment's removal",
+    caseOf("removed", [null], comment),
+    "reporter",
+    "not_built",
+    ["upheld"],
+  ],
+  [
     "a reporter's complaint against no action on a comment",
     caseOf("no_action", [null], comment),
     "reporter",
-    "comment",
-    ["upheld"],
+    "remove",
+    ["upheld", "reversed"],
+  ],
+  [
+    "a reporter's complaint against no action on a comment another complaint reversed",
+    caseOf("no_action", ["reversed", null], comment),
+    "reporter",
+    "repeat",
+    ["upheld", "reversed"],
+  ],
+  [
+    "a complaint on a case of a comment without its id",
+    caseOf("removed", [null], content("comment")),
+    "author",
+    "unknown",
+    [],
   ],
   [
     "a complaint on a case of a kind this version does not know",
@@ -402,22 +491,22 @@ const spam = draft({ ground: "guideline", rule: "spam" });
 test.each<[string, Parameters<typeof complaintBodyOf>, ReturnType<typeof complaintBodyOf>]>([
   [
     "nothing chosen and nothing written",
-    [null, "", "lift", EMPTY_DRAFT],
+    [null, "", "lift", EMPTY_DRAFT, "post"],
     { ok: false, fields: ["outcome", "reasons"] },
   ],
   [
     "reasons of 2001 characters",
-    ["upheld", "x".repeat(2001), "lift", EMPTY_DRAFT],
+    ["upheld", "x".repeat(2001), "lift", EMPTY_DRAFT, "post"],
     { ok: false, fields: ["reasons"] },
   ],
   [
     "the author's reversal with reasons",
-    ["reversed", why, "lift", spam],
+    ["reversed", why, "lift", spam, "post"],
     { ok: true, body: { outcome: "reversed", reasons: why } },
   ],
   [
     "a reporter's reversal of no action, with a removal against the guideline",
-    ["reversed", "The post is spam.", "remove", spam],
+    ["reversed", "The post is spam.", "remove", spam, "post"],
     {
       ok: true,
       body: {
@@ -429,7 +518,7 @@ test.each<[string, Parameters<typeof complaintBodyOf>, ReturnType<typeof complai
   ],
   [
     "a reporter's reversal of no action, with a removal against the law",
-    ["reversed", why, "remove", draft({ ...illegal, delist: true })],
+    ["reversed", why, "remove", draft({ ...illegal, delist: true }), "post"],
     {
       ok: true,
       body: {
@@ -441,28 +530,35 @@ test.each<[string, Parameters<typeof complaintBodyOf>, ReturnType<typeof complai
   ],
   [
     "a reporter's reversal of no action, with nothing of the removal",
-    ["reversed", why, "remove", EMPTY_DRAFT],
+    ["reversed", why, "remove", EMPTY_DRAFT, "post"],
     { ok: false, fields: ["ground", "explanation"] },
   ],
   [
     "a reporter's complaint against no action upheld, with a removal left over",
-    ["upheld", why, "remove", spam],
+    ["upheld", why, "remove", spam, "post"],
     { ok: true, body: { outcome: "upheld", reasons: why } },
   ],
   [
     "a reversal of no action another complaint reversed, which takes no removal",
-    ["reversed", why, "repeat", spam],
+    ["reversed", why, "repeat", spam, "post"],
     { ok: true, body: { outcome: "reversed", reasons: why } },
   ],
   [
     "a reversal this version cannot send",
-    ["reversed", why, "not_built", EMPTY_DRAFT],
+    ["reversed", why, "not_built", EMPTY_DRAFT, "post"],
     { ok: false, fields: ["outcome"] },
   ],
   [
-    "a reversal that would remove a comment",
-    ["reversed", why, "comment", spam],
-    { ok: false, fields: ["outcome"] },
+    "a reporter's reversal of no action on a comment, with a removal against the law",
+    ["reversed", why, "remove", draft({ ...illegal, delist: true }), "comment"],
+    {
+      ok: true,
+      body: {
+        outcome: "reversed",
+        reasons: why,
+        removal: { ground: "illegal", law: "Section 130", explanation: why },
+      },
+    },
   ],
 ])("the complaint's body for %s", (_, given, expected) => {
   expect(complaintBodyOf(...given)).toEqual(expected);
@@ -476,7 +572,7 @@ const once = "A complaint is decided once: this page cannot change the decision 
 
 const removal = { ground: "illegal", law: "Section 130", explanation: why } as const;
 
-test.each<[string, NewComplaintDecision, Party, Reversal, boolean, string]>([
+test.each<[string, NewComplaintDecision, Party, Reversal, boolean, string, Kind?]>([
   [
     "a reversal of the author's complaint",
     { outcome: "reversed", reasons: why },
@@ -533,9 +629,48 @@ test.each<[string, NewComplaintDecision, Party, Reversal, boolean, string]>([
     false,
     `The person who reported the post reads that the decision stands, with your reasons, although an earlier complaint reversed it, which they read as well. ${once}`,
   ],
-])("the question before %s says what happens", (_, body, party, kind, first, expected) => {
-  expect(complaintQuestionOf(t, body, party, kind, first)).toBe(expected);
-});
+  [
+    "a reversal of the writer's complaint",
+    { outcome: "reversed", reasons: why },
+    "author",
+    "lift",
+    false,
+    `The case's decision no longer applies: the comment is back under its post at once, as it stood before the removal, if it still exists. The comment's writer reads your reasons. ${once}`,
+    "comment",
+  ],
+  [
+    "the writer's complaint upheld",
+    { outcome: "upheld", reasons: why },
+    "author",
+    "lift",
+    false,
+    `The case's decision stands, and the comment's writer reads your reasons. ${once}`,
+    "comment",
+  ],
+  [
+    "a reporter's reversal of no action on a comment, with a removal",
+    { outcome: "reversed", reasons: why, removal },
+    "reporter",
+    "remove",
+    false,
+    `The case's decision no longer applies, and the comment is removed for everyone at once. The comment's writer reads your explanation and can complain about the removal. The person who complained reads your reasons. Every person who reported the comment in this case reads that the decision was reversed and the comment removed. If the comment has an open case, the removal decides it too, and its reporters read the removal with the ground you chose, though you may not have read their reports. ${once}`,
+    "comment",
+  ],
+  [
+    "a reversal of no action on a comment another complaint reversed",
+    { outcome: "reversed", reasons: why },
+    "reporter",
+    "repeat",
+    false,
+    `The case's decision no longer applies, as an earlier complaint decided. The comment stays removed by that complaint's removal, nothing else changes, and the person who reported the comment reads your reasons. ${once}`,
+    "comment",
+  ],
+])(
+  "the question before %s says what happens",
+  (_, body, party, reversal, first, expected, kind = "post") => {
+    expect(complaintQuestionOf(t, body, party, reversal, first, kind)).toBe(expected);
+  },
+);
 
 const asked = (reversal: Reversal): Asked => ({
   body: { outcome: "reversed", reasons: why },
@@ -596,6 +731,12 @@ test.each<Answer>([
     problem(422, "invalid_decision", "/removal/explanation"),
     "remove",
     { kind: "field", field: "explanation" },
+  ],
+  [
+    "invalid_decision at /removal/delist_media",
+    problem(422, "invalid_decision", "/removal/delist_media"),
+    "remove",
+    { kind: "field", field: "delist_media" },
   ],
   [
     "invalid_decision at /removal, a removal missing or not taken",
@@ -659,5 +800,51 @@ test.each<Answer>([
       return now ?? null;
     });
     expect([sent, reads]).toEqual([expected, now === undefined ? 0 : 1]);
+  },
+);
+
+// The sentence a refusal on a comment's case shows, at its field or above
+// the button, for the reversal the body was sent with and, where the page
+// reads the case again, what `reversed` does by that read.
+test.each<[string, ApiError, Reversal, string, Reversal?]>([
+  [
+    "reversal_not_built on a removal, while another case's removal stands",
+    problem(422, "reversal_not_built"),
+    "remove",
+    "The hub did not reverse the decision: another case's removal already withholds the comment, so the reporter loses nothing by waiting. Once that removal is reversed, you can reverse this complaint with a removal. The complaint stays open.",
+    "remove",
+  ],
+  [
+    "reversal_not_built on a repeat",
+    problem(422, "reversal_not_built"),
+    "repeat",
+    "The hub did not reverse the decision: the writer's complaint reversed the removal an earlier complaint made on this decision, and a second removal is not built. The complaint stays open, and you can uphold it.",
+  ],
+  [
+    "invalid_decision at /removal/delist_media",
+    problem(422, "invalid_decision", "/removal/delist_media"),
+    "remove",
+    "A comment has no media to take off the platform.",
+  ],
+  [
+    "invalid_decision at /removal/rule",
+    problem(422, "invalid_decision", "/removal/rule"),
+    "remove",
+    "Choose the rule the comment breaks.",
+  ],
+  [
+    "busy",
+    problem(503, "busy"),
+    "remove",
+    "The comment's open case changed while the hub decided, so nothing changed. Try again.",
+  ],
+])(
+  "on a comment's case, the hub's %s says so of the comment",
+  async (...[, error, reversal, expected, now]) => {
+    const sent = await complaintSentOf(error, reversal, async () => now ?? null);
+    const field =
+      sent.kind === "field" && sent.field !== "reasons" ? FIELD_ERRORS[sent.field] : null;
+    const id = sent.kind === "refused" ? sent.refusal : field;
+    expect(id === null ? sent : t(id, { kind: "comment" })).toBe(expected);
   },
 );

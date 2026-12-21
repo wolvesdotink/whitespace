@@ -1,21 +1,23 @@
 import { Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
+import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { listMore, listStatus } from "../page/lists";
 import { BylineView, Timeline, type TimelineStatus } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
-import { pageHref } from "../people/routes";
+import { hiddenCommentsHref, pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { PostMenu } from "../profile/PostMenu";
 import { ReportLink } from "../report/ReportLink";
-import type { AccountApi, PostComment } from "../session/controller";
+import type { AccountApi, CommentsPage, Outcome, PostComment } from "../session/controller";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
+import { CommentAction } from "./CommentAction";
 import { CommentWriter } from "./CommentWriter";
 import { OwnComments, type OwnCommentsState, useOwnComments } from "./OwnComments";
 
@@ -34,91 +36,65 @@ type Entry =
     }
   | { readonly id: string; readonly kind: "failed" };
 
-const LABELS = {
+export const LABELS = {
   loading: "comments.loading",
   loadingMore: "comments.loadingMore",
   loadMore: "comments.loadMore",
 } as const;
 
 /**
- * The published comments under one post, oldest first as the hub orders
- * them, in pages. Each shows only once the client core verified it, so the
- * hub cannot put words in a writer's mouth; a comment that fails is left
- * out, and the screen says that some were. Leaving the screen stops what it
- * reads.
- *
- * Above the list, the account writes a comment, and sees its own comments
- * under the post that others do not see, with what became of each. It can
- * delete each of its own comments, published or not, after a question, as
- * it deletes a post: focus then goes to the start of the list, and the
- * announcements say that the comment is deleted.
+ * A post's comments in pages, as `read` answers them, each with its
+ * writer's line. A post the hub does not serve is the problem `post_gone`.
  */
-export function CommentsScreen({ api, post }: { api: AccountApi; post: string }) {
+export function commentList(
+  api: AccountApi,
+  read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
+) {
+  return new PagedList<Entry>(async (cursor) => {
+    const answer = await read(cursor);
+    if (!answer.ok) return answer;
+    if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
+    const { comments, failed, nextCursor } = answer.value;
+    const bylines = await bylinesOf(
+      api,
+      comments.map((comment) => comment.writer),
+    );
+    const items = comments.map(
+      (comment): Entry => ({
+        id: comment.id,
+        kind: "comment",
+        comment,
+        byline: bylines.get(comment.writer) ?? { kind: "unknown" },
+      }),
+    );
+    return {
+      ok: true,
+      value: {
+        items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...items] : items,
+        nextCursor,
+      },
+    };
+  });
+}
+
+/**
+ * The rows of a list of comments: each with its writer's line, its date,
+ * what `action` offers for it, given the writer's name, and its text. The
+ * first mark of comments that did not verify is a row with the notice, so
+ * a page whose comments all failed is no empty list and still offers the
+ * next page.
+ */
+export function useCommentRows(
+  entries: readonly Entry[],
+  action: (comment: PostComment, writer: string) => ReactNode,
+) {
   const intl = useIntl();
   const theme = useTheme();
   const linkTo = useLinkTo();
-  const leave = useLeave();
-  const { announcer } = storesFor(api);
-  const [stop] = useState(() => new AbortController());
-  useEffect(() => () => stop.abort(), [stop]);
-  const own = useOwnComments(api, post, stop.signal);
-  const start = useRef<FocusTarget>(null);
-  const [list] = useState(
+  const firstFailed = entries.find((entry) => entry.kind === "failed");
+  return useMemo(
     () =>
-      new PagedList<Entry>(async (cursor) => {
-        const answer = await api.readComments(post, cursor, stop.signal);
-        if (!answer.ok) return answer;
-        if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
-        const { comments, failed, nextCursor } = answer.value;
-        const bylines = await bylinesOf(
-          api,
-          comments.map((comment) => comment.writer),
-        );
-        const items = comments.map(
-          (comment): Entry => ({
-            id: comment.id,
-            kind: "comment",
-            comment,
-            byline: bylines.get(comment.writer) ?? { kind: "unknown" },
-          }),
-        );
-        return {
-          ok: true,
-          value: {
-            items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...items] : items,
-            nextCursor,
-          },
-        };
-      }),
-  );
-  const snapshot = useSnapshot(list);
-  useFocusEffect(
-    useCallback(() => {
-      void list.load();
-    }, [list]),
-  );
-
-  const { remove } = own;
-  const deleteComment = useCallback(
-    async (id: string) => {
-      const answer = await api.deleteComment(id);
-      if (!answer.ok) return answer;
-      remove(id);
-      list.filter((entry) => entry.id !== id);
-      // The focused menu left with its comment.
-      focus(start.current);
-      announcer.say("commentMenu.deleted");
-      return { ok: true } as const;
-    },
-    [api, remove, list, announcer],
-  );
-
-  // The first mark is a row with the notice, so a page whose comments all
-  // failed is no empty list and still offers the next page.
-  const firstFailed = snapshot.items.find((entry) => entry.kind === "failed");
-  const items = useMemo(
-    () =>
-      snapshot.items.flatMap((entry) => {
+      entries.flatMap((entry) => {
         if (entry.kind === "failed") {
           return entry === firstFailed
             ? [
@@ -160,11 +136,7 @@ export function CommentsScreen({ api, post }: { api: AccountApi; post: string })
                       })}
                     </Text>
                   </View>
-                  {entry.comment.writer === api.account ? (
-                    <PostMenu subject="comment" onDelete={() => deleteComment(entry.comment.id)} />
-                  ) : (
-                    <ReportLink postId={post} commentId={entry.comment.id} author={byline.name} />
-                  )}
+                  {action(entry.comment, byline.name)}
                 </View>
                 <Text variant="body">{entry.comment.text}</Text>
               </Panel>
@@ -172,7 +144,104 @@ export function CommentsScreen({ api, post }: { api: AccountApi; post: string })
           },
         ];
       }),
-    [snapshot.items, firstFailed, intl, linkTo, theme, api, post, deleteComment],
+    [entries, firstFailed, intl, linkTo, theme, action],
+  );
+}
+
+/**
+ * The published comments under one post, oldest first as the hub orders
+ * them, in pages. Each shows only once the client core verified it, so the
+ * hub cannot put words in a writer's mouth; a comment that fails is left
+ * out, and the screen says that some were. Leaving the screen stops what it
+ * reads.
+ *
+ * Above the list, the account writes a comment, and sees its own comments
+ * under the post that others do not see, with what became of each. It can
+ * delete each of its own comments, published or not, after a question, as
+ * it deletes a post: focus then goes to the start of the list, and the
+ * announcements say that the comment is deleted.
+ *
+ * For the post's `author`, when it is this account, each comment of
+ * another account offers "Hide" beside "Report", after a question, with
+ * the same focus and announcement as a deletion; and a link leads to the
+ * comments it hid.
+ */
+export function CommentsScreen({
+  api,
+  post,
+  author,
+}: {
+  api: AccountApi;
+  post: string;
+  author?: string;
+}) {
+  const intl = useIntl();
+  const theme = useTheme();
+  const linkTo = useLinkTo();
+  const leave = useLeave();
+  const { announcer } = storesFor(api);
+  const [stop] = useState(() => new AbortController());
+  useEffect(() => () => stop.abort(), [stop]);
+  const own = useOwnComments(api, post, stop.signal);
+  const start = useRef<FocusTarget>(null);
+  const [list] = useState(() =>
+    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal)),
+  );
+  const snapshot = useSnapshot(list);
+  useFocusEffect(
+    useCallback(() => {
+      void list.load();
+    }, [list]),
+  );
+
+  const { remove } = own;
+  const deleteComment = useCallback(
+    async (id: string) => {
+      const answer = await api.deleteComment(id);
+      if (!answer.ok) return answer;
+      remove(id);
+      list.filter((entry) => entry.id !== id);
+      // The focused menu left with its comment.
+      focus(start.current);
+      announcer.say("commentMenu.deleted");
+      return { ok: true } as const;
+    },
+    [api, remove, list, announcer],
+  );
+  const authored = author === api.account;
+  const hideComment = useCallback(
+    async (id: string) => {
+      const answer = await api.setCommentHidden(id, true);
+      if (!answer.ok) return answer;
+      list.filter((entry) => entry.id !== id);
+      focus(start.current);
+      announcer.say(answer.value === "gone" ? "comments.notFound" : "comments.hidden");
+      return { ok: true } as const;
+    },
+    [api, list, announcer],
+  );
+
+  const items = useCommentRows(
+    snapshot.items,
+    useCallback(
+      (comment: PostComment, writer: string) =>
+        comment.writer === api.account ? (
+          <PostMenu subject="comment" onDelete={() => deleteComment(comment.id)} />
+        ) : (
+          <>
+            <ReportLink postId={post} commentId={comment.id} author={writer} />
+            {authored && (
+              <CommentAction
+                labels={NAMED_LABELS.hideComment}
+                writer={writer}
+                question="comments.hideConfirm"
+                run={() => hideComment(comment.id)}
+              />
+            )}
+          </>
+        ),
+      [api, post, authored, deleteComment, hideComment],
+    ),
   );
   const first = snapshot.first;
   // Reading again cannot bring a post back, so its notice offers no retry.
@@ -201,6 +270,15 @@ export function CommentsScreen({ api, post }: { api: AccountApi; post: string })
             <Text variant="title" role="heading">
               {title}
             </Text>
+            {authored && !gone && (
+              <View style={{ flexDirection: "row" }}>
+                <PillButton
+                  testID="hidden-comments-link"
+                  label={intl.formatMessage({ id: "comments.hiddenTitle" })}
+                  {...linkTo(hiddenCommentsHref(post))}
+                />
+              </View>
+            )}
             {!gone && (
               <CommentWriter
                 api={api}

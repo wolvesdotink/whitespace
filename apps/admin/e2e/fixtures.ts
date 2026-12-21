@@ -62,7 +62,9 @@ export interface Admin {
    * A new account publishes a post of `text`, a second one writes a comment
    * of `comment` under it, which the stand-in reviewer publishes, and a
    * third reports the comment against the guideline. Answers the case it
-   * opened, the post's id and its author, and the comment's writer.
+   * opened, the post's id and its author, the comment's writer, and how
+   * the writer complains once the case is decided, which answers the
+   * complaint's id.
    */
   reportComment(
     text: string,
@@ -72,6 +74,7 @@ export interface Admin {
     readonly postId: string;
     readonly author: string;
     readonly writer: string;
+    complain(explanation: string): Promise<string>;
   }>;
 }
 
@@ -298,6 +301,13 @@ export const test = base.extend<object, { admin: Admin }>({
               postId,
               author: author.account,
               writer: writer.session.accountText,
+              complain: async (explanation) => {
+                const lodged = await writer.client.post("/moderation/complaints", {
+                  body: { case_id: opened.case_id, explanation },
+                });
+                if (!lodged.ok) throw new Error(lodged.error.message);
+                return lodged.data.complaint_id;
+              },
             };
           };
           await use({ owner, ownerId, opsUrl: ops.url, stack, report, reportComment });

@@ -2,13 +2,15 @@
 // the list with its writers and pages, the sentence for comments that did
 // not verify, the states of a list, and the read stopped on leaving; the
 // writing of a comment, the own comments others do not see with their
-// states, and their deletion.
+// states, and their deletion; and for the post's author, hiding a comment
+// and the list of hidden ones.
 
 import { MESSAGES } from "@whitespace/i18n";
 import { Stack } from "expo-router";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { Text } from "react-native";
 import { CommentsScreen } from "../comments/CommentsScreen";
+import { HiddenCommentsScreen } from "../comments/HiddenCommentsScreen";
 import { FeedScreen } from "../feed/FeedScreen";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type {
@@ -63,23 +65,26 @@ function world() {
 
 type Memory = ReturnType<typeof memoryApi>;
 
-async function renderComments(memory: Memory, post = P) {
+async function renderComments(memory: Memory, post = P, author?: string) {
   await renderScreens(
     memory.api,
     {
       _layout: () => <Stack screenOptions={{ headerShown: false }} />,
       index: () => <Text>home screen</Text>,
-      "post-comments/[post]": () => <CommentsScreen api={memory.api} post={post} />,
+      "post-comments/[post]": () => (
+        <CommentsScreen api={memory.api} post={post} {...(author !== undefined && { author })} />
+      ),
+      "hidden-comments/[post]": () => <HiddenCommentsScreen api={memory.api} post={post} />,
     },
     `/post-comments/${post}`,
   );
 }
 
 it.each([
-  ["the feed", "/", true, P],
-  ["the account's page", "/u/aurelia", false, P],
-  ["the own profile", "/", false, OWN_POST],
-])("leads from the post on %s to its comments", async (_, url, feed, post) => {
+  ["the feed", "/", true, P, {}],
+  ["the account's page", "/u/aurelia", false, P, {}],
+  ["the own profile", "/", false, OWN_POST, { author: OWN }],
+])("leads from the post on %s to its comments", async (_, url, feed, post, author) => {
   const { api } = memoryApi(world());
   await renderScreens(
     api,
@@ -92,6 +97,7 @@ it.each([
   );
   await fireEvent.press(await screen.findByRole("link", { name: en["comments.open"] }));
   expect(screen).toHavePathname(`/post-comments/${post}`);
+  expect(screen).toHaveSearchParams({ post, ...author });
 });
 
 it("shows each comment with its writer and its text, oldest first, and pages on request", async () => {
@@ -356,4 +362,80 @@ it("shows an own comment once when the list already shows it published", async (
   await renderComments(memory);
   expect(await screen.findAllByText("Mine.")).toHaveLength(1);
   expect(screen.queryByTestId("own-comment")).toBeNull();
+});
+
+/** The own post with a comment of C's and one of the own account's. */
+function authorWorld() {
+  return {
+    ...world(),
+    comments: new Map([[OWN_POST, [comment("k1", C, "Not nice."), comment("k9", OWN, "Mine.")]]]),
+  };
+}
+
+const hideName = (name: string) => en["comments.hideName"].replace("{name}", inSentence(name));
+
+it.each([
+  ["the post's author, on another account's comment only", OWN_POST, OWN, 1],
+  ["a reader who is not the author, the writer of a comment included", P, B, 0],
+  ["a reader whose link did not name the author", OWN_POST, undefined, 0],
+])("offers Hide and the hidden comments to %s", async (_, post, author, hides) => {
+  const memory = memoryApi({
+    ...authorWorld(),
+    comments: new Map([[post, [comment("k1", C, "Not nice."), comment("k9", OWN, "Mine.")]]]),
+  });
+  await renderComments(memory, post, author);
+  await screen.findByText("Not nice.");
+  expect(screen.queryAllByRole("button", { name: /^Hide/ })).toHaveLength(hides);
+  if (hides > 0) expect(screen.getByRole("button", { name: hideName(RTL_NAME) })).toBeOnTheScreen();
+  expect(screen.queryAllByTestId("hidden-comments-link")).toHaveLength(hides);
+});
+
+it.each<[string, Outcome<"done" | "gone"> | null, boolean]>([
+  ["takes it out of the list once the hub did", null, false],
+  [
+    "takes it out and does not call it hidden when the hub holds no such comment",
+    { ok: true, value: "gone" },
+    false,
+  ],
+  ["keeps it and says why when the hub refused", refused({ kind: "unreachable" }), true],
+])("asks before it hides a comment, and %s", async (_, answer, stays) => {
+  const memory = memoryApi(authorWorld());
+  if (answer !== null) memory.queue("setCommentHidden", answer);
+  await renderComments(memory, OWN_POST, OWN);
+  await fireEvent.press(await screen.findByRole("button", { name: hideName(RTL_NAME) }));
+  expect(screen.getByText(en["comments.hideConfirm"])).toBeOnTheScreen();
+  await fireEvent.press(
+    within(screen.getByTestId("confirm")).getByRole("button", { name: en["comments.hide"] }),
+  );
+  expect(memory.requests).toContain("PUT /comments/k1/hidden");
+  if (stays) {
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    expect(screen.getByText("Not nice.")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: en["common.tryAgain"] })).toBeOnTheScreen();
+  } else {
+    await waitFor(() => expect(screen.queryByText("Not nice.")).toBeNull());
+    expect(screen.getByTestId("announcements")).toHaveTextContent(
+      answer === null ? en["comments.hidden"] : en["comments.notFound"],
+    );
+  }
+});
+
+it("lists the hidden comments, shows one again, and says when none is hidden", async () => {
+  const memory = memoryApi({ ...authorWorld(), hiddenComments: new Set(["k1"]) });
+  await renderComments(memory, OWN_POST, OWN);
+  await screen.findByText("Mine.");
+  expect(screen.queryByText("Not nice.")).toBeNull();
+  await fireEvent.press(screen.getByTestId("hidden-comments-link"));
+  expect(screen).toHavePathname(`/hidden-comments/${OWN_POST}`);
+  expect(await screen.findByText("Not nice.")).toBeOnTheScreen();
+  expect(screen.queryByText("Mine.")).toBeNull();
+  await fireEvent.press(
+    screen.getByRole("button", {
+      name: en["comments.showAgainName"].replace("{name}", inSentence(RTL_NAME)),
+    }),
+  );
+  expect(await screen.findByText(en["comments.hiddenEmptyTitle"])).toBeOnTheScreen();
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["comments.shownAgain"]);
+  expect(memory.requests).toContain("DELETE /comments/k1/hidden");
+  expect(memory.world.hiddenComments.size).toBe(0);
 });
