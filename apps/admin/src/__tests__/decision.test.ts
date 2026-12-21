@@ -538,107 +538,93 @@ test.each<[string, Stage<Asked>, Reversal, boolean]>([
   expect(askedBefore(stage, reversal)).toBe(expected);
 });
 
-// The last column is what `reversed` does by the page's second read, `null`
-// for a read that failed, or `undefined` where the page reads nothing.
-test.each<[string, ApiError, Reversal, Reversal | null | undefined, Sent<ComplaintField>]>([
-  ["no answer", new ApiNetworkError(false), "lift", undefined, { kind: "lost" }],
-  [
-    "own timeout, a 503 problem without a code",
-    problem(503, null),
-    "lift",
-    undefined,
-    { kind: "lost" },
-  ],
-  ["complaint_decided", problem(409, "complaint_decided"), "lift", undefined, { kind: "first" }],
+// The last column, where the page reads the case again, is what `reversed`
+// does by that read, or `null` for a read that failed. The test takes its
+// row as rest parameters, which jest does not count as a `done` callback.
+type Answer = [string, ApiError, Reversal, Sent<ComplaintField>, (Reversal | null)?];
+test.each<Answer>([
+  ["no answer", new ApiNetworkError(false), "lift", { kind: "lost" }],
+  ["own timeout, a 503 problem without a code", problem(503, null), "lift", { kind: "lost" }],
+  ["complaint_decided", problem(409, "complaint_decided"), "lift", { kind: "first" }],
   [
     "invalid_decision at /reasons",
     problem(422, "invalid_decision", "/reasons"),
     "lift",
-    undefined,
     { kind: "field", field: "reasons" },
   ],
   [
     "invalid_decision at /removal/law",
     problem(422, "invalid_decision", "/removal/law"),
     "remove",
-    undefined,
     { kind: "field", field: "law" },
   ],
   [
     "invalid_decision at /removal/explanation",
     problem(422, "invalid_decision", "/removal/explanation"),
     "remove",
-    undefined,
     { kind: "field", field: "explanation" },
   ],
   [
-    "invalid_decision at /removal on a repeat",
+    "invalid_decision at /removal, a removal missing or not taken",
     problem(422, "invalid_decision", "/removal"),
     "repeat",
-    undefined,
     { kind: "refused", refusal: "refusal.other" },
   ],
   [
-    "invalid_decision at /removal, read again after another complaint reversed the decision",
+    "invalid_decision at /removal on a removal, read again after another complaint reversed",
     problem(422, "invalid_decision", "/removal"),
     "remove",
-    "repeat",
     { kind: "refused", refusal: "complaint.changed" },
+    "repeat",
   ],
   [
     "complaint_not_found",
     problem(404, "complaint_not_found"),
     "lift",
-    undefined,
     { kind: "refused", refusal: "refusal.other" },
   ],
   [
     "reversal_not_built on a removal, read again while another case's removal stands",
     problem(422, "reversal_not_built"),
     "remove",
-    "remove",
     { kind: "refused", refusal: "complaint.not_built_standing" },
+    "remove",
   ],
   [
-    "reversal_not_built on a removal, read again after another complaint's removal was reversed",
+    "reversal_not_built on a removal, read again after a later removal was reversed",
     problem(422, "reversal_not_built"),
     "remove",
-    "repeat",
     { kind: "refused", refusal: "complaint.not_built_reversed" },
+    "repeat",
   ],
   [
-    "reversal_not_built on a removal, with a second read that failed",
+    "reversal_not_built on a removal, read again without an answer",
     problem(422, "reversal_not_built"),
     "remove",
-    null,
     { kind: "refused", refusal: "complaint.unread" },
+    null,
   ],
   [
     "reversal_not_built on a repeat, once the earlier removal was reversed",
     problem(422, "reversal_not_built"),
     "repeat",
-    undefined,
     { kind: "refused", refusal: "complaint.not_built_reversed" },
   ],
-  [
-    "busy",
-    problem(503, "busy"),
-    "remove",
-    undefined,
-    { kind: "refused", refusal: "complaint.busy" },
-  ],
+  ["busy", problem(503, "busy"), "remove", { kind: "refused", refusal: "complaint.busy" }],
   [
     "not_staff",
     problem(401, "not_staff"),
     "lift",
-    undefined,
     { kind: "refused", refusal: "refusal.not_staff" },
   ],
-])("the hub's %s means this for the complaint's form", async (_, error, kind, now, expected) => {
-  let reads = 0;
-  const sent = await complaintSentOf(error, kind, async () => {
-    reads += 1;
-    return now ?? null;
-  });
-  expect([sent, reads]).toEqual([expected, now === undefined ? 0 : 1]);
-});
+])(
+  "the hub's %s means this for the complaint's form",
+  async (...[, error, kind, expected, now]: Answer) => {
+    let reads = 0;
+    const sent = await complaintSentOf(error, kind, async () => {
+      reads += 1;
+      return now ?? null;
+    });
+    expect([sent, reads]).toEqual([expected, now === undefined ? 0 : 1]);
+  },
+);
