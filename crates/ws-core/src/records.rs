@@ -28,7 +28,8 @@
 //!   which also withholds a post for a moderation decision through it.
 //! - [`PublishedComments`]: whether a comment id names a published
 //!   comment, who wrote it and under which post, from the comments module,
-//!   which also withholds a comment for a moderation decision through it.
+//!   which also withholds a comment for a moderation decision through it,
+//!   and lifts that again on a reversal.
 //! - [`HubDirectory`]: the signed answers of the key directory
 //!   (`docs/protocol/directory.md`), from the directory module. Unlike the
 //!   others it runs its own transactions, see its docs.
@@ -546,7 +547,7 @@ pub struct CommentOf {
 ///
 /// The comments module implements it. Every method runs on the caller's
 /// connection, inside the caller's transaction, and only
-/// [`withhold`](Self::withhold) locks anything. Whether
+/// [`withhold`](Self::withhold) and [`lift`](Self::lift) lock anything. Whether
 /// the post is published is a question for [`PublishedPosts`], and whether
 /// the writer's or the post's account was deleted one for
 /// [`AccountStanding`]: the comments module removes their comments in its
@@ -580,6 +581,26 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         comment_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, bool>;
+
+    /// Lifts the withholding of `comment_id` by the case `case_id`, on the
+    /// caller's transaction, once a moderator reversed that case's
+    /// decision: the reverse of [`withhold`](Self::withhold). Once the
+    /// caller commits, the comment is in the state it had before, hidden
+    /// if the post's author had hidden it and published otherwise, with
+    /// its position, times and record, so the post's list serves it where
+    /// it stood. If the caller does not commit, nothing changes. A comment
+    /// this case does not withhold stays as it is: one its writer deleted
+    /// while it was withheld, one gone with its post or an account, and
+    /// one withheld by another case. So a second call changes nothing.
+    ///
+    /// Locks the comment's row, as [`withhold`](Self::withhold), and runs
+    /// at the same place in the caller's lock order.
+    fn lift<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()>;
 }
 
 /// A revocation or sign-out the hub recorded for a device key, exactly as

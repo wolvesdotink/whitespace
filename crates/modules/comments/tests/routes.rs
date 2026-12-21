@@ -795,7 +795,9 @@ async fn the_post_s_author_hides_a_comment_and_shows_it_again_in_its_place(pool:
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_withheld_comment_answers_as_deleted_but_to_its_writer(pool: sqlx::PgPool) {
+async fn a_withheld_comment_answers_as_deleted_but_to_its_writer_until_its_case_lifts(
+    pool: sqlx::PgPool,
+) {
     let site = Site::start(pool).await;
     let post = post("a photo");
     let author = account(9);
@@ -809,6 +811,7 @@ async fn a_withheld_comment_answers_as_deleted_but_to_its_writer(pool: sqlx::PgP
     }
     site.review().await;
     let [published, hidden, kept, deleted] = envelopes.each_ref().map(|e| comment_id(e));
+    let places = site.all_published(post, 50).await;
     let path = |id: &str| format!("/comments/{id}/hidden");
     site.call("PUT", &path(&hidden), Some(author))
         .await
@@ -906,4 +909,38 @@ async fn a_withheld_comment_answers_as_deleted_but_to_its_writer(pool: sqlx::PgP
         .await
         .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
     assert!(!site.withhold(&published, case).await);
+
+    // A lifting by another case, or of a deleted comment, changes nothing.
+    assert!(site.withhold(&kept, later).await);
+    for (id, by) in [(&hidden, later), (&kept, case), (&published, case)] {
+        site.lift(id, by).await;
+    }
+    assert!(site.all_published(post, 50).await.is_empty());
+    let hidden_ids = site.call("GET", &hidden_list, Some(author)).await;
+    assert!(hidden_ids.comment_ids().is_empty());
+    // By its case, it puts a comment back in the state it had, in its
+    // place; a second one changes nothing.
+    for _ in 0..2 {
+        site.lift(&hidden, case).await;
+        site.lift(&kept, later).await;
+    }
+    assert_eq!(
+        site.call("GET", &hidden_list, Some(author))
+            .await
+            .comment_ids(),
+        std::slice::from_ref(&hidden)
+    );
+    site.call("DELETE", &path(&hidden), Some(author))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let back: Vec<String> = places
+        .into_iter()
+        .filter(|id| *id == hidden || *id == kept)
+        .collect();
+    assert_eq!(site.all_published(post, 50).await, back);
+    for id in [&hidden, &kept] {
+        site.call("GET", &withheld(id), Some(ada.account))
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+    }
 }

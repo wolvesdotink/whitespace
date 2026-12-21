@@ -576,7 +576,7 @@ The service `ws-ops` (`bins/ws-ops`) checks staff requests with the same verifie
 
 ## Moderation
 
-The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A signed-in person reports a published post, or a comment anyone can see under one, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post and each comment has at most one open case, which every report of it joins. A moderator's removal withholds the post or the comment, and its author or writer reads the statement of reasons; a complaint on a comment's case can be upheld, not yet reversed.
+The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A signed-in person reports a published post, or a comment anyone can see under one, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post and each comment has at most one open case, which every report of it joins. A moderator's removal withholds the post or the comment, and its author or writer reads the statement of reasons.
 
 | Route | Signed | Does |
 |---|---|---|
@@ -588,7 +588,7 @@ The moderation module in `crates/modules/moderation` holds reports and the cases
 | `GET /moderation/reports` | yes | The caller's own reports, each with the decision of its case, newest first, in pages |
 | `POST /moderation/complaints` | yes | Complain about a decision: its author by the case id of a statement, a reporter by their report id, at any time |
 | `GET /moderation/complaints` | by a moderator | The open complaints, oldest first, in pages |
-| `POST /moderation/complaints/{complaint_id}/decision` | by a moderator | Decide a complaint: the decision stands or is reversed, with reasons for the complainant, and an entry in the staff log. Reversing the author's complaint serves the post again, reversing a reporter's complaint against no action removes the post; a reporter's complaint against a removal can only be upheld so far |
+| `POST /moderation/complaints/{complaint_id}/decision` | by a moderator | Decide a complaint: the decision stands or is reversed, with reasons for the complainant, and an entry in the staff log. Reversing the author's or the writer's complaint serves the post or the comment again, reversing a reporter's complaint against no action removes it; a reporter's complaint against a removal can only be upheld so far |
 
 No route tells anyone but a moderator that a post or a comment was reported, by whom or how often, and no answer names a reporter's account. The author of a post a moderator removed reads the decision's statement of reasons, and each reporter reads the decision on their own report, without its reasons; a decision of no action tells nobody but the reporters. Each of them can complain about the decision; only a moderator learns of a complaint, and a moderator decides it. The complainant reads the outcome and the reasons, and both the author and the reporters read that a removal was reversed. A post a moderator removed looks deleted on every route that serves posts; the hub keeps it, and serves it again if a complaint reverses the removal. `crates/modules/moderation/README.md` lists what a case and a decision hold, each decision and why.
 
