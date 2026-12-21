@@ -44,7 +44,7 @@
 //! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
 //! | [`delete`] | 2 the writer; 5 |
 //! | [`set_hidden`] | 2 the post's author; 5 |
-//! | [`withhold`], in a moderation decision | 5, before the decision's own locks |
+//! | [`withhold`] and [`lift`], in a moderation decision | 5, before the decision's own locks |
 //! | [`erase`], [`remove_post`], one batch | the rows they delete, nothing else |
 //!
 //! The posts module takes the post id first and then the account's
@@ -52,8 +52,9 @@
 //! device keys, then the clock; a revocation takes the key, then the
 //! clock; the directory takes the configuration row before device keys.
 //! None of them takes a lock of this module, but for the moderation
-//! module's decision of a removal, which takes a comment's row through
-//! [`withhold`] while it holds no other lock, and after it only locks of
+//! module's decision of a removal or of a complaint, which takes a
+//! comment's row through [`withhold`] or [`lift`] while it holds no other
+//! lock, and after it only locks of
 //! its own schema, which no transaction here takes. So every chain of
 //! waits goes forward in the order above and never closes into a cycle.
 //!
@@ -1502,6 +1503,29 @@ pub(crate) async fn withhold(
     .await?
     .rows_affected();
     Ok(withheld > 0)
+}
+
+/// Lifts the withholding of the comment `id` by the case `case_id`, on
+/// the caller's transaction, see [`ws_core::PublishedComments::lift`]: a
+/// comment that case withholds returns to the state `withheld_hidden`
+/// kept, with its position and times. Any other comment stays as it is.
+/// Takes the comment's row.
+pub(crate) async fn lift(
+    conn: &mut PgConnection,
+    id: &ContentId,
+    case_id: [u8; 16],
+) -> Result<(), Failure> {
+    sqlx::query(
+        "UPDATE comments.comments
+         SET state = CASE WHEN withheld_hidden THEN 'hidden' ELSE 'published' END,
+             withheld_by = NULL, withheld_hidden = NULL
+         WHERE comment_id = $1 AND state = 'withheld' AND withheld_by = $2",
+    )
+    .bind(&id.to_bytes()[..])
+    .bind(&case_id[..])
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Removes every comment of `account`, in every state, its deleted ones

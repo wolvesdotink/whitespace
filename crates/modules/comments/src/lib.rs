@@ -143,6 +143,19 @@ impl PublishedComments for CommentRecords {
                 .map_err(lookup_error)
         })
     }
+
+    fn lift<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            store::lift(conn, comment_id, case_id)
+                .await
+                .map_err(lookup_error)
+        })
+    }
 }
 
 /// A failure of the store as another module's call sees it. The calls

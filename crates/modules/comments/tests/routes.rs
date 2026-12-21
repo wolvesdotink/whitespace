@@ -795,7 +795,9 @@ async fn the_post_s_author_hides_a_comment_and_shows_it_again_in_its_place(pool:
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_withheld_comment_answers_as_deleted_but_to_its_writer(pool: sqlx::PgPool) {
+async fn a_withheld_comment_answers_as_deleted_but_to_its_writer_until_its_case_lifts(
+    pool: sqlx::PgPool,
+) {
     let site = Site::start(pool).await;
     let post = post("a photo");
     let author = account(9);
@@ -906,4 +908,37 @@ async fn a_withheld_comment_answers_as_deleted_but_to_its_writer(pool: sqlx::PgP
         .await
         .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
     assert!(!site.withhold(&published, case).await);
+
+    // A lifting by its case puts a comment back in the state it had, in
+    // its place; one by another case, of a deleted comment, and a second
+    // one change nothing.
+    assert!(site.withhold(&kept, later).await);
+    for _ in 0..2 {
+        for (id, by) in [
+            (&hidden, later),
+            (&hidden, case),
+            (&published, case),
+            (&kept, later),
+        ] {
+            site.lift(id, by).await;
+        }
+    }
+    assert_eq!(
+        site.call("GET", &hidden_list, Some(author))
+            .await
+            .comment_ids(),
+        std::slice::from_ref(&hidden)
+    );
+    site.call("DELETE", &path(&hidden), Some(author))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(
+        site.all_published(post, 50).await,
+        [hidden.clone(), kept.clone()]
+    );
+    for id in [&hidden, &kept] {
+        site.call("GET", &withheld(id), Some(ada.account))
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
+    }
 }
