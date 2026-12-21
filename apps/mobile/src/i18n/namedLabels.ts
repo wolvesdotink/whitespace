@@ -24,4 +24,7 @@ export const NAMED_LABELS = {
   report: { label: "report.open", name: "report.openName" },
   /** The link that reports another account's comment, with its writer in its name. */
   reportComment: { label: "report.open", name: "report.openCommentName" },
+  /** The buttons that hide a comment under the own post and show it again, with its writer in their names. */
+  hideComment: { label: "comments.hide", name: "comments.hideName" },
+  showComment: { label: "comments.showAgain", name: "comments.showAgainName" },
 } as const satisfies Record<string, { label: MessageId; name: MessageId }>;

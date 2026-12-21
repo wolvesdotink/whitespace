@@ -445,6 +445,24 @@ export interface AccountApi {
     signal: AbortSignal,
   ): Promise<Outcome<CommentsPage | null>>;
   /**
+   * One page of the comments this account hid under its post `postId`,
+   * verified as `readComments` verifies, or `null` if the hub has no such
+   * post of this account. Signed, as the hub's route is.
+   */
+  readHiddenComments(
+    postId: string,
+    cursor: string | null,
+    signal: AbortSignal,
+  ): Promise<Outcome<CommentsPage | null>>;
+  /**
+   * Hides a published comment under one of this account's posts, or shows
+   * a hidden one again. Doing it twice is safe. A comment the hub no
+   * longer holds as published or hidden under such a post (deleted,
+   * removed by a moderator) answers `"gone"`: nothing was hidden or shown,
+   * and it is out of the list asked about either way.
+   */
+  setCommentHidden(commentId: string, hidden: boolean): Promise<Outcome<"done" | "gone">>;
+  /**
    * Signs a comment on the post `postId` with this device's key. The text
    * goes through the text construction of the posts protocol first, and
    * the client core runs the publish rule of the comments protocol
@@ -2003,10 +2021,31 @@ export class SessionController {
           env,
           crypto,
           hub,
-          { account, postId, cursor, signal },
+          { account, postId, cursor, signal, hidden: false },
           live,
           stored,
         );
+      },
+      readHiddenComments: async (postId, cursor, signal) => {
+        if (!isPostId(postId)) return { ok: true, value: null };
+        return this.#readComments(
+          env,
+          crypto,
+          hub,
+          { account, postId, cursor, signal, hidden: true },
+          live,
+          stored,
+        );
+      },
+      setCommentHidden: async (commentId, hidden) => {
+        const answer = await env.core.setCommentHidden({ client: hub, commentId, hidden });
+        if (answer.ok) return { ok: true, value: "done" };
+        // The hub holds no published or hidden comment of this id under a
+        // post of the caller: nothing was hidden or shown.
+        if (answer.error.kind === "problem" && answer.error.is("comment_not_found")) {
+          return { ok: true, value: "gone" };
+        }
+        return { ok: false, problem: problemOf(answer.error, "signed") };
       },
       signComment: (postId, text, language) => {
         const session = this.#session;
@@ -2312,7 +2351,7 @@ export class SessionController {
     env: Available,
     crypto: WhitespaceCrypto,
     hub: ApiClient,
-    { account, postId, cursor, signal }: CommentsRead,
+    { account, postId, cursor, signal, hidden }: CommentsRead,
     live: () => boolean,
     stored: () => Promise<boolean>,
   ): Promise<Outcome<CommentsPage | null>> {
@@ -2322,7 +2361,8 @@ export class SessionController {
       const viewer =
         this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
       if (viewer === null) return unexpected;
-      const page = await env.core.readPostComments({
+      const read = hidden ? env.core.readHiddenComments : env.core.readPostComments;
+      const page = await read({
         client: hub,
         viewer,
         postId,
@@ -2334,7 +2374,7 @@ export class SessionController {
         if (error.kind === "problem" && error.status === 404 && error.is("post_not_found")) {
           return { ok: true, value: null };
         }
-        return { ok: false, problem: problemOf(error) };
+        return { ok: false, problem: problemOf(error, hidden ? "signed" : undefined) };
       }
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const comments = page.comments.flatMap(({ comment }): PostComment[] =>
@@ -2936,4 +2976,6 @@ type CommentsRead = {
   readonly postId: string;
   readonly cursor: string | null;
   readonly signal: AbortSignal;
+  /** The hidden comments, which only the post's author reads, in place of the published ones. */
+  readonly hidden: boolean;
 };

@@ -130,6 +130,8 @@ export type World = {
   likes: Map<string, string[]>;
   /** The published comments under each post, oldest first, by post id, all verified. */
   comments: Map<string, PostComment[]>;
+  /** The ids of the comments in `comments` that the post's author hid, which its list leaves out. */
+  hiddenComments: Set<string>;
   /**
    * The own account's comments that are not published, newest first, by
    * post id. A comment sent here waits; a test moves it on.
@@ -238,6 +240,7 @@ export function memoryApi(
     images: world.images ?? new Map(),
     likes: world.likes ?? new Map(),
     comments: world.comments ?? new Map(),
+    hiddenComments: world.hiddenComments ?? new Set(),
     ownComments: world.ownComments ?? new Map(),
     stories: world.stories ?? new Map(),
     time: world.time ?? 1_800_000_000,
@@ -598,8 +601,30 @@ export function memoryApi(
       const answer = queued<CommentsPage | null>("readComments");
       if (answer !== undefined) return answer;
       if (authorOfPost(postId) === undefined) return { ok: true, value: null };
-      const { items, nextCursor } = page(state.comments.get(postId) ?? [], cursor);
+      const shown = (state.comments.get(postId) ?? []).filter(
+        (comment) => !state.hiddenComments.has(comment.id),
+      );
+      const { items, nextCursor } = page(shown, cursor);
       return { ok: true, value: { comments: items, failed: false, nextCursor } };
+    },
+    readHiddenComments: async (postId, cursor) => {
+      requests.push(`GET /comments/by-post/${postId}/hidden`);
+      const answer = queued<CommentsPage | null>("readHiddenComments");
+      if (answer !== undefined) return answer;
+      if (authorOfPost(postId) !== OWN) return { ok: true, value: null };
+      const hidden = (state.comments.get(postId) ?? []).filter((comment) =>
+        state.hiddenComments.has(comment.id),
+      );
+      const { items, nextCursor } = page(hidden, cursor);
+      return { ok: true, value: { comments: items, failed: false, nextCursor } };
+    },
+    setCommentHidden: async (commentId, hidden) => {
+      requests.push(`${hidden ? "PUT" : "DELETE"} /comments/${commentId}/hidden`);
+      const answer = queued<"done" | "gone">("setCommentHidden");
+      if (answer !== undefined) return answer;
+      if (hidden) state.hiddenComments.add(commentId);
+      else state.hiddenComments.delete(commentId);
+      return { ok: true, value: "done" };
     },
     signComment: (postId, text) => {
       // The id stands for the signed bytes: the same text signed twice is
