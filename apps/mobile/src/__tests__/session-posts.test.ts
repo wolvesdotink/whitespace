@@ -294,6 +294,36 @@ describe("comments", () => {
     });
   });
 
+  it("of the own account that a decision withheld show their text only when this device signed the comment asked for", async () => {
+    const { hub, api } = await signedIn();
+    const mine = ownEntry(api, "Withheld words.", "withheld", null);
+    const other = ownEntry(api, "Other words.", "withheld", null);
+    const served = (comment: string) => ({
+      status: 200,
+      body: {
+        case_id: "1".repeat(32),
+        comment,
+        comment_id: mine.comment_id,
+        post_id: IMAGE_POST_ID,
+      },
+    });
+    hub.queue(
+      "GET /comments/withheld/{post_id}",
+      served(mine.comment),
+      // Bytes nobody signed, then another comment of this device in its place.
+      served(core.toBase64Url(new Uint8Array(80))),
+      served(other.comment),
+    );
+    const read = () => api.readWithheldComment(mine.comment_id);
+    expect(await read()).toMatchObject({ value: { kind: "text", text: "Withheld words." } });
+    expect(await read()).toEqual({ ok: true, value: { kind: "unverified" } });
+    expect(await read()).toEqual({ ok: true, value: { kind: "unverified" } });
+    expect(await read()).toEqual({ ok: true, value: null });
+    expect(await api.readWithheldComment("not an id")).toEqual({ ok: true, value: null });
+    const sent = hub.requests.filter((r) => r.path.startsWith("/comments/withheld/"));
+    expect(sent).toHaveLength(4);
+  });
+
   it("of the own account are read no further than OWN_COMMENTS_PAGES pages", async () => {
     const { hub, api } = await signedIn();
     const endless = { status: 200, body: { comments: [], next_cursor: "more" } };

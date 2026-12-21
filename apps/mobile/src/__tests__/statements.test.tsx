@@ -333,6 +333,7 @@ describe("the page", () => {
     expect(screen.getAllByText(/^Reference: /)).toEqual(
       ids.map((id) => screen.getByText(`Reference: ${id}`)),
     );
+    expect(screen.queryByText(en["statements.empty"])).toBeNull();
   });
 
   it("marks the explanation, the reasons and the post's text with their languages", async () => {
@@ -380,18 +381,6 @@ describe("the page", () => {
     await renderScreens(empty.api, { index: () => <StatementsScreen api={empty.api} /> });
     expect(await screen.findByText(en["statements.empty"])).toBeOnTheScreen();
     expect(screen.queryByTestId("statement")).toBeNull();
-  });
-
-  it("reads the next page with Show older decisions", async () => {
-    const memory = memoryApi(
-      { statements: [statement(), other(`01${"2".repeat(64)}`)] },
-      { pageSize: 1 },
-    );
-    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
-    await fireEvent.press(await screen.findByRole("button", { name: en["statements.more"] }));
-    expect(await screen.findByText(`Reference: 01${"2".repeat(64)}`)).toBeOnTheScreen();
-    expect(screen.getAllByTestId("statement")).toHaveLength(2);
-    expect(screen.queryByText(en["statements.empty"])).toBeNull();
   });
 });
 

@@ -206,6 +206,9 @@ export function fakeHub(
       // The account has no comments of its own, unless a test queues a page.
       case "GET /comments/mine":
         return answer(200, { comments: [], next_cursor: null });
+      // No comment is withheld, unless a test queues one.
+      case "GET /comments/withheld/{post_id}":
+        return answer(404, problem(404, "comment_not_found").body);
       case "GET /profiles/by-account/{account}": {
         const profile = profiles.get(pathname.split("/")[3] ?? "");
         return profile === undefined
