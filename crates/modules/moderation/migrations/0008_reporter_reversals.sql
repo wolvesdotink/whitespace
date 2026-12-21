@@ -1,3 +1,6 @@
+-- The statements lock `cases` while they build the indexes and check the
+-- foreign key, which is fine at the table's size today.
+
 -- A reversal of a reporter's complaint against a decision of no action
 -- removes the post: it decides the post's open case, or a new case closed
 -- at once, with a removal, and that case names the complaint. A complaint
