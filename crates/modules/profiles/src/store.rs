@@ -1079,7 +1079,8 @@ pub(crate) async fn search(
                 "SELECT p.account, p.handle, p.display_name, p.bio, \
                         p.created_at, p.updated_at
                  FROM profiles.profiles p
-                 WHERE (p.handle LIKE $1 OR p.display_name_tsv @@ $2::tsquery)
+                 WHERE (p.handle LIKE $1 \
+                        OR ($2 <> '' AND p.display_name_tsv @@ to_tsquery('simple', $2)))
                    AND ($3::bigint IS NULL
                         OR (p.created_at, p.account) < ($3, $4::bytea))
                  ORDER BY p.created_at DESC, p.account DESC
@@ -1103,7 +1104,8 @@ pub(crate) async fn search(
                 "SELECT p.account, p.handle, p.display_name, p.bio, \
                         p.created_at, p.updated_at
                  FROM profiles.profiles p
-                 WHERE (p.handle LIKE $1 OR p.display_name_tsv @@ $2::tsquery)
+                 WHERE (p.handle LIKE $1 \
+                        OR ($2 <> '' AND p.display_name_tsv @@ to_tsquery('simple', $2)))
                    AND ($3::text IS NULL OR p.handle > $3)
                  ORDER BY p.handle ASC
                  LIMIT $4",
