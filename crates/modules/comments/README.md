@@ -1,8 +1,8 @@
 # ws-comments
 
-The comments module: signed comments under posts, their review, and the published list of each post, in the Postgres schema `comments`. A writer signs a comment with a device key; the hub checks it, signs a comment record with the hub media key and keeps the comment waiting. A review in the worker asks a `CommentReviewer` about the manner of the text and publishes the comment, sends it back with a reason, or holds it. Everyone sees a post's published comments, in one answer that is the same for every caller. The post's author can hide a published comment and show it again. Only the writer sees a comment that is not published, except a hidden one, which the post's author also sees in the list of what they hid.
+The comments module: signed comments under posts, their review, and the published list of each post, in the Postgres schema `comments`. A writer signs a comment with a device key; the hub checks it, signs a comment record with the hub media key and keeps the comment waiting. A review in the worker asks a `CommentReviewer` about the manner of the text and publishes the comment, sends it back with a reason, or holds it. Everyone sees a post's published comments, in one answer that is the same for every caller. The post's author can hide a published comment and show it again. Only the writer sees a comment that is not published, except a hidden one, which the post's author also sees in the list of what they hid. A moderator's removal withholds a comment: from then on only its writer reads it.
 
-The module depends on no other module crate and reads no other module's tables. It asks the identity module about keys and accounts through `KeyDirectory` and `AccountStanding` of ws-core, the posts module whether a post is published and whose it is through `PublishedPosts`, and the directory module for signed key standings through `HubDirectory`. It answers other modules, through `PublishedComments` of ws-core, whether a comment is published, who wrote it and under which post; the moderation module asks it for a report of a comment. The wire format of a comment and its record is in [docs/protocol/comments.md](../../../docs/protocol/comments.md).
+The module depends on no other module crate and reads no other module's tables. It asks the identity module about keys and accounts through `KeyDirectory` and `AccountStanding` of ws-core, the posts module whether a post is published and whose it is through `PublishedPosts`, and the directory module for signed key standings through `HubDirectory`. It answers other modules, through `PublishedComments` of ws-core, whether a comment is published, who wrote it and under which post, and withholds a comment for a moderation decision; the moderation module asks it for a report of a comment and withholds a comment it removes. The wire format of a comment and its record is in [docs/protocol/comments.md](../../../docs/protocol/comments.md).
 
 The crate docs (`cargo doc -p ws-comments --open`) hold the full rules. `src/store.rs` gives the lock order of every transaction and argues why no comment lands after its post's or its writer's deletion. This file is the short version.
 
@@ -13,7 +13,8 @@ Every answer carries `Cache-Control: no-store`, so a deleted comment stops being
 | Route | Signed | Does | Answers |
 |---|---|---|---|
 | `PUT /comments/{comment_id}` | yes | Sends a comment, or a new one in place of one the reviewer sent back or the hub could not review | 202 received, 200 already held, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
-| `GET /comments/{comment_id}` | yes | One of the caller's comments, in any state, with its reason | 200, 400, 401, 404, 410, 413 |
+| `GET /comments/{comment_id}` | yes | One of the caller's comments, in any state but withheld, with its reason | 200, 400, 401, 404, 410, 413 |
+| `GET /comments/withheld/{comment_id}` | yes | One of the caller's comments that a moderator removed, with the case id | 200, 400, 401, 404, 410, 413 |
 | `DELETE /comments/{comment_id}` | yes | Deletes one of the caller's comments, in any state | 204, 400, 401, 404, 410, 413 |
 | `GET /comments/mine` | yes | The caller's comments that are not published, newest first, in pages | 200, 400, 401, 410, 413 |
 | `GET /comments/by-post/{post_id}` | no | The post's published comments, oldest first, in pages, with the directory answers to verify them | 200, 400, 404, 500, 503 |
@@ -21,12 +22,13 @@ Every answer carries `Cache-Control: no-store`, so a deleted comment stops being
 | `DELETE /comments/{comment_id}/hidden` | yes | The post's author shows a hidden comment again, in its place | 204, 400, 401, 404, 410, 413 |
 | `GET /comments/by-post/{post_id}/hidden` | yes | The comments the caller hid under one of its posts, oldest first, in pages, with the directory answers | 200, 400, 401, 404, 410, 413, 500, 503 |
 
-Rate limit classes of `ws-api`: `PUT` and `DELETE /comments/{comment_id}` are `comment_write`, limited per client and per account, because each comment sent costs a review. A refused `PUT` spends the budget as a repeated one does. The three signed reads are `account_read`, the post's list is `post_read`, as the post reads are. Hiding and showing again are `comment_hide`, limited per client and per account, so an author clearing a pile of comments spends nothing of the budget for writing them. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers.
+Rate limit classes of `ws-api`: `PUT` and `DELETE /comments/{comment_id}` are `comment_write`, limited per client and per account, because each comment sent costs a review. A refused `PUT` spends the budget as a repeated one does. The four signed reads are `account_read`, the post's list is `post_read`, as the post reads are. Hiding and showing again are `comment_hide`, limited per client and per account, so an author clearing a pile of comments spends nothing of the budget for writing them. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers.
 
 Bodies:
 
 - `PUT /comments/{comment_id}` takes `{"comment": "<base64url envelope>", "replaces": "<66 hex digits>"?}`. The comment id in the path is the content id of the envelope's bytes. A 202 has `Location: /comments/{comment_id}`.
 - `PUT`, `GET /comments/{comment_id}` and each entry of `GET /comments/mine` answer the writer's view: `{"comment_id", "post_id", "state": "waiting"|"published"|"rephrase"|"held"|"unreviewable"|"hidden", "reason": "<code>"|null, "received_at", "published_at": n|null, "replaces": "<id>"|null, "comment": "<base64url envelope>", "record": "<base64url record>"|null}`. The record is shown once the comment is published.
+- `GET /comments/withheld/{comment_id}`: `{"comment_id", "post_id", "case_id": "<32 hex digits>", "received_at", "published_at", "comment": "<base64url envelope>"}`. The case id is the `case_id` of the comment's statement of reasons at `GET /moderation/statements`.
 - `GET /comments/mine`: `{"comments": [...], "next_cursor": "<opaque>"|null}`, with `limit` (1 to 50, default 20) and `cursor`. Newest first by receipt time; comments received in the same second come by comment id, descending.
 - `GET /comments/by-post/{post_id}`: `{"comments": [{"comment_id", "comment", "record", "published_at"}, ...], "directory": {"key_standings": [...], "hub_key_certificates": [...]}, "next_cursor": "<opaque>"|null}`, with `limit` and `cursor` as above. `GET /comments/by-post/{post_id}/hidden` answers the same shape with the hidden comments.
 - `PUT` and `DELETE /comments/{comment_id}/hidden` take no body and answer 204, also when the comment was already in the state asked for.
@@ -58,8 +60,8 @@ Refusals are problem details with a `code`:
 | `invalid_limit` | 400 | `limit` is not a whole number from 1 to 50 |
 | `wrong_signer`, `bad_signature`, `wrong_account` | 403 | The signing key is not an active key of the comment's account at the receipt time, the signature does not verify, or the comment names another account than the request's signer |
 | `post_not_found` | 404 | The hub serves no such post: never published, deleted, or its account deleted. For the list of hidden comments also a post of another account |
-| `comment_not_found` | 404 | The caller has no comment of this id, or `replaces` names none of the caller's. For hiding and showing again: no published or hidden comment of this id answers a post of the caller |
-| `comment_deleted` | 409 | The writer deleted or replaced this comment, and the hub never accepts it again |
+| `comment_not_found` | 404 | The caller has no comment of this id, or `replaces` names none of the caller's. For hiding and showing again: no published or hidden comment of this id answers a post of the caller. For the read of a withheld comment: no withheld comment of the caller has this id |
+| `comment_deleted` | 409 | The writer deleted or replaced this comment, or a moderator removed it, and the hub never accepts it again |
 | `not_replaceable` | 409 | `replaces` names a comment that is neither sent back nor unreviewable, or that answers another post |
 | `too_many_waiting` | 409 | The caller has 20 comments waiting for review. Nothing is stored; the writer can delete a waiting comment or wait until one is reviewed. A replacement counts as a send |
 | `account_deleted` | 410 | The hub deleted the caller's account |
@@ -80,13 +82,14 @@ The codes that a post also has mean the same as for a post, so a client handles 
 | `held` | Held, with a reason; it stays unpublished | Sees it, with the reason | Nothing | Nothing |
 | `unreviewable` | The hub could not review it: its reviews failed five times while the reviewer was healthy for other comments, and the hub received it at least an hour ago. No reason, and no judgement of its manner. The writer may send a new comment in its place | Sees it, with no reason | Nothing | Nothing |
 | `hidden` | Published, then hidden by the post's author. It keeps its position and publication time. No reason, and no judgement of its manner. The writer may delete it, not replace it | Sees it, with no reason | Sees it in the list of what it hid, and can show it again | Nothing |
+| `withheld` | Published or hidden, then removed by a moderator's decision, with the case id. It keeps its position and publication time, so a later lifting can put it back. Not a value of `state` in the writer's view | Reads it, with the case id, at `GET /comments/withheld/{comment_id}`; every other route answers it as deleted. May delete it, which takes it away for good, not replace it | Nothing; cannot hide or show it | Nothing |
 | deleted | The writer deleted or replaced it. The row keeps only the id, the writer, the post, the post's account and the receipt time, so the id is never accepted again | Nothing (404) | Nothing | Nothing |
 
 The reasons are a closed set about manner, never about opinion: `personal_attack`, `mockery`, `demeaning_language`, `threat`, `sexual_remark` (section 11.1 of the protocol, with a sentence for each in English and German). The app shows each in the writer's language. The reviewer's own words never reach the writer.
 
 The post's list is unsigned and the same for every caller, the post's author included; `tests/privacy.rs` checks it. The module stores nothing about who reads what: a read is a query and nothing else, and `tests/privacy.rs` checks that reads change no row. No log line names a comment, a post or an account; `bins/ws-api/tests/comment_logs.rs` captures every line at `TRACE` and searches it.
 
-Counts: no answer holds a count. A stranger counts the published comments of a post by paging, as anyone may who sees them. The cursor holds the position of the last comment of its page, and positions count every comment ever published under the post, deleted or withheld ones included. So a reader learns how many comments the post had published up to that point, and nothing about comments waiting, sent back or held. A hidden comment leaves a gap in the positions as a deleted one does, so a reader cannot tell the two apart. A comment shown again comes back at its old position: a walk that already passed that position does not see it, and a reader who compares two walks sees it reappear. The post's author gets no count either, see the decisions.
+Counts: no answer holds a count. A stranger counts the published comments of a post by paging, as anyone may who sees them. The cursor holds the position of the last comment of its page, and positions count every comment ever published under the post, deleted or withheld ones included. So a reader learns how many comments the post had published up to that point, and nothing about comments waiting, sent back or held. A hidden or withheld comment leaves a gap in the positions as a deleted one does, so a reader cannot tell them apart. A comment shown again comes back at its old position: a walk that already passed that position does not see it, and a reader who compares two walks sees it reappear. The post's author gets no count either, see the decisions.
 
 `tests/privacy.rs` builds two worlds that are the same from one account's side and differ in other accounts' comments that are not published, under a post of that account too, and in a comment that its writer deleted in one world and the post's author hid in the other. That account and a caller without a signature go through every route, writes included, and every answer must be the same in both worlds. It takes the routes from the module's API description, so it fails when a route is added without being called.
 
@@ -155,7 +158,7 @@ The worker builds its state with `ws_app::handler_state`, which holds no reviewe
 
 ## Storage
 
-Three tables in the schema `comments` (`migrations/0001_comments.sql`; `migrations/0002_hidden.sql` adds the state `hidden` to the checks and to the index of the writer's list):
+Three tables in the schema `comments` (`migrations/0001_comments.sql`; `migrations/0002_hidden.sql` adds the state `hidden` to the checks and to the index of the writer's list; `migrations/0003_withheld.sql` adds the state `withheld` and the column `withheld_by`, the case of the decision):
 
 - `comments`: one row per comment id: the writer, the post and its account, the state, the receipt time, the envelope and its signing key id, the record and the media key id, the reason, the position and publication time once published, the comment it replaced, and for the review when it is due or until when it is claimed, its failed reviews and those that counted. A deleted comment keeps only its id, its writer, its post, its post's account and its receipt time, which orders the export; every other column is NULL or 0.
 - `commented_posts`: one row per post with a published comment: its account and the last position given out.
@@ -200,6 +203,9 @@ These are the rules and defaults of the first version. The project owner may cha
 | Showing a hidden comment again | It comes back at its old position and with its old publication time | A new position at the end: it would read as a new comment, and the post's position count would grow by a comment nobody wrote |
 | The author's view of what it hid | A signed list per post, in the same pages and shape as the post's list | A list across all the author's posts: a new index and cursor for no screen that needs it yet. No list: the author could not find a comment to show it again |
 | Rate limit of hiding | `comment_hide`: 120 per 10 minutes per account, for hiding and showing again | `comment_write`: an author clearing a pile of comments would spend the budget for writing, 20 at a time |
+| A comment a moderator removed | A state of its own, `withheld`, with the case id, by a migration of the checks; a published or a hidden comment can be withheld, and a second case keeps the first | Deleting it: a reversal could not bring it back. Withholding only a published one: the post's author could show a hidden comment again after its removal |
+| What the writer of a withheld comment reads | `GET /comments/withheld/{comment_id}`, with the case id, as the author of a withheld post reads it at `GET /posts/withheld/{post_id}`; every other route answers it as deleted | `withheld` as a value of `state` in the writer's view: the phone app checks that it knows every value of `state` at compile time and would no longer build. The cost: the writer's list does not show it, and the writer finds it from the statement of reasons |
+| The writer's deletion of a withheld comment | Goes through at once, and the comment is gone for good | Keeping it until a reversal and deleting it then, as a withheld post: a mark and a lifting path for a comment its writer wants gone, while no moderator can read a withheld comment anyway |
 
 ## Account deletion
 
@@ -215,17 +221,17 @@ The module adds the section `comments` to the account export, oldest first by re
 
 | Kind | Data |
 |---|---|
-| `comment` (one per comment of the account in a state other than deleted) | The writer's view above: `comment_id`, `post_id`, `state`, `reason`, `received_at`, `published_at`, `replaces`, `comment`, `record` |
+| `comment` (one per comment of the account in a state other than deleted) | The writer's view above: `comment_id`, `post_id`, `state`, `reason`, `received_at`, `published_at`, `replaces`, `comment`, `record`; `state` is `withheld` for a comment a moderator removed |
 | `deleted_comment` (one per comment it deleted or replaced) | `comment_id`, `post_id`, `received_at`: what the row keeps about the comment. The row also keeps the post's account, which describes the post, not the comment; an export names another account only as the other end of a follow or a like |
 
 Comments of others on the account's posts are not in its export: they are their writers'.
 
 ## Tests
 
-- `tests/routes.rs`: hiding a comment and showing it again by the post's author, twice and at once, the list of what it hid, the 404 for everyone else, and a hidden comment its writer deletes or tries to replace. Sending, each refusal code with the text limit at its bound, sending twice and two sends at once, the record, deleting in every state, reading one's own, the writer's list in pages and its order within one second, the record shown only once published, the publication time, a deleted writer's comments left out of the post's list while the directory still answers for its key, and requests that take no body or query.
+- `tests/routes.rs`: a withheld comment out of every list and answered as deleted on every route but its writer's read, which gives the case, in the export as withheld, and deleted by its writer; hiding a comment and showing it again by the post's author, twice and at once, the list of what it hid, the 404 for everyone else, and a hidden comment its writer deletes or tries to replace. Sending, each refusal code with the text limit at its bound, sending twice and two sends at once, the record, deleting in every state, reading one's own, the writer's list in pages and its order within one second, the record shown only once published, the publication time, a deleted writer's comments left out of the post's list while the directory still answers for its key, and requests that take no body or query.
 - `tests/review.rs`: each verdict and what the reviewer gets, no reviewer, a reviewer that panics on one comment beside a slow one, the 30-second timeout on tokio's paused clock, the loop's two rules on the paused clock (1000 due comments all decided before the clock moves, and an idle queue that gets a comment each second claimed at most once every 2 seconds), one writer's backlog against another writer's comment, two workers at once, two reviews after a claim ran out, a late verdict after another worker decided, a failure that comes after its claim ran out, a review cut off before its verdict, a deletion during a review, waiting comments of a deleted writer, post or author, rephrasing, and the order of a post's list while comments are published, deleted and sent back between two pages.
-- `tests/deletion.rs`: account deletion as writer and as post's author, post deletion, each with comments in every state, and the export with every state and across its pages.
-- `tests/migration.rs`: the migration of the hidden state on a table with a comment in every state of the first migration.
+- `tests/deletion.rs`: account deletion as writer and as post's author, post deletion, each with comments in every state, withheld included, and the export with every state and across its pages.
+- `tests/migration.rs`: the migrations of the hidden and the withheld state on a table with a comment in every state of the first migration.
 - `tests/privacy.rs`: the two-world test of every route, and that reads store nothing.
 - `bins/ws-api/tests/comments.rs`: the routes with real signatures and the real identity, posts and directory modules, a viewer that holds only the hub root key verifying a served comment, and a revoked key.
 - `bins/ws-api/tests/comment_logs.rs`: no log line and no event names a comment, a post or an account.
@@ -237,7 +243,7 @@ Comments of others on the account's posts are not in its export: they are their 
 ## Not here yet
 
 - The reviewer service and its HTTP adapter, the guideline, the prompt and the test corpus.
-- Appeals and a moderator's view.
+- Appeals and a moderator's view. Lifting a withheld comment when a complaint reverses its removal.
 - Pinning, and blocking an account.
 - Comments for followers only, and comments turned off for a post.
 - Notifications of comments.

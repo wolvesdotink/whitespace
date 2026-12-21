@@ -328,7 +328,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `account_export` | `POST /identity/accounts/{account}/export` | 6000/60 | 3/3600 | An export reads every record of the account. The four export slots and one export per account bound how many run at once, not how often one account starts one; three an hour leave room for a retry after a broken download. An export over budget is refused after its signature check and before it takes its own pool connection or a slot. Only an export that holds its slot counts, so 409 `export_in_progress`, 429 `export_busy` and 503 cost nothing |
 | `handle_lookup` | `GET /profiles/{handle}`, `GET /profiles/by-account/{account}` | 3000/60 | | 50 a second per address serves the users of a carrier address opening profiles, and slows one address that walks the handle space. It cannot stop probing spread across many addresses |
 | `profile_write` | `PUT` and `DELETE /profiles/me` | 6000/60 | 10/600 | A 409 tells whether a handle is taken or held, so writes are probes. 10 tries per account, then one a minute, is enough to pick a handle. Many accounts can still probe together |
-| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /notifications/mine` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
+| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/withheld/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /notifications/mine` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
 | `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}` | 6000/60 | 60/600 | Follows send events to other accounts. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
 | `like` | `PUT` and `DELETE /social/post-likes/{post_id}` | 6000/60 | 120/600 | A like writes two rows and sends no event. 120, then one every 5 seconds, covers liking while scrolling a feed, whose pages come at most one a second, and bounds the rows one account adds |
 | `post_write` | `PUT` and `DELETE /posts/{post_id}`, `PUT` and `DELETE /stories/{story_id}` | 6000/60 | 30/600 | Each publication verifies a signature and is signed by the hub media key. 30, then one every 20 seconds per account |
@@ -512,7 +512,8 @@ The comments module in `crates/modules/comments` keeps signed comments under pos
 | Route | Signed | Does |
 |---|---|---|
 | `PUT /comments/{comment_id}` | yes | Sends a comment of the caller, or a new one in place of one sent back or unreviewable. A retry gets the comment as the hub holds it |
-| `GET /comments/{comment_id}` | yes | One of the caller's comments, in any state, with the reviewer's reason |
+| `GET /comments/{comment_id}` | yes | One of the caller's comments, in any state but withheld, with the reviewer's reason |
+| `GET /comments/withheld/{comment_id}` | yes | One of the caller's comments that a moderator removed, with the case id |
 | `DELETE /comments/{comment_id}` | yes | Deletes one of the caller's comments, in any state. Idempotent. The comment id is never accepted again |
 | `GET /comments/mine` | yes | The caller's comments that are not published, newest first, in pages |
 | `GET /comments/by-post/{post_id}` | no | A post's published comments, oldest first, in pages, the same for every caller |
@@ -575,15 +576,15 @@ The service `ws-ops` (`bins/ws-ops`) checks staff requests with the same verifie
 
 ## Moderation
 
-The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A signed-in person reports a published post, or a comment anyone can see under one, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post and each comment has at most one open case, which every report of it joins. A moderator can decide no action on a comment's case; removing a comment is not built yet.
+The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A signed-in person reports a published post, or a comment anyone can see under one, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post and each comment has at most one open case, which every report of it joins. A moderator's removal withholds the post or the comment, and its author or writer reads the statement of reasons; a complaint on a comment's case can be upheld, not yet reversed.
 
 | Route | Signed | Does |
 |---|---|---|
 | `POST /moderation/reports` | yes | Report a post or a comment. The answer is the reporter's confirmation; the same report again answers the first |
 | `GET /moderation/cases` | by a moderator | The open cases, those with an `illegal` report first, then oldest first, in pages |
 | `GET /moderation/cases/{case_id}` | by a moderator | One case with its reports, and an entry in the staff log |
-| `POST /moderation/cases/{case_id}/decision` | by a moderator | Decide a case: no action, or the post is no longer shown. The decision closes the case and writes an entry in the staff log |
-| `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts, newest first, in pages |
+| `POST /moderation/cases/{case_id}/decision` | by a moderator | Decide a case: no action, or the post or the comment is no longer shown. The decision closes the case and writes an entry in the staff log |
+| `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts and comments, newest first, in pages |
 | `GET /moderation/reports` | yes | The caller's own reports, each with the decision of its case, newest first, in pages |
 | `POST /moderation/complaints` | yes | Complain about a decision: its author by the case id of a statement, a reporter by their report id, at any time |
 | `GET /moderation/complaints` | by a moderator | The open complaints, oldest first, in pages |

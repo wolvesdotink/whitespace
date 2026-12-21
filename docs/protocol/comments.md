@@ -228,9 +228,9 @@ A refusal is a problem details object (RFC 9457) with the code in its `code` mem
 For each comment, the hub keeps outside the writer's signature:
 
 - the receipt time, which the record states;
-- the review state: waiting, published, sent back, held, unreviewable (the hub could not get a verdict about it, which is no judgement of its manner), hidden (the post's author took it out of the post's list, which is no judgement of its manner either), or deleted;
+- the review state: waiting, published, sent back, held, unreviewable (the hub could not get a verdict about it, which is no judgement of its manner), hidden (the post's author took it out of the post's list, which is no judgement of its manner either), withheld (a moderator's decision removed it, see [moderation requests](moderation.md)), or deleted;
 - for a comment sent back or held, the reason, a code from a closed set;
-- for a published or hidden comment, the publication time and its position among the comments of its post;
+- for a published, hidden or withheld comment, the publication time and its position among the comments of its post;
 - for a comment that replaced one sent back, the id of the one it replaced.
 
 None of these are signed, and a viewer MUST NOT read them as part of what the writer signed. The publication time and the order are the hub's word, like the order of feeds (posts section 12.3).
