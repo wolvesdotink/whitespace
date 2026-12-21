@@ -42,14 +42,39 @@ export interface RebootSaid {
   readonly readMe: boolean;
 }
 
+/** The statuses of an action this version has words for; `error` is not an accepted reboot. */
+const STATUSES: readonly unknown[] = ["running", "success", "unrecognised", "error"];
+
 /**
- * The service answers every request for a server within five minutes of an
- * accepted reboot with the same action, so an action id the page already
- * holds for the server is the reboot asked for earlier, not a new one.
+ * What a 202 says, and in `keep` the action id the page holds for the
+ * server from now on. The client does not check the answer against the
+ * schema, so both members are read as unknown: an id that is no action id,
+ * or a status this version does not know, says that the answer cannot be
+ * read, never that a reboot was accepted. An action that failed at once
+ * says so; the service keeps it for a minute only, so its id is not kept.
+ * Otherwise the service answers every request for the server within five
+ * minutes with the same action, so an id the page already holds for the
+ * server is the reboot it was told of earlier, not a new one.
  */
-export function acceptedSaid(actionId: number, held: number | undefined): RebootSaid {
-  const sentence = actionId === held ? "infra.reboot.repeat" : "infra.reboot.accepted";
-  return { sentence, alert: false, retryAt: null, readMe: false };
+export function acceptedSaid(
+  answer: { readonly action_id: unknown; readonly status: unknown },
+  held: number | undefined,
+): { readonly said: RebootSaid; readonly keep: number | undefined } {
+  const said = (sentence: AdminMessageId, alert: boolean): RebootSaid => ({
+    sentence,
+    alert,
+    retryAt: null,
+    readMe: false,
+  });
+  const { action_id: id, status } = answer;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0 || !STATUSES.includes(status)) {
+    return { said: said("infra.reboot.unreadable", true), keep: held };
+  }
+  if (status === "error") return { said: said("infra.reboot.failed", true), keep: held };
+  return {
+    said: said(id === held ? "infra.reboot.repeat" : "infra.reboot.accepted", false),
+    keep: id,
+  };
 }
 
 /**

@@ -791,6 +791,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   // The staff log shows the reboot's entry, the server's id in 8 bytes of hex.
   // A repeat of this test in the same worker finds the reboot of its first
   // run: the service answers a repeat within five minutes without an entry.
+  // The actor is taken from the hub's own answer, so this shows the entry
+  // and its server, not who asked.
   const rebootLog = await admin.owner.log();
   if (!rebootLog.ok) throw new Error(rebootLog.error.message);
   const rebootEntry = rebootLog.data.entries.find(({ action }) => action === "server_reboot");

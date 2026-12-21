@@ -192,8 +192,9 @@ function Reboot({
     const answer = await ops.reboot(server.id);
     let said: RebootSaid;
     if (answer.ok) {
-      said = acceptedSaid(answer.data.action_id, held.get(server.id));
-      held.set(server.id, answer.data.action_id);
+      const accepted = acceptedSaid(answer.data, held.get(server.id));
+      said = accepted.said;
+      if (accepted.keep !== undefined) held.set(server.id, accepted.keep);
     } else {
       said = refusedSaid(answer.error);
     }

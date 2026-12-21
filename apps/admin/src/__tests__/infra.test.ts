@@ -105,14 +105,22 @@ test.each([
   expect(rebootQuestion(intl.de, server("example", role)).startsWith(de)).toBe(true);
 });
 
-test.each([
-  ["a first answer", 13, undefined, "infra.reboot.accepted"],
-  ["the same action again", 13, 13, "infra.reboot.repeat"],
-  ["another action", 14, 13, "infra.reboot.accepted"],
+test.each<[string, unknown, unknown, number | undefined, string, number | undefined]>([
+  ["a first answer", 13, "running", undefined, "infra.reboot.accepted", 13],
+  ["the same action again", 13, "running", 13, "infra.reboot.repeat", 13],
+  ["another action", 14, "success", 13, "infra.reboot.accepted", 14],
+  ["an action that failed at once", 14, "error", 13, "infra.reboot.failed", 13],
+  ["no action id", undefined, "running", undefined, "infra.reboot.unreadable", undefined],
+  ["a status it does not know", 14, "paused", 13, "infra.reboot.unreadable", 13],
 ])(
-  "an accepted reboot after %s says whether it is the one asked for earlier",
-  (_, id, held, sentence) => {
-    expect(acceptedSaid(id, held).sentence).toBe(sentence);
+  "a 202 with %s says what it holds and keeps the right action",
+  (_, id, status, held, sentence, keep) => {
+    const { said, keep: kept } = acceptedSaid({ action_id: id, status }, held);
+    expect([said.sentence, said.alert, kept]).toEqual([
+      sentence,
+      !["infra.reboot.accepted", "infra.reboot.repeat"].includes(sentence),
+      keep,
+    ]);
   },
 );
 
