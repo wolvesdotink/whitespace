@@ -595,11 +595,13 @@ fn parse_entry(index: usize, line: &NewEntry) -> Result<Sourced, Failure> {
     })?;
     let currency = Currency::parse(&line.currency).ok_or_else(|| {
         let known: Vec<&str> = Currency::ALL.iter().map(|c| c.code()).collect();
-        refuse("currency", format!("currency is one of {}", known.join(", ")))
+        refuse(
+            "currency",
+            format!("currency is one of {}", known.join(", ")),
+        )
     })?;
-    let amount = parse_amount(&line.amount, currency.digits()).map_err(|detail| {
-        refuse("amount", detail.to_owned())
-    })?;
+    let amount = parse_amount(&line.amount, currency.digits())
+        .map_err(|detail| refuse("amount", detail.to_owned()))?;
     let note = Note::parse(line.note.as_deref().unwrap_or_default()).ok_or_else(|| {
         refuse(
             "note",
@@ -625,7 +627,10 @@ fn parse_entry(index: usize, line: &NewEntry) -> Result<Sourced, Failure> {
         }
         (None, Some(month), Some(category)) => {
             let month = Month::parse(month).ok_or_else(|| {
-                refuse("month", "month is written YYYY-MM, such as 2026-11".to_owned())
+                refuse(
+                    "month",
+                    "month is written YYYY-MM, such as 2026-11".to_owned(),
+                )
             })?;
             let category = Category::parse(category).ok_or_else(|| {
                 let known: Vec<&str> = Category::ALL.iter().map(|c| c.as_str()).collect();
@@ -713,7 +718,7 @@ async fn post_entries(
             .staff_log()
             .ok_or(Failure::Internal("the app has no staff log"))?;
         log.append(
-            &mut *tx,
+            &mut tx,
             staff.caller(),
             StaffLogEntry {
                 action: StaffAction::CostsEnter,

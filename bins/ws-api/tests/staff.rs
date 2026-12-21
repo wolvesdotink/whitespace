@@ -566,9 +566,19 @@ async fn finance_enters_costs_and_the_public_read_shows_them(pool: PgPool) {
         {"id": "2024-11-servers-credit", "corrects": "2024-11-servers",
          "amount": "-20.00", "currency": "EUR", "note": "credit note G-12"},
     ]});
-    let (status, body) =
-        staff_call(&setup, by_finance, "POST", "/costs/entries", Some(entries.clone())).await;
-    assert_eq!((status, body["added"].as_u64()), (StatusCode::CREATED, Some(2)), "{body}");
+    let (status, body) = staff_call(
+        &setup,
+        by_finance,
+        "POST",
+        "/costs/entries",
+        Some(entries.clone()),
+    )
+    .await;
+    assert_eq!(
+        (status, body["added"].as_u64()),
+        (StatusCode::CREATED, Some(2)),
+        "{body}"
+    );
     assert_eq!(body["already"].as_u64(), Some(0));
 
     // The public read shows them.
@@ -585,7 +595,11 @@ async fn finance_enters_costs_and_the_public_read_shows_them(pool: PgPool) {
     // A second request with the same entries adds nothing.
     let (status, body) =
         staff_call(&setup, by_finance, "POST", "/costs/entries", Some(entries)).await;
-    assert_eq!((status, body["added"].as_u64()), (StatusCode::OK, Some(0)), "{body}");
+    assert_eq!(
+        (status, body["added"].as_u64()),
+        (StatusCode::OK, Some(0)),
+        "{body}"
+    );
     assert_eq!(body["already"].as_u64(), Some(2));
 
     // One bad entry among good ones adds none and names itself.
@@ -595,11 +609,16 @@ async fn finance_enters_costs_and_the_public_read_shows_them(pool: PgPool) {
         {"id": "2024-11-servers", "month": "2024-11", "category": "infrastructure",
          "amount": "999.00", "currency": "EUR"},
     ]});
-    let (status, body) =
-        staff_call(&setup, by_finance, "POST", "/costs/entries", Some(bad)).await;
+    let (status, body) = staff_call(&setup, by_finance, "POST", "/costs/entries", Some(bad)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], json!("entry_conflict"));
-    assert!(body["pointer"].as_str().unwrap_or_default().contains("/entries/1"), "{body}");
+    assert!(
+        body["pointer"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("/entries/1"),
+        "{body}"
+    );
 
     // A moderator, an operator and a member without roles get 403.
     let empty = json!({"entries": [
@@ -611,8 +630,14 @@ async fn finance_enters_costs_and_the_public_read_shows_them(pool: PgPool) {
         ("operator", by_operator),
         ("no roles", by_nobody),
     ] {
-        let (status, body) =
-            staff_call(&setup, caller, "POST", "/costs/entries", Some(empty.clone())).await;
+        let (status, body) = staff_call(
+            &setup,
+            caller,
+            "POST",
+            "/costs/entries",
+            Some(empty.clone()),
+        )
+        .await;
         assert_eq!(
             (status, body["code"].as_str()),
             (StatusCode::FORBIDDEN, Some("missing_permission")),
@@ -629,11 +654,18 @@ async fn finance_enters_costs_and_the_public_read_shows_them(pool: PgPool) {
         .iter()
         .filter(|e| e["action"] == "costs_enter")
         .collect();
-    assert_eq!(costs_entries.len(), 1, "one log entry for the first request");
+    assert_eq!(
+        costs_entries.len(),
+        1,
+        "one log entry for the first request"
+    );
     let log_entry = costs_entries[0];
     assert_eq!(log_entry["actor"], json!(finance_id));
     assert_eq!(log_entry["resource"], json!("00"));
     let log_text = serde_json::to_string(log_entry).unwrap_or_default();
-    assert!(!log_text.contains("182"), "no amount in the log: {log_text}");
+    assert!(
+        !log_text.contains("182"),
+        "no amount in the log: {log_text}"
+    );
     assert!(!log_text.contains("4711"), "no note in the log: {log_text}");
 }

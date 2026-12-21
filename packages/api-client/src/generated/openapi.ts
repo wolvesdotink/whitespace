@@ -205,6 +205,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/costs/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enter costs. Requires `enter_costs`.
+         * @description A staff member who holds `enter_costs` takes in cost entries under the
+         *     ledger's rules: every entry of the request or none. An entry already in
+         *     the ledger with the same values counts as there already. The body holds
+         *     1 to 120 entries, each with the members a line of the operator's file
+         *     has, checked by the same code. The staff log records who entered and
+         *     when; the entries' ids are in the ledger with the day they were entered.
+         */
+        post: operations["post_entries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/costs/months": {
         parameters: {
             query?: never;
@@ -2619,6 +2644,19 @@ export interface components {
             /** @description The staff id of the member, 32 lowercase hex digits. */
             staff: string;
         };
+        /** @description What the take-in did. */
+        EntriesResult: {
+            /**
+             * Format: int64
+             * @description How many entries the ledger did not hold before.
+             */
+            added: number;
+            /**
+             * Format: int64
+             * @description How many entries the ledger held already with the same values.
+             */
+            already: number;
+        };
         /**
          * @description What an entry is: a cost, or a correction of one.
          * @enum {string}
@@ -3089,6 +3127,34 @@ export interface components {
             /** @description What the moderator decides. */
             outcome: components["schemas"]["Outcome"];
             rule?: components["schemas"]["ReportCategory"] | null;
+        };
+        /** @description The body of `POST /costs/entries`. */
+        NewEntries: {
+            /** @description The entries to take in, 1 to 120. */
+            entries: components["schemas"]["NewEntry"][];
+        };
+        /**
+         * @description One entry of the body of `POST /costs/entries`, with the same members
+         *     as a line of the operator's file.
+         */
+        NewEntry: {
+            /** @description A decimal with exactly the currency's digits after the point. */
+            amount: string;
+            /** @description A cost's category. A correction leaves it out. */
+            category?: string | null;
+            /** @description For a correction: the id of the cost it corrects. */
+            corrects?: string | null;
+            /**
+             * @description `EUR`, `USD`, `GBP` or `CHF`, and the ledger's currency once it has
+             *     one.
+             */
+            currency: string;
+            /** @description 1 to 64 letters, digits, `.`, `_`, `:` or `-`. */
+            id: string;
+            /** @description A cost's month, `YYYY-MM`. A correction leaves it out. */
+            month?: string | null;
+            /** @description Optional, at most 500 characters on one line. Private. */
+            note?: string | null;
         };
         /** @description The body of an export request. */
         NewExport: {
@@ -3875,7 +3941,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "complaint_decide" | "server_reboot";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "complaint_decide" | "server_reboot" | "costs_enter";
         /**
          * @description What started a case.
          * @enum {string}
@@ -4859,6 +4925,93 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_entries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewEntries"];
+            };
+        };
+        responses: {
+            /** @description Every entry was in the ledger already. Nothing changed, and no log entry was written. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntriesResult"];
+                };
+            };
+            /** @description The ledger took in entries now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntriesResult"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON of this shape, or holds no entry or more than 120. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `enter_costs` or was revoked before the log entry. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `enter_costs`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `entry_conflict`: the ledger holds an entry with this id and other values; `pointer` names the entry. An entry cannot change: write a correction. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_entry`: a member of one entry breaks a rule; `pointer` names the entry and the member. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
