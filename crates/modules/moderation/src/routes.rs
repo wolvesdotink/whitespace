@@ -436,7 +436,8 @@ pub struct Statement {
     pub explanation: String,
     /// Whether the decision delisted the post's media: the hub issues no
     /// grant for the bytes, in any post, and its provider stops serving
-    /// them and never stores them again.
+    /// them and never stores them again. Always false for a comment, which
+    /// has no media.
     pub media_delisted: bool,
     /// Whether the platform takes a complaint about the decision.
     pub complaint: Complaint,
@@ -449,8 +450,14 @@ pub struct Statement {
 /// A page of the caller's statements.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct StatementList {
-    /// Newest first. At most 50.
+    /// The statements about posts, newest first.
     pub statements: Vec<Statement>,
+    /// The statements about comments, newest first, each with a `content`
+    /// of kind `comment`. Apart from `statements`, so that a client that
+    /// knows only statements about posts shows none of them as one about a
+    /// post. The two lists together hold at most 50, and the cursor follows
+    /// the last of both.
+    pub comment_statements: Vec<Statement>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
@@ -1005,13 +1012,15 @@ fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Fai
 /// that a report started the case, that a person decided, that the
 /// decision reaches the whole platform with no end, who decided and when.
 /// The decision closes the case. A removal stops the hub serving the post
-/// on every route from the answer on; the hub keeps the post. A removal of
+/// or the comment on every route from the answer on, to anyone but a
+/// comment's writer; the hub keeps it. A removal of
 /// illegal content with `delist_media` also delists every object of the
 /// post's media, for good and for every post that holds the same bytes:
 /// from the answer on the hub issues no grant for them and names them
 /// delisted wherever it serves their manifest, and its provider stops
 /// serving them shortly after, also when the author's account is deleted
-/// in between. A removal of a post its author or the
+/// in between. A comment has no media, and `delist_media` on its case is
+/// refused. A removal of content its author or the
 /// account deletion removed before still decides the case, and answers
 /// `withheld` false: nothing is withheld or delisted. Each decision writes
 /// an entry `case_decide` to the staff log, and one that delists the
@@ -1033,7 +1042,7 @@ fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Fai
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`case_closed`: a moderator decided this case before, other than this.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content. `removal_not_built`: a removal of a comment, which this version cannot make; nothing changes.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case.", body = Problem, content_type = PROBLEM),
     ),
 )]
 async fn decide_case(
@@ -1044,14 +1053,21 @@ async fn decide_case(
     let case_id = case_id_of(case_id)?;
     let decision = parse_decision(staff.json()?)?;
     let posts = wired(state.published_posts(), "the app has no published posts")?;
+    let comments = wired(
+        state.published_comments(),
+        "the app has no published comments",
+    )?;
     let delisting = wired(state.media_delisting(), "the app has no delist list")?;
     let log = wired(state.staff_log(), "the app has no staff log")?;
     let caller = staff.caller();
     Ok(
         match store::decide(
             state.pool(),
-            posts,
-            delisting,
+            &store::Restrictions {
+                posts,
+                comments,
+                delisting,
+            },
             log,
             caller,
             case_id,
@@ -1123,8 +1139,9 @@ fn statement_view(statement: store::Statement) -> Result<Statement, Failure> {
 /// The statements of reasons about the caller's own content.
 ///
 /// Each decision of a moderator that restricts content the caller wrote,
-/// newest first: today a removal that withheld a post. A statement says
-/// which post, what was decided, how far it reaches and until when, when,
+/// newest first: today a removal that withheld a post or a comment, the
+/// statements about comments in a list of their own. A statement says
+/// which post or comment, what was decided, how far it reaches and until when, when,
 /// what started the case and that a person decided, the ground with the
 /// law or the guideline rule, the moderator's explanation, whether the
 /// post's media was delisted, and whether the platform takes a complaint
@@ -1151,12 +1168,15 @@ async fn list_statements(
     let after = read_time_cursor(&signed)?;
     let page = store::statements(state.pool(), &signed.caller().account(), after).await?;
     let next_cursor = next_time_cursor(&page, |last| (last.decided.decided_at, last.case_id));
-    let statements = page
+    let (comment_statements, statements) = page
         .into_iter()
         .map(statement_view)
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .partition(|statement| statement.content.comment_id.is_some());
     Ok(Json(StatementList {
         statements,
+        comment_statements,
         next_cursor,
     }))
 }
@@ -1417,7 +1437,7 @@ async fn list_complaints(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`complaint_not_found`: no complaint has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed. `removal_not_built`: `reversed` on a reporter's complaint against no action on a comment, which would remove the comment; nothing changes.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; the writer's complaint against the removal of a comment, which would lift its withholding; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed. `removal_not_built`: `reversed` on a reporter's complaint against no action on a comment, which would remove the comment; nothing changes.", body = Problem, content_type = PROBLEM),
         (status = 503, description = "`busy`: the post's open case changed on every attempt; ask again after `Retry-After`.", body = Problem, content_type = PROBLEM),
     ),
 )]

@@ -94,9 +94,8 @@ function sayGround(lines: Line[], ground: string | null, replacing: boolean): bo
 
 /**
  * The sentences of `report`, of a post or of a comment. This version has
- * words for no action on a comment only: the hub cannot remove a comment
- * yet, so a removal of one, or one in place of a reversed decision, is a
- * value without words. A value without words leaves its sentence out
+ * words for no action on a comment only, so a removal of one, or one in
+ * place of a reversed decision, is a value without words. A value without words leaves its sentence out
  * and marks the text incomplete; it never stands for another value. The
  * hub sends no reasons to a reporter, so no sentence says why. A reversed
  * decision says first that it was reversed and no longer applies, and

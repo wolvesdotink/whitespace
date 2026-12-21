@@ -61,6 +61,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(put_comment, delete_comment),
         ))
         .routes(limited(LimitClass::AccountRead, routes!(get_comment)))
+        .routes(limited(LimitClass::AccountRead, routes!(get_withheld)))
         .routes(limited(LimitClass::AccountRead, routes!(list_mine)))
         .routes(limited(LimitClass::PostRead, routes!(list_post_comments)))
         .routes(limited(
@@ -175,6 +176,28 @@ pub struct OwnComment {
     /// base64url without padding, for `published`. Null otherwise: the hub
     /// serves a record only with a published comment.
     pub record: Option<String>,
+}
+
+/// One of the caller's comments that a moderator removed, as only its
+/// writer reads it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WithheldComment {
+    /// The comment id, 66 lowercase hex digits.
+    pub comment_id: String,
+    /// The post the comment answers, 66 lowercase hex digits.
+    pub post_id: String,
+    /// The case whose decision withholds the comment, 32 lowercase hex
+    /// digits: the `case_id` of its statement of reasons at
+    /// `GET /moderation/statements`.
+    pub case_id: String,
+    /// When the hub received the comment, by the hub clock, in seconds
+    /// since the Unix epoch.
+    pub received_at: u64,
+    /// When the hub published the comment, in seconds since the Unix
+    /// epoch.
+    pub published_at: u64,
+    /// The comment envelope, in base64url without padding.
+    pub comment: String,
 }
 
 /// One page of the caller's comments that are not published.
@@ -399,7 +422,11 @@ fn own_view(own: &Own) -> Result<OwnComment, Failure> {
         Stored::Held => CommentState::Held,
         Stored::Unreviewable => CommentState::Unreviewable,
         Stored::Hidden => CommentState::Hidden,
-        Stored::Deleted => return Err(Failure::Internal("a deleted comment has no view")),
+        Stored::Withheld | Stored::Deleted => {
+            return Err(Failure::Internal(
+                "a withheld or deleted comment has no writer's view",
+            ));
+        }
     };
     Ok(OwnComment {
         comment_id: own.comment_id.to_text(),
@@ -781,10 +808,91 @@ async fn get_comment(
     Ok(Json(own_view(&own)?))
 }
 
+/// Read one of the caller's comments that a moderator removed.
+///
+/// A comment a moderator's decision withholds answers as a deleted one on
+/// every other route, its writer's included. Its writer reads it here, so
+/// they can see which comment a statement of reasons at
+/// `GET /moderation/statements` names, with the case id it names. A
+/// comment that is not withheld, one of another account and an id the hub
+/// never received get the same 404.
+#[utoipa::path(
+    get,
+    path = "/withheld/{comment_id}",
+    tag = "comments",
+    params(("comment_id" = String, Path, description = "The comment id, 66 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The withheld comment and the case that withholds it.", body = WithheldComment),
+        (
+            status = 400,
+            description = "`malformed`: the comment id is not 66 lowercase hex digits with a \
+                           known hash algorithm, or the request has a query or a body. Or the \
+                           signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`comment_not_found`: the caller has no withheld comment with this id.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn get_withheld(
+    State(state): State<AppState>,
+    comment_id: PathParam,
+    signed: SignedRequest,
+) -> Result<Json<WithheldComment>, Failure> {
+    let comment_id = path_id(comment_id, COMMENT_ID)?;
+    pick(signed.query_pairs(), [])?;
+    no_body(signed.body())?;
+    let (own, case_id) = store::read_withheld(
+        state.pool(),
+        standing(&state)?,
+        &signed.caller().account(),
+        &comment_id,
+    )
+    .await?;
+    Ok(Json(WithheldComment {
+        comment_id: own.comment_id.to_text(),
+        post_id: own.post_id.to_text(),
+        case_id: text::hex(&case_id),
+        received_at: own.received_at.as_secs(),
+        published_at: own
+            .published_at
+            .ok_or(Failure::Internal(
+                "a withheld comment has no publication time",
+            ))?
+            .as_secs(),
+        comment: text::base64(&own.envelope),
+    }))
+}
+
 /// Delete one of the caller's comments.
 ///
 /// The caller deletes one of its own comments, in any state: waiting,
-/// published, sent back, held or unreviewable. Idempotent: 204 also when the comment was
+/// published, sent back, held, unreviewable, hidden or withheld by a
+/// moderator. Idempotent: 204 also when the comment was
 /// deleted before. The hub never accepts the comment id again. A comment
 /// id the hub never received and a comment of another account get the
 /// same 404.

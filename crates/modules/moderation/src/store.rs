@@ -17,7 +17,9 @@
 //! withholds it through [`PublishedPosts::withhold`], which locks the
 //! post id exclusively, and one that delists media then lists the post's
 //! media through [`MediaDelisting::delist_post_media`], which takes the
-//! media module's delist list rows; then every decision locks the case
+//! media module's delist list rows. A removal of a comment first
+//! withholds it through [`PublishedComments::withhold`], which takes the
+//! comment's row of the comments module. Then every decision locks the case
 //! row, writes the decision, closes the case, locks the case's report
 //! rows shared, publishes its events and appends its staff log entries
 //! last, all on one transaction. A second
@@ -25,10 +27,12 @@
 //! finds the first.
 //!
 //! So every transaction that takes two of these locks takes them in one
-//! order: the post id, the delist list rows, the reporter's standing, the
-//! case row, the report rows, the complaint rows, the staff log. A report
+//! order: the post id or the comment's row, the delist list rows, the
+//! reporter's standing, the case row, the report rows, the complaint rows,
+//! the staff log. A report
 //! takes the post id, the standing and the case row, a decision of a
-//! removal the post id, for a delisting the list rows, the case row, its
+//! removal the post id or the comment's row, for a delisting the list
+//! rows, the case row, its
 //! report rows and the log, a decision of no action the last three, a
 //! case read only the log (it reads the case without locking it).
 //! A complaint takes the complainant's standing, shared, and then its
@@ -40,7 +44,8 @@
 //! [`PublishedPosts::withhold`], the delist list rows and the case row of
 //! the removal and its report rows, as a decision of a case does; then
 //! the complaint row and the staff log.
-//! The posts module's publication, deletion and handlers, the account
+//! The posts module's publication, deletion and handlers, the comments
+//! module's writes and handlers, the account
 //! deletion and the media module take no case row and no staff log lock,
 //! and [`unlink`] takes report rows and then complaint rows, each on its
 //! own statement. No two transactions wait for each other in a cycle.
@@ -739,21 +744,30 @@ fn decided(
     })
 }
 
+/// The modules through which a removal withholds content and delists
+/// media, in the decision's transaction.
+pub(crate) struct Restrictions<'a> {
+    pub(crate) posts: &'a dyn PublishedPosts,
+    pub(crate) comments: &'a dyn PublishedComments,
+    pub(crate) delisting: &'a dyn MediaDelisting,
+}
+
 /// Decides the case `case_id` for `caller`: for a removal withholds the
-/// post through `posts`, and for one that withheld it and delists media
-/// lists the post's media through `delisting`, then stores the decision,
+/// post or the comment through `with`, and for one that withheld a post
+/// and delists media lists the post's media, then stores the decision,
 /// closes the case, publishes [`PostRemoved`] for a removal that withheld
 /// the post and [`ReportDecided`] for each report that still names its
 /// reporter, and appends the entry `case_decide` to the staff log, and
 /// `media_delist` after it for such a removal that delists the post's
 /// media, on one transaction. A removal of a post that is gone stands as
-/// the case's decision and withholds and lists nothing. If the case is
-/// decided already, answers that decision when `caller` sent the same
-/// one, and refuses with `case_closed` otherwise, changing nothing.
+/// the case's decision and withholds and lists nothing, as does one of a
+/// comment that is gone. A comment has no media, so `delist_media` on a
+/// comment's case is refused. If the case is decided already, answers
+/// that decision when `caller` sent the same one, and refuses with
+/// `case_closed` otherwise, changing nothing.
 pub(crate) async fn decide(
     pool: &PgPool,
-    posts: &dyn PublishedPosts,
-    delisting: &dyn MediaDelisting,
+    with: &Restrictions<'_>,
     log: &dyn StaffLog,
     caller: StaffCaller,
     case_id: [u8; 16],
@@ -771,24 +785,31 @@ pub(crate) async fn decide(
         return Err(Failure::refuse(Code::CaseNotFound, "No case has this id."));
     };
     let content = content(&kind, author, &content_id, post_id)?;
-    // The post id before the case row, as a report takes them. A decision
-    // that does not commit withholds nothing.
-    let removes_comment = matches!(
-        (&decision.ruling, content.kind()),
-        (Ruling::Removed(_), ContentKind::Comment)
-    );
-    let withheld = match (&decision.ruling, content.kind()) {
-        (Ruling::Removed(_), ContentKind::Post) => {
-            posts.withhold(&mut tx, &content.post_id, case_id).await?
+    if content.comment_id.is_some() && decision.ruling.delists_media() {
+        return Err(Failure::invalid_decision(
+            "/delist_media",
+            "A comment has no media to delist.",
+        ));
+    }
+    // The post id, or the comment's row, before the case row, as a report
+    // takes the post id. A decision that does not commit withholds nothing.
+    let withheld = match (&decision.ruling, content.comment_id) {
+        (Ruling::Removed(_), None) => {
+            with.posts
+                .withhold(&mut tx, &content.post_id, case_id)
+                .await?
         }
-        // The removal of a comment is refused below, once the case is
-        // known to be open.
-        (Ruling::NoAction, _) | (Ruling::Removed(_), ContentKind::Comment) => false,
+        (Ruling::Removed(_), Some(comment_id)) => {
+            with.comments
+                .withhold(&mut tx, &comment_id, case_id)
+                .await?
+        }
+        (Ruling::NoAction, _) => false,
     };
     // The delist list's rows after the post id and before the case row,
     // so the list holds the media if and only if the decision commits.
     if withheld && decision.ruling.delists_media() {
-        delisting
+        with.delisting
             .delist_post_media(&mut tx, &content.post_id)
             .await?;
     }
@@ -804,9 +825,6 @@ pub(crate) async fn decide(
             Code::CaseClosed,
             "A moderator decided this case before, and it is closed.",
         ));
-    }
-    if removes_comment {
-        return Err(removal_not_built());
     }
     let decided_at =
         record_decision(&mut tx, caller, case_id, &content, decision, withheld).await?;
@@ -824,12 +842,12 @@ pub(crate) async fn decide(
     )))
 }
 
-/// The refusal of what would remove a comment, which this version cannot
-/// do: the comments module would have to withhold it.
+/// The refusal of a reversal that would remove a comment, which this
+/// version cannot do on a complaint.
 fn removal_not_built() -> Failure {
     Failure::refuse(
         Code::RemovalNotBuilt,
-        "This version cannot remove a comment: decide no action, or uphold the complaint.",
+        "This version cannot remove a comment on a complaint: uphold the complaint.",
     )
 }
 
@@ -854,7 +872,8 @@ fn decided_now(
 
 /// Stores `decision` of the case `case_id`, whose row the caller locked,
 /// closes the case, publishes [`PostRemoved`] for a removal that
-/// withheld the post and [`ReportDecided`] for each report that still
+/// withheld a post, nothing yet for one that withheld a comment, and
+/// [`ReportDecided`] for each report that still
 /// names its reporter. Returns when the hub recorded it. A decision of a
 /// case and a removal on a complaint's reversal share it.
 async fn record_decision(
@@ -892,7 +911,7 @@ async fn record_decision(
         .bind(CaseState::Closed.as_str())
         .execute(&mut **tx)
         .await?;
-    if withheld {
+    if withheld && content.comment_id.is_none() {
         let event = PostRemoved {
             case_id: hex(&case_id),
             post_id: content.post_id.to_text(),
@@ -978,9 +997,10 @@ pub(crate) struct Statement {
 pub(crate) type TimePosition = (i64, [u8; 16]);
 
 /// Up to [`PAGE`] decisions that restrict content `author` wrote, after
-/// `after`, newest first: a removal that withheld its post. A decision of
-/// no action restricts nothing, and a removal of a post that was gone
-/// before it restricted nothing the author had not removed themselves.
+/// `after`, newest first: a removal that withheld their post or comment.
+/// A decision of no action restricts nothing, and a removal of content
+/// that was gone before it restricted nothing the author had not removed
+/// themselves.
 /// Reads the decisions and the cases, never the reports, and writes
 /// nothing.
 pub(crate) async fn statements(
@@ -988,10 +1008,12 @@ pub(crate) async fn statements(
     author: &AccountId,
     after: Option<TimePosition>,
 ) -> Result<Vec<Statement>, Failure> {
-    // Kind, content id and case id, then the columns of a decision.
+    // Kind, content id, post id and case id, then the columns of a
+    // decision but `withheld`, which the query asks to be true.
     type StatementRow = (
         String,
         Vec<u8>,
+        Option<Vec<u8>>,
         Vec<u8>,
         String,
         Option<String>,
@@ -1005,13 +1027,12 @@ pub(crate) async fn statements(
         Vec<u8>,
         i64,
         bool,
-        bool,
     );
     let (decided_at, case_id) = after.unzip();
     let rows: Vec<StatementRow> = sqlx::query_as(
-        "SELECT c.kind, c.content_id, d.case_id, d.outcome, d.ground, d.law, d.rule,
+        "SELECT c.kind, c.content_id, c.post_id, d.case_id, d.outcome, d.ground, d.law, d.rule,
                 d.explanation, d.started_by, d.automated, d.reach, d.ends_at, d.staff,
-                d.decided_at, d.delist_media, d.withheld
+                d.decided_at, d.delist_media
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
          WHERE c.author = $1 AND d.withheld
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
@@ -1024,7 +1045,7 @@ pub(crate) async fn statements(
     .bind(PAGE)
     .fetch_all(pool)
     .await?;
-    let case_ids: Vec<Vec<u8>> = rows.iter().map(|row| row.2.clone()).collect();
+    let case_ids: Vec<Vec<u8>> = rows.iter().map(|row| row.3.clone()).collect();
     let reversed = reversals(pool, &case_ids).await?;
     let lodged = lodged(pool, Party::Author, author, case_ids).await?;
     rows.into_iter()
@@ -1032,6 +1053,7 @@ pub(crate) async fn statements(
             |(
                 kind,
                 content_id,
+                post_id,
                 case_id,
                 outcome,
                 ground,
@@ -1045,16 +1067,13 @@ pub(crate) async fn statements(
                 staff,
                 decided_at,
                 delist_media,
-                withheld,
             )| {
                 let complaint = complaint(lodged.get(&case_id).cloned());
                 let reversed_at = reversed.get(&case_id).copied();
                 Ok(Statement {
                     reversed_at,
                     case_id: id16(case_id)?,
-                    // Only a post is withheld: a case of a comment that
-                    // named no post would fail here.
-                    content: content(&kind, author.as_bytes().to_vec(), &content_id, None)?,
+                    content: content(&kind, author.as_bytes().to_vec(), &content_id, post_id)?,
                     complaint,
                     decided: decided((
                         outcome,
@@ -1069,7 +1088,7 @@ pub(crate) async fn statements(
                         staff,
                         decided_at,
                         delist_media,
-                        withheld,
+                        true,
                     ))?,
                 })
             },
@@ -1597,6 +1616,14 @@ async fn decide_complaint_once(
                 Removed::Before => None,
                 Removed::Changed => return Ok(None),
             }
+        }
+        // Lifting a comment's withholding is not built.
+        (ComplaintOutcome::Reversed, Party::Author, _, None) if content.comment_id.is_some() => {
+            return Err(Failure::refuse(
+                Code::ReversalNotBuilt,
+                "Reversing the removal of a comment lifts its withholding, which this version \
+                 does not build: uphold the complaint, or leave it open.",
+            ));
         }
         // An author's complaint is always against a removal that withheld
         // the post.

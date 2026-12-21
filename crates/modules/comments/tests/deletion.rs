@@ -13,8 +13,9 @@ use ws_core::{CommentOf, PublishedComments};
 use ws_protocol::{AccountId, ContentId};
 
 /// Comments of `writer` on `post` of `author` in every state: published,
-/// waiting, sent back, held, hidden, deleted, and one that replaced the
-/// one sent back. Returns the ids of those still shown to the writer.
+/// waiting, sent back, held, hidden, withheld, deleted, and one that
+/// replaced the one sent back. Returns the ids of those still shown to the
+/// writer, the withheld one last.
 async fn every_state(
     site: &Site,
     writer: &Writer,
@@ -26,7 +27,8 @@ async fn every_state(
     let held = writer.comment(post, &format!("hold {tag}."));
     let deleted = writer.comment(post, &format!("Deleted {tag}."));
     let hidden = writer.comment(post, &format!("Hidden {tag}."));
-    for envelope in [&published, &rephrase, &held, &deleted, &hidden] {
+    let withheld = writer.comment(post, &format!("Withheld {tag}."));
+    for envelope in [&published, &rephrase, &held, &deleted, &hidden, &withheld] {
         site.comment(writer.account, envelope)
             .await
             .assert_status(StatusCode::ACCEPTED);
@@ -39,6 +41,7 @@ async fn every_state(
     )
     .await
     .assert_status(StatusCode::NO_CONTENT);
+    assert!(site.withhold(&comment_id(&withheld), [7; 16]).await);
     site.delete(writer.account, &comment_id(&deleted))
         .await
         .assert_status(StatusCode::NO_CONTENT);
@@ -57,6 +60,7 @@ async fn every_state(
         comment_id(&second),
         comment_id(&waiting),
         comment_id(&hidden),
+        comment_id(&withheld),
     ]
 }
 
@@ -321,6 +325,10 @@ async fn only_a_published_comment_answers_as_published_with_its_writer_and_post(
         writer: account(1),
         post_id: under,
     };
-    // Published, held, the rephrasing, waiting, hidden, and never sent.
-    assert_eq!(answered, [Some(published), None, None, None, None, None]);
+    // Published, held, the rephrasing, waiting, hidden, withheld, and
+    // never sent.
+    assert_eq!(
+        answered,
+        [Some(published), None, None, None, None, None, None]
+    );
 }

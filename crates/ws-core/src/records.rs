@@ -27,7 +27,8 @@
 //!   not deleted or withheld, and whose it is, from the posts module,
 //!   which also withholds a post for a moderation decision through it.
 //! - [`PublishedComments`]: whether a comment id names a published
-//!   comment, who wrote it and under which post, from the comments module.
+//!   comment, who wrote it and under which post, from the comments module,
+//!   which also withholds a comment for a moderation decision through it.
 //! - [`HubDirectory`]: the signed answers of the key directory
 //!   (`docs/protocol/directory.md`), from the directory module. Unlike the
 //!   others it runs its own transactions, see its docs.
@@ -544,7 +545,8 @@ pub struct CommentOf {
 /// under which post it stands.
 ///
 /// The comments module implements it. Every method runs on the caller's
-/// connection, inside the caller's transaction, and locks nothing. Whether
+/// connection, inside the caller's transaction, and only
+/// [`withhold`](Self::withhold) locks anything. Whether
 /// the post is published is a question for [`PublishedPosts`], and whether
 /// the writer's or the post's account was deleted one for
 /// [`AccountStanding`]: the comments module removes their comments in its
@@ -559,6 +561,25 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<CommentOf>>;
+
+    /// Withholds `comment_id` for the moderation decision of the case
+    /// `case_id`, on the caller's transaction: once it commits, no route
+    /// serves the comment to anyone but its writer, and
+    /// [`published_comment`](Self::published_comment) finds it no more. If
+    /// the caller does not commit, nothing is withheld. Returns whether the
+    /// comment is withheld, by this case or an earlier one; false when the
+    /// hub holds no published or hidden comment of this id: one its writer
+    /// deleted, or one gone with its post or an account.
+    ///
+    /// Locks the comment's row until the caller's transaction ends, and
+    /// waits for a write of the comments module on it. Run it at `READ
+    /// COMMITTED`, before any lock of the caller's own schema.
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool>;
 }
 
 /// A revocation or sign-out the hub recorded for a device key, exactly as

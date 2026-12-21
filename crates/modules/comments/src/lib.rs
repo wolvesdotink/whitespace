@@ -50,7 +50,7 @@ pub use review::{Round, RoundError, review_round};
 pub use routes::{
     BODY_LIMIT_BYTES, CommentDirectory, CommentPage, CommentReason, CommentState,
     DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, MyComments, NO_STORE, NewComment, OwnComment,
-    PublishedComment,
+    PublishedComment, WithheldComment,
 };
 
 /// The comments module.
@@ -81,6 +81,11 @@ impl Module for Comments {
                 "comments the post's author hid",
                 include_str!("../migrations/0002_hidden.sql"),
             ),
+            Migration::new(
+                3,
+                "comments a moderator removed",
+                include_str!("../migrations/0003_withheld.sql"),
+            ),
         ]
     }
 
@@ -106,7 +111,8 @@ impl Module for Comments {
 
 /// The module's answer to modules that keep records about a comment, such
 /// as the reports of the moderation module: whether a comment id names a
-/// published comment, who wrote it and under which post. The app puts it
+/// published comment, who wrote it and under which post; and the
+/// withholding of a comment for a moderation decision. The app puts it
 /// into the [`AppState`] with [`AppState::with_published_comments`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CommentRecords;
@@ -118,19 +124,37 @@ impl PublishedComments for CommentRecords {
         comment_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<CommentOf>> {
         Box::pin(async move {
-            match store::published(conn, comment_id).await {
-                Ok(found) => Ok(found.map(|(writer, post_id)| CommentOf { writer, post_id })),
-                Err(error::Failure::Database(err)) => Err(LookupError::Database(err)),
-                Err(error::Failure::Internal(what)) => Err(LookupError::Internal(what)),
-                // The lookup reads one row and signs nothing.
-                Err(
-                    error::Failure::Refused { .. }
-                    | error::Failure::HubKeyUnusable(_)
-                    | error::Failure::Busy,
-                ) => Err(LookupError::Internal(
-                    "a lookup of published comments failed otherwise",
-                )),
-            }
+            store::published(conn, comment_id)
+                .await
+                .map(|found| found.map(|(writer, post_id)| CommentOf { writer, post_id }))
+                .map_err(lookup_error)
         })
+    }
+
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            store::withhold(conn, comment_id, case_id)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+}
+
+/// A failure of the store as another module's call sees it. The calls
+/// read or write one row and sign nothing.
+fn lookup_error(failure: error::Failure) -> LookupError {
+    match failure {
+        error::Failure::Database(err) => LookupError::Database(err),
+        error::Failure::Internal(what) => LookupError::Internal(what),
+        error::Failure::Refused { .. }
+        | error::Failure::HubKeyUnusable(_)
+        | error::Failure::Busy => {
+            LookupError::Internal("a call into the comments failed otherwise")
+        }
     }
 }

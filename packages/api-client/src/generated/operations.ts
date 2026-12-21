@@ -30,6 +30,14 @@ export const operationTable = {
       }
     }
   },
+  "/comments/withheld/{comment_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/comments/{comment_id}": {
     "get": {
       "signed": true,

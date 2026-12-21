@@ -271,6 +271,11 @@ fn requests(e: &Envelopes, template: &str, method: &str) -> Option<Vec<Step>> {
                 .map(|id| step("GET", format!("/comments/{id}")))
                 .collect(),
         ),
+        ("get", "/comments/withheld/{comment_id}") => Some(
+            ids.iter()
+                .map(|id| step("GET", format!("/comments/withheld/{id}")))
+                .collect(),
+        ),
         ("delete", "/comments/{comment_id}") => Some(
             ids.iter()
                 .filter(|id| **id != comment_id(&e.moss_published))
@@ -482,7 +487,7 @@ async fn no_answer_tells_moss_or_a_stranger_about_others_unpublished_comments(po
             "{method} {template} is not in the privacy script"
         );
     }
-    assert_eq!(routes.len(), 8, "{routes:?}");
+    assert_eq!(routes.len(), 9, "{routes:?}");
 
     let mut worlds = Vec::new();
     let mut others_have = Vec::new();

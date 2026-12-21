@@ -1,5 +1,6 @@
-//! The migration of the hidden state runs on a table that holds comments
-//! in every state of the first migration, and keeps them.
+//! The migrations of the hidden and the withheld state run on a table
+//! that holds comments in every state of the first migration, and keep
+//! them.
 
 use sqlx::PgPool;
 use ws_comments::Comments;
@@ -35,7 +36,7 @@ async fn states(pool: &PgPool) -> Vec<String> {
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_hidden_state_migrates_comments_in_every_state(pool: PgPool) {
+async fn the_hidden_and_withheld_states_migrate_comments_in_every_state(pool: PgPool) {
     let migrations = Comments::new().migrations();
     ws_core::migrate(&pool, "comments", migrations.get(..1).unwrap_or_default())
         .await
@@ -49,7 +50,7 @@ async fn the_hidden_state_migrates_comments_in_every_state(pool: PgPool) {
     let applied = ws_core::migrate(&pool, "comments", &migrations)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(applied, [2]);
+    assert_eq!(applied, [2, 3]);
     assert_eq!(states(&pool).await, before);
     // A published comment can be hidden; a comment never published cannot,
     // as it has no position.

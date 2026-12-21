@@ -41,8 +41,8 @@ export const RULES = [
 
 /**
  * The outcomes the case's form offers for what the case names: both for a
- * post; no action alone for a comment, since the hub refuses a removal of
- * one with `removal_not_built`; none for a kind this version cannot show.
+ * post; no action alone for a comment, whose removal this version has no
+ * form for; none for a kind this version cannot show.
  */
 export function outcomesOf(content: ContentRef): readonly Outcome[] {
   switch (kindOf(content)) {
