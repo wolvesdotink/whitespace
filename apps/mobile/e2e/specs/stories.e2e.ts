@@ -164,6 +164,9 @@ test("a follower opens an account's new story from the row above the feed, and t
   await walkScreen(page, "feed with the story row");
   await axe(page, "feed with the story row");
 
+  // Paused, so the one story does not end by its reading time and close
+  // the viewer under the steps below.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await preview.click();
   await expect(page.getByTestId("story").getByText(words, { exact: true })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(`/account-stories/${author.account}`);

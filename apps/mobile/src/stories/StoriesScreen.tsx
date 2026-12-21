@@ -261,7 +261,10 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
           <View style={{ flexDirection: "row", marginStart: "auto", gap: theme.space.sm }}>
             <PillButton
               label={intl.formatMessage({ id: paused ? "stories.play" : "stories.pause" })}
-              onPress={() => setPlaying(paused)}
+              // "Play" where the system asks for stillness is the person's
+              // word against it; elsewhere it follows the system again, so
+              // a setting turned on later still pauses the viewer.
+              onPress={() => setPlaying(paused ? (still ? true : null) : false)}
             />
             <IconButton
               icon="back"
