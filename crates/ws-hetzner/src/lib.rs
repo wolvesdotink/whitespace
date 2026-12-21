@@ -1,13 +1,15 @@
 //! [`Hetzner`]: reads which servers a Hetzner Cloud project has, through
 //! `GET /v1/servers` of the Cloud API, and answers them as [`Server`]s; and
 //! asks the provider to reboot one server gracefully, through
-//! `POST /v1/servers/{id}/actions/reboot`, and answers the [`Action`].
+//! `POST /v1/servers/{id}/actions/reboot`, and answers the [`Action`]; and
+//! reads such a reboot again by its action's id, through
+//! `GET /v1/actions/{id}`, and answers the [`Reboot`].
 //!
 //! # What leaves the service
 //!
-//! One `GET {base}/servers?sort=id:asc&page={n}&per_page=50` per page, or
-//! one `POST {base}/servers/{id}/actions/reboot` without a body, on a new
-//! connection, with the [`Token`] in the `Authorization` header and nothing
+//! One `GET {base}/servers?sort=id:asc&page={n}&per_page=50` per page,
+//! one `POST {base}/servers/{id}/actions/reboot` without a body, or one
+//! `GET {base}/actions/{id}`, on a new connection, with the [`Token`] in the `Authorization` header and nothing
 //! else of ours. The client follows no redirect, so the token reaches only
 //! the host of the base it was built with. With an `https` base it speaks
 //! TLS 1.3 only, checks the certificate against the system's roots, and
@@ -19,8 +21,11 @@
 //! The answer is bytes from strangers. Only a `200` whose body of at most
 //! [`MAX_PAGE_LEN`] bytes holds the fields [`Server`] has, with numbers in
 //! range, counts as a page, and only a `201` of at most [`MAX_ACTION_LEN`]
-//! bytes that names a reboot of the server asked for counts as an action; unknown fields are ignored and an unknown status becomes
-//! [`Status::Unrecognised`]. Everything else is an [`Error`] from a closed
+//! bytes that names a reboot of the server asked for counts as an action,
+//! and only a `200` of at most [`MAX_ACTION_LEN`] bytes that names the
+//! action asked for counts as a read of it; unknown fields are ignored and
+//! an unknown status becomes [`Status::Unrecognised`] or
+//! [`ActionStatus::Unrecognised`]. Everything else is an [`Error`] from a closed
 //! set, so nothing the provider wrote reaches an error or a log line. The
 //! crate logs nothing.
 
@@ -83,6 +88,10 @@ pub const MAX_PAGES: u32 = 20;
 /// The largest action body the client reads. The API reference's example
 /// of an action with one resource takes 0.3 KB.
 pub const MAX_ACTION_LEN: usize = 64 * 1024;
+
+/// The longest code of a failed action the client hands on. The codes the
+/// API reference names, such as `action_failed`, take under 30 bytes.
+pub const MAX_CODE_LEN: usize = 64;
 
 /// Servers per page: the most the API allows (`per_page`, at most 50).
 const PER_PAGE: u32 = 50;
@@ -163,8 +172,10 @@ pub enum Error {
     /// that may only read, act on one.
     #[error("the API token may not do this")]
     Forbidden,
-    /// An action names a server the provider does not have (404).
-    #[error("Hetzner has no server with this id")]
+    /// An action names a server the provider does not have (404), or a
+    /// read names an action it does not have (404) or one that is not a
+    /// reboot of one server.
+    #[error("Hetzner has no server or no reboot with this id")]
     NotFound,
     /// The provider takes no action on the server now (409, 412, 423): one
     /// already runs, or the server is protected or unavailable.
@@ -240,6 +251,20 @@ pub struct Action {
     pub status: ActionStatus,
 }
 
+/// A reboot of one server, read again by its action's id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reboot {
+    /// The server it reboots.
+    pub server: NonZeroU64,
+    /// How far it got.
+    pub status: ActionStatus,
+    /// For an action that ended in [`ActionStatus::Error`], the provider's
+    /// fixed code for machines, such as `action_failed`, if it is 1 to
+    /// [`MAX_CODE_LEN`] bytes of `a` to `z`, `0` to `9` and `_`. The
+    /// provider's message for humans is not read.
+    pub error_code: Option<String>,
+}
+
 /// The status of an action, by the API's list, and one for a status this
 /// version does not know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,7 +327,7 @@ pub struct Location {
     pub country: String,
 }
 
-/// Reads the servers of one project and reboots them.
+/// Reads the servers of one project, reboots them, and reads a reboot again.
 pub struct Hetzner {
     /// The host to connect to, an IPv6 address without brackets.
     host: String,
@@ -448,6 +473,32 @@ impl Hetzner {
                 201 => parse_action(&body, server),
                 404 => Err(Error::NotFound),
                 409 | 412 | 423 => Err(Error::Busy),
+                other => Err(refusal(other, &headers, &body)),
+            }
+        };
+        timeout(CALL_TIMEOUT, call)
+            .await
+            .unwrap_or(Err(Error::TimedOut))
+    }
+
+    /// How the reboot with the action id `action` stands now. An action
+    /// that is not a graceful reboot of exactly one server, the command
+    /// `reboot_server` with one resource of the type `server`, is
+    /// [`Error::NotFound`], as one the provider does not have: the provider
+    /// answers any action of the project by its id.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotFound`] as above, the other [`Error`]s as for
+    /// [`Hetzner::servers`]. An answer that names another action is
+    /// [`Error::Malformed`].
+    pub async fn read_reboot(&self, action: NonZeroU64) -> Result<Reboot, Error> {
+        let path = format!("{}/actions/{action}", self.prefix);
+        let call = async {
+            let (status, headers, body) = self.call(Method::GET, &path, MAX_ACTION_LEN).await?;
+            match status {
+                200 => parse_reboot(&body, action),
+                404 => Err(Error::NotFound),
                 other => Err(refusal(other, &headers, &body)),
             }
         };
@@ -738,6 +789,12 @@ struct WireAction {
     command: String,
     status: String,
     resources: Vec<WireResource>,
+    error: Option<WireActionError>,
+}
+
+#[derive(Deserialize)]
+struct WireActionError {
+    code: String,
 }
 
 #[derive(Deserialize)]
@@ -758,16 +815,48 @@ fn parse_action(body: &[u8], server: NonZeroU64) -> Result<Action, Error> {
     if action.command != "reboot_server" || !names_server {
         return Err(Error::Malformed);
     }
-    let status = match action.status.as_str() {
+    Ok(Action {
+        id: action.id,
+        status: action_status(&action.status),
+    })
+}
+
+/// The reboot of a `200` to a read of `id`. Not a reboot of one server is
+/// [`Error::NotFound`].
+fn parse_reboot(body: &[u8], id: NonZeroU64) -> Result<Reboot, Error> {
+    let answer: WireAnswer = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
+    let action = answer.action;
+    if action.id != id {
+        return Err(Error::Malformed);
+    }
+    let server = match action.resources.as_slice() {
+        [only] if only.kind == "server" && action.command == "reboot_server" => {
+            NonZeroU64::new(only.id).ok_or(Error::Malformed)?
+        }
+        _ => return Err(Error::NotFound),
+    };
+    let status = action_status(&action.status);
+    let error_code = action.error.map(|e| e.code).filter(|code| {
+        status == ActionStatus::Error
+            && (1..=MAX_CODE_LEN).contains(&code.len())
+            && code
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    });
+    Ok(Reboot {
+        server,
+        status,
+        error_code,
+    })
+}
+
+fn action_status(wire: &str) -> ActionStatus {
+    match wire {
         "running" => ActionStatus::Running,
         "success" => ActionStatus::Success,
         "error" => ActionStatus::Error,
         _ => ActionStatus::Unrecognised,
-    };
-    Ok(Action {
-        id: action.id,
-        status,
-    })
+    }
 }
 
 /// Whether an error body is `{"error": {"code": "maintenance", ...}}`.

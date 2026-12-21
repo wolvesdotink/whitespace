@@ -1,6 +1,6 @@
 # ws-hetzner
 
-Reads which servers a Hetzner Cloud project has, and asks the provider to reboot one. It is the first part of the service `ws-ops` that "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md) describes: `ws-ops` holds the project's API token, and neither the hub nor a browser sees it. [bins/ws-ops](../../bins/ws-ops/README.md) uses it.
+Reads which servers a Hetzner Cloud project has, asks the provider to reboot one, and reads such a reboot again. It is the first part of the service `ws-ops` that "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md) describes: `ws-ops` holds the project's API token, and neither the hub nor a browser sees it. [bins/ws-ops](../../bins/ws-ops/README.md) uses it.
 
 `Hetzner::new(Token::new(secret)?)?.servers().await` returns the project's servers by rising id, or an `Error`, never part of a list. Each call sends `GET /v1/servers?sort=id:asc&page=N&per_page=50` to `https://api.hetzner.cloud`, on a new connection per page, and follows `meta.pagination.next_page` until it is null. A next page that is not the page after, or more than `MAX_PAGES` pages, stops the call with an error, so a provider that answers "next" for ever cannot keep it in a loop.
 
@@ -13,6 +13,14 @@ Reads which servers a Hetzner Cloud project has, and asks the provider to reboot
 - Refusals come as `{"error": {"code", ...}}` with these statuses. The crate maps them to the kinds a caller can act on: 404 to `NotFound`; 409, 412 and 423 (`conflict`, `resource_unavailable`, and `locked`, an action already runs, or `protected`) to `Busy`; 403 to `Forbidden`, which for an action means the token may only read (the reference names no code of its own for that), unless its code is `maintenance`, which is `Unavailable`; 401, 429 and 5xx as for a read; 422 and every other status to `UnexpectedStatus`.
 
 A failure after the request left, such as `TimedOut`, `Unavailable` or `Malformed`, does not show that the provider refused: the reboot may have been accepted. Reads keep their mapping, where a 404 is `UnexpectedStatus`.
+
+## Reading a reboot again
+
+`read_reboot(id)` sends `GET /v1/actions/{id}` with the reboot's care: a new connection, no redirect, 30 seconds, `MAX_ACTION_LEN`. It returns a `Reboot`: the server, the status (`running`, `success`, `error`, or `Unrecognised`), and for `error` the provider's code for machines if it is 1 to `MAX_CODE_LEN` (64) bytes of `a` to `z`, `0` to `9` and `_`. The message for humans is not read. The provider answers any action of the project by its id, so only one with the command `reboot_server` and exactly one resource, of the type `server`, counts; any other is `NotFound`, as a 404 is. An answer that names another action is `Malformed`. What the code assumes of the API, from its reference, that no test against the provider shows:
+
+- `GET /v1/actions/{id}` answers 200 with `{"action": {"id", "command", "status", "progress", "started", "finished", "resources", "error"}}`, where `error` is null or `{"code", "message"}`, set if the action failed. The crate reads `id`, `command`, `status`, `resources` and the error's `code`.
+- The reference says neither how long an action stays readable nor which permission of a token the read needs: a 403 is `Forbidden`, and the other refusals map as for a read of servers.
+- The crate does not call `GET /v1/servers/{id}/actions/{action_id}`, which the reference marks deprecated since 30 April 2026.
 
 ## A list that changes while it is read
 
@@ -59,8 +67,10 @@ Building aws-lc-sys compiles C with the system's C compiler; it needs no cmake o
 | The reset time of a `429` | Handed on only if it is at most an hour after the system clock's time, the one place the crate reads the clock; the budget refills within the hour | Handing on any time: a provider's far date would reach a screen. No time at all: the caller could not say when to try again |
 | Error bodies | Not read, except that a `403` with the code `maintenance` is `Unavailable`, not `Forbidden` | Carrying the provider's message: it is text from strangers. An error per code of the provider: a caller can act on a few kinds, and the status tells them apart |
 | A reboot's answer | Must name `reboot_server` and the server asked for, or it is `Malformed` | Taking any `201`: an answer that names another action or server is not the one asked for |
+| A read of an action | Must be a `reboot_server` of one server, or it is `NotFound` | Handing on any action: the provider answers every action of the project, of any resource and command. `Malformed` for another action: the provider kept its API, it is the action that is not one the crate reads |
+| A failed action's code | Handed on if it has the form of a code; the message never | The message: it is text from strangers. Any code: a provider's long or odd string would reach a screen |
 | Connections | One per page; a project of the size `infra/` declares fits on one page | Keeping the connection for the next page: less code to get wrong for a gain only large projects see |
 
 ## Not here
 
-Each is a later change: volumes, networks, firewalls, load balancers, prices and metrics; reading an action again to see how it ended; every call that changes something at the provider but the graceful reboot. `ws-ops` keeps the last answer for a minute; the crate keeps nothing. The token is not wiped from memory when the client is dropped: `hyper`'s header value cannot be wiped.
+Each is a later change: volumes, networks, firewalls, load balancers, prices and metrics; every call that changes something at the provider but the graceful reboot. `ws-ops` keeps the last answer for a minute; the crate keeps nothing. The token is not wiped from memory when the client is dropped: `hyper`'s header value cannot be wiped.
