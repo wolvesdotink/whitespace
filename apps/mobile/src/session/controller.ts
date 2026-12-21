@@ -458,8 +458,8 @@ export interface AccountApi {
    * Hides a published comment under one of this account's posts, or shows
    * a hidden one again. Doing it twice is safe. A comment the hub no
    * longer holds as published or hidden under such a post (deleted,
-   * removed by a moderator) answers as done: it is out of the list asked
-   * about either way.
+   * removed by a moderator) answers `"gone"`: nothing was hidden or shown,
+   * and it is out of the list asked about either way.
    */
   setCommentHidden(commentId: string, hidden: boolean): Promise<Outcome<"done" | "gone">>;
   /**
