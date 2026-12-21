@@ -1769,9 +1769,10 @@ async fn remove_on_reversal(
         (None, _) => false,
     };
     // A comment that is gone locks nothing in its withholding, so the
-    // contested case's row puts two reversals of the same decision one
-    // after the other. A post id locks whatever became of the post.
-    if content.comment_id.is_some() {
+    // contested case's row puts two reversals that remove on the same
+    // decision one after the other. A post id locks whatever became of
+    // the post, and a reversal that names no removal makes none.
+    if content.comment_id.is_some() && reversal.removal.is_some() {
         sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR UPDATE")
             .bind(&reversal.case_id[..])
             .execute(&mut **tx)
