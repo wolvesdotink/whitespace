@@ -175,6 +175,8 @@ pub async fn platform_totals(
             error::Failure::Database(err) => err,
             error::Failure::Internal(what) => sqlx::Error::Protocol(what.to_owned()),
             error::Failure::Refused { detail, .. } => sqlx::Error::Protocol(detail.to_owned()),
+            error::Failure::RefusedEntry { detail, .. } => sqlx::Error::Protocol(detail),
+            error::Failure::Problem(_) => sqlx::Error::Protocol("a problem".to_owned()),
         })
 }
 
@@ -211,5 +213,7 @@ pub async fn close_month(
             error::Failure::Database(err) => err,
             error::Failure::Internal(what) => sqlx::Error::Protocol(what.to_owned()),
             error::Failure::Refused { detail, .. } => sqlx::Error::Protocol(detail.to_owned()),
+            error::Failure::RefusedEntry { detail, .. } => sqlx::Error::Protocol(detail),
+            error::Failure::Problem(_) => sqlx::Error::Protocol("a problem".to_owned()),
         })
 }

@@ -20,16 +20,24 @@ pub enum Code {
     InvalidMonth,
     /// `account_deleted`: the hub deleted the caller's account.
     AccountDeleted,
+    /// `invalid_entry`: a member of the entry body breaks a rule;
+    /// `pointer` names the entry and the member.
+    InvalidEntry,
+    /// `entry_conflict`: the ledger holds an entry with this id and other
+    /// values. An entry cannot change.
+    EntryConflict,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Malformed,
         Self::InvalidDay,
         Self::InvalidLimit,
         Self::InvalidMonth,
         Self::AccountDeleted,
+        Self::InvalidEntry,
+        Self::EntryConflict,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -40,17 +48,22 @@ impl Code {
             Self::InvalidLimit => "invalid_limit",
             Self::InvalidMonth => "invalid_month",
             Self::AccountDeleted => "account_deleted",
+            Self::InvalidEntry => "invalid_entry",
+            Self::EntryConflict => "entry_conflict",
         }
     }
 
     /// The HTTP status of a refusal with this code: 400 for a query that
-    /// does not parse, 410 for a deleted caller.
+    /// does not parse, 410 for a deleted caller, 422 for an invalid entry,
+    /// 409 for a conflicting entry.
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Malformed | Self::InvalidDay | Self::InvalidLimit | Self::InvalidMonth => {
                 StatusCode::BAD_REQUEST
             }
             Self::AccountDeleted => StatusCode::GONE,
+            Self::InvalidEntry => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::EntryConflict => StatusCode::CONFLICT,
         }
     }
 }
@@ -60,6 +73,15 @@ impl Code {
 pub(crate) enum Failure {
     /// The request breaks a rule. The client gets the code and the detail.
     Refused { code: Code, detail: &'static str },
+    /// An entry of the body breaks a rule. The detail is built at runtime
+    /// and `pointer` names the entry and member.
+    RefusedEntry {
+        code: Code,
+        detail: String,
+        pointer: String,
+    },
+    /// A problem from the staff log or another trait.
+    Problem(Problem),
     /// The database failed.
     Database(sqlx::Error),
     /// The module's records, or an event, are inconsistent.
@@ -76,6 +98,12 @@ impl Failure {
 impl From<sqlx::Error> for Failure {
     fn from(error: sqlx::Error) -> Self {
         Self::Database(error)
+    }
+}
+
+impl From<Problem> for Failure {
+    fn from(problem: Problem) -> Self {
+        Self::Problem(problem)
     }
 }
 
@@ -98,6 +126,16 @@ impl IntoResponse for Failure {
                 .with_code(code.as_str())
                 .with_detail(detail)
                 .into_response(),
+            Self::RefusedEntry {
+                code,
+                detail,
+                pointer,
+            } => Problem::new(code.status())
+                .with_code(code.as_str())
+                .with_detail(&detail)
+                .with_pointer(&pointer)
+                .into_response(),
+            Self::Problem(problem) => problem.into_response(),
             Self::Database(err) => {
                 error!(error = %ws_core::loggable_database_error(&err), "costs: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)
@@ -117,13 +155,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codes_are_unique_and_every_status_is_a_client_error() {
+    fn codes_are_unique_and_every_status_is_a_client_error_or_conflict() {
         let mut names: Vec<&str> = Code::ALL.iter().map(|code| code.as_str()).collect();
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), Code::ALL.len());
         for code in Code::ALL {
-            assert!(code.status().is_client_error(), "{code:?}");
+            assert!(
+                code.status().is_client_error(),
+                "{code:?} has status {}",
+                code.status()
+            );
         }
     }
 }

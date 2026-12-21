@@ -226,6 +226,10 @@ pub enum StaffAction {
     /// entry commits before the service asks the provider, so it records
     /// the request, not that the server rebooted.
     ServerReboot,
+    /// A member of staff with `enter_costs` entered cost entries through
+    /// the hub's route. The resource is empty: the entry ids are in the
+    /// ledger with the day they were entered.
+    CostsEnter,
 }
 
 impl StaffAction {
@@ -242,6 +246,7 @@ impl StaffAction {
         StaffAction::MediaDelist,
         StaffAction::ComplaintDecide,
         StaffAction::ServerReboot,
+        StaffAction::CostsEnter,
     ];
 
     /// The stable name of the action, as the log stores and answers it.
@@ -258,6 +263,7 @@ impl StaffAction {
             StaffAction::MediaDelist => "media_delist",
             StaffAction::ComplaintDecide => "complaint_decide",
             StaffAction::ServerReboot => "server_reboot",
+            StaffAction::CostsEnter => "costs_enter",
         }
     }
 }
@@ -274,17 +280,21 @@ pub enum StaffResource {
     /// A server of the provider's project, by the provider's id as 8 bytes
     /// big endian.
     Server([u8; 8]),
+    /// The cost ledger, with no id: the entry ids are text chosen by a
+    /// person, and the ledger with the day they were entered says which.
+    Ledger,
 }
 
 impl StaffResource {
     /// The id's bytes: 16 for a staff id or a case id, 32 for a key id, 8
-    /// for a server.
+    /// for a server, 0 for the ledger.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             StaffResource::Staff(staff) => staff.as_bytes(),
             StaffResource::Key(key) => key.as_bytes(),
             StaffResource::Case(case) => case,
             StaffResource::Server(server) => server,
+            StaffResource::Ledger => &[],
         }
     }
 }
@@ -305,6 +315,7 @@ impl StaffAction {
             | StaffAction::MediaDelist
             | StaffAction::ComplaintDecide => Permission::Moderate,
             StaffAction::ServerReboot => Permission::OperateInfrastructure,
+            StaffAction::CostsEnter => Permission::EnterCosts,
         }
     }
 }
