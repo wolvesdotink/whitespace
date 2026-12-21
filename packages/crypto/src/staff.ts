@@ -248,4 +248,20 @@ export class StaffOpsClient {
       ...withSignal(signal),
     });
   }
+
+  /**
+   * `GET /ops/servers/{id}/reboot/{action_id}`: how the reboot `actionId`,
+   * as `reboot` answered it, of the server `id` stands. The service keeps
+   * each server's last read for 60 seconds and answers it again in that time.
+   */
+  readReboot(
+    id: number,
+    actionId: number,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<Operation<"/ops/servers/{id}/reboot/{action_id}", "get", opsPaths>>> {
+    return this.#client.get("/ops/servers/{id}/reboot/{action_id}", {
+      path: { id: String(id), action_id: String(actionId) },
+      ...withSignal(signal),
+    });
+  }
 }
