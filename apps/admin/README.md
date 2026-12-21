@@ -60,7 +60,7 @@ The shown image carries the author's alt text as its name, marked as theirs. Its
 | What | When | What it tells the hub |
 | --- | --- | --- |
 | The post, `GET /posts/{post_id}`, unsigned | the case opens, and after a complaint reversed its decision | the post's id, from the moderator's address, at the time of the signed case read |
-| The author's root key statement, unsigned | with each read of the post | the author's account id, likewise |
+| The author's root key statement, unsigned | with each read of the post that the hub serves | the author's account id, likewise |
 | The provider's entry, `GET /directory/providers/{provider_id}`, unsigned | the first "Show" of an image of that provider, once per visit | that an image of the post was opened |
 | The original, `GET /v1/objects/{content_id}` at the provider, unsigned | each "Show" and "Try again" | which image was opened, and when |
 

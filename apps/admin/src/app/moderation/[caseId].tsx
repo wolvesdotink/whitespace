@@ -125,7 +125,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                     }}
                     onClosedFirst={() => {
                       setDecided("first");
-                      setAttempt(attempt + 1);
+                      setAttempt((n) => n + 1);
                     }}
                   />
                 )
@@ -136,12 +136,18 @@ function CaseScreen({ caseId }: { caseId: string }) {
             const done = complaintDone?.id === id ? complaintDone : null;
             const decide = (decision: ComplaintDecision) => {
               // The hub's answer is the complaint's decision: no second read.
-              setRead({
-                ...read,
-                complaints: read.complaints.map((c) =>
-                  c.complaint_id === id ? { ...c, decision } : c,
-                ),
-              });
+              // From the state as it then is: the answer of another complaint
+              // of this case may have landed since the press.
+              setRead((now) =>
+                now === null || typeof now === "string"
+                  ? now
+                  : {
+                      ...now,
+                      complaints: now.complaints.map((c) =>
+                        c.complaint_id === id ? { ...c, decision } : c,
+                      ),
+                    },
+              );
               setComplaintDone({ id, first: false });
               announce("complaint.done");
             };
@@ -163,7 +169,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                           onDecided={decide}
                           onFirst={() => {
                             setComplaintDone({ id, first: true });
-                            setAttempt(attempt + 1);
+                            setAttempt((n) => n + 1);
                           }}
                         />
                       )
