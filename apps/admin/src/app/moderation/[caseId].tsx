@@ -12,7 +12,7 @@ import {
   loadCrypto,
   type PostRead,
   readPost,
-  readPostComments,
+  type StaffClient,
   type ViewerState,
 } from "@whitespace/crypto";
 import { webDecoder } from "@whitespace/crypto/web-decoder";
@@ -25,7 +25,6 @@ import { useDevice } from "../../device/DeviceProvider";
 import type { Hub } from "../../device/hub";
 import { useText } from "../../i18n";
 import { ComplaintForm } from "../../moderation/ComplaintForm";
-import { type Found, findComment, PAGE_SIZE } from "../../moderation/comment";
 import {
   type ComplaintDecision,
   type ComplaintView,
@@ -33,7 +32,6 @@ import {
   reversalOf,
 } from "../../moderation/complaint";
 import { DecisionForm } from "../../moderation/DecisionForm";
-import { outcomesOf } from "../../moderation/decision";
 import { delistedOf, openImage } from "../../moderation/images";
 import {
   type ImageFrames,
@@ -44,8 +42,12 @@ import {
 import { useQueue } from "../../moderation/queue";
 import {
   type CaseView,
+  type CommentShown,
+  commentSentence,
+  commentShown,
   type Decision,
   decisionNotes,
+  type Kind,
   kindOf,
   plain,
   postNotice,
@@ -124,16 +126,18 @@ function CaseScreen({ caseId }: { caseId: string }) {
         <CaseBody
           view={read}
           hub={step.hub}
+          client={step.client}
           form={
-            closed(read) || outcomesOf(read.content).length === 0
+            closed(read)
               ? null
-              : (post, seen) => (
+              : (kind, post, seen, comment) => (
                   <DecisionForm
                     client={step.client}
                     caseId={caseId}
-                    outcomes={outcomesOf(read.content)}
+                    kind={kind}
                     post={post}
                     seen={seen}
+                    comment={comment}
                     onDecided={(decision) => {
                       // The hub's answer is the decision the case now holds:
                       // no second read, which the staff log would record.
@@ -149,7 +153,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                 )
           }
           focusDecision={decided !== null}
-          complaints={(post, seen) =>
+          complaints={(kind, post, seen) =>
             read.complaints.map((complaint) => {
               const id = complaint.complaint_id;
               const done = complaintDone?.id === id ? complaintDone : null;
@@ -174,10 +178,12 @@ function CaseScreen({ caseId }: { caseId: string }) {
               return (
                 <ComplaintPanel
                   key={id}
+                  kind={kind}
                   complaint={complaint}
                   focus={done !== null}
                   first={done?.first === true}
                   form={
+                    kind === null ||
                     read.decision == null ||
                     complaint.decision != null ||
                     outcomesFor(reversal).length === 0
@@ -186,6 +192,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                           <ComplaintForm
                             client={step.client}
                             complaint={complaint}
+                            kind={kind}
                             reversal={reversal}
                             post={post}
                             seen={seen}
@@ -212,24 +219,33 @@ function CaseScreen({ caseId }: { caseId: string }) {
 
 /**
  * The reports, a closed case's decision, what the case names, its
- * complaints and, for an open case, the form. A comment shows before the
- * post it stands under, which is its context; a kind this version does
- * not know shows nothing in its place, never a post.
+ * complaints and, for an open case of a kind this version can show, the
+ * form. A comment shows before the post it stands under, which is its
+ * context; a kind this version does not know shows nothing in its place,
+ * never a post, and no form.
  */
 function CaseBody({
   view,
   hub,
+  client,
   form,
   focusDecision,
   complaints,
 }: {
   view: CaseView;
   hub: Hub;
-  /** The form for an open case, given the read of the post it decides on, if it names one, and how many of its images showed. */
-  form: ((post: PostRead | null, seen: number) => ReactNode) | null;
+  client: StaffClient;
+  /**
+   * The form for an open case, given what the case names, the read of the
+   * post it decides on, if it names one, how many of its images showed,
+   * and what shows of the comment, if it names one.
+   */
+  form:
+    | ((kind: Kind, post: PostRead | null, seen: number, comment: CommentShown | null) => ReactNode)
+    | null;
   focusDecision: boolean;
-  /** The complaints, given the read of the post and how many of its images showed. */
-  complaints: (post: PostRead | null, seen: number) => readonly ReactNode[];
+  /** The complaints, given what the case names, the read of the post and how many of its images showed. */
+  complaints: (kind: Kind | null, post: PostRead | null, seen: number) => readonly ReactNode[];
 }) {
   const t = useText();
   const intl = useIntl();
@@ -245,6 +261,7 @@ function CaseBody({
   const decision = view.decision ?? null;
   const delisted = useMemo(() => delistedOf(post, decision), [post, decision]);
   const frames = useImageFrames(open, delisted);
+  const comment = useComment(client, hub, kind === "comment" ? view : null, reversed);
   // The form decides on the post only in a case of a post.
   const decided = kind === "post" ? post : null;
   return (
@@ -276,14 +293,19 @@ function CaseBody({
         </Panel>
       ))}
       {view.decision != null && (
-        <DecisionPanel decision={view.decision} reversed={reversed} focus={focusDecision} />
+        <DecisionPanel
+          decision={view.decision}
+          kind={kind}
+          reversed={reversed}
+          focus={focusDecision}
+        />
       )}
       {kind === "post" && (
         <ReportedPost view={view} post={post} frames={frames} heading="case.post" author={author} />
       )}
       {kind === "comment" && (
         <>
-          <ReportedComment hub={hub} view={view} />
+          <ReportedComment view={view} comment={comment} />
           <ReportedPost
             view={view}
             post={post}
@@ -298,8 +320,8 @@ function CaseBody({
           {t("case.complaints")}
         </Text>
       )}
-      {complaints(decided, frames.seen)}
-      {form?.(decided, frames.seen)}
+      {complaints(kind, decided, frames.seen)}
+      {kind !== null && form?.(kind, decided, frames.seen, comment.shown)}
     </>
   );
 }
@@ -339,15 +361,19 @@ function Quoted({ label, text }: { label: string; text: string }) {
 }
 
 /**
- * A closed case's decision, which `reversed` says a complaint reversed.
- * `focus` puts focus on its heading, once the decision made here stands.
+ * A closed case's decision on content of `kind`, which `reversed` says a
+ * complaint reversed. `focus` puts focus on its heading, once the decision
+ * made here stands. For a kind this version does not know, it says
+ * nothing of what the decision did.
  */
 function DecisionPanel({
   decision,
+  kind,
   reversed,
   focus,
 }: {
   decision: Decision;
+  kind: Kind | null;
   reversed: boolean;
   focus: boolean;
 }) {
@@ -373,7 +399,7 @@ function DecisionPanel({
         {decision.rule != null && (
           <Text>{t("case.rule", { rule: word(t, "category", decision.rule) })}</Text>
         )}
-        {decisionNotes(decision, reversed).map(([id, values]) => (
+        {(kind === null ? [] : decisionNotes(decision, reversed, kind)).map(([id, values]) => (
           <Text key={id}>{t(id, values)}</Text>
         ))}
         <Quoted label={t("case.explanation")} text={decision.explanation} />
@@ -391,11 +417,14 @@ function DecisionPanel({
  * is decided here, and `first` says someone decided it first.
  */
 function ComplaintPanel({
+  kind,
   complaint,
   focus,
   first,
   form,
 }: {
+  /** What the case names, `null` for a kind this version does not know. */
+  kind: Kind | null;
   complaint: ComplaintView;
   focus: boolean;
   first: boolean;
@@ -410,11 +439,12 @@ function ComplaintPanel({
   }, [focus]);
   const { party, decision } = complaint;
   const received = when(intl, complaint.received_at);
+  const words = { party, received, kind: kind ?? "other" };
   return (
     <Panel>
       <View ref={heading} tabIndex={-1}>
         <Text variant="title" level={3}>
-          {t("complaint.from", { party, received })}
+          {t("complaint.from", words)}
         </Text>
       </View>
       <Quoted label={t("complaint.text")} text={complaint.explanation} />
@@ -424,23 +454,25 @@ function ComplaintPanel({
           <Text>{t("complaint.outcome", { outcome: plain(decision.outcome) })}</Text>
           <Quoted label={t("complaint.reasons")} text={decision.reasons} />
           {decision.same_moderator && <Text>{t("complaint.same_moderator")}</Text>}
-          {decision.removal_case_id != null && <RemovalCase caseId={decision.removal_case_id} />}
+          {decision.removal_case_id != null && (
+            <RemovalCase caseId={decision.removal_case_id} kind={kind ?? "other"} />
+          )}
           <Text>
             {t("case.decided", { decided: when(intl, decision.decided_at), staff: decision.staff })}
           </Text>
         </>
       )}
-      {decision == null && form?.(t("complaint.who", { party, received }))}
+      {decision == null && form?.(t("complaint.who", words))}
     </Panel>
   );
 }
 
-/** That a reversal removed the post on a case of its own, and the link that opens it. */
-function RemovalCase({ caseId }: { caseId: string }) {
+/** That a reversal removed the content on a case of its own, and the link that opens it. */
+function RemovalCase({ caseId, kind }: { caseId: string; kind: Kind | "other" }) {
   const t = useText();
   return (
     <>
-      <Text>{t("complaint.removal")}</Text>
+      <Text>{t("complaint.removal", { kind })}</Text>
       <View style={{ alignItems: "flex-start" }}>
         <PillButton
           role="link"
@@ -525,7 +557,13 @@ function ReportedPost({
 }) {
   const t = useText();
   const theme = useTheme();
-  const notice = post === null ? null : postNotice(post, view.decision ?? null, reversedOf(view));
+  // A comment's case decides about the comment: its decision says nothing
+  // of why the post the comment stands under is not served.
+  const decided = heading === "case.post";
+  const notice =
+    post === null
+      ? null
+      : postNotice(post, decided ? (view.decision ?? null) : null, decided && reversedOf(view));
   const { texts, unsupported } = postParts(post?.kind === "verified" ? post.post.blocks : []);
   const images = post?.kind === "verified" ? imagesOf(post.post) : [];
   return (
@@ -562,51 +600,75 @@ function ReportedPost({
   );
 }
 
+/** What shows of a comment case's comment, and how to read it again after a failed read. */
+interface CommentRead {
+  /** `null` while the read runs. */
+  readonly shown: CommentShown | null;
+  readonly retry: () => void;
+}
+
 /**
- * The reported comment, found in the post's public list of comments,
- * unsigned, and verified as the writer's with the directory answers
- * served beside each page. A search reads up to `PAGES` pages; "Look
- * further" reads as many again from where it stopped, and the last answer
- * shows meanwhile.
+ * The reported comment of `view`, a comment case, through the hub's staff
+ * read, signed, and verified as the case's comment with a viewer state of
+ * its own; nothing is read for a `view` of `null`. It is read when the
+ * case opens, again after a complaint's reversal (`reversed`), which
+ * serves the comment again or removes it, and on "Try again" after a
+ * failed read. The hub writes each read to the staff log as `case_read`.
  */
-function ReportedComment({ hub, view }: { hub: Hub; view: CaseView }) {
-  const t = useText();
-  const intl = useIntl();
-  const { post_id: postId, comment_id: commentId, author } = view.content;
-  const [from, setFrom] = useState<{ cursor: string | null }>({ cursor: null });
-  const [found, setFound] = useState<Found | null>(null);
-  const [busy, setBusy] = useState(true);
+function useComment(
+  client: StaffClient,
+  hub: Hub,
+  view: CaseView | null,
+  reversed: boolean,
+): CommentRead {
+  const caseId = view?.case_id ?? null;
+  const postId = view?.content.post_id ?? null;
+  const commentId = view?.content.comment_id ?? null;
+  const writer = view?.content.author ?? null;
+  const [shown, setShown] = useState<CommentShown | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reversed` and `attempt` start a new read.
   useEffect(() => {
-    if (commentId == null) return;
+    if (caseId === null || postId === null || commentId == null || writer === null) return;
     const abort = new AbortController();
     let viewer: ViewerState | null = null;
-    setBusy(true);
+    setShown(null);
     const run = async () => {
       const crypto = await loadCrypto();
       const state = crypto.createViewerState(hub.rootKey);
       viewer = state;
-      const client = createApiClient({ baseUrl: hub.baseUrl, fetch: noStore });
-      const read = (cursor: string | null) =>
-        readPostComments({
-          client,
-          viewer: state,
-          postId,
-          limit: PAGE_SIZE,
-          signal: abort.signal,
-          ...(cursor !== null && { cursor }),
-        });
-      return findComment(read, commentId, author, from.cursor);
+      const directory = createApiClient({ baseUrl: hub.baseUrl, fetch: noStore });
+      const { signal } = abort;
+      return client.caseComment({
+        caseId,
+        postId,
+        commentId,
+        writer,
+        viewer: state,
+        directory,
+        signal,
+      });
     };
-    void run().then((next) => {
-      if (abort.signal.aborted) return;
-      setFound(next);
-      setBusy(false);
+    void run().then((read) => {
+      if (!abort.signal.aborted) setShown(commentShown(read));
     });
     return () => {
       abort.abort();
       viewer?.dispose();
     };
-  }, [hub, postId, commentId, author, from]);
+  }, [client, hub, caseId, postId, commentId, writer, reversed, attempt]);
+  return { shown, retry: () => setAttempt((n) => n + 1) };
+}
+
+/**
+ * The reported comment as the hub's staff read gave it: its text with the
+ * hub's state, or why it shows none.
+ */
+function ReportedComment({ view, comment }: { view: CaseView; comment: CommentRead }) {
+  const t = useText();
+  const intl = useIntl();
+  const { author } = view.content;
+  const { shown } = comment;
   return (
     <>
       <Text variant="title" level={2}>
@@ -614,39 +676,22 @@ function ReportedComment({ hub, view }: { hub: Hub; view: CaseView }) {
       </Text>
       <Panel>
         <Text>{t("case.writer", { author })}</Text>
-        {found === null && <Text>{t("loading")}</Text>}
-        {found?.kind === "found" && (
+        {shown === null && <Text>{t("loading")}</Text>}
+        {shown?.kind === "text" && (
           <>
-            <Quoted label={t("case.comment_text")} text={found.comment.comment.text} />
+            <Quoted label={t("case.comment_text")} text={shown.comment.comment.text} />
             <Text>
-              {t("case.comment_published", {
-                published: when(intl, found.comment.publishedAt),
-              })}
+              {t("case.comment_published", { published: when(intl, shown.comment.publishedAt) })}
             </Text>
+            <Text>{t(...commentSentence(shown))}</Text>
           </>
         )}
-        {found?.kind === "unverified" && <Notice text={t("case.comment_unverified")} />}
-        {found?.kind === "absent" && <Notice text={t("case.comment_absent")} />}
-        {found?.kind === "gone" && <Notice text={t("case.comment_post_gone")} />}
-        {found?.kind === "further" && (
-          <>
-            <Text>{t("case.comment_further")}</Text>
-            <View style={{ alignItems: "flex-start" }}>
-              <PillButton
-                label={t("case.comment_look_further")}
-                onPress={() => setFrom({ cursor: found.cursor })}
-                disabled={busy}
-              />
-            </View>
-          </>
-        )}
-        {found?.kind === "failed" && (
+        {shown !== null && shown.kind !== "text" && (
           <Notice
-            text={t(found.refusal)}
-            action={{
-              label: t("moderation.retry"),
-              onPress: () => setFrom({ cursor: found.cursor }),
-            }}
+            text={t(...commentSentence(shown))}
+            {...(shown.kind === "failed" && {
+              action: { label: t("moderation.retry"), onPress: comment.retry },
+            })}
           />
         )}
       </Panel>

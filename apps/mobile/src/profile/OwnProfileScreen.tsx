@@ -56,7 +56,7 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
         postItem(post, intl, {
           menu: (
             <>
-              <CommentsLink postId={post.id} />
+              <CommentsLink postId={post.id} author={api.account} />
               <PostMenu
                 onDelete={async () => {
                   const answer = await api.deletePost(post.id);

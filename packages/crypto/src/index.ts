@@ -27,9 +27,11 @@ export {
   type OwnComment,
   type PageOptions,
   type PublishedComment,
+  readHiddenComments,
   readOwnComments,
   readPostComments,
   sendComment,
+  setCommentHidden,
 } from "./comments.ts";
 export {
   type AspectRatioCode,
@@ -115,7 +117,12 @@ export {
   type SavePending,
   type UploadState,
 } from "./publish.ts";
-export { StaffClient, StaffOpsClient, type StaffRole } from "./staff.ts";
+export {
+  type CaseCommentRead,
+  StaffClient,
+  StaffOpsClient,
+  type StaffRole,
+} from "./staff.ts";
 export {
   loadViewerState,
   MemorySecretStore,

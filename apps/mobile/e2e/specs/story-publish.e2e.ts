@@ -39,6 +39,11 @@ test("a person writes a text story, publishes it from the own profile, and delet
   const reader = await secondAccount(newContext, newProfile("Rita Reader"));
   const profile = await signedInAccount(page, newProfile("Ada Author"));
   const account = await hubAccountOf(stack.hubUrl, profile.handle);
+  // With reduced motion the viewer starts paused: the one story must not
+  // end by its reading time, and close the viewer, between two steps on a
+  // slow machine.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await reader.page.emulateMedia({ reducedMotion: "reduce" });
   await openProfile(page);
   await page.getByRole("button", { name: text("ownProfile.newStory") }).click();
 

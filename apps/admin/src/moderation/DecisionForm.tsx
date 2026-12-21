@@ -9,37 +9,41 @@ import { View } from "react-native";
 import { useText } from "../i18n";
 import {
   bodyOf,
+  commentUnseenOf,
   type Draft,
   EMPTY_DRAFT,
   FIELD_ERRORS,
   type Field,
   GROUNDS,
-  type Outcome,
+  OUTCOMES,
   questionOf,
   RULES,
   sentOf,
   unseenOf,
 } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
-import { type Decision, postParts } from "./words";
+import { type CommentShown, type Decision, type Kind, postParts } from "./words";
 
 export function DecisionForm({
   client,
   caseId,
-  outcomes,
+  kind,
   post,
   seen,
+  comment,
   onDecided,
   onClosedFirst,
 }: {
   client: StaffClient;
   caseId: string;
-  /** The outcomes the hub takes for what the case names (`outcomesOf`). */
-  outcomes: readonly Outcome[];
+  /** What the case names. */
+  kind: Kind;
   /** The read of the reported post, `null` while it runs or for a case that names no post. */
   post: PostRead | null;
   /** How many of the post's images showed in this visit of the case. */
   seen: number;
+  /** What the page shows of the reported comment, `null` while it is read or for a case of a post. */
+  comment: CommentShown | null;
   onDecided: (decision: Decision) => void;
   /** Another moderator decided first (`case_closed`). */
   onClosedFirst: () => void;
@@ -60,15 +64,21 @@ export function DecisionForm({
     sending.clear();
   };
   const ask = () => {
-    const checked = bodyOf(draft);
+    const checked = bodyOf(draft, kind);
     if (!checked.ok) return setErrors(checked.fields);
     setErrors([]);
     sending.ask(checked.body);
   };
 
   const locked = sending.stage.kind !== "editing";
-  const errorOf = (field: Field) => (errors.includes(field) ? t(FIELD_ERRORS[field]) : undefined);
-  const unseen = post === null ? null : unseenOf(t, post, seen);
+  const errorOf = (field: Field) =>
+    errors.includes(field) ? t(FIELD_ERRORS[field], { kind }) : undefined;
+  const unseen =
+    kind === "comment"
+      ? commentUnseenOf(t, comment)
+      : post === null
+        ? null
+        : unseenOf(t, post, seen);
   const { outcome } = draft;
   return (
     <>
@@ -79,17 +89,18 @@ export function DecisionForm({
         <View style={{ gap: theme.space.lg }}>
           <Choice
             label={t("decide.outcome")}
-            options={outcomes.map((value) => ({ value, label: t(`decide.outcome_${value}`) }))}
+            options={OUTCOMES.map((value) => ({
+              value,
+              label: t(`decide.outcome_${value}`, { kind }),
+            }))}
             chosen={outcome}
             onChoose={(value) => change({ outcome: value }, "outcome")}
             error={errorOf("outcome")}
             disabled={locked}
           />
-          {!outcomes.includes("removed") && (
-            <Text variant="caption">{t("decide.comment_only")}</Text>
-          )}
           {outcome === "removed" && (
             <RemovalFields
+              kind={kind}
               draft={draft}
               change={change}
               errorOf={errorOf}
@@ -110,8 +121,9 @@ export function DecisionForm({
           {unseen !== null && <Text testID="unseen">{unseen}</Text>}
           <SendControls
             sending={sending}
-            question={(body) => questionOf(t, body)}
+            question={(body) => questionOf(t, body, kind)}
             words={{ submit: "decide.submit", confirm: "decide.confirm", lost: "decide.lost" }}
+            values={{ kind }}
             onSubmit={ask}
           />
         </View>
@@ -121,12 +133,14 @@ export function DecisionForm({
 }
 
 /**
- * What a removal takes beyond its explanation: the ground, then the law
- * and whether the media goes, or the rule. The case's form and a
- * complaint's reversal with a removal ask for it alike; each holds `draft`
- * and its errors. `name` gives each choice the name screen readers hear.
+ * What a removal of content of `kind` takes beyond its explanation: the
+ * ground, then the law and, for a post, whether the media goes, or the
+ * rule. The case's form and a complaint's reversal with a removal ask for
+ * it alike; each holds `draft` and its errors. `name` gives each choice
+ * the name screen readers hear.
  */
 export function RemovalFields({
+  kind,
   draft,
   change,
   errorOf,
@@ -135,6 +149,7 @@ export function RemovalFields({
   seen,
   name = (text) => text,
 }: {
+  kind: Kind;
   draft: Draft;
   change: (next: Partial<Draft>, field: Field) => void;
   errorOf: (field: Field) => string | undefined;
@@ -165,30 +180,32 @@ export function RemovalFields({
       {ground === "illegal" && (
         <>
           <TextField
-            label={t("decide.law")}
+            label={t("decide.law", { kind })}
             hint={t("decide.law_hint")}
             {...(lawError !== undefined && { error: lawError })}
             value={draft.law}
             onChangeText={(law) => change({ law }, "law")}
             disabled={locked}
           />
-          <View style={{ gap: theme.space.xs }}>
-            <Checkbox
-              label={t("decide.delist")}
-              checked={draft.delist}
-              onChange={(delist) => change({ delist }, "delist_media")}
-              disabled={locked}
-            />
-            <Text variant="caption">{t("decide.delist_facts")}</Text>
-            {unseenImages > 0 && (
-              <Text variant="caption">{t("decide.delist_unseen", { count: unseenImages })}</Text>
-            )}
-          </View>
+          {kind === "post" && (
+            <View style={{ gap: theme.space.xs }}>
+              <Checkbox
+                label={t("decide.delist")}
+                checked={draft.delist}
+                onChange={(delist) => change({ delist }, "delist_media")}
+                disabled={locked}
+              />
+              <Text variant="caption">{t("decide.delist_facts")}</Text>
+              {unseenImages > 0 && (
+                <Text variant="caption">{t("decide.delist_unseen", { count: unseenImages })}</Text>
+              )}
+            </View>
+          )}
         </>
       )}
       {ground === "guideline" && (
         <Choice
-          label={t("decide.rule")}
+          label={t("decide.rule", { kind })}
           options={RULES.map((value) => ({ value, label: t(`category.${value}`) }))}
           chosen={draft.rule}
           onChoose={(rule) => change({ rule }, "rule")}

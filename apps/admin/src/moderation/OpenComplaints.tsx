@@ -113,6 +113,8 @@ export function OpenComplaints({ client }: { client: StaffClient }) {
                   label={t("complaint.from", {
                     party: complaint.party,
                     received: when(intl, complaint.received_at),
+                    // The list does not say what the case names.
+                    kind: "other",
                   })}
                 />
               </View>

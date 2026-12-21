@@ -25,11 +25,12 @@ import {
 import { RemovalFields } from "./DecisionForm";
 import { type Draft, EMPTY_DRAFT, FIELD_ERRORS, type Field } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
-import type { CaseView } from "./words";
+import type { CaseView, Kind } from "./words";
 
 export function ComplaintForm({
   client,
   complaint,
+  kind,
   reversal,
   post,
   seen,
@@ -41,6 +42,8 @@ export function ComplaintForm({
 }: {
   client: StaffClient;
   complaint: ComplaintView;
+  /** What the case names. */
+  kind: Kind;
   /** What `reversed` does on this complaint, from the case read. */
   reversal: Reversal;
   /** The read of the reported post, `null` while it runs. */
@@ -81,7 +84,8 @@ export function ComplaintForm({
     setErrors(errors.filter((error) => error !== field));
     sending.clear();
   };
-  const errorOf = (field: Field) => (errors.includes(field) ? t(FIELD_ERRORS[field]) : undefined);
+  const errorOf = (field: Field) =>
+    errors.includes(field) ? t(FIELD_ERRORS[field], { kind }) : undefined;
   const explanationError = errorOf("explanation");
   const name = (action: string) => t("complaint.name", { action, who });
   const locked = sending.stage.kind !== "editing";
@@ -103,11 +107,11 @@ export function ComplaintForm({
         name={name}
       />
       {reversal === "not_built" && <Text variant="caption">{t("complaint.reporter_only")}</Text>}
-      {reversal === "comment" && <Text variant="caption">{t("complaint.comment_only")}</Text>}
-      {reversal === "repeat" && <Text variant="caption">{t("complaint.repeat")}</Text>}
+      {reversal === "repeat" && <Text variant="caption">{t("complaint.repeat", { kind })}</Text>}
       {outcome === "reversed" && reversal === "remove" && (
         <>
           <RemovalFields
+            kind={kind}
             draft={removal}
             change={(next, field) => {
               setRemoval({ ...removal, ...next });
@@ -120,7 +124,7 @@ export function ComplaintForm({
             name={name}
           />
           <TextField
-            label={t("complaint.explanation")}
+            label={t("complaint.explanation", { kind })}
             hint={t("decide.explanation_hint")}
             {...(explanationError !== undefined && { error: explanationError })}
             value={removal.explanation}
@@ -149,12 +153,13 @@ export function ComplaintForm({
       <SendControls
         sending={sending}
         question={(asked) =>
-          complaintQuestionOf(t, asked.body, complaint.party, asked.reversal, firstModerator)
+          complaintQuestionOf(t, asked.body, complaint.party, asked.reversal, firstModerator, kind)
         }
         words={{ submit: "decide.submit", confirm: "complaint.confirm", lost: "complaint.lost" }}
+        values={{ kind }}
         name={name}
         onSubmit={() => {
-          const checked = complaintBodyOf(outcome, reasons, reversal, removal);
+          const checked = complaintBodyOf(outcome, reasons, reversal, removal, kind);
           if (!checked.ok) return setErrors(checked.fields);
           setErrors([]);
           sending.ask({ body: checked.body, reversal });

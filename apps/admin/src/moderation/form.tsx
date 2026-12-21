@@ -115,18 +115,21 @@ export interface SendWords {
 /**
  * The end of a form: the lost answer and a refusal, then either the button
  * that checks the form and asks, or the question with its two buttons.
- * `name` gives each button the name screen readers hear.
+ * `name` gives each button the name screen readers hear, and a refusal's
+ * sentence is formatted with `values`.
  */
 export function SendControls<B>({
   sending,
   question,
   words,
+  values,
   name = (label) => label,
   onSubmit,
 }: {
   sending: Sending<B>;
   question: (body: B) => string;
   words: SendWords;
+  values: Record<string, string>;
   name?: (label: string) => string;
   /** Checks the form and calls `sending.ask` with its body. */
   onSubmit: () => void;
@@ -140,7 +143,7 @@ export function SendControls<B>({
     <>
       {kept && <Notice text={t(words.lost)} />}
       {(stage.kind === "editing" || stage.kind === "lost") && stage.refusal !== null && (
-        <Notice text={t(stage.refusal)} />
+        <Notice text={t(stage.refusal, values)} />
       )}
       {stage.kind === "asking" || (stage.kind === "sending" && stage.asked) ? (
         <View style={{ gap: theme.space.md }}>

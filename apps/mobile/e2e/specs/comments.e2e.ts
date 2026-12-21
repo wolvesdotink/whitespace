@@ -1,8 +1,9 @@
-// Comments: an author and a writer in the test's process, a comment the
-// test hub's stand-in reviewer publishes, and a reader who opens the post's
-// comments from its control, reads the comment that verified, reports it
-// and finds the report under "Your reports"; and a writer in the browser
-// who sends a comment, sees what became of it, and deletes it.
+// Comments: an author in a browser of their own and a writer in the test's
+// process, a comment the test hub's stand-in reviewer publishes, and a
+// reader who opens the post's comments from its control, reads the comment
+// that verified, reports it and finds the report under "Your reports",
+// while the author hides it and shows it again; and a writer in the
+// browser who sends a comment, sees what became of it, and deletes it.
 
 import type { Page } from "@playwright/test";
 import { createApiClient } from "@whitespace/api-client";
@@ -17,10 +18,11 @@ import {
   openAccountPage,
   openApp,
   openProfile,
+  secondAccount,
   signedInAccount,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
-import { recordHubRequests } from "../support/hub";
+import { ownAuthor, recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
@@ -40,15 +42,17 @@ const BODY = "A post to answer.";
 /** A word longer than a phone is wide, and an address that must stay text. */
 const COMMENT = `Seen from https://example.org: ${"Donaudampfschifffahrt".repeat(4)}.`;
 
-test("a reader opens a post's comments from the post, reads the comment that verified, and reports it @desktop", async ({
+test("a reader opens a post's comments from the post, reads the comment that verified, and reports it, which the author hides and shows again @desktop", async ({
   page,
   stack,
   shoot,
+  newContext,
 }) => {
   const crypto = await loadCrypto();
   const hub = { url: stack.hubUrl, rootKey: Buffer.from(stack.hubRootKey, "base64url") };
   const authorProfile = newProfile("Ada Author");
-  const author = await imageAuthor(crypto, hub, authorProfile);
+  const ada = await secondAccount(newContext, authorProfile);
+  const author = await ownAuthor(ada.page, crypto, stack);
   const writerProfile = newProfile("Wren Writer");
   const writer = await imageAuthor(crypto, hub, writerProfile);
   const published = await author.publish(BODY, []);
@@ -108,6 +112,41 @@ test("a reader opens a post's comments from the post, reads the comment that ver
   await shoot(page, "comments");
   await walkScreen(page, "comments");
   await axe(page, "comments");
+
+  // The author hides the comment from their own post's way in. The list
+  // every reader asks for, unsigned, then lacks it, until the author shows
+  // it again from the comments they hid.
+  const publicIds = async () => {
+    const answer = await list.get("/comments/by-post/{post_id}", { path: { post_id: postId } });
+    return answer.ok ? answer.data.comments.map((entry) => entry.comment_id) : null;
+  };
+  const byWriter = { name: isolated(writerProfile.name) };
+  await openProfile(ada.page);
+  await ada.page
+    .getByTestId("own-timeline")
+    .getByRole("link", { name: text("comments.open"), exact: true })
+    .click();
+  const authorList = ada.page.getByTestId("comments-timeline");
+  const hide = authorList.getByRole("button", { name: text("comments.hideName", byWriter) });
+  await expect(hide).toBeVisible();
+  await walkScreen(ada.page, "comments of the own post");
+  await hide.click();
+  await ada.page
+    .getByTestId("confirm")
+    .getByRole("button", { name: text("comments.hide") })
+    .click();
+  await expect(authorList.getByText(COMMENT, { exact: true })).toHaveCount(0);
+  await expect(authorList.getByTestId("timeline-start")).toBeFocused();
+  expect(await publicIds()).toEqual([]);
+  await ada.page.getByRole("link", { name: text("comments.hiddenTitle") }).click();
+  const hidden = ada.page.getByTestId("hidden-comments-timeline");
+  await expect(hidden.getByText(COMMENT, { exact: true })).toBeVisible();
+  await walkScreen(ada.page, "hidden comments");
+  await axe(ada.page, "hidden comments");
+  await hidden.getByRole("button", { name: text("comments.showAgainName", byWriter) }).click();
+  await expect(hidden.getByText(text("comments.hiddenEmptyTitle"))).toBeVisible();
+  await expectAnnounced(ada.page, "announcements", text("comments.shownAgain"));
+  expect(await publicIds()).toEqual([commentId]);
 
   // The writer's comment offers Report, named with whose comment it is.
   // Opening the form sends nothing; "Send report" one signed request

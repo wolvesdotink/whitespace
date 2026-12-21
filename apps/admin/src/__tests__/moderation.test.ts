@@ -61,7 +61,7 @@ test.each([
 });
 
 // The hub sends the closed sets in lowercase, whatever api/openapi.json says.
-const removed = { outcome: "removed" } as unknown as Decision;
+const removed = { outcome: "removed", withheld: true } as unknown as Decision;
 const noAction = { outcome: "no_action" } as unknown as Decision;
 const verified: PostRead = { kind: "verified", post: {} as VerifiedPost, delisted: [] };
 
@@ -82,6 +82,13 @@ test.each<[string, PostRead, Decision | null, boolean, string | null]>([
     "case.post_not_found",
   ],
   ["a post this case removed", { kind: "not_found" }, removed, false, "case.post_withheld"],
+  [
+    "a post this case removed after it was gone",
+    { kind: "not_found" },
+    { ...removed, withheld: false },
+    false,
+    "case.post_not_found",
+  ],
   [
     "a post whose removal a complaint reversed",
     { kind: "not_found" },
