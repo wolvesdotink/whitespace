@@ -263,18 +263,23 @@ export function sentOf(error: ApiError, change: Change): Sent {
 }
 
 /**
- * Why the hub refused `keyId` to a member with `key_unavailable`, by the
- * list read last: revoked, if it holds the key revoked or its member
- * revoked; otherwise another member's, since a key the list does not hold
- * was enrolled after the read. The hub gives one code for both.
+ * Why the hub refused `keyId` to the member `staff` with `key_unavailable`,
+ * which it gives both for another member's key and for a revoked one, as
+ * far as `members`, the list read before the question, shows: revoked, if
+ * it holds the key or its member revoked, or the key as a current one of
+ * `staff`, which the hub refuses only once it is revoked; another member's,
+ * if it holds the key as a current one of another current member; and
+ * either, if it does not hold the key.
  */
 export function unavailableOf(
   members: readonly Member[],
+  staff: string,
   keyId: string,
-): AdminMessageId & ("keys.error.revoked" | "keys.error.other_member") {
+): AdminMessageId & ("keys.error.revoked" | "keys.error.other_member" | "keys.error.unavailable") {
   const holder = members.find((member) => member.keys.some((key) => key.key_id === keyId));
-  const key = holder?.keys.find((each) => each.key_id === keyId);
-  return holder != null && (holder.revoked_at != null || key?.revoked_at != null)
+  if (holder === undefined) return "keys.error.unavailable";
+  const key = holder.keys.find((each) => each.key_id === keyId);
+  return holder.revoked_at != null || key?.revoked_at != null || holder.staff === staff
     ? "keys.error.revoked"
     : "keys.error.other_member";
 }

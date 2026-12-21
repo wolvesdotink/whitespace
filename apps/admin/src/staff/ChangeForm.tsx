@@ -44,7 +44,7 @@ export type ChangeResult =
 
 /** The sentence at the field of a key added. */
 type KeyError = AdminMessageId &
-  ("enrol.error.key" | "keys.error.revoked" | "keys.error.other_member");
+  ("enrol.error.key" | "keys.error.revoked" | "keys.error.other_member" | "keys.error.unavailable");
 
 /** Sends `change` once; `held` as for `ChangeResult`, from the row's keys. */
 async function request(
@@ -105,7 +105,6 @@ type Stage =
 export function ChangeForm({
   client,
   member,
-  members,
   action,
   self,
   ownKeyId,
@@ -114,8 +113,6 @@ export function ChangeForm({
 }: {
   client: StaffClient;
   member: Member;
-  /** The list read last, which tells why the hub refused a key added. */
-  members: readonly Member[];
   action: Action;
   /** Whether the member is the owner using this device. */
   self: boolean;
@@ -133,6 +130,8 @@ export function ChangeForm({
   const [chosen, setChosen] = useState<readonly StaffRole[]>(member.roles);
   const [keyText, setKeyText] = useState("");
   const [keyError, setKeyError] = useState<KeyError | null>(null);
+  // The list read before the question, which tells why the hub refused a key added.
+  const read = useRef<readonly Member[]>([]);
   const [stage, setStage] = useState<Stage>(() => {
     // A revocation needs no read first: it sets nothing a list out of date could get wrong.
     switch (action.kind) {
@@ -182,7 +181,10 @@ export function ChangeForm({
         if (change.kind === "add_key") {
           const crypto = await loadCrypto();
           if (signal.aborted) return;
-          setKeyError(sent.error ?? unavailableOf(members, crypto.staffKeyIdText(change.key)));
+          setKeyError(
+            sent.error ??
+              unavailableOf(read.current, change.staff, crypto.staffKeyIdText(change.key)),
+          );
         }
         return setStage({ kind: "editing", note: null });
       case "refused":
@@ -209,6 +211,7 @@ export function ChangeForm({
     const { signal } = abort.current;
     const answer = await client.members(signal);
     if (signal.aborted) return;
+    if (answer.ok) read.current = answer.data.members;
     const checked = checkedOf(answer.ok ? answer.data.members : answer.error, base, change);
     switch (checked.kind) {
       case "ask":

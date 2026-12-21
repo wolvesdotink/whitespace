@@ -198,7 +198,6 @@ function Members({ me, client, keyId }: { me: Me; client: StaffClient; keyId: st
                   <ChangeForm
                     client={client}
                     member={member}
-                    members={read}
                     action={open.action}
                     self={member.staff === me.staff}
                     ownKeyId={keyId}

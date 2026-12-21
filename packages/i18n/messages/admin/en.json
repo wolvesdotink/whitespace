@@ -134,6 +134,7 @@
   "keys.revoking": "Revoking the key",
   "keys.error.other_member": "This key is another member's key, and a key belongs to one member only. Check that you copied the text the new device shows.",
   "keys.error.revoked": "This key was revoked, or its member was, and the hub never takes a revoked key again. Ask the person to forget the device in their admin app, make a new key and give you its text.",
+  "keys.error.unavailable": "The hub refused this key: it is another member's key, or it was revoked. Check that you copied the text the new device shows. If you did, ask the person to forget the device in their admin app, make a new key and give you its text, since the hub never takes a revoked key again.",
   "keys.last_owner": "The hub refused: this is the last key of the last owner, so nobody could manage staff any more. First add another key to this member, or make another member an owner.",
   "keys.not_found": "The hub holds no key with this id. The list is read again.",
   "keys.added": "The key is added.",

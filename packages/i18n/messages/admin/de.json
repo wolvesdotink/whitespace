@@ -134,6 +134,7 @@
   "keys.revoking": "Schlüssel wird widerrufen",
   "keys.error.other_member": "Dieser Schlüssel gehört einem anderen Mitglied, und ein Schlüssel gehört nur einem Mitglied. Prüfe, ob du den Text kopiert hast, den das neue Gerät zeigt.",
   "keys.error.revoked": "Dieser Schlüssel oder sein Mitglied wurde widerrufen, und der Hub nimmt einen widerrufenen Schlüssel nie wieder. Bitte die Person, das Gerät in ihrer Admin-App zu vergessen, einen neuen Schlüssel zu erstellen und dir seinen Text zu geben.",
+  "keys.error.unavailable": "Der Hub hat diesen Schlüssel abgelehnt: Er gehört einem anderen Mitglied, oder er wurde widerrufen. Prüfe, ob du den Text kopiert hast, den das neue Gerät zeigt. Wenn ja, bitte die Person, das Gerät in ihrer Admin-App zu vergessen, einen neuen Schlüssel zu erstellen und dir seinen Text zu geben, denn der Hub nimmt einen widerrufenen Schlüssel nie wieder.",
   "keys.last_owner": "Der Hub hat abgelehnt: Das ist der letzte Schlüssel der letzten Person mit der Rolle Owner, danach könnte niemand mehr Mitglieder verwalten. Füge diesem Mitglied zuerst einen weiteren Schlüssel hinzu oder gib einem anderen Mitglied die Rolle Owner.",
   "keys.not_found": "Der Hub kennt keinen Schlüssel mit dieser ID. Die Liste wird neu gelesen.",
   "keys.added": "Der Schlüssel ist hinzugefügt.",

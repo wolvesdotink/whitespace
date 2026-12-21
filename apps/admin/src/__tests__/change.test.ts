@@ -215,7 +215,7 @@ test.each<[string, ApiError, Sent, Change?]>([
 });
 
 // The hub answers `key_unavailable` both for another member's key and for
-// a revoked one; the list read last tells which.
+// a revoked one; the list read before the question tells which, if it holds the key.
 test.each([
   ["a revoked key of this member", [holder([], [key(KEY, 5)])], "keys.error.revoked"],
   [
@@ -228,9 +228,14 @@ test.each([
     [{ ...holder([], [key(KEY)]), staff: ME }],
     "keys.error.other_member",
   ],
-  ["a key enrolled after the list was read", [holder([], [])], "keys.error.other_member"],
+  [
+    "a current key of this member, which was revoked since",
+    [holder([], [key(KEY)])],
+    "keys.error.revoked",
+  ],
+  ["a key the list does not hold", [holder([], [])], "keys.error.unavailable"],
 ])("%s refused to a member is said as such", (_, members, expected) => {
-  expect(unavailableOf(members, KEY)).toBe(expected);
+  expect(unavailableOf(members, ID, KEY)).toBe(expected);
 });
 
 const gain: Change = {
