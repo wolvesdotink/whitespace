@@ -1,12 +1,13 @@
 // The author of a post a moderator removed reads the statement of reasons
 // with the law, the explanation, the redress and the post's text, and the
 // page sends nothing but its two signed reads; the author lodges a
-// complaint, which the hub holds and staff read; another account's page
-// holds no statement.
+// complaint, which the hub holds and staff read; a moderator reverses it,
+// and the page says so with the reasons, offers no complaint and reads no
+// withheld post; another account's page holds no statement.
 
 import { loadCrypto, StaffClient, type StaffKey } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
-import { MESSAGES } from "@whitespace/i18n";
+import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { createIntl } from "react-intl";
 import { test as base, expect } from "../fixtures";
 import {
@@ -20,7 +21,7 @@ import {
   writePost,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
-import { hubAccountOf, hubPostIds, recordHubRequests } from "../support/hub";
+import { decideComplaint, hubAccountOf, hubPostIds, recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
@@ -42,14 +43,13 @@ const LAW = "Section 130 of the Criminal Code";
 const EXPLANATION = "The post calls for violence against a group.";
 const REASONS = "The post quotes the call in order to criticise it.";
 
-/** The lodged sentence for a complaint the hub received at `seconds`, in the browser's zone. */
-function lodgedOn(seconds: number): string {
+/** The sentence `id` for the day of `seconds`, in the browser's zone. */
+function onDay(id: MessageId, seconds: number): string {
   const intl = createIntl({ locale: "en", messages: MESSAGES.en, timeZone: "UTC" });
-  return intl.formatMessage(
-    { id: "statements.complaintLodged" },
-    { date: new Date(seconds * 1000) },
-  );
+  return intl.formatMessage({ id }, { date: new Date(seconds * 1000) });
 }
+const lodgedOn = (seconds: number) => onDay("statements.complaintLodged", seconds);
+const REVERSAL = "The post quotes the call in order to criticise it, which the law allows.";
 
 test("the author reads why a moderator removed their post, with the redress and the post @desktop", async ({
   page,
@@ -161,7 +161,10 @@ test("the author reads why a moderator removed their post, with the redress and 
   await held;
   await expect(statement.getByRole("button", { name: text("complaint.sending") })).toBeDisabled();
   release();
-  const received: unknown = (await (await answer).json()).received_at;
+  const confirmation = await (await answer).json();
+  const received: unknown = confirmation.received_at;
+  const complaintId: unknown = confirmation.complaint_id;
+  if (typeof complaintId !== "string") throw new Error("the hub answered no complaint id");
   if (typeof received !== "number") throw new Error("the hub answered no time");
   const lodged = statement.getByTestId("statement-complaint");
   await expect(lodged).toHaveText(lodgedOn(received));
@@ -184,6 +187,36 @@ test("the author reads why a moderator removed their post, with the redress and 
   expect(read.data.complaints.map(({ party, explanation }) => ({ party, explanation }))).toEqual([
     { party: "author", explanation: REASONS },
   ]);
+
+  // The owner reverses the complaint: the page says the removal was
+  // reversed, with the reasons, offers no complaint and reads no post.
+  const reversal = await decideComplaint(stack.hubUrl, signer, complaintId, {
+    outcome: "reversed",
+    reasons: REVERSAL,
+  });
+  await openApp(page, "/profile");
+  await openAccount(page);
+  const afterReversal = recordHubRequests(page);
+  await page.getByRole("button", { name: text("statements.link") }).click();
+  for (const sentence of [
+    onDay("statements.reversed", reversal.decided_at),
+    text("statements.reversedPost"),
+    text("statements.illegal", { law: isolated(LAW) }),
+    onDay("statements.complaintReversed", reversal.decided_at),
+    REVERSAL,
+    text("statements.complaintFinal"),
+    text("statements.disputeBody"),
+    text("statements.courts"),
+  ]) {
+    await expect(statement.getByText(sentence, { exact: true })).toBeVisible();
+  }
+  await expect(statement.getByText(text("statements.noEnd"))).toHaveCount(0);
+  await expect(statement.getByText(text("statements.postTitle"))).toHaveCount(0);
+  await expect(statement.getByText(text("statements.incomplete"))).toHaveCount(0);
+  await expect(complain).toHaveCount(0);
+  expect(afterReversal).toEqual([{ method: "GET", path: "/moderation/statements", signed: true }]);
+  await expect(page.getByTestId("complaint-reasons")).toHaveAttribute("lang", "");
+  await expectAccessible(page, "reversed statement");
 
   const other = await secondAccount(newContext);
   await openProfile(other.page);
