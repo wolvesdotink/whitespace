@@ -32,15 +32,17 @@ export type StatementText = {
 };
 
 /**
- * Whether `statement` is the one decision this version has words for: a
- * post that was removed. Every sentence about the removal and the post
- * itself, and the read of the post, depend on it.
+ * What `statement` removed, for the one decision this version has words
+ * for: a post or a comment that was removed; null for any other. Every
+ * sentence about the removal and the content itself, and the read of the
+ * content, depend on it. The sentences take it as the value `content`.
  */
-export function removedPost(statement: Statement): boolean {
+export function removedContent(statement: Statement): "post" | "comment" | null {
   // Read as strings: a newer hub may send what the generated types do not name.
   const outcome: string = statement.outcome;
   const kind: string = statement.content.kind;
-  return outcome === "removed" && kind === "post";
+  if (outcome !== "removed") return null;
+  return kind === "post" || kind === "comment" ? kind : null;
 }
 
 /**
@@ -169,11 +171,12 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * out and marks the text incomplete; it never stands for another value.
  *
  * A reversed removal (section 6, `reversed_at`) says first that it was
- * reversed and no longer applies, and that the post is back unless its
+ * reversed and no longer applies, and that the content is back unless its
  * author deleted it meanwhile, which the read does not tell. Then it says
  * what the decision was: what stays true keeps its words, its reach turns
  * to the past, and its duration goes, since the reversal ended it. Photos
- * a removal delisted stay off, and the text says so.
+ * a removal delisted stay off, and the text says so. A comment has no
+ * photos, so its statement says nothing of them.
  */
 export function statementText(statement: Statement): StatementText {
   // Read as strings: a newer hub may send what the generated types do not name.
@@ -183,19 +186,23 @@ export function statementText(statement: Statement): StatementText {
   const reversedAt = statement.reversed_at ?? null;
   const known: boolean[] = [onlyKnownMembers(statement, STATEMENT_MEMBERS)];
   const decision: Line[] = [];
-  const removal = removedPost(statement);
-  known.push(removal);
+  const removal = removedContent(statement);
+  known.push(removal !== null);
   const facts: Line[] = [];
   known.push(startedBy === "report");
   if (startedBy === "report") facts.push({ id: "statements.startedByReport" });
-  // Every other sentence of the decision speaks of a removed post, so none
-  // of them stands for another content or another outcome.
-  if (removal) {
+  // Every other sentence of the decision speaks of a removed post or
+  // comment, so none of them stands for another content or another outcome.
+  if (removal !== null) {
+    const content = removal;
     if (reversedAt !== null) {
       decision.push({ id: "statements.reversed", values: { date: dateOf(reversedAt) } });
-      decision.push({ id: "statements.reversedPost" });
+      decision.push({ id: "statements.reversedPost", values: { content } });
     }
-    decision.push({ id: "statements.removed", values: { date: dateOf(statement.decided_at) } });
+    decision.push({
+      id: "statements.removed",
+      values: { date: dateOf(statement.decided_at), content },
+    });
     known.push(reach === "platform");
     if (reach === "platform") {
       decision.push({
@@ -213,18 +220,25 @@ export function statementText(statement: Statement): StatementText {
     const law = statement.law ?? null;
     const rule: string | null = statement.rule ?? null;
     if (ground === "illegal" && law !== null) {
-      decision.push({ id: "statements.illegal", values: { law: isolate(law) } });
+      decision.push({ id: "statements.illegal", values: { law: isolate(law), content } });
     } else if (ground === "guideline" && rule !== null && isRule(rule)) {
-      decision.push({ id: RULES[rule] });
+      decision.push({ id: RULES[rule], values: { content } });
     } else {
       known.push(false);
     }
-    facts.push({ id: statement.automated ? "statements.automated" : "statements.byPerson" });
     facts.push({
-      id: statement.media_delisted ? "statements.mediaDelisted" : "statements.mediaKept",
+      id: statement.automated ? "statements.automated" : "statements.byPerson",
+      values: { content },
     });
-    if (statement.media_delisted && reversedAt !== null) {
-      facts.push({ id: "statements.reversedMediaStaysOff" });
+    if (content === "comment") {
+      known.push(!statement.media_delisted);
+    } else {
+      facts.push({
+        id: statement.media_delisted ? "statements.mediaDelisted" : "statements.mediaKept",
+      });
+      if (statement.media_delisted && reversedAt !== null) {
+        facts.push({ id: "statements.reversedMediaStaysOff" });
+      }
     }
   }
   const complaint = complaintText(statement.complaint);

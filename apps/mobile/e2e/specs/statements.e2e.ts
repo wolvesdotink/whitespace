@@ -6,8 +6,18 @@
 // withheld post; another account's page holds no statement. The account
 // page marks the link to the notifications after the removal, the
 // notifications page leads to the statements, and then the mark is gone.
+// The writer of a comment a moderator removed reads the statement with the
+// comment's text and complains, and its reporter reads the removal.
 
-import { loadCrypto, StaffClient, type StaffKey } from "@whitespace/crypto";
+import { createApiClient } from "@whitespace/api-client";
+import {
+  fromHex,
+  loadCrypto,
+  StaffClient,
+  type StaffKey,
+  sendComment,
+  systemClock,
+} from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { createIntl } from "react-intl";
@@ -42,7 +52,9 @@ const test = base.extend<object, { ownerKey: StaffKey }>({
     { scope: "worker" },
   ],
   hubEnv: [
-    async ({ ownerKey }, use) => use({ WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText }),
+    // The stand-in reviewer publishes every comment, so a person can report one.
+    async ({ ownerKey }, use) =>
+      use({ WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText, WS_TEST_HUB_REVIEWER: "pass" }),
     { scope: "worker" },
   ],
   // The notifications module writes a removal's notification in its handler.
@@ -115,7 +127,7 @@ test("the author reads why a moderator removed their post, with the redress and 
   const statement = page.getByTestId("statement");
   await expect(statement.getByText(BODY, { exact: true })).toBeVisible();
   for (const sentence of [
-    text("statements.illegal", { law: isolated(LAW) }),
+    text("statements.illegal", { law: isolated(LAW), content: "post" }),
     EXPLANATION,
     text("statements.startedByReport"),
     text("statements.complaintPossible"),
@@ -219,8 +231,8 @@ test("the author reads why a moderator removed their post, with the redress and 
   await page.getByRole("button", { name: text("statements.link") }).click();
   for (const sentence of [
     onDay("statements.reversed", reversal.decided_at),
-    text("statements.reversedPost"),
-    text("statements.illegal", { law: isolated(LAW) }),
+    text("statements.reversedPost", { content: "post" }),
+    text("statements.illegal", { law: isolated(LAW), content: "post" }),
     onDay("statements.complaintReversed", reversal.decided_at),
     REVERSAL,
     text("statements.complaintFinal"),
@@ -286,4 +298,116 @@ test("the account page marks a notification of a removal until the author opened
   await openAccount(page);
   await expect(link("notifications.link")).toBeVisible();
   expect(afterwards).toEqual([{ ...mine, path: "/notifications/mine?newer_than=1" }]);
+});
+
+test("the writer of a removed comment reads the statement with the comment and complains, and the reporter reads the removal @desktop", async ({
+  page,
+  newContext,
+  stack,
+  ownerKey,
+}) => {
+  const crypto = await loadCrypto();
+  const rootKey = Buffer.from(stack.hubRootKey, "base64url");
+  const author = await imageAuthor(crypto, { url: stack.hubUrl, rootKey }, newProfile("Ada"));
+  const posted = await author.publish("A post to answer.", []);
+  if (posted.kind !== "published") throw new Error("the hub did not publish the post");
+  const { postId } = posted;
+
+  // The writer's comment, signed with the key of the app's device.
+  await signedInAccount(page);
+  const writer = await ownAuthor(page, crypto, stack);
+  const words = "A comment a moderator will remove.";
+  const comment = writer.session.signComment(fromHex(postId), words, {
+    language: "en",
+    createdAt: systemClock(),
+  });
+  expect(await sendComment({ client: writer.client, comment })).toMatchObject({ ok: true });
+  const commentId = comment.commentIdText;
+  const list = createApiClient({ baseUrl: stack.hubUrl });
+  await expect
+    .poll(async () => {
+      const answer = await list.get("/comments/by-post/{post_id}", { path: { post_id: postId } });
+      return answer.ok && answer.data.comments.some((shown) => shown.comment_id === commentId);
+    })
+    .toBe(true);
+
+  const reporter = await secondAccount(newContext, newProfile("Rae"));
+  const reporterApi = await ownAuthor(reporter.page, crypto, stack);
+  const report = await reporterApi.client.post("/moderation/reports", {
+    body: {
+      post_id: postId,
+      comment_id: commentId,
+      category: "harassment",
+      ground: "guideline",
+      explanation: "A personal attack.",
+    },
+  });
+  if (!report.ok) throw new Error(report.error.message);
+  if (stack.firstOwner === undefined) throw new Error("the hub enrolled no first owner");
+  const signer = ownerKey.staffSigner({ hubRootKey: rootKey, staffId: stack.firstOwner });
+  const owner = new StaffClient({ baseUrl: stack.hubUrl, signer, allowCleartextSigning: true });
+  const queue = await owner.cases();
+  if (!queue.ok) throw new Error(queue.error.message);
+  const caseId =
+    queue.data.cases.find((open) => open.content.comment_id === commentId)?.case_id ?? "";
+  const decided = await owner.decide(caseId, {
+    outcome: "removed",
+    ground: "guideline",
+    rule: "harassment",
+    explanation: "The comment attacks a person.",
+  });
+  if (!decided.ok) throw new Error(decided.error.message);
+  const decidedAt = decided.data.decided_at;
+  const named = (id: MessageId) =>
+    createIntl({ locale: "en", messages: MESSAGES.en, timeZone: "UTC" }).formatMessage(
+      { id },
+      { date: new Date(decidedAt * 1000), content: "comment" },
+    );
+
+  await openApp(page, "/profile");
+  await openAccount(page);
+  const sent = recordHubRequests(page);
+  await page.getByRole("button", { name: text("statements.link") }).click();
+  const statement = page.getByTestId("statement");
+  await expect(statement.getByTestId("statement-comment-text")).toHaveText(words);
+  for (const sentence of [
+    text("statements.commentTitle"),
+    named("statements.removed"),
+    named("statements.rule.harassment"),
+    "The comment attacks a person.",
+    text("statements.reference", { caseId }),
+  ]) {
+    await expect(statement.getByText(sentence, { exact: true })).toBeVisible();
+  }
+  await expect(statement.getByText(text("statements.incomplete"))).toHaveCount(0);
+  await expectAccessible(page, "statement about a comment");
+
+  await statement
+    .getByRole("button", { name: new RegExp(`^${text("complaint.open")} of `) })
+    .click();
+  await statement.getByLabel(text("complaint.label")).fill(REASONS);
+  const answer = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/moderation/complaints",
+  );
+  await statement.getByRole("button", { name: text("complaint.send") }).click();
+  const received: unknown = (await (await answer).json()).received_at;
+  if (typeof received !== "number") throw new Error("the hub answered no time");
+  await expect(statement.getByTestId("statement-complaint")).toHaveText(lodgedOn(received));
+  expect(sent).toEqual([
+    { method: "GET", path: "/moderation/statements", signed: true },
+    { method: "GET", path: `/comments/withheld/${commentId}`, signed: true },
+    { method: "POST", path: "/moderation/complaints", signed: true },
+  ]);
+  const read = await owner.readCase(caseId);
+  if (!read.ok) throw new Error(read.error.message);
+  expect(read.data.complaints.map(({ party, explanation }) => ({ party, explanation }))).toEqual([
+    { party: "author", explanation: REASONS },
+  ]);
+
+  await openProfile(reporter.page);
+  await openAccount(reporter.page);
+  await reporter.page.getByRole("button", { name: text("reports.link") }).click();
+  const entry = reporter.page.getByTestId("report");
+  await expect(entry.getByText(named("reports.removed"), { exact: true })).toBeVisible();
+  await expect(entry.getByText(text("statements.incomplete"))).toHaveCount(0);
 });

@@ -1,11 +1,12 @@
-// The statements of reasons about the own posts: the sentences of each
-// member, a value this version has no words for, the page with the
-// removed post in each of its states, and the complaint beside each.
+// The statements of reasons about the own posts and comments: the
+// sentences of each member, a value this version has no words for, the
+// page with the removed post or comment in each of its states, and the
+// complaint beside each.
 
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
-import type { Post, Statement } from "../session/controller";
+import type { Post, Statement, WithheldComment } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { StatementsScreen } from "../statements/StatementsScreen";
 import { RULES, statementText } from "../statements/sentences";
@@ -67,6 +68,11 @@ function decided(outcome: string) {
   return { state: "decided", complaint_id: "c".repeat(32), ...at, outcome, reasons: REASONS };
 }
 const REVERSED = { reversed_at: DECIDED + 2 * 86_400, complaint: decided("reversed") };
+const COMMENT = `01${"4".repeat(64)}`;
+const COMMENT_REF = { kind: "comment", author: OWN, post_id: POST, comment_id: COMMENT };
+/** A statement about a removed comment. */
+const aboutComment = (change: Change = {}) =>
+  statement({ case_id: "7".repeat(32), content: COMMENT_REF, media_delisted: false, ...change });
 
 describe("the sentences of a statement", () => {
   it("say every member of an illegal removal in order, with the redress", () => {
@@ -83,11 +89,29 @@ describe("the sentences of a statement", () => {
     expect(text.explanation).toBe("The post calls for violence against a group.");
     expect(say(text.facts)).toEqual([
       en["statements.startedByReport"],
-      en["statements.byPerson"],
+      "A person decided. No automated means were used, neither to find the post nor to decide.",
       en["statements.mediaDelisted"],
     ]);
     expect(text.complaint?.lines.map((line) => line.id)).toEqual(["statements.complaintPossible"]);
     expect(say(text.redress)).toEqual([en["statements.disputeBody"], en["statements.courts"]]);
+    expect(text.complete).toBe(true);
+  });
+
+  it("say a removed comment in the words of a removed post, and nothing of photos", () => {
+    const intl = createIntl({ locale: "en", messages: en, timeZone: "UTC" });
+    const text = statementText(aboutComment({ ground: "guideline", law: null, rule: "hate" }));
+    const say = (lines: typeof text.decision) =>
+      lines.map((line) => intl.formatMessage({ id: line.id }, line.values));
+    expect(say(text.decision)).toEqual([
+      "Whitespace removed your comment on January 15, 2027.",
+      en["statements.reachPlatform"],
+      en["statements.noEnd"],
+      "The decision says the comment breaks the platform's guidelines on hate.",
+    ]);
+    expect(say(text.facts)).toEqual([
+      en["statements.startedByReport"],
+      "A person decided. No automated means were used, neither to find the comment nor to decide.",
+    ]);
     expect(text.complete).toBe(true);
   });
 
@@ -177,7 +201,12 @@ describe("the sentences of a statement", () => {
       ["statements.complaintUpheld", "statements.complaintReversed", "statements.complaintFinal"],
     ],
     ["member", { suspended_until: DECIDED }, []],
-    ["content", { content: { kind: "comment", author: OWN, post_id: POST } }, REMOVAL],
+    ["content", { content: { kind: "story", author: OWN, post_id: POST } }, REMOVAL],
+    [
+      "media of a comment",
+      { content: COMMENT_REF, media_delisted: true },
+      ["statements.mediaDelisted", "statements.mediaKept"],
+    ],
   ])("show an unknown %s as nothing else, and say the decision is not whole", (_, change, gone) => {
     const text = statementText(statement(change));
     const all = allIds(text);
@@ -226,7 +255,7 @@ describe("the page", () => {
   ])("shows a statement whose post is %s, with the redress", async (_, post, shown, delisted) => {
     const postId = post?.id ?? POST;
     const memory = memoryApi({
-      statements: [other(postId), statement({ case_id: "8".repeat(32) })],
+      statements: [other(postId), statement({ case_id: "8".repeat(32), decided_at: DECIDED - 1 })],
       withheld: new Map(post === null ? [] : [[postId, { post, delisted }]]),
     });
     await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
@@ -245,7 +274,7 @@ describe("the page", () => {
 
   it.each<[string, Change, boolean]>([
     ["another outcome", { outcome: "suspended" }, false],
-    ["another content", { content: { kind: "comment", author: OWN, post_id: POST } }, false],
+    ["another content", { content: { kind: "story", author: OWN, post_id: POST } }, false],
     ["a removal that was reversed", REVERSED, true],
   ])("reads no post and shows no removed post for %s", async (_, change, complete) => {
     const memory = memoryApi({ statements: [statement(change)] });
@@ -257,6 +286,54 @@ describe("the page", () => {
     expect(within(panel).queryByText(en["statements.postTitle"])).toBeNull();
     expect(within(panel).getByText(en["statements.courts"])).toBeOnTheScreen();
     expect(memory.count("GET /posts/withheld/")).toBe(0);
+  });
+
+  it.each<[string, WithheldComment | null, Problem | null, string]>([
+    ["read", { kind: "text", text: "A sharp reply.", language: "en" }, null, "A sharp reply."],
+    ["gone", null, null, en["statements.commentGone"]],
+    ["not verified", { kind: "unverified" }, null, en["statements.commentUnverified"]],
+    ["not read", null, { kind: "unreachable" }, en["problem.unreachable"]],
+  ])(
+    "shows a statement whose comment is %s, after one read of it",
+    async (_, comment, problem, shown) => {
+      const memory = memoryApi({
+        statements: [aboutComment()],
+        withheldComments: new Map(comment === null ? [] : [[COMMENT, comment]]),
+      });
+      if (problem !== null) memory.queue("readWithheldComment", refused(problem));
+      await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+      const panel = await screen.findByTestId("statement");
+      expect(within(panel).getByText(en["statements.commentTitle"])).toBeOnTheScreen();
+      expect(within(panel).getByText(shown)).toBeOnTheScreen();
+      expect(memory.requests).toEqual([
+        "GET /moderation/statements",
+        `GET /comments/withheld/${COMMENT}`,
+      ]);
+    },
+  );
+
+  it("lists the statements about posts and about comments as one list, newest first, across pages", async () => {
+    const ids = ["a", "c", "b", "d"].map((digit) => digit.repeat(32));
+    const [a = "", c = "", b = "", d = ""] = ids;
+    // The hub's order: newest first, by case id within a second.
+    const memory = memoryApi(
+      {
+        statements: [
+          statement({ case_id: a }),
+          aboutComment({ case_id: c, decided_at: DECIDED - 10 }),
+          statement({ case_id: b, decided_at: DECIDED - 10 }),
+          aboutComment({ case_id: d, decided_at: DECIDED - 20 }),
+        ],
+      },
+      { pageSize: 3 },
+    );
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    await fireEvent.press(await screen.findByRole("button", { name: en["statements.more"] }));
+    expect(await screen.findByText(`Reference: ${d}`)).toBeOnTheScreen();
+    expect(screen.getAllByText(/^Reference: /)).toEqual(
+      ids.map((id) => screen.getByText(`Reference: ${id}`)),
+    );
+    expect(screen.queryByText(en["statements.empty"])).toBeNull();
   });
 
   it("marks the explanation, the reasons and the post's text with their languages", async () => {
@@ -304,18 +381,6 @@ describe("the page", () => {
     await renderScreens(empty.api, { index: () => <StatementsScreen api={empty.api} /> });
     expect(await screen.findByText(en["statements.empty"])).toBeOnTheScreen();
     expect(screen.queryByTestId("statement")).toBeNull();
-  });
-
-  it("reads the next page with Show older decisions", async () => {
-    const memory = memoryApi(
-      { statements: [statement(), other(`01${"2".repeat(64)}`)] },
-      { pageSize: 1 },
-    );
-    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
-    await fireEvent.press(await screen.findByRole("button", { name: en["statements.more"] }));
-    expect(await screen.findByText(`Reference: 01${"2".repeat(64)}`)).toBeOnTheScreen();
-    expect(screen.getAllByTestId("statement")).toHaveLength(2);
-    expect(screen.queryByText(en["statements.empty"])).toBeNull();
   });
 });
 
