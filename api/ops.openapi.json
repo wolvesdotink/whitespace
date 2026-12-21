@@ -150,6 +150,101 @@
           }
         ]
       }
+    },
+    "/ops/servers/{id}/reboot/{action_id}": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "operationId": "reboot_read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The provider's id of the server, as the list gives it.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action_id",
+            "in": "path",
+            "description": "The provider's id of the action, as `POST /ops/servers/{id}/reboot` answered it.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "How the reboot stands at the provider, as it answered at most 60 seconds ago: `running`, or how it ended, `success` or `error` with the provider's code if it has the form of one. Reads nothing but the action and changes nothing; writes no staff log entry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebootRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `operate_infrastructure`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`action_not_found`: the list shows no server with this id and a label `service`, or the provider has no action with this id that is a reboot of that server alone.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`read_too_soon`: the service read another action of this server less than 60 seconds ago; `Retry-After` says when it asks the provider again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider gave no list, or no answer to the read, with the codes of `GET /ops/servers` but `servers_changed` for the read. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -345,6 +440,33 @@
           "status": {
             "$ref": "#/components/schemas/ActionStatus",
             "description": "How far the action got when the provider answered."
+          }
+        }
+      },
+      "RebootRead": {
+        "type": "object",
+        "description": "The answer of `GET /ops/servers/{id}/reboot/{action_id}`: how a reboot\nstands at the provider now.",
+        "required": [
+          "action_id",
+          "status"
+        ],
+        "properties": {
+          "action_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The provider's id of the action.",
+            "minimum": 0
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `error`, the provider's fixed code for machines, such as\n`action_failed`, if it is 1 to 64 of `a` to `z`, `0` to `9` and\n`_`; null otherwise."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ActionStatus",
+            "description": "How far it got: `running` until it ends in `success` or `error`."
           }
         }
       },

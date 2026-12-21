@@ -1,8 +1,9 @@
 //! ws-ops against a real database with the staff module's verifier and
 //! staff log, and a stand-in for the provider on 127.0.0.1: who gets the
-//! servers and who reboots one, who is refused before the provider is
-//! asked, what each failure of the provider becomes, what the staff log
-//! holds, what a browser of the admin app may do, and the API document.
+//! servers, who reboots one and reads how it ended, who is refused before
+//! the provider is asked, what each failure of the provider becomes, what
+//! the staff log holds, what a browser of the admin app may do, and the API
+//! document.
 
 use std::io::Write;
 use std::path::Path;
@@ -725,6 +726,205 @@ async fn each_refusal_of_a_reboot_has_its_code_and_is_kept_with_its_entry(pool: 
     assert!(
         !logs.contains(SECRET) && !logs.contains("strangers"),
         "{logs}"
+    );
+}
+
+/// A GET of `/ops/servers/{server}/reboot/{action}` signed by `key` of
+/// `staff`.
+async fn read(
+    app: &Router,
+    (key, staff): (&SigningKey, StaffId),
+    server: &str,
+    action: &str,
+) -> (StatusCode, HeaderMap, Value) {
+    let path = format!("/ops/servers/{server}/reboot/{action}");
+    let signature = sign(key, staff, "GET", &path, b"");
+    let header = [("whitespace-signature", signature.as_str())];
+    send(app, "GET", &path, &header, Vec::new()).await
+}
+
+/// The provider's answer to a read of action 13, a `command` on `server`.
+fn action(command: &str, server: u64, status: &str, error: Value) -> Vec<u8> {
+    let action = json!({"action": {
+        "id": 13, "command": command, "status": status, "progress": 100,
+        "started": "2026-12-21T09:30:00+00:00", "finished": null,
+        "resources": [{"id": server, "type": "server"}], "error": error,
+    }});
+    answer(200, "", &action.to_string())
+}
+
+async fn entries(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM staff.log")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_operator_reads_a_running_reboot_and_how_it_ended(pool: PgPool) {
+    let hub = hub(&pool).await;
+    let owner = owner(&pool).await;
+    let operator = member(&hub, &owner, "operator").await;
+    let failed = json!({"code": "action_failed", "message": "text from strangers"});
+    for (label, status, error, code) in [
+        ("running", "running", Value::Null, Value::Null),
+        ("success", "success", Value::Null, Value::Null),
+        ("error", "error", failed, json!("action_failed")),
+    ] {
+        let reply = action("reboot_server", 4711, status, error);
+        let provider = provider(vec![declared_and_not(), accepted(), reply]).await;
+        let ops = ops(&pool, &provider);
+        let (accepted, _) = reboot(&ops, (&operator.0, operator.1), "4711").await;
+        assert_eq!(accepted, StatusCode::ACCEPTED, "{label}");
+        let logged = entries(&pool).await;
+        let (got, _, body) = read(&ops, (&operator.0, operator.1), "4711", "13").await;
+        let expected = json!({"action_id": 13, "status": status, "error_code": code});
+        assert_eq!((got, body), (StatusCode::OK, expected), "{label}");
+        assert_eq!(entries(&pool).await, logged, "{label}: a read logs nothing");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_read_the_service_does_not_answer_has_its_code(pool: PgPool) {
+    let hub = hub(&pool).await;
+    let owner = owner(&pool).await;
+    let operator = member(&hub, &owner, "operator").await;
+    let moderator = member(&hub, &owner, "moderator").await;
+    let error = |status, code: &str| {
+        let body = json!({"error": {"code": code, "message": "text from strangers"}});
+        answer(status, "", &body.to_string())
+    };
+    let running = |command, server| action(command, server, "running", Value::Null);
+    let not_found = (404, "action_not_found");
+    // The last member: how many requests the provider saw.
+    let cases = [
+        (
+            "a moderator",
+            &moderator,
+            "4711/13",
+            None,
+            (403, "missing_permission"),
+            0,
+        ),
+        ("not an id", &operator, "4711/abc", None, not_found, 0),
+        ("a server not listed", &operator, "9/13", None, not_found, 1),
+        (
+            "a server made by hand",
+            &operator,
+            "4712/13",
+            None,
+            not_found,
+            1,
+        ),
+        (
+            "another command",
+            &operator,
+            "4711/13",
+            Some(running("reset_server", 4711)),
+            not_found,
+            2,
+        ),
+        (
+            "another server",
+            &operator,
+            "4711/13",
+            Some(running("reboot_server", 4712)),
+            not_found,
+            2,
+        ),
+        (
+            "unknown to the provider",
+            &operator,
+            "4711/13",
+            Some(error(404, "not_found")),
+            not_found,
+            2,
+        ),
+        (
+            "token refused",
+            &operator,
+            "4711/13",
+            Some(error(401, "unauthorized")),
+            (502, "token_refused"),
+            2,
+        ),
+        (
+            "token forbidden",
+            &operator,
+            "4711/13",
+            Some(error(403, "forbidden")),
+            (502, "token_refused"),
+            2,
+        ),
+        (
+            "budget spent",
+            &operator,
+            "4711/13",
+            Some(error(429, "rate_limit_exceeded")),
+            (502, "provider_rate_limited"),
+            2,
+        ),
+        (
+            "down",
+            &operator,
+            "4711/13",
+            Some(error(503, "unavailable")),
+            (502, "provider_unavailable"),
+            2,
+        ),
+        (
+            "unclear",
+            &operator,
+            "4711/13",
+            Some(answer(200, "", "not json")),
+            (502, "provider_answer_unusable"),
+            2,
+        ),
+    ];
+    for (label, who, path, reply, (status, code), asked) in cases {
+        let provider =
+            provider([vec![declared_and_not()], reply.into_iter().collect()].concat()).await;
+        let ops = ops(&pool, &provider);
+        let (server, action) = path.split_once('/').unwrap();
+        let (got, headers, body) = read(&ops, (&who.0, who.1), server, action).await;
+        assert_eq!(
+            (got.as_u16(), &body["code"]),
+            (status, &json!(code)),
+            "{label}: {body}"
+        );
+        assert_eq!(
+            headers.contains_key("retry-after"),
+            status == 502,
+            "{label}"
+        );
+        assert_eq!(provider.asked.load(Ordering::SeqCst), asked, "{label}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_client_that_asks_again_and_again_costs_one_read_a_minute(pool: PgPool) {
+    let hub = hub(&pool).await;
+    let owner = owner(&pool).await;
+    let operator = member(&hub, &owner, "operator").await;
+    let reply = action("reboot_server", 4711, "running", Value::Null);
+    let provider = provider(vec![declared_and_not(), reply]).await;
+    let ops = ops(&pool, &provider);
+
+    for _ in 0..3 {
+        let (got, _, body) = read(&ops, (&operator.0, operator.1), "4711", "13").await;
+        assert_eq!((got, &body["status"]), (StatusCode::OK, &json!("running")));
+    }
+    let (got, headers, body) = read(&ops, (&operator.0, operator.1), "4711", "14").await;
+    assert_eq!(
+        (got, &body["code"]),
+        (StatusCode::TOO_MANY_REQUESTS, &json!("read_too_soon"))
+    );
+    let retry: u64 = headers["retry-after"].to_str().unwrap().parse().unwrap();
+    assert!((1..=61).contains(&retry), "{retry}");
+    assert_eq!(
+        provider.asked.load(Ordering::SeqCst),
+        2,
+        "one list, one read"
     );
 }
 

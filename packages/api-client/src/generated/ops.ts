@@ -34,6 +34,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ops/servers/{id}/reboot/{action_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["reboot_read"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -159,6 +175,25 @@ export interface components {
              */
             action_id: number;
             /** @description How far the action got when the provider answered. */
+            status: components["schemas"]["ActionStatus"];
+        };
+        /**
+         * @description The answer of `GET /ops/servers/{id}/reboot/{action_id}`: how a reboot
+         *     stands at the provider now.
+         */
+        RebootRead: {
+            /**
+             * Format: int64
+             * @description The provider's id of the action.
+             */
+            action_id: number;
+            /**
+             * @description For `error`, the provider's fixed code for machines, such as
+             *     `action_failed`, if it is 1 to 64 of `a` to `z`, `0` to `9` and
+             *     `_`; null otherwise.
+             */
+            error_code?: string | null;
+            /** @description How far it got: `running` until it ends in `success` or `error`. */
             status: components["schemas"]["ActionStatus"];
         };
         /** @description The answer of `GET /ops/servers`. */
@@ -295,6 +330,76 @@ export interface operations {
             };
         };
     };
+    reboot_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The provider's id of the server, as the list gives it. */
+                id: string;
+                /** @description The provider's id of the action, as `POST /ops/servers/{id}/reboot` answered it. */
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How the reboot stands at the provider, as it answered at most 60 seconds ago: `running`, or how it ended, `success` or `error` with the provider's code if it has the form of one. Reads nothing but the action and changes nothing; writes no staff log entry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RebootRead"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `operate_infrastructure`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `action_not_found`: the list shows no server with this id and a label `service`, or the provider has no action with this id that is a reboot of that server alone. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `read_too_soon`: the service read another action of this server less than 60 seconds ago; `Retry-After` says when it asks the provider again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The provider gave no list, or no answer to the read, with the codes of `GET /ops/servers` but `servers_changed` for the read. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
 }
 
 
@@ -316,6 +421,14 @@ export const opsOperationTable = {
       "signed": true,
       "success": {
         "202": "json"
+      }
+    }
+  },
+  "/ops/servers/{id}/reboot/{action_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
       }
     }
   }

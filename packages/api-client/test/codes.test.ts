@@ -10,6 +10,7 @@ import {
   notificationProblemCodes,
   opsActionProblemCodes,
   opsProblemCodes,
+  opsReadProblemCodes,
   postProblemCodes,
   staffProblemCodes,
   storyProblemCodes,
@@ -50,8 +51,11 @@ test.each([
   expect([...codes]).toEqual(rust);
 });
 
-test("the codes of the operations service's actions are those of its ActionCode", () => {
-  const rust = codesOf("bins/ws-ops/src/lib.rs", "impl ActionCode");
+test.each([
+  ["ActionCode", opsActionProblemCodes],
+  ["ReadCode", opsReadProblemCodes],
+] as const)("the codes of the operations service's %s are those of the enum", (name, codes) => {
+  const rust = codesOf("bins/ws-ops/src/lib.rs", `impl ${name}`);
   expect(rust.length).toBeGreaterThan(1);
-  expect([...opsActionProblemCodes]).toEqual(rust);
+  expect([...codes]).toEqual(rust);
 });
