@@ -1,10 +1,13 @@
 // The author of a post a moderator removed reads the statement of reasons
 // with the law, the explanation, the redress and the post's text, and the
-// page sends nothing but its two signed reads; another account's page
+// page sends nothing but its two signed reads; the author lodges a
+// complaint, which the hub holds and staff read; another account's page
 // holds no statement.
 
 import { loadCrypto, StaffClient, type StaffKey } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
+import { MESSAGES } from "@whitespace/i18n";
+import { createIntl } from "react-intl";
 import { test as base, expect } from "../fixtures";
 import {
   isolated,
@@ -37,6 +40,16 @@ const test = base.extend<object, { ownerKey: StaffKey }>({
 const BODY = "A post a moderator will remove.";
 const LAW = "Section 130 of the Criminal Code";
 const EXPLANATION = "The post calls for violence against a group.";
+const REASONS = "The post quotes the call in order to criticise it.";
+
+/** The lodged sentence for a complaint the hub received at `seconds`, in the browser's zone. */
+function lodgedOn(seconds: number): string {
+  const intl = createIntl({ locale: "en", messages: MESSAGES.en, timeZone: "UTC" });
+  return intl.formatMessage(
+    { id: "statements.complaintLodged" },
+    { date: new Date(seconds * 1000) },
+  );
+}
 
 test("the author reads why a moderator removed their post, with the redress and the post @desktop", async ({
   page,
@@ -103,6 +116,74 @@ test("the author reads why a moderator removed their post, with the redress and 
   await shoot(page, "statements");
   await walkScreen(page, "statements");
   await expectAccessible(page, "statements");
+
+  // The form opens in place with focus in its field, says that complaints
+  // wait before anything is sent, and Cancel gives focus back and keeps
+  // the text.
+  const complain = statement.getByRole("button", {
+    name: new RegExp(`^${text("complaint.open")} of `),
+  });
+  await complain.click();
+  const field = statement.getByLabel(text("complaint.label"));
+  await expect(field).toBeFocused();
+  await expect(statement.getByText(text("complaint.waits"), { exact: true })).toBeVisible();
+  await field.fill(REASONS);
+  await expectNoHorizontalOverflow(page, "complaint form");
+  await shoot(page, "complaint form");
+  await walkScreen(page, "complaint form");
+  await expectAccessible(page, "complaint form");
+  await statement.getByRole("button", { name: text("common.cancel") }).click();
+  await expect(complain).toBeFocused();
+  await complain.click();
+  await expect(field).toHaveValue(REASONS);
+
+  // Sending, with the hub's answer held: the button says so and is off.
+  let arrived = () => {};
+  const held = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const isComplaint = (url: URL) => url.pathname === "/moderation/complaints";
+  await page.route(
+    isComplaint,
+    async (route) => {
+      arrived();
+      await released;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  const answer = page.waitForResponse((response) => isComplaint(new URL(response.url())));
+  await statement.getByRole("button", { name: text("complaint.send") }).click();
+  await held;
+  await expect(statement.getByRole("button", { name: text("complaint.sending") })).toBeDisabled();
+  release();
+  const received: unknown = (await (await answer).json()).received_at;
+  if (typeof received !== "number") throw new Error("the hub answered no time");
+  const lodged = statement.getByTestId("statement-complaint");
+  await expect(lodged).toHaveText(lodgedOn(received));
+  await expect(lodged).toBeFocused();
+  await expect(complain).toHaveCount(0);
+  expect(sent).toEqual([
+    { method: "GET", path: "/moderation/statements", signed: true },
+    { method: "GET", path: `/posts/withheld/${postId}`, signed: true },
+    { method: "POST", path: "/moderation/complaints", signed: true },
+  ]);
+
+  // The hub holds the complaint: a new page says lodged, and staff read
+  // its text in the case.
+  await openApp(page, "/profile");
+  await openAccount(page);
+  await page.getByRole("button", { name: text("statements.link") }).click();
+  await expect(statement.getByTestId("statement-complaint")).toHaveText(lodgedOn(received));
+  const read = await owner.readCase(caseId);
+  if (!read.ok) throw new Error(read.error.message);
+  expect(read.data.complaints.map(({ party, explanation }) => ({ party, explanation }))).toEqual([
+    { party: "author", explanation: REASONS },
+  ]);
 
   const other = await secondAccount(newContext);
   await openProfile(other.page);

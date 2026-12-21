@@ -22,7 +22,9 @@ export type StatementText = {
   readonly explanation: string;
   /** What started the case, whether automated means were used, and the media. */
   readonly facts: readonly Line[];
-  /** The ways to contest the decision. */
+  /** Where a complaint to the platform stands, or null for a state without words. */
+  readonly complaint: Line | null;
+  /** The ways to contest the decision outside the platform. */
   readonly redress: readonly Line[];
   /** False when a value has no words in this version, which then says so. */
   readonly complete: boolean;
@@ -124,17 +126,16 @@ export function statementText(statement: Statement): StatementText {
       id: statement.media_delisted ? "statements.mediaDelisted" : "statements.mediaKept",
     });
   }
-  const redress: Line[] = [];
   const complaint = complaintLine(statement.complaint);
   known.push(complaint !== null);
-  if (complaint !== null) redress.push(complaint);
   // Article 21 and the courts are the same for every decision, and the
   // hub sends nothing for them (moderation protocol section 6, letter f).
-  redress.push({ id: "statements.disputeBody" }, { id: "statements.courts" });
+  const redress: Line[] = [{ id: "statements.disputeBody" }, { id: "statements.courts" }];
   return {
     decision,
     explanation: statement.explanation,
     facts,
+    complaint,
     redress,
     complete: known.every(Boolean),
   };

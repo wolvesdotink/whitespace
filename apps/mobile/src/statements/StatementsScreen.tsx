@@ -9,6 +9,7 @@ import { isolate } from "../i18n/isolate";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
+import { Complaint } from "./Complaint";
 import type { PostOfStatement, StatementEntry } from "./read";
 import { type Line, statementText } from "./sentences";
 
@@ -71,7 +72,7 @@ export function StatementsScreen({ api }: { api: AccountApi }) {
         <Text testID="statements-empty">{intl.formatMessage({ id: "statements.empty" })}</Text>
       )}
       {items.map((entry) => (
-        <StatementPanel key={entry.id} entry={entry} list={list} />
+        <StatementPanel key={entry.id} api={api} entry={entry} list={list} />
       ))}
       {more.kind === "idle" && (
         <PillButton
@@ -100,9 +101,11 @@ export function StatementsScreen({ api }: { api: AccountApi }) {
 }
 
 function StatementPanel({
+  api,
   entry,
   list,
 }: {
+  api: AccountApi;
   entry: StatementEntry;
   list: PagedList<StatementEntry>;
 }) {
@@ -136,6 +139,12 @@ function StatementPanel({
       <Text variant="label" level={3}>
         {intl.formatMessage({ id: "statements.redressTitle" })}
       </Text>
+      <Complaint
+        api={api}
+        entry={entry}
+        list={list}
+        sentence={text.complaint === null ? null : say(intl, text.complaint)}
+      />
       {text.redress.map((line) => (
         <Text key={line.id}>{say(intl, line)}</Text>
       ))}
