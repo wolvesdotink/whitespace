@@ -2,6 +2,7 @@
 // IndexedDB for the keys and the hub named by the build.
 
 import { webDecoder } from "@whitespace/crypto/web-decoder";
+import { storedSeen } from "../notifications/seen";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
 import { storedOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
@@ -28,6 +29,7 @@ export function defaultEnvironment(): SessionEnvironment {
     progress:
       typeof localStorage === "undefined" ? memoryProgress() : localStorageProgress(localStorage),
     opened: storedOpened(typeof localStorage === "undefined" ? undefined : localStorage),
+    seen: storedSeen(typeof localStorage === "undefined" ? undefined : localStorage),
     hub: hub.config,
     fetch: timedFetch(),
     ...(typeof location !== "undefined" && { reload: () => location.reload() }),

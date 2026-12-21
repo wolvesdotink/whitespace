@@ -351,6 +351,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "reports.title" }) }}
         />
         <Stack.Screen
+          name="inbox"
+          options={{ title: intl.formatMessage({ id: "notifications.title" }) }}
+        />
+        <Stack.Screen
           name="delete-account"
           options={{ title: intl.formatMessage({ id: "deleteAccount.title" }) }}
         />

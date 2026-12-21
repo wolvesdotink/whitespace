@@ -3,6 +3,8 @@
 // a reload starts from nothing.
 
 import { useSyncExternalStore } from "react";
+import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
+import { NewNotifications } from "../notifications/seen";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
 import type { AccountApi, Outcome, Post, PublicProfile } from "../session/controller";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
@@ -56,6 +58,10 @@ export type AccountStores = {
   readonly statements: PagedList<StatementEntry>;
   /** The account's reports with the decision of each. */
   readonly reports: PagedList<ReportEntry>;
+  /** The account's notifications. A first page moves the remembered id of `newNotifications`. */
+  readonly notifications: PagedList<NotificationEntry>;
+  /** Whether the hub holds a notification newer than the highest this device showed. */
+  readonly newNotifications: NewNotifications;
 };
 
 const stores = new WeakMap<AccountApi, AccountStores>();
@@ -121,6 +127,10 @@ export function storesFor(api: AccountApi): AccountStores {
   );
   const images = new ImageStore(api.readImage);
   const storyDraft = new StoryDraftStore(api, announcer);
+  const newNotifications = new NewNotifications(api.seenStorage(), async (newerThan) => {
+    const answer = await api.readNotifications({ cursor: null, newerThan });
+    return answer.ok ? { ok: true, value: answer.value.notifications[0]?.id ?? null } : answer;
+  });
   const made = {
     feed,
     ownPosts,
@@ -134,6 +144,10 @@ export function storesFor(api: AccountApi): AccountStores {
     opened,
     statements: new PagedList((cursor) => readStatementsPage(api, cursor)),
     reports: new PagedList((cursor) => readReportsPage(api, cursor)),
+    notifications: new PagedList((cursor) =>
+      readNotificationsPage(api, cursor, (id) => newNotifications.shown(id)),
+    ),
+    newNotifications,
   };
   stores.set(api, made);
   return made;

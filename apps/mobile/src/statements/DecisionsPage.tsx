@@ -22,7 +22,7 @@ export function say(intl: IntlShape, line: Line): string {
   return intl.formatMessage({ id: line.id }, line.values);
 }
 
-/** The words of a page of decisions, by message id. */
+/** The words of a page of decisions, or of notifications, by message id. */
 export type DecisionsWords = {
   readonly title: MessageId;
   readonly intro: MessageId;
@@ -33,9 +33,10 @@ export type DecisionsWords = {
 };
 
 /**
- * A page of the account's own moderation records, newest first, in pages:
- * the decisions about its posts and its reports. The list is read again
- * each time the page opens, and the page asks the hub at no other time.
+ * A page of the account's own records, newest first, in pages: the
+ * decisions about its posts, its reports and its notifications. The list
+ * is read again each time the page opens, and the page asks the hub at no
+ * other time.
  */
 export function DecisionsPage<T extends { readonly id: string }>({
   list,
