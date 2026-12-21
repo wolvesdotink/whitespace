@@ -427,9 +427,8 @@ fn each_failure_has_its_error() {
 #[tokio::test]
 async fn volumes_share_the_paging_errors_of_servers() {
     let vol_id = |id: u64| recorded_volume(|v| v["id"] = json!(id));
-    let vol_page = |change: fn(&mut Value)| {
-        vec![volume_page(1, None, Some(1), vec![recorded_volume(change)])]
-    };
+    let vol_page =
+        |change: fn(&mut Value)| vec![volume_page(1, None, Some(1), vec![recorded_volume(change)])];
     let vol_endless: Vec<_> = (1..=MAX_PAGES)
         .map(|n| volume_page(n, Some(n + 1), None, vec![vol_id(n.into())]))
         .collect();
@@ -449,12 +448,7 @@ async fn volumes_share_the_paging_errors_of_servers() {
         ),
         (
             "ids out of order on one page (volumes)",
-            vec![volume_page(
-                1,
-                None,
-                Some(2),
-                vec![vol_id(2), vol_id(1)],
-            )],
+            vec![volume_page(1, None, Some(2), vec![vol_id(2), vol_id(1)])],
             Error::Malformed,
         ),
         (

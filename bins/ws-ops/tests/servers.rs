@@ -923,7 +923,11 @@ fn volume_provider_answers() -> Vec<Vec<u8>> {
             1,
             None,
             1,
-            vec![server(4711, "running", json!({"service": "example", "role": "hub"}))],
+            vec![server(
+                4711,
+                "running",
+                json!({"service": "example", "role": "hub"}),
+            )],
         ),
     ]
 }
@@ -936,15 +940,16 @@ async fn an_operator_reads_the_volumes_from_one_read(pool: PgPool) {
     let provider = provider(volume_provider_answers()).await;
     let ops = ops(&pool, &provider);
 
-    let view = |id: u64, status: &str, server: Value, protected: bool, service: Value, role: Value| {
-        json!({
-            "id": id, "name": format!("example-vol-{id}"), "status": status,
-            "size_gb": 50, "location": "fsn1", "country": "DE",
-            "created": 1_793_611_800,
-            "server": server, "protected": protected,
-            "service": service, "role": role,
-        })
-    };
+    let view =
+        |id: u64, status: &str, server: Value, protected: bool, service: Value, role: Value| {
+            json!({
+                "id": id, "name": format!("example-vol-{id}"), "status": status,
+                "size_gb": 50, "location": "fsn1", "country": "DE",
+                "created": 1_793_611_800,
+                "server": server, "protected": protected,
+                "service": service, "role": role,
+            })
+        };
     let expected = json!({"volumes": [
         view(100, "available", json!(4711), true, json!("example"), json!("database")),
         view(101, "creating", Value::Null, false, Value::Null, Value::Null),

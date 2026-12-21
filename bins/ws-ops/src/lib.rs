@@ -703,9 +703,7 @@ struct VolumeReader {
 
 impl VolumeReader {
     /// The outcome of a read at most [`FRESH_FOR`] old.
-    async fn read(
-        &self,
-    ) -> Result<(VolumeOutcome, Option<Instant>), tokio::task::JoinError> {
+    async fn read(&self) -> Result<(VolumeOutcome, Option<Instant>), tokio::task::JoinError> {
         let mut last = Arc::clone(&self.last).lock_owned().await;
         if let Some((at, outcome)) = &*last
             && at.elapsed() < FRESH_FOR

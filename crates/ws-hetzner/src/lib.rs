@@ -468,9 +468,7 @@ impl Hetzner {
     pub async fn servers(&self) -> Result<Vec<Server>, Error> {
         let prefix = &self.prefix;
         self.paged(
-            |page| {
-                format!("{prefix}/servers?sort=id:asc&page={page}&per_page={PER_PAGE}")
-            },
+            |page| format!("{prefix}/servers?sort=id:asc&page={page}&per_page={PER_PAGE}"),
             parse_servers_page,
             |s| s.id,
         )
@@ -490,9 +488,7 @@ impl Hetzner {
     pub async fn volumes(&self) -> Result<Vec<Volume>, Error> {
         let prefix = &self.prefix;
         self.paged(
-            |page| {
-                format!("{prefix}/volumes?sort=id:asc&page={page}&per_page={PER_PAGE}")
-            },
+            |page| format!("{prefix}/volumes?sort=id:asc&page={page}&per_page={PER_PAGE}"),
             parse_volumes_page,
             |v| v.id,
         )
@@ -514,8 +510,7 @@ impl Hetzner {
             let mut page = 1;
             loop {
                 let path = make_path(page);
-                let (status, headers, body) =
-                    self.call(Method::GET, &path, MAX_PAGE_LEN).await?;
+                let (status, headers, body) = self.call(Method::GET, &path, MAX_PAGE_LEN).await?;
                 let found = match status {
                     200 => parse(&body, page)?,
                     other => return Err(refusal(other, &headers, &body)),
@@ -773,12 +768,7 @@ fn checked_page<T>(
 ) -> Result<Paged<T>, Error> {
     let items = items.ok_or(Error::Malformed)?;
     let after = page.checked_add(1);
-    if meta.pagination.page != page
-        || meta
-            .pagination
-            .next_page
-            .is_some_and(|n| Some(n) != after)
-    {
+    if meta.pagination.page != page || meta.pagination.next_page.is_some_and(|n| Some(n) != after) {
         return Err(Error::Malformed);
     }
     if items
