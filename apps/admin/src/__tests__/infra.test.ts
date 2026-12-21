@@ -119,7 +119,8 @@ test.each<[string, unknown, unknown, Held | undefined, string, Held | undefined]
   ["a first answer", 13, "running", undefined, "infra.reboot.accepted", { action: 13, end: null }],
   ["the same action again", 13, "running", read, "infra.reboot.repeat", read],
   ["another action", 14, "success", read, "infra.reboot.accepted", { action: 14, end: null }],
-  ["an action that failed at once", 14, "error", read, "infra.reboot.failed", read],
+  ["an action that failed at once", 14, "error", read, "infra.reboot.failed", undefined],
+  ["the same action, which failed since", 13, "error", read, "infra.reboot.failed", read],
   ["no action id", undefined, "running", undefined, "infra.reboot.unreadable", undefined],
   ["a status it does not know", 14, "paused", read, "infra.reboot.unreadable", read],
 ])(
@@ -133,6 +134,14 @@ test.each<[string, unknown, unknown, Held | undefined, string, Held | undefined]
     ]);
   },
 );
+
+test("an answer that is no object cannot be read, and changes nothing the page holds", () => {
+  expect(acceptedSaid(null, read)).toMatchObject({
+    said: { sentence: "infra.reboot.unreadable" },
+    keep: read,
+  });
+  expect(endSaid(null, 13).sentence).toBe("infra.reboot.end.unreadable");
+});
 
 function problem(status: number, code: string | null, headers: Record<string, string> = {}) {
   const members = {

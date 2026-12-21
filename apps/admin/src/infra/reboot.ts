@@ -59,23 +59,30 @@ function alertSaid(sentence: AdminMessageId, at: number | null = null): RebootSa
   return { sentence, alert: true, retryAt: at, readMe: readsMeAgain(sentence) };
 }
 
+/** A member of an answer the client did not check against the schema; undefined when the answer is no object. */
+function member(answer: unknown, name: string): unknown {
+  return typeof answer === "object" && answer !== null ? Reflect.get(answer, name) : undefined;
+}
+
 /** The statuses of an action this version has words for; `error` is not an accepted reboot. */
 const STATUSES: readonly unknown[] = ["running", "success", "unrecognised", "error"];
 
 /**
  * What a 202 says, and in `keep` what the page holds of the server's
  * reboot from now on. The client does not check the answer against the
- * schema, so both members are read as unknown: an id that is no action id,
- * or a status this version does not know, says that the answer cannot be
- * read, never that a reboot was accepted. An action that failed at once
- * says so; the service keeps it for a minute only, so its id is not kept.
+ * schema, so the answer is read as unknown: one that is no object, an id
+ * that is no action id, or a status this version does not know, says that
+ * the answer cannot be read, never that a reboot was accepted. An action
+ * that failed at once says so; the service keeps it for a minute only, so
+ * its id is not kept, and a new one ends what the page held of an earlier
+ * reboot, which the service no longer answers for.
  * Otherwise the service answers every request for the server within five
  * minutes with the same action, so an id the page already holds for the
  * server is the reboot it was told of earlier, not a new one, and keeps what
  * the page read of it. A new action replaces it.
  */
 export function acceptedSaid(
-  answer: { readonly action_id: unknown; readonly status: unknown },
+  answer: unknown,
   held: Held | undefined,
 ): { readonly said: RebootSaid; readonly keep: Held | undefined } {
   const said = (sentence: AdminMessageId, alert: boolean): RebootSaid => ({
@@ -84,11 +91,16 @@ export function acceptedSaid(
     retryAt: null,
     readMe: false,
   });
-  const { action_id: id, status } = answer;
+  const [id, status] = [member(answer, "action_id"), member(answer, "status")];
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0 || !STATUSES.includes(status)) {
     return { said: said("infra.reboot.unreadable", true), keep: held };
   }
-  if (status === "error") return { said: said("infra.reboot.failed", true), keep: held };
+  if (status === "error") {
+    return {
+      said: said("infra.reboot.failed", true),
+      keep: id === held?.action ? held : undefined,
+    };
+  }
   if (id === held?.action) return { said: said("infra.reboot.repeat", false), keep: held };
   return { said: said("infra.reboot.accepted", false), keep: { action: id, end: null } };
 }
@@ -126,17 +138,14 @@ const ERROR_CODE = /^[a-z0-9_]{1,64}$/;
 
 /**
  * What a read of the reboot `action` says. The client does not check the
- * answer against the schema: an answer about another action, a status this
+ * answer against the schema: one that is no object, an answer about another action, a status this
  * version does not know, or a code of another form says that the page
  * cannot show it. `running` may be the service's kept answer of up to a
  * minute ago, and its sentence says so.
  */
-export function endSaid(
-  answer: { readonly action_id: unknown; readonly status: unknown; readonly error_code?: unknown },
-  action: number,
-): RebootSaid {
-  const { status, error_code: code } = answer;
-  if (answer.action_id !== action) return alertSaid("infra.reboot.end.unreadable");
+export function endSaid(answer: unknown, action: number): RebootSaid {
+  const [status, code] = [member(answer, "status"), member(answer, "error_code")];
+  if (member(answer, "action_id") !== action) return alertSaid("infra.reboot.end.unreadable");
   switch (status) {
     case "running":
     case "success":

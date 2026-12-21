@@ -201,7 +201,8 @@ function Reboot({
     if (answer.ok) {
       const accepted = acceptedSaid(answer.data, held.get(server.id));
       said = accepted.said;
-      if (accepted.keep !== undefined) held.set(server.id, accepted.keep);
+      if (accepted.keep === undefined) held.delete(server.id);
+      else held.set(server.id, accepted.keep);
     } else {
       said = refusedSaid(answer.error);
     }
