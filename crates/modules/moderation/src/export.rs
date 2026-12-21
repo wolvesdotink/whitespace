@@ -7,7 +7,7 @@ use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, ExportError, ExportFuture,
     ExportSink, Subscription,
 };
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::AccountId;
 
 use crate::error::{Failure, loggable};
 use crate::store;
@@ -37,21 +37,23 @@ async fn write(
         let page = store::export_page(conn, account, &after)
             .await
             .map_err(export_error)?;
-        for (row, post_id) in &page {
+        for (row, content) in &page {
             let report = store::case_report(row.clone()).map_err(export_error)?;
-            let post_id = ContentId::from_bytes(post_id)
-                .map_err(|_| ExportError::Internal("a stored post id does not parse"))?;
             let (name, email) = report.contact.unzip();
-            let data = json!({
+            let mut data = json!({
                 "report_id": crate::hex(&row.0),
                 "received_at": report.received_at,
-                "post_id": post_id.to_text(),
+                "post_id": content.post_id.to_text(),
                 "category": report.category,
                 "ground": report.ground,
                 "explanation": report.explanation,
                 "name": name,
                 "email": email,
             });
+            // A report of a post keeps the record it had before comments.
+            if let (Some(comment_id), Some(fields)) = (content.comment_id, data.as_object_mut()) {
+                fields.insert("comment_id".to_owned(), comment_id.to_text().into());
+            }
             sink.record("report", &data).await?;
         }
         match page.last() {

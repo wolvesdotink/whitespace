@@ -56,13 +56,18 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Staff, routes!(decide_complaint)))
 }
 
-/// A report of a post.
+/// A report of a post, or of a comment under a post.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewReport {
     /// The post id, 66 lowercase hex digits, as the posts routes name a
-    /// post.
+    /// post: the post reported, or the post the reported comment stands
+    /// under.
     pub post_id: String,
+    /// For a report of a comment only: the comment id, 66 lowercase hex
+    /// digits, as the comments routes name a comment.
+    #[serde(default)]
+    pub comment_id: Option<String>,
     /// What the report says is wrong.
     pub category: Category,
     /// Whether the reporter holds the post to be illegal or against the
@@ -101,11 +106,16 @@ pub struct ReportReceived {
 pub struct ContentRef {
     /// What kind of content.
     pub kind: ContentKind,
-    /// The account id of the post's author, 32 lowercase hex digits.
+    /// The account id of the post's author, or of the comment's writer, 32
+    /// lowercase hex digits.
     pub author: String,
-    /// The post id, 66 lowercase hex digits. Read the post through
-    /// `GET /posts/{post_id}`.
+    /// The post id, 66 lowercase hex digits: the post, or the post the
+    /// comment stands under. Read the post through `GET /posts/{post_id}`
+    /// and its comments through `GET /comments/by-post/{post_id}`.
     pub post_id: String,
+    /// For a comment only: the comment id, 66 lowercase hex digits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment_id: Option<String>,
 }
 
 /// An open case as the queue lists it.
@@ -498,8 +508,13 @@ pub struct OwnReport {
     pub report_id: String,
     /// When the hub received the report, in seconds since the Unix epoch.
     pub received_at: i64,
-    /// The post id the report named, 66 lowercase hex digits.
+    /// The post id the report named, 66 lowercase hex digits, or for a
+    /// report of a comment the post the comment stands under.
     pub post_id: String,
+    /// For a report of a comment only: the comment id, 66 lowercase hex
+    /// digits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment_id: Option<String>,
     /// The decision of the report's case, or null while the case is open.
     pub decision: Option<OwnReportDecision>,
 }
@@ -507,8 +522,13 @@ pub struct OwnReport {
 /// A page of the caller's reports.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OwnReportList {
-    /// Newest first. At most 50.
+    /// The reports of posts, newest first.
     pub reports: Vec<OwnReport>,
+    /// The reports of comments, newest first, each with `comment_id`.
+    /// Apart from `reports`, so that a client that knows only reports of
+    /// posts shows none of them as a report of a post. The two lists
+    /// together hold at most 50, and the cursor follows the last of both.
+    pub comment_reports: Vec<OwnReport>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
@@ -576,6 +596,11 @@ fn email_form(text: &str) -> bool {
 fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
     let post_id = ContentId::from_text(&body.post_id)
         .map_err(|_| malformed("post_id is 66 lowercase hex digits."))?;
+    let comment_id = body
+        .comment_id
+        .map(|id| ContentId::from_text(&id))
+        .transpose()
+        .map_err(|_| malformed("comment_id is 66 lowercase hex digits."))?;
     if !bounded(&body.explanation, EXPLANATION_MAX_CHARS) {
         return Err(Failure::invalid(
             "/explanation",
@@ -631,6 +656,7 @@ fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
     };
     Ok(store::Report {
         post_id,
+        comment_id,
         category: body.category,
         ground: body.ground,
         explanation: body.explanation,
@@ -775,16 +801,16 @@ fn wired<'a, T: ?Sized>(found: Option<&'a T>, what: &'static str) -> Result<&'a 
 
 const PROBLEM: &str = "application/problem+json";
 
-/// Report a post.
+/// Report a post or a comment.
 ///
-/// The signed-in caller tells the platform that a published post is
-/// illegal or breaks the guideline. A report of illegal content is a
+/// The signed-in caller tells the platform that a published post, or a
+/// comment others can see under it, is illegal or breaks the guideline. A report of illegal content is a
 /// notice of article 16 of the Digital Services Act: it states good faith
 /// and, outside child sexual abuse material, gives the reporter's name and
-/// email address. The report opens a case for the post, or joins the
-/// post's open case. The answer is the reporter's confirmation. Reporting
-/// the same post again while its case is open answers the first report
-/// and changes nothing. Nobody but staff who moderate learns of a report.
+/// email address. The report opens a case for the post or the comment, or
+/// joins its open case. The answer is the reporter's confirmation.
+/// Reporting the same content again while its case is open answers the
+/// first report and changes nothing. Nobody but staff who moderate learns of a report.
 #[utoipa::path(
     post,
     path = "/reports",
@@ -793,10 +819,10 @@ const PROBLEM: &str = "application/problem+json";
     security(("whitespace_signature" = [])),
     responses(
         (status = 201, description = "The hub took the report now.", body = ReportReceived),
-        (status = 200, description = "The caller reported this post in its open case before: the first report, unchanged.", body = ReportReceived),
-        (status = 400, description = "`malformed`: the body is not JSON of this shape, names an unknown category or ground, or the post id does not parse. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 200, description = "The caller reported this content in its open case before: the first report, unchanged.", body = ReportReceived),
+        (status = 400, description = "`malformed`: the body is not JSON of this shape, names an unknown category or ground, or the post id or comment id does not parse. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`post_not_found`: no published post has this id.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post.", body = Problem, content_type = PROBLEM),
         (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_report`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; good faith is missing or false on an illegal report, or given on another; a name and email address are missing or malformed on an illegal report outside child sexual abuse, or given on another.", body = Problem, content_type = PROBLEM),
     ),
@@ -809,16 +835,15 @@ async fn post_report(
         return Err(malformed("This route takes no query."));
     }
     let report = parse_report(signed.json()?)?;
-    let posts = wired(state.published_posts(), "the app has no published posts")?;
-    let standing = wired(state.account_standing(), "the app has no account standing")?;
-    let outcome = store::report(
-        state.pool(),
-        posts,
-        standing,
-        &signed.caller().account(),
-        &report,
-    )
-    .await?;
+    let with = store::Reporting {
+        posts: wired(state.published_posts(), "the app has no published posts")?,
+        comments: wired(
+            state.published_comments(),
+            "the app has no published comments",
+        )?,
+        standing: wired(state.account_standing(), "the app has no account standing")?,
+    };
+    let outcome = store::report(state.pool(), with, &signed.caller().account(), &report).await?;
     Ok(match outcome {
         Written::New(new) => (StatusCode::CREATED, Json(received(new))).into_response(),
         Written::Existing(old) => (StatusCode::OK, Json(received(old))).into_response(),
@@ -846,9 +871,10 @@ fn read_cursor(value: &[u8]) -> Result<Position, Failure> {
 
 fn content_ref(content: &store::Content) -> ContentRef {
     ContentRef {
-        kind: content.kind,
+        kind: content.kind(),
         author: hex(content.author.as_bytes()),
         post_id: content.post_id.to_text(),
+        comment_id: content.comment_id.map(|id| id.to_text()),
     }
 }
 
@@ -1007,7 +1033,7 @@ fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Fai
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`case_closed`: a moderator decided this case before, other than this.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content. `removal_not_built`: a removal of a comment, which this version cannot make; nothing changes.", body = Problem, content_type = PROBLEM),
     ),
 )]
 async fn decide_case(
@@ -1139,7 +1165,8 @@ fn own_report_view(report: store::OwnReport) -> OwnReport {
     OwnReport {
         report_id: hex(&report.received.report_id),
         received_at: report.received.received_at,
-        post_id: report.post_id.to_text(),
+        post_id: report.content.post_id.to_text(),
+        comment_id: report.content.comment_id.map(|id| id.to_text()),
         decision: report.decision.map(|decision| {
             let (outcome, ground) = verdict_columns(decision.verdict);
             OwnReportDecision {
@@ -1174,6 +1201,8 @@ fn verdict_columns(verdict: Verdict) -> (Outcome, Option<Ground>) {
 ///
 /// Each report the caller sent, newest first, with its id and the time
 /// the hub received it, as the confirmation gave them, the post it named,
+/// or the comment and the post it stands under, the reports of comments
+/// in a list of their own,
 /// and the decision of its case once a moderator decided it: when, no
 /// action or removed, for a removal whether as illegal or as against the
 /// guideline, that a person decided, and whether the platform takes a
@@ -1201,8 +1230,13 @@ async fn list_own_reports(
     let next_cursor = next_time_cursor(&page, |last| {
         (last.received.received_at, last.received.report_id)
     });
+    let (comment_reports, reports) = page
+        .into_iter()
+        .map(own_report_view)
+        .partition(|report| report.comment_id.is_some());
     Ok(Json(OwnReportList {
-        reports: page.into_iter().map(own_report_view).collect(),
+        reports,
+        comment_reports,
         next_cursor,
     }))
 }
@@ -1383,7 +1417,7 @@ async fn list_complaints(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`complaint_not_found`: no complaint has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed. `removal_not_built`: `reversed` on a reporter's complaint against no action on a comment, which would remove the comment; nothing changes.", body = Problem, content_type = PROBLEM),
         (status = 503, description = "`busy`: the post's open case changed on every attempt; ask again after `Retry-After`.", body = Problem, content_type = PROBLEM),
     ),
 )]

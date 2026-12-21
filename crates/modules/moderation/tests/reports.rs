@@ -19,7 +19,8 @@
 //! - Published posts are rows of `test_posts.posts`, which a report
 //!   locks shared and a withholding exclusively, as the post id lock of
 //!   the posts module; a withheld post has `withheld_by`, which lifting
-//!   the case's withholding clears. Deleted accounts
+//!   the case's withholding clears. Published comments are rows of
+//!   `test_comments.comments`. Deleted accounts
 //!   are rows of `test_identity.deleted`, and a report takes the
 //!   reporter's standing as a shared advisory lock.
 //!
@@ -34,9 +35,10 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, LookupFuture, MediaDelisting, ModuleRegistry, Problem,
-    PublishedPosts, RequestVerifier, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
-    StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, Caller, CommentOf, LookupFuture, MediaDelisting, ModuleRegistry,
+    Problem, PublishedComments, PublishedPosts, RequestVerifier, StaffCaller, StaffId, StaffLog,
+    StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Standing,
+    UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -54,6 +56,9 @@ const TEST_SCHEMA: &str = "
     CREATE SCHEMA test_posts;
     CREATE TABLE test_posts.posts (
         post_id bytea PRIMARY KEY, account bytea NOT NULL, withheld_by bytea);
+    CREATE SCHEMA test_comments;
+    CREATE TABLE test_comments.comments (
+        comment_id bytea PRIMARY KEY, post_id bytea NOT NULL, account bytea NOT NULL);
     CREATE SCHEMA test_identity;
     CREATE TABLE test_identity.deleted (account bytea PRIMARY KEY);
     CREATE SCHEMA test_media;
@@ -223,6 +228,31 @@ impl PublishedPosts for Posts {
     }
 }
 
+struct Comments;
+
+impl PublishedComments for Comments {
+    fn published_comment<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<CommentOf>> {
+        Box::pin(async move {
+            let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+                "SELECT account, post_id FROM test_comments.comments WHERE comment_id = $1",
+            )
+            .bind(&comment_id.to_bytes()[..])
+            .fetch_optional(conn)
+            .await?;
+            Ok(row.and_then(|(account, post_id)| {
+                Some(CommentOf {
+                    writer: AccountId::from_bytes(<[u8; 16]>::try_from(account).ok()?),
+                    post_id: ContentId::from_bytes(&post_id).ok()?,
+                })
+            }))
+        })
+    }
+}
+
 /// Records each post whose media a decision lists, on the decision's
 /// connection.
 struct Delisting;
@@ -338,6 +368,7 @@ impl Site {
             .with_staff_verifier(Staff)
             .with_staff_log(Log)
             .with_published_posts(Posts)
+            .with_published_comments(Comments)
             .with_media_delisting(Delisting)
             .with_account_standing(Standings);
         let (router, _) = registry.router().split_for_parts();
@@ -356,6 +387,21 @@ impl Site {
             .execute(&self.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Publishes the comment `seed` of `writer` under `post_id`.
+    async fn comment(&self, seed: &str, post_id: ContentId, writer: AccountId) -> ContentId {
+        let comment_id = post(seed);
+        sqlx::query(
+            "INSERT INTO test_comments.comments (comment_id, post_id, account) VALUES ($1, $2, $3)",
+        )
+        .bind(&comment_id.to_bytes()[..])
+        .bind(&post_id.to_bytes()[..])
+        .bind(&writer.as_bytes()[..])
+        .execute(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        comment_id
     }
 
     async fn send(
@@ -480,6 +526,12 @@ fn guideline(post_id: ContentId) -> Value {
            "explanation": "Sells the same thing ten times a day."})
 }
 
+/// A report of the comment `comment_id` under `post_id`.
+fn of_comment(mut body: Value, comment_id: ContentId) -> Value {
+    body["comment_id"] = json!(comment_id.to_text());
+    body
+}
+
 fn illegal(post_id: ContentId) -> Value {
     json!({"post_id": post_id.to_text(), "category": "hate", "ground": "illegal",
            "explanation": "Calls for violence against a group.", "good_faith": true,
@@ -581,6 +633,13 @@ async fn a_report_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPool)
         (
             "post id not hex",
             with(json!({"post_id": "zz"})),
+            StatusCode::BAD_REQUEST,
+            Some("malformed"),
+            None,
+        ),
+        (
+            "comment id not hex",
+            with(json!({"comment_id": "zz"})),
             StatusCode::BAD_REQUEST,
             Some("malformed"),
             None,
@@ -2468,4 +2527,195 @@ async fn a_reversal_removes_the_post_once_whatever_became_of_it_meanwhile(pool: 
         ["reported again", "removed by a later case"].map(|p| post(p).to_bytes().to_vec());
     expected.sort();
     assert_eq!(delisted, expected);
+}
+
+/// The first page of `by`'s own reports, as the route answers it.
+async fn own_reports(site: &Site, by: AccountId) -> Value {
+    let signature = format!("test {}", hex(by.as_bytes()));
+    let (status, page) = site
+        .send("GET", "/moderation/reports", &signature, Vec::new())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    page
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_report_of_a_comment_opens_a_case_the_staff_reads_name_with_its_post(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (author, writer, ada, bob) = (account(1), account(2), account(10), account(11));
+    let under = post("under");
+    site.publish(under, author).await;
+    let comment = site.comment("comment", under, writer).await;
+    let (status, first) = site
+        .report(ada, &of_comment(guideline(under), comment))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let (status, _) = site.report(bob, &of_comment(illegal(under), comment)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        site.report(ada, &of_comment(illegal(under), comment)).await,
+        (StatusCode::OK, first.clone())
+    );
+    let named = json!({"kind": "comment", "author": hex(writer.as_bytes()),
+                       "post_id": under.to_text(), "comment_id": comment.to_text()});
+    let queue = site.queue().await;
+    assert_eq!(queue.len(), 1, "{queue:?}");
+    assert_eq!(
+        (&queue[0]["content"], &queue[0]["report_count"]),
+        (&named, &json!(2))
+    );
+    let case_id = site.first_case().await;
+    let (_, case) = site
+        .staff_get(&format!("/moderation/cases/{case_id}"), "staff moderate")
+        .await;
+    assert_eq!(case["content"], named);
+    assert_eq!(case["reports"].as_array().map(Vec::len), Some(2));
+    // A report of the post itself opens a case of its own.
+    let (status, of_post) = site.report(ada, &guideline(under)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(site.queue().await.len(), 2);
+
+    let page = own_reports(&site, ada).await;
+    assert_eq!(page["reports"].as_array().map(Vec::len), Some(1));
+    assert_eq!(page["reports"][0]["report_id"], of_post["report_id"]);
+    assert_eq!(
+        page["comment_reports"],
+        json!([{"report_id": first["report_id"], "received_at": first["received_at"],
+                "post_id": under.to_text(), "comment_id": comment.to_text(),
+                "decision": null}])
+    );
+    let exported = export(&site, ada).await;
+    let named_in_export: Vec<&Value> = exported
+        .iter()
+        .map(|record| &record["data"]["comment_id"])
+        .collect();
+    assert!(
+        named_in_export.contains(&&json!(comment.to_text())),
+        "{exported:?}"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_comment_others_cannot_see_under_the_post_gets_one_answer(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (author, writer) = (account(1), account(2));
+    let (under, other, withheld, never) = (
+        post("under"),
+        post("other"),
+        post("withheld"),
+        post("never"),
+    );
+    let (gone_writer, gone_author) = (account(3), account(4));
+    let of_gone_author = post("of a deleted author");
+    for (post_id, by) in [
+        (under, author),
+        (other, author),
+        (withheld, author),
+        (of_gone_author, gone_author),
+    ] {
+        site.publish(post_id, by).await;
+    }
+    sqlx::query("UPDATE test_posts.posts SET withheld_by = $2 WHERE post_id = $1")
+        .bind(&withheld.to_bytes()[..])
+        .bind(&[7u8; 16][..])
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    for gone in [gone_writer, gone_author] {
+        sqlx::query("INSERT INTO test_identity.deleted (account) VALUES ($1)")
+            .bind(&gone.as_bytes()[..])
+            .execute(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    let shown = site.comment("shown", under, writer).await;
+    // A label, the post the report names, and the comment.
+    let cases = [
+        ("unknown comment", under, post("unknown")),
+        ("under another post", other, shown),
+        (
+            "post withheld",
+            withheld,
+            site.comment("w", withheld, writer).await,
+        ),
+        (
+            "post not published",
+            never,
+            site.comment("n", never, writer).await,
+        ),
+        (
+            "writer deleted",
+            under,
+            site.comment("g", under, gone_writer).await,
+        ),
+        (
+            "post's author deleted",
+            of_gone_author,
+            site.comment("a", of_gone_author, writer).await,
+        ),
+    ];
+    for (label, post_id, comment) in cases {
+        let (status, answer) = site
+            .report(account(10), &of_comment(guideline(post_id), comment))
+            .await;
+        assert_eq!(
+            (status, answer["code"].as_str()),
+            (StatusCode::NOT_FOUND, Some("comment_not_found")),
+            "{label}: {answer}"
+        );
+    }
+    assert_eq!(site.queue().await, Vec::<Value>::new());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_comment_case_closes_on_no_action_and_refuses_a_removal(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (under, ada) = (post("under"), account(10));
+    site.publish(under, account(1)).await;
+    let comment = site.comment("comment", under, account(2)).await;
+    let (_, report) = site
+        .report(ada, &of_comment(guideline(under), comment))
+        .await;
+    let case_id = site.first_case().await;
+    let (status, refused) = site.decide(&case_id, "staff moderate", &removal()).await;
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("removal_not_built")),
+        "{refused}"
+    );
+    assert_eq!(site.queue().await.len(), 1);
+    assert_eq!(site.logged().await, []);
+
+    let no_action = json!({"outcome": "no_action", "explanation": "Rude, not abusive."});
+    let (status, _) = site.decide(&case_id, "staff moderate", &no_action).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(site.queue().await, Vec::<Value>::new());
+    // Closed, the case answers a removal as any closed case does.
+    let (status, closed) = site.decide(&case_id, "staff moderate", &removal()).await;
+    assert_eq!(
+        (status, closed["code"].as_str()),
+        (StatusCode::CONFLICT, Some("case_closed")),
+        "{closed}"
+    );
+    let decision = &own_reports(&site, ada).await["comment_reports"][0]["decision"];
+    assert_eq!(
+        (&decision["outcome"], &decision["complaint"]),
+        (&json!("no_action"), &possible())
+    );
+
+    // A reversal of the reporter's complaint would remove the comment.
+    let complaint = json!({"report_id": report["report_id"], "explanation": "It is abusive."});
+    let (_, lodged) = site.complain(ada, &complaint).await;
+    let complaint_id = lodged["complaint_id"].as_str().unwrap_or_default();
+    let (status, refused) =
+        send_complaint_decision(&site, complaint_id, "staff moderate", &reversal_removing()).await;
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("removal_not_built")),
+        "{refused}"
+    );
+    assert_eq!(site.withheld(under).await, None);
+    assert_eq!(open_complaints(&site).await.len(), 1);
+    assert_eq!(site.logged().await.len(), 1);
+    assert_eq!(site.events().await, Vec::<Value>::new());
 }

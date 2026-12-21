@@ -16,7 +16,7 @@ use crate::name::{validate_handler_name, validate_module_name, validate_topic};
 use crate::record_signer::HubRecordSigner;
 use crate::records::{
     AccountStanding, FollowGraph, HubDirectory, KeyDirectory, KeyRecords, ManifestRecords,
-    ManifestUsers, MediaDelisting, PublishedPosts,
+    ManifestUsers, MediaDelisting, PublishedComments, PublishedPosts,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -49,6 +49,7 @@ pub struct AppState {
     manifest_records: Option<Arc<dyn ManifestRecords>>,
     manifest_users: Option<Arc<dyn ManifestUsers>>,
     published_posts: Option<Arc<dyn PublishedPosts>>,
+    published_comments: Option<Arc<dyn PublishedComments>>,
     media_delisting: Option<Arc<dyn MediaDelisting>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
     comment_reviewer: Option<Arc<dyn CommentReviewer>>,
@@ -74,6 +75,7 @@ impl AppState {
             manifest_records: None,
             manifest_users: None,
             published_posts: None,
+            published_comments: None,
             media_delisting: None,
             hub_directory: None,
             comment_reviewer: None,
@@ -159,6 +161,12 @@ impl AppState {
     /// Sets the source of published posts and their accounts.
     pub fn with_published_posts(mut self, posts: impl PublishedPosts) -> Self {
         self.published_posts = Some(Arc::new(posts));
+        self
+    }
+
+    /// Sets the source of published comments, their writers and posts.
+    pub fn with_published_comments(mut self, comments: impl PublishedComments) -> Self {
+        self.published_comments = Some(Arc::new(comments));
         self
     }
 
@@ -258,6 +266,11 @@ impl AppState {
         self.published_posts.as_deref()
     }
 
+    /// The source of published comments, if one is set.
+    pub fn published_comments(&self) -> Option<&dyn PublishedComments> {
+        self.published_comments.as_deref()
+    }
+
     /// The hub's delist list, if it is set.
     pub fn media_delisting(&self) -> Option<&dyn MediaDelisting> {
         self.media_delisting.as_deref()
@@ -296,6 +309,7 @@ impl fmt::Debug for AppState {
             .field("manifest_records", &self.manifest_records.is_some())
             .field("manifest_users", &self.manifest_users.is_some())
             .field("published_posts", &self.published_posts.is_some())
+            .field("published_comments", &self.published_comments.is_some())
             .field("media_delisting", &self.media_delisting.is_some())
             .field("hub_directory", &self.hub_directory.is_some())
             .field("comment_reviewer", &self.comment_reviewer.is_some())
