@@ -1,9 +1,10 @@
 // One published post read by its id through the public route and verified
-// as posts protocol section 11 says, for a reader that knows the post id
-// and its author, such as the admin app reading the post a case names.
+// as posts protocol section 11 says, for a reader that knows the post id,
+// such as the admin app reading the post a case names or the post a
+// reported comment stands under.
 
 import { type ApiClient, type ApiError, ApiProblem } from "@whitespace/api-client";
-import { fromBase64, fromHex } from "./bytes.ts";
+import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
 import type { VerifiedPost, ViewerState } from "./core.ts";
 
 /** What `readPost` found. */
@@ -24,9 +25,14 @@ export type PostRead =
   | { readonly kind: "unverified" }
   | { readonly kind: "failed"; readonly error: ApiError };
 
+/** The structure type of a post envelope (posts protocol section 6.2). */
+const POST_TYPE = 32;
+
 /**
  * Reads the post `postId` of `author` (hex) with `GET /posts/{post_id}`,
- * pins the author's root key in `viewer` from the hub's signed statement
+ * or, with `author` null, of the account the post names, which the post's
+ * signature and the hub's publication record must then both bind; pins
+ * the author's root key in `viewer` from the hub's signed statement
  * (`GET /directory/accounts/{account}/root-key`) unless it is pinned, and
  * verifies the post with the directory answers served beside it. A
  * certificate or a statement that does not verify adds nothing, and the
@@ -36,10 +42,10 @@ export async function readPost(options: {
   readonly client: ApiClient;
   readonly viewer: ViewerState;
   readonly postId: string;
-  readonly author: string;
+  readonly author: string | null;
   readonly signal?: AbortSignal;
 }): Promise<PostRead> {
-  const { client, viewer, postId, author } = options;
+  const { client, viewer, postId } = options;
   const signal = options.signal === undefined ? {} : { signal: options.signal };
   const answer = await client.get("/posts/{post_id}", { path: { post_id: postId }, ...signal });
   if (!answer.ok) {
@@ -56,6 +62,8 @@ export async function readPost(options: {
     }
   }
   try {
+    const author = options.author ?? claimedAccount(fromBase64(view.post), POST_TYPE);
+    if (author === null) return { kind: "unverified" };
     const account = fromHex(author);
     if (viewer.pinnedRootKey(account) === null) {
       const statement = await client.get("/directory/accounts/{account}/root-key", {

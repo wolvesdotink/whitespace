@@ -4,6 +4,7 @@ import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
 import {
   type CaseSummary,
+  type ContentRef,
   caseRow,
   type Decision,
   plain,
@@ -13,10 +14,11 @@ import {
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en });
 
-function summary(report_count: number, illegal: boolean): CaseSummary {
+function summary(report_count: number, illegal: boolean, kind = "post"): CaseSummary {
+  const comment_id = kind === "comment" ? "02".repeat(33) : null;
   return {
     case_id: "9a3e8d7b41c2a6e0f1d2c3b4a5965f0c",
-    content: { kind: "post", author: "5f".repeat(16), post_id: "01".repeat(33) },
+    content: { author: "5f".repeat(16), post_id: "01".repeat(33), comment_id, kind } as ContentRef,
     opened_at: 1767225600,
     report_count,
     illegal,
@@ -24,17 +26,35 @@ function summary(report_count: number, illegal: boolean): CaseSummary {
 }
 
 test.each([
-  ["one report on the guideline", summary(1, false), "Opened Jan 1, 2026, 12:00 AM. 1 report."],
-  ["two reports on the guideline", summary(2, false), "Opened Jan 1, 2026, 12:00 AM. 2 reports."],
+  [
+    "one report on the guideline",
+    summary(1, false),
+    "Post. Opened Jan 1, 2026, 12:00 AM. 1 report.",
+  ],
+  [
+    "two reports on the guideline",
+    summary(2, false),
+    "Post. Opened Jan 1, 2026, 12:00 AM. 2 reports.",
+  ],
   [
     "one illegal report",
     summary(1, true),
-    "Opened Jan 1, 2026, 12:00 AM. 1 report, which says illegal.",
+    "Post. Opened Jan 1, 2026, 12:00 AM. 1 report, which says illegal.",
   ],
   [
     "three reports, one illegal",
     summary(3, true),
-    "Opened Jan 1, 2026, 12:00 AM. 3 reports, at least one says illegal.",
+    "Post. Opened Jan 1, 2026, 12:00 AM. 3 reports, at least one says illegal.",
+  ],
+  [
+    "a report of a comment",
+    summary(1, false, "comment"),
+    "Comment. Opened Jan 1, 2026, 12:00 AM. 1 report.",
+  ],
+  [
+    "a report of a kind this version does not know",
+    summary(1, false, "profile"),
+    "Of a kind this version cannot show. Opened Jan 1, 2026, 12:00 AM. 1 report.",
   ],
 ])("the queue's row of a case with %s says what the queue knows", (_, row, expected) => {
   expect(caseRow(intl, row)).toBe(expected);

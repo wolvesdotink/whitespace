@@ -103,6 +103,7 @@ export function ComplaintForm({
         name={name}
       />
       {reversal === "not_built" && <Text variant="caption">{t("complaint.reporter_only")}</Text>}
+      {reversal === "comment" && <Text variant="caption">{t("complaint.comment_only")}</Text>}
       {reversal === "repeat" && <Text variant="caption">{t("complaint.repeat")}</Text>}
       {outcome === "reversed" && reversal === "remove" && (
         <>
