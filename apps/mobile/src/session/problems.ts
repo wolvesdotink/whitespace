@@ -133,6 +133,17 @@ export type Problem =
   | { readonly kind: "post_text"; readonly code: PostTextCode }
   /** The text of a comment breaks a rule of the comments protocol. */
   | { readonly kind: "comment_text"; readonly code: CommentTextCode }
+  /**
+   * The hub refused a complaint's explanation (422 `invalid_complaint`,
+   * pointer `/explanation`, moderation protocol section 8.1).
+   */
+  | { readonly kind: "complaint_text" }
+  /**
+   * The hub takes no complaint from this account about the decision the
+   * complaint named (404 `decision_not_found`): it is gone for this
+   * account, or never was its to contest.
+   */
+  | { readonly kind: "decision_gone" }
   /** The text of a story breaks a rule of the posts protocol, which stories take on. */
   | { readonly kind: "story_text"; readonly code: PostTextCode }
   /**
@@ -191,8 +202,9 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  * - `post`: the publication of a post, `PUT /posts/{post_id}`, signed.
  * - `comment`: the sending of a comment, `PUT /comments/{comment_id}`, signed.
  * - `story`: the publication of a story, `PUT /stories/{story_id}`, signed.
+ * - `complaint`: a complaint, `POST /moderation/complaints`, signed.
  */
-export type ProblemContext = "signed" | "creation" | "post" | "comment" | "story";
+export type ProblemContext = "signed" | "creation" | "post" | "comment" | "story" | "complaint";
 
 function isFieldCode(code: string): code is FieldCode {
   return FIELD_CODES.some((known) => known === code);
@@ -231,7 +243,16 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         const soon = retryAt !== undefined && retryAt - Date.now() / 1000 <= 86_400;
         return { kind: "rate_limited", ...(soon && { retryAt }) };
       }
-      if (context === "signed" && error.status === 401 && code === "wrong_signer") {
+      if (context === "complaint") {
+        if (error.status === 422 && code === "invalid_complaint" && data.pointer === "/explanation")
+          return { kind: "complaint_text" };
+        if (error.status === 404 && code === "decision_not_found") return { kind: "decision_gone" };
+      }
+      if (
+        (context === "signed" || context === "complaint") &&
+        error.status === 401 &&
+        code === "wrong_signer"
+      ) {
         return { kind: "device_not_accepted" };
       }
       if (context === "post") {
@@ -382,6 +403,10 @@ export function messageOf(problem: Problem): {
       return storyTextMessage(problem.code);
     case "story_stale":
       return { id: "storyWriter.error.stale" };
+    case "complaint_text":
+      return { id: "complaint.error.text" };
+    case "decision_gone":
+      return { id: "complaint.error.gone" };
     case "too_many_waiting":
       return { id: "comments.error.tooManyWaiting" };
     case "costs_unreadable":
