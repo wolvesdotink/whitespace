@@ -126,7 +126,12 @@ export function retryAt(error: ApiError): number | null {
   if (error.kind !== "problem") return null;
   const code = knownCode(error, opsProblemCodes);
   if (code === null || code === "token_refused") return null;
-  const { headers } = error.read();
+  return retryAfter(error);
+}
+
+/** The service's `Date` plus `Retry-After` of `problem`, or `null` without both. */
+export function retryAfter(problem: ApiProblem): number | null {
+  const { headers } = problem.read();
   const after = headers.get("Retry-After") ?? "";
   const date = Date.parse(headers.get("Date") ?? "");
   if (!/^\d{1,9}$/.test(after) || Number.isNaN(date)) return null;

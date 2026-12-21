@@ -7,7 +7,15 @@ import {
 } from "@whitespace/api-client";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
-import { acceptedSaid, rebootable, rebootQuestion, refusedSaid } from "../infra/reboot";
+import {
+  acceptedSaid,
+  endRefusedSaid,
+  endSaid,
+  type Held,
+  rebootable,
+  rebootQuestion,
+  refusedSaid,
+} from "../infra/reboot";
 import {
   type InfraRefusal,
   infraRefusalOf,
@@ -105,13 +113,15 @@ test.each([
   expect(rebootQuestion(intl.de, server("example", role)).startsWith(de)).toBe(true);
 });
 
-test.each<[string, unknown, unknown, number | undefined, string, number | undefined]>([
-  ["a first answer", 13, "running", undefined, "infra.reboot.accepted", 13],
-  ["the same action again", 13, "running", 13, "infra.reboot.repeat", 13],
-  ["another action", 14, "success", 13, "infra.reboot.accepted", 14],
-  ["an action that failed at once", 14, "error", 13, "infra.reboot.failed", 13],
+const read: Held = { action: 13, end: endSaid({ action_id: 13, status: "success" }, 13) };
+
+test.each<[string, unknown, unknown, Held | undefined, string, Held | undefined]>([
+  ["a first answer", 13, "running", undefined, "infra.reboot.accepted", { action: 13, end: null }],
+  ["the same action again", 13, "running", read, "infra.reboot.repeat", read],
+  ["another action", 14, "success", read, "infra.reboot.accepted", { action: 14, end: null }],
+  ["an action that failed at once", 14, "error", read, "infra.reboot.failed", read],
   ["no action id", undefined, "running", undefined, "infra.reboot.unreadable", undefined],
-  ["a status it does not know", 14, "paused", 13, "infra.reboot.unreadable", 13],
+  ["a status it does not know", 14, "paused", read, "infra.reboot.unreadable", read],
 ])(
   "a 202 with %s says what it holds and keeps the right action",
   (_, id, status, held, sentence, keep) => {
@@ -244,4 +254,134 @@ test.each<[string, ApiError, string, number | null]>([
 ])("a reboot refused with %s gets its sentence", (_, error, sentence, at) => {
   const said = refusedSaid(error);
   expect([said.sentence, said.retryAt, said.alert]).toEqual([sentence, at, true]);
+});
+
+test.each<[string, Record<string, unknown>, string, boolean, string | undefined]>([
+  ["running", { status: "running" }, "infra.reboot.end.running", false, undefined],
+  ["success", { status: "success" }, "infra.reboot.end.success", false, undefined],
+  [
+    "error with a code",
+    { status: "error", error_code: "action_failed" },
+    "infra.reboot.end.error",
+    true,
+    "action_failed",
+  ],
+  [
+    "error without a code",
+    { status: "error", error_code: null },
+    "infra.reboot.end.error_uncoded",
+    true,
+    undefined,
+  ],
+  [
+    "error with a code of another form",
+    { status: "error", error_code: "<b>failed</b>" },
+    "infra.reboot.end.unreadable",
+    true,
+    undefined,
+  ],
+  ["unrecognised", { status: "unrecognised" }, "infra.reboot.end.unrecognised", true, undefined],
+  [
+    "a status it does not know",
+    { status: "paused" },
+    "infra.reboot.end.unreadable",
+    true,
+    undefined,
+  ],
+  [
+    "another action",
+    { status: "success", action_id: 14 },
+    "infra.reboot.end.unreadable",
+    true,
+    undefined,
+  ],
+])("a read of the reboot that answers %s says so", (_, answer, sentence, alert, code) => {
+  const said = endSaid({ action_id: 13, status: undefined, ...answer }, 13);
+  expect([said.sentence, said.alert, said.code]).toEqual([sentence, alert, code]);
+  if (code !== undefined) {
+    expect(intl.en.formatMessage({ id: "infra.reboot.end.error" }, { code })).toContain(code);
+    expect(intl.de.formatMessage({ id: "infra.reboot.end.error" }, { code })).toContain(code);
+  }
+});
+
+test.each<[string, ApiError, string, number | null, boolean]>([
+  [
+    "action_not_found",
+    problem(404, "action_not_found"),
+    "infra.reboot.end.action_not_found",
+    null,
+    false,
+  ],
+  [
+    "read_too_soon",
+    problem(429, "read_too_soon", waits),
+    "infra.reboot.end.read_too_soon",
+    LATER,
+    false,
+  ],
+  [
+    "read_too_soon without its Date",
+    problem(429, "read_too_soon", { "retry-after": "42" }),
+    "infra.reboot.end.read_too_soon",
+    null,
+    false,
+  ],
+  [
+    "token_refused",
+    problem(502, "token_refused", waits),
+    "infra.refusal.token_refused",
+    null,
+    false,
+  ],
+  [
+    "provider_rate_limited",
+    problem(502, "provider_rate_limited", waits),
+    "infra.refusal.provider_rate_limited",
+    LATER,
+    false,
+  ],
+  [
+    "provider_unavailable",
+    problem(502, "provider_unavailable", waits),
+    "infra.refusal.provider_unavailable",
+    LATER,
+    false,
+  ],
+  [
+    "provider_answer_unusable",
+    problem(502, "provider_answer_unusable", waits),
+    "infra.refusal.provider_answer_unusable",
+    LATER,
+    false,
+  ],
+  [
+    "missing_permission",
+    problem(403, "missing_permission"),
+    "refusal.missing_permission",
+    null,
+    true,
+  ],
+  [
+    "a code this app does not know",
+    problem(502, "from_a_newer_service"),
+    "infra.reboot.end.unreadable",
+    null,
+    false,
+  ],
+  ["no answer", new ApiNetworkError(false), "infra.reboot.end.lost", null, false],
+  [
+    "a gateway's page",
+    new ApiResponseError(504, "not_a_problem", new Headers()),
+    "infra.reboot.end.lost",
+    null,
+    false,
+  ],
+])("a read of the reboot refused with %s gets its sentence", (_, error, sentence, at, readMe) => {
+  const said = endRefusedSaid(error);
+  expect([said.sentence, said.retryAt, said.alert, said.readMe]).toEqual([
+    sentence,
+    at,
+    true,
+    readMe,
+  ]);
 });
