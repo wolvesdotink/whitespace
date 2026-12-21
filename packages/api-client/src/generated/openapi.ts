@@ -963,12 +963,18 @@ export interface paths {
          *     the complainant reads. Reversing the author's complaint against a
          *     removal serves the post again from the answer on, where it was served
          *     before; media the removal delisted stays delisted, and a post its
-         *     author deleted while it was withheld is deleted instead. A reporter's
-         *     complaint can only be upheld in this version. The case and its
-         *     decision stay as they are. Each decision writes an entry
-         *     `complaint_decide` to the staff log. The same moderator sending the
-         *     same decision again gets the first, unchanged; any other decision of a
-         *     decided complaint is refused.
+         *     author deleted while it was withheld is deleted instead. Reversing a
+         *     reporter's complaint against no action removes the post with the
+         *     `removal` it names, as a decision of a case removes it: it decides the
+         *     post's open case, or a new case closed at once, whose id the answer
+         *     gives; the author reads its statement of reasons and can complain
+         *     about it. A later reversal of another complaint against the same
+         *     decision names no removal and makes none. A reporter's complaint
+         *     against a removal can only be upheld in this version. The contested
+         *     case and its decision stay as they are. Each decision writes an entry
+         *     `complaint_decide` to the staff log, after the entries of the removal's
+         *     decision. The same moderator sending the same decision again gets the
+         *     first, unchanged; any other decision of a decided complaint is refused.
          */
         post: operations["decide_complaint"];
         delete?: never;
@@ -2061,6 +2067,12 @@ export interface components {
             /** @description The moderator's reasons for the complainant. */
             reasons: string;
             /**
+             * @description For a reversal of a reporter's complaint that removed the post: the
+             *     case whose decision is the removal, 32 lowercase hex digits;
+             *     otherwise null.
+             */
+            removal_case_id?: string | null;
+            /**
              * @description Whether that moderator also made the decision the complaint
              *     contests. The hub does not refuse it; see the module README.
              */
@@ -2883,8 +2895,8 @@ export interface components {
          */
         NewComplaintDecision: {
             /**
-             * @description Whether the decision stands or is reversed. Only the author's
-             *     complaint can be reversed in this version.
+             * @description Whether the decision stands or is reversed. A reporter's complaint
+             *     against a removal cannot be reversed in this version.
              */
             outcome: components["schemas"]["ComplaintOutcome"];
             /**
@@ -2892,6 +2904,7 @@ export interface components {
              *     only white space, no control characters but line feed and tab.
              */
             reasons: string;
+            removal?: components["schemas"]["NewRemoval"] | null;
         };
         /**
          * @description A moderator's decision of a case: the facts of a statement of reasons
@@ -2963,6 +2976,30 @@ export interface components {
              *     32 of docs/protocol/posts.md, in base64url without padding.
              */
             post: string;
+        };
+        /**
+         * @description The removal a reversal of a reporter's complaint against no action
+         *     makes: what a decision of a case gives for `removed`.
+         */
+        NewRemoval: {
+            /**
+             * @description For the ground `illegal` only: delist every object of the post's
+             *     media, as a case's removal does. Absent means false.
+             */
+            delist_media?: boolean;
+            /**
+             * @description Why, in plain text, for the author, who reads it in the statement
+             *     of reasons: 1 to 2000 characters, not only white space, no control
+             *     characters but line feed and tab.
+             */
+            explanation: string;
+            ground?: components["schemas"]["Ground"] | null;
+            /**
+             * @description For the ground `illegal` only, and then required: the law the
+             *     content breaks, 1 to 200 characters on one line.
+             */
+            law?: string | null;
+            rule?: components["schemas"]["ReportCategory"] | null;
         };
         /** @description A report of a post. */
         NewReport: {
@@ -3185,6 +3222,7 @@ export interface components {
             ground?: components["schemas"]["Ground"] | null;
             /** @description What was decided. */
             outcome: components["schemas"]["Outcome"];
+            replaced_by?: components["schemas"]["ReplacingRemoval"] | null;
             /**
              * Format: int64
              * @description When a moderator reversed the decision on a complaint, in seconds
@@ -3473,6 +3511,24 @@ export interface components {
              *     since the Unix epoch. A retry gets the first receipt time.
              */
             received_at: number;
+        };
+        /** @description The removal that holds in place of a reversed decision of no action. */
+        ReplacingRemoval: {
+            /**
+             * Format: int64
+             * @description When the hub recorded the removal, in seconds since the Unix
+             *     epoch.
+             */
+            decided_at: number;
+            ground?: components["schemas"]["Ground"] | null;
+            /** @description What was decided: `removed`. */
+            outcome: components["schemas"]["Outcome"];
+            /**
+             * Format: int64
+             * @description When a moderator reversed the removal on the author's complaint, in
+             *     seconds since the Unix epoch, or null while it stands.
+             */
+            reversed_at?: number | null;
         };
         /**
          * @description What a report says is wrong with the content. A proposal the owner
@@ -6515,7 +6571,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: the reasons are empty, too long or hold control characters; `pointer` is `/reasons`. `reversal_not_built`: a reporter's complaint can only be upheld in this version. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: a reporter's complaint against a removal can only be upheld in this version. */
             422: {
                 headers: {
                     [name: string]: unknown;
