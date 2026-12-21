@@ -2,7 +2,13 @@
 
 Reads which servers a Hetzner Cloud project has. It is the first part of the service `ws-ops` that "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md) describes: `ws-ops` will hold the project's API token, and neither the hub nor a browser sees it. Nothing uses the crate yet.
 
-`Hetzner::new(Token::new(secret)?)?.servers().await` returns every server of the project, or an `Error`. Each call sends `GET /v1/servers?page=N&per_page=50` to `https://api.hetzner.cloud`, on a new connection per page, and follows `meta.pagination.next_page` until it is null. A next page that is not the page after, or more than `MAX_PAGES` pages, stops the call with an error, so a provider that answers "next" for ever cannot keep it in a loop.
+`Hetzner::new(Token::new(secret)?)?.servers().await` returns the project's servers by rising id, or an `Error`, never part of a list. Each call sends `GET /v1/servers?sort=id:asc&page=N&per_page=50` to `https://api.hetzner.cloud`, on a new connection per page, and follows `meta.pagination.next_page` until it is null. A next page that is not the page after, or more than `MAX_PAGES` pages, stops the call with an error, so a provider that answers "next" for ever cannot keep it in a loop.
+
+## A list that changes while it is read
+
+The API pages by page number and keeps no snapshot. A server deleted between the reads of two pages moves every later server up one place, and the one that moves onto the page already read is never seen; a server created in between can come back twice. So the client checks that the pages fit together: ids rise strictly across the whole list, and every page that gives `total_entries` gives the same number, which is the length of the list. A list that fails either check is `Error::Changed`, its own error and not `Malformed`, because reading again is the right answer to it; the caller decides whether and when, and the crate does not retry behind its back.
+
+What still slips through: with more than one page, a server deleted and another created between the reads of two pages leave the total as it was, and a server can be missing from the list. The API offers no way to close that. A project that fits on one page, as every project of the size `infra/` declares does, is read in one answer and is not affected.
 
 ## What a server holds
 

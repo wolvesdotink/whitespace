@@ -3,7 +3,7 @@
 //!
 //! # What leaves the service
 //!
-//! One `GET {base}/servers?page={n}&per_page=50` per page, on a new
+//! One `GET {base}/servers?sort=id:asc&page={n}&per_page=50` per page, on a new
 //! connection, with the [`Token`] in the `Authorization` header and nothing
 //! else of ours. The client follows no redirect, so the token reaches only
 //! the host of the base it was built with. With an `https` base it speaks
@@ -175,6 +175,11 @@ pub enum Error {
     /// The provider answered "next" past [`MAX_PAGES`].
     #[error("Hetzner's answer has more pages than the client reads")]
     TooManyPages,
+    /// The list changed between two pages: an id repeats or goes back, or
+    /// the count of servers differs from page to page or from the list.
+    /// Reading again is the answer.
+    #[error("the list of servers changed while it was read")]
+    Changed,
     /// The answer is not what the API documents, or holds a number out of
     /// range.
     #[error("Hetzner's answer is not what its API documents")]
@@ -322,19 +327,47 @@ impl Hetzner {
         })
     }
 
-    /// Every server of the project, in the provider's order, page by page.
+    /// The servers of the project, by rising id, page by page.
+    ///
+    /// The API keeps no snapshot between pages, so the client checks that
+    /// the pages fit together: ids rise strictly across the whole list, and
+    /// every page that gives `total_entries` gives the same number, which
+    /// is the length of the list. A list that fails either check is
+    /// [`Error::Changed`], and the caller may read again.
+    ///
+    /// What still slips through: with more than one page, a server deleted
+    /// and another created between the reads of two pages leave the total
+    /// as it was, and a server can be missing from the list; the API offers
+    /// no way to close that. A project that fits on one page is read in one
+    /// answer and is not affected.
     ///
     /// # Errors
     ///
-    /// An [`Error`] if any page fails: the list is all or nothing.
+    /// An [`Error`] if any page fails or the pages do not fit together; no
+    /// part of a list is returned.
     pub async fn servers(&self) -> Result<Vec<Server>, Error> {
         let pages = async {
-            let mut servers = Vec::new();
+            let mut servers: Vec<Server> = Vec::new();
+            let mut total = None;
             let mut page = 1;
             loop {
-                let (found, next) = self.page(page).await?;
-                servers.extend(found);
-                match next {
+                let found = self.page(page).await?;
+                for server in found.servers {
+                    if servers.last().is_some_and(|last| server.id <= last.id) {
+                        return Err(Error::Changed);
+                    }
+                    servers.push(server);
+                }
+                if let Some(count) = found.total {
+                    if total.is_some_and(|t| t != count) {
+                        return Err(Error::Changed);
+                    }
+                    total = Some(count);
+                }
+                match found.next {
+                    None if total.is_some_and(|t| u64::try_from(servers.len()) != Ok(t)) => {
+                        return Err(Error::Changed);
+                    }
                     None => return Ok(servers),
                     Some(_) if page >= MAX_PAGES => return Err(Error::TooManyPages),
                     Some(next) => page = next,
@@ -346,8 +379,8 @@ impl Hetzner {
             .unwrap_or(Err(Error::TimedOut))
     }
 
-    /// The servers of page `page` and the number of the next page, if any.
-    async fn page(&self, page: u32) -> Result<(Vec<Server>, Option<u32>), Error> {
+    /// Page `page`.
+    async fn page(&self, page: u32) -> Result<Found, Error> {
         let tcp = timeout(
             CONNECT_TIMEOUT,
             TcpStream::connect((self.host.as_str(), self.port)),
@@ -390,7 +423,7 @@ impl Hetzner {
         // The driver ends with this future, whatever ends it.
         let _driver = AbortOnDrop(tokio::spawn(connection));
         let request = Request::get(format!(
-            "{}/servers?page={page}&per_page={PER_PAGE}",
+            "{}/servers?sort=id:asc&page={page}&per_page={PER_PAGE}",
             self.prefix
         ))
         .header(header::HOST, self.authority.as_str())
@@ -466,6 +499,16 @@ struct Meta {
 struct Pagination {
     page: u32,
     next_page: Option<u32>,
+    total_entries: Option<u64>,
+}
+
+/// A page, read and checked on its own.
+struct Found {
+    servers: Vec<Server>,
+    /// The number of the next page, if any.
+    next: Option<u32>,
+    /// `total_entries`, if the provider gave it.
+    total: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -494,10 +537,9 @@ struct WireLocation {
     country: String,
 }
 
-/// The servers of page `page` and its next page. The next page must be
-/// the one after, so a provider cannot send the client back or keep it on
-/// one page.
-fn parse_page(body: &[u8], page: u32) -> Result<(Vec<Server>, Option<u32>), Error> {
+/// Page `page`. The next page must be the one after, so a provider cannot
+/// send the client back or keep it on one page.
+fn parse_page(body: &[u8], page: u32) -> Result<Found, Error> {
     let parsed: Page = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
     let after = page.checked_add(1);
     if parsed.meta.pagination.page != page
@@ -515,7 +557,11 @@ fn parse_page(body: &[u8], page: u32) -> Result<(Vec<Server>, Option<u32>), Erro
         .map(server)
         .collect::<Option<Vec<_>>>()
         .ok_or(Error::Malformed)?;
-    Ok((servers, parsed.meta.pagination.next_page))
+    Ok(Found {
+        servers,
+        next: parsed.meta.pagination.next_page,
+        total: parsed.meta.pagination.total_entries,
+    })
 }
 
 /// A server of ours from the wire, if its numbers and time are in range.

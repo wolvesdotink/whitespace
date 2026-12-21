@@ -57,12 +57,12 @@ fn recorded(change: impl FnOnce(&mut Value)) -> Value {
     server
 }
 
-fn page(page: u32, next: Option<u32>, servers: Vec<Value>) -> Vec<u8> {
+fn page(page: u32, next: Option<u32>, total: Option<u64>, servers: Vec<Value>) -> Vec<u8> {
     let body = json!({
         "servers": servers,
         "meta": { "pagination": {
             "page": page, "per_page": 50, "previous_page": null,
-            "next_page": next, "last_page": 2, "total_entries": 2,
+            "next_page": next, "last_page": null, "total_entries": total,
         }},
     });
     answer(
@@ -86,8 +86,8 @@ async fn two_pages_become_one_list_in_order_whatever_else_they_hold() {
         s["a_field_of_later"] = json!({ "nested": [1, 2] });
     });
     let (base, served) = stub(vec![
-        page(1, Some(2), vec![recorded(|_| {})]),
-        page(2, None, vec![second]),
+        page(1, Some(2), Some(2), vec![recorded(|_| {})]),
+        page(2, None, Some(2), vec![second]),
     ])
     .await;
 
@@ -125,7 +125,7 @@ async fn two_pages_become_one_list_in_order_whatever_else_they_hold() {
         let page = n + 1;
         assert!(
             head.starts_with(&format!(
-                "GET /v1/servers?page={page}&per_page=50 HTTP/1.1\r\n"
+                "GET /v1/servers?sort=id:asc&page={page}&per_page=50 HTTP/1.1\r\n"
             )),
             "{head}"
         );
@@ -149,10 +149,12 @@ enum Stub {
 #[test]
 fn each_failure_has_its_error() {
     let status = |code, body: &str| Stub::Answers(vec![answer(code, "", body.as_bytes())]);
-    let server_page =
-        |change: fn(&mut Value)| Stub::Answers(vec![page(1, None, vec![recorded(change)])]);
+    let server_page = |change: fn(&mut Value)| {
+        Stub::Answers(vec![page(1, None, Some(1), vec![recorded(change)])])
+    };
+    let with_id = |id: u64| recorded(|s| s["id"] = json!(id));
     let endless = (1..=MAX_PAGES)
-        .map(|n| page(n, Some(n + 1), vec![recorded(|_| {})]))
+        .map(|n| page(n, Some(n + 1), None, vec![with_id(n.into())]))
         .collect();
     let cases: Vec<(&str, Stub, Error)> = vec![
         (
@@ -208,8 +210,29 @@ fn each_failure_has_its_error() {
         ("not JSON", status(200, "<html>"), Error::Malformed),
         (
             "next page goes back",
-            Stub::Answers(vec![page(1, Some(1), vec![recorded(|_| {})])]),
+            Stub::Answers(vec![page(1, Some(1), None, vec![recorded(|_| {})])]),
             Error::Malformed,
+        ),
+        (
+            "total changes between pages",
+            Stub::Answers(vec![
+                page(1, Some(2), Some(3), vec![with_id(1)]),
+                page(2, None, Some(2), vec![with_id(3)]),
+            ]),
+            Error::Changed,
+        ),
+        (
+            "an id on two pages",
+            Stub::Answers(vec![
+                page(1, Some(2), Some(2), vec![with_id(7)]),
+                page(2, None, Some(2), vec![with_id(7)]),
+            ]),
+            Error::Changed,
+        ),
+        (
+            "total is not the count",
+            Stub::Answers(vec![page(1, None, Some(2), vec![with_id(1)])]),
+            Error::Changed,
         ),
         (
             "negative memory",
