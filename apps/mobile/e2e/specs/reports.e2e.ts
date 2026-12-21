@@ -1,7 +1,8 @@
 // A person who reported a post reads on their reports page that it is not
 // decided yet, then the decision of no action with the redress, lodges a
-// complaint from the page, which staff read as the reporter's; the page
-// sends nothing but its signed read and the complaint.
+// complaint from the page, which staff read as the reporter's, and reads
+// the removal that replaced the decision once a moderator reversed it; the
+// page sends nothing but its signed read and the complaint.
 
 import { loadCrypto, StaffClient, type StaffKey } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
@@ -10,7 +11,7 @@ import { createIntl } from "react-intl";
 import { test as base, expect } from "../fixtures";
 import { newProfile, openAccount, openApp, openProfile, signedInAccount } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
-import { ownAuthor, recordHubRequests } from "../support/hub";
+import { decideComplaint, ownAuthor, recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
@@ -35,7 +36,7 @@ function onDay(id: MessageId, seconds: number): string {
   return intl.formatMessage({ id }, { date: new Date(seconds * 1000) });
 }
 
-test("a reporter reads what became of their report, with the redress, and complains from the page @desktop", async ({
+test("a reporter reads what became of their report, with the redress, complains from the page, and reads the removal in its place @desktop", async ({
   page,
   stack,
   ownerKey,
@@ -136,8 +137,11 @@ test("a reporter reads what became of their report, with the redress, and compla
   await held;
   await expect(entry.getByRole("button", { name: text("complaint.sending") })).toBeDisabled();
   release();
-  const received: unknown = (await (await answer).json()).received_at;
+  const confirmation = await (await answer).json();
+  const received: unknown = confirmation.received_at;
+  const complaintId: unknown = confirmation.complaint_id;
   if (typeof received !== "number") throw new Error("the hub answered no time");
+  if (typeof complaintId !== "string") throw new Error("the hub answered no complaint id");
   const lodged = entry.getByTestId("statement-complaint");
   await expect(lodged).toHaveText(onDay("statements.complaintLodged", received));
   await expect(lodged).toBeFocused();
@@ -151,4 +155,28 @@ test("a reporter reads what became of their report, with the redress, and compla
   expect(
     staffRead.data.complaints.map(({ party, explanation }) => ({ party, explanation })),
   ).toEqual([{ party: "reporter", explanation: REASONS }]);
+
+  // A moderator reverses the complaint with a removal: the page reads it in place of the decision.
+  const reversal = await decideComplaint(stack.hubUrl, signer, complaintId, {
+    outcome: "reversed",
+    reasons: REASONS,
+    removal: { ground: "guideline", rule: "harassment", explanation: "A threat by name." },
+  });
+  await openApp(page, "/profile");
+  await openAccount(page);
+  const reread = recordHubRequests(page);
+  await page.getByRole("button", { name: text("reports.link") }).click();
+  for (const sentence of [
+    onDay("reports.reversed", reversal.decided_at),
+    onDay("reports.replaced", reversal.decided_at),
+    text("reports.guideline"),
+    onDay("reports.noAction", decidedAt),
+    onDay("statements.complaintReversed", reversal.decided_at),
+  ]) {
+    await expect(entry.getByText(sentence, { exact: true })).toBeVisible();
+  }
+  await expect(entry.getByTestId("complaint-reasons")).toHaveText(REASONS);
+  await expect(entry.getByText(text("statements.incomplete"))).toHaveCount(0);
+  expect(reread).toEqual([{ method: "GET", path: "/moderation/reports", signed: true }]);
+  await expectAccessible(page, "replaced decision");
 });
