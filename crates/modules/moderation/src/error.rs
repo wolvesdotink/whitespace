@@ -79,6 +79,9 @@ pub(crate) enum Failure {
     },
     /// A problem made elsewhere, such as the staff log's.
     Problem(Problem),
+    /// What the request reads changed on every attempt: 503 `busy` with
+    /// `Retry-After: 1`, ask again.
+    Busy,
     /// The database failed.
     Database(sqlx::Error),
     /// The records are inconsistent, or the app is wired wrong.
@@ -144,6 +147,7 @@ pub(crate) fn loggable(failure: &Failure) -> String {
     match failure {
         Failure::Refused { code, .. } => code.as_str().to_owned(),
         Failure::Problem(problem) => problem.code().unwrap_or("a problem").to_owned(),
+        Failure::Busy => ws_core::BUSY.to_owned(),
         Failure::Database(err) => ws_core::loggable_database_error(err).to_string(),
         Failure::Internal(what) => (*what).to_owned(),
     }
@@ -167,6 +171,19 @@ impl IntoResponse for Failure {
                 .into_response()
             }
             Self::Problem(problem) => problem.into_response(),
+            Self::Busy => {
+                let mut response = Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_code(ws_core::BUSY)
+                    .with_detail(
+                        "What this request reads changed while the hub answered. Ask again.",
+                    )
+                    .into_response();
+                response.headers_mut().insert(
+                    axum::http::header::RETRY_AFTER,
+                    axum::http::HeaderValue::from_static("1"),
+                );
+                response
+            }
             Self::Database(err) => {
                 error!(error = %ws_core::loggable_database_error(&err), "moderation: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)

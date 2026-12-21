@@ -736,7 +736,10 @@ fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure> {
                 _ => "/removal",
             }),
         },
-        other @ (Failure::Problem(_) | Failure::Database(_) | Failure::Internal(_)) => other,
+        other @ (Failure::Problem(_)
+        | Failure::Busy
+        | Failure::Database(_)
+        | Failure::Internal(_)) => other,
     })
 }
 
@@ -1358,7 +1361,9 @@ async fn list_complaints(
 /// gives; the author reads its statement of reasons and can complain
 /// about it. A later reversal of another complaint against the same
 /// decision names no removal and makes none. A reporter's complaint
-/// against a removal can only be upheld in this version. The contested
+/// against a removal can only be upheld in this version, as can one
+/// against no action while another case's removal of the post stands or
+/// once the removal an earlier complaint made was reversed. The contested
 /// case and its decision stay as they are. Each decision writes an entry
 /// `complaint_decide` to the staff log, after the entries of the removal's
 /// decision. The same moderator sending the same decision again gets the
@@ -1378,7 +1383,8 @@ async fn list_complaints(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`complaint_not_found`: no complaint has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: a reporter's complaint against a removal can only be upheld in this version.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed.", body = Problem, content_type = PROBLEM),
+        (status = 503, description = "`busy`: the post's open case changed on every attempt; ask again after `Retry-After`.", body = Problem, content_type = PROBLEM),
     ),
 )]
 async fn decide_complaint(

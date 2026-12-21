@@ -1306,7 +1306,8 @@ pub(crate) struct ComplaintRuling {
 
 /// Attempts of [`decide_complaint`]: one retries only when a report or a
 /// decision of no action changed the post's open case between the read
-/// and the post id lock, which a second attempt sees.
+/// and the post id lock, which a second attempt sees. After the last the
+/// moderator is told to ask again.
 const ATTEMPTS: usize = 3;
 
 /// Decides the complaint `complaint_id` for `caller`, on one transaction:
@@ -1318,7 +1319,9 @@ const ATTEMPTS: usize = 3;
 /// against a removal is refused a reversal with `reversal_not_built`. If
 /// the complaint is decided already, answers that decision when `caller`
 /// sent the same one, and refuses with `complaint_decided` otherwise,
-/// changing nothing.
+/// changing nothing, whatever the ruling would do to an open complaint.
+/// Answers [`Failure::Busy`] when the post's open case changed on every
+/// attempt.
 pub(crate) async fn decide_complaint(
     pool: &PgPool,
     posts: &dyn PublishedPosts,
@@ -1336,9 +1339,7 @@ pub(crate) async fn decide_complaint(
             return Ok(decided);
         }
     }
-    Err(Failure::Internal(
-        "the post's open case changed on every attempt",
-    ))
+    Err(Failure::Busy)
 }
 
 /// One attempt of [`decide_complaint`], or `None` to try again.
@@ -1353,11 +1354,22 @@ async fn decide_complaint_once(
 ) -> Result<Option<Written<ComplaintDecided>>, Failure> {
     let mut tx = begin(pool).await?;
     // What a complaint names never changes, so it is read before the locks.
-    // Case id, party, the case's content, and the moderator and outcome of
-    // its decision.
-    type Row = (Vec<u8>, String, String, Vec<u8>, Vec<u8>, Vec<u8>, String);
+    // Case id, party, the case's content, the moderator and outcome of its
+    // decision, and whether the complaint is decided, which never changes
+    // back.
+    type Row = (
+        Vec<u8>,
+        String,
+        String,
+        Vec<u8>,
+        Vec<u8>,
+        Vec<u8>,
+        String,
+        bool,
+    );
     let row: Option<Row> = sqlx::query_as(
-        "SELECT k.case_id, k.party, c.kind, c.author, c.content_id, d.staff, d.outcome
+        "SELECT k.case_id, k.party, c.kind, c.author, c.content_id, d.staff, d.outcome,
+                k.state = 'decided'
          FROM moderation.complaints k JOIN moderation.decisions d USING (case_id)
               JOIN moderation.cases c USING (case_id)
          WHERE k.complaint_id = $1",
@@ -1365,7 +1377,8 @@ async fn decide_complaint_once(
     .bind(&complaint_id[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((case_id, party, kind, author, content_id, first_staff, contested)) = row else {
+    let Some((case_id, party, kind, author, content_id, first_staff, contested, decided)) = row
+    else {
         return Err(Failure::refuse(
             Code::ComplaintNotFound,
             "No complaint has this id.",
@@ -1378,8 +1391,10 @@ async fn decide_complaint_once(
         Outcome::parse(&contested).ok_or(Failure::Internal("a stored outcome is unknown"))?;
     // The post id before the case and complaint rows, as a decision of a
     // case takes it before the case row. A decision that does not commit
-    // lifts and withholds nothing.
+    // lifts and withholds nothing. A decided complaint goes straight to the
+    // complaint row, which answers the repeat or refuses.
     let removal = match (ruling.outcome, party, contested, &ruling.removal) {
+        _ if decided => None,
         (ComplaintOutcome::Upheld, _, _, None) => None,
         (ComplaintOutcome::Reversed, Party::Reporter, Outcome::Removed, _) => {
             return Err(Failure::refuse(
@@ -1500,21 +1515,24 @@ enum Removed {
     /// complaint made before.
     Now(Removal),
     /// Another complaint reversed the decision and removed the post
-    /// before, so this reversal removes nothing.
+    /// before, and that removal stands, so this reversal removes nothing.
     Before,
     /// The post's open case changed since it was read: try again.
     Changed,
 }
 
 /// Removes the post of a reversal as a decision of a case removes it, on
-/// `tx`, before the complaint row: withholds the post through `posts`,
-/// unless another removal of it stands, which already withholds it; for a
-/// removal that withheld the post and delists media, lists the media
-/// through `delisting`; then decides the post's open case with the
-/// removal, or a new case closed at once, which names the complaint.
+/// `tx`, before the complaint row: withholds the post through `posts`;
+/// for a removal that withheld the post and delists media, lists the
+/// media through `delisting`; then decides the post's open case with the
+/// removal, or a new case closed at once, which names the complaint. A
+/// post that is gone is withheld by nobody, and the removal stands with
+/// `withheld` false.
 ///
 /// The first reversal of a decision of no action names the removal, and
-/// a later one does not: the post is removed already.
+/// a later one does not: the post is removed already. Refuses with
+/// `reversal_not_built` while another case's removal of the post stands,
+/// and once the removal a complaint made on this decision was reversed.
 async fn remove_on_reversal(
     tx: &mut Transaction<'static, Postgres>,
     posts: &dyn PublishedPosts,
@@ -1542,8 +1560,12 @@ async fn remove_on_reversal(
         Some(_) => posts.withhold(tx, &content.post_id, case_id).await?,
         None => false,
     };
-    let earlier: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT r.case_id, r.complaint_id
+    // The removal a complaint of the same case made, by which complaint,
+    // and whether the author's complaint reversed it.
+    let earlier: Option<(Vec<u8>, Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT r.case_id, r.complaint_id,
+                EXISTS (SELECT FROM moderation.complaints a
+                        WHERE a.case_id = r.case_id AND a.outcome = 'reversed')
          FROM moderation.cases r JOIN moderation.complaints k ON k.complaint_id = r.complaint_id
          WHERE k.case_id = $1",
     )
@@ -1551,12 +1573,19 @@ async fn remove_on_reversal(
     .fetch_optional(&mut **tx)
     .await?;
     let removal = match (earlier, reversal.removal) {
-        (Some((made, by)), _) if by == reversal.complaint_id => {
+        (Some((made, by, _)), _) if by == reversal.complaint_id => {
             // A repeat: the complaint row shows what it decided.
             return Ok(Removed::Now(Removal {
                 case_id: id16(made)?,
                 delisted: false,
             }));
+        }
+        (Some((_, _, true)), _) => {
+            return Err(Failure::refuse(
+                Code::ReversalNotBuilt,
+                "A moderator reversed the removal another complaint made on this decision, on \
+                 the author's complaint: a second removal on the same decision is not built.",
+            ));
         }
         (Some(_), None) => return Ok(Removed::Before),
         (Some(_), Some(_)) => {
@@ -1575,7 +1604,9 @@ async fn remove_on_reversal(
         (None, Some(removal)) => removal,
     };
     // A removal that stands withholds the post already, and the posts
-    // module keeps one withholding case per post.
+    // module keeps one withholding case per post, so this removal would
+    // withhold nothing and could stand while that one is reversed and the
+    // post served.
     let stands: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
@@ -1587,7 +1618,13 @@ async fn remove_on_reversal(
     .bind(post_id)
     .fetch_one(&mut **tx)
     .await?;
-    let withheld = withheld && !stands;
+    if stands {
+        return Err(Failure::refuse(
+            Code::ReversalNotBuilt,
+            "Another case's removal withholds the post: reverse this complaint once that \
+             removal is reversed, or uphold it.",
+        ));
+    }
     let delisted = withheld && removal.ruling.delists_media();
     if delisted {
         delisting.delist_post_media(tx, &content.post_id).await?;
