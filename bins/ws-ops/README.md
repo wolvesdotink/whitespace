@@ -178,4 +178,4 @@ No crate from outside the tree. `tower-http` gains its `cors` feature for the an
 
 ## Not here
 
-Each is a later change: volumes, prices, metrics and versions; the admin app's sentence for how a reboot ended; a second operator confirming an action; every other action (reset, power off, shutdown, power on, restarting a service, growing or shrinking a pool, snapshots) and any resource but a server; the deployment (a unit, a container, `infra/`); metrics and tracing of the service beyond the log lines it writes; a rate limit per address inside the service.
+Each is a later change: volumes, prices, metrics and versions; a second operator confirming an action; every other action (reset, power off, shutdown, power on, restarting a service, growing or shrinking a pool, snapshots) and any resource but a server; the deployment (a unit, a container, `infra/`); metrics and tracing of the service beyond the log lines it writes; a rate limit per address inside the service.

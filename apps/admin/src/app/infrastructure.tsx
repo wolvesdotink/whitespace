@@ -1,6 +1,7 @@
 // The Infrastructure section: the project's servers as the operations
-// service answers `GET /ops/servers`, and a reboot of a declared server
-// through `POST /ops/servers/{id}/reboot`. The answers live in the screen's
+// service answers `GET /ops/servers`, a reboot of a declared server through
+// `POST /ops/servers/{id}/reboot`, and how it ended through
+// `GET /ops/servers/{id}/reboot/{action_id}`. The answers live in the screen's
 // state alone and go with it; nothing reaches storage. Every string of the
 // answer is shown as text.
 
@@ -13,6 +14,9 @@ import { useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
 import {
   acceptedSaid,
+  endRefusedSaid,
+  endSaid,
+  type Held,
   type RebootSaid,
   rebootable,
   rebootQuestion,
@@ -71,9 +75,9 @@ function Servers({ ops }: { ops: StaffOpsClient }) {
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const reading = useRef(false);
-  // The action id of each server's accepted reboot in this visit, by server
-  // id. It outlives a read of the list, so a repeat reads as one.
-  const held = useRef(new Map<number, number>());
+  // What the page knows of each server's accepted reboot in this visit, by
+  // server id. It outlives a read of the list, so a repeat reads as one.
+  const held = useRef(new Map<number, Held>());
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` starts a new read.
   useEffect(() => {
     const abort = new AbortController();
@@ -153,8 +157,10 @@ type Stage =
 /**
  * "Reboot" for one server: a question that takes focus, "Cancel" that sends
  * nothing, and one signed request on confirming. The answer shows below and
- * focus goes back to "Reboot". The page reads the list again only when the
- * operator presses "Read again".
+ * focus goes back to "Reboot". After an accepted reboot, "Check the reboot"
+ * reads how it stands, once per press, never on a timer; it stays where it
+ * is, and a press while a read is out does nothing. The page reads the list
+ * again only when the operator presses "Read again".
  */
 function Reboot({
   ops,
@@ -163,13 +169,14 @@ function Reboot({
 }: {
   ops: StaffOpsClient;
   server: OpsServer;
-  held: Map<number, number>;
+  held: Map<number, Held>;
 }) {
   const t = useText();
   const intl = useIntl();
   const theme = useTheme();
   const { announce, readMe } = useDevice();
   const [stage, setStage] = useState<Stage>({ kind: "idle", said: null });
+  const [checking, setChecking] = useState(false);
   const question = useRef<ComponentRef<typeof View>>(null);
   const button = useRef<ComponentRef<typeof Pressable>>(null);
   const toButton = useRef(false);
@@ -194,7 +201,8 @@ function Reboot({
     if (answer.ok) {
       const accepted = acceptedSaid(answer.data, held.get(server.id));
       said = accepted.said;
-      if (accepted.keep !== undefined) held.set(server.id, accepted.keep);
+      if (accepted.keep === undefined) held.delete(server.id);
+      else held.set(server.id, accepted.keep);
     } else {
       said = refusedSaid(answer.error);
     }
@@ -204,28 +212,44 @@ function Reboot({
     if (!said.alert) announce(said.sentence);
     if (said.readMe) void readMe();
   };
+  const check = async (action: number) => {
+    if (checking) return;
+    setChecking(true);
+    const answer = await ops.readReboot(server.id, action);
+    const end = answer.ok ? endSaid(answer.data, action) : endRefusedSaid(answer.error);
+    const now = held.get(server.id);
+    // A reboot accepted meanwhile replaced the one read; the answer is not about it.
+    if (now?.action === action) held.set(server.id, { ...now, end });
+    if (!shown.current) return;
+    setChecking(false);
+    if (now?.action !== action) return;
+    if (!end.alert) announce(end.sentence);
+    if (end.readMe) void readMe();
+  };
   const name = (label: string) => `${label}: ${plain(server.name)}`;
 
   if (stage.kind === "idle") {
     const { said } = stage;
+    const kept = held.get(server.id);
+    const checkLabel = t(checking ? "infra.reboot.checking" : "infra.reboot.check");
     return (
       <View style={{ gap: theme.space.sm, marginTop: theme.space.sm }}>
-        {said !== null &&
-          (said.alert ? <Notice text={t(said.sentence)} /> : <Text>{t(said.sentence)}</Text>)}
-        {said?.retryAt != null && (
-          <Text>
-            {t("infra.reboot.retry_at", {
-              time: intl.formatTime(said.retryAt, { timeStyle: "medium" }),
-            })}
-          </Text>
-        )}
-        <View style={{ alignItems: "flex-start" }}>
+        {said !== null && <Said said={said} />}
+        {kept?.end != null && <Said said={kept.end} />}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
           <PillButton
             ref={button}
             label={t("infra.reboot")}
             name={name(t("infra.reboot"))}
             onPress={() => setStage({ kind: "asking" })}
           />
+          {kept !== undefined && (
+            <PillButton
+              label={checkLabel}
+              name={name(checkLabel)}
+              onPress={() => void check(kept.action)}
+            />
+          )}
         </View>
       </View>
     );
@@ -254,5 +278,24 @@ function Reboot({
         />
       </View>
     </View>
+  );
+}
+
+/** A sentence about a reboot, as an alert or as text, and when asking again helps. */
+function Said({ said }: { said: RebootSaid }) {
+  const t = useText();
+  const intl = useIntl();
+  const text = said.code === undefined ? t(said.sentence) : t(said.sentence, { code: said.code });
+  return (
+    <>
+      {said.alert ? <Notice text={text} /> : <Text>{text}</Text>}
+      {said.retryAt !== null && (
+        <Text>
+          {t("infra.reboot.retry_at", {
+            time: intl.formatTime(said.retryAt, { timeStyle: "medium" }),
+          })}
+        </Text>
+      )}
+    </>
   );
 }
