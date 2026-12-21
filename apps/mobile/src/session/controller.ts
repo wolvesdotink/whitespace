@@ -109,6 +109,9 @@ export type PostsPage = {
  */
 export type Statement = components["schemas"]["Statement"];
 
+/** The hub's confirmation of a complaint: its id and when the hub received it. */
+export type ComplaintReceived = components["schemas"]["ComplaintReceived"];
+
 export type StatementsPage = {
   readonly statements: readonly Statement[];
   readonly nextCursor: string | null;
@@ -309,6 +312,12 @@ export interface AccountApi {
    * id that is not a post id gets `null` without a request. Signed.
    */
   readWithheldPost(postId: string): Promise<Outcome<WithheldPost | null>>;
+  /**
+   * Lodges the account's complaint against the decision of the statement
+   * `caseId` names. The hub answers a repeat with the first complaint, so
+   * sending the same again after a lost answer changes nothing. Signed.
+   */
+  lodgeComplaint(caseId: string, explanation: string): Promise<Outcome<ComplaintReceived>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
@@ -1579,6 +1588,19 @@ export class SessionController {
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
         const { statements, next_cursor } = answer.data;
         return { ok: true, value: { statements, nextCursor: next_cursor ?? null } };
+      },
+      lodgeComplaint: async (caseId, explanation) => {
+        const answer = await hub.post("/moderation/complaints", {
+          body: { case_id: caseId, explanation },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "complaint") };
+        // The client does not check the answer against the schema; a day
+        // the page cannot show is an answer it cannot read.
+        const { complaint_id, received_at }: { complaint_id: unknown; received_at: unknown } =
+          answer.data;
+        return typeof complaint_id === "string" && Number.isSafeInteger(received_at)
+          ? { ok: true, value: answer.data }
+          : { ok: false, problem: { kind: "server" } };
       },
       readWithheldPost: async (postId) => {
         if (!isPostId(postId)) return { ok: true, value: null };

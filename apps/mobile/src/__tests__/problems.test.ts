@@ -1,4 +1,4 @@
-// The hub's refusals of following, posting and commenting, as the
+// The hub's refusals of following, posting, commenting and complaining, as the
 // sentences a person reads. Each case goes through the API client, as the
 // app reads answers.
 
@@ -14,8 +14,8 @@ import {
 import { problem } from "../testing/fakeHub";
 
 /** What `problemOf` makes of the hub answering `status` with `code`. */
-async function refusal(status: number, code: string, context?: ProblemContext) {
-  const answer = problem(status, code);
+async function refusal(status: number, code: string, context?: ProblemContext, pointer?: string) {
+  const answer = problem(status, code, pointer);
   const hub = createApiClient({
     baseUrl: "https://hub.example",
     fetch: async () =>
@@ -120,5 +120,27 @@ describe("publishing a story", () => {
     const found = await refusal(status, code, "story");
     expect(found).toEqual(expected);
     expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
+  });
+});
+
+describe("complaining", () => {
+  it.each<[number, string, string | undefined, Problem]>([
+    [422, "invalid_complaint", "/explanation", { kind: "complaint_text" }],
+    [422, "invalid_complaint", undefined, { kind: "refused" }],
+    [404, "decision_not_found", undefined, { kind: "decision_gone" }],
+    [410, "account_deleted", undefined, { kind: "account_deleted" }],
+    [401, "wrong_signer", undefined, { kind: "device_not_accepted" }],
+    [429, "rate_limited", undefined, { kind: "rate_limited" }],
+  ])(
+    "reads the hub's %i %s (pointer %s) to a complaint",
+    async (status, code, pointer, expected) => {
+      const found = await refusal(status, code, "complaint", pointer);
+      expect(found).toEqual(expected);
+      expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
+    },
+  );
+
+  it("does not read a complaint code outside a complaint", async () => {
+    expect(await refusal(404, "decision_not_found", "signed")).toEqual({ kind: "refused" });
   });
 });

@@ -1,7 +1,7 @@
-// The length rules of a post's text and of a comment's, which the app shows
-// before it signs. The client core and the hub check every rule again and
-// have the last word (posts protocol, section 9; comments protocol,
-// section 8).
+// The length rules of a post's text, of a comment's and of a complaint's,
+// which the app shows before it signs. The client core and the hub check
+// every rule again and have the last word (posts protocol, section 9;
+// comments protocol, section 8; moderation protocol, section 8.1).
 
 import { graphemes } from "@whitespace/ui";
 import { constructText } from "../session/controller";
@@ -41,10 +41,25 @@ export function altRoomOf(text: string): Room {
   return roomIn(text, ALT_MAX);
 }
 
+/** The most characters a complaint's explanation may hold (moderation protocol section 8.1). */
+export const COMPLAINT_MAX = 2000;
+
+/**
+ * How much room a complaint's explanation leaves, counted as the hub
+ * counts it: Unicode code points of the text as typed, with no
+ * construction, and empty when it is only white space.
+ */
+export function complaintRoomOf(text: string): Room {
+  return text.trim() === "" ? { kind: "empty" } : roomFor([...text].length, COMPLAINT_MAX);
+}
+
 function roomIn(text: string, max: number): Room {
   const constructed = constructText(text);
   if (constructed === "") return { kind: "empty" };
-  const used = graphemes(constructed).length;
+  return roomFor(graphemes(constructed).length, max);
+}
+
+function roomFor(used: number, max: number): Room {
   if (used > max) return { kind: "over", over: used - max };
   if (max - used >= ROOM_SHOWN_BELOW) return { kind: "plenty" };
   return { kind: "left", left: max - used };
