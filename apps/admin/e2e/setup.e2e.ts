@@ -494,6 +494,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   // The member decides the case: a removal against the law that delists the media.
   await row.click();
   await expect(heading(page, en["case.title"])).toBeVisible();
+  // The post loads above the form and moves it: a press before that can miss.
+  await expect(page.getByTestId("post-text")).toHaveText("A post to report.");
+  await expect(covered).toBeVisible();
   const law = "Section 130 of the Criminal Code";
   const explanation = "The post calls for violence against a group.";
   await page.getByRole("button", { name: en["decide.outcome_removed"] }).click();
