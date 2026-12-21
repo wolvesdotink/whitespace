@@ -597,6 +597,15 @@ export const moderationProblemCodes = [
 export type ModerationProblemCode = (typeof moderationProblemCodes)[number];
 
 /**
+ * Every `code` the hub's notifications module sends, in the order of
+ * `crates/modules/notifications/src/error.rs`, checked against it by a test.
+ */
+export const notificationProblemCodes = ["malformed", "invalid_cursor"] as const;
+
+/** A `code` of the notifications module, for `/notifications/...`. */
+export type NotificationProblemCode = (typeof notificationProblemCodes)[number];
+
+/**
  * The code of `problem` if it is one of `codes`, otherwise null: a code
  * this client does not know, such as one a newer hub sends, or none.
  */

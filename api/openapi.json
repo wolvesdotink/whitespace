@@ -3825,6 +3825,84 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/notifications/mine": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "The caller's notifications.",
+        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. Today one kind,\n`post_removed`. Pass `cursor` from the last page for the next. Pass\n`newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
+        "operationId": "list_own",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "newer_than",
+            "in": "query",
+            "description": "Only notifications with a higher `id` than this one.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the caller's notifications, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: more than one `cursor` or `newer_than`. `invalid_cursor`: either is not an id. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/posts/by-account/{account}": {
       "get": {
         "tags": [
@@ -7107,6 +7185,31 @@
   },
   "components": {
     "schemas": {
+      "About": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A moderator's decision removed one of the caller's posts. Its\nstatement of reasons is the one with this `case_id` at\n`GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "post_removed"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What a notification points to. `kind` names what happened, and the\nother members, which each kind names for itself, the ids to follow."
+      },
       "AccountCreated": {
         "type": "object",
         "description": "The answer to an account creation: which account was created, with\nwhich root key and which first device key.\n\nIt names only what the request itself carried. The account's keys are\nserved by `GET /identity/accounts/{account}/keys`, which is signed.",
@@ -9183,6 +9286,54 @@
           }
         },
         "additionalProperties": false
+      },
+      "Notification": {
+        "type": "object",
+        "description": "One notification of the caller.",
+        "required": [
+          "id",
+          "made_at",
+          "about"
+        ],
+        "properties": {
+          "about": {
+            "$ref": "#/components/schemas/About",
+            "description": "What it points to."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The notification's id, which grows with each notification of the\ncaller, so a newer one has a higher id. Pass the highest a device\nhas shown as `newer_than`."
+          },
+          "made_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it happened, in seconds since the Unix epoch."
+          }
+        }
+      },
+      "NotificationList": {
+        "type": "object",
+        "description": "A page of the caller's notifications.",
+        "required": [
+          "notifications"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "notifications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notification"
+            },
+            "description": "The notifications, newest first."
+          }
+        }
       },
       "ObjectView": {
         "type": "object",

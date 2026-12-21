@@ -24,7 +24,7 @@ import { useDevice } from "../../device/DeviceProvider";
 import type { Hub } from "../../device/hub";
 import { useText } from "../../i18n";
 import { ComplaintForm } from "../../moderation/ComplaintForm";
-import type { ComplaintDecision, ComplaintView } from "../../moderation/complaint";
+import { type ComplaintDecision, type ComplaintView, reversalOf } from "../../moderation/complaint";
 import { DecisionForm } from "../../moderation/DecisionForm";
 import { delistedOf, openImage } from "../../moderation/images";
 import {
@@ -131,52 +131,57 @@ function CaseScreen({ caseId }: { caseId: string }) {
                 )
           }
           focusDecision={decided !== null}
-          complaints={read.complaints.map((complaint) => {
-            const id = complaint.complaint_id;
-            const done = complaintDone?.id === id ? complaintDone : null;
-            const decide = (decision: ComplaintDecision) => {
-              // The hub's answer is the complaint's decision: no second read.
-              // From the state as it then is: the answer of another complaint
-              // of this case may have landed since the press.
-              setRead((now) =>
-                now === null || typeof now === "string"
-                  ? now
-                  : {
-                      ...now,
-                      complaints: now.complaints.map((c) =>
-                        c.complaint_id === id ? { ...c, decision } : c,
-                      ),
-                    },
+          complaints={(post, seen) =>
+            read.complaints.map((complaint) => {
+              const id = complaint.complaint_id;
+              const done = complaintDone?.id === id ? complaintDone : null;
+              const decide = (decision: ComplaintDecision) => {
+                // The hub's answer is the complaint's decision: no second read.
+                // From the state as it then is: the answer of another complaint
+                // of this case may have landed since the press.
+                setRead((now) =>
+                  now === null || typeof now === "string"
+                    ? now
+                    : {
+                        ...now,
+                        complaints: now.complaints.map((c) =>
+                          c.complaint_id === id ? { ...c, decision } : c,
+                        ),
+                      },
+                );
+                setComplaintDone({ id, first: false });
+                announce("complaint.done");
+              };
+              return (
+                <ComplaintPanel
+                  key={id}
+                  complaint={complaint}
+                  focus={done !== null}
+                  first={done?.first === true}
+                  form={
+                    read.decision == null || complaint.decision != null
+                      ? null
+                      : (who) => (
+                          <ComplaintForm
+                            client={step.client}
+                            complaint={complaint}
+                            reversal={reversalOf(read, complaint.party)}
+                            post={post}
+                            seen={seen}
+                            who={who}
+                            firstModerator={read.decision?.staff === step.me.staff}
+                            onDecided={decide}
+                            onFirst={() => {
+                              setComplaintDone({ id, first: true });
+                              setAttempt((n) => n + 1);
+                            }}
+                          />
+                        )
+                  }
+                />
               );
-              setComplaintDone({ id, first: false });
-              announce("complaint.done");
-            };
-            return (
-              <ComplaintPanel
-                key={id}
-                complaint={complaint}
-                focus={done !== null}
-                first={done?.first === true}
-                form={
-                  read.decision == null || complaint.decision != null
-                    ? null
-                    : (who) => (
-                        <ComplaintForm
-                          client={step.client}
-                          complaint={complaint}
-                          who={who}
-                          firstModerator={read.decision?.staff === step.me.staff}
-                          onDecided={decide}
-                          onFirst={() => {
-                            setComplaintDone({ id, first: true });
-                            setAttempt((n) => n + 1);
-                          }}
-                        />
-                      )
-                }
-              />
-            );
-          })}
+            })
+          }
         />
       )}
     </>
@@ -196,7 +201,8 @@ function CaseBody({
   /** The form for an open case, given the read of the post it decides on and how many of its images showed. */
   form: ((post: PostRead | null, seen: number) => ReactNode) | null;
   focusDecision: boolean;
-  complaints: readonly ReactNode[];
+  /** The complaints, given the read of the post and how many of its images showed. */
+  complaints: (post: PostRead | null, seen: number) => readonly ReactNode[];
 }) {
   const t = useText();
   const intl = useIntl();
@@ -235,12 +241,12 @@ function CaseBody({
         <DecisionPanel decision={view.decision} reversed={reversed} focus={focusDecision} />
       )}
       <ReportedPost view={view} post={post} frames={frames} />
-      {complaints.length > 0 && (
+      {view.complaints.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.complaints")}
         </Text>
       )}
-      {complaints}
+      {complaints(post, frames.seen)}
       {form?.(post, frames.seen)}
     </>
   );
@@ -366,6 +372,7 @@ function ComplaintPanel({
           <Text>{t("complaint.outcome", { outcome: plain(decision.outcome) })}</Text>
           <Quoted label={t("complaint.reasons")} text={decision.reasons} />
           {decision.same_moderator && <Text>{t("complaint.same_moderator")}</Text>}
+          {decision.removal_case_id != null && <RemovalCase caseId={decision.removal_case_id} />}
           <Text>
             {t("case.decided", { decided: when(intl, decision.decided_at), staff: decision.staff })}
           </Text>
@@ -373,6 +380,24 @@ function ComplaintPanel({
       )}
       {decision == null && form?.(t("complaint.who", { party, received }))}
     </Panel>
+  );
+}
+
+/** That a reversal removed the post on a case of its own, and the link that opens it. */
+function RemovalCase({ caseId }: { caseId: string }) {
+  const t = useText();
+  return (
+    <>
+      <Text>{t("complaint.removal")}</Text>
+      <View style={{ alignItems: "flex-start" }}>
+        <PillButton
+          role="link"
+          href={`/moderation/${caseId}`}
+          onPress={() => router.navigate({ pathname: "/moderation/[caseId]", params: { caseId } })}
+          label={t("complaint.removal_case")}
+        />
+      </View>
+    </>
   );
 }
 
@@ -390,7 +415,7 @@ type PostState = { readonly read: PostRead | null; readonly open: Open | null };
 function usePost(hub: Hub, view: CaseView, reversed: boolean): PostState {
   const [state, setState] = useState<PostState>({ read: null, open: null });
   const { post_id: postId, author } = view.content;
-  // A reversal serves the post again, so the screen reads it again.
+  // A reversal serves the post again, or removes it, so the screen reads it again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reversed` starts a new read.
   useEffect(() => {
     const abort = new AbortController();
@@ -434,8 +459,7 @@ function ReportedPost({
   const t = useText();
   const theme = useTheme();
   const { author } = view.content;
-  const notice =
-    post === null ? null : postNotice(post, reversedOf(view) ? null : (view.decision ?? null));
+  const notice = post === null ? null : postNotice(post, view.decision ?? null, reversedOf(view));
   const { texts, unsupported } = postParts(post?.kind === "verified" ? post.post.blocks : []);
   const images = post?.kind === "verified" ? imagesOf(post.post) : [];
   return (

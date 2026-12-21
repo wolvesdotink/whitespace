@@ -13,10 +13,11 @@ import {
 } from "@whitespace/api-client";
 import type { PostRead } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
-import { type Refusal, refusalOf } from "../staff/refusal";
+import { refusalOf } from "../staff/refusal";
 import { postParts } from "./words";
 
 export type NewDecision = components["schemas"]["NewDecision"];
+export type NewRemoval = components["schemas"]["NewRemoval"];
 export type Outcome = components["schemas"]["Outcome"];
 export type Ground = components["schemas"]["Ground"];
 export type Rule = components["schemas"]["ReportCategory"];
@@ -118,6 +119,22 @@ export function bodyOf(
   return { ok: true, body: { outcome, ground, rule, explanation } };
 }
 
+/**
+ * The members of a removal for `draft`, whatever outcome it holds, as a
+ * reversal of a reporter's complaint sends them (section 8.4), checked by
+ * the rules of a case's removal; or the fields that break one.
+ */
+export function removalOf(
+  draft: Draft,
+):
+  | { readonly ok: true; readonly removal: NewRemoval }
+  | { readonly ok: false; readonly fields: Field[] } {
+  const checked = bodyOf({ ...draft, outcome: "removed" });
+  if (!checked.ok) return checked;
+  const { outcome: _removed, ...removal } = checked.body;
+  return { ok: true, removal };
+}
+
 /** Formats an admin message, as `useText` does. */
 export type Format = (id: AdminMessageId, values?: Record<string, string | number>) => string;
 
@@ -140,7 +157,8 @@ export type Sent<F> =
   | { readonly kind: "first" }
   /** `invalid_decision` with a pointer the form has a field for. */
   | { readonly kind: "field"; readonly field: F }
-  | { readonly kind: "refused"; readonly refusal: Refusal };
+  /** Refused, with the sentence the form shows. */
+  | { readonly kind: "refused"; readonly refusal: AdminMessageId };
 
 /**
  * The meaning of `error` for a decision, given what `own` makes of the
@@ -174,13 +192,19 @@ const POINTERS = new Map<string | null, Field>([
   ["/delist_media", "delist_media"],
 ]);
 
+/** The field a refusal's pointer names, below `prefix`, or `null` for a pointer the form has no field for. */
+export function fieldAt(pointer: string | null, prefix = ""): Field | null {
+  if (pointer === null || !pointer.startsWith(prefix)) return null;
+  return POINTERS.get(pointer.slice(prefix.length)) ?? null;
+}
+
 /** What the hub's answer to a case's decision means. `case_closed` is a decision made first. */
 export function sentOf(error: ApiError): Sent<Field> {
   return sentWith(error, (problem) => {
     if (problem.is("case_closed")) return { kind: "first" };
     if (!problem.is("invalid_decision")) return null;
-    const field = POINTERS.get(problem.read().pointer);
-    return field === undefined ? null : { kind: "field", field };
+    const field = fieldAt(problem.read().pointer);
+    return field === null ? null : { kind: "field", field };
   });
 }
 

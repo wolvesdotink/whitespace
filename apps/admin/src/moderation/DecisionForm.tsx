@@ -65,10 +65,8 @@ export function DecisionForm({
 
   const locked = sending.stage.kind !== "editing";
   const errorOf = (field: Field) => (errors.includes(field) ? t(FIELD_ERRORS[field]) : undefined);
-  const images = post?.kind === "verified" ? postParts(post.post.blocks).images : 0;
-  const unseenImages = Math.max(images - seen, 0);
   const unseen = post === null ? null : unseenOf(t, post, seen);
-  const { outcome, ground } = draft;
+  const { outcome } = draft;
   return (
     <>
       <Text variant="title" level={2}>
@@ -85,49 +83,13 @@ export function DecisionForm({
             disabled={locked}
           />
           {outcome === "removed" && (
-            <Choice
-              label={t("decide.ground")}
-              options={GROUNDS.map((value) => ({ value, label: t(`decide.ground_${value}`) }))}
-              chosen={ground}
-              onChoose={(value) => change({ ground: value }, "ground")}
-              error={errorOf("ground") ?? errorOf("delist_media")}
-              disabled={locked}
-            />
-          )}
-          {outcome === "removed" && ground === "illegal" && (
-            <>
-              <TextField
-                label={t("decide.law")}
-                hint={t("decide.law_hint")}
-                {...(errors.includes("law") && { error: t(FIELD_ERRORS.law) })}
-                value={draft.law}
-                onChangeText={(law) => change({ law }, "law")}
-                disabled={locked}
-              />
-              <View style={{ gap: theme.space.xs }}>
-                <Checkbox
-                  label={t("decide.delist")}
-                  checked={draft.delist}
-                  onChange={(delist) => change({ delist }, "delist_media")}
-                  disabled={locked}
-                />
-                <Text variant="caption">{t("decide.delist_facts")}</Text>
-                {unseenImages > 0 && (
-                  <Text variant="caption">
-                    {t("decide.delist_unseen", { count: unseenImages })}
-                  </Text>
-                )}
-              </View>
-            </>
-          )}
-          {outcome === "removed" && ground === "guideline" && (
-            <Choice
-              label={t("decide.rule")}
-              options={RULES.map((value) => ({ value, label: t(`category.${value}`) }))}
-              chosen={draft.rule}
-              onChoose={(rule) => change({ rule }, "rule")}
-              error={errorOf("rule")}
-              disabled={locked}
+            <RemovalFields
+              draft={draft}
+              change={change}
+              errorOf={errorOf}
+              locked={locked}
+              post={post}
+              seen={seen}
             />
           )}
           <TextField
@@ -148,6 +110,87 @@ export function DecisionForm({
           />
         </View>
       </Panel>
+    </>
+  );
+}
+
+/**
+ * What a removal takes beyond its explanation: the ground, then the law
+ * and whether the media goes, or the rule. The case's form and a
+ * complaint's reversal with a removal ask for it alike; each holds `draft`
+ * and its errors. `name` gives each choice the name screen readers hear.
+ */
+export function RemovalFields({
+  draft,
+  change,
+  errorOf,
+  locked,
+  post,
+  seen,
+  name = (text) => text,
+}: {
+  draft: Draft;
+  change: (next: Partial<Draft>, field: Field) => void;
+  errorOf: (field: Field) => string | undefined;
+  locked: boolean;
+  /** The read of the reported post, `null` while it runs. */
+  post: PostRead | null;
+  /** How many of the post's images showed in this visit of the case. */
+  seen: number;
+  name?: (text: string) => string;
+}) {
+  const t = useText();
+  const theme = useTheme();
+  const images = post?.kind === "verified" ? postParts(post.post.blocks).images : 0;
+  const unseenImages = Math.max(images - seen, 0);
+  const { ground } = draft;
+  const lawError = errorOf("law");
+  return (
+    <>
+      <Choice
+        label={t("decide.ground")}
+        options={GROUNDS.map((value) => ({ value, label: t(`decide.ground_${value}`) }))}
+        chosen={ground}
+        onChoose={(value) => change({ ground: value }, "ground")}
+        error={errorOf("ground") ?? errorOf("delist_media")}
+        disabled={locked}
+        name={name}
+      />
+      {ground === "illegal" && (
+        <>
+          <TextField
+            label={t("decide.law")}
+            hint={t("decide.law_hint")}
+            {...(lawError !== undefined && { error: lawError })}
+            value={draft.law}
+            onChangeText={(law) => change({ law }, "law")}
+            disabled={locked}
+          />
+          <View style={{ gap: theme.space.xs }}>
+            <Checkbox
+              label={t("decide.delist")}
+              checked={draft.delist}
+              onChange={(delist) => change({ delist }, "delist_media")}
+              disabled={locked}
+            />
+            <Text variant="caption">{t("decide.delist_facts")}</Text>
+            {unseenImages > 0 && (
+              <Text variant="caption">{t("decide.delist_unseen", { count: unseenImages })}</Text>
+            )}
+          </View>
+        </>
+      )}
+      {ground === "guideline" && (
+        <Choice
+          label={t("decide.rule")}
+          options={RULES.map((value) => ({ value, label: t(`category.${value}`) }))}
+          chosen={draft.rule}
+          onChoose={(rule) => change({ rule }, "rule")}
+          error={errorOf("rule")}
+          disabled={locked}
+          name={name}
+        />
+      )}
     </>
   );
 }

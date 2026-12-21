@@ -120,7 +120,7 @@ No answer lists the content ids the hub delisted, apart from those of the manife
 
 ## 6. The statements of reasons about one's own content
 
-`GET /moderation/statements`, signed by an account, with the optional query `cursor`, the `next_cursor` of the page before. The statement of reasons (article 17 of the Digital Services Act) of each decision that restricts content the signer wrote: today each removal that withheld a post of theirs (section 4, `withheld` true). Newest first, 50 a page. The route names no account and answers only about the signer. The author reads the post itself, with its `case_id`, at `GET /posts/withheld/{post_id}` of the posts module.
+`GET /moderation/statements`, signed by an account, with the optional query `cursor`, the `next_cursor` of the page before. The statement of reasons (article 17 of the Digital Services Act) of each decision that restricts content the signer wrote: today each removal that withheld a post of theirs (section 4, `withheld` true). Newest first, 50 a page. The route names no account and answers only about the signer. The author reads the post itself, with its `case_id`, at `GET /posts/withheld/{post_id}` of the posts module. The hub also puts a notification of kind `post_removed` with the `case_id` into the author's notifications, which the author's device reads at `GET /notifications/mine` (`crates/modules/notifications/README.md`).
 
 ```json
 {"statements": [{"case_id": "9a3e...0c",

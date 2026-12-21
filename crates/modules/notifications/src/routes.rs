@@ -1,0 +1,145 @@
+//! The route of the notifications module: an account reads its own.
+
+use axum::Json;
+use axum::extract::State;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_core::{AppState, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited};
+
+use crate::error::{Code, Failure};
+use crate::store::{self, Stored, Subject};
+
+/// The route, `account_read`, as every signed read of the caller's own
+/// records.
+pub(crate) fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::default().routes(limited(LimitClass::AccountRead, routes!(list_own)))
+}
+
+/// What a notification points to. `kind` names what happened, and the
+/// other members, which each kind names for itself, the ids to follow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum About {
+    /// A moderator's decision removed one of the caller's posts. Its
+    /// statement of reasons is the one with this `case_id` at
+    /// `GET /moderation/statements`.
+    PostRemoved {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
+}
+
+/// One notification of the caller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Notification {
+    /// The notification's id, which grows with each notification of the
+    /// caller, so a newer one has a higher id. Pass the highest a device
+    /// has shown as `newer_than`.
+    pub id: i64,
+    /// When it happened, in seconds since the Unix epoch.
+    pub made_at: i64,
+    /// What it points to.
+    pub about: About,
+}
+
+/// A page of the caller's notifications.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct NotificationList {
+    /// The notifications, newest first.
+    pub notifications: Vec<Notification>,
+    /// The cursor of the next page, or null on the last page. Treat it as
+    /// opaque.
+    pub next_cursor: Option<String>,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub(crate) fn view(stored: Stored) -> Notification {
+    let about = match stored.subject {
+        Subject::PostRemoved(case) => About::PostRemoved {
+            case_id: hex(&case),
+        },
+    };
+    Notification {
+        id: stored.seq,
+        made_at: stored.made_at,
+        about,
+    }
+}
+
+/// The query value `name` as an id: decimal digits, at most 18, so it
+/// fits an `i64`. `None` without one.
+fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, Failure> {
+    let values: Vec<&[u8]> = signed.query_values(name).collect();
+    let value = match values.as_slice() {
+        [] => return Ok(None),
+        [one] => *one,
+        _ => {
+            return Err(Failure::Refused {
+                code: Code::Malformed,
+                detail: "The query names a parameter more than once.",
+            });
+        }
+    };
+    std::str::from_utf8(value)
+        .ok()
+        .filter(|text| {
+            !text.is_empty() && text.len() <= 18 && text.bytes().all(|b| b.is_ascii_digit())
+        })
+        .and_then(|text| text.parse().ok())
+        .map(Some)
+        .ok_or(Failure::Refused {
+            code: Code::InvalidCursor,
+            detail: "The cursor or `newer_than` is not an id.",
+        })
+}
+
+/// The caller's notifications.
+///
+/// Newest first, 50 a page: what was done to the caller or decided about
+/// them, each a pointer to where they read it. Today one kind,
+/// `post_removed`. Pass `cursor` from the last page for the next. Pass
+/// `newer_than`, the highest `id` the device has shown, to get only the
+/// newer ones. The hub keeps no record of what the caller read, and
+/// reading writes nothing.
+#[utoipa::path(
+    get,
+    path = "/mine",
+    tag = "notifications",
+    params(
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before."),
+        ("newer_than" = Option<String>, Query, description = "Only notifications with a higher `id` than this one."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "A page of the caller's notifications, newest first.", body = NotificationList),
+        (status = 400, description = "`malformed`: more than one `cursor` or `newer_than`. `invalid_cursor`: either is not an id. Or the signature header does not parse.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+async fn list_own(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<NotificationList>, Failure> {
+    let older_than = position(&signed, b"cursor")?;
+    let newer_than = position(&signed, b"newer_than")?.unwrap_or(0);
+    let page = store::page(
+        state.pool(),
+        &signed.caller().account(),
+        newer_than,
+        older_than,
+    )
+    .await?;
+    let next_cursor = match page.last() {
+        Some(last) if i64::try_from(page.len()) == Ok(store::PAGE) => Some(last.seq.to_string()),
+        _ => None,
+    };
+    Ok(Json(NotificationList {
+        notifications: page.into_iter().map(view).collect(),
+        next_cursor,
+    }))
+}
