@@ -91,6 +91,13 @@ export function CommentWriter({
     landing.current = null;
   }, [sending]);
 
+  useEffect(() => {
+    if (replacing === null) return;
+    setText(replacing.text);
+    setSending({ kind: "open", problem: null, kept: null });
+    refocus(field.current);
+  }, [replacing]);
+
   const room = commentRoomOf(text);
   const language = deviceLanguages(locales.map((locale) => locale.languageTag))[0] ?? null;
 

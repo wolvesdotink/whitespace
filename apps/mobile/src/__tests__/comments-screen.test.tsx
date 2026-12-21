@@ -292,9 +292,14 @@ it("shows each own comment that others do not see with its state and reason, and
   );
   expect(texts).toEqual([
     [en["comments.state.waiting"], "Words of o1."],
-    [en["comments.state.rephrase"], en["comments.reason.mockery"], "Words of o2."],
+    [
+      en["comments.state.rephrase"],
+      en["comments.rephrase"],
+      en["comments.reason.mockery"],
+      "Words of o2.",
+    ],
     [en["comments.state.held"], en["comments.reason.threat"], "Words of o3."],
-    [en["comments.state.unreviewable"], "Words of o4."],
+    [en["comments.state.unreviewable"], en["comments.resend"], "Words of o4."],
     [en["comments.state.hidden"], "Words of o5."],
     [en["comments.state.unknown"], "Words of o6."],
   ]);
@@ -438,4 +443,95 @@ it("lists the hidden comments, shows one again, and says when none is hidden", a
   expect(screen.getByTestId("announcements")).toHaveTextContent(en["comments.shownAgain"]);
   expect(memory.requests).toContain("DELETE /comments/k1/hidden");
   expect(memory.world.hiddenComments.size).toBe(0);
+});
+
+it.each([
+  ["rephrase", en["comments.rephrase"]],
+  ["unreviewable", en["comments.resend"]],
+] as const)(
+  "offers the replace control on a comment in %s, and not on other states",
+  async (state, label) => {
+    const memory = memoryApi(world());
+    memory.queue("readOwnComments", {
+      ok: true,
+      value: {
+        comments: [
+          own("o1", "waiting"),
+          own("o2", state, state === "rephrase" ? "mockery" : null),
+          own("o3", "held", "threat"),
+          own("o4", "hidden"),
+        ],
+        failed: false,
+      },
+    });
+    await renderComments(memory);
+    await screen.findByText(`Words of o2.`);
+    const buttons = screen.getAllByTestId("replace-comment");
+    expect(buttons).toHaveLength(1);
+    expect(screen.getByText(label)).toBeOnTheScreen();
+  },
+);
+
+it("puts the replaced comment's text into the field and shows the replacing notice", async () => {
+  const memory = memoryApi({
+    ...world(),
+    ownComments: new Map([[P, [own("o1", "rephrase", "mockery")]]]),
+  });
+  await renderComments(memory);
+  await screen.findByText("Words of o1.");
+  await fireEvent.press(screen.getByTestId("replace-comment"));
+  expect(screen.getByLabelText(en["comments.label"])).toHaveProp("value", "Words of o1.");
+  expect(screen.getByText(en["comments.replacing"])).toBeOnTheScreen();
+  expect(screen.getByTestId("cancel-replace")).toBeOnTheScreen();
+});
+
+it("sends with replaces on the first send and on Try sending again", async () => {
+  const memory = memoryApi({
+    ...world(),
+    ownComments: new Map([[P, [own("o1", "rephrase", "mockery")]]]),
+  });
+  memory.queue("sendComment", refused({ kind: "unreachable" }));
+  await renderComments(memory);
+  await screen.findByText("Words of o1.");
+  await fireEvent.press(screen.getByTestId("replace-comment"));
+  await fireEvent.press(screen.getByRole("button", { name: en["comments.send"] }));
+  expect(await screen.findByTestId("comment-problem")).toHaveTextContent(en["problem.unreachable"]);
+  await fireEvent.press(screen.getByRole("button", { name: en["comments.sendAgain"] }));
+  expect(await screen.findByTestId("announcements")).toHaveTextContent(en["comments.replaced"]);
+  expect(memory.sentComments).toEqual(["comment-1", "comment-1"]);
+});
+
+it.each([["not_replaceable", en["comments.error.notReplaceable"]]] as const)(
+  "says that the earlier comment can no longer be replaced for %s and ends the mode",
+  async (kind, sentence) => {
+    const memory = memoryApi({
+      ...world(),
+      ownComments: new Map([[P, [own("o1", "rephrase", "mockery")]]]),
+    });
+    memory.queue("sendComment", refused({ kind }));
+    await renderComments(memory);
+    await screen.findByText("Words of o1.");
+    await fireEvent.press(screen.getByTestId("replace-comment"));
+    await fireEvent.press(screen.getByRole("button", { name: en["comments.send"] }));
+    expect(await screen.findByTestId("comment-problem")).toHaveTextContent(sentence);
+    expect(screen.queryByTestId("replacing-notice")).toBeNull();
+    expect(screen.getByLabelText(en["comments.label"])).toHaveProp("value", "Words of o1.");
+    expect(screen.getByRole("button", { name: en["comments.send"] })).toBeEnabled();
+  },
+);
+
+it("leaves replacing mode on cancel without emptying the field", async () => {
+  const memory = memoryApi({
+    ...world(),
+    ownComments: new Map([[P, [own("o1", "rephrase", "mockery")]]]),
+  });
+  await renderComments(memory);
+  await screen.findByText("Words of o1.");
+  await fireEvent.changeText(screen.getByLabelText(en["comments.label"]), "Draft text.");
+  await fireEvent.press(screen.getByTestId("replace-comment"));
+  expect(screen.getByLabelText(en["comments.label"])).toHaveProp("value", "Words of o1.");
+  await fireEvent.press(screen.getByTestId("cancel-replace"));
+  expect(screen.queryByTestId("replacing-notice")).toBeNull();
+  expect(screen.getByLabelText(en["comments.label"])).toHaveProp("value", "Words of o1.");
+  expect(memory.sentComments).toEqual([]);
 });

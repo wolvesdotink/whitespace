@@ -97,3 +97,30 @@ it("lists a comment the reviewer sent back among the account's own, with its rea
     value: { comments: [], failed: false },
   });
 });
+
+it("replaces a comment the reviewer sent back, and the retry of a lost answer ends as a sent comment", async () => {
+  const { api, postId, comment, signal } = await commented("rephrase");
+  let tries = 0;
+  while (true) {
+    const own = await api.readOwnComments(postId, signal);
+    if (!own.ok) throw new Error(own.problem.kind);
+    if (own.value.comments[0]?.state === "rephrase") break;
+    if (++tries > 100) throw new Error("the comment was not sent back");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const replacement = api.signComment(postId, "A kinder answer.", "en");
+  if (!replacement.ok) throw new Error(replacement.problem.kind);
+  const first = await api.sendComment(replacement.comment, signal, comment.commentIdText);
+  expect(first).toEqual({ ok: true, value: "waiting" });
+  // The old comment is now deleted; the new one waits.
+  const own = await api.readOwnComments(postId, signal);
+  expect(own.ok && own.value.comments.map((c) => c.id)).toEqual([
+    replacement.comment.commentIdText,
+  ]);
+  // A lost answer: the same signed comment with the same replaces.
+  // The hub finds the comment it already holds and answers with it.
+  // store.rs lines 515-528: `earlier` finds the row, its state is not
+  // deleted or withheld, so it answers Sent::Existing with the own view.
+  const retry = await api.sendComment(replacement.comment, signal, comment.commentIdText);
+  expect(retry).toMatchObject({ ok: true });
+});

@@ -27,4 +27,6 @@ export const NAMED_LABELS = {
   /** The buttons that hide a comment under the own post and show it again, with its writer in their names. */
   hideComment: { label: "comments.hide", name: "comments.hideName" },
   showComment: { label: "comments.showAgain", name: "comments.showAgainName" },
+  rephraseComment: { label: "comments.rephrase", name: "comments.rephraseName" },
+  resendComment: { label: "comments.resend", name: "comments.resendName" },
 } as const satisfies Record<string, { label: MessageId; name: MessageId }>;
