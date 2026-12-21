@@ -3229,7 +3229,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content. `removal_not_built`: a removal of a comment, which this version cannot make; nothing changes.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3543,7 +3543,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed. `removal_not_built`: `reversed` on a reporter's complaint against no action on a comment, which would remove the comment; nothing changes.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3587,7 +3587,7 @@
           "moderation"
         ],
         "summary": "The reports the caller sent, and what became of each.",
-        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, the post it named,\nand the decision of its case once a moderator decided it: when, no\naction or removed, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the post's author, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
+        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, the post it named,\nor the comment and the post it stands under, the reports of comments\nin a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction or removed, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the post's author, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
         "operationId": "list_own_reports",
         "parameters": [
           {
@@ -3653,8 +3653,8 @@
         "tags": [
           "moderation"
         ],
-        "summary": "Report a post.",
-        "description": "The signed-in caller tells the platform that a published post is\nillegal or breaks the guideline. A report of illegal content is a\nnotice of article 16 of the Digital Services Act: it states good faith\nand, outside child sexual abuse material, gives the reporter's name and\nemail address. The report opens a case for the post, or joins the\npost's open case. The answer is the reporter's confirmation. Reporting\nthe same post again while its case is open answers the first report\nand changes nothing. Nobody but staff who moderate learns of a report.",
+        "summary": "Report a post or a comment.",
+        "description": "The signed-in caller tells the platform that a published post, or a\ncomment others can see under it, is illegal or breaks the guideline. A report of illegal content is a\nnotice of article 16 of the Digital Services Act: it states good faith\nand, outside child sexual abuse material, gives the reporter's name and\nemail address. The report opens a case for the post or the comment, or\njoins its open case. The answer is the reporter's confirmation.\nReporting the same content again while its case is open answers the\nfirst report and changes nothing. Nobody but staff who moderate learns of a report.",
         "operationId": "post_report",
         "requestBody": {
           "content": {
@@ -3668,7 +3668,7 @@
         },
         "responses": {
           "200": {
-            "description": "The caller reported this post in its open case before: the first report, unchanged.",
+            "description": "The caller reported this content in its open case before: the first report, unchanged.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3688,7 +3688,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the body is not JSON of this shape, names an unknown category or ground, or the post id does not parse. Or the signature header does not parse.",
+            "description": "`malformed`: the body is not JSON of this shape, names an unknown category or ground, or the post id or comment id does not parse. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3708,7 +3708,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: no published post has this id.",
+            "description": "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7710,7 +7710,8 @@
         "type": "string",
         "description": "What kind of content a case names.",
         "enum": [
-          "post"
+          "post",
+          "comment"
         ]
       },
       "ContentRef": {
@@ -7724,7 +7725,14 @@
         "properties": {
           "author": {
             "type": "string",
-            "description": "The account id of the post's author, 32 lowercase hex digits."
+            "description": "The account id of the post's author, or of the comment's writer, 32\nlowercase hex digits."
+          },
+          "comment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a comment only: the comment id, 66 lowercase hex digits."
           },
           "kind": {
             "$ref": "#/components/schemas/ContentKind",
@@ -7732,7 +7740,7 @@
           },
           "post_id": {
             "type": "string",
-            "description": "The post id, 66 lowercase hex digits. Read the post through\n`GET /posts/{post_id}`."
+            "description": "The post id, 66 lowercase hex digits: the post, or the post the\ncomment stands under. Read the post through `GET /posts/{post_id}`\nand its comments through `GET /comments/by-post/{post_id}`."
           }
         }
       },
@@ -9081,7 +9089,7 @@
       },
       "NewReport": {
         "type": "object",
-        "description": "A report of a post.",
+        "description": "A report of a post, or of a comment under a post.",
         "required": [
           "post_id",
           "category",
@@ -9092,6 +9100,13 @@
           "category": {
             "$ref": "#/components/schemas/ReportCategory",
             "description": "What the report says is wrong."
+          },
+          "comment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a report of a comment only: the comment id, 66 lowercase hex\ndigits, as the comments routes name a comment."
           },
           "email": {
             "type": [
@@ -9124,7 +9139,7 @@
           },
           "post_id": {
             "type": "string",
-            "description": "The post id, 66 lowercase hex digits, as the posts routes name a\npost."
+            "description": "The post id, 66 lowercase hex digits, as the posts routes name a\npost: the post reported, or the post the reported comment stands\nunder."
           }
         },
         "additionalProperties": false
@@ -9373,6 +9388,13 @@
           "post_id"
         ],
         "properties": {
+          "comment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a report of a comment only: the comment id, 66 lowercase hex\ndigits."
+          },
           "decision": {
             "oneOf": [
               {
@@ -9386,7 +9408,7 @@
           },
           "post_id": {
             "type": "string",
-            "description": "The post id the report named, 66 lowercase hex digits."
+            "description": "The post id the report named, 66 lowercase hex digits, or for a\nreport of a comment the post the comment stands under."
           },
           "received_at": {
             "type": "integer",
@@ -9462,9 +9484,17 @@
         "type": "object",
         "description": "A page of the caller's reports.",
         "required": [
-          "reports"
+          "reports",
+          "comment_reports"
         ],
         "properties": {
+          "comment_reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnReport"
+            },
+            "description": "The reports of comments, newest first, each with `comment_id`.\nApart from `reports`, so that a client that knows only reports of\nposts shows none of them as a report of a post. The two lists\ntogether hold at most 50, and the cursor follows the last of both."
+          },
           "next_cursor": {
             "type": [
               "string",
@@ -9477,7 +9507,7 @@
             "items": {
               "$ref": "#/components/schemas/OwnReport"
             },
-            "description": "Newest first. At most 50."
+            "description": "The reports of posts, newest first."
           }
         }
       },

@@ -996,6 +996,8 @@ export interface paths {
          * The reports the caller sent, and what became of each.
          * @description Each report the caller sent, newest first, with its id and the time
          *     the hub received it, as the confirmation gave them, the post it named,
+         *     or the comment and the post it stands under, the reports of comments
+         *     in a list of their own,
          *     and the decision of its case once a moderator decided it: when, no
          *     action or removed, for a removal whether as illegal or as against the
          *     guideline, that a person decided, and whether the platform takes a
@@ -1006,15 +1008,15 @@ export interface paths {
         get: operations["list_own_reports"];
         put?: never;
         /**
-         * Report a post.
-         * @description The signed-in caller tells the platform that a published post is
-         *     illegal or breaks the guideline. A report of illegal content is a
+         * Report a post or a comment.
+         * @description The signed-in caller tells the platform that a published post, or a
+         *     comment others can see under it, is illegal or breaks the guideline. A report of illegal content is a
          *     notice of article 16 of the Digital Services Act: it states good faith
          *     and, outside child sexual abuse material, gives the reporter's name and
-         *     email address. The report opens a case for the post, or joins the
-         *     post's open case. The answer is the reporter's confirmation. Reporting
-         *     the same post again while its case is open answers the first report
-         *     and changes nothing. Nobody but staff who moderate learns of a report.
+         *     email address. The report opens a case for the post or the comment, or
+         *     joins its open case. The answer is the reporter's confirmation.
+         *     Reporting the same content again while its case is open answers the
+         *     first report and changes nothing. Nobody but staff who moderate learns of a report.
          */
         post: operations["post_report"];
         delete?: never;
@@ -2160,16 +2162,22 @@ export interface components {
          * @description What kind of content a case names.
          * @enum {string}
          */
-        ContentKind: "post";
+        ContentKind: "post" | "comment";
         /** @description The content a case names. */
         ContentRef: {
-            /** @description The account id of the post's author, 32 lowercase hex digits. */
+            /**
+             * @description The account id of the post's author, or of the comment's writer, 32
+             *     lowercase hex digits.
+             */
             author: string;
+            /** @description For a comment only: the comment id, 66 lowercase hex digits. */
+            comment_id?: string | null;
             /** @description What kind of content. */
             kind: components["schemas"]["ContentKind"];
             /**
-             * @description The post id, 66 lowercase hex digits. Read the post through
-             *     `GET /posts/{post_id}`.
+             * @description The post id, 66 lowercase hex digits: the post, or the post the
+             *     comment stands under. Read the post through `GET /posts/{post_id}`
+             *     and its comments through `GET /comments/by-post/{post_id}`.
              */
             post_id: string;
         };
@@ -3003,10 +3011,15 @@ export interface components {
             law?: string | null;
             rule?: components["schemas"]["ReportCategory"] | null;
         };
-        /** @description A report of a post. */
+        /** @description A report of a post, or of a comment under a post. */
         NewReport: {
             /** @description What the report says is wrong. */
             category: components["schemas"]["ReportCategory"];
+            /**
+             * @description For a report of a comment only: the comment id, 66 lowercase hex
+             *     digits, as the comments routes name a comment.
+             */
+            comment_id?: string | null;
             /**
              * @description Required with `name`, and only with it: the reporter's email
              *     address, at most 254 characters, with one `@` and text on both
@@ -3035,7 +3048,8 @@ export interface components {
             name?: string | null;
             /**
              * @description The post id, 66 lowercase hex digits, as the posts routes name a
-             *     post.
+             *     post: the post reported, or the post the reported comment stands
+             *     under.
              */
             post_id: string;
         };
@@ -3190,8 +3204,16 @@ export interface components {
         };
         /** @description A report the caller sent, with the decision of its case. */
         OwnReport: {
+            /**
+             * @description For a report of a comment only: the comment id, 66 lowercase hex
+             *     digits.
+             */
+            comment_id?: string | null;
             decision?: components["schemas"]["OwnReportDecision"] | null;
-            /** @description The post id the report named, 66 lowercase hex digits. */
+            /**
+             * @description The post id the report named, 66 lowercase hex digits, or for a
+             *     report of a comment the post the comment stands under.
+             */
             post_id: string;
             /**
              * Format: int64
@@ -3236,11 +3258,18 @@ export interface components {
         /** @description A page of the caller's reports. */
         OwnReportList: {
             /**
+             * @description The reports of comments, newest first, each with `comment_id`.
+             *     Apart from `reports`, so that a client that knows only reports of
+             *     posts shows none of them as a report of a post. The two lists
+             *     together hold at most 50, and the cursor follows the last of both.
+             */
+            comment_reports: components["schemas"]["OwnReport"][];
+            /**
              * @description The cursor of the next page, or null on the last page. Treat it as
              *     opaque.
              */
             next_cursor?: string | null;
-            /** @description Newest first. At most 50. */
+            /** @description The reports of posts, newest first. */
             reports: components["schemas"]["OwnReport"][];
         };
         /**
@@ -6328,7 +6357,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content. `removal_not_built`: a removal of a comment, which this version cannot make; nothing changes. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6573,7 +6602,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed. `removal_not_built`: `reversed` on a reporter's complaint against no action on a comment, which would remove the comment; nothing changes. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6665,7 +6694,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The caller reported this post in its open case before: the first report, unchanged. */
+            /** @description The caller reported this content in its open case before: the first report, unchanged. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6683,7 +6712,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReportReceived"];
                 };
             };
-            /** @description `malformed`: the body is not JSON of this shape, names an unknown category or ground, or the post id does not parse. Or the signature header does not parse. */
+            /** @description `malformed`: the body is not JSON of this shape, names an unknown category or ground, or the post id or comment id does not parse. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6701,7 +6730,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no published post has this id. */
+            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. */
             404: {
                 headers: {
                     [name: string]: unknown;
