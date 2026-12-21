@@ -37,6 +37,7 @@ import type {
 } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
+import type { SeenStorage } from "../notifications/seen";
 import {
   type PhotoEncoder,
   type PhotoPrep,
@@ -136,6 +137,14 @@ export type OwnReport = components["schemas"]["OwnReport"];
 
 export type ReportsPage = {
   readonly reports: readonly OwnReport[];
+  readonly nextCursor: string | null;
+};
+
+/** One of the account's notifications, as `GET /notifications/mine` lists it. */
+export type Notification = components["schemas"]["Notification"];
+
+export type NotificationsPage = {
+  readonly notifications: readonly Notification[];
   readonly nextCursor: string | null;
 };
 
@@ -343,6 +352,14 @@ export interface AccountApi {
   /** One page of this account's reports with their decisions, newest first. Signed. */
   readReports(cursor: string | null): Promise<Outcome<ReportsPage>>;
   /**
+   * One page of this account's notifications, newest first; with
+   * `newerThan`, only those with a higher id. Signed.
+   */
+  readNotifications(query: {
+    readonly cursor: string | null;
+    readonly newerThan: number | null;
+  }): Promise<Outcome<NotificationsPage>>;
+  /**
    * Lodges the account's complaint against the decision `about` names. The
    * hub answers a repeat with the first complaint, so sending the same
    * again after a lost answer changes nothing. Signed.
@@ -482,6 +499,8 @@ export interface AccountApi {
   pendingStore(): MemoryPendingStore;
   /** The ids of the stories this account opened on this device (`stories/opened.ts`). */
   openedStorage(): OpenedStorage;
+  /** The highest notification id this device showed the account (`notifications/seen.ts`). */
+  seenStorage(): SeenStorage;
   /**
    * Picking photos and writing their copies, where the platform can: the
    * web build. The native builds have neither yet, and offer text alone.
@@ -653,15 +672,17 @@ export class SessionController {
 
   #set(state: SessionState): void {
     const before = this.#state;
-    // The opened stories go when this tab's session ends, however it ends:
-    // by its own sign-out or deletion, or by another tab's, which this tab
-    // hears of later and may have written after. From here on `live` is
+    // The opened stories and the remembered notification id go when this
+    // tab's session ends, however it ends: by its own sign-out or deletion,
+    // or by another tab's, which this tab hears of later and may have
+    // written after. From here on `live` is
     // false for the session, so nothing writes them back.
     if (
       before.status === "signed_in" &&
       !(state.status === "signed_in" && state.record === before.record)
     ) {
       this.#ready?.opened.clear(before.account);
+      this.#ready?.seen.clear(before.account);
     }
     this.#state = state;
     for (const listener of this.#listeners) listener();
@@ -1634,6 +1655,17 @@ export class SessionController {
         const { reports, next_cursor } = answer.data;
         return { ok: true, value: { reports, nextCursor: next_cursor ?? null } };
       },
+      readNotifications: async ({ cursor, newerThan }) => {
+        const answer = await hub.get("/notifications/mine", {
+          query: {
+            ...(cursor !== null && { cursor }),
+            ...(newerThan !== null && { newer_than: String(newerThan) }),
+          },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const { notifications, next_cursor } = answer.data;
+        return { ok: true, value: { notifications, nextCursor: next_cursor ?? null } };
+      },
       lodgeComplaint: async (about, explanation) => {
         const answer = await hub.post("/moderation/complaints", {
           body: { ...about, explanation },
@@ -2086,6 +2118,15 @@ export class SessionController {
         // A session that ended writes nothing, so a late open cannot bring
         // back what its end erased (`#set`).
         return { read: stored.read, write: (ids) => live() && stored.write(ids) };
+      },
+      seenStorage: () => {
+        const stored = env.seen.of(account);
+        return {
+          read: stored.read,
+          write: (id) => {
+            if (live()) stored.write(id);
+          },
+        };
       },
       deletePost: async (postId) => {
         const answer = await hub.delete("/posts/{post_id}", { path: { post_id: postId } });

@@ -4,20 +4,30 @@
 import type { FetchFunction } from "@whitespace/api-client";
 import type { SecretStore } from "@whitespace/crypto";
 import * as core from "@whitespace/crypto";
+import { type DeviceSeen, storedSeen } from "../notifications/seen";
 import { SessionController, type SessionState } from "../session/controller";
 import type { SessionChannel, SessionEnvironment } from "../session/environment-types";
 import { memoryProgress, type ProgressStore } from "../session/progress";
 import { type DeviceOpened, storedOpened } from "../stories/opened";
 import { memoryStorage } from "./memoryStorage";
 
-export type TestDevice = { store: SecretStore; progress: ProgressStore; opened: DeviceOpened };
+export type TestDevice = {
+  store: SecretStore;
+  progress: ProgressStore;
+  opened: DeviceOpened;
+  seen: DeviceSeen;
+};
 
-/** A device: its key store, its onboarding progress and its opened stories, which outlive one controller. */
+/**
+ * A device: its key store, its onboarding progress, its opened stories and
+ * its remembered notification id, which outlive one controller.
+ */
 export function newDevice(): TestDevice {
   return {
     store: new core.MemorySecretStore(),
     progress: memoryProgress(),
     opened: storedOpened(memoryStorage()),
+    seen: storedSeen(memoryStorage()),
   };
 }
 
@@ -41,6 +51,7 @@ export function environmentFor(
     store: device.store,
     progress: device.progress,
     opened: device.opened,
+    seen: device.seen,
     hub: {
       baseUrl,
       hubRootKey: hub.hubRootKey,
