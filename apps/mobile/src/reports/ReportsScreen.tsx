@@ -1,5 +1,6 @@
 import { Panel, Text } from "@whitespace/ui";
 import { useIntl } from "react-intl";
+import { NAMED_LABELS } from "../i18n/namedLabels";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
@@ -63,7 +64,10 @@ function ReportPanel({
             api={api}
             about={{ report_id: entry.id }}
             complaint={decision.complaint}
-            decidedAt={decision.decided_at}
+            name={intl.formatMessage(
+              { id: NAMED_LABELS.complainReport.name },
+              { date: dateOf(report.received_at) },
+            )}
             onLodged={(complaint) =>
               list.update(entry.id, (current) => ({
                 ...current,
@@ -75,7 +79,7 @@ function ReportPanel({
                 },
               }))
             }
-            sentence={text.complaint === null ? null : say(intl, text.complaint)}
+            text={text.complaint}
           />
           {text.redress.map((line) => (
             <Text key={line.id}>{say(intl, line)}</Text>

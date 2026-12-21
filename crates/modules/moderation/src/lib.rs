@@ -23,7 +23,9 @@
 //! case and nobody else learns of. A moderator decides each complaint
 //! once, and its complainant reads the outcome and the reasons. A reversed
 //! removal lifts the withholding through
-//! [`ws_core::PublishedPosts::lift`] in the complaint's decision.
+//! [`ws_core::PublishedPosts::lift`] in the complaint's decision, and a
+//! reversed decision of no action removes the post there, as a decision
+//! of a case does.
 //!
 //! The module asks [`ws_core::PublishedPosts`] whether a post is
 //! published and whose it is, and [`ws_core::AccountStanding`] whether the
@@ -82,8 +84,9 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 pub use routes::{
     CaseList, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
     ComplaintSummary, ComplaintView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
-    NewComplaint, NewComplaintDecision, NewDecision, NewReport, OwnReport, OwnReportDecision,
-    OwnReportList, ReportReceived, ReportView, Statement, StatementList,
+    NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport, OwnReport,
+    OwnReportDecision, OwnReportList, ReplacingRemoval, ReportReceived, ReportView, Statement,
+    StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -323,6 +326,11 @@ impl Module for Moderation {
                 7,
                 "decisions of complaints",
                 include_str!("../migrations/0007_complaint_decisions.sql"),
+            ),
+            Migration::new(
+                8,
+                "removals on a reporter's complaint",
+                include_str!("../migrations/0008_reporter_reversals.sql"),
             ),
         ]
     }

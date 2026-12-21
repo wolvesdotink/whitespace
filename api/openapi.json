@@ -3448,7 +3448,7 @@
           "moderation"
         ],
         "summary": "Decide a complaint. Requires `moderate`.",
-        "description": "The moderator decides whether the decision the complaint contests\nstands (`upheld`) or is reversed (`reversed`), and gives the reasons\nthe complainant reads. Reversing the author's complaint against a\nremoval serves the post again from the answer on, where it was served\nbefore; media the removal delisted stays delisted, and a post its\nauthor deleted while it was withheld is deleted instead. A reporter's\ncomplaint can only be upheld in this version. The case and its\ndecision stay as they are. Each decision writes an entry\n`complaint_decide` to the staff log. The same moderator sending the\nsame decision again gets the first, unchanged; any other decision of a\ndecided complaint is refused.",
+        "description": "The moderator decides whether the decision the complaint contests\nstands (`upheld`) or is reversed (`reversed`), and gives the reasons\nthe complainant reads. Reversing the author's complaint against a\nremoval serves the post again from the answer on, where it was served\nbefore; media the removal delisted stays delisted, and a post its\nauthor deleted while it was withheld is deleted instead. Reversing a\nreporter's complaint against no action removes the post with the\n`removal` it names, as a decision of a case removes it: it decides the\npost's open case, or a new case closed at once, whose id the answer\ngives; the author reads its statement of reasons and can complain\nabout it. A later reversal of another complaint against the same\ndecision names no removal and makes none. A reporter's complaint\nagainst a removal can only be upheld in this version, as can one\nagainst no action while another case's removal of the post stands or\nonce the removal an earlier complaint made was reversed. The contested\ncase and its decision stay as they are. Each decision writes an entry\n`complaint_decide` to the staff log, after the entries of the removal's\ndecision. The same moderator sending the same decision again gets the\nfirst, unchanged; any other decision of a decided complaint is refused.",
         "operationId": "decide_complaint",
         "parameters": [
           {
@@ -3543,7 +3543,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: the reasons are empty, too long or hold control characters; `pointer` is `/reasons`. `reversal_not_built`: a reporter's complaint can only be upheld in this version.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3554,6 +3554,16 @@
           },
           "429": {
             "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: the post's open case changed on every attempt; ask again after `Retry-After`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7542,6 +7552,13 @@
             "type": "string",
             "description": "The moderator's reasons for the complainant."
           },
+          "removal_case_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a reversal of a reporter's complaint that removed the post: the\ncase whose decision is the removal, 32 lowercase hex digits;\notherwise null."
+          },
           "same_moderator": {
             "type": "boolean",
             "description": "Whether that moderator also made the decision the complaint\ncontests. The hub does not refuse it; see the module README."
@@ -8866,11 +8883,22 @@
         "properties": {
           "outcome": {
             "$ref": "#/components/schemas/ComplaintOutcome",
-            "description": "Whether the decision stands or is reversed. Only the author's\ncomplaint can be reversed in this version."
+            "description": "Whether the decision stands or is reversed. A reporter's complaint\nagainst a removal cannot be reversed in this version."
           },
           "reasons": {
             "type": "string",
             "description": "Why, in plain text, for the complainant: 1 to 2000 characters, not\nonly white space, no control characters but line feed and tab."
+          },
+          "removal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NewRemoval",
+                "description": "For `reversed` on a reporter's complaint against no action only,\nand then required unless another complaint reversed the decision\nbefore: the removal of the post, with the members and the rules of\na case's removal."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -9000,6 +9028,53 @@
           "post": {
             "type": "string",
             "description": "The post envelope the creator's device key signed, structure type\n32 of docs/protocol/posts.md, in base64url without padding."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewRemoval": {
+        "type": "object",
+        "description": "The removal a reversal of a reporter's complaint against no action\nmakes: what a decision of a case gives for `removed`.",
+        "required": [
+          "explanation"
+        ],
+        "properties": {
+          "delist_media": {
+            "type": "boolean",
+            "description": "For the ground `illegal` only: delist every object of the post's\nmedia, as a case's removal does. Absent means false."
+          },
+          "explanation": {
+            "type": "string",
+            "description": "Why, in plain text, for the author, who reads it in the statement\nof reasons: 1 to 2000 characters, not only white space, no control\ncharacters but line feed and tab."
+          },
+          "ground": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Ground",
+                "description": "Required: whether the content is illegal or breaks the guideline."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "law": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For the ground `illegal` only, and then required: the law the\ncontent breaks, 1 to 200 characters on one line."
+          },
+          "rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportCategory",
+                "description": "For the ground `guideline` only, and then required: the guideline\nrule the content breaks."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -9361,6 +9436,17 @@
           "outcome": {
             "$ref": "#/components/schemas/Outcome",
             "description": "What was decided."
+          },
+          "replaced_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReplacingRemoval",
+                "description": "What holds in place of a decision of no action that a complaint\nreversed: the removal of the post. Null while the decision stands,\nand for a reversed removal, which no decision replaces."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reversed_at": {
             "type": [
@@ -9759,6 +9845,44 @@
             "format": "int64",
             "description": "When the hub received the manifest, by the hub clock, in seconds\nsince the Unix epoch. A retry gets the first receipt time.",
             "minimum": 0
+          }
+        }
+      },
+      "ReplacingRemoval": {
+        "type": "object",
+        "description": "The removal that holds in place of a reversed decision of no action.",
+        "required": [
+          "outcome",
+          "decided_at"
+        ],
+        "properties": {
+          "decided_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub recorded the removal, in seconds since the Unix\nepoch."
+          },
+          "ground": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Ground",
+                "description": "Whether the post was removed as illegal or as against the\nguideline."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome",
+            "description": "What was decided: `removed`."
+          },
+          "reversed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When a moderator reversed the removal on the author's complaint, in\nseconds since the Unix epoch, or null while it stands."
           }
         }
       },

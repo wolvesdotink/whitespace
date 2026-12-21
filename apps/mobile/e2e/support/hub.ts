@@ -1,7 +1,13 @@
 // Network conditions between the page and the hub.
 
 import type { Page, Route } from "@playwright/test";
-import { loadSession, MemorySecretStore, type WhitespaceCrypto } from "@whitespace/crypto";
+import { type components, createApiClient } from "@whitespace/api-client";
+import {
+  loadSession,
+  MemorySecretStore,
+  type StaffSigner,
+  type WhitespaceCrypto,
+} from "@whitespace/crypto";
 import { type Author, authorOf } from "@whitespace/crypto/test-author";
 import { hubRoutes } from "../../hubProxy";
 
@@ -219,4 +225,28 @@ export async function ownAuthor(
   const session = await loadSession(crypto, store, Buffer.from(hub.hubRootKey, "base64url"));
   if (session === null) throw new Error("the app's account record holds no session");
   return authorOf(crypto, hub.hubUrl, session);
+}
+
+/**
+ * Decides a complaint as the staff member `signer` signs for, straight at
+ * the hub, as the admin app would (moderation protocol section 8.4), and
+ * returns the hub's answer.
+ */
+export async function decideComplaint(
+  hubUrl: string,
+  signer: StaffSigner,
+  complaintId: string,
+  decision: components["schemas"]["NewComplaintDecision"],
+): Promise<components["schemas"]["ComplaintDecisionView"]> {
+  const client = createApiClient({
+    baseUrl: hubUrl,
+    signer: (input) => signer.sign(input),
+    allowCleartextSigning: true,
+  });
+  const answer = await client.post("/moderation/complaints/{complaint_id}/decision", {
+    path: { complaint_id: complaintId },
+    body: decision,
+  });
+  if (!answer.ok) throw new Error(answer.error.message);
+  return answer.data;
 }
