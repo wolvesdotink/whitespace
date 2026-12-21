@@ -45,30 +45,47 @@ const removed = { outcome: "removed" } as unknown as Decision;
 const noAction = { outcome: "no_action" } as unknown as Decision;
 const verified: PostRead = { kind: "verified", post: {} as VerifiedPost, delisted: [] };
 
-test.each<[string, PostRead, Decision | null, string | null]>([
-  ["a verified post", verified, null, null],
+test.each<[string, PostRead, Decision | null, boolean, string | null]>([
+  ["a verified post", verified, null, false, null],
   [
     "a post the hub no longer serves, in an open case",
     { kind: "not_found" },
     null,
+    false,
     "case.post_not_found",
   ],
   [
     "a post the hub no longer serves, after no action",
     { kind: "not_found" },
     noAction,
+    false,
     "case.post_not_found",
   ],
-  ["a post this case removed", { kind: "not_found" }, removed, "case.post_withheld"],
-  ["a post that does not verify", { kind: "unverified" }, null, "case.post_unverified"],
+  ["a post this case removed", { kind: "not_found" }, removed, false, "case.post_withheld"],
+  [
+    "a post whose removal a complaint reversed",
+    { kind: "not_found" },
+    removed,
+    true,
+    "case.post_not_found",
+  ],
+  [
+    "a post a complaint's reversal of no action removed",
+    { kind: "not_found" },
+    noAction,
+    true,
+    "case.post_removed",
+  ],
+  ["a post that does not verify", { kind: "unverified" }, null, false, "case.post_unverified"],
   [
     "a read with no answer",
     { kind: "failed", error: new ApiNetworkError(false) },
     null,
+    false,
     "refusal.unreachable",
   ],
-])("%s gets its sentence", (_, read, decision, expected) => {
-  expect(postNotice(read, decision)).toBe(expected);
+])("%s gets its sentence", (_, read, decision, reversed, expected) => {
+  expect(postNotice(read, decision, reversed)).toBe(expected);
 });
 
 test.each([
