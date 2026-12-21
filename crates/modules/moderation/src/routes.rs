@@ -1441,7 +1441,7 @@ async fn list_complaints(
         (status = 404, description = "`complaint_not_found`: no complaint has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.", body = Problem, content_type = PROBLEM),
-        (status = 503, description = "`busy`: the post's open case changed on every attempt; ask again after `Retry-After`.", body = Problem, content_type = PROBLEM),
+        (status = 503, description = "`busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`.", body = Problem, content_type = PROBLEM),
     ),
 )]
 async fn decide_complaint(

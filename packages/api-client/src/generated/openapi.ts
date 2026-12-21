@@ -6835,7 +6835,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `busy`: the post's open case changed on every attempt; ask again after `Retry-After`. */
+            /** @description `busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`. */
             503: {
                 headers: {
                     [name: string]: unknown;

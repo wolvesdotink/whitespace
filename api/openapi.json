@@ -3662,7 +3662,7 @@
             }
           },
           "503": {
-            "description": "`busy`: the post's open case changed on every attempt; ask again after `Retry-After`.",
+            "description": "`busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`.",
             "content": {
               "application/problem+json": {
                 "schema": {

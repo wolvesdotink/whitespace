@@ -43,7 +43,8 @@
 //! comment's row through [`PublishedComments::lift`]; for a reversal of a
 //! reporter's complaint that removes the content, the post id through
 //! [`PublishedPosts::withhold`] or the comment's row through
-//! [`PublishedComments::withhold`], the delist list rows and the case row
+//! [`PublishedComments::withhold`], for a comment the row of the contested
+//! case, the delist list rows and the case row
 //! of the removal and its report rows, as a decision of a case does; then
 //! the complaint row and the staff log.
 //! The posts module's publication, deletion and handlers, the comments
@@ -1767,6 +1768,15 @@ async fn remove_on_reversal(
         (Some(_), None) => with.posts.withhold(tx, &content.post_id, case_id).await?,
         (None, _) => false,
     };
+    // A comment that is gone locks nothing in its withholding, so the
+    // contested case's row puts two reversals of the same decision one
+    // after the other. A post id locks whatever became of the post.
+    if content.comment_id.is_some() {
+        sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR UPDATE")
+            .bind(&reversal.case_id[..])
+            .execute(&mut **tx)
+            .await?;
+    }
     // The removal a complaint of the same case made, by which complaint,
     // and whether the author's complaint reversed it.
     let earlier: Option<(Vec<u8>, Vec<u8>, bool)> = sqlx::query_as(
@@ -1798,8 +1808,8 @@ async fn remove_on_reversal(
         (Some(_), Some(_)) => {
             return Err(Failure::invalid_decision(
                 "/removal",
-                "Another complaint reversed this decision and removed the post before: send the \
-                 reversal without a removal.",
+                "Another complaint reversed this decision and removed the content before: send \
+                 the reversal without a removal.",
             ));
         }
         (None, None) => {

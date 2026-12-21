@@ -2864,14 +2864,22 @@ async fn a_comment_case_closes_on_no_action_and_a_reporters_reversal_removes_the
     let later = site.first_case().await;
     site.decide(&later, "staff moderate", &removal()).await;
     let mut removing = reversal_removing();
-    for (label, code) in [
-        ("delisting", "invalid_decision"),
-        ("plain", "reversal_not_built"),
+    for (label, code, pointer) in [
+        (
+            "delisting",
+            "invalid_decision",
+            Some("/removal/delist_media"),
+        ),
+        ("plain", "reversal_not_built", None),
     ] {
         let (status, refused) = reverse(removing.clone()).await;
         assert_eq!(
-            (status, refused["code"].as_str()),
-            (StatusCode::UNPROCESSABLE_ENTITY, Some(code)),
+            (
+                status,
+                refused["code"].as_str(),
+                refused["pointer"].as_str()
+            ),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some(code), pointer),
             "{label}: {refused}"
         );
         removing["removal"]["delist_media"] = json!(false);
