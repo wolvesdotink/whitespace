@@ -521,6 +521,22 @@ export const staffProblemCodes = [
 export type StaffProblemCode = (typeof staffProblemCodes)[number];
 
 /**
+ * Every `code` of the operations service's own, in the order of `Code` in
+ * `bins/ws-ops/src/lib.rs`, checked against it by a test. Its routes also
+ * answer the first five of `staffProblemCodes`.
+ */
+export const opsProblemCodes = [
+  "token_refused",
+  "provider_rate_limited",
+  "provider_unavailable",
+  "provider_answer_unusable",
+  "servers_changed",
+] as const;
+
+/** A `code` of the operations service, for `/ops/...`. */
+export type OpsProblemCode = (typeof opsProblemCodes)[number];
+
+/**
  * Every `code` the hub's stories module sends, in the order of
  * `crates/modules/stories/src/error.rs`, checked against it by a test.
  */

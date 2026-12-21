@@ -8,10 +8,14 @@ import {
   type ApiResult,
   type components,
   createApiClient,
+  createOpsClient,
   type FetchFunction,
   type HttpMethod,
   type Operation,
+  type OpsClient,
+  type opsPaths,
   type PathsWith,
+  type SignatureInput,
 } from "@whitespace/api-client";
 import type { StaffSigner } from "./core.ts";
 
@@ -20,6 +24,29 @@ export type StaffRole = components["schemas"]["Role"];
 
 /** The answer of the generated client for one staff route. */
 type Answer<M extends HttpMethod, P extends PathsWith<M>> = Promise<ApiResult<Operation<P, M>>>;
+
+/** What a staff client is made from. */
+interface StaffClientConfig {
+  /** The base URL of the hub, or of the operations service, as for `createApiClient`. */
+  readonly baseUrl: string;
+  readonly signer: StaffSigner;
+  readonly fetch?: FetchFunction;
+  /** As for `createApiClient`: only for a development hub or service. */
+  readonly allowCleartextSigning?: boolean;
+}
+
+/** The generated client's configuration for `config`, signing with its `StaffSigner`. */
+function clientConfig(config: StaffClientConfig) {
+  const { signer } = config;
+  return {
+    baseUrl: config.baseUrl,
+    signer: (input: SignatureInput) => signer.sign(input),
+    ...(config.fetch !== undefined && { fetch: config.fetch }),
+    ...(config.allowCleartextSigning !== undefined && {
+      allowCleartextSigning: config.allowCleartextSigning,
+    }),
+  };
+}
 
 function withSignal(signal: AbortSignal | undefined): { signal?: AbortSignal } {
   return signal === undefined ? {} : { signal };
@@ -35,23 +62,8 @@ function withSignal(signal: AbortSignal | undefined): { signal?: AbortSignal } {
 export class StaffClient {
   readonly #client: ApiClient;
 
-  constructor(config: {
-    /** The hub's base URL, as for `createApiClient`. */
-    readonly baseUrl: string;
-    readonly signer: StaffSigner;
-    readonly fetch?: FetchFunction;
-    /** As for `createApiClient`: only for a development hub. */
-    readonly allowCleartextSigning?: boolean;
-  }) {
-    const { signer } = config;
-    this.#client = createApiClient({
-      baseUrl: config.baseUrl,
-      signer: (input) => signer.sign(input),
-      ...(config.fetch !== undefined && { fetch: config.fetch }),
-      ...(config.allowCleartextSigning !== undefined && {
-        allowCleartextSigning: config.allowCleartextSigning,
-      }),
-    });
+  constructor(config: StaffClientConfig) {
+    this.#client = createApiClient(clientConfig(config));
   }
 
   /** `GET /staff/me`: the signer's staff id, roles and permissions. */
@@ -199,5 +211,26 @@ export class StaffClient {
       ...(before !== undefined && { query: { before } }),
       ...withSignal(signal),
     });
+  }
+}
+
+/**
+ * The routes of the operations service (`bins/ws-ops`, `api/ops.openapi.json`),
+ * each signed by `signer` as a staff request for the hub's audience, which
+ * is what the service verifies. Made from the service's base URL.
+ */
+export class StaffOpsClient {
+  readonly #client: OpsClient;
+
+  constructor(config: StaffClientConfig) {
+    this.#client = createOpsClient(clientConfig(config));
+  }
+
+  /**
+   * `GET /ops/servers`: the project's servers, for a member with
+   * `operate_infrastructure`, as the provider answered at most 60 seconds ago.
+   */
+  servers(signal?: AbortSignal): Promise<ApiResult<Operation<"/ops/servers", "get", opsPaths>>> {
+    return this.#client.get("/ops/servers", withSignal(signal));
   }
 }

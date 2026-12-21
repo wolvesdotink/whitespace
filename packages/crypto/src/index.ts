@@ -115,7 +115,7 @@ export {
   type SavePending,
   type UploadState,
 } from "./publish.ts";
-export { StaffClient, type StaffRole } from "./staff.ts";
+export { StaffClient, StaffOpsClient, type StaffRole } from "./staff.ts";
 export {
   loadViewerState,
   MemorySecretStore,

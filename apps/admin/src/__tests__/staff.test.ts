@@ -4,8 +4,8 @@ import {
   ApiProblem,
   ApiResponseError,
 } from "@whitespace/api-client";
-import { writePolicy } from "../../scripts/policy";
-import { readHub } from "../device/hub";
+import { connectOrigins, writePolicy } from "../../scripts/policy";
+import { readHub, readOps } from "../device/hub";
 import { endsSignIn, type Refusal, readsMeAgain, refusalOf } from "../staff/refusal";
 import { sectionsFor } from "../staff/sections";
 import { parseStaffId } from "../staff/staffId";
@@ -86,7 +86,12 @@ test.each<[string, ApiError, Refusal, boolean, boolean]>([
 );
 
 test.each([
-  ["an owner", ["manage_staff", "moderate", "read_staff_log"], ["/staff", "/moderation", "/log"]],
+  [
+    "an owner",
+    ["manage_staff", "moderate", "read_staff_log", "operate_infrastructure"],
+    ["/staff", "/moderation", "/log", "/infrastructure"],
+  ],
+  ["an operator", ["operate_infrastructure"], ["/infrastructure"]],
   ["a moderator", ["moderate"], ["/moderation"]],
   ["an auditor", ["read_staff_log"], ["/log"]],
   ["a member with no role", [], []],
@@ -101,12 +106,33 @@ test.each([
   ["a wildcard subdomain", "https://*.hub.example"],
   ["a host that ends the directive", "https://hub.example;img-src"],
   ["cleartext beyond this machine", "http://hub.example"],
-])("a hub setting with %s reaches neither the app nor the policy", (_, url) => {
-  expect(readHub(url, "AQID")).toBeNull();
-  expect(() => writePolicy("no export is read", url)).toThrow("cannot go into the policy");
+])(
+  "a hub or operations service setting with %s reaches neither the app nor the policy",
+  (_, url) => {
+    expect(readHub(url, "AQID")).toBeNull();
+    expect(() => writePolicy("no export is read", url)).toThrow("cannot go into the policy");
+    expect(readOps(url)).toBeNull();
+    expect(() => connectOrigins("https://hub.example", url)).toThrow("cannot go into the policy");
+  },
+);
+
+test.each([
+  ["a path", "https://ops.example/ops"],
+  ["a query", "https://ops.example/?a=b"],
+  ["a fragment", "https://ops.example/#a"],
+])("an operations service setting with %s is not an origin", (_, url) => {
+  expect(readOps(url)).toBeNull();
+  expect(() => connectOrigins("https://hub.example", url)).toThrow("an origin alone");
 });
 
-test("a hub over https and a hub on this machine are taken", () => {
+test("a hub or operations service over https or on this machine is taken, and the policy names exactly those", () => {
   expect(readHub("https://hub.example/", "AQID")?.baseUrl).toBe("https://hub.example");
   expect(readHub("http://127.0.0.1:4000", "AQID")?.baseUrl).toBe("http://127.0.0.1:4000");
+  expect(readOps("https://ops.example/")?.baseUrl).toBe("https://ops.example");
+  expect(readOps("http://127.0.0.1:8090")?.baseUrl).toBe("http://127.0.0.1:8090");
+  expect(readOps(undefined)).toBeNull();
+  expect(connectOrigins("https://hub.example/api")).toBe("https://hub.example");
+  expect(connectOrigins("https://hub.example/api", "https://ops.example")).toBe(
+    "https://hub.example https://ops.example",
+  );
 });
