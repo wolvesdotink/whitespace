@@ -20,7 +20,10 @@
 //! reads their own reports, each with the decision of its case, which
 //! names no other report, the author or the moderator. Either can lodge
 //! a complaint against the decision they read, which staff see in the
-//! case and nobody else learns of.
+//! case and nobody else learns of. A moderator decides each complaint
+//! once, and its complainant reads the outcome and the reasons. A reversed
+//! removal lifts the withholding through
+//! [`ws_core::PublishedPosts::lift`] in the complaint's decision.
 //!
 //! The module asks [`ws_core::PublishedPosts`] whether a post is
 //! published and whose it is, and [`ws_core::AccountStanding`] whether the
@@ -39,6 +42,8 @@
 //! | `GET /moderation/statements` | The statements of reasons about the caller's own content |
 //! | `GET /moderation/reports` | The caller's own reports, each with its case's decision |
 //! | `POST /moderation/complaints` | The author or a reporter contests a decision |
+//! | `GET /moderation/complaints` | The open complaints, oldest first |
+//! | `POST /moderation/complaints/{complaint_id}/decision` | Decides a complaint |
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -75,9 +80,10 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use routes::{
-    CaseList, CaseSummary, CaseView, ComplaintReceived, ComplaintView, Contact, ContentRef,
-    DecisionView, EXPLANATION_MAX_CHARS, NewComplaint, NewDecision, NewReport, OwnReport,
-    OwnReportDecision, OwnReportList, ReportReceived, ReportView, Statement, StatementList,
+    CaseList, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
+    ComplaintSummary, ComplaintView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
+    NewComplaint, NewComplaintDecision, NewDecision, NewReport, OwnReport, OwnReportDecision,
+    OwnReportList, ReportReceived, ReportView, Statement, StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -212,8 +218,8 @@ pub enum Complaint {
     /// The reader can lodge a complaint at `POST /moderation/complaints`.
     /// The hub takes it at any time.
     Possible,
-    /// The hub received the reader's complaint. This version decides no
-    /// complaint: it waits.
+    /// The hub received the reader's complaint, and no moderator has
+    /// decided it yet.
     Lodged {
         /// The complaint id, 32 lowercase hex digits, as the confirmation
         /// gave it.
@@ -222,6 +228,34 @@ pub enum Complaint {
         /// epoch.
         lodged_at: i64,
     },
+    /// A moderator decided the reader's complaint. The decision is final
+    /// on the platform: one complaint per person and decision.
+    Decided {
+        /// The complaint id, 32 lowercase hex digits, as the confirmation
+        /// gave it.
+        complaint_id: String,
+        /// When the hub received the complaint, in seconds since the Unix
+        /// epoch.
+        lodged_at: i64,
+        /// Whether the decision stands or was reversed.
+        outcome: ComplaintOutcome,
+        /// When the moderator decided the complaint, in seconds since the
+        /// Unix epoch.
+        decided_at: i64,
+        /// The moderator's reasons, plain text as they wrote it.
+        reasons: String,
+    },
+}
+
+closed_set! {
+    /// What a moderator decided of a complaint.
+    ComplaintOutcome {
+        /// The complaint does not show the decision wrong: it stands.
+        Upheld = "upheld",
+        /// The complaint shows the decision wrong: it is reversed, and a
+        /// removal no longer withholds the post.
+        Reversed = "reversed",
+    }
 }
 
 closed_set! {
@@ -285,6 +319,11 @@ impl Module for Moderation {
                 "complaints against a decision",
                 include_str!("../migrations/0006_complaints.sql"),
             ),
+            Migration::new(
+                7,
+                "decisions of complaints",
+                include_str!("../migrations/0007_complaint_decisions.sql"),
+            ),
         ]
     }
 
@@ -303,7 +342,10 @@ impl Module for Moderation {
 
 #[cfg(test)]
 mod tests {
-    use super::{CaseState, Category, ContentKind, Ground, Outcome, Party, Reach, StartedBy};
+    use super::{
+        CaseState, Category, ComplaintOutcome, ContentKind, Ground, Outcome, Party, Reach,
+        StartedBy,
+    };
 
     /// What serde sends for each value of a closed set, beside its text.
     macro_rules! sent {
@@ -326,7 +368,8 @@ mod tests {
             StartedBy,
             Reach,
             Party,
-            ContentKind
+            ContentKind,
+            ComplaintOutcome
         ) {
             assert_eq!(sent, Some(serde_json::Value::from(text)));
         }

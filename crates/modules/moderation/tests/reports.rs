@@ -18,7 +18,8 @@
 //!   as they do in the staff module.
 //! - Published posts are rows of `test_posts.posts`, which a report
 //!   locks shared and a withholding exclusively, as the post id lock of
-//!   the posts module; a withheld post has `withheld_by`. Deleted accounts
+//!   the posts module; a withheld post has `withheld_by`, which lifting
+//!   the case's withholding clears. Deleted accounts
 //!   are rows of `test_identity.deleted`, and a report takes the
 //!   reporter's standing as a shared advisory lock.
 //!
@@ -199,6 +200,25 @@ impl PublishedPosts for Posts {
             .execute(conn)
             .await?;
             Ok(withheld.rows_affected() > 0)
+        })
+    }
+
+    fn lift<'a>(
+        &'a self,
+        tx: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
+        post_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            sqlx::query(
+                "UPDATE test_posts.posts SET withheld_by = NULL
+                 WHERE post_id = $1 AND withheld_by = $2",
+            )
+            .bind(&post_id.to_bytes()[..])
+            .bind(&case_id[..])
+            .execute(&mut **tx)
+            .await?;
+            Ok(())
         })
     }
 }
@@ -1355,7 +1375,7 @@ async fn an_author_reads_the_statement_of_each_removal_and_nothing_of_the_report
                 "decided_at": decided_at, "started_by": "report", "automated": false,
                 "ground": "illegal", "law": "Section 130 of the Criminal Code", "rule": null,
                 "explanation": "The post calls for violence against a group.",
-                "media_delisted": true, "complaint": possible()})]
+                "media_delisted": true, "complaint": possible(), "reversed_at": null})]
     );
     // Nothing of the reports or the moderator: no reporter, name, address,
     // report text or category.
@@ -1462,7 +1482,7 @@ async fn a_reporter_reads_each_own_report_with_its_case_decision_and_nothing_els
     };
     let decided = |at: Value, outcome: &str, ground: Value| {
         json!({"decided_at": at, "outcome": outcome, "ground": ground,
-               "automated": false, "complaint": possible()})
+               "automated": false, "complaint": possible(), "reversed_at": null})
     };
     let expected = by_id(vec![
         mine(
@@ -1573,7 +1593,8 @@ async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_acco
             json!({"kind": "complaint", "data": {
                 "complaint_id": lodged["complaint_id"], "received_at": lodged["received_at"],
                 "party": "reporter", "case_id": null, "report_id": received["report_id"],
-                "explanation": "It is not satire."}}),
+                "explanation": "It is not satire.", "outcome": null, "reasons": null,
+                "decided_at": null}}),
         ]
     );
 
@@ -1781,10 +1802,301 @@ async fn the_author_and_a_reporter_complain_about_their_own_decision_and_only_st
     assert_eq!(
         complaints,
         [
-            json!({"party": "author", "received_at": authors["received_at"],
-                   "explanation": "I disagree."}),
-            json!({"party": "reporter", "received_at": bobs_complaint["received_at"],
-                   "explanation": "Wrong."}),
+            json!({"complaint_id": authors["complaint_id"], "party": "author",
+                   "received_at": authors["received_at"], "explanation": "I disagree.",
+                   "decision": null}),
+            json!({"complaint_id": bobs_complaint["complaint_id"], "party": "reporter",
+                   "received_at": bobs_complaint["received_at"], "explanation": "Wrong.",
+                   "decision": null}),
         ]
+    );
+}
+
+/// Every open complaint a moderator lists, page by page.
+async fn open_complaints(site: &Site) -> Vec<Value> {
+    let (mut all, mut path) = (Vec::new(), "/moderation/complaints".to_owned());
+    loop {
+        let (status, page) = site.staff_get(&path, "staff moderate").await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        all.extend(page["complaints"].as_array().cloned().unwrap_or_default());
+        match page["next_cursor"].as_str() {
+            Some(cursor) => path = format!("/moderation/complaints?cursor={cursor}"),
+            None => return all,
+        }
+    }
+}
+
+/// Sends a moderator's decision of the complaint `complaint`.
+async fn decide_complaint(
+    site: &Site,
+    complaint: &str,
+    signature: &str,
+    outcome: &str,
+    reasons: &str,
+) -> (StatusCode, Value) {
+    let body = json!({"outcome": outcome, "reasons": reasons});
+    let path = format!("/moderation/complaints/{complaint}/decision");
+    site.send("POST", &path, signature, body.to_string().into_bytes())
+        .await
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_moderator_decides_a_complaint_once_and_a_reversal_serves_the_post_again(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (author, ada) = (account(1), account(10));
+    let (reversed, upheld) = (post("reversed"), post("upheld"));
+    site.publish(reversed, author).await;
+    site.publish(upheld, author).await;
+    let (_, adas) = site.report(ada, &illegal(reversed)).await;
+    let (_, adas_upheld) = site.report(ada, &guideline(upheld)).await;
+    let reversed_case = site.first_case().await;
+    site.decide(&reversed_case, "staff moderate", &delisting())
+        .await;
+    let upheld_case = site.first_case().await;
+    site.decide(&upheld_case, "staff moderate", &removal())
+        .await;
+    let by_case = |case_id: &str| json!({"case_id": case_id, "explanation": "I disagree."});
+    let (_, to_reverse) = site.complain(author, &by_case(&reversed_case)).await;
+    let (_, to_uphold) = site.complain(author, &by_case(&upheld_case)).await;
+    let by_report = json!({"report_id": adas["report_id"], "explanation": "Too mild."});
+    let (_, reporters) = site.complain(ada, &by_report).await;
+    let id = |answer: &Value| {
+        answer["complaint_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    // Staff with `moderate` list the open complaints, oldest first,
+    // without their text or an account.
+    let listed = open_complaints(&site).await;
+    let summary = |answer: &Value, case_id: &str, party: &str| {
+        json!({"complaint_id": answer["complaint_id"], "case_id": case_id, "party": party,
+               "received_at": answer["received_at"]})
+    };
+    assert_eq!(
+        listed,
+        [
+            summary(&to_reverse, &reversed_case, "author"),
+            summary(&to_uphold, &upheld_case, "author"),
+            summary(&reporters, &reversed_case, "reporter"),
+        ]
+    );
+    let logged = site.logged().await;
+    // Refusals change nothing.
+    let account_signature = format!("test {}", hex(author.as_bytes()));
+    for signature in ["staff none", &account_signature] {
+        let (status, _) = site.staff_get("/moderation/complaints", signature).await;
+        assert!(status.is_client_error(), "{signature}: {status}");
+    }
+    for (label, complaint, signature, outcome, reasons, status, code) in [
+        (
+            "without moderate",
+            id(&to_reverse),
+            "staff none",
+            "reversed",
+            "Fine.",
+            403,
+            "missing_permission",
+        ),
+        (
+            "an account",
+            id(&to_reverse),
+            &*account_signature,
+            "reversed",
+            "Fine.",
+            401,
+            "not_staff",
+        ),
+        (
+            "unknown",
+            "00".repeat(16),
+            "staff moderate",
+            "upheld",
+            "Fine.",
+            404,
+            "complaint_not_found",
+        ),
+        (
+            "malformed id",
+            "zz".to_owned(),
+            "staff moderate",
+            "upheld",
+            "Fine.",
+            400,
+            "malformed",
+        ),
+        (
+            "blank reasons",
+            id(&to_reverse),
+            "staff moderate",
+            "upheld",
+            " \n",
+            422,
+            "invalid_decision",
+        ),
+        (
+            "a reporter's reversal",
+            id(&reporters),
+            "staff moderate",
+            "reversed",
+            "Fine.",
+            422,
+            "reversal_not_built",
+        ),
+    ] {
+        let (got, answer) = decide_complaint(&site, &complaint, signature, outcome, reasons).await;
+        assert_eq!(
+            (got.as_u16(), answer["code"].as_str()),
+            (status, Some(code)),
+            "{label}: {answer}"
+        );
+    }
+    assert_eq!(open_complaints(&site).await, listed);
+    assert_eq!(site.logged().await, logged);
+    assert!(site.withheld(reversed).await.is_some());
+
+    // Upheld by another moderator: the post stays withheld.
+    let uphold = |signature, outcome, reasons| {
+        let complaint = id(&to_uphold);
+        let site = &site;
+        async move { decide_complaint(site, &complaint, signature, outcome, reasons).await }
+    };
+    let (status, decided) = uphold("staff second", "upheld", "The post is spam.").await;
+    assert_eq!(status, StatusCode::CREATED, "{decided}");
+    let upheld_at = decided["decided_at"].clone();
+    assert_eq!(
+        decided,
+        json!({"outcome": "upheld", "reasons": "The post is spam.", "staff": hex(&SECOND),
+               "same_moderator": false, "decided_at": upheld_at})
+    );
+    let again = uphold("staff second", "upheld", "The post is spam.").await;
+    assert_eq!(again, (StatusCode::OK, decided.clone()));
+    for (signature, outcome, reasons) in [
+        ("staff second", "reversed", "The post is spam."),
+        ("staff second", "upheld", "Spam."),
+        ("staff moderate", "upheld", "The post is spam."),
+    ] {
+        let (status, answer) = uphold(signature, outcome, reasons).await;
+        assert_eq!(
+            (status, answer["code"].as_str()),
+            (StatusCode::CONFLICT, Some("complaint_decided")),
+            "{signature} {outcome} {reasons}"
+        );
+    }
+    let upheld_bytes = unhex(&upheld_case).unwrap_or_default();
+    assert_eq!(site.withheld(upheld).await, Some(upheld_bytes.clone()));
+
+    // Reversed by the moderator of the first decision, which the hub
+    // allows and records: the post is no longer withheld, and its media
+    // stays delisted.
+    let reverse = || {
+        let complaint = id(&to_reverse);
+        let site = &site;
+        async move {
+            let reasons = "It quotes to criticise.";
+            decide_complaint(site, &complaint, "staff moderate", "reversed", reasons).await
+        }
+    };
+    let (status, decided) = reverse().await;
+    assert_eq!(status, StatusCode::CREATED, "{decided}");
+    assert_eq!(decided["same_moderator"], true);
+    let reversed_at = decided["decided_at"].clone();
+    assert_eq!(reverse().await, (StatusCode::OK, decided.clone()));
+    assert_eq!(site.withheld(reversed).await, None);
+    assert_eq!(site.delisted().await, [reversed.to_bytes().to_vec()]);
+    let reversed_bytes = unhex(&reversed_case).unwrap_or_default();
+    let mut log = site.logged().await;
+    assert_eq!(
+        log.split_off(logged.len()),
+        [
+            (SECOND.to_vec(), "complaint_decide".to_owned(), upheld_bytes),
+            (
+                MODERATOR.to_vec(),
+                "complaint_decide".to_owned(),
+                reversed_bytes
+            ),
+        ]
+    );
+    // The reporter's complaint stays open; the decided ones leave the list.
+    assert_eq!(open_complaints(&site).await, [listed[2].clone()]);
+
+    // The author reads each outcome with its reasons, that the removal was
+    // reversed and that the media stays delisted.
+    let decided_complaint = |answer: &Value, outcome: &str, at: &Value, reasons: &str| {
+        json!({"state": "decided", "complaint_id": answer["complaint_id"],
+               "lodged_at": answer["received_at"], "outcome": outcome, "decided_at": at,
+               "reasons": reasons})
+    };
+    let mut read: Vec<[Value; 4]> = statements(&site, author)
+        .await
+        .into_iter()
+        .map(|s| ["case_id", "media_delisted", "complaint", "reversed_at"].map(|m| s[m].clone()))
+        .collect();
+    read.sort_by_key(|entry| entry[0].to_string());
+    let mut expected = vec![
+        [
+            json!(reversed_case),
+            json!(true),
+            decided_complaint(
+                &to_reverse,
+                "reversed",
+                &reversed_at,
+                "It quotes to criticise.",
+            ),
+            reversed_at.clone(),
+        ],
+        [
+            json!(upheld_case),
+            json!(false),
+            decided_complaint(&to_uphold, "upheld", &upheld_at, "The post is spam."),
+            Value::Null,
+        ],
+    ];
+    expected.sort_by_key(|entry| entry[0].to_string());
+    assert_eq!(read, expected);
+    // The reporter reads that the decision was reversed, and no word of who
+    // complained; their own complaint is still open.
+    let adas_list = own_list(&site, ada, "reports").await;
+    let decision_of = |report: &Value| {
+        let entry = adas_list
+            .iter()
+            .find(|r| r["report_id"] == report["report_id"]);
+        entry.map_or(Value::Null, |r| r["decision"].clone())
+    };
+    assert_eq!(
+        decision_of(&adas),
+        json!({"decided_at": decision_of(&adas)["decided_at"], "outcome": "removed",
+               "ground": "illegal", "automated": false, "reversed_at": reversed_at,
+               "complaint": {"state": "lodged", "complaint_id": reporters["complaint_id"],
+                             "lodged_at": reporters["received_at"]}})
+    );
+    assert_eq!(decision_of(&adas_upheld)["reversed_at"], Value::Null);
+    // Staff see each complaint's decision in the case, which keeps its own.
+    let path = format!("/moderation/cases/{reversed_case}");
+    let (_, case) = site.staff_get(&path, "staff moderate").await;
+    assert_eq!(case["decision"]["outcome"], "removed");
+    assert_eq!(case["complaints"][0]["decision"], decided);
+    assert_eq!(case["complaints"][1]["decision"], Value::Null);
+    // The export gives the author the outcome and the reasons.
+    let exported = export(&site, author).await;
+    let reversal = exported
+        .iter()
+        .find(|r| r["data"]["complaint_id"] == to_reverse["complaint_id"])
+        .map(|r| ["outcome", "reasons", "decided_at"].map(|m| r["data"][m].clone()));
+    assert_eq!(
+        reversal,
+        Some([
+            json!("reversed"),
+            json!("It quotes to criticise."),
+            reversed_at
+        ])
+    );
+    // The post that is back can be reported again, which opens a new case.
+    let (status, _) = site.report(account(11), &guideline(reversed)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        site.queue().await[0]["content"]["post_id"],
+        reversed.to_text()
     );
 }

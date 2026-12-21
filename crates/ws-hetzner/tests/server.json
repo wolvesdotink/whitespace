@@ -1,0 +1,60 @@
+{
+  "id": 4711,
+  "name": "example-hub-1",
+  "status": "running",
+  "created": "2026-11-02T09:30:00+00:00",
+  "public_net": {
+    "ipv4": { "id": 101, "ip": "203.0.113.10", "blocked": false, "dns_ptr": "static.example.test" },
+    "ipv6": { "id": 102, "ip": "2001:db8::/64", "blocked": false, "dns_ptr": [] },
+    "floating_ips": [],
+    "firewalls": [{ "id": 103, "status": "applied" }]
+  },
+  "private_net": [
+    { "network": 104, "ip": "10.0.1.2", "alias_ips": [], "mac_address": "86:00:00:00:00:01" }
+  ],
+  "server_type": {
+    "id": 105,
+    "name": "cpx22",
+    "description": "CPX22",
+    "cores": 2,
+    "memory": 4.0,
+    "disk": 80,
+    "deprecated": false,
+    "prices": [
+      {
+        "location": "fsn1",
+        "price_hourly": { "net": "0.0100", "gross": "0.0119" },
+        "price_monthly": { "net": "6.0000", "gross": "7.1400" },
+        "included_traffic": 21990232555520,
+        "price_per_tb_traffic": { "net": "1.0000", "gross": "1.1900" }
+      }
+    ],
+    "storage_type": "local",
+    "cpu_type": "shared",
+    "architecture": "x86"
+  },
+  "location": {
+    "id": 106,
+    "name": "fsn1",
+    "description": "Example DC 1",
+    "country": "DE",
+    "city": "Example City",
+    "latitude": 50.0,
+    "longitude": 12.0,
+    "network_zone": "eu-central"
+  },
+  "image": { "id": 107, "type": "system", "name": "ubuntu-26.04", "os_flavor": "ubuntu" },
+  "iso": null,
+  "rescue_enabled": false,
+  "locked": false,
+  "backup_window": null,
+  "outgoing_traffic": 123456,
+  "ingoing_traffic": 654321,
+  "included_traffic": 21990232555520,
+  "protection": { "delete": false, "rebuild": false },
+  "labels": { "service": "example", "role": "hub" },
+  "volumes": [],
+  "load_balancers": [],
+  "primary_disk_size": 80,
+  "placement_group": null
+}
