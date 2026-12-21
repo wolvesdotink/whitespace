@@ -868,7 +868,9 @@ fn account_deleted() -> Failure {
 /// tells nobody whether another account's post exists.
 ///
 /// A post withheld for a moderation decision answers as a deleted one,
-/// `false`, and stays as it is, so the hub keeps it for the decision.
+/// `false`, and keeps its row, marked `delete_on_lift`: a [`lift`] of the
+/// withholding deletes it, and until then the hub keeps it for the
+/// decision and a complaint against it.
 /// `account_deleted` if the hub deleted the account.
 pub(crate) async fn delete(
     pool: &PgPool,
@@ -920,8 +922,9 @@ pub(crate) async fn delete(
 }
 
 /// Deletes the row of `post_id` of `account` as its author's deletion
-/// does, and publishes [`PostDeleted`], on the caller's transaction. The
-/// caller holds the post id lock.
+/// does, with the cases [`lift`] recorded for it, and publishes
+/// [`PostDeleted`], on the caller's transaction. The caller holds the post
+/// id lock.
 async fn delete_row(
     tx: &mut Transaction<'_, Postgres>,
     post_id: &ContentId,
@@ -937,6 +940,10 @@ async fn delete_row(
     .bind(&post_id.to_bytes()[..])
     .execute(&mut **tx)
     .await?;
+    sqlx::query("DELETE FROM posts.lifted WHERE post_id = $1")
+        .bind(&post_id.to_bytes()[..])
+        .execute(&mut **tx)
+        .await?;
     let event = PostDeleted {
         post_id: post_id.to_text(),
         account: text::hex(account.as_bytes()),
@@ -1596,9 +1603,10 @@ pub(crate) async fn published_accounts(
 /// Takes the post id lock, so a deletion, a like or a comment of the post
 /// waits for it or it for them. A deleted post stays deleted, and a
 /// withheld one keeps the case that withheld it first, so a second call
-/// changes nothing, nor does a call for a case whose withholding [`lift`]
-/// lifted. Returns whether the post is withheld now: false when no post
-/// that is not deleted has this id, or this case's withholding was lifted.
+/// changes nothing, nor does a call for any case whose withholding of the
+/// post [`lift`] lifted, however many cases came after it. Returns whether
+/// the post is withheld now: false when no post that is not deleted has
+/// this id, or this case's withholding was lifted.
 pub(crate) async fn withhold(
     conn: &mut PgConnection,
     post_id: &ContentId,
@@ -1607,7 +1615,8 @@ pub(crate) async fn withhold(
     lock_post(conn, post_id).await?;
     let withheld = sqlx::query(
         "UPDATE posts.posts SET withheld_by = coalesce(withheld_by, $2)
-         WHERE post_id = $1 AND NOT deleted AND lifted_by IS DISTINCT FROM $2",
+         WHERE post_id = $1 AND NOT deleted
+           AND NOT EXISTS (SELECT FROM posts.lifted WHERE post_id = $1 AND case_id = $2)",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&case_id[..])
@@ -1632,13 +1641,20 @@ pub(crate) async fn lift(
     lock_post(tx, post_id).await?;
     let id = &post_id.to_bytes()[..];
     let lifted: Option<(Vec<u8>, bool)> = sqlx::query_as(
-        "UPDATE posts.posts SET lifted_by = $2 WHERE post_id = $1 AND NOT deleted
-         RETURNING account, withheld_by IS NOT DISTINCT FROM $2 AND delete_on_lift",
+        "SELECT account, withheld_by IS NOT DISTINCT FROM $2 AND delete_on_lift
+         FROM posts.posts WHERE post_id = $1 AND NOT deleted",
     )
     .bind(id)
     .bind(&case_id[..])
     .fetch_optional(&mut **tx)
     .await?;
+    if lifted.is_some() {
+        sqlx::query("INSERT INTO posts.lifted VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            .bind(id)
+            .bind(&case_id[..])
+            .execute(&mut **tx)
+            .await?;
+    }
     match lifted {
         Some((account, true)) => delete_row(tx, post_id, &text::account_from_db(&account)?).await,
         Some((_, false)) => {

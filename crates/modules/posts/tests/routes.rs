@@ -374,6 +374,10 @@ async fn a_lifted_post_is_served_again_unless_its_author_deleted_it(pool: PgPool
         lift(&site, deleted_post, [2; 16]).await;
         lift(&site, parse(&post_id(b"gone")), [3; 16]).await;
     }
+    // A later case withholds and is lifted before the first case's removal
+    // event arrives.
+    assert!(withhold(&site, back_post, [4; 16]).await);
+    lift(&site, back_post, [4; 16]).await;
     remove(&site, [1; 16], &back_id, &quill).await;
     site.read(&back_id).await.assert_status(StatusCode::OK);
     assert_eq!(
