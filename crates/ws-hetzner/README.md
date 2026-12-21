@@ -12,7 +12,7 @@ What still slips through: with more than one page, a server deleted and another 
 
 ## What a server holds
 
-The provider's id, the name, the status, the server type's name with its cores, memory and disk, the location's name and country, when it was created, and the labels. Nothing else is parsed: no address, no password, no price. The status is a closed set with `Unrecognised` for a status this version does not know, so a new status of the provider does not fail the list.
+The provider's id, the name, the status, the server type's name with its cores, memory and disk, the location's name and country, when it was created, and the labels. Nothing else is parsed: no address, no password, no price. The status is a closed set with `Unrecognised` for a status this version does not know, so a new status of the provider does not fail the list. Names and label keys and values are text from strangers, bounded only by `MAX_PAGE_LEN`: the screen that shows them escapes and shortens them.
 
 `infra/servers.tf` puts two labels on each server: `service`, the name prefix of the platform, and `role`, one of `hub`, `worker`, `reviewer` and `database`. The role names the pool, so the view groups by `role`, and `service` tells the platform's servers from others in the same project.
 
@@ -22,7 +22,7 @@ The provider's id, the name, the status, the server type's name with its cores, 
 
 ## TLS
 
-rustls 0.23 with the aws-lc-rs provider, TLS 1.3 only, against the roots of the system the service runs on (`rustls-native-certs`, which reads `/etc/ssl/certs` and its kin on Linux). aws-lc-rs puts the hybrid group X25519MLKEM768 first among the groups it offers, as `docs/PLAN.md` asks ("Servers run rustls with ML-KEM key exchange preferred"); a test checks the client's hello. Hetzner's server decides which group it picks, and we cannot see which without calling it.
+rustls 0.23 with the aws-lc-rs provider, TLS 1.3 only, against the roots of the system the service runs on (`rustls-native-certs`, which reads `/etc/ssl/certs` and its kin on Linux). rustls's `prefer-post-quantum` feature puts the hybrid group X25519MLKEM768 of aws-lc-rs first among the groups the client offers, as `docs/PLAN.md` asks ("Servers run rustls with ML-KEM key exchange preferred"); a test checks the client's hello. Hetzner's server decides which group it picks, and we cannot see which without calling it.
 
 Building aws-lc-sys compiles C with the system's C compiler; it needs no cmake or clang on Linux, as `docs/decisions/0001-crypto-library.md` measured. That build script is most of what the crate adds to a cold build. It does not build for the client targets without their C cross-compilers, and no client needs it.
 

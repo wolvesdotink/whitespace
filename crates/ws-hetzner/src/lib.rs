@@ -205,7 +205,9 @@ pub struct Server {
     pub location: Location,
     /// When it was created.
     pub created: OffsetDateTime,
-    /// Its labels. `infra/servers.tf` sets `service` and `role`.
+    /// Its labels. `infra/servers.tf` sets `service` and `role`. Keys and
+    /// values are text from strangers, bounded only by [`MAX_PAGE_LEN`]:
+    /// the screen that shows them escapes and shortens them.
     pub labels: BTreeMap<String, String>,
 }
 
@@ -290,8 +292,9 @@ impl Hetzner {
     /// # Errors
     ///
     /// [`SetupError::Base`] if `base` is neither, or names a user, a query,
-    /// a fragment or a port that cannot be read. [`SetupError::NoRoots`] if
-    /// an `https` base finds no certificate root on the system.
+    /// a fragment or a port that cannot be read. For an `https` base,
+    /// [`SetupError::NoRoots`] if the system holds no certificate root, and
+    /// [`SetupError::Tls`] if the crypto provider cannot set up TLS 1.3.
     pub fn with_base(base: &str, token: Token) -> Result<Self, SetupError> {
         let uri: Uri = base.parse().map_err(|_| SetupError::Base)?;
         let authority = uri.authority().ok_or(SetupError::Base)?;
@@ -465,8 +468,8 @@ impl fmt::Debug for Hetzner {
     }
 }
 
-/// TLS 1.3 with aws-lc-rs, whose default groups put X25519MLKEM768 first,
-/// against the system's roots.
+/// TLS 1.3 with aws-lc-rs, against the system's roots. rustls's
+/// `prefer-post-quantum` feature puts X25519MLKEM768 first.
 fn connector() -> Result<TlsConnector, SetupError> {
     let mut roots = rustls::RootCertStore::empty();
     let (added, _unreadable) =
