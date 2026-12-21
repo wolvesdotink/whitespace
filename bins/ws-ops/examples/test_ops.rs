@@ -1,0 +1,117 @@
+//! `ws-ops` for the browser test of the admin app (`apps/admin/e2e`). Not
+//! for production.
+//!
+//! It serves the service's router on an ephemeral port of 127.0.0.1 over
+//! the database `DATABASE_URL` names, which is the test hub's, and checks
+//! staff requests for the audience of the hub root key
+//! `WS_TEST_OPS_HUB_ROOT_KEY` (base64url, as the test hub prints it), so the
+//! test hub's staff are the service's. `WS_OPS_ADMIN_ORIGIN` is the admin
+//! app's origin, as for `ws-ops`. The provider is a stand-in on another
+//! port of 127.0.0.1, as in `tests/servers.rs`, that answers every request
+//! with the same list of two servers: one with the labels `infra/` sets
+//! and one without. No token reaches it but a made-up one, and nothing is
+//! sent to the provider's real address.
+//!
+//! Once it accepts connections it prints one line of JSON to stdout,
+//! `{"url":"http://127.0.0.1:PORT"}`, and when stdin closes it stops.
+
+#![expect(
+    clippy::print_stdout,
+    reason = "the example tells the test that starts it its address on stdout"
+)]
+
+use std::io::Read;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::json;
+use sqlx::PgPool;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use ws_crypto::VerifyingKey;
+use ws_hetzner::{Hetzner, Token};
+use ws_protocol::KeyId;
+use ws_protocol::identity::Audience;
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+/// The provider's page of servers the stand-in answers with.
+fn servers_page() -> String {
+    let server = |id: u64, name: &str, status: &str, labels| {
+        json!({
+            "id": id, "name": name, "status": status,
+            "created": "2026-11-02T09:30:00+00:00",
+            "server_type": {"name": "cpx22", "cores": 2, "memory": 4.0, "disk": 80},
+            "location": {"name": "fsn1", "country": "DE"},
+            "labels": labels,
+        })
+    };
+    let body = json!({
+        "servers": [
+            server(4711, "example-hub-1", "running", json!({"service": "example", "role": "hub"})),
+            server(4712, "made-by-hand", "off", json!({})),
+        ],
+        "meta": {"pagination": {"page": 1, "next_page": null, "total_entries": 2}},
+    })
+    .to_string();
+    format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+         connection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// Starts the stand-in for the provider and answers its base URL.
+async fn provider() -> Result<String, Error> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let answer = servers_page();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && socket.read(&mut byte).await.unwrap_or(0) == 1 {
+                head.extend_from_slice(&byte);
+            }
+            let _ = socket.write_all(answer.as_bytes()).await;
+        }
+    });
+    Ok(base)
+}
+
+fn var(name: &str) -> Result<String, Error> {
+    std::env::var(name).map_err(|_| format!("{name} is not set").into())
+}
+
+async fn run() -> Result<(), Error> {
+    let root_key =
+        VerifyingKey::from_bytes(&URL_SAFE_NO_PAD.decode(var("WS_TEST_OPS_HUB_ROOT_KEY")?)?)?;
+    let audience = Audience::from_bytes(*KeyId::of(&root_key).as_bytes());
+    let origin = var("WS_OPS_ADMIN_ORIGIN")?.parse()?;
+    let pool = PgPool::connect(&var("DATABASE_URL")?).await?;
+    let hetzner = Hetzner::with_base(&provider().await?, Token::new("stand-in-token")?)?;
+    let app = ws_ops::app(ws_ops::state(pool.clone(), audience, hetzner), Some(origin));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    println!(
+        "{}",
+        json!({ "url": format!("http://{}", listener.local_addr()?) })
+    );
+    let (closed, stdin_closed) = tokio::sync::oneshot::channel::<()>();
+    // Reading stdin blocks, so it runs on a thread of its own.
+    std::thread::spawn(move || {
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        let _ = closed.send(());
+    });
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = stdin_closed.await;
+        })
+        .await?;
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Error> {
+    run().await
+}

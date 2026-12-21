@@ -6,7 +6,8 @@
 // member revoked from that section, a reported post's case
 // read from the moderation queue, its photo shown and covered again, the
 // case decided, its author's complaint found, read and decided, the staff
-// log read, and a device forgotten again, leaving
+// log read, the servers read from the operations service, and a device
+// forgotten again, leaving
 // nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
 
@@ -51,9 +52,9 @@ async function recordRevoked(page: Page): Promise<void> {
   });
 }
 
-/** Every request `page` sends to the hub's origin, as `METHOD /path`, and whether it was signed. */
-function hubRequests(page: Page, hubUrl: string): { line: string; signed: boolean }[] {
-  const { origin } = new URL(hubUrl);
+/** Every request `page` sends to the origin of `url`, as `METHOD /path`, and whether it was signed. */
+function requestsTo(page: Page, url: string): { line: string; signed: boolean }[] {
+  const { origin } = new URL(url);
   const seen: { line: string; signed: boolean }[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -99,7 +100,11 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
 }) => {
   const violations = await policyViolations(page);
   await recordRevoked(page);
-  const sent = hubRequests(page, admin.stack.hubUrl);
+  const sent = requestsTo(page, admin.stack.hubUrl);
+  const opsSent = requestsTo(page, admin.opsUrl);
+  const infraLink = page
+    .getByRole("navigation")
+    .getByRole("link", { name: en["infra.title"], exact: true });
   const staffLink = page
     .getByRole("navigation")
     .getByRole("link", { name: en["staff.title"], exact: true });
@@ -134,6 +139,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expectAnnounced(page, "announcement", en["signed_in"]);
   await expect(page.getByTestId("roles")).toHaveText("Your roles: Moderator");
   await expect(staffLink).toHaveCount(0);
+  await expect(infraLink).toHaveCount(0);
   await checkStep(page, "moderator", shoot);
 
   // Opened by hand, the section says the role does not include it, and asks the hub for nothing but who this is.
@@ -141,6 +147,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.goto("/staff");
   await expect(page.getByText(en["staff.not_in_role"])).toBeVisible();
   expect(sent.slice(beforeStaff).map(({ line }) => line)).toEqual(["GET /staff/me"]);
+  await page.goto("/infrastructure");
+  await expect(page.getByText(en["infra.not_in_role"])).toBeVisible();
+  expect(opsSent).toEqual([]);
 
   const promoted = await admin.owner.setRoles(staffId, ["owner", "moderator"]);
   if (!promoted.ok) throw new Error(promoted.error.message);
@@ -691,6 +700,33 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const afterLog = await admin.owner.log();
   if (!afterLog.ok) throw new Error(afterLog.error.message);
   expect(afterLog.data.head).toBe(hubLog.data.head);
+
+  // The member, an owner, reads the servers from the operations service,
+  // whose stand-in for the provider lists one server that the declared
+  // infrastructure made and one it did not.
+  await infraLink.click();
+  await expect(heading(page, en["infra.title"])).toBeVisible();
+  await expect(page.getByText(en["infra.age"])).toBeVisible();
+  const servers = page.getByTestId("servers").getByRole("listitem");
+  const made = "Status: runningType cpx22: 2 cores, 4 GB memory, 80 GB disk";
+  const placed = "Location fsn1, country DECreated Nov 2, 2026, 9:30 AM";
+  await expect(servers).toHaveText([
+    `example-hub-1${made}${placed}For service example, role hub`,
+    `made-by-hand${made.replace("running", "off")}${placed}${en["infra.unlabelled"]}`,
+  ]);
+  await expect(page.getByRole("heading", { name: "made-by-hand", level: 2 })).toBeVisible();
+  const infraStops = await checkStep(page, "infrastructure", shoot);
+  expect(infraStops).toContain(`button "${en["infra.read"]}"`);
+  const readAgain = page.getByRole("button", { name: en["infra.read"] });
+  await readAgain.click();
+  await expectAnnounced(page, "announcement", en["infra.read_again"]);
+  await expect(readAgain).toBeFocused();
+  await expect(servers).toHaveCount(2);
+  // The service gets this one route, signed, once on opening and once on "Read again".
+  expect(opsSent).toEqual([
+    { line: "GET /ops/servers", signed: true },
+    { line: "GET /ops/servers", signed: true },
+  ]);
   const afterLogStored = await stored(page);
   expect([afterLogStored.keys, afterLogStored.entries, afterLogStored.cached]).toEqual([
     ["whitespace-admin/device/key", "whitespace-admin/device/staff"],
