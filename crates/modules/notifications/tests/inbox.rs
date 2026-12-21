@@ -230,11 +230,18 @@ async fn a_removal_notifies_its_author_once_and_nobody_else(pool: PgPool) {
         "next_cursor": null});
     assert_eq!((status, &page), (StatusCode::OK, &expected));
     // The same event delivered again finds its row.
-    sqlx::query("UPDATE ws_core.deliveries SET status = 'pending', attempts = 0")
-        .execute(&site.pool)
+    sqlx::query(
+        "UPDATE ws_core.deliveries SET status = 'pending', attempts = 0, next_attempt_at = now()",
+    )
+    .execute(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    site.run().await;
+    let ran: i32 = sqlx::query_scalar("SELECT attempts FROM ws_core.deliveries")
+        .fetch_one(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    site.run().await;
+    assert_eq!(ran, 1, "the event was delivered again");
     assert_eq!(site.read(1, "").await, (StatusCode::OK, expected));
     assert_eq!(
         site.read(2, "").await,
