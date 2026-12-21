@@ -34,6 +34,7 @@ import {
   type Post,
   type PostComment,
   type PublicProfile,
+  type ReportsPage,
   type Statement,
   type Story,
   type StoryRowAccount,
@@ -140,7 +141,7 @@ export type World = {
   statements: Statement[];
   /** The own posts a decision withheld, by post id; one missing here reads as gone. */
   withheld: Map<string, WithheldPost>;
-  /** The own account's reports with their decisions, newest first. */
+  /** The own account's reports of posts and of comments with their decisions, newest first. */
   reports: OwnReport[];
   /** The own account's notifications, newest first. */
   notifications: Notification[];
@@ -336,10 +337,19 @@ export function memoryApi(
     },
     readReports: async (cursor) => {
       requests.push("GET /moderation/reports");
-      const answer = queued<{ reports: OwnReport[]; nextCursor: string | null }>("readReports");
+      const answer = queued<ReportsPage>("readReports");
       if (answer !== undefined) return answer;
+      // As the hub: one page of both, then split by what was reported.
       const { items, nextCursor } = page(state.reports, cursor);
-      return { ok: true, value: { reports: items, nextCursor } };
+      const ofComment = (report: OwnReport) => (report.comment_id ?? null) !== null;
+      return {
+        ok: true,
+        value: {
+          reports: items.filter((report) => !ofComment(report)),
+          commentReports: items.filter(ofComment),
+          nextCursor,
+        },
+      };
     },
     readNotifications: async ({ cursor, newerThan }) => {
       requests.push(

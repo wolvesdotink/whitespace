@@ -116,6 +116,12 @@ export type Problem =
    */
   | { readonly kind: "post_gone" }
   /**
+   * The hub takes no report of the comment a report named (404
+   * `comment_not_found`): it was deleted or hidden, or its post or an
+   * account is gone, and the answer does not say which.
+   */
+  | { readonly kind: "comment_gone" }
+  /**
    * The hub runs another export of this account (409 `export_in_progress`)
    * or as many exports as it allows at once (429 `export_busy`).
    */
@@ -315,6 +321,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (error.status === 404 && code === "unknown_account") return { kind: "unknown_account" };
       if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
+      if (context === "report" && error.status === 404 && code === "comment_not_found") {
+        return { kind: "comment_gone" };
+      }
       const field = data.pointer === null ? undefined : FIELDS[data.pointer];
       if (field !== undefined && isFieldCode(code)) {
         const retryAt = retryAtOf(data.headers.get("Retry-After"));
@@ -409,6 +418,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.postDeleted" };
     case "post_gone":
       return { id: "problem.postGone" };
+    case "comment_gone":
+      return { id: "report.commentGone" };
     case "export_busy":
       return { id: "problem.exportBusy" };
     case "export_failed":
