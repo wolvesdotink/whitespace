@@ -26,6 +26,8 @@
 //! - [`PublishedPosts`]: whether a post id names a published post that was
 //!   not deleted or withheld, and whose it is, from the posts module,
 //!   which also withholds a post for a moderation decision through it.
+//! - [`PublishedComments`]: whether a comment id names a published
+//!   comment, who wrote it and under which post, from the comments module.
 //! - [`HubDirectory`]: the signed answers of the key directory
 //!   (`docs/protocol/directory.md`), from the directory module. Unlike the
 //!   others it runs its own transactions, see its docs.
@@ -525,6 +527,38 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         post_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
+}
+
+/// A published comment as [`PublishedComments`] answers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommentOf {
+    /// The account that wrote the comment.
+    pub writer: AccountId,
+    /// The post the comment stands under.
+    pub post_id: ContentId,
+}
+
+/// The comments the hub published, for modules that keep records about a
+/// comment, such as the reports of the moderation module: whether a
+/// comment id names a comment in the state `published`, who wrote it and
+/// under which post it stands.
+///
+/// The comments module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction, and locks nothing. Whether
+/// the post is published is a question for [`PublishedPosts`], and whether
+/// the writer's or the post's account was deleted one for
+/// [`AccountStanding`]: the comments module removes their comments in its
+/// own handlers, later.
+pub trait PublishedComments: Any + Send + Sync + 'static {
+    /// The writer and the post of `comment_id`, if it is published, or
+    /// `None`: a comment the hub never received, one that waits, was sent
+    /// back, held, found unreviewable, hidden by the post's author or
+    /// deleted.
+    fn published_comment<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<CommentOf>>;
 }
 
 /// A revocation or sign-out the hub recorded for a device key, exactly as
