@@ -1,7 +1,7 @@
 // A test hub, the web build made for it, and the server that serves it:
 // with the hub's routes on the app's origin, or with the hub on its own.
 
-import { startHub, type TestHub } from "@whitespace/crypto/test-hub";
+import { startHub, type TestHub, withHandlers } from "@whitespace/crypto/test-hub";
 import { buildExport } from "./export";
 import { serveApp } from "./server";
 
@@ -35,6 +35,8 @@ export interface StackOptions {
   readonly hubEnv?: Readonly<Record<string, string>>;
   /** Where the app calls the hub. `same` unless given. */
   readonly hubOrigin?: HubOrigin;
+  /** Whether the hub delivers outbox events to the modules' handlers (`--handlers`). */
+  readonly handlers?: boolean;
 }
 
 /**
@@ -51,7 +53,10 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
         "README says under Build and test.",
     );
   }
-  const hub: TestHub = await startHub({ env: options.hubEnv ?? {} });
+  const hub: TestHub = await startHub({
+    env: options.hubEnv ?? {},
+    ...(options.handlers === true && withHandlers),
+  });
   try {
     const other = options.hubOrigin === "other";
     const hubRootKey = Buffer.from(hub.rootKey).toString("base64url");
