@@ -1,7 +1,14 @@
-import { IconButton, Notice, PillButton, Text, useTheme } from "@whitespace/ui";
+import {
+  IconButton,
+  Notice,
+  PillButton,
+  Text,
+  useAccessibilitySetting,
+  useTheme,
+} from "@whitespace/ui";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
-import { type Pressable, View } from "react-native";
+import { Platform, type Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus, refocus } from "../components/focus";
@@ -12,6 +19,7 @@ import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
+import { useAdvance } from "./advance";
 import { StoryFrame } from "./StoryFrame";
 import { useShownStories } from "./useStories";
 
@@ -29,14 +37,16 @@ type Read =
     };
 
 const NONE: readonly Story[] = [];
+const web = Platform.OS === "web";
 
 /**
  * An account's live stories, full screen, one at a time, oldest first:
  * only those the client core verified, and each only until it stops by
  * the protocol's rule, also while it is on screen. Next, previous and
  * close are buttons; a tap on the end half of the story goes on, on the
- * start half back. After the last story the screen closes. Nothing is sent
- * when a story shows. The device remembers that it was opened, for the
+ * start half back. Each story also moves on by itself after its reading
+ * time, unless paused. After the last story the screen closes. Nothing is
+ * sent when a story shows or moves on. The device remembers that it was opened, for the
  * story row's ring (`OpenedStories`).
  *
  * On the account's own stories, "Delete story" deletes the one on screen
@@ -57,6 +67,10 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   const next = useRef<ComponentRef<typeof Pressable>>(null);
   const close = useRef<ComponentRef<typeof Pressable>>(null);
   const start = useRef<FocusTarget>(null);
+  // The person's "Pause" or "Play"; `null` follows the system's settings.
+  const [playing, setPlaying] = useState<boolean | null>(null);
+  const reduceMotion = useAccessibilitySetting("reduceMotion");
+  const screenReader = useAccessibilitySetting("screenReader", !web);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` starts a new read.
   useEffect(() => {
@@ -124,6 +138,13 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
     if (button && index + step === 0) focus(next.current);
     announcer.say("stories.shown", { ago: agoOf(api, target, intl) });
   };
+
+  // Paused while reduced motion or a screen reader is on, or not reported
+  // yet. Browsers do not say whether a screen reader runs, and
+  // react-native-web answers yes, so the web goes by reduced motion alone.
+  const still = reduceMotion !== false || (!web && screenReader !== false);
+  const paused = playing === null ? still : !playing;
+  useAdvance(story, paused, () => go(1));
 
   const deleteStory = async (id: string) => {
     const answer = await api.deleteStory(id);
@@ -222,7 +243,11 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
         )}
         {body}
         {account === api.account && story !== undefined && (
-          <DeleteStory key={story.id} onDelete={() => deleteStory(story.id)} />
+          <DeleteStory
+            key={story.id}
+            onAsk={() => setPlaying(false)}
+            onDelete={() => deleteStory(story.id)}
+          />
         )}
       </View>
       <BottomBar testID="stories-actions">
@@ -234,6 +259,10 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
         />
         {story !== undefined && (
           <View style={{ flexDirection: "row", marginStart: "auto", gap: theme.space.sm }}>
+            <PillButton
+              label={intl.formatMessage({ id: paused ? "stories.play" : "stories.pause" })}
+              onPress={() => setPlaying(paused)}
+            />
             <IconButton
               icon="back"
               label={intl.formatMessage({ id: "stories.previous" })}
@@ -260,12 +289,15 @@ type Deleting =
 
 /**
  * "Delete story" for the own story on screen, with the question of
- * `Confirm` in its place, as an own post's menu asks. A failure keeps the
+ * `Confirm` in its place, as an own post's menu asks. Asking pauses the
+ * viewer, so the story stays while the question shows. A failure keeps the
  * story, says why, and puts focus on "Try again".
  */
 function DeleteStory({
+  onAsk,
   onDelete,
 }: {
+  onAsk: () => void;
   onDelete: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
 }) {
   const intl = useIntl();
@@ -308,7 +340,10 @@ function DeleteStory({
       <PillButton
         ref={trigger}
         label={intl.formatMessage({ id: "stories.delete" })}
-        onPress={ask}
+        onPress={() => {
+          onAsk();
+          ask();
+        }}
       />
     </View>
   );
