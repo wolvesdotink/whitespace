@@ -25,16 +25,12 @@ export function NotificationsScreen({ api }: { api: AccountApi }) {
   );
 }
 
-/**
- * One notification. A removal links to the decisions page, not to its
- * statement: that page lists statements in pages and has no address for
- * one, and a case id in the address would stay in the browser's history.
- */
+/** One notification, with the link its kind names. */
 function NotificationPanel({ entry }: { entry: NotificationEntry }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const { notification } = entry;
-  const sentence = notificationSentence(notification);
+  const { sentence, link } = notificationSentence(notification);
   return (
     <Panel gap="md" testID="notification">
       <Text variant="title" level={2}>
@@ -43,13 +39,8 @@ function NotificationPanel({ entry }: { entry: NotificationEntry }) {
           { date: dateOf(notification.made_at) },
         )}
       </Text>
-      <Text>{intl.formatMessage({ id: sentence.id })}</Text>
-      {sentence.decisions && (
-        <PillButton
-          label={intl.formatMessage({ id: "statements.link" })}
-          {...linkTo("/decisions")}
-        />
-      )}
+      <Text>{intl.formatMessage({ id: sentence })}</Text>
+      {link && <PillButton label={intl.formatMessage({ id: link.label })} {...linkTo(link.href)} />}
     </Panel>
   );
 }
