@@ -48,7 +48,7 @@ Section 7 gives what became of the report.
  "next_cursor": null}
 ```
 
-A case of a comment names the comment's writer as `author`, the post it stands under as `post_id`, and the comment as `comment_id`, which a case of a post does not have: `{"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}`. The case does not copy the comment; a client reads it in `GET /comments/by-post/{post_id}`.
+A case of a comment names the comment's writer as `author`, the post it stands under as `post_id`, and the comment as `comment_id`, which a case of a post does not have: `{"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}`. The case does not copy the comment; staff read it at `GET /moderation/cases/{case_id}/comment` (section 3.1).
 
 `invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one.
 
@@ -69,6 +69,22 @@ A case of a comment names the comment's writer as `author`, the post it stands u
 `state` is `open` or `closed`. A closed case holds its `decision`, as section 4 answers it; an open one null. `complaints` lists the complaints against the decision (section 8), in the order received, each as `{"complaint_id": "c41e...07", "party": "author", "received_at": 1767312000, "explanation": "...", "decision": null}`: `party` is `author` or `reporter`, `explanation` the complainant's plain text, which a client shows as text, and `decision` null while the complaint is open, then its decision as section 8.4 answers it, whose `removal_case_id` names the case of a removal the reversal made. The queue (section 2) does not list a closed case, also with a complaint: a moderator finds an open complaint in the list of section 8.3.
 
 `malformed` (400) refuses a case id that does not parse, `case_not_found` (404) one no case has. Each read writes an entry `case_read` to the staff log. The staff routes also answer the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the read's entry was written.
+
+### 3.1 The comment a case names
+
+`GET /moderation/cases/{case_id}/comment`, for a case of a comment. The comment as the hub holds it now, whatever became of it since the report:
+
+```json
+{"writer": "6a1d...0f", "state": "withheld",
+ "comment": "d3NzcAFA...", "record": "d3NzcAFB...", "published_at": 1800000004,
+ "directory": {"key_standings": ["..."], "hub_key_certificates": ["..."]}}
+```
+
+- `writer` is the case's `author`, the comment's writer.
+- `state` is `published`, served to everyone in the post's list; `hidden`, hidden by the post's author; `withheld`, withheld by a removal; or `gone`, deleted by its writer, or gone with its post or an account. The hub keeps no text of a comment that is gone, so `comment`, `record` and `published_at` are then null and `directory` holds two empty lists.
+- `comment`, `record`, `published_at` and `directory` are what `GET /comments/by-post/{post_id}` serves for the comment: the envelope and the record in base64url, the publication time, and the directory answers for the device key that signed the comment and the hub media key that signed the record. The hub does not vouch for the text: a client verifies it as it verifies the post's list (section 9 of [comments](comments.md)).
+
+`malformed` (400) refuses a case id that does not parse, `case_not_found` (404) one no case has, and `comment_not_found` (404) a case of a post. None of them reads a comment or writes to the staff log. Each answered read writes an entry `case_read` to the staff log before the hub asks the directory, so the log holds every read, also one that then fails with `hub_key_unusable` or `busy` (503). The staff refusals are those of section 3.
 
 ## 4. Deciding a case
 
