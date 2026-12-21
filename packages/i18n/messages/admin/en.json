@@ -232,5 +232,6 @@
   "log.action.case_read": "{actor, select, none {The hub} other {Member {actor}}} opened case {resource}.",
   "log.action.case_decide": "{actor, select, none {The hub} other {Member {actor}}} decided case {resource}.",
   "log.action.media_delist": "A decision of {actor, select, none {the hub} other {member {actor}}} delisted the media of case {resource}.",
+  "log.action.complaint_decide": "{actor, select, none {The hub} other {Member {actor}}} decided a complaint about case {resource}.",
   "log.action_unknown": "{actor, select, none {The hub} other {Member {actor}}}: “{action}” on {resource}. This version of the admin app does not know this action."
 }

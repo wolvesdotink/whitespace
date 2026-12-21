@@ -567,6 +567,9 @@ export const moderationProblemCodes = [
   "case_closed",
   "invalid_complaint",
   "decision_not_found",
+  "complaint_not_found",
+  "complaint_decided",
+  "reversal_not_built",
 ] as const;
 
 /**
