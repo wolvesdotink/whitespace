@@ -6,9 +6,9 @@
 // member revoked from that section, a reported post's case
 // read from the moderation queue, its photo shown and covered again, the
 // case decided, its author's complaint found, read and decided, the staff
-// log read, a reporter's complaint against no action reversed with a removal, the servers read from the operations service, and a device
-// forgotten again, leaving
-// nothing of the case behind. Every step is walked with the keyboard and
+// log read, a reporter's complaint against no action reversed with a
+// removal, the servers read from the operations service and one rebooted,
+// and a device forgotten again, leaving nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
 
 import type { Page } from "@playwright/test";
@@ -793,22 +793,50 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const made = "Status: runningType cpx22: 2 cores, 4 GB memory, 80 GB disk";
   const placed = "Location fsn1, country DECreated Nov 2, 2026, 9:30 AM";
   await expect(servers).toHaveText([
-    `example-hub-1${made}${placed}For service example, role hub`,
-    `made-by-hand${made.replace("running", "off")}${placed}${en["infra.unlabelled"]}`,
+    `example-hub-1${made}${placed}For service example, role hub${en["infra.reboot"]}`,
+    `made-by-hand${made.replace("running", "off")}${placed}${en["infra.unlabelled"]}${en["infra.reboot.undeclared"]}`,
   ]);
   await expect(page.getByRole("heading", { name: "made-by-hand", level: 2 })).toBeVisible();
   const infraStops = await checkStep(page, "infrastructure", shoot);
   expect(infraStops).toContain(`button "${en["infra.read"]}"`);
+  expect(infraStops).toContain(`button "${en["infra.reboot"]}: example-hub-1"`);
   const readAgain = page.getByRole("button", { name: en["infra.read"] });
   await readAgain.click();
   await expectAnnounced(page, "announcement", en["infra.read_again"]);
   await expect(readAgain).toBeFocused();
   await expect(servers).toHaveCount(2);
-  // The service gets this one route, signed, once on opening and once on "Read again".
+
+  // The member reboots the declared server, which the stand-in accepts.
+  const reboot = page.getByRole("button", { name: `${en["infra.reboot"]}: example-hub-1` });
+  await reboot.click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Reboot example-hub-1, id 4711, role hub? The provider asks the server's operating system to restart gracefully",
+  );
+  await checkStep(page, "reboot question", shoot);
+  await page.getByRole("button", { name: `${en["infra.reboot.confirm"]}: example-hub-1` }).click();
+  await expectAnnounced(page, "announcement", en["infra.reboot.accepted"]);
+  await expect(reboot).toBeFocused();
+  await expect(servers.first()).toContainText(en["infra.reboot.accepted"]);
+  // The service gets the list, signed, on opening and on "Read again", and the reboot.
   expect(opsSent).toEqual([
     { line: "GET /ops/servers", signed: true },
     { line: "GET /ops/servers", signed: true },
+    { line: "POST /ops/servers/4711/reboot", signed: true },
   ]);
+  // The staff log shows the reboot's entry, the server's id in 8 bytes of hex.
+  // A repeat of this test in the same worker finds the reboot of its first
+  // run: the service answers a repeat within five minutes without an entry.
+  // The actor is taken from the hub's own answer, so this shows the entry
+  // and its server, not who asked.
+  const rebootLog = await admin.owner.log();
+  if (!rebootLog.ok) throw new Error(rebootLog.error.message);
+  const rebootEntry = rebootLog.data.entries.find(({ action }) => action === "server_reboot");
+  await page.getByRole("navigation").getByRole("link", { name: en["log.title"] }).click();
+  await expect(entries.filter({ hasText: "asked for a reboot of the server" }).first()).toHaveText(
+    new RegExp(
+      `^No\\. ${rebootEntry?.seq}, ${time}Member ${rebootEntry?.actor} asked for a reboot of the server with the hexadecimal id 0000000000001267\\.$`,
+    ),
+  );
   const afterLogStored = await stored(page);
   expect([afterLogStored.keys, afterLogStored.entries, afterLogStored.cached]).toEqual([
     ["whitespace-admin/device/key", "whitespace-admin/device/staff"],
@@ -859,8 +887,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `GET /directory/accounts/${noAction.author}/root-key`,
     `GET /posts/${noAction.postId}`,
   ]);
-  // Nothing went to the service after the two reads of the list.
-  expect(opsSent).toHaveLength(2);
+  // Nothing went to the service after the two reads of the list and the reboot.
+  expect(opsSent).toHaveLength(3);
   expect(violations).toEqual([]);
 });
 

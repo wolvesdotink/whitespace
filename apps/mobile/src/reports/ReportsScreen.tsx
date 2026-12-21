@@ -7,7 +7,7 @@ import type { PagedList } from "../state/pagedList";
 import { Complaint } from "../statements/Complaint";
 import { DecisionsPage, type DecisionsWords, say } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
-import { type ReportEntry, reportText } from "./reports";
+import { commentOf, type ReportEntry, reportText } from "./reports";
 
 const WORDS: DecisionsWords = {
   title: "reports.title",
@@ -29,9 +29,10 @@ export function ReportsScreen({ api }: { api: AccountApi }) {
 }
 
 /**
- * One report. It names its post by id and reads nothing of it: the hub
- * sends no more, the app has no page for one post, and the person reported
- * it as harmful (app README, "Decisions").
+ * One report of a post or of a comment. It names the post, and the comment,
+ * by id and reads nothing of them: the hub sends no more, the app has no
+ * page for one post, and the person reported it as harmful (app README,
+ * "Decisions").
  */
 function ReportPanel({
   api,
@@ -46,10 +47,14 @@ function ReportPanel({
   const { report } = entry;
   const text = reportText(report);
   const decision = report.decision ?? null;
+  const comment = commentOf(report);
   return (
     <Panel gap="md" testID="report">
       <Text variant="title" level={2}>
-        {intl.formatMessage({ id: "reports.heading" }, { date: dateOf(report.received_at) })}
+        {intl.formatMessage(
+          { id: comment === null ? "reports.heading" : "reports.commentHeading" },
+          { date: dateOf(report.received_at) },
+        )}
       </Text>
       {!text.complete && <Text>{intl.formatMessage({ id: "statements.incomplete" })}</Text>}
       {text.status.map((line) => (
@@ -86,8 +91,16 @@ function ReportPanel({
           ))}
         </>
       )}
+      {comment !== null && (
+        <Text variant="caption" tone="muted" selectable>
+          {intl.formatMessage({ id: "reports.comment" }, { commentId: comment })}
+        </Text>
+      )}
       <Text variant="caption" tone="muted" selectable>
-        {intl.formatMessage({ id: "reports.post" }, { postId: report.post_id })}
+        {intl.formatMessage(
+          { id: comment === null ? "reports.post" : "reports.commentPost" },
+          { postId: report.post_id },
+        )}
       </Text>
       <Text variant="caption" tone="muted" selectable>
         {intl.formatMessage({ id: "reports.reference" }, { reportId: entry.id })}
