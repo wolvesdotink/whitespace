@@ -499,6 +499,7 @@ it("sends with replaces on the first send and on Try sending again", async () =>
   await fireEvent.press(screen.getByRole("button", { name: en["comments.sendAgain"] }));
   expect(await screen.findByTestId("announcements")).toHaveTextContent(en["comments.replaced"]);
   expect(memory.sentComments).toEqual(["comment-1", "comment-1"]);
+  expect(memory.sentReplaces).toEqual(["o1", "o1"]);
 });
 
 it.each([["not_replaceable", en["comments.error.notReplaceable"]]] as const)(

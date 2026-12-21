@@ -252,6 +252,8 @@ export function memoryApi(
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
+  /** The `replaces` of each send, in order; `undefined` when none was given. */
+  const sentReplaces: (string | undefined)[] = [];
   /** What each signed comment says, by its id. */
   const signedComments = new Map<string, { postId: string; text: string }>();
   /** The signal of each read of comments, in order. */
@@ -646,6 +648,7 @@ export function memoryApi(
       const { postId, text } = signedComments.get(id) ?? { postId: "", text: "" };
       requests.push(`PUT /comments/${id}`);
       sentComments.push(id);
+      sentReplaces.push(replaces);
       // A queued yes is the hub's answer once it holds the comment.
       const answer = await queued<"waiting">("sendComment");
       if (answer?.ok === false) return answer;
@@ -918,6 +921,7 @@ export function memoryApi(
     commentSignals,
     storySignals,
     sentComments,
+    sentReplaces,
     complaints,
     publications,
     released,
