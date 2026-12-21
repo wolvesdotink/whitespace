@@ -16,4 +16,6 @@ export const NAMED_LABELS = {
   photoRemove: { label: "compose.photo.remove", name: "compose.photo.removeName" },
   /** The button that opens a complaint, with the decision's date in its name. */
   complain: { label: "complaint.open", name: "complaint.openName" },
+  /** The link that reports another account's post, with its author in its name. */
+  report: { label: "report.open", name: "report.openName" },
 } as const satisfies Record<string, { label: MessageId; name: MessageId }>;

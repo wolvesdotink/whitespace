@@ -14,6 +14,7 @@ import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
+import { ReportLink } from "../report/ReportLink";
 import type { AccountApi, Post, PublicProfile } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
@@ -205,6 +206,8 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       }),
     [likes, list, inView],
   );
+  const own = profile.account === api.account;
+  const author = profile.display_name.trim() || intl.formatMessage({ id: "feed.unnamed" });
   const items = useMemo(
     () =>
       snapshot.items.map((post) =>
@@ -213,11 +216,12 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
             <>
               <LikeControl store={likes} postId={post.id} />
               <CommentsLink postId={post.id} />
+              {!own && <ReportLink postId={post.id} author={author} />}
             </>
           ),
         }),
       ),
-    [snapshot.items, intl, likes],
+    [snapshot.items, intl, likes, own, author],
   );
   const name = profile.display_name;
 

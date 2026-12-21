@@ -11,6 +11,7 @@ import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { Timeline, type TimelineByline } from "../page/Timeline";
 import { pageHref, storiesHref } from "../people/routes";
+import { ReportLink } from "../report/ReportLink";
 import type { AccountApi } from "../session/controller";
 import { type Byline, storesFor, useSnapshot } from "../state/accountStores";
 
@@ -63,20 +64,23 @@ export function FeedScreen({ api }: { api: AccountApi }) {
 
   const items = useMemo(
     () =>
-      snapshot.items.map((entry) =>
-        postItem(entry.post, intl, {
-          byline: bylineOf(entry.byline, intl, (handle, account) =>
-            linkTo(pageHref(handle, account)),
-          ),
+      snapshot.items.map((entry) => {
+        const byline = bylineOf(entry.byline, intl, (handle, account) =>
+          linkTo(pageHref(handle, account)),
+        );
+        const own = entry.post.kind !== "unverified" && entry.post.author === api.account;
+        return postItem(entry.post, intl, {
+          byline,
           menu: (
             <>
               <LikeControl store={likes} postId={entry.id} />
               <CommentsLink postId={entry.id} />
+              {!own && <ReportLink postId={entry.id} author={byline.name} />}
             </>
           ),
-        }),
-      ),
-    [snapshot.items, intl, linkTo, likes],
+        });
+      }),
+    [snapshot.items, intl, linkTo, likes, api],
   );
 
   return (
