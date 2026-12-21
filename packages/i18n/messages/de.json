@@ -435,6 +435,8 @@
   "comments.showAgain": "Wieder zeigen",
   "comments.showAgainName": "Wieder zeigen: Kommentar von {name}",
   "comments.shownAgain": "Kommentar wieder gezeigt. Andere sehen ihn wieder unter dem Beitrag.",
+  "comments.notFound": "Whitespace hat keinen solchen Kommentar unter einem deiner Beiträge gefunden. Vielleicht wurde er gelöscht oder entfernt.",
+  "comments.hiddenPostGone": "Dieser Beitrag ist nicht von dir, oder es gibt ihn auf Whitespace nicht mehr.",
   "storyRow.label": "Storys von Konten, denen du folgst",
   "storyRow.open": "{name}, Storys öffnen",
   "storyRow.openNew": "{name}, neue Story, Storys öffnen",

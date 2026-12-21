@@ -390,8 +390,13 @@ it.each([
   expect(screen.queryAllByTestId("hidden-comments-link")).toHaveLength(hides);
 });
 
-it.each<[string, Outcome<null> | null, boolean]>([
+it.each<[string, Outcome<"done" | "gone"> | null, boolean]>([
   ["takes it out of the list once the hub did", null, false],
+  [
+    "takes it out and does not call it hidden when the hub holds no such comment",
+    { ok: true, value: "gone" },
+    false,
+  ],
   ["keeps it and says why when the hub refused", refused({ kind: "unreachable" }), true],
 ])("asks before it hides a comment, and %s", async (_, answer, stays) => {
   const memory = memoryApi(authorWorld());
@@ -409,7 +414,9 @@ it.each<[string, Outcome<null> | null, boolean]>([
     expect(screen.getByRole("button", { name: en["common.tryAgain"] })).toBeOnTheScreen();
   } else {
     await waitFor(() => expect(screen.queryByText("Not nice.")).toBeNull());
-    expect(screen.getByTestId("announcements")).toHaveTextContent(en["comments.hidden"]);
+    expect(screen.getByTestId("announcements")).toHaveTextContent(
+      answer === null ? en["comments.hidden"] : en["comments.notFound"],
+    );
   }
 });
 

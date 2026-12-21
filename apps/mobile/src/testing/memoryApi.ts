@@ -620,11 +620,11 @@ export function memoryApi(
     },
     setCommentHidden: async (commentId, hidden) => {
       requests.push(`${hidden ? "PUT" : "DELETE"} /comments/${commentId}/hidden`);
-      const answer = queued<null>("setCommentHidden");
+      const answer = queued<"done" | "gone">("setCommentHidden");
       if (answer !== undefined) return answer;
       if (hidden) state.hiddenComments.add(commentId);
       else state.hiddenComments.delete(commentId);
-      return { ok: true, value: null };
+      return { ok: true, value: "done" };
     },
     signComment: (postId, text) => {
       // The id stands for the signed bytes: the same text signed twice is

@@ -50,7 +50,7 @@ export function HiddenCommentsScreen({ api, post }: { api: AccountApi; post: str
             if (!answer.ok) return answer;
             list.filter((entry) => entry.id !== comment.id);
             focus(start.current);
-            announcer.say("comments.shownAgain");
+            announcer.say(answer.value === "gone" ? "comments.notFound" : "comments.shownAgain");
             return { ok: true };
           }}
         />
@@ -61,7 +61,7 @@ export function HiddenCommentsScreen({ api, post }: { api: AccountApi; post: str
   const first = snapshot.first;
   const status: TimelineStatus =
     first.kind === "error" && first.problem.kind === "post_gone"
-      ? { kind: "error", message: intl.formatMessage({ id: "problem.postGone" }) }
+      ? { kind: "error", message: intl.formatMessage({ id: "comments.hiddenPostGone" }) }
       : listStatus(snapshot, list, intl, LABELS);
   const title = intl.formatMessage({ id: "comments.hiddenTitle" });
   return (

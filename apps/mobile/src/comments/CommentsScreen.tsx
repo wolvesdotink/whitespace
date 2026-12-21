@@ -215,7 +215,7 @@ export function CommentsScreen({
       if (!answer.ok) return answer;
       list.filter((entry) => entry.id !== id);
       focus(start.current);
-      announcer.say("comments.hidden");
+      announcer.say(answer.value === "gone" ? "comments.notFound" : "comments.hidden");
       return { ok: true } as const;
     },
     [api, list, announcer],

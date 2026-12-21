@@ -461,7 +461,7 @@ export interface AccountApi {
    * removed by a moderator) answers as done: it is out of the list asked
    * about either way.
    */
-  setCommentHidden(commentId: string, hidden: boolean): Promise<Outcome<null>>;
+  setCommentHidden(commentId: string, hidden: boolean): Promise<Outcome<"done" | "gone">>;
   /**
    * Signs a comment on the post `postId` with this device's key. The text
    * goes through the text construction of the posts protocol first, and
@@ -2039,9 +2039,11 @@ export class SessionController {
       },
       setCommentHidden: async (commentId, hidden) => {
         const answer = await env.core.setCommentHidden({ client: hub, commentId, hidden });
-        if (answer.ok) return { ok: true, value: null };
+        if (answer.ok) return { ok: true, value: "done" };
+        // The hub holds no published or hidden comment of this id under a
+        // post of the caller: nothing was hidden or shown.
         if (answer.error.kind === "problem" && answer.error.is("comment_not_found")) {
-          return { ok: true, value: null };
+          return { ok: true, value: "gone" };
         }
         return { ok: false, problem: problemOf(answer.error, "signed") };
       },
@@ -2372,7 +2374,7 @@ export class SessionController {
         if (error.kind === "problem" && error.status === 404 && error.is("post_not_found")) {
           return { ok: true, value: null };
         }
-        return { ok: false, problem: problemOf(error) };
+        return { ok: false, problem: problemOf(error, hidden ? "signed" : undefined) };
       }
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const comments = page.comments.flatMap(({ comment }): PostComment[] =>
