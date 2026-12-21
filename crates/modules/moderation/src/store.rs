@@ -3,7 +3,11 @@
 //! A report runs at `READ COMMITTED` and takes its locks in this order:
 //! the post id through [`PublishedPosts::lock_post`], the reporter's
 //! standing through [`AccountStanding::lock_standing`], then the post's
-//! open case row. The case row is taken by one statement that opens the
+//! open case row. A report of a comment first reads the comment through
+//! [`PublishedComments::published_comment`], which locks nothing, then
+//! takes the post id of the post it stands under and the standing of the
+//! reporter, the comment's writer and the post's author, then the
+//! comment's open case row. The case row is taken by one statement that opens the
 //! case or finds the open one, so two reports of a post at the same moment
 //! make one case, and two reports of one account wait for each other and
 //! converge on the first. A case read writes its staff log entry last,
@@ -42,8 +46,8 @@ use std::collections::HashMap;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, MediaDelisting, PostRemoved, PublishedPosts, StaffAction, StaffCaller,
-    StaffId, StaffLog, StaffLogEntry, StaffResource, Standing,
+    AccountStanding, MediaDelisting, PostRemoved, PublishedComments, PublishedPosts, StaffAction,
+    StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource, Standing,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -57,6 +61,8 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Report {
     pub(crate) post_id: ContentId,
+    /// For a report of a comment, the comment, which stands under the post.
+    pub(crate) comment_id: Option<ContentId>,
     pub(crate) category: Category,
     pub(crate) ground: Ground,
     pub(crate) explanation: String,
@@ -102,56 +108,100 @@ async fn db_now(conn: &mut PgConnection) -> Result<i64, Failure> {
     )
 }
 
-/// Takes `account`'s standing shared, and refuses a deleted account, so an
-/// account deletion waits for the write or the write sees the deletion.
+/// Takes the standing of `account` and of `others` shared, and refuses a
+/// deleted `account`, so an account deletion waits for the write or the
+/// write sees the deletion. Returns whether one of `others` was deleted.
 async fn lock_active(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
     account: &AccountId,
-) -> Result<(), Failure> {
-    let standings = standing
-        .lock_standing(conn, std::slice::from_ref(account))
-        .await?;
-    if standings.first() == Some(&Standing::Deleted) {
-        return Err(Failure::refuse(
+    others: &[AccountId],
+) -> Result<bool, Failure> {
+    let accounts = [std::slice::from_ref(account), others].concat();
+    let standings = standing.lock_standing(conn, &accounts).await?;
+    match standings.split_first() {
+        Some((Standing::Deleted, _)) => Err(Failure::refuse(
             Code::AccountDeleted,
             "The hub deleted this account.",
-        ));
+        )),
+        Some((_, others)) => Ok(others.contains(&Standing::Deleted)),
+        None => Err(Failure::Internal("no standing for the account")),
     }
-    Ok(())
 }
 
-/// Takes the report of `reporter`: opens the post's case or joins its open
-/// one, and stores the report, or finds the reporter's earlier report in
-/// that case.
+/// Takes the report of `reporter`: opens the case of the post or the
+/// comment it names, or joins its open one, and stores the report, or
+/// finds the reporter's earlier report in that case. A comment others
+/// cannot see under the post is refused as one that does not exist.
 pub(crate) async fn report(
     pool: &PgPool,
-    posts: &dyn PublishedPosts,
-    standing: &dyn AccountStanding,
+    with: Reporting<'_>,
     reporter: &AccountId,
     report: &Report,
 ) -> Result<Written<Received>, Failure> {
     let mut tx = begin(pool).await?;
-    let Some(author) = posts.lock_post(&mut tx, &report.post_id).await? else {
-        return Err(Failure::refuse(
-            Code::PostNotFound,
-            "No published post has this id.",
-        ));
+    let content = match report.comment_id {
+        None => {
+            let Some(author) = with.posts.lock_post(&mut tx, &report.post_id).await? else {
+                return Err(Failure::refuse(
+                    Code::PostNotFound,
+                    "No published post has this id.",
+                ));
+            };
+            lock_active(&mut tx, with.standing, reporter, &[]).await?;
+            Content {
+                author,
+                post_id: report.post_id,
+                comment_id: None,
+            }
+        }
+        Some(comment_id) => {
+            let not_found = || {
+                Failure::refuse(
+                    Code::CommentNotFound,
+                    "No comment that others can see has this id under this post.",
+                )
+            };
+            // What a comment names never changes, so it is read before the
+            // locks; a deletion or hiding after the read is one after the
+            // report, which the case outlives.
+            let comment = with
+                .comments
+                .published_comment(&mut tx, &comment_id)
+                .await?
+                .filter(|comment| comment.post_id == report.post_id)
+                .ok_or_else(not_found)?;
+            let post_author = with
+                .posts
+                .lock_post(&mut tx, &report.post_id)
+                .await?
+                .ok_or_else(not_found)?;
+            let others = [comment.writer, post_author];
+            if lock_active(&mut tx, with.standing, reporter, &others).await? {
+                return Err(not_found());
+            }
+            Content {
+                author: comment.writer,
+                post_id: report.post_id,
+                comment_id: Some(comment_id),
+            }
+        }
     };
-    lock_active(&mut tx, standing, reporter).await?;
     let now = db_now(&mut tx).await?;
     // A no-op update on the conflict returns the open case and locks it.
     let case_id: Vec<u8> = sqlx::query_scalar(
-        "INSERT INTO moderation.cases (case_id, kind, author, content_id, state, opened_at)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        "INSERT INTO moderation.cases
+             (case_id, kind, author, content_id, post_id, state, opened_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (kind, content_id) WHERE state = 'open'
          DO UPDATE SET state = moderation.cases.state
          RETURNING case_id",
     )
     .bind(&random_id()?[..])
-    .bind(ContentKind::Post.as_str())
-    .bind(&author.as_bytes()[..])
-    .bind(&report.post_id.to_bytes()[..])
+    .bind(content.kind().as_str())
+    .bind(&content.author.as_bytes()[..])
+    .bind(&content.content_id().to_bytes()[..])
+    .bind(content.comment_id.map(|_| content.post_id.to_bytes()))
     .bind(CaseState::Open.as_str())
     .bind(now)
     .fetch_one(&mut *tx)
@@ -193,6 +243,14 @@ pub(crate) async fn report(
     Ok(outcome)
 }
 
+/// The other modules' records a report reads.
+#[derive(Clone, Copy)]
+pub(crate) struct Reporting<'a> {
+    pub(crate) posts: &'a dyn PublishedPosts,
+    pub(crate) comments: &'a dyn PublishedComments,
+    pub(crate) standing: &'a dyn AccountStanding,
+}
+
 fn received((report_id, received_at): (Vec<u8>, i64)) -> Result<Received, Failure> {
     Ok(Received {
         report_id: id16(report_id)?,
@@ -204,12 +262,29 @@ pub(crate) fn id16(bytes: Vec<u8>) -> Result<[u8; 16], Failure> {
     <[u8; 16]>::try_from(bytes).map_err(|_| Failure::Internal("a stored id is not 16 bytes"))
 }
 
-/// What a case names.
+/// What a case names: a post, or a comment under a post.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Content {
-    pub(crate) kind: ContentKind,
+    /// The post's author, or the comment's writer.
     pub(crate) author: AccountId,
+    /// The post, or the post the comment stands under.
     pub(crate) post_id: ContentId,
+    /// For a comment, its id.
+    pub(crate) comment_id: Option<ContentId>,
+}
+
+impl Content {
+    pub(crate) fn kind(&self) -> ContentKind {
+        match self.comment_id {
+            Some(_) => ContentKind::Comment,
+            None => ContentKind::Post,
+        }
+    }
+
+    /// The id the column `content_id` holds: the comment's, or the post's.
+    fn content_id(&self) -> ContentId {
+        self.comment_id.unwrap_or(self.post_id)
+    }
 }
 
 /// A case as the queue lists it.
@@ -231,24 +306,51 @@ pub(crate) type Position = (bool, i64);
 /// Cases a page of the queue holds.
 pub(crate) const PAGE: i64 = 50;
 
-fn content(kind: &str, author: Vec<u8>, content_id: &[u8]) -> Result<Content, Failure> {
+/// The columns `kind`, `author`, `content_id` and `post_id` of a case.
+type NamedRow = (String, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+
+/// What a case names, from its columns `kind`, `author`, `content_id` and
+/// `post_id`.
+fn content(
+    kind: &str,
+    author: Vec<u8>,
+    content_id: &[u8],
+    post_id: Option<Vec<u8>>,
+) -> Result<Content, Failure> {
+    let id = |bytes: &[u8]| {
+        ContentId::from_bytes(bytes).map_err(|_| Failure::Internal("a stored id does not parse"))
+    };
+    let (post_id, comment_id) = match (ContentKind::parse(kind), post_id) {
+        (Some(ContentKind::Post), None) => (id(content_id)?, None),
+        (Some(ContentKind::Comment), Some(post_id)) => (id(&post_id)?, Some(id(content_id)?)),
+        _ => return Err(Failure::Internal("a stored case names its content wrongly")),
+    };
     Ok(Content {
-        kind: ContentKind::parse(kind).ok_or(Failure::Internal("a stored kind is unknown"))?,
         author: AccountId::from_bytes(id16(author)?),
-        post_id: ContentId::from_bytes(content_id)
-            .map_err(|_| Failure::Internal("a stored post id does not parse"))?,
+        post_id,
+        comment_id,
     })
 }
 
 /// The columns of a queued case.
-type QueuedRow = (Vec<u8>, String, Vec<u8>, Vec<u8>, i64, i64, bool, i64);
+type QueuedRow = (
+    Vec<u8>,
+    String,
+    Vec<u8>,
+    Vec<u8>,
+    Option<Vec<u8>>,
+    i64,
+    i64,
+    bool,
+    i64,
+);
 
 /// Up to [`PAGE`] open cases after `after`, in the queue's order.
 pub(crate) async fn queue(pool: &PgPool, after: Option<Position>) -> Result<Vec<Queued>, Failure> {
     // Sorting by `NOT illegal` puts the cases with an illegal report first.
     let (illegal, seq) = after.unwrap_or((true, 0));
     let rows: Vec<QueuedRow> = sqlx::query_as(
-        "SELECT c.case_id, c.kind, c.author, c.content_id, c.opened_at,
+        "SELECT c.case_id, c.kind, c.author, c.content_id, c.post_id, c.opened_at,
                 count(*), bool_or(r.ground = 'illegal'), c.seq
          FROM moderation.cases c JOIN moderation.reports r USING (case_id)
          WHERE c.state = 'open'
@@ -264,10 +366,10 @@ pub(crate) async fn queue(pool: &PgPool, after: Option<Position>) -> Result<Vec<
     .await?;
     rows.into_iter()
         .map(
-            |(case_id, kind, author, content_id, opened_at, reports, illegal, seq)| {
+            |(case_id, kind, author, content_id, post_id, opened_at, reports, illegal, seq)| {
                 Ok(Queued {
                     case_id: id16(case_id)?,
-                    content: content(&kind, author, &content_id)?,
+                    content: content(&kind, author, &content_id, post_id)?,
                     opened_at,
                     reports,
                     illegal,
@@ -395,16 +497,16 @@ pub(crate) async fn read_case(
     case_id: [u8; 16],
 ) -> Result<Option<Case>, Failure> {
     let mut tx = begin(pool).await?;
-    // Kind, author, content id, state and opened at.
-    type CaseRow = (String, Vec<u8>, Vec<u8>, String, i64);
+    // Kind, author, content id, post id, state and opened at.
+    type CaseRow = (String, Vec<u8>, Vec<u8>, Option<Vec<u8>>, String, i64);
     let row: Option<CaseRow> = sqlx::query_as(
-        "SELECT kind, author, content_id, state, opened_at FROM moderation.cases
+        "SELECT kind, author, content_id, post_id, state, opened_at FROM moderation.cases
          WHERE case_id = $1",
     )
     .bind(&case_id[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((kind, author, content_id, state, opened_at)) = row else {
+    let Some((kind, author, content_id, post_id, state, opened_at)) = row else {
         return Ok(None);
     };
     let reports: Vec<ReportRow> = sqlx::query_as(
@@ -416,7 +518,7 @@ pub(crate) async fn read_case(
     .await?;
     let case = Case {
         case_id,
-        content: content(&kind, author, &content_id)?,
+        content: content(&kind, author, &content_id, post_id)?,
         state: CaseState::parse(&state).ok_or(Failure::Internal("a stored state is unknown"))?,
         opened_at,
         reports: reports
@@ -655,22 +757,24 @@ pub(crate) async fn decide(
 ) -> Result<Written<Decided>, Failure> {
     let mut tx = begin(pool).await?;
     // What a case names never changes, so it is read before the locks.
-    let row: Option<(String, Vec<u8>, Vec<u8>)> =
-        sqlx::query_as("SELECT kind, author, content_id FROM moderation.cases WHERE case_id = $1")
-            .bind(&case_id[..])
-            .fetch_optional(&mut *tx)
-            .await?;
-    let Some((kind, author, content_id)) = row else {
+    let row: Option<NamedRow> = sqlx::query_as(
+        "SELECT kind, author, content_id, post_id FROM moderation.cases WHERE case_id = $1",
+    )
+    .bind(&case_id[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((kind, author, content_id, post_id)) = row else {
         return Err(Failure::refuse(Code::CaseNotFound, "No case has this id."));
     };
-    let content = content(&kind, author, &content_id)?;
+    let content = content(&kind, author, &content_id, post_id)?;
     // The post id before the case row, as a report takes them. A decision
     // that does not commit withholds nothing.
-    let withheld = match (&decision.ruling, content.kind) {
+    let withheld = match (&decision.ruling, content.kind()) {
         (Ruling::NoAction, _) => false,
         (Ruling::Removed(_), ContentKind::Post) => {
             posts.withhold(&mut tx, &content.post_id, case_id).await?
         }
+        (Ruling::Removed(_), ContentKind::Comment) => return Err(removal_not_built()),
     };
     // The delist list's rows after the post id and before the case row,
     // so the list holds the media if and only if the decision commits.
@@ -706,6 +810,15 @@ pub(crate) async fn decide(
     Ok(Written::New(decided_now(
         decision, withheld, caller, decided_at,
     )))
+}
+
+/// The refusal of what would remove a comment, which this version cannot
+/// do: the comments module would have to withhold it.
+fn removal_not_built() -> Failure {
+    Failure::refuse(
+        Code::RemovalNotBuilt,
+        "This version cannot remove a comment: decide no action, or uphold the complaint.",
+    )
 }
 
 /// What the hub holds of a decision `caller` recorded now.
@@ -896,7 +1009,9 @@ pub(crate) async fn statements(
                 Ok(Statement {
                     reversed_at,
                     case_id: id16(case_id)?,
-                    content: content(&kind, author.as_bytes().to_vec(), &content_id)?,
+                    // Only a post is withheld: a case of a comment that
+                    // named no post would fail here.
+                    content: content(&kind, author.as_bytes().to_vec(), &content_id, None)?,
                     complaint,
                     decided: decided((
                         outcome,
@@ -972,7 +1087,8 @@ pub(crate) struct OwnDecision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OwnReport {
     pub(crate) received: Received,
-    pub(crate) post_id: ContentId,
+    /// What the report named; its author is not the reporter's to read.
+    pub(crate) content: Content,
     /// The decision of the report's case, or `None` while the case is
     /// open.
     pub(crate) decision: Option<OwnDecision>,
@@ -986,13 +1102,16 @@ pub(crate) async fn own_reports(
     reporter: &AccountId,
     after: Option<TimePosition>,
 ) -> Result<Vec<OwnReport>, Failure> {
-    // Report id, time received, case id, post id, then outcome, ground,
-    // automated and time of the decision, if any.
+    // Report id, time received, case id, what the case names, then
+    // outcome, ground, automated and time of the decision, if any.
     type OwnRow = (
         Vec<u8>,
         i64,
         Vec<u8>,
+        String,
         Vec<u8>,
+        Vec<u8>,
+        Option<Vec<u8>>,
         Option<String>,
         Option<String>,
         Option<bool>,
@@ -1000,7 +1119,8 @@ pub(crate) async fn own_reports(
     );
     let (received_at, report_id) = after.unzip();
     let rows: Vec<OwnRow> = sqlx::query_as(
-        "SELECT r.report_id, r.received_at, r.case_id, c.content_id,
+        "SELECT r.report_id, r.received_at, r.case_id,
+                c.kind, c.author, c.content_id, c.post_id,
                 d.outcome, d.ground, d.automated, d.decided_at
          FROM moderation.reports r JOIN moderation.cases c USING (case_id)
               LEFT JOIN moderation.decisions d USING (case_id)
@@ -1022,7 +1142,19 @@ pub(crate) async fn own_reports(
     let inconsistent = || Failure::Internal("a stored decision is inconsistent");
     rows.into_iter()
         .map(
-            |(id, at, case_id, content_id, outcome, ground, automated, decided_at)| {
+            |(
+                id,
+                at,
+                case_id,
+                kind,
+                author,
+                content_id,
+                post_id,
+                outcome,
+                ground,
+                automated,
+                decided_at,
+            )| {
                 let decision = match (outcome, automated, decided_at) {
                     (None, None, None) if ground.is_none() => None,
                     (Some(outcome), Some(automated), Some(at)) => Some(OwnDecision {
@@ -1037,8 +1169,7 @@ pub(crate) async fn own_reports(
                 };
                 Ok(OwnReport {
                     received: received((id, at))?,
-                    post_id: ContentId::from_bytes(&content_id)
-                        .map_err(|_| Failure::Internal("a stored post id does not parse"))?,
+                    content: content(&kind, author, &content_id, post_id)?,
                     decision,
                 })
             },
@@ -1181,7 +1312,7 @@ pub(crate) async fn complain(
     explanation: &str,
 ) -> Result<Written<Lodged>, Failure> {
     let mut tx = begin(pool).await?;
-    lock_active(&mut tx, standing, complainant).await?;
+    lock_active(&mut tx, standing, complainant, &[]).await?;
     let (party, id, sql) = match contested {
         Contested::Case(case_id) => (
             Party::Author,
@@ -1363,12 +1494,13 @@ async fn decide_complaint_once(
         String,
         Vec<u8>,
         Vec<u8>,
+        Option<Vec<u8>>,
         Vec<u8>,
         String,
         bool,
     );
     let row: Option<Row> = sqlx::query_as(
-        "SELECT k.case_id, k.party, c.kind, c.author, c.content_id, d.staff, d.outcome,
+        "SELECT k.case_id, k.party, c.kind, c.author, c.content_id, c.post_id, d.staff, d.outcome,
                 k.state = 'decided'
          FROM moderation.complaints k JOIN moderation.decisions d USING (case_id)
               JOIN moderation.cases c USING (case_id)
@@ -1377,7 +1509,8 @@ async fn decide_complaint_once(
     .bind(&complaint_id[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((case_id, party, kind, author, content_id, first_staff, contested, decided)) = row
+    let Some((case_id, party, kind, author, content_id, post_id, first_staff, contested, decided)) =
+        row
     else {
         return Err(Failure::refuse(
             Code::ComplaintNotFound,
@@ -1385,7 +1518,7 @@ async fn decide_complaint_once(
         ));
     };
     let case_id = id16(case_id)?;
-    let content = content(&kind, author, &content_id)?;
+    let content = content(&kind, author, &content_id, post_id)?;
     let party = Party::parse(&party).ok_or(Failure::Internal("a stored party is unknown"))?;
     let contested =
         Outcome::parse(&contested).ok_or(Failure::Internal("a stored outcome is unknown"))?;
@@ -1402,6 +1535,12 @@ async fn decide_complaint_once(
                 "A reporter's complaint against a removal can only be upheld: reversing it \
                  changes the ground of a removal that stands, which this version does not build.",
             ));
+        }
+        // The reversal would remove the comment.
+        (ComplaintOutcome::Reversed, Party::Reporter, Outcome::NoAction, _)
+            if content.comment_id.is_some() =>
+        {
+            return Err(removal_not_built());
         }
         (ComplaintOutcome::Reversed, Party::Reporter, Outcome::NoAction, removal) => {
             let reversal = Reversal {
@@ -1541,7 +1680,7 @@ async fn remove_on_reversal(
     reversal: &Reversal<'_>,
 ) -> Result<Removed, Failure> {
     let content = reversal.content;
-    let (kind, post_id) = (content.kind.as_str(), &content.post_id.to_bytes()[..]);
+    let (kind, post_id) = (content.kind().as_str(), &content.post_id.to_bytes()[..]);
     // The case the removal decides is needed before the post id lock, which
     // a withholding takes, so it is read first and checked under the lock.
     let open: Option<Vec<u8>> = sqlx::query_scalar(
@@ -1671,13 +1810,13 @@ async fn remove_on_reversal(
 pub(crate) const BATCH: i64 = 100;
 
 /// The reports of `account` after the report id `after`, by report id, at
-/// most [`BATCH`], each with the post id its case names.
+/// most [`BATCH`], each with what its case names.
 pub(crate) async fn export_page(
     conn: &mut PgConnection,
     account: &AccountId,
     after: &[u8],
-) -> Result<Vec<(ReportRow, Vec<u8>)>, Failure> {
-    // The columns of a report, then the post id.
+) -> Result<Vec<(ReportRow, Content)>, Failure> {
+    // The columns of a report, then what the case names.
     type ExportRow = (
         Vec<u8>,
         i64,
@@ -1686,11 +1825,14 @@ pub(crate) async fn export_page(
         String,
         Option<String>,
         Option<String>,
+        String,
         Vec<u8>,
+        Vec<u8>,
+        Option<Vec<u8>>,
     );
     let rows: Vec<ExportRow> = sqlx::query_as(
         "SELECT r.report_id, r.received_at, r.category, r.ground, r.explanation, r.name,
-                    r.email, c.content_id
+                    r.email, c.kind, c.author, c.content_id, c.post_id
              FROM moderation.reports r JOIN moderation.cases c USING (case_id)
              WHERE r.reporter = $1 AND r.report_id > $2
              ORDER BY r.report_id LIMIT $3",
@@ -1700,14 +1842,26 @@ pub(crate) async fn export_page(
     .bind(BATCH)
     .fetch_all(&mut *conn)
     .await?;
-    Ok(rows
-        .into_iter()
+    rows.into_iter()
         .map(
-            |(id, at, category, ground, explanation, name, email, post)| {
-                ((id, at, category, ground, explanation, name, email), post)
+            |(
+                id,
+                at,
+                category,
+                ground,
+                explanation,
+                name,
+                email,
+                kind,
+                author,
+                content_id,
+                post_id,
+            )| {
+                let named = content(&kind, author, &content_id, post_id)?;
+                Ok(((id, at, category, ground, explanation, name, email), named))
             },
         )
-        .collect())
+        .collect()
 }
 
 /// The columns of a complaint as its complainant exports it: id, time,
