@@ -100,7 +100,7 @@ export function ReportScreen({ api, post }: { api: AccountApi; post: string }) {
                 </Text>
               </View>
               <Text>{intl.formatMessage({ id: "report.next" })}</Text>
-              <Text>{intl.formatMessage({ id: "report.notYet" })}</Text>
+              <Text>{intl.formatMessage({ id: "report.where" })}</Text>
               <Text variant="caption" tone="muted" selectable testID="report-reference">
                 {intl.formatMessage(
                   { id: "report.reference" },

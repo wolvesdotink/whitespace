@@ -264,7 +264,7 @@ describe("the page", () => {
 describe("a complaint", () => {
   const LODGED = { state: "lodged", complaint_id: "c".repeat(32), lodged_at: DECIDED + 86_400 };
   const lodgedSentence =
-    "Whitespace received your complaint about this decision on January 16, 2027. This version of Whitespace does not decide complaints yet, so your complaint waits.";
+    "Whitespace received your complaint about this decision on January 16, 2027. It is not decided yet. This version of the app cannot show the decision of a complaint.";
   const complain = { name: "Complain about this decision of January 15, 2027" };
   const REASONS = "The post quotes the call in order to criticise it.";
 
@@ -330,7 +330,7 @@ describe("a complaint", () => {
       const panel = screen.getByTestId("statement");
       for (const sentence of said)
         expect(await within(panel).findByText(sentence)).toBeOnTheScreen();
-      expect(memory.complaints).toEqual([{ caseId: "9".repeat(32), explanation: REASONS }]);
+      expect(memory.complaints).toEqual([{ case_id: "9".repeat(32), explanation: REASONS }]);
       const fields = screen.queryAllByLabelText(en["complaint.label"]);
       expect(fields).toHaveLength(kept ? 1 : 0);
       for (const field of fields) expect(field).toHaveProp("value", REASONS);

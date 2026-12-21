@@ -259,6 +259,21 @@ export const operationTable = {
     }
   },
   "/moderation/complaints": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
+  "/moderation/complaints/{complaint_id}/decision": {
     "post": {
       "signed": true,
       "success": {

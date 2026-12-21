@@ -25,6 +25,7 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   case_read: "log.action.case_read",
   case_decide: "log.action.case_decide",
   media_delist: "log.action.media_delist",
+  complaint_decide: "log.action.complaint_decide",
 };
 
 /**

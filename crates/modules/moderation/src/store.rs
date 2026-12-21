@@ -27,7 +27,9 @@
 //! two, a case read only the log (it reads the case without locking it).
 //! A complaint takes the complainant's standing, shared, and then its
 //! own row of `moderation.complaints` through the unique index; it reads
-//! the decision without a lock, since no decision changes once made.
+//! the decision without a lock, since no decision changes once made. A
+//! decision of a complaint takes, for a reversal, the post id through
+//! [`PublishedPosts::lift`], then the complaint row and the staff log.
 //! The posts module's publication, deletion and handlers, the account
 //! deletion, the media module and [`unlink`] take no case row and no
 //! staff log lock. No two transactions wait for each other in a cycle.
@@ -43,7 +45,8 @@ use ws_protocol::{AccountId, ContentId};
 
 use crate::error::{Code, Failure};
 use crate::{
-    CaseState, Category, Complaint, ContentKind, Ground, Outcome, Party, Reach, StartedBy, hex,
+    CaseState, Category, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party, Reach,
+    StartedBy, hex,
 };
 
 /// A report as the route checked it.
@@ -280,9 +283,59 @@ pub(crate) struct Case {
     pub(crate) opened_at: i64,
     pub(crate) reports: Vec<CaseReport>,
     pub(crate) decision: Option<Decided>,
-    /// The complaints against the decision: who lodged each, when, and its
-    /// text, without the complainant's account.
-    pub(crate) complaints: Vec<(Party, i64, String)>,
+    /// The complaints against the decision, without the complainant's
+    /// account.
+    pub(crate) complaints: Vec<CaseComplaint>,
+}
+
+/// A complaint as a moderator reads it in its case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CaseComplaint {
+    pub(crate) complaint_id: [u8; 16],
+    pub(crate) party: Party,
+    pub(crate) received_at: i64,
+    pub(crate) explanation: String,
+    pub(crate) decided: Option<ComplaintDecided>,
+}
+
+/// A moderator's decision of a complaint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ComplaintDecided {
+    pub(crate) outcome: ComplaintOutcome,
+    pub(crate) reasons: String,
+    pub(crate) staff: StaffId,
+    /// Whether the moderator of the case's decision decided the complaint.
+    pub(crate) same_moderator: bool,
+    pub(crate) decided_at: i64,
+}
+
+/// The columns of a complaint's decision: outcome, reasons, staff, same
+/// moderator and time, all null while it is open.
+type ComplaintDecidedRow = (
+    Option<String>,
+    Option<String>,
+    Option<Vec<u8>>,
+    Option<bool>,
+    Option<i64>,
+);
+
+fn complaint_decided(
+    (outcome, reasons, staff, same_moderator, decided_at): ComplaintDecidedRow,
+) -> Result<Option<ComplaintDecided>, Failure> {
+    let inconsistent = || Failure::Internal("a stored complaint decision is inconsistent");
+    match (outcome, reasons, staff, same_moderator, decided_at) {
+        (None, None, None, None, None) => Ok(None),
+        (Some(outcome), Some(reasons), Some(staff), Some(same_moderator), Some(decided_at)) => {
+            Ok(Some(ComplaintDecided {
+                outcome: ComplaintOutcome::parse(&outcome).ok_or_else(inconsistent)?,
+                reasons,
+                staff: StaffId::from_bytes(id16(staff)?),
+                same_moderator,
+                decided_at,
+            }))
+        }
+        _ => Err(inconsistent()),
+    }
 }
 
 /// A report of a case, without the reporter's account.
@@ -373,23 +426,39 @@ pub(crate) async fn read_case(
 }
 
 /// The complaints against the decision of `case_id`, in the order
-/// received: party, time and text.
+/// received, each with its decision once a moderator made it.
 async fn complaints_of(
     conn: &mut PgConnection,
     case_id: [u8; 16],
-) -> Result<Vec<(Party, i64, String)>, Failure> {
-    let rows: Vec<(String, i64, String)> = sqlx::query_as(
-        "SELECT party, received_at, explanation FROM moderation.complaints
-         WHERE case_id = $1 ORDER BY received_at, complaint_id",
+) -> Result<Vec<CaseComplaint>, Failure> {
+    type Row = (
+        Vec<u8>,
+        String,
+        i64,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<Vec<u8>>,
+        Option<bool>,
+        Option<i64>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT complaint_id, party, received_at, explanation, outcome, reasons, staff, same_moderator, decided_at
+         FROM moderation.complaints WHERE case_id = $1 ORDER BY seq",
     )
     .bind(&case_id[..])
     .fetch_all(conn)
     .await?;
     rows.into_iter()
-        .map(|(party, at, text)| {
-            let party =
-                Party::parse(&party).ok_or(Failure::Internal("a stored party is unknown"))?;
-            Ok((party, at, text))
+        .map(|(id, party, received_at, explanation, o, r, s, m, d)| {
+            Ok(CaseComplaint {
+                complaint_id: id16(id)?,
+                party: Party::parse(&party)
+                    .ok_or(Failure::Internal("a stored party is unknown"))?,
+                received_at,
+                explanation,
+                decided: complaint_decided((o, r, s, m, d))?,
+            })
         })
         .collect()
 }
@@ -681,6 +750,8 @@ pub(crate) struct Statement {
     pub(crate) content: Content,
     pub(crate) decided: Decided,
     pub(crate) complaint: Complaint,
+    /// When a moderator reversed the decision on a complaint, if one did.
+    pub(crate) reversed_at: Option<i64>,
 }
 
 /// A position in a list that runs newest first: a time and an id, the
@@ -736,7 +807,8 @@ pub(crate) async fn statements(
     .bind(PAGE)
     .fetch_all(pool)
     .await?;
-    let case_ids = rows.iter().map(|row| row.2.clone()).collect();
+    let case_ids: Vec<Vec<u8>> = rows.iter().map(|row| row.2.clone()).collect();
+    let reversed = reversals(pool, &case_ids).await?;
     let lodged = lodged(pool, Party::Author, author, case_ids).await?;
     rows.into_iter()
         .map(
@@ -758,8 +830,10 @@ pub(crate) async fn statements(
                 delist_media,
                 withheld,
             )| {
-                let complaint = complaint(lodged.get(&case_id).copied());
+                let complaint = complaint(lodged.get(&case_id).cloned());
+                let reversed_at = reversed.get(&case_id).copied();
                 Ok(Statement {
+                    reversed_at,
                     case_id: id16(case_id)?,
                     content: content(&kind, author.as_bytes().to_vec(), &content_id)?,
                     complaint,
@@ -801,9 +875,9 @@ pub(crate) struct OwnReport {
     pub(crate) received: Received,
     pub(crate) post_id: ContentId,
     /// The decision of the report's case, with whether automated means
-    /// made it, when, and the reporter's complaint, or `None` while the
-    /// case is open.
-    pub(crate) decision: Option<(Verdict, bool, i64, Complaint)>,
+    /// made it, when, the reporter's complaint and when a complaint
+    /// reversed it, or `None` while the case is open.
+    pub(crate) decision: Option<(Verdict, bool, i64, Complaint, Option<i64>)>,
 }
 
 /// Up to [`PAGE`] reports `reporter` sent, after `after`, newest first,
@@ -843,7 +917,8 @@ pub(crate) async fn own_reports(
     .bind(PAGE)
     .fetch_all(pool)
     .await?;
-    let case_ids = rows.iter().map(|row| row.2.clone()).collect();
+    let case_ids: Vec<Vec<u8>> = rows.iter().map(|row| row.2.clone()).collect();
+    let reversed = reversals(pool, &case_ids).await?;
     let lodged = lodged(pool, Party::Reporter, reporter, case_ids).await?;
     let inconsistent = || Failure::Internal("a stored decision is inconsistent");
     rows.into_iter()
@@ -861,8 +936,9 @@ pub(crate) async fn own_reports(
                 let decision = match (verdict, automated, decided_at) {
                     (None, None, None) => None,
                     (Some(verdict), Some(automated), Some(at)) => {
-                        let complaint = complaint(lodged.get(&case_id).copied());
-                        Some((verdict, automated, at, complaint))
+                        let complaint = complaint(lodged.get(&case_id).cloned());
+                        let reversed_at = reversed.get(&case_id).copied();
+                        Some((verdict, automated, at, complaint, reversed_at))
                     }
                     _ => return Err(inconsistent()),
                 };
@@ -884,29 +960,47 @@ pub(crate) struct Lodged {
     pub(crate) received_at: i64,
 }
 
-/// Where the reader's complaint about a decision stands: lodged if they
-/// lodged one, possible otherwise. The hub takes a complaint against a
-/// decision at any time.
-pub(crate) fn complaint(lodged: Option<Lodged>) -> Complaint {
+/// Where the reader's complaint about a decision stands: decided once a
+/// moderator decided it, lodged before, possible if they lodged none. The
+/// hub takes a complaint against a decision at any time.
+pub(crate) fn complaint(lodged: Option<(Lodged, Option<ComplaintDecided>)>) -> Complaint {
     match lodged {
-        Some(lodged) => Complaint::Lodged {
+        Some((lodged, None)) => Complaint::Lodged {
             complaint_id: hex(&lodged.complaint_id),
             lodged_at: lodged.received_at,
+        },
+        Some((lodged, Some(decided))) => Complaint::Decided {
+            complaint_id: hex(&lodged.complaint_id),
+            lodged_at: lodged.received_at,
+            outcome: decided.outcome,
+            decided_at: decided.decided_at,
+            reasons: decided.reasons,
         },
         None => Complaint::Possible,
     }
 }
 
 /// The complaints of `party` by `complainant` against the decisions of
-/// `case_ids`, by case id.
+/// `case_ids`, by case id, each with its decision once made.
 async fn lodged(
     pool: &PgPool,
     party: Party,
     complainant: &AccountId,
     case_ids: Vec<Vec<u8>>,
-) -> Result<HashMap<Vec<u8>, Lodged>, Failure> {
-    let rows: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT case_id, complaint_id, received_at FROM moderation.complaints
+) -> Result<HashMap<Vec<u8>, (Lodged, Option<ComplaintDecided>)>, Failure> {
+    type Row = (
+        Vec<u8>,
+        Vec<u8>,
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<Vec<u8>>,
+        Option<bool>,
+        Option<i64>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT case_id, complaint_id, received_at, outcome, reasons, staff, same_moderator, decided_at
+         FROM moderation.complaints
          WHERE party = $1 AND complainant = $2 AND case_id = ANY($3)",
     )
     .bind(party.as_str())
@@ -914,20 +1008,29 @@ async fn lodged(
     .bind(case_ids)
     .fetch_all(pool)
     .await?;
-    let lodged = rows
-        .into_iter()
-        .map(|(case_id, id, received_at)| {
-            let complaint_id = id16(id)?;
-            Ok((
-                case_id,
-                Lodged {
-                    complaint_id,
-                    received_at,
-                },
-            ))
+    rows.into_iter()
+        .map(|(case_id, id, received_at, o, r, s, m, d)| {
+            let lodged = Lodged {
+                complaint_id: id16(id)?,
+                received_at,
+            };
+            Ok((case_id, (lodged, complaint_decided((o, r, s, m, d))?)))
         })
-        .collect::<Result<_, Failure>>()?;
-    Ok(lodged)
+        .collect()
+}
+
+/// When a moderator reversed the decision of each of `case_ids` on a
+/// complaint, by case id; a decision that stands is left out. Says
+/// nothing of who complained.
+async fn reversals(pool: &PgPool, case_ids: &[Vec<u8>]) -> Result<HashMap<Vec<u8>, i64>, Failure> {
+    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT case_id, min(decided_at) FROM moderation.complaints
+         WHERE outcome = 'reversed' AND case_id = ANY($1) GROUP BY case_id",
+    )
+    .bind(case_ids)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// The decision a complaint names, by what the complainant holds.
@@ -1024,6 +1127,156 @@ pub(crate) async fn complain(
     }))
 }
 
+/// An open complaint as staff list it: its id, its case, who lodged it,
+/// when, and its place in the order received.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OpenComplaint {
+    pub(crate) complaint_id: [u8; 16],
+    pub(crate) case_id: [u8; 16],
+    pub(crate) party: Party,
+    pub(crate) received_at: i64,
+    pub(crate) seq: i64,
+}
+
+/// Up to [`PAGE`] open complaints after the seq `after`, oldest first.
+pub(crate) async fn open_complaints(
+    pool: &PgPool,
+    after: Option<i64>,
+) -> Result<Vec<OpenComplaint>, Failure> {
+    // Complaint id, case id, party, time received and seq.
+    type Row = (Vec<u8>, Vec<u8>, String, i64, i64);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT complaint_id, case_id, party, received_at, seq FROM moderation.complaints
+         WHERE state = 'open' AND seq > $1 ORDER BY seq LIMIT $2",
+    )
+    .bind(after.unwrap_or(0))
+    .bind(PAGE)
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter()
+        .map(|(complaint_id, case_id, party, received_at, seq)| {
+            Ok(OpenComplaint {
+                complaint_id: id16(complaint_id)?,
+                case_id: id16(case_id)?,
+                party: Party::parse(&party)
+                    .ok_or(Failure::Internal("a stored party is unknown"))?,
+                received_at,
+                seq,
+            })
+        })
+        .collect()
+}
+
+/// What a moderator decides of a complaint, as the route checked it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ComplaintRuling {
+    pub(crate) outcome: ComplaintOutcome,
+    pub(crate) reasons: String,
+}
+
+/// Decides the complaint `complaint_id` for `caller`: for a reversal of
+/// the author's complaint lifts the case's withholding of the post through
+/// `posts`, then stores the decision and appends the entry
+/// `complaint_decide` to the staff log, on one transaction. A reporter's
+/// complaint is refused a reversal with `reversal_not_built`. If the
+/// complaint is decided already, answers that decision when `caller` sent
+/// the same one, and refuses with `complaint_decided` otherwise, changing
+/// nothing.
+pub(crate) async fn decide_complaint(
+    pool: &PgPool,
+    posts: &dyn PublishedPosts,
+    log: &dyn StaffLog,
+    caller: StaffCaller,
+    complaint_id: [u8; 16],
+    ruling: &ComplaintRuling,
+) -> Result<Written<ComplaintDecided>, Failure> {
+    let mut tx = begin(pool).await?;
+    // What a complaint names never changes, so it is read before the locks.
+    // Case id, party, the case's content, and the moderator of its decision.
+    type Row = (Vec<u8>, String, String, Vec<u8>, Vec<u8>, Vec<u8>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT k.case_id, k.party, c.kind, c.author, c.content_id, d.staff
+         FROM moderation.complaints k JOIN moderation.decisions d USING (case_id)
+              JOIN moderation.cases c USING (case_id)
+         WHERE k.complaint_id = $1",
+    )
+    .bind(&complaint_id[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((case_id, party, kind, author, content_id, first_staff)) = row else {
+        return Err(Failure::refuse(
+            Code::ComplaintNotFound,
+            "No complaint has this id.",
+        ));
+    };
+    let case_id = id16(case_id)?;
+    let content = content(&kind, author, &content_id)?;
+    let party = Party::parse(&party).ok_or(Failure::Internal("a stored party is unknown"))?;
+    // The post id before the complaint row, as a decision of a case takes
+    // it before the case row. A decision that does not commit lifts
+    // nothing.
+    match (ruling.outcome, party, content.kind) {
+        (ComplaintOutcome::Upheld, ..) => {}
+        (ComplaintOutcome::Reversed, Party::Reporter, _) => {
+            return Err(Failure::refuse(
+                Code::ReversalNotBuilt,
+                "A reporter's complaint can only be upheld: reversing this decision needs a \
+                 new decision on the post, which this version does not build.",
+            ));
+        }
+        (ComplaintOutcome::Reversed, Party::Author, ContentKind::Post) => {
+            posts.lift(&mut tx, &content.post_id, case_id).await?;
+        }
+    }
+    let earlier: ComplaintDecidedRow = sqlx::query_as(
+        "SELECT outcome, reasons, staff, same_moderator, decided_at FROM moderation.complaints
+         WHERE complaint_id = $1 FOR UPDATE",
+    )
+    .bind(&complaint_id[..])
+    .fetch_one(&mut *tx)
+    .await?;
+    if let Some(earlier) = complaint_decided(earlier)? {
+        if earlier.staff == caller.staff()
+            && earlier.outcome == ruling.outcome
+            && earlier.reasons == ruling.reasons
+        {
+            return Ok(Written::Existing(earlier));
+        }
+        return Err(Failure::refuse(
+            Code::ComplaintDecided,
+            "A moderator decided this complaint before.",
+        ));
+    }
+    let same_moderator = first_staff == caller.staff().as_bytes();
+    let decided_at: i64 = sqlx::query_scalar(
+        "UPDATE moderation.complaints
+         SET state = 'decided', outcome = $2, reasons = $3, staff = $4, same_moderator = $5,
+             decided_at = floor(extract(epoch FROM now()))::bigint
+         WHERE complaint_id = $1
+         RETURNING decided_at",
+    )
+    .bind(&complaint_id[..])
+    .bind(ruling.outcome.as_str())
+    .bind(&ruling.reasons)
+    .bind(&caller.staff().as_bytes()[..])
+    .bind(same_moderator)
+    .fetch_one(&mut *tx)
+    .await?;
+    let entry = StaffLogEntry {
+        action: StaffAction::ComplaintDecide,
+        resource: StaffResource::Case(case_id),
+    };
+    log.append(&mut tx, caller, entry).await?;
+    tx.commit().await?;
+    Ok(Written::New(ComplaintDecided {
+        outcome: ruling.outcome,
+        reasons: ruling.reasons.clone(),
+        staff: caller.staff(),
+        same_moderator,
+        decided_at,
+    }))
+}
+
 /// Reports a page of the export holds.
 pub(crate) const BATCH: i64 = 100;
 
@@ -1068,8 +1321,8 @@ pub(crate) async fn export_page(
 }
 
 /// The columns of a complaint as its complainant exports it: id, time,
-/// party, text, and the case id for the author or the report id for a
-/// reporter.
+/// party, text, the case id for the author or the report id for a
+/// reporter, and the outcome, the reasons and the time of its decision.
 pub(crate) type ComplaintRow = (
     Vec<u8>,
     i64,
@@ -1077,6 +1330,9 @@ pub(crate) type ComplaintRow = (
     String,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
 );
 
 /// The complaints of `account` after the complaint id `after`, by
@@ -1089,7 +1345,8 @@ pub(crate) async fn export_complaints(
 ) -> Result<Vec<ComplaintRow>, Failure> {
     Ok(sqlx::query_as(
         "SELECT k.complaint_id, k.received_at, k.party, k.explanation,
-                CASE WHEN k.party = 'author' THEN k.case_id END, r.report_id
+                CASE WHEN k.party = 'author' THEN k.case_id END, r.report_id,
+                k.outcome, k.reasons, k.decided_at
          FROM moderation.complaints k LEFT JOIN moderation.reports r
               ON k.party = 'reporter' AND r.case_id = k.case_id AND r.reporter = k.complainant
          WHERE k.complainant = $1 AND k.complaint_id > $2

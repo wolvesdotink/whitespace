@@ -1,6 +1,6 @@
 # Whitespace moderation requests, version 1
 
-What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, and how either complains about it. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case and complaint ids 32 digits, post ids 66. Times are seconds since the Unix epoch.
+What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case and complaint ids 32 digits, post ids 66. Times are seconds since the Unix epoch.
 
 ## 1. Reporting a post
 
@@ -60,7 +60,7 @@ Section 7 gives what became of the report.
  "decision": null, "complaints": []}
 ```
 
-`state` is `open` or `closed`. A closed case holds its `decision`, as section 4 answers it; an open one null. `complaints` lists the complaints against the decision (section 8), oldest first, each as `{"party": "author", "received_at": 1767312000, "explanation": "..."}`: `party` is `author` or `reporter`, `explanation` the complainant's plain text, which a client shows as text. The queue (section 2) does not list a closed case, also with a complaint: a moderator finds a complaint only by reading its case.
+`state` is `open` or `closed`. A closed case holds its `decision`, as section 4 answers it; an open one null. `complaints` lists the complaints against the decision (section 8), in the order received, each as `{"complaint_id": "c41e...07", "party": "author", "received_at": 1767312000, "explanation": "...", "decision": null}`: `party` is `author` or `reporter`, `explanation` the complainant's plain text, which a client shows as text, and `decision` null while the complaint is open, then its decision as section 8.4 answers it. The queue (section 2) does not list a closed case, also with a complaint: a moderator finds an open complaint in the list of section 8.3.
 
 `malformed` (400) refuses a case id that does not parse, `case_not_found` (404) one no case has. Each read writes an entry `case_read` to the staff log. The staff routes also answer the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the read's entry was written.
 
@@ -123,11 +123,13 @@ No answer lists the content ids the hub delisted, apart from those of the manife
                  "ground": "illegal", "law": "Section 130 of the Criminal Code", "rule": null,
                  "explanation": "The post calls for violence against a group.",
                  "media_delisted": true,
-                 "complaint": {"state": "possible"}}],
+                 "complaint": {"state": "possible"}, "reversed_at": null}],
  "next_cursor": null}
 ```
 
-Each member is what the decision of section 4 stores: `case_id` names the decision, and a complaint will name it; `content` the post, whose `author` is the signer; `outcome`, `reach`, `ends_at`, `decided_at`, `started_by`, `automated`, `ground`, `law`, `rule` and `explanation` as section 4 answers them; `media_delisted` the decision's `delist_media`, true when every object of the post's media is delisted (section 5), so the author knows the bytes cannot be uploaded again; `complaint` where the signer's own complaint against the decision stands (section 8.2).
+Each member is what the decision of section 4 stores: `case_id` names the decision, and a complaint will name it; `content` the post, whose `author` is the signer; `outcome`, `reach`, `ends_at`, `decided_at`, `started_by`, `automated`, `ground`, `law`, `rule` and `explanation` as section 4 answers them; `media_delisted` the decision's `delist_media`, true when every object of the post's media is delisted (section 5), so the author knows the bytes cannot be uploaded again; `complaint` where the signer's own complaint against the decision stands (section 8.2); `reversed_at` when a moderator reversed the decision on a complaint, or null while it stands (section 8.4).
+
+A reversed removal stays in the list with its `reversed_at`: the post is served again from then on, and `outcome` and the other members still say what the decision was. With `media_delisted` true the post's media stays delisted, so a client that shows a reversal MUST NOT say that the images are back. A client that shows a statement whose `reversed_at` is not null MUST say that the decision was reversed on that day and no longer applies, and MUST NOT show it as a decision that stands.
 
 Which member answers which letter of article 17(3):
 
@@ -155,11 +157,12 @@ A statement never holds anything of the reports: not their number, text, categor
               "decision": {"decided_at": 1767229200, "outcome": "removed", "ground": "illegal",
                            "automated": false,
                            "complaint": {"state": "lodged", "complaint_id": "c41e...07",
-                                         "lodged_at": 1767312000}}}],
+                                         "lodged_at": 1767312000},
+                           "reversed_at": null}}],
  "next_cursor": null}
 ```
 
-`report_id` and `received_at` are what the confirmation of section 1 gave, `post_id` the post the report named. `decision` is null while the report's case is open. Once a moderator decides it: `decided_at`, `outcome` and `automated` as section 4 answers them; `ground`, for `removed`, whether the post was removed as illegal or as against the guideline, and null for `no_action`; `complaint` where the signer's own complaint against the decision stands (section 8.2).
+`report_id` and `received_at` are what the confirmation of section 1 gave, `post_id` the post the report named. `decision` is null while the report's case is open. Once a moderator decides it: `decided_at`, `outcome` and `automated` as section 4 answers them; `ground`, for `removed`, whether the post was removed as illegal or as against the guideline, and null for `no_action`; `complaint` where the signer's own complaint against the decision stands (section 8.2); `reversed_at` when a moderator reversed the decision on a complaint, or null while it stands. It never says who complained. A client that shows a decision whose `reversed_at` is not null MUST say that the decision was reversed on that day and no longer applies, and MUST NOT show it as a decision that stands.
 
 For a report on the ground `illegal`, a notice of article 16 of the Digital Services Act, this is the decision paragraph 5 asks the platform to tell the reporter, with `complaint` for the redress; `automated` answers paragraph 6, which asks for a word only where automated means were used. A report on the ground `guideline` gets the same. As for a statement, a client MUST show beside each decided report that the reporter can turn to a certified out-of-court dispute settlement body (article 21) and to the courts; no client shows the list yet, and the hub tells no reporter that a decision arrived.
 
@@ -171,7 +174,7 @@ An entry never holds the post's author, another report of the case or their numb
 
 ## 8. Complaining about a decision
 
-The two kinds of people a decision concerns can complain about it through the platform, free of charge (article 20 of the Digital Services Act): the author of a post a decision withheld, and each reporter of the decision's case, whatever was decided. A person will decide a complaint, never a model. This version takes and keeps complaints and shows them to staff. It decides none, lifts no decision and tells no one an outcome: until a later version, a lodged complaint waits.
+The two kinds of people a decision concerns can complain about it through the platform, free of charge (article 20 of the Digital Services Act): the author of a post a decision withheld, and each reporter of the decision's case, whatever was decided. A person decides a complaint, never a model (section 8.4), and the complainant reads the outcome with the moderator's reasons (section 8.2). A reversal of the author's complaint serves the post again. This version cannot reverse a reporter's complaint: that needs a new decision on the post, which a later version builds, and until then such a complaint stays open when the reporter is right.
 
 ### 8.1 Lodging one
 
@@ -208,8 +211,53 @@ An account has one complaint per decision and party. Lodging writes no staff log
 `complaint` in a statement (section 6) and in a decided report (section 7) is an object whose `state` is one of:
 
 - `possible`: the signer lodged no complaint against this decision. A client MAY offer to complain. It MUST NOT promise when or how a complaint will be decided, and MUST NOT name a last day for it.
-- `lodged`, with `complaint_id` and `lodged_at`, what the confirmation of section 8.1 gave. A client MAY say that the platform received the complaint on that day, and MUST say that this version of the platform does not decide complaints yet, so the complaint waits. It MUST NOT say that the complaint is being reviewed, that a person will decide it within a time, or anything about an outcome.
+- `lodged`, with `complaint_id` and `lodged_at`, what the confirmation of section 8.1 gave. A client MAY say that the platform received the complaint on that day and that a person, not a model, decides complaints. It MUST NOT promise that this complaint will be decided, or when, since the platform sets no time and a reporter's complaint can stay open, and MUST NOT say anything about an outcome.
+- `decided`, with `complaint_id`, `lodged_at`, `outcome`, `decided_at` and `reasons`. `outcome` is `upheld`, the decision stands, or `reversed`, the decision no longer applies; `decided_at` is when a moderator decided; `reasons` is the moderator's plain text, which a client shows as text. A client MUST say the outcome and show the reasons, and MUST say that the decision of the complaint is final on the platform: a person has one complaint per decision. It MUST NOT offer to complain again. A client MUST NOT say that the decision was made by automated means: a person decides every complaint.
 
-For every value a client MUST also show that the person can turn to a certified out-of-court dispute settlement body (article 21) and to the courts, as sections 6 and 7 say.
+For every value a client MUST also show that the person can turn to a certified out-of-court dispute settlement body (article 21) and to the courts, as sections 6 and 7 say; a decided complaint closes only the platform's own path.
 
 Each read shows only the signer's own complaint as the party that read is for. The author's statement never says whether a reporter complained, and a reporter's entry never says whether the author or another reporter did. A complaint's text reaches staff only, in the case read (section 3). An account deletion takes the account off its complaints, which stay with their case with their text.
+
+### 8.3 The open complaints
+
+`GET /moderation/complaints`, a staff request with `moderate`, with the optional query `cursor`, the `next_cursor` of the page before. The complaints no moderator has decided, in the order received, 50 a page:
+
+```json
+{"complaints": [{"complaint_id": "c41e...07", "case_id": "9a3e...0c", "party": "author",
+                 "received_at": 1767312000}],
+ "next_cursor": null}
+```
+
+An entry never holds the complainant's account or the text: a moderator reads the text in the case (section 3), which writes `case_read` to the staff log. Listing writes nothing. `invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one. The route also answers the refusals of section 4 of [staff requests](staff.md).
+
+### 8.4 Deciding a complaint
+
+`POST /moderation/complaints/{complaint_id}/decision`, a staff request with `moderate`:
+
+```json
+{"outcome": "reversed", "reasons": "The post quotes the call in order to criticise it."}
+```
+
+- `outcome` is `upheld`, the decision stands, or `reversed`, the decision no longer applies. Only an author's complaint can be `reversed` in this version.
+- `reasons`, for the complainant, has the rule of a decision's explanation: 1 to 2000 characters, not only white space, with no control character but line feed and tab.
+
+The answer, 201 for a new decision and 200 when the same moderator sent this same decision of this complaint before (the first, unchanged):
+
+```json
+{"outcome": "reversed", "reasons": "The post quotes the call in order to criticise it.",
+ "staff": "7d21...e4", "same_moderator": false, "decided_at": 1767398400}
+```
+
+The hub adds `staff`, the deciding moderator's staff id; `same_moderator`, whether that moderator also made the decision the complaint contests, which the hub records and does not refuse; and `decided_at`. Each decision writes an entry `complaint_decide` to the staff log, naming the case; a repeated decision writes none. The case and its decision do not change, and every other complaint against it stays as it is and is decided on its own.
+
+A reversal of the author's complaint against a removal serves the post again from the answer on, where it was served before; `GET /posts/withheld/{post_id}` answers it no more. Media the removal delisted stays delisted (section 5). A post its author deleted while it was withheld is deleted now and served nowhere, and a post of a deleted account is not served either; the decision succeeds in both. A post that is back can be reported again, which opens a new case. A complaint of a deleted account can be decided like any other.
+
+| Code | Status | When |
+|---|---|---|
+| `malformed` | 400 | The complaint id does not parse, or the body is not JSON of this shape, has another member, or names an unknown outcome |
+| `complaint_not_found` | 404 | No complaint has this id |
+| `complaint_decided` | 409 | A moderator decided this complaint before, and this is not the same decision of the same moderator |
+| `invalid_decision` | 422 | The reasons break their rule; `pointer` is `/reasons` |
+| `reversal_not_built` | 422 | `reversed` on a reporter's complaint: reversing that decision needs a new decision on the post, which this version does not build. Nothing changes and the complaint stays open |
+
+The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.

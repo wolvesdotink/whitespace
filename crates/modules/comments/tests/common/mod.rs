@@ -479,6 +479,19 @@ impl ws_core::PublishedPosts for TestPosts {
     ) -> LookupFuture<'a, bool> {
         Box::pin(async { Err(ws_core::LookupError::Internal("these tests decide no case")) })
     }
+
+    fn lift<'a>(
+        &'a self,
+        _tx: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
+        _post_id: &'a ContentId,
+        _case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async {
+            Err(ws_core::LookupError::Internal(
+                "these tests decide no complaint",
+            ))
+        })
+    }
 }
 
 /// The stand-in account standing, see the module docs.

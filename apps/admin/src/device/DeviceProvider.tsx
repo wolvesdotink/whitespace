@@ -6,7 +6,7 @@
 // revoked key or a change of roles shows at the next open or sooner.
 
 import type { components } from "@whitespace/api-client";
-import { loadCrypto, StaffClient, type StaffKey } from "@whitespace/crypto";
+import { loadCrypto, StaffClient, type StaffKey, toHex } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import {
   createContext,
@@ -44,6 +44,8 @@ export type Step =
       readonly kind: "signed_in";
       readonly me: Me;
       readonly client: StaffClient;
+      /** The key id this device signs with, 64 lowercase hex digits. */
+      readonly keyId: string;
       /** The hub, for its public routes and its root key. */
       readonly hub: Hub;
     };
@@ -98,11 +100,14 @@ async function check(
     allowCleartextSigning: hub.cleartext,
   }),
 ): Promise<Step> {
+  // Read before the answer: forgetting the device meanwhile disposes the key.
+  const keyId = toHex(key.keyId);
+  const keyText = key.verifyingKeyText;
   const me = await client.me();
-  if (me.ok) return { kind: "signed_in", me: me.data, client, hub };
+  if (me.ok) return { kind: "signed_in", me: me.data, client, keyId, hub };
   return {
     kind: "staff_id",
-    keyText: key.verifyingKeyText,
+    keyText,
     tried: staffId,
     refusal: refusalOf(me.error),
   };

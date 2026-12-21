@@ -999,4 +999,17 @@ impl ws_core::PublishedPosts for TestPosts {
     ) -> ws_core::LookupFuture<'a, bool> {
         Box::pin(async { Err(ws_core::LookupError::Internal("these tests decide no case")) })
     }
+
+    fn lift<'a>(
+        &'a self,
+        _tx: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
+        _post_id: &'a ContentId,
+        _case_id: [u8; 16],
+    ) -> ws_core::LookupFuture<'a, ()> {
+        Box::pin(async {
+            Err(ws_core::LookupError::Internal(
+                "these tests decide no complaint",
+            ))
+        })
+    }
 }

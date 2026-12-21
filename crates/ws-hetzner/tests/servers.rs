@@ -1,0 +1,410 @@
+//! The client against a stub API on 127.0.0.1, over real TCP: what a list
+//! of servers holds, what each failure gives, and where the token goes.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use time::macros::datetime;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use ws_hetzner::{
+    Error, Hetzner, Location, MAX_PAGE_LEN, MAX_PAGES, Server, ServerType, Status, Token,
+};
+
+const SECRET: &str = "made-up-token-0123456789";
+
+/// A stub that answers each connection with the next of `answers` and
+/// returns the request heads it read.
+async fn stub(answers: Vec<Vec<u8>>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1/", listener.local_addr().unwrap());
+    let served = tokio::spawn(async move {
+        let mut heads = Vec::new();
+        for answer in answers {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                let mut byte = [0u8; 1];
+                if socket.read(&mut byte).await.unwrap() == 0 {
+                    break;
+                }
+                head.push(byte[0]);
+            }
+            heads.push(String::from_utf8(head).unwrap());
+            // The client may stop reading at its bound and close.
+            let _ = socket.write_all(&answer).await;
+        }
+        heads
+    });
+    (base, served)
+}
+
+fn answer(status: u16, headers: &str, body: &[u8]) -> Vec<u8> {
+    let mut out = format!(
+        "HTTP/1.1 {status} X\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    out.extend_from_slice(body);
+    out
+}
+
+/// The recorded server, with `change` applied.
+fn recorded(change: impl FnOnce(&mut Value)) -> Value {
+    let mut server: Value = serde_json::from_str(include_str!("server.json")).unwrap();
+    change(&mut server);
+    server
+}
+
+fn page(page: u32, next: Option<u32>, total: Option<u64>, servers: Vec<Value>) -> Vec<u8> {
+    let body = json!({
+        "servers": servers,
+        "meta": { "pagination": {
+            "page": page, "per_page": 50, "previous_page": null,
+            "next_page": next, "last_page": null, "total_entries": total,
+        }},
+    });
+    answer(
+        200,
+        "content-type: application/json\r\n",
+        body.to_string().as_bytes(),
+    )
+}
+
+fn client(base: &str) -> Hetzner {
+    Hetzner::with_base(base, Token::new(SECRET).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn two_pages_become_one_list_in_order_whatever_else_they_hold() {
+    let second = recorded(|s| {
+        s["id"] = json!(4712);
+        s["name"] = json!("example-worker-1");
+        s["status"] = json!("a-status-of-later");
+        s["labels"] = json!({ "service": "example", "role": "worker" });
+        s["a_field_of_later"] = json!({ "nested": [1, 2] });
+    });
+    let (base, served) = stub(vec![
+        page(1, Some(2), Some(2), vec![recorded(|_| {})]),
+        page(2, None, Some(2), vec![second]),
+    ])
+    .await;
+
+    let servers = client(&base).servers().await.unwrap();
+
+    let server = |id, name: &str, status, role: &str| Server {
+        id: std::num::NonZeroU64::new(id).unwrap(),
+        name: name.to_owned(),
+        status,
+        server_type: ServerType {
+            name: "cpx22".to_owned(),
+            cores: 2,
+            memory_gb: 4.0,
+            disk_gb: 80,
+        },
+        location: Location {
+            name: "fsn1".to_owned(),
+            country: "DE".to_owned(),
+        },
+        created: datetime!(2026-11-02 09:30 UTC),
+        labels: BTreeMap::from([
+            ("role".to_owned(), role.to_owned()),
+            ("service".to_owned(), "example".to_owned()),
+        ]),
+    };
+    assert_eq!(
+        servers,
+        [
+            server(4711, "example-hub-1", Status::Running, "hub"),
+            server(4712, "example-worker-1", Status::Unrecognised, "worker"),
+        ]
+    );
+    let heads = served.await.unwrap();
+    for (n, head) in heads.iter().enumerate() {
+        let page = n + 1;
+        assert!(
+            head.starts_with(&format!(
+                "GET /v1/servers?sort=id:asc&page={page}&per_page=50 HTTP/1.1\r\n"
+            )),
+            "{head}"
+        );
+        assert!(
+            head.to_lowercase()
+                .contains(&format!("authorization: bearer {SECRET}\r\n")),
+            "{head}"
+        );
+    }
+}
+
+/// How a stub fails the client.
+enum Stub {
+    Answers(Vec<Vec<u8>>),
+    /// Nothing listens on the port.
+    Refused,
+    /// Takes the connection and never answers.
+    Silent,
+}
+
+#[test]
+fn each_failure_has_its_error() {
+    let status = |code, body: &str| Stub::Answers(vec![answer(code, "", body.as_bytes())]);
+    let server_page = |change: fn(&mut Value)| {
+        Stub::Answers(vec![page(1, None, Some(1), vec![recorded(change)])])
+    };
+    let with_id = |id: u64| recorded(|s| s["id"] = json!(id));
+    let endless = (1..=MAX_PAGES)
+        .map(|n| page(n, Some(n + 1), None, vec![with_id(n.into())]))
+        .collect();
+    let cases: Vec<(&str, Stub, Error)> = vec![
+        (
+            "token refused",
+            status(401, r#"{"error":{"code":"unauthorized"}}"#),
+            Error::TokenRefused,
+        ),
+        (
+            "forbidden",
+            status(403, r#"{"error":{"code":"forbidden"}}"#),
+            Error::Forbidden,
+        ),
+        (
+            "maintenance",
+            status(403, r#"{"error":{"code":"maintenance"}}"#),
+            Error::Unavailable,
+        ),
+        (
+            "rate limit",
+            Stub::Answers(vec![answer(429, "ratelimit-reset: 1767225600\r\n", b"{}")]),
+            Error::RateLimited {
+                reset: Some(datetime!(2026-01-01 00:00 UTC)),
+            },
+        ),
+        (
+            "rate limit reset far ahead",
+            Stub::Answers(vec![answer(429, "ratelimit-reset: 4102444800\r\n", b"{}")]),
+            Error::RateLimited { reset: None },
+        ),
+        (
+            "rate limit without a time",
+            status(429, ""),
+            Error::RateLimited { reset: None },
+        ),
+        ("unavailable", status(503, ""), Error::Unavailable),
+        (
+            "another status",
+            status(404, ""),
+            Error::UnexpectedStatus(404),
+        ),
+        ("refused", Stub::Refused, Error::Unavailable),
+        (
+            "closed without an answer",
+            Stub::Answers(vec![Vec::new()]),
+            Error::Unavailable,
+        ),
+        ("too slow", Stub::Silent, Error::TimedOut),
+        (
+            "too large",
+            Stub::Answers(vec![answer(200, "", &vec![b' '; MAX_PAGE_LEN + 1])]),
+            Error::TooLarge,
+        ),
+        (
+            "pages without end",
+            Stub::Answers(endless),
+            Error::TooManyPages,
+        ),
+        ("not JSON", status(200, "<html>"), Error::Malformed),
+        (
+            "next page goes back",
+            Stub::Answers(vec![page(1, Some(1), None, vec![recorded(|_| {})])]),
+            Error::Malformed,
+        ),
+        (
+            "total changes between pages",
+            Stub::Answers(vec![
+                page(1, Some(2), Some(3), vec![with_id(1)]),
+                page(2, None, Some(2), vec![with_id(3)]),
+            ]),
+            Error::Changed,
+        ),
+        (
+            "an id on two pages",
+            Stub::Answers(vec![
+                page(1, Some(2), Some(2), vec![with_id(7)]),
+                page(2, None, Some(2), vec![with_id(7)]),
+            ]),
+            Error::Changed,
+        ),
+        (
+            "ids out of order on one page",
+            Stub::Answers(vec![page(1, None, Some(2), vec![with_id(2), with_id(1)])]),
+            Error::Malformed,
+        ),
+        (
+            "total is not the count",
+            Stub::Answers(vec![page(1, None, Some(2), vec![with_id(1)])]),
+            Error::Changed,
+        ),
+        (
+            "negative memory",
+            server_page(|s| s["server_type"]["memory"] = json!(-4)),
+            Error::Malformed,
+        ),
+        (
+            "absurd memory",
+            server_page(|s| s["server_type"]["memory"] = json!(1e300)),
+            Error::Malformed,
+        ),
+        (
+            "cores not whole",
+            server_page(|s| s["server_type"]["cores"] = json!(2.5)),
+            Error::Malformed,
+        ),
+        (
+            "no cores",
+            server_page(|s| s["server_type"]["cores"] = json!(0)),
+            Error::Malformed,
+        ),
+        (
+            "disk too large",
+            server_page(|s| s["server_type"]["disk"] = json!(1u64 << 40)),
+            Error::Malformed,
+        ),
+        (
+            "id zero",
+            server_page(|s| s["id"] = json!(0)),
+            Error::Malformed,
+        ),
+        (
+            "no labels",
+            server_page(|s| s["labels"] = Value::Null),
+            Error::Malformed,
+        ),
+        (
+            "bad time",
+            server_page(|s| s["created"] = json!("yesterday")),
+            Error::Malformed,
+        ),
+    ];
+    for (label, stub_kind, expected) in cases {
+        let mut runtime = tokio::runtime::Builder::new_current_thread();
+        runtime.enable_all();
+        // Only the silent stub needs time to pass: on the paused clock the
+        // time limits fire as soon as nothing else can run.
+        if matches!(stub_kind, Stub::Silent) {
+            runtime.start_paused(true);
+        }
+        let got = runtime.build().unwrap().block_on(async {
+            let (base, _held) = match stub_kind {
+                Stub::Answers(answers) => {
+                    let (base, served) = stub(answers).await;
+                    (base, Some(served))
+                }
+                Stub::Refused => {
+                    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                    (
+                        format!("http://{}/v1", listener.local_addr().unwrap()),
+                        None,
+                    )
+                }
+                Stub::Silent => {
+                    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+                    (
+                        base,
+                        Some(tokio::spawn(async move {
+                            let _socket = listener.accept().await;
+                            std::future::pending::<Vec<String>>().await
+                        })),
+                    )
+                }
+            };
+            client(&base).servers().await
+        });
+        assert_eq!(got, Err(expected), "{label}");
+    }
+}
+
+#[tokio::test]
+async fn a_redirect_is_not_followed_so_the_token_stays_with_the_base() {
+    let elsewhere = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    elsewhere.set_nonblocking(true).unwrap();
+    let location = format!(
+        "location: http://{}/v1/servers\r\n",
+        elsewhere.local_addr().unwrap()
+    );
+    let (base, _served) = stub(vec![answer(302, &location, b"")]).await;
+
+    assert_eq!(
+        client(&base).servers().await,
+        Err(Error::UnexpectedStatus(302))
+    );
+    let reached = elsewhere.accept().map(|_| ());
+    assert_eq!(
+        reached.map_err(|e| e.kind()),
+        Err(std::io::ErrorKind::WouldBlock)
+    );
+}
+
+#[test]
+fn the_token_prints_in_no_debug() {
+    let shown = format!("{:?}", client("http://127.0.0.1:9/v1"));
+    assert!(!shown.contains(SECRET), "{shown}");
+    assert!(shown.contains("Token(<redacted>)"), "{shown}");
+}
+
+#[test]
+fn plain_http_reaches_only_the_loopback_address() {
+    for (base, allowed) in [
+        ("http://127.0.0.1:8080/v1", true),
+        ("http://[::1]:8080/v1", true),
+        ("https://api.example.test/v1", true),
+        ("http://localhost:8080/v1", false),
+        ("http://api.example.test/v1", false),
+        ("http://127.0.0.2/v1", false),
+        ("ftp://api.example.test/v1", false),
+        ("https://user@api.example.test/v1", false),
+        ("https://api.example.test/v1?x=1", false),
+        ("https://api.example.test/v1#x", false),
+    ] {
+        let built = Hetzner::with_base(base, Token::new(SECRET).unwrap());
+        assert_eq!(built.is_ok(), allowed, "{base}");
+    }
+}
+
+#[tokio::test]
+async fn tls_offers_the_hybrid_group_first_and_refuses_a_root_it_does_not_hold() {
+    use tokio_rustls::LazyConfigAcceptor;
+    let key = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![key.cert.der().clone()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(key.signing_key.serialize_der()).into(),
+        )
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("https://{}/v1", listener.local_addr().unwrap());
+    let served = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let start = LazyConfigAcceptor::new(rustls::server::Acceptor::default(), socket)
+            .await
+            .unwrap();
+        let groups = start.client_hello().named_groups().map(<[_]>::to_vec);
+        let handshake = start.into_stream(Arc::new(config)).await;
+        (groups, handshake.is_ok())
+    });
+
+    assert_eq!(client(&base).servers().await, Err(Error::Tls));
+    let (groups, completed) = served.await.unwrap();
+    assert_eq!(
+        groups.unwrap().first(),
+        Some(&rustls::NamedGroup::X25519MLKEM768)
+    );
+    assert!(
+        !completed,
+        "the client finished a handshake with a certificate it cannot trust"
+    );
+}
