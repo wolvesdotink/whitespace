@@ -167,13 +167,8 @@ export async function readOwnComments(
 
 /**
  * Reads a page of the published comments of the post `postId` (hex),
- * oldest first, and verifies each with `viewer` against the directory
- * answers the hub served beside it (comments protocol section 9). The root
- * key of each writer that `viewer` has not pinned is pinned first from the
- * hub's signed statement (`GET /directory/accounts/{account}/root-key`);
- * one that does not verify pins nothing, and that writer's comments fail.
- * An entry whose comment id is not the signed comment's fails. Only the
- * comments that pass are returned. Store `viewer` afterwards: the
+ * oldest first, and verifies each with `viewer` (`verifyComments`). Only
+ * the comments that pass are returned. Store `viewer` afterwards: the
  * call can advance its floor and add keys, pins and evidence.
  */
 export async function readPostComments(
@@ -233,17 +228,8 @@ async function verifyPostPage(
     | { readonly ok: false; readonly error: ApiError },
   options: PostPageOptions,
 ): Promise<CommentPage<PublishedComment>> {
-  const { viewer } = options;
   if (!answer.ok) return { ok: false, error: answer.error };
   const page = answer.data;
-  for (const certificate of page.directory.hub_key_certificates) {
-    try {
-      viewer.addHubKeyCertificate(fromBase64(certificate));
-    } catch {
-      // A certificate that does not verify adds nothing; the comments it
-      // would have covered then fail on their own.
-    }
-  }
   // The first entry of each comment id counts; a repeat fails, so no
   // comment shows twice on one page.
   const seen = new Set<string>();
@@ -256,6 +242,53 @@ async function verifyPostPage(
     seen.add(entry.comment_id);
     return true;
   });
+  const checked = await verifyComments({ ...options, directory: page.directory, entries });
+  if (!checked.ok) return checked;
+  const { comments, failedIds } = checked;
+  return {
+    ok: true,
+    comments,
+    failed: failedIds.length + repeats.length,
+    failedIds: [...failedIds, ...repeats],
+    nextCursor: page.next_cursor ?? null,
+  };
+}
+
+/**
+ * Verifies `entries` with `viewer` as comments of the post `postId` (hex)
+ * against the directory answers the hub served beside them (comments
+ * protocol section 9): a post's list, or the comment a case names. The
+ * root key of each writer that `viewer` has not pinned is pinned first
+ * from the hub's signed statement (`GET /directory/accounts/{account}/root-key`);
+ * one that does not verify pins nothing, and that writer's comments fail.
+ * An entry whose comment id is not the signed comment's fails. Answers the
+ * comments that pass, in order, and the ids of those that fail, or an
+ * abort of `signal`.
+ */
+export async function verifyComments(options: {
+  readonly client: ApiClient;
+  readonly viewer: ViewerState;
+  readonly postId: string;
+  readonly directory: Schemas["CommentDirectory"];
+  readonly entries: readonly Schemas["PublishedComment"][];
+  readonly signal?: AbortSignal;
+}): Promise<
+  | {
+      readonly ok: true;
+      readonly comments: readonly PublishedComment[];
+      readonly failedIds: string[];
+    }
+  | { readonly ok: false; readonly error: ApiError }
+> {
+  const { viewer, entries } = options;
+  for (const certificate of options.directory.hub_key_certificates) {
+    try {
+      viewer.addHubKeyCertificate(fromBase64(certificate));
+    } catch {
+      // A certificate that does not verify adds nothing; the comments it
+      // would have covered then fail on their own.
+    }
+  }
   const writers = new Set<string>();
   for (const entry of entries) {
     let writer: string | null = null;
@@ -294,7 +327,7 @@ async function verifyPostPage(
   const { comments, failedIds } = checkEach(entries, (entry): PublishedComment => {
     // Decoded inside the check: standings that do not decode fail the
     // comments, not the page.
-    standings ??= page.directory.key_standings.map(fromBase64);
+    standings ??= options.directory.key_standings.map(fromBase64);
     const comment = viewer.verifyComment({
       record: fromBase64(entry.record),
       comment: fromBase64(entry.comment),
@@ -304,11 +337,5 @@ async function verifyPostPage(
     if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
     return Object.freeze({ comment, publishedAt: entry.published_at });
   });
-  return {
-    ok: true,
-    comments,
-    failed: failedIds.length + repeats.length,
-    failedIds: [...failedIds, ...repeats],
-    nextCursor: page.next_cursor ?? null,
-  };
+  return { ok: true, comments, failedIds };
 }

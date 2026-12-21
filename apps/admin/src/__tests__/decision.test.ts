@@ -4,10 +4,15 @@ import {
   ApiProblem,
   ApiResponseError,
 } from "@whitespace/api-client";
-import type { PostBlock, PostRead, PublishedComment, VerifiedPost } from "@whitespace/crypto";
+import type {
+  CaseCommentRead,
+  PostBlock,
+  PostRead,
+  PublishedComment,
+  VerifiedPost,
+} from "@whitespace/crypto";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
-import type { Found } from "../moderation/comment";
 import {
   type Asked,
   askedBefore,
@@ -41,6 +46,8 @@ import type { Stage } from "../moderation/form";
 import {
   type CaseView,
   type ContentRef,
+  commentSentence,
+  commentShown,
   type Decision,
   decisionNotes,
   type Kind,
@@ -275,16 +282,51 @@ test.each<[string, PostRead, number, string | null]>([
   },
 );
 
-test.each<[string, Found | null, string | null]>([
-  ["a search that runs", null, null],
-  ["a comment found and verified", { kind: "found", comment: {} as PublishedComment }, null],
+// What the case page says of the reported comment for each answer of the
+// hub's staff read, beside its text or in its place, and what the form says
+// the moderator decides without having read.
+const verified = { comment: { text: "A reply." }, publishedAt: 1767225600 } as PublishedComment;
+const unreadComment = "You decide without having read the comment";
+test.each<[string, CaseCommentRead, string, string | null]>([
   [
-    "a comment the list does not hold",
-    { kind: "absent" },
-    "You decide without having read the comment here: the page did not find it in the post's list of comments, it did not verify, or the list could not be read.",
+    "published",
+    { ok: true, state: "published", comment: verified },
+    "When this page read it, the comment was published: everyone sees it under the post.",
+    null,
   ],
-])("what the moderator has not read of %s on a comment's case", (_, found, expected) => {
-  expect(commentUnseenOf(t, found)).toBe(expected);
+  [
+    "hidden by the post's author",
+    { ok: true, state: "hidden", comment: verified },
+    "When this page read it, the post's author had hidden the comment: the post's list does not show it.",
+    null,
+  ],
+  [
+    "withheld by a removal",
+    { ok: true, state: "withheld", comment: verified },
+    "When this page read it, a removal withheld the comment: the hub serves it to its writer alone, and to staff through its case.",
+    null,
+  ],
+  [
+    "gone",
+    { ok: true, state: "gone", comment: null },
+    "The hub holds no text of this comment any more: its writer deleted it, or it went with its post or an account.",
+    `${unreadComment}: the hub holds no text of it any more.`,
+  ],
+  [
+    "withheld, in an answer that does not verify",
+    { ok: true, state: "withheld", comment: null },
+    "The comment the hub sent does not verify as this writer's comment, so it is not shown.",
+    `${unreadComment}: what the hub sent did not verify.`,
+  ],
+  [
+    "not read",
+    { ok: false, error: new ApiNetworkError(false) },
+    ADMIN_MESSAGES.en["refusal.unreachable"],
+    `${unreadComment}: the page could not read it.`,
+  ],
+])("a comment %s shows as such", (_, read, page, form) => {
+  const shown = commentShown(read);
+  expect([t(...commentSentence(shown)), commentUnseenOf(t, shown)]).toEqual([page, form]);
 });
 
 const delists = draft({ ...illegal, delist: true });
