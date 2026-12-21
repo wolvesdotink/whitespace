@@ -280,6 +280,8 @@
   "complaint.not_built_standing": "The hub did not reverse the decision: another case's removal already withholds the post, so the reporter loses nothing by waiting. Once that removal is reversed, you can reverse this complaint with a removal. The complaint stays open.",
   "complaint.not_built_reversed": "The hub did not reverse the decision: the author's complaint reversed the removal an earlier complaint made on this decision, and a second removal is not built. The complaint stays open, and you can uphold it.",
   "complaint.busy": "The post's open case changed while the hub decided, so nothing changed. Try again.",
+  "complaint.changed": "The case changed while you were deciding: another complaint was decided, so the choices above are now those of the case as it stands. Read the case again and choose again.",
+  "complaint.unread": "The hub's refusal does not fit the case as this page read it, and reading the case again failed. Open the case again before you decide.",
   "complaint.done": "The complaint is decided.",
   "log.title": "Staff log",
   "log.not_in_role": "Your roles do not include reading the staff log.",

@@ -29,7 +29,8 @@ export interface Sending<B> {
   ask(body: B): void;
   /** Drops a refusal shown, once the moderator changes the form. */
   clear(): void;
-  cancel(): void;
+  /** Closes the question, with `refusal` above the fields when it no longer fits the case. */
+  back(refusal: AdminMessageId | null): void;
   send(body: B, asked: boolean): Promise<void>;
   readonly question: RefObject<ComponentRef<typeof View> | null>;
   readonly button: RefObject<ComponentRef<typeof Pressable> | null>;
@@ -40,7 +41,8 @@ export function useSending<B, F, D>(
     body: B,
     signal: AbortSignal,
   ) => Promise<{ readonly ok: true; readonly data: D } | ApiFailure>,
-  meaning: (error: ApiError) => Sent<F>,
+  /** What a failure means for the form, given the body sent; it may read again first. */
+  meaning: (error: ApiError, body: B, signal: AbortSignal) => Sent<F> | Promise<Sent<F>>,
   on: {
     readonly done: (data: D) => void;
     /** Someone decided first: `case_closed` or `complaint_decided`. */
@@ -66,7 +68,8 @@ export function useSending<B, F, D>(
     const answer = await request(body, abort.current.signal);
     if (abort.current.signal.aborted) return;
     if (answer.ok) return on.done(answer.data);
-    const sent = meaning(answer.error);
+    const sent = await meaning(answer.error, body, abort.current.signal);
+    if (abort.current.signal.aborted) return;
     toButton.current = true;
     switch (sent.kind) {
       case "lost":
@@ -92,9 +95,9 @@ export function useSending<B, F, D>(
       if (stage.kind === "editing" && stage.refusal !== null)
         setStage({ kind: "editing", refusal: null });
     },
-    cancel: () => {
+    back: (refusal) => {
       toButton.current = true;
-      setStage({ kind: "editing", refusal: null });
+      setStage({ kind: "editing", refusal });
     },
     send,
     question,
@@ -148,7 +151,7 @@ export function SendControls<B>({
             <PillButton
               {...button(t("decide.cancel"))}
               disabled={stage.kind === "sending"}
-              onPress={sending.cancel}
+              onPress={() => sending.back(null)}
             />
             <PillButton
               variant="primary"

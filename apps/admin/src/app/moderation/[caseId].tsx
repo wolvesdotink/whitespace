@@ -81,6 +81,14 @@ function CaseScreen({ caseId }: { caseId: string }) {
     return () => abort.abort();
   }, [client, caseId, attempt]);
   if (step.kind !== "signed_in") return null;
+  // A second logged read that keeps the screen and its forms, for a refusal
+  // that may not fit the read; `null` when it fails, which keeps the first.
+  const readAgain = async (signal: AbortSignal): Promise<CaseView | null> => {
+    const answer = await step.client.readCase(caseId, signal);
+    if (!answer.ok || signal.aborted) return null;
+    setRead(answer.data);
+    return answer.data;
+  };
   const back = (
     <View style={{ alignItems: "flex-start" }}>
       <PillButton
@@ -175,6 +183,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                               setComplaintDone({ id, first: true });
                               setAttempt((n) => n + 1);
                             }}
+                            readAgain={readAgain}
                           />
                         )
                   }

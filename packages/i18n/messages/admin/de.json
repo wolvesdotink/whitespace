@@ -280,6 +280,8 @@
   "complaint.not_built_standing": "Der Hub hat die Entscheidung nicht aufgehoben: Die Entfernung eines anderen Falls hält den Beitrag schon zurück, die meldende Person verliert also nichts durch Warten. Sobald diese Entfernung aufgehoben ist, kannst du diese Beschwerde mit einer Entfernung aufheben. Die Beschwerde bleibt offen.",
   "complaint.not_built_reversed": "Der Hub hat die Entscheidung nicht aufgehoben: Die Beschwerde der Person, die den Beitrag verfasst hat, hat die Entfernung aufgehoben, die eine frühere Beschwerde zu dieser Entscheidung gemacht hat, und eine zweite Entfernung ist nicht gebaut. Die Beschwerde bleibt offen, und du kannst sie zurückweisen.",
   "complaint.busy": "Der offene Fall des Beitrags hat sich geändert, während der Hub entschied, daher hat sich nichts geändert. Versuche es erneut.",
+  "complaint.changed": "Der Fall hat sich geändert, während du entschieden hast: Eine andere Beschwerde wurde entschieden, die Auswahl oben ist daher die des Falls, wie er jetzt steht. Lies den Fall erneut und wähle erneut.",
+  "complaint.unread": "Die Ablehnung des Hubs passt nicht zum Fall, wie diese Seite ihn gelesen hat, und den Fall erneut zu lesen ist fehlgeschlagen. Öffne den Fall erneut, bevor du entscheidest.",
   "complaint.done": "Die Beschwerde ist entschieden.",
   "log.title": "Staff-Protokoll",
   "log.not_in_role": "Deine Rollen umfassen das Lesen des Staff-Protokolls nicht.",
