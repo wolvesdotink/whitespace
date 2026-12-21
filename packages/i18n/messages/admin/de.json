@@ -375,5 +375,16 @@
   "infra.reboot.server_busy": "Der Anbieter hat abgelehnt: Auf diesem Server läuft schon eine Aktion, oder der Server ist geschützt oder nicht verfügbar. Der Zustand in der Liste zeigt, was der Server tut.",
   "infra.reboot.token_read_only": "Das API-Token des Dienstes darf nur lesen, der Dienst kann also keinen Server neu starten. Eine Person mit der Rolle Owner muss ein Token, das lesen und schreiben darf, in die Token-Datei des Dienstes legen und den Dienst neu starten. Die Liste funktioniert weiter.",
   "infra.reboot.provider_unavailable": "Der Anbieter war nicht erreichbar oder hat nicht rechtzeitig geantwortet, er kann den Neustart also trotzdem angenommen haben. Der Zustand in der Liste zeigt, ob der Server neu startet: Lies die Liste in einer Minute noch einmal.",
-  "infra.reboot.provider_answer_unusable": "Die Antwort des Anbieters ist nicht brauchbar, er kann den Neustart also trotzdem angenommen haben. Der Zustand in der Liste zeigt, ob der Server neu startet: Lies die Liste in einer Minute noch einmal. Passiert das wieder, sag einer Person mit der Rolle Owner Bescheid."
+  "infra.reboot.provider_answer_unusable": "Die Antwort des Anbieters ist nicht brauchbar, er kann den Neustart also trotzdem angenommen haben. Der Zustand in der Liste zeigt, ob der Server neu startet: Lies die Liste in einer Minute noch einmal. Passiert das wieder, sag einer Person mit der Rolle Owner Bescheid.",
+  "infra.reboot.check": "Neustart prüfen",
+  "infra.reboot.checking": "Frage den Betriebsdienst",
+  "infra.reboot.end.running": "Der Anbieter sagt, dass der Neustart noch nicht beendet ist. Der Dienst behält diese Antwort eine Minute lang, der Neustart kann also inzwischen beendet sein: Prüfe in einer Minute noch einmal.",
+  "infra.reboot.end.success": "Der Anbieter sagt, dass der Neustart beendet und gelungen ist. Der Zustand in der Liste zeigt, was der Server jetzt tut: Lies die Liste noch einmal, um ihn zu sehen. Die Liste kann bis zu einer Minute alt sein.",
+  "infra.reboot.end.error": "Der Anbieter sagt, dass der Neustart gescheitert ist, mit dem Code {code}. Der Zustand in der Liste zeigt, was der Server tut: Lies die Liste noch einmal.",
+  "infra.reboot.end.error_uncoded": "Der Anbieter sagt, dass der Neustart gescheitert ist, und nennt keinen Code. Der Zustand in der Liste zeigt, was der Server tut: Lies die Liste noch einmal.",
+  "infra.reboot.end.unrecognised": "Der Anbieter nennt einen Zustand des Neustarts, den der Betriebsdienst nicht kennt. Sieh beim Anbieter nach dem Server.",
+  "infra.reboot.end.unreadable": "Diese Version kann die Antwort des Betriebsdienstes zum Neustart nicht zeigen. Sieh beim Anbieter nach dem Server.",
+  "infra.reboot.end.action_not_found": "Der Betriebsdienst gibt zu diesem Neustart keine Auskunft mehr: Der Anbieter kennt ihn nicht mehr, oder die Liste zeigt diesen Server nicht mehr mit einem Label für den Dienst. Der Zustand in der Liste zeigt, was der Server tut: Lies die Liste noch einmal.",
+  "infra.reboot.end.read_too_soon": "Der Betriebsdienst hat vor weniger als einer Minute eine andere Aktion dieses Servers gelesen und fragt den Anbieter erst nach dieser Minute wieder.",
+  "infra.reboot.end.lost": "Die Antwort des Betriebsdienstes ist nicht angekommen, oder etwas anderes hat an seiner Stelle geantwortet. Prüfe den Neustart noch einmal."
 }

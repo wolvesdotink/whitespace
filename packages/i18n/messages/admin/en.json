@@ -375,5 +375,16 @@
   "infra.reboot.server_busy": "The provider refused: an action already runs on this server, or the server is protected or unavailable. The list's status shows what the server does.",
   "infra.reboot.token_read_only": "The service's API token may only read, so the service cannot reboot a server. An owner has to put a token that may read and write into the service's token file and restart the service. The list keeps working.",
   "infra.reboot.provider_unavailable": "The provider could not be reached or did not answer in time, so it may still have accepted the reboot. The list's status shows whether the server restarts: read the list again in a minute.",
-  "infra.reboot.provider_answer_unusable": "The provider's answer cannot be used, so it may still have accepted the reboot. The list's status shows whether the server restarts: read the list again in a minute. If this happens again, tell an owner."
+  "infra.reboot.provider_answer_unusable": "The provider's answer cannot be used, so it may still have accepted the reboot. The list's status shows whether the server restarts: read the list again in a minute. If this happens again, tell an owner.",
+  "infra.reboot.check": "Check the reboot",
+  "infra.reboot.checking": "Asking the operations service",
+  "infra.reboot.end.running": "The provider says the reboot has not ended. The service keeps that answer for a minute, so the reboot may have ended since: check again in a minute.",
+  "infra.reboot.end.success": "The provider says the reboot ended and succeeded. The list's status shows what the server does now: read the list again to see it. The list can be up to a minute old.",
+  "infra.reboot.end.error": "The provider says the reboot failed, with the code {code}. The list's status shows what the server does: read the list again.",
+  "infra.reboot.end.error_uncoded": "The provider says the reboot failed, and names no code. The list's status shows what the server does: read the list again.",
+  "infra.reboot.end.unrecognised": "The provider names a status of the reboot that the operations service does not know. Look the server up at the provider.",
+  "infra.reboot.end.unreadable": "This version cannot show the operations service's answer about the reboot. Look the server up at the provider.",
+  "infra.reboot.end.action_not_found": "The operations service no longer answers for this reboot: the provider no longer knows it, or the list no longer shows this server with a service label. The list's status shows what the server does: read the list again.",
+  "infra.reboot.end.read_too_soon": "The operations service read another action of this server less than a minute ago, and asks the provider again only after that minute.",
+  "infra.reboot.end.lost": "The operations service's answer did not arrive, or something else answered in its place. Check the reboot again."
 }

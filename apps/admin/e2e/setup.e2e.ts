@@ -8,7 +8,8 @@
 // case decided, its author's complaint found, read and decided, the staff
 // log read, a reporter's complaint against no action reversed with a
 // removal, a reported comment removed and its writer's complaint
-// reversed, the servers read from the operations service and one rebooted,
+// reversed, the servers read from the operations service and one rebooted
+// and its end read,
 // and a device forgotten again, leaving nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
 
@@ -847,7 +848,10 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(servers).toHaveCount(2);
 
   // The member reboots the declared server, which the stand-in accepts.
-  const reboot = page.getByRole("button", { name: `${en["infra.reboot"]}: example-hub-1` });
+  const reboot = page.getByRole("button", {
+    name: `${en["infra.reboot"]}: example-hub-1`,
+    exact: true,
+  });
   await reboot.click();
   await expect(page.getByRole("alert")).toContainText(
     "Reboot example-hub-1, id 4711, role hub? The provider asks the server's operating system to restart gracefully",
@@ -857,11 +861,22 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expectAnnounced(page, "announcement", en["infra.reboot.accepted"]);
   await expect(reboot).toBeFocused();
   await expect(servers.first()).toContainText(en["infra.reboot.accepted"]);
-  // The service gets the list, signed, on opening and on "Read again", and the reboot.
+  // The member checks the reboot, which every read of the stand-in says succeeded.
+  const checkReboot = page.getByRole("button", {
+    name: `${en["infra.reboot.check"]}: example-hub-1`,
+  });
+  await checkReboot.click();
+  await expectAnnounced(page, "announcement", en["infra.reboot.end.success"]);
+  await expect(checkReboot).toBeFocused();
+  await expect(servers.first()).toContainText(en["infra.reboot.end.success"]);
+  await checkStep(page, "reboot checked", shoot);
+  // The service gets the list, signed, on opening and on "Read again", the
+  // reboot, and the read of the action the reboot answered.
   expect(opsSent).toEqual([
     { line: "GET /ops/servers", signed: true },
     { line: "GET /ops/servers", signed: true },
     { line: "POST /ops/servers/4711/reboot", signed: true },
+    { line: "GET /ops/servers/4711/reboot/13", signed: true },
   ]);
   // The staff log shows the reboot's entry, the server's id in 8 bytes of hex.
   // A repeat of this test in the same worker finds the reboot of its first
@@ -930,8 +945,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `GET /directory/accounts/${noAction.author}/root-key`,
     `GET /posts/${noAction.postId}`,
   ]);
-  // Nothing went to the service after the two reads of the list and the reboot.
-  expect(opsSent).toHaveLength(3);
+  // Nothing went to the service after the two reads of the list, the reboot and its read.
+  expect(opsSent).toHaveLength(4);
   expect(violations).toEqual([]);
 });
 
