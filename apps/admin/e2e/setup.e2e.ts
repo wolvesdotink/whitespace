@@ -758,8 +758,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   expect(removedRead.status).toBe(404);
 
   // A comment reported against the guideline opens a case of its own: the
-  // queue names it as a comment, and its page shows the comment, then the
-  // post it stands under as context. The member removes the comment.
+  // queue names it as a comment, and its page shows the comment with its
+  // state, then the post it stands under as context. The member removes
+  // the comment.
   const reply = "You should be ashamed of this.";
   const commented = await admin.reportComment("A post with a reply.", reply);
   await page.getByRole("navigation").getByRole("link", { name: en["moderation.title"] }).click();
@@ -771,6 +772,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(heading(page, en["case.title"])).toBeVisible();
   await expect(page.getByText(`Writer's account: ${commented.writer}`)).toBeVisible();
   await expect(page.getByText(reply, { exact: true })).toBeVisible();
+  const commentState = (state: string) =>
+    intl.formatMessage({ id: "case.comment_state" }, { state });
+  await expect(page.getByText(commentState("published"))).toBeVisible();
   // The post loads above the form and moves it: a press before that can miss.
   await expect(page.getByTestId("post-text")).toHaveText("A post with a reply.");
   await expect(page.getByText(`Author's account: ${commented.author}`)).toBeVisible();
@@ -803,13 +807,15 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   };
   expect(await listed()).toEqual([]);
 
-  // The writer complains. The page cannot show the withheld comment, says
-  // so, and the member reverses the removal, which serves it again.
+  // The writer complains. The page shows the withheld comment, which the
+  // post's list no longer holds, and the member reverses the removal, which
+  // serves it again.
   const writerComplaint = await commented.complain("My comment was criticism, not an insult.");
   await page.getByRole("link", { name: en["case.back"] }).click();
   await page.getByTestId(`complaint-${writerComplaint}`).click();
   await expect(heading(page, en["case.title"])).toBeVisible();
-  await expect(page.getByText(en["case.comment_withheld"])).toBeVisible();
+  await expect(page.getByText(reply, { exact: true })).toBeVisible();
+  await expect(page.getByText(commentState("withheld"))).toBeVisible();
   // The post loads above the complaint's form and moves it: a press before that can miss.
   await expect(page.getByTestId("post-text")).toHaveText("A post with a reply.");
   await ofComplaint(en["complaint.reversed"]).click();
@@ -820,8 +826,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   );
   await ofComplaint(en["complaint.confirm"]).click();
   await expectAnnounced(page, "announcement", en["complaint.done"]);
-  // The screen searches for the comment again, which the hub serves again.
-  await expect(page.getByText(reply, { exact: true })).toBeVisible();
+  // The screen reads the comment again, which the hub serves again.
+  await expect(page.getByText(commentState("published"))).toBeVisible();
   expect(await listed()).toHaveLength(1);
 
   // The member, an owner, reads the servers from the operations service,
@@ -919,20 +925,23 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   // once for each time the case opened, without the author's key while the
   // hub withholds it, and once after the reversal, and of the photo shown once;
   // then of the second post, once when its case opened and once after the
-  // reversal that removed it; then of the reported comment's list and the
-  // post it stands under, which the comment case reads at once, so their
-  // order varies: when its case opens, when it opens again with the
-  // comment withheld, which the list leaves out, so no writer's key is
-  // read, and after the reversal that serves the comment again.
+  // reversal that removed it; then of the post a reported comment stands
+  // under and of the writer's key, with which the page verifies the comment
+  // it reads, signed, at once, so their order varies: when its case opens,
+  // when it opens again with the comment withheld, and after the reversal
+  // that serves the comment again. Each read of the comment is signed.
   const postReads = [`GET /posts/${postId}`, `GET /directory/accounts/${author}/root-key`];
   const unsigned = sent.filter((request) => !request.signed).map(({ line }) => line);
   const postUnder = [
-    `GET /comments/by-post/${commented.postId}`,
     `GET /posts/${commented.postId}`,
     `GET /directory/accounts/${commented.author}/root-key`,
+    `GET /directory/accounts/${commented.writer}/root-key`,
   ];
-  const writerKey = `GET /directory/accounts/${commented.writer}/root-key`;
-  const commentReads = [...postUnder, writerKey, ...postUnder, ...postUnder, writerKey];
+  const commentReads = [...postUnder, ...postUnder, ...postUnder];
+  const commentRead = `GET /moderation/cases/${commented.caseId}/comment`;
+  expect(sent.filter(({ line }) => line === commentRead)).toEqual(
+    Array(3).fill({ line: commentRead, signed: true }),
+  );
   expect(unsigned.slice(-commentReads.length).sort()).toEqual(commentReads.sort());
   expect(unsigned.slice(0, -commentReads.length)).toEqual([
     ...postReads,

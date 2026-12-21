@@ -7,7 +7,6 @@ import { Checkbox, Panel, Text, TextField, useTheme } from "@whitespace/ui";
 import { useState } from "react";
 import { View } from "react-native";
 import { useText } from "../i18n";
-import type { Found } from "./comment";
 import {
   bodyOf,
   commentUnseenOf,
@@ -23,7 +22,7 @@ import {
   unseenOf,
 } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
-import { type Decision, type Kind, postParts } from "./words";
+import { type CommentShown, type Decision, type Kind, postParts } from "./words";
 
 export function DecisionForm({
   client,
@@ -43,8 +42,8 @@ export function DecisionForm({
   post: PostRead | null;
   /** How many of the post's images showed in this visit of the case. */
   seen: number;
-  /** The search for the reported comment, `null` while it runs or for a case of a post. */
-  comment: Found | null;
+  /** What the page shows of the reported comment, `null` while it is read or for a case of a post. */
+  comment: CommentShown | null;
   onDecided: (decision: Decision) => void;
   /** Another moderator decided first (`case_closed`). */
   onClosedFirst: () => void;

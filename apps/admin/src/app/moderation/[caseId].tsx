@@ -12,7 +12,7 @@ import {
   loadCrypto,
   type PostRead,
   readPost,
-  readPostComments,
+  type StaffClient,
   type ViewerState,
 } from "@whitespace/crypto";
 import { webDecoder } from "@whitespace/crypto/web-decoder";
@@ -25,7 +25,6 @@ import { useDevice } from "../../device/DeviceProvider";
 import type { Hub } from "../../device/hub";
 import { useText } from "../../i18n";
 import { ComplaintForm } from "../../moderation/ComplaintForm";
-import { type Found, findComment, PAGE_SIZE } from "../../moderation/comment";
 import {
   type ComplaintDecision,
   type ComplaintView,
@@ -43,7 +42,9 @@ import {
 import { useQueue } from "../../moderation/queue";
 import {
   type CaseView,
-  commentAbsent,
+  type CommentShown,
+  commentSentence,
+  commentShown,
   type Decision,
   decisionNotes,
   type Kind,
@@ -125,6 +126,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
         <CaseBody
           view={read}
           hub={step.hub}
+          client={step.client}
           form={
             closed(read)
               ? null
@@ -225,19 +227,21 @@ function CaseScreen({ caseId }: { caseId: string }) {
 function CaseBody({
   view,
   hub,
+  client,
   form,
   focusDecision,
   complaints,
 }: {
   view: CaseView;
   hub: Hub;
+  client: StaffClient;
   /**
    * The form for an open case, given what the case names, the read of the
    * post it decides on, if it names one, how many of its images showed,
-   * and the search for the comment, if it names one.
+   * and what shows of the comment, if it names one.
    */
   form:
-    | ((kind: Kind, post: PostRead | null, seen: number, comment: Found | null) => ReactNode)
+    | ((kind: Kind, post: PostRead | null, seen: number, comment: CommentShown | null) => ReactNode)
     | null;
   focusDecision: boolean;
   /** The complaints, given what the case names, the read of the post and how many of its images showed. */
@@ -257,7 +261,7 @@ function CaseBody({
   const decision = view.decision ?? null;
   const delisted = useMemo(() => delistedOf(post, decision), [post, decision]);
   const frames = useImageFrames(open, delisted);
-  const search = useComment(hub, kind === "comment" ? view : null, reversed);
+  const comment = useComment(client, hub, kind === "comment" ? view : null, reversed);
   // The form decides on the post only in a case of a post.
   const decided = kind === "post" ? post : null;
   return (
@@ -301,7 +305,7 @@ function CaseBody({
       )}
       {kind === "comment" && (
         <>
-          <ReportedComment view={view} search={search} reversed={reversed} />
+          <ReportedComment view={view} comment={comment} />
           <ReportedPost
             view={view}
             post={post}
@@ -317,7 +321,7 @@ function CaseBody({
         </Text>
       )}
       {complaints(kind, decided, frames.seen)}
-      {kind !== null && form?.(kind, decided, frames.seen, search.found)}
+      {kind !== null && form?.(kind, decided, frames.seen, comment.shown)}
     </>
   );
 }
@@ -596,90 +600,75 @@ function ReportedPost({
   );
 }
 
-/** The search for a comment case's comment, and how to search again from a cursor. */
-interface CommentSearch {
-  /** The last answer, `null` until the first. */
-  readonly found: Found | null;
-  /** Whether a search runs. */
-  readonly busy: boolean;
-  readonly from: (cursor: string | null) => void;
+/** What shows of a comment case's comment, and how to read it again after a failed read. */
+interface CommentRead {
+  /** `null` while the read runs. */
+  readonly shown: CommentShown | null;
+  readonly retry: () => void;
 }
 
 /**
- * The reported comment of `view`, a comment case, found in the post's
- * public list of comments, unsigned, and verified as the writer's with
- * the directory answers served beside each page; nothing is read for a
- * `view` of `null`. A search reads up to `PAGES` pages; `from` reads as
- * many again from a cursor. A reversal serves the comment again, or
- * removes it, so the search starts again from the first page when
- * `reversed` changes.
+ * The reported comment of `view`, a comment case, through the hub's staff
+ * read, signed, and verified as the case's comment with a viewer state of
+ * its own; nothing is read for a `view` of `null`. It is read when the
+ * case opens, again after a complaint's reversal (`reversed`), which
+ * serves the comment again or removes it, and on "Try again" after a
+ * failed read. The hub writes each read to the staff log as `case_read`.
  */
-function useComment(hub: Hub, view: CaseView | null, reversed: boolean): CommentSearch {
+function useComment(
+  client: StaffClient,
+  hub: Hub,
+  view: CaseView | null,
+  reversed: boolean,
+): CommentRead {
+  const caseId = view?.case_id ?? null;
   const postId = view?.content.post_id ?? null;
   const commentId = view?.content.comment_id ?? null;
   const writer = view?.content.author ?? null;
-  // The cursor a search starts at, for the case as `reversed` said then.
-  const [from, setFrom] = useState<{ cursor: string | null; reversed: boolean }>({
-    cursor: null,
-    reversed,
-  });
-  const [found, setFound] = useState<Found | null>(null);
-  const [busy, setBusy] = useState(true);
-  const cursor = from.reversed === reversed ? from.cursor : null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `from` and `reversed` start a new search.
+  const [shown, setShown] = useState<CommentShown | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reversed` and `attempt` start a new read.
   useEffect(() => {
-    if (postId === null || commentId == null || writer === null) return;
+    if (caseId === null || postId === null || commentId == null || writer === null) return;
     const abort = new AbortController();
     let viewer: ViewerState | null = null;
-    setBusy(true);
+    setShown(null);
     const run = async () => {
       const crypto = await loadCrypto();
       const state = crypto.createViewerState(hub.rootKey);
       viewer = state;
-      const client = createApiClient({ baseUrl: hub.baseUrl, fetch: noStore });
-      const read = (cursor: string | null) =>
-        readPostComments({
-          client,
-          viewer: state,
-          postId,
-          limit: PAGE_SIZE,
-          signal: abort.signal,
-          ...(cursor !== null && { cursor }),
-        });
-      return findComment(read, commentId, writer, cursor);
+      const directory = createApiClient({ baseUrl: hub.baseUrl, fetch: noStore });
+      const { signal } = abort;
+      return client.caseComment({
+        caseId,
+        postId,
+        commentId,
+        writer,
+        viewer: state,
+        directory,
+        signal,
+      });
     };
-    void run().then((next) => {
-      if (abort.signal.aborted) return;
-      setFound(next);
-      setBusy(false);
+    void run().then((read) => {
+      if (!abort.signal.aborted) setShown(commentShown(read));
     });
     return () => {
       abort.abort();
       viewer?.dispose();
     };
-  }, [hub, postId, commentId, writer, from, cursor, reversed]);
-  return { found, busy, from: (next) => setFrom({ cursor: next, reversed }) };
+  }, [client, hub, caseId, postId, commentId, writer, reversed, attempt]);
+  return { shown, retry: () => setAttempt((n) => n + 1) };
 }
 
 /**
- * The reported comment as `search` found it. "Look further" reads on from
- * where the search stopped, and the last answer shows meanwhile. A comment
- * the list does not hold gets the sentence the case's decision allows
- * (`commentAbsent`).
+ * The reported comment as the hub's staff read gave it: its text with the
+ * hub's state, or why it shows none.
  */
-function ReportedComment({
-  view,
-  search,
-  reversed,
-}: {
-  view: CaseView;
-  search: CommentSearch;
-  reversed: boolean;
-}) {
+function ReportedComment({ view, comment }: { view: CaseView; comment: CommentRead }) {
   const t = useText();
   const intl = useIntl();
   const { author } = view.content;
-  const { found, busy } = search;
+  const { shown } = comment;
   return (
     <>
       <Text variant="title" level={2}>
@@ -687,41 +676,22 @@ function ReportedComment({
       </Text>
       <Panel>
         <Text>{t("case.writer", { author })}</Text>
-        {found === null && <Text>{t("loading")}</Text>}
-        {found?.kind === "found" && (
+        {shown === null && <Text>{t("loading")}</Text>}
+        {shown?.kind === "text" && (
           <>
-            <Quoted label={t("case.comment_text")} text={found.comment.comment.text} />
+            <Quoted label={t("case.comment_text")} text={shown.comment.comment.text} />
             <Text>
-              {t("case.comment_published", {
-                published: when(intl, found.comment.publishedAt),
-              })}
+              {t("case.comment_published", { published: when(intl, shown.comment.publishedAt) })}
             </Text>
+            <Text>{t(...commentSentence(shown))}</Text>
           </>
         )}
-        {found?.kind === "unverified" && <Notice text={t("case.comment_unverified")} />}
-        {found?.kind === "absent" && (
-          <Notice text={t(commentAbsent(view.decision ?? null, reversed))} />
-        )}
-        {found?.kind === "gone" && <Notice text={t("case.comment_post_gone")} />}
-        {found?.kind === "further" && (
-          <>
-            <Text>{t("case.comment_further")}</Text>
-            <View style={{ alignItems: "flex-start" }}>
-              <PillButton
-                label={t("case.comment_look_further")}
-                onPress={() => search.from(found.cursor)}
-                disabled={busy}
-              />
-            </View>
-          </>
-        )}
-        {found?.kind === "failed" && (
+        {shown !== null && shown.kind !== "text" && (
           <Notice
-            text={t(found.refusal)}
-            action={{
-              label: t("moderation.retry"),
-              onPress: () => search.from(found.cursor),
-            }}
+            text={t(...commentSentence(shown))}
+            {...(shown.kind === "failed" && {
+              action: { label: t("moderation.retry"), onPress: comment.retry },
+            })}
           />
         )}
       </Panel>
