@@ -90,7 +90,7 @@ const LATER = Date.parse("2026-12-21T12:00:42Z");
 const waits = { date: DATE, "retry-after": "42" };
 
 test.each<[string, ApiError, InfraRefusal, number | null]>([
-  ["token_refused", problem(502, "token_refused", waits), "infra.refusal.token_refused", LATER],
+  ["token_refused", problem(502, "token_refused", waits), "infra.refusal.token_refused", null],
   [
     "provider_rate_limited",
     problem(502, "provider_rate_limited", waits),

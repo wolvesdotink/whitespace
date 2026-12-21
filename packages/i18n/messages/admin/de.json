@@ -316,7 +316,7 @@
   "infra.label_service": "Für den Dienst {service}, ohne Label für die Rolle",
   "infra.label_role": "Rolle {role}, ohne Label für den Dienst",
   "infra.unlabelled": "Keine Labels: Die deklarierte Infrastruktur hat diesen Server nicht angelegt.",
-  "infra.retry_at": "Der Dienst fragt den Anbieter um {time} wieder. Bis dahin gibt neues Lesen dieselbe Antwort.",
+  "infra.retry_at": "Neues Lesen vor {time} gibt höchstwahrscheinlich dieselbe Antwort.",
   "infra.refusal.token_refused": "Der Anbieter hat das API-Token des Dienstes abgelehnt, oder das Token darf keine Server lesen. Eine Person mit der Rolle Owner muss ein neues Token in die Token-Datei des Dienstes legen und den Dienst neu starten. Diese Seite kann das Token nicht ändern; lies noch einmal, sobald es ersetzt ist.",
   "infra.refusal.provider_rate_limited": "Das Anfragekontingent des Projekts beim Anbieter ist aufgebraucht. Lies später noch einmal.",
   "infra.refusal.provider_unavailable": "Der Anbieter war nicht erreichbar, hat nicht rechtzeitig geantwortet oder wird gewartet. Lies später noch einmal.",

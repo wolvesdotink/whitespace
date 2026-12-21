@@ -763,6 +763,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `GET /posts/${postId}`,
     ...postReads,
   ]);
+  // Nothing went to the service after the two reads of the list.
+  expect(opsSent).toHaveLength(2);
   expect(violations).toEqual([]);
 });
 

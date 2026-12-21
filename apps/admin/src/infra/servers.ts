@@ -115,14 +115,17 @@ function problemRefusal(problem: ApiProblem): InfraRefusal {
 }
 
 /**
- * When the service asks the provider again, in milliseconds since the Unix
- * epoch, by its own clock: its `Date` plus `Retry-After`, which its 502
- * carries. `null` for any other answer, or one without both. The page
- * reads no clock of the device: the time is the service's, shown in the
- * reader's zone.
+ * Until when reading again most likely gives the same answer, in
+ * milliseconds since the Unix epoch, by the service's own clock: its `Date`
+ * plus `Retry-After`, which its 502 carries. `null` for any other answer,
+ * for one without both, and for a refused token, which waiting does not
+ * heal: a new token and a restart help at once. The page reads no clock of
+ * the device: the time is the service's, shown in the reader's zone.
  */
 export function retryAt(error: ApiError): number | null {
-  if (error.kind !== "problem" || knownCode(error, opsProblemCodes) === null) return null;
+  if (error.kind !== "problem") return null;
+  const code = knownCode(error, opsProblemCodes);
+  if (code === null || code === "token_refused") return null;
   const { headers } = error.read();
   const after = headers.get("Retry-After") ?? "";
   const date = Date.parse(headers.get("Date") ?? "");

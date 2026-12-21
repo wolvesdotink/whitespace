@@ -316,7 +316,7 @@
   "infra.label_service": "For service {service}, with no role label",
   "infra.label_role": "Role {role}, with no service label",
   "infra.unlabelled": "No labels: the declared infrastructure did not make this server.",
-  "infra.retry_at": "The service asks the provider again at {time}. Reading again before then gives the same answer.",
+  "infra.retry_at": "Reading again before {time} most likely gives the same answer.",
   "infra.refusal.token_refused": "The provider refused the service's API token, or the token may not read servers. An owner has to put a new token into the service's token file and restart the service. This page cannot change the token; once it is replaced, read again.",
   "infra.refusal.provider_rate_limited": "The project's request budget at the provider is spent. Read again later.",
   "infra.refusal.provider_unavailable": "The provider could not be reached, did not answer in time, or is in maintenance. Read again later.",
