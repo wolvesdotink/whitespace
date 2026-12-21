@@ -2322,7 +2322,7 @@ export interface components {
             /**
              * @description The post id, 66 lowercase hex digits: the post, or the post the
              *     comment stands under. Read the post through `GET /posts/{post_id}`
-             *     and its comments through `GET /comments/by-post/{post_id}`.
+             *     and the comment through `GET /moderation/cases/{case_id}/comment`.
              */
             post_id: string;
         };
