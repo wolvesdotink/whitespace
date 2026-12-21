@@ -690,7 +690,7 @@ async fn tombstone(conn: &mut PgConnection, id: &ContentId) -> Result<(), Failur
          SET state = 'deleted', envelope = NULL, signer_key_id = NULL, record = NULL,
              media_key_id = NULL, reason = NULL, position = NULL, published_at = NULL,
              replaces = NULL, review_after = 0, failed_reviews = 0, counted_failures = 0,
-             withheld_by = NULL
+             withheld_by = NULL, withheld_hidden = NULL
          WHERE comment_id = $1",
     )
     .bind(&id.to_bytes()[..])
@@ -1482,9 +1482,9 @@ pub(crate) async fn published(
 
 /// Withholds the comment `id` for the decision of the case `case_id`, on
 /// the caller's transaction, see [`ws_core::PublishedComments::withhold`].
-/// A published or hidden comment becomes withheld, and one withheld before
-/// keeps its first case. Returns whether the comment is withheld now.
-/// Takes the comment's row.
+/// A published or hidden comment becomes withheld and keeps whether it was
+/// hidden, and one withheld before keeps its first case. Returns whether
+/// the comment is withheld now. Takes the comment's row.
 pub(crate) async fn withhold(
     conn: &mut PgConnection,
     id: &ContentId,
@@ -1492,7 +1492,8 @@ pub(crate) async fn withhold(
 ) -> Result<bool, Failure> {
     let withheld = sqlx::query(
         "UPDATE comments.comments
-         SET state = 'withheld', withheld_by = coalesce(withheld_by, $2)
+         SET state = 'withheld', withheld_by = coalesce(withheld_by, $2),
+             withheld_hidden = coalesce(withheld_hidden, state = 'hidden')
          WHERE comment_id = $1 AND state IN ('published', 'hidden', 'withheld')",
     )
     .bind(&id.to_bytes()[..])
