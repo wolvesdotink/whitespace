@@ -14,7 +14,7 @@ import {
   FIELD_ERRORS,
   type Field,
   GROUNDS,
-  OUTCOMES,
+  type Outcome,
   questionOf,
   RULES,
   sentOf,
@@ -26,6 +26,7 @@ import { type Decision, postParts } from "./words";
 export function DecisionForm({
   client,
   caseId,
+  outcomes,
   post,
   seen,
   onDecided,
@@ -33,7 +34,9 @@ export function DecisionForm({
 }: {
   client: StaffClient;
   caseId: string;
-  /** The read of the reported post, `null` while it runs. */
+  /** The outcomes the hub takes for what the case names (`outcomesOf`). */
+  outcomes: readonly Outcome[];
+  /** The read of the reported post, `null` while it runs or for a case that names no post. */
   post: PostRead | null;
   /** How many of the post's images showed in this visit of the case. */
   seen: number;
@@ -76,12 +79,15 @@ export function DecisionForm({
         <View style={{ gap: theme.space.lg }}>
           <Choice
             label={t("decide.outcome")}
-            options={OUTCOMES.map((value) => ({ value, label: t(`decide.outcome_${value}`) }))}
+            options={outcomes.map((value) => ({ value, label: t(`decide.outcome_${value}`) }))}
             chosen={outcome}
             onChoose={(value) => change({ outcome: value }, "outcome")}
             error={errorOf("outcome")}
             disabled={locked}
           />
+          {!outcomes.includes("removed") && (
+            <Text variant="caption">{t("decide.comment_only")}</Text>
+          )}
           {outcome === "removed" && (
             <RemovalFields
               draft={draft}

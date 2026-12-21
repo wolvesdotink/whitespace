@@ -1,5 +1,5 @@
-// One case: its reports, its decision, the post it names, and the
-// complaints against the decision. Every string
+// One case: its reports, its decision, the post or the comment it names,
+// and the complaints against the decision. Every string
 // of the hub's answers is other people's words and, for an illegal report,
 // a name and an email address: this screen shows them as plain text and
 // keeps them in its own state only, which goes with the screen.
@@ -12,6 +12,7 @@ import {
   loadCrypto,
   type PostRead,
   readPost,
+  readPostComments,
   type ViewerState,
 } from "@whitespace/crypto";
 import { webDecoder } from "@whitespace/crypto/web-decoder";
@@ -24,8 +25,15 @@ import { useDevice } from "../../device/DeviceProvider";
 import type { Hub } from "../../device/hub";
 import { useText } from "../../i18n";
 import { ComplaintForm } from "../../moderation/ComplaintForm";
-import { type ComplaintDecision, type ComplaintView, reversalOf } from "../../moderation/complaint";
+import { type Found, findComment, PAGE_SIZE } from "../../moderation/comment";
+import {
+  type ComplaintDecision,
+  type ComplaintView,
+  outcomesFor,
+  reversalOf,
+} from "../../moderation/complaint";
 import { DecisionForm } from "../../moderation/DecisionForm";
+import { outcomesOf } from "../../moderation/decision";
 import { delistedOf, openImage } from "../../moderation/images";
 import {
   type ImageFrames,
@@ -38,6 +46,7 @@ import {
   type CaseView,
   type Decision,
   decisionNotes,
+  kindOf,
   plain,
   postNotice,
   postParts,
@@ -116,12 +125,13 @@ function CaseScreen({ caseId }: { caseId: string }) {
           view={read}
           hub={step.hub}
           form={
-            closed(read)
+            closed(read) || outcomesOf(read.content).length === 0
               ? null
               : (post, seen) => (
                   <DecisionForm
                     client={step.client}
                     caseId={caseId}
+                    outcomes={outcomesOf(read.content)}
                     post={post}
                     seen={seen}
                     onDecided={(decision) => {
@@ -143,6 +153,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
             read.complaints.map((complaint) => {
               const id = complaint.complaint_id;
               const done = complaintDone?.id === id ? complaintDone : null;
+              const reversal = reversalOf(read, complaint.party);
               const decide = (decision: ComplaintDecision) => {
                 // The hub's answer is the complaint's decision: no second read.
                 // From the state as it then is: the answer of another complaint
@@ -167,13 +178,15 @@ function CaseScreen({ caseId }: { caseId: string }) {
                   focus={done !== null}
                   first={done?.first === true}
                   form={
-                    read.decision == null || complaint.decision != null
+                    read.decision == null ||
+                    complaint.decision != null ||
+                    outcomesFor(reversal).length === 0
                       ? null
                       : (who) => (
                           <ComplaintForm
                             client={step.client}
                             complaint={complaint}
-                            reversal={reversalOf(read, complaint.party)}
+                            reversal={reversal}
                             post={post}
                             seen={seen}
                             who={who}
@@ -197,7 +210,12 @@ function CaseScreen({ caseId }: { caseId: string }) {
   );
 }
 
-/** The reports, a closed case's decision, the reported post, its complaints and, for an open case, the form. */
+/**
+ * The reports, a closed case's decision, what the case names, its
+ * complaints and, for an open case, the form. A comment shows before the
+ * post it stands under, which is its context; a kind this version does
+ * not know shows nothing in its place, never a post.
+ */
 function CaseBody({
   view,
   hub,
@@ -207,7 +225,7 @@ function CaseBody({
 }: {
   view: CaseView;
   hub: Hub;
-  /** The form for an open case, given the read of the post it decides on and how many of its images showed. */
+  /** The form for an open case, given the read of the post it decides on, if it names one, and how many of its images showed. */
   form: ((post: PostRead | null, seen: number) => ReactNode) | null;
   focusDecision: boolean;
   /** The complaints, given the read of the post and how many of its images showed. */
@@ -216,12 +234,23 @@ function CaseBody({
   const t = useText();
   const intl = useIntl();
   const reversed = reversedOf(view);
-  const { read: post, open } = usePost(hub, view, reversed);
+  const kind = kindOf(view.content);
+  const { post_id: postId, author } = view.content;
+  const { read: post, open } = usePost(
+    hub,
+    kind === null ? null : postId,
+    kind === "post" ? author : null,
+    reversed,
+  );
   const decision = view.decision ?? null;
   const delisted = useMemo(() => delistedOf(post, decision), [post, decision]);
   const frames = useImageFrames(open, delisted);
+  // The form decides on the post only in a case of a post.
+  const decided = kind === "post" ? post : null;
   return (
     <>
+      {kind === "comment" && <Text>{t("case.about_comment", { author })}</Text>}
+      {kind === null && <Notice text={t("case.about_unknown")} />}
       <Text>
         {t(closed(view) ? "case.closed" : "case.open", { opened: when(intl, view.opened_at) })}
       </Text>
@@ -249,14 +278,28 @@ function CaseBody({
       {view.decision != null && (
         <DecisionPanel decision={view.decision} reversed={reversed} focus={focusDecision} />
       )}
-      <ReportedPost view={view} post={post} frames={frames} />
+      {kind === "post" && (
+        <ReportedPost view={view} post={post} frames={frames} heading="case.post" author={author} />
+      )}
+      {kind === "comment" && (
+        <>
+          <ReportedComment hub={hub} view={view} />
+          <ReportedPost
+            view={view}
+            post={post}
+            frames={frames}
+            heading="case.comment_post"
+            author={post?.kind === "verified" ? post.post.accountText : null}
+          />
+        </>
+      )}
       {view.complaints.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.complaints")}
         </Text>
       )}
-      {complaints(post, frames.seen)}
-      {form?.(post, frames.seen)}
+      {complaints(decided, frames.seen)}
+      {form?.(decided, frames.seen)}
     </>
   );
 }
@@ -413,23 +456,32 @@ function RemovalCase({ caseId }: { caseId: string }) {
 /** The post's read and how to open its images: both `null` while the read runs. */
 type PostState = { readonly read: PostRead | null; readonly open: Open | null };
 
+/** A fetch that bypasses the browser's HTTP cache, for every read of a case's content. */
+const noStore: FetchFunction = (input, init) => fetch(input, { ...init, cache: "no-store" });
+
 /**
- * The post the case names, read through the public route, unsigned, and
- * verified as its author's. The viewer state that verified it also checks
+ * The post `postId` the case names, or the post its comment stands under,
+ * read through the public route, unsigned, and verified as the post of
+ * `author`, or with `author` null as the post of the account it names
+ * itself; nothing is read for a `postId` of `null`. The viewer state that verified it also checks
  * the provider entries its images are fetched by, so it lives as long as
  * the case screen. Every read bypasses the browser's HTTP cache: the
  * author's root key is cacheable for hours and its address names the
  * author, and an image's bytes are the moderator's to see and drop.
  */
-function usePost(hub: Hub, view: CaseView, reversed: boolean): PostState {
+function usePost(
+  hub: Hub,
+  postId: string | null,
+  author: string | null,
+  reversed: boolean,
+): PostState {
   const [state, setState] = useState<PostState>({ read: null, open: null });
-  const { post_id: postId, author } = view.content;
   // A reversal serves the post again, or removes it, so the screen reads it again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reversed` starts a new read.
   useEffect(() => {
+    if (postId === null) return;
     const abort = new AbortController();
     let viewer: ViewerState | null = null;
-    const noStore: FetchFunction = (input, init) => fetch(input, { ...init, cache: "no-store" });
     const run = async (): Promise<PostState> => {
       const crypto = await loadCrypto();
       viewer = crypto.createViewerState(hub.rootKey);
@@ -460,24 +512,34 @@ function ReportedPost({
   view,
   post,
   frames,
+  heading,
+  author,
 }: {
   view: CaseView;
   post: PostRead | null;
   frames: ImageFrames;
+  /** The reported post, or the post a reported comment stands under. */
+  heading: "case.post" | "case.comment_post";
+  /** The author's account, or `null` while the post has not verified. */
+  author: string | null;
 }) {
   const t = useText();
   const theme = useTheme();
-  const { author } = view.content;
   const notice = post === null ? null : postNotice(post, view.decision ?? null, reversedOf(view));
   const { texts, unsupported } = postParts(post?.kind === "verified" ? post.post.blocks : []);
   const images = post?.kind === "verified" ? imagesOf(post.post) : [];
   return (
     <>
       <Text variant="title" level={2}>
-        {t("case.post")}
+        {t(heading)}
       </Text>
       <Panel>
-        <Text>{t("case.author", { author })}</Text>
+        {heading === "case.comment_post" && (
+          <Text variant="caption" tone="muted">
+            {t("case.comment_post_context")}
+          </Text>
+        )}
+        {author !== null && <Text>{t("case.author", { author })}</Text>}
         {post === null && <Text>{t("loading")}</Text>}
         {notice !== null && <Notice text={t(notice)} />}
         {texts.length > 0 && (
@@ -495,6 +557,97 @@ function ReportedPost({
         )}
         {images.length > 0 && <PostImages images={images} frames={frames} />}
         {unsupported > 0 && <Text>{t("case.post_unsupported", { count: unsupported })}</Text>}
+      </Panel>
+    </>
+  );
+}
+
+/**
+ * The reported comment, found in the post's public list of comments,
+ * unsigned, and verified as the writer's with the directory answers
+ * served beside each page. A search reads up to `PAGES` pages; "Look
+ * further" reads as many again from where it stopped, and the last answer
+ * shows meanwhile.
+ */
+function ReportedComment({ hub, view }: { hub: Hub; view: CaseView }) {
+  const t = useText();
+  const intl = useIntl();
+  const { post_id: postId, comment_id: commentId, author } = view.content;
+  const [from, setFrom] = useState<{ cursor: string | null }>({ cursor: null });
+  const [found, setFound] = useState<Found | null>(null);
+  const [busy, setBusy] = useState(true);
+  useEffect(() => {
+    if (commentId == null) return;
+    const abort = new AbortController();
+    let viewer: ViewerState | null = null;
+    setBusy(true);
+    const run = async () => {
+      const crypto = await loadCrypto();
+      const state = crypto.createViewerState(hub.rootKey);
+      viewer = state;
+      const client = createApiClient({ baseUrl: hub.baseUrl, fetch: noStore });
+      const read = (cursor: string | null) =>
+        readPostComments({
+          client,
+          viewer: state,
+          postId,
+          limit: PAGE_SIZE,
+          signal: abort.signal,
+          ...(cursor !== null && { cursor }),
+        });
+      return findComment(read, commentId, author, from.cursor);
+    };
+    void run().then((next) => {
+      if (abort.signal.aborted) return;
+      setFound(next);
+      setBusy(false);
+    });
+    return () => {
+      abort.abort();
+      viewer?.dispose();
+    };
+  }, [hub, postId, commentId, author, from]);
+  return (
+    <>
+      <Text variant="title" level={2}>
+        {t("case.comment")}
+      </Text>
+      <Panel>
+        <Text>{t("case.writer", { author })}</Text>
+        {found === null && <Text>{t("loading")}</Text>}
+        {found?.kind === "found" && (
+          <>
+            <Quoted label={t("case.comment_text")} text={found.comment.comment.text} />
+            <Text>
+              {t("case.comment_published", {
+                published: when(intl, found.comment.publishedAt),
+              })}
+            </Text>
+          </>
+        )}
+        {found?.kind === "unverified" && <Notice text={t("case.comment_unverified")} />}
+        {found?.kind === "absent" && <Notice text={t("case.comment_absent")} />}
+        {found?.kind === "further" && (
+          <>
+            <Text>{t("case.comment_further")}</Text>
+            <View style={{ alignItems: "flex-start" }}>
+              <PillButton
+                label={t("case.comment_look_further")}
+                onPress={() => setFrom({ cursor: found.cursor })}
+                disabled={busy}
+              />
+            </View>
+          </>
+        )}
+        {found?.kind === "failed" && (
+          <Notice
+            text={t(found.refusal)}
+            action={{
+              label: t("moderation.retry"),
+              onPress: () => setFrom({ cursor: found.cursor }),
+            }}
+          />
+        )}
       </Panel>
     </>
   );

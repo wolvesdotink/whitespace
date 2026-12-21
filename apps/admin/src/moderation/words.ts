@@ -10,18 +10,34 @@ import { type Refusal, refusalOf } from "../staff/refusal";
 export type CaseSummary = components["schemas"]["CaseSummary"];
 export type CaseView = components["schemas"]["CaseView"];
 export type Decision = components["schemas"]["DecisionView"];
+export type ContentRef = components["schemas"]["ContentRef"];
+
+/**
+ * What a case names, or `null` for a kind this version does not know, and
+ * for a comment without its id. The kind is read as a string, see
+ * `wordFor`: a later hub may add kinds.
+ */
+export function kindOf(content: ContentRef): "post" | "comment" | null {
+  const kind: string = content.kind;
+  if (kind === "post") return kind;
+  return kind === "comment" && content.comment_id != null ? kind : null;
+}
 
 /** A time of the hub, seconds since the Unix epoch, in the reader's words. */
 export function when(intl: IntlShape, seconds: number): string {
   return intl.formatDate(seconds * 1000, { dateStyle: "medium", timeStyle: "short" });
 }
 
-/** What a row of the queue says: when the case opened, how many reports, whether one says illegal. */
+/** What a row of the queue says: what the case names, when it opened, how many reports, whether one says illegal. */
 export function caseRow(intl: IntlShape, summary: CaseSummary): string {
   const id = summary.illegal ? "moderation.row_illegal" : "moderation.row";
   return intl.formatMessage(
     { id },
-    { opened: when(intl, summary.opened_at), count: summary.report_count },
+    {
+      kind: kindOf(summary.content) ?? "other",
+      opened: when(intl, summary.opened_at),
+      count: summary.report_count,
+    },
   );
 }
 
