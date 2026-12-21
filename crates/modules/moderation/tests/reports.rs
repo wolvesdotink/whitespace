@@ -2885,7 +2885,7 @@ async fn a_comment_case_closes_on_no_action_and_a_reporters_reversal_removes_the
     site.report(account(13), &reported).await;
     let open = site.first_case().await;
     let logged = site.logged().await.len();
-    let (status, decided) = reverse(removing).await;
+    let (status, decided) = reverse(removing.clone()).await;
     assert_eq!(
         (status, &decided["removal_case_id"]),
         (StatusCode::CREATED, &json!(open)),
@@ -2922,6 +2922,18 @@ async fn a_comment_case_closes_on_no_action_and_a_reporters_reversal_removes_the
         (status, &bobs["removal_case_id"]),
         (StatusCode::CREATED, &Value::Null)
     );
+
+    // With no open case, the removal is a new case of the comment.
+    let other = site.comment("other", under, writer).await;
+    let (_, report) = site.report(ada, &of_comment(guideline(under), other)).await;
+    site.decide(&site.first_case().await, "staff moderate", &no_action)
+        .await;
+    let body = json!({"report_id": report["report_id"], "explanation": "No."});
+    let (_, lodged) = site.complain(ada, &body).await;
+    let complaint = lodged["complaint_id"].as_str().unwrap_or_default();
+    let (_, decided) = send_complaint_decision(&site, complaint, "staff second", &removing).await;
+    let removal_case = decided["removal_case_id"].as_str().unwrap_or_default();
+    assert_eq!(site.comment_withheld(other).await, unhex(removal_case));
 }
 
 #[sqlx::test(migrations = false)]

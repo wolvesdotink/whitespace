@@ -909,19 +909,19 @@ async fn a_withheld_comment_answers_as_deleted_but_to_its_writer_until_its_case_
         .assert_refused(StatusCode::NOT_FOUND, "comment_not_found");
     assert!(!site.withhold(&published, case).await);
 
-    // A lifting by its case puts a comment back in the state it had, in
-    // its place; one by another case, of a deleted comment, and a second
-    // one change nothing.
+    // A lifting by another case, or of a deleted comment, changes nothing.
     assert!(site.withhold(&kept, later).await);
+    for (id, by) in [(&hidden, later), (&kept, case), (&published, case)] {
+        site.lift(id, by).await;
+    }
+    assert!(site.all_published(post, 50).await.is_empty());
+    let hidden_ids = site.call("GET", &hidden_list, Some(author)).await;
+    assert!(hidden_ids.comment_ids().is_empty());
+    // By its case, it puts a comment back in the state it had, in its
+    // place; a second one changes nothing.
     for _ in 0..2 {
-        for (id, by) in [
-            (&hidden, later),
-            (&hidden, case),
-            (&published, case),
-            (&kept, later),
-        ] {
-            site.lift(id, by).await;
-        }
+        site.lift(&hidden, case).await;
+        site.lift(&kept, later).await;
     }
     assert_eq!(
         site.call("GET", &hidden_list, Some(author))
