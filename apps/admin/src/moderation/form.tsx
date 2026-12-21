@@ -9,7 +9,6 @@ import { Notice, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, type RefObject, useEffect, useRef, useState } from "react";
 import { type Pressable, View } from "react-native";
 import { useText } from "../i18n";
-import type { Refusal } from "../staff/refusal";
 import type { Sent } from "./decision";
 
 /**
@@ -19,10 +18,10 @@ import type { Sent } from "./decision";
  * again" sends that body.
  */
 export type Stage<B> =
-  | { readonly kind: "editing"; readonly refusal: Refusal | null }
+  | { readonly kind: "editing"; readonly refusal: AdminMessageId | null }
   | { readonly kind: "asking"; readonly body: B }
   | { readonly kind: "sending"; readonly body: B; readonly asked: boolean }
-  | { readonly kind: "lost"; readonly body: B; readonly refusal: Refusal | null };
+  | { readonly kind: "lost"; readonly body: B; readonly refusal: AdminMessageId | null };
 
 export interface Sending<B> {
   readonly stage: Stage<B>;

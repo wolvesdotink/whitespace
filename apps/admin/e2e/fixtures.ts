@@ -41,8 +41,8 @@ export interface Admin {
   /**
    * A new account publishes a post of `text` and `pictures`, and another
    * reports it with the ground illegal, through the hub's routes. Answers
-   * the case it opened, and how its author complains once it is decided,
-   * which answers the complaint's id.
+   * the case it opened, and how its author and its reporter complain once
+   * it is decided, which answers the complaint's id.
    */
   report(
     text: string,
@@ -53,6 +53,7 @@ export interface Admin {
     readonly author: string;
     readonly postId: string;
     complain(explanation: string): Promise<string>;
+    reporterComplains(explanation: string): Promise<string>;
   }>;
 }
 
@@ -214,14 +215,26 @@ export const test = base.extend<object, { admin: Admin }>({
             );
             if (opened === undefined) throw new Error("The report opened no case.");
             const caseId = opened.case_id;
-            const complain = async (explanation: string) => {
-              const lodged = await author.client.post("/moderation/complaints", {
-                body: { case_id: caseId, explanation },
+            const lodge = async (
+              by: typeof reporter.client,
+              body: { case_id: string } | { report_id: string },
+              explanation: string,
+            ) => {
+              const lodged = await by.post("/moderation/complaints", {
+                body: { ...body, explanation },
               });
               if (!lodged.ok) throw new Error(lodged.error.message);
               return lodged.data.complaint_id;
             };
-            return { caseId, author: author.account, postId: post.postIdText, complain };
+            const reportId = sent.data.report_id;
+            return {
+              caseId,
+              author: author.account,
+              postId: post.postIdText,
+              complain: (explanation) => lodge(author.client, { case_id: caseId }, explanation),
+              reporterComplains: (explanation) =>
+                lodge(reporter.client, { report_id: reportId }, explanation),
+            };
           };
           await use({ owner, ownerId, opsUrl: ops.url, stack, report });
         } finally {
