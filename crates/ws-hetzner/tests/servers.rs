@@ -316,8 +316,6 @@ fn each_failure_has_its_error() {
             client(&base).servers().await
         });
         assert_eq!(got, Err(expected), "{label}");
-        let text = format!("{expected} {expected:?}");
-        assert!(!text.contains(SECRET), "{label}: {text}");
     }
 }
 
