@@ -808,7 +808,10 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(servers).toHaveCount(2);
 
   // The member reboots the declared server, which the stand-in accepts.
-  const reboot = page.getByRole("button", { name: `${en["infra.reboot"]}: example-hub-1` });
+  const reboot = page.getByRole("button", {
+    name: `${en["infra.reboot"]}: example-hub-1`,
+    exact: true,
+  });
   await reboot.click();
   await expect(page.getByRole("alert")).toContainText(
     "Reboot example-hub-1, id 4711, role hub? The provider asks the server's operating system to restart gracefully",
