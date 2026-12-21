@@ -1,15 +1,24 @@
 // Comments: an author and a writer in the test's process, a comment the
 // test hub's stand-in reviewer publishes, and a reader who opens the post's
-// comments from its control and reads the comment that verified; and a
-// writer in the browser who sends a comment, sees what became of it, and
-// deletes it.
+// comments from its control, reads the comment that verified, reports it
+// and finds the report under "Your reports"; and a writer in the browser
+// who sends a comment, sees what became of it, and deletes it.
 
 import type { Page } from "@playwright/test";
 import { createApiClient } from "@whitespace/api-client";
 import { fromHex, loadCrypto, sendComment, systemClock } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
 import { expect, test } from "../fixtures";
-import { followLink, newProfile, openAccountPage, openApp, signedInAccount } from "../support/app";
+import {
+  followLink,
+  isolated,
+  newProfile,
+  openAccount,
+  openAccountPage,
+  openApp,
+  openProfile,
+  signedInAccount,
+} from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
@@ -31,7 +40,7 @@ const BODY = "A post to answer.";
 /** A word longer than a phone is wide, and an address that must stay text. */
 const COMMENT = `Seen from https://example.org: ${"Donaudampfschifffahrt".repeat(4)}.`;
 
-test("a reader opens a post's comments from the post and reads the comment that verified @desktop", async ({
+test("a reader opens a post's comments from the post, reads the comment that verified, and reports it @desktop", async ({
   page,
   stack,
   shoot,
@@ -53,12 +62,14 @@ test("a reader opens a post's comments from the post and reads the comment that 
   expect(await sendComment({ client: writer.client, comment })).toMatchObject({ ok: true });
   // The stand-in reviewer publishes it in its own time.
   const list = createApiClient({ baseUrl: stack.hubUrl });
+  let commentId = "";
   await expect
     .poll(async () => {
       const answer = await list.get("/comments/by-post/{post_id}", { path: { post_id: postId } });
-      return answer.ok ? answer.data.comments.length : -1;
+      commentId = answer.ok ? (answer.data.comments[0]?.comment_id ?? "") : "";
+      return commentId;
     })
-    .toBe(1);
+    .not.toBe("");
 
   await signedInAccount(page, newProfile("Rita Reader"));
   await openAccountPage(page, authorProfile.handle);
@@ -97,6 +108,51 @@ test("a reader opens a post's comments from the post and reads the comment that 
   await shoot(page, "comments");
   await walkScreen(page, "comments");
   await axe(page, "comments");
+
+  // The writer's comment offers Report, named with whose comment it is.
+  // Opening the form sends nothing; "Send report" one signed request
+  // that names the comment beside its post.
+  const report = comments.getByRole("link", {
+    name: text("report.openCommentName", { name: isolated(writerProfile.name) }),
+  });
+  await expect(report).toHaveAttribute("href", `/report/${postId}?comment=${commentId}`);
+  const reporting = recordHubRequests(page);
+  await report.click();
+  const form = page.getByTestId("report");
+  await expect(page.locator(":focus")).toHaveText(text("report.commentTitle"));
+  await expect(form.getByText(text("report.commentIntro"))).toBeVisible();
+  await form.getByRole("button", { name: text("report.category.spam") }).click();
+  await form.getByRole("button", { name: text("report.ground.guideline") }).click();
+  await form.getByLabel(text("report.explanation")).fill("Advertises a site.");
+  expect(reporting).toEqual([]);
+  await walkScreen(page, "comment report form");
+  await expectAccessible(page, "comment report form");
+  const request = page.waitForRequest((r) => new URL(r.url()).pathname === "/moderation/reports");
+  await form.getByRole("button", { name: text("report.send") }).click();
+  expect((await request).postDataJSON()).toEqual({
+    post_id: postId,
+    comment_id: commentId,
+    category: "spam",
+    ground: "guideline",
+    explanation: "Advertises a site.",
+  });
+  await expect(form.getByTestId("report-result")).toBeFocused();
+  const reference = await form.getByTestId("report-reference").textContent();
+  expect(reporting).toEqual([{ method: "POST", path: "/moderation/reports", signed: true }]);
+
+  // "Your reports" shows it as a report of a comment, not decided yet.
+  await openApp(page);
+  await openProfile(page);
+  await openAccount(page);
+  const reading = recordHubRequests(page);
+  await page.getByRole("button", { name: text("reports.link") }).click();
+  const entry = page.getByTestId("report");
+  await expect(entry.getByText(text("reports.comment", { commentId }))).toBeVisible();
+  await expect(entry.getByText(text("reports.commentPost", { postId }))).toBeVisible();
+  await expect(entry.getByText(text("reports.open"))).toBeVisible();
+  await expect(entry.getByText(reference ?? "-", { exact: true })).toBeVisible();
+  expect(reading).toEqual([{ method: "GET", path: "/moderation/reports", signed: true }]);
+  await expectAccessible(page, "reports with a report of a comment");
 });
 
 test("a writer sends a comment, sees it wait or published, reads it in the list and deletes it @desktop", async ({
