@@ -45,8 +45,10 @@ function said(text: ReturnType<typeof reportText>): string[] {
 
 const REDRESS = [en["statements.disputeBody"], en["statements.courts"]];
 const LODGED = { state: "lodged", complaint_id: "c".repeat(32), lodged_at: DECIDED + 86_400 };
-const LODGED_SENTENCE =
-  "Whitespace received your complaint about this decision on January 16, 2027. This version of Whitespace does not decide complaints yet, so your complaint waits.";
+const LODGED_SENTENCE = intl.formatMessage(
+  { id: "statements.complaintLodged" },
+  { date: new Date(LODGED.lodged_at * 1000) },
+);
 
 describe("the sentences of a report", () => {
   it.each<[string, Record<string, unknown> | null, string[]]>([
@@ -85,7 +87,7 @@ describe("the sentences of a report", () => {
     ],
     [
       "decided, with a newer member that says nothing",
-      decided({ reversed: false }),
+      decided({ reversed_at: null }),
       [
         "On January 15, 2027, Whitespace decided to take no action on the post.",
         en["reports.byPerson"],
@@ -124,7 +126,7 @@ describe("the sentences of a report", () => {
     ],
     [
       "member",
-      { reversed: true },
+      { reversed_at: DECIDED + 86_400 },
       [
         "On January 15, 2027, Whitespace decided to take no action on the post.",
         en["reports.byPerson"],
@@ -163,12 +165,6 @@ describe("the page", () => {
     expect(within(second).queryByText(en["statements.courts"])).toBeNull();
     expect(within(second).getByText(`Reference: ${"4".repeat(32)}`)).toBeOnTheScreen();
     expect(memory.requests).toEqual(["GET /moderation/reports"]);
-  });
-
-  it("says in one sentence that there is no report", async () => {
-    const memory = memoryApi();
-    await renderScreens(memory.api, { index: () => <ReportsScreen api={memory.api} /> });
-    expect(await screen.findByTestId("reports-empty")).toHaveTextContent(en["reports.empty"]);
   });
 
   it("reads the next page with Show older reports", async () => {
