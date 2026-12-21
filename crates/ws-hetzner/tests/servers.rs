@@ -174,10 +174,15 @@ fn each_failure_has_its_error() {
         ),
         (
             "rate limit",
-            Stub::Answers(vec![answer(429, "ratelimit-reset: 1798761600\r\n", b"{}")]),
+            Stub::Answers(vec![answer(429, "ratelimit-reset: 1767225600\r\n", b"{}")]),
             Error::RateLimited {
-                reset: Some(datetime!(2027-01-01 00:00 UTC)),
+                reset: Some(datetime!(2026-01-01 00:00 UTC)),
             },
+        ),
+        (
+            "rate limit reset far ahead",
+            Stub::Answers(vec![answer(429, "ratelimit-reset: 4102444800\r\n", b"{}")]),
+            Error::RateLimited { reset: None },
         ),
         (
             "rate limit without a time",

@@ -46,7 +46,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroU64;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Limited};
@@ -156,7 +156,8 @@ pub enum Error {
     #[error("Hetzner's rate limit is reached")]
     RateLimited {
         /// When the provider says its limit is full again
-        /// (`RateLimit-Reset`), if it named a time that can be read.
+        /// (`RateLimit-Reset`), if it named a time that can be read and
+        /// that is at most an hour away.
         reset: Option<OffsetDateTime>,
     },
     /// The provider cannot be reached, broke off, or answered that it is
@@ -624,14 +625,25 @@ fn in_maintenance(body: &[u8]) -> bool {
     serde_json::from_slice::<Body>(body).is_ok_and(|b| b.error.code == "maintenance")
 }
 
-/// The time `RateLimit-Reset` names, a UNIX time in seconds.
+/// The furthest ahead, in seconds, a reset time the client hands on may
+/// lie. The API's budget is a number of requests per hour that refills
+/// evenly, so it is full again within an hour; a later time is not one a
+/// screen should show.
+const MAX_RESET_AHEAD: i64 = 3600;
+
+/// The time `RateLimit-Reset` names, a UNIX time in seconds, if it is at
+/// most [`MAX_RESET_AHEAD`] from now.
 fn rate_limit_reset(headers: &HeaderMap) -> Option<OffsetDateTime> {
-    let seconds = headers
+    let seconds: i64 = headers
         .get("ratelimit-reset")?
         .to_str()
         .ok()?
         .parse()
         .ok()?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    if seconds > i64::try_from(now).ok()?.checked_add(MAX_RESET_AHEAD)? {
+        return None;
+    }
     OffsetDateTime::from_unix_timestamp(seconds).ok()
 }
 
