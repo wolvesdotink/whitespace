@@ -243,10 +243,11 @@ fn only_the_modules_that_sign_records_ask_for_the_signer() {
 
 /// A staff caller is what the installed verifier answered, and the staff
 /// log takes it as the actor. So only the staff module may answer, and only
-/// the hub binary may install a verifier: a module that did either could
-/// write a log entry in a staff member's name with no request behind it.
+/// the two binaries that serve staff, the hub and ws-ops, may install a
+/// verifier: a module that did either could write a log entry in a staff
+/// member's name with no request behind it.
 #[test]
-fn only_the_staff_module_verifies_staff_requests_and_only_the_hub_installs_it() {
+fn only_the_staff_module_verifies_staff_requests_and_only_the_hub_and_ws_ops_install_it() {
     let metadata = metadata(&workspace_manifest());
     assert_eq!(
         sources_holding(&metadata, "StaffRequestVerifier for "),
@@ -255,8 +256,8 @@ fn only_the_staff_module_verifies_staff_requests_and_only_the_hub_installs_it() 
     );
     assert_eq!(
         sources_holding(&metadata, ".with_staff_verifier("),
-        ["ws-api"],
-        "only ws-api may install a staff verifier"
+        ["ws-api", "ws-ops"],
+        "only ws-api and ws-ops may install a staff verifier"
     );
 }
 

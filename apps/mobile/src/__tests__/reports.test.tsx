@@ -1,0 +1,199 @@
+// The reporter's own reports: the sentences of an open and of a decided
+// report, a value this version has no words for, the page with the
+// redress beside each decided report, and a complaint that names the report.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { fireEvent, screen, within } from "expo-router/testing-library";
+import { createIntl } from "react-intl";
+import { ReportsScreen } from "../reports/ReportsScreen";
+import { reportText } from "../reports/reports";
+import type { OwnReport } from "../session/controller";
+import { memoryApi } from "../testing/memoryApi";
+import { renderScreens } from "../testing/screens";
+
+const en = MESSAGES.en;
+const DECIDED = 1_800_000_000;
+const REPORT = "3".repeat(32);
+const POST = `01${"1".repeat(64)}`;
+const intl = createIntl({ locale: "en", messages: en });
+
+function report(decision: Record<string, unknown> | null, id = REPORT): OwnReport {
+  const base: OwnReport = { report_id: id, received_at: DECIDED - 3600, post_id: POST };
+  // A newer hub's values, which the generated types do not name.
+  return Object.assign(base, { decision });
+}
+
+function decided(change: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    decided_at: DECIDED,
+    outcome: "no_action",
+    ground: null,
+    automated: false,
+    complaint: { state: "possible" },
+    ...change,
+  };
+}
+
+function said(text: ReturnType<typeof reportText>): string[] {
+  const lines = [
+    ...text.status,
+    ...(text.complaint === null ? [] : [text.complaint]),
+    ...text.redress,
+  ];
+  return lines.map((line) => intl.formatMessage({ id: line.id }, line.values));
+}
+
+const REDRESS = [en["statements.disputeBody"], en["statements.courts"]];
+const LODGED = { state: "lodged", complaint_id: "c".repeat(32), lodged_at: DECIDED + 86_400 };
+const LODGED_SENTENCE = intl.formatMessage(
+  { id: "statements.complaintLodged" },
+  { date: new Date(LODGED.lodged_at * 1000) },
+);
+
+describe("the sentences of a report", () => {
+  it.each<[string, Record<string, unknown> | null, string[]]>([
+    ["open", null, [en["reports.open"]]],
+    [
+      "decided with no action",
+      decided(),
+      [
+        "On January 15, 2027, Whitespace decided to take no action on the post.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+    ],
+    [
+      "removed as illegal",
+      decided({ outcome: "removed", ground: "illegal" }),
+      [
+        "Whitespace removed the post on January 15, 2027.",
+        en["reports.illegal"],
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+    ],
+    [
+      "removed against the guidelines by automated means, with a complaint lodged",
+      decided({ outcome: "removed", ground: "guideline", automated: true, complaint: LODGED }),
+      [
+        "Whitespace removed the post on January 15, 2027.",
+        en["reports.guideline"],
+        en["reports.automated"],
+        LODGED_SENTENCE,
+        ...REDRESS,
+      ],
+    ],
+    [
+      "decided, with a newer member that says nothing",
+      decided({ reversed_at: null }),
+      [
+        "On January 15, 2027, Whitespace decided to take no action on the post.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+    ],
+  ])("say a report %s in order, and no more", (_, decision, sentences) => {
+    const text = reportText(report(decision));
+    expect(said(text)).toEqual(sentences);
+    expect(text.complete).toBe(true);
+  });
+
+  it.each<[string, Record<string, unknown>, string[]]>([
+    [
+      "outcome",
+      { outcome: "suspended" },
+      [en["reports.byPerson"], en["statements.complaintPossible"]],
+    ],
+    [
+      "ground",
+      { outcome: "removed", ground: "contract" },
+      [
+        "Whitespace removed the post on January 15, 2027.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+      ],
+    ],
+    [
+      "complaint state",
+      { complaint: { state: "decided" } },
+      [
+        "On January 15, 2027, Whitespace decided to take no action on the post.",
+        en["reports.byPerson"],
+      ],
+    ],
+    [
+      "member",
+      { reversed_at: DECIDED + 86_400 },
+      [
+        "On January 15, 2027, Whitespace decided to take no action on the post.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+      ],
+    ],
+  ])(
+    "show an unknown %s as nothing else, and say the decision is not whole",
+    (_, change, sentences) => {
+      const text = reportText(report(decided(change)));
+      expect(said(text)).toEqual([...sentences, ...REDRESS]);
+      expect(text.complete).toBe(false);
+    },
+  );
+});
+
+describe("the page", () => {
+  const heading = (seconds: number) =>
+    intl.formatMessage({ id: "reports.heading" }, { date: new Date(seconds * 1000) });
+
+  it("shows each report under its own heading, with the redress beside a decided one only", async () => {
+    const older = { ...report(null, "4".repeat(32)), received_at: DECIDED - 7200 };
+    const memory = memoryApi({ reports: [report(decided({ outcome: "suspended" })), older] });
+    await renderScreens(memory.api, { index: () => <ReportsScreen api={memory.api} /> });
+    const [first, second] = await screen.findAllByTestId("report");
+    if (first === undefined || second === undefined) throw new Error("no two reports");
+    expect(screen.getByRole("heading", { name: en["reports.title"] })).toBeOnTheScreen();
+    expect(within(first).getByRole("heading", { name: heading(DECIDED - 3600) })).toBeOnTheScreen();
+    expect(
+      within(second).getByRole("heading", { name: heading(DECIDED - 7200) }),
+    ).toBeOnTheScreen();
+    expect(within(first).getByText(en["statements.incomplete"])).toBeOnTheScreen();
+    expect(within(first).getByText(en["statements.courts"])).toBeOnTheScreen();
+    expect(within(first).getByText(`Reported post: ${POST}`)).toBeOnTheScreen();
+    expect(within(second).getByText(en["reports.open"])).toBeOnTheScreen();
+    expect(within(second).queryByText(en["statements.courts"])).toBeNull();
+    expect(within(second).getByText(`Reference: ${"4".repeat(32)}`)).toBeOnTheScreen();
+    expect(memory.requests).toEqual(["GET /moderation/reports"]);
+  });
+
+  it("reads the next page with Show older reports", async () => {
+    const memory = memoryApi(
+      { reports: [report(null), report(null, "4".repeat(32))] },
+      { pageSize: 1 },
+    );
+    await renderScreens(memory.api, { index: () => <ReportsScreen api={memory.api} /> });
+    await fireEvent.press(await screen.findByRole("button", { name: en["reports.more"] }));
+    expect(await screen.findByText(`Reference: ${"4".repeat(32)}`)).toBeOnTheScreen();
+    expect(screen.getAllByTestId("report")).toHaveLength(2);
+  });
+
+  it("sends a complaint that names the report, and then says it was received", async () => {
+    const memory = memoryApi({ reports: [report(decided())], time: DECIDED + 86_400 });
+    await renderScreens(memory.api, { index: () => <ReportsScreen api={memory.api} /> });
+    await fireEvent.press(
+      await screen.findByRole("button", {
+        name: "Complain about this decision of January 15, 2027",
+      }),
+    );
+    await fireEvent.changeText(
+      screen.getByLabelText(en["complaint.label"]),
+      "The post still threatens.",
+    );
+    await fireEvent.press(screen.getByRole("button", { name: en["complaint.send"] }));
+    expect(await screen.findByTestId("statement-complaint")).toHaveTextContent(LODGED_SENTENCE);
+    expect(memory.complaints).toEqual([
+      { report_id: REPORT, explanation: "The post still threatens." },
+    ]);
+  });
+});

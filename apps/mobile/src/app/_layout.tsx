@@ -316,6 +316,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "editProfile.title" }) }}
         />
         <Stack.Screen
+          name="report/[post]"
+          options={{ title: intl.formatMessage({ id: "report.title" }) }}
+        />
+        <Stack.Screen
           name="new-story"
           options={{ title: intl.formatMessage({ id: "storyWriter.title" }) }}
         />
@@ -341,6 +345,10 @@ function Routes({
         <Stack.Screen
           name="decisions"
           options={{ title: intl.formatMessage({ id: "statements.title" }) }}
+        />
+        <Stack.Screen
+          name="reports"
+          options={{ title: intl.formatMessage({ id: "reports.title" }) }}
         />
         <Stack.Screen
           name="delete-account"

@@ -1,6 +1,8 @@
 // Network conditions between the page and the hub.
 
 import type { Page, Route } from "@playwright/test";
+import { loadSession, MemorySecretStore, type WhitespaceCrypto } from "@whitespace/crypto";
+import { type Author, authorOf } from "@whitespace/crypto/test-author";
 import { hubRoutes } from "../../hubProxy";
 
 const routes = hubRoutes();
@@ -182,4 +184,39 @@ export function recordHubRequests(page: Page): HubRequest[] {
     });
   });
   return seen;
+}
+
+/**
+ * The account this page's app signed in, as an author in the test's
+ * process: the test reads the account record the app stored in IndexedDB,
+ * so it can sign what the app has no screen for yet, such as a post with
+ * images that the app shows as its own.
+ */
+export async function ownAuthor(
+  page: Page,
+  crypto: WhitespaceCrypto,
+  hub: { readonly hubUrl: string; readonly hubRootKey: string },
+): Promise<Author> {
+  const record = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("whitespace");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const value = await new Promise<unknown>((resolve, reject) => {
+      const request = db.transaction("secrets").objectStore("secrets").get("account");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    if (value instanceof Uint8Array) return [...value];
+    if (value instanceof ArrayBuffer) return [...new Uint8Array(value)];
+    return null;
+  });
+  if (record === null) throw new Error("the app stored no account record");
+  const store = new MemorySecretStore();
+  await store.set("account", new Uint8Array(record));
+  const session = await loadSession(crypto, store, Buffer.from(hub.hubRootKey, "base64url"));
+  if (session === null) throw new Error("the app's account record holds no session");
+  return authorOf(crypto, hub.hubUrl, session);
 }

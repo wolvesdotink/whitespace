@@ -19,6 +19,7 @@ import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
   type AccountApi,
   type CommentsPage,
+  type ComplaintAbout,
   type ComplaintReceived,
   constructText,
   isPostId,
@@ -26,6 +27,7 @@ import {
   type OwnComment,
   type OwnComments,
   type OwnProfile,
+  type OwnReport,
   type PhotoKit,
   type Post,
   type PostComment,
@@ -135,6 +137,8 @@ export type World = {
   statements: Statement[];
   /** The own posts a decision withheld, by post id; one missing here reads as gone. */
   withheld: Map<string, WithheldPost>;
+  /** The own account's reports with their decisions, newest first. */
+  reports: OwnReport[];
 };
 
 export function profileOf(
@@ -225,6 +229,7 @@ export function memoryApi(
     time: world.time ?? 1_800_000_000,
     statements: world.statements ?? [],
     withheld: world.withheld ?? new Map(),
+    reports: world.reports ?? [],
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
@@ -241,7 +246,7 @@ export function memoryApi(
   /** Every request, as `METHOD /path`, in order. */
   const requests: string[] = [];
   /** The body of every complaint the hub received, retries included, in order. */
-  const complaints: { caseId: string; explanation: string }[] = [];
+  const complaints: (ComplaintAbout & { explanation: string })[] = [];
   /** The post ids of every publication the hub received, retries included. */
   const publications: string[] = [];
   const queue: Partial<Record<Method, Queued[]>> = {};
@@ -319,12 +324,26 @@ export function memoryApi(
       const { items, nextCursor } = page(state.statements, cursor);
       return { ok: true, value: { statements: items, nextCursor } };
     },
-    lodgeComplaint: async (caseId, explanation) => {
+    readReports: async (cursor) => {
+      requests.push("GET /moderation/reports");
+      const answer = queued<{ reports: OwnReport[]; nextCursor: string | null }>("readReports");
+      if (answer !== undefined) return answer;
+      const { items, nextCursor } = page(state.reports, cursor);
+      return { ok: true, value: { reports: items, nextCursor } };
+    },
+    lodgeComplaint: async (about, explanation) => {
       requests.push("POST /moderation/complaints");
-      complaints.push({ caseId, explanation });
+      complaints.push({ ...about, explanation });
       const answer = queued<ComplaintReceived>("lodgeComplaint");
       if (answer !== undefined) return answer;
       return { ok: true, value: { complaint_id: "c".repeat(32), received_at: state.time } };
+    },
+    reportPost: async () => {
+      requests.push("POST /moderation/reports");
+      return {
+        ok: true,
+        value: { report_id: "r".repeat(32), received_at: state.time, repeat: false },
+      };
     },
     readWithheldPost: async (postId) => {
       requests.push(`GET /posts/withheld/${postId}`);

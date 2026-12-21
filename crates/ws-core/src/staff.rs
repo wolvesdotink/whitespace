@@ -140,7 +140,8 @@ impl StaffId {
 /// the standing of the key and of the staff member, and the permission
 /// were verified. The type cannot rule out a caller that another verifier
 /// answered, so two things hold it: a boundary test lets only the staff
-/// module implement the verifier and only the hub binary install one, and
+/// module implement the verifier and only the hub and `ws-ops` binaries
+/// install one, and
 /// [`StaffLog::append`] checks under the log's lock that the key and the
 /// staff member are current, that the key belongs to that member, and that
 /// the member holds the action's permission.

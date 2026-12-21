@@ -125,6 +125,12 @@ function SignedInDevice({
           onPress={() => router.push("/decisions")}
           disabled={busy}
         />
+        <Text>{intl.formatMessage({ id: "reports.accountBody" })}</Text>
+        <PillButton
+          label={intl.formatMessage({ id: "reports.link" })}
+          onPress={() => router.push("/reports")}
+          disabled={busy}
+        />
       </Panel>
       <Panel gap="lg">
         <Text variant="title" level={2}>
