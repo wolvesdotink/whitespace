@@ -35,12 +35,20 @@ function decided(change: Record<string, unknown> = {}): Record<string, unknown> 
 }
 
 function said(text: ReturnType<typeof reportText>): string[] {
-  const lines = [
-    ...text.status,
-    ...(text.complaint === null ? [] : [text.complaint]),
-    ...text.redress,
+  const say = (lines: typeof text.status) =>
+    lines.map((line) => intl.formatMessage({ id: line.id }, line.values));
+  const { complaint } = text;
+  return [
+    ...say(text.status),
+    ...(complaint === null
+      ? []
+      : [
+          ...say(complaint.lines),
+          ...(complaint.reasons === null ? [] : [complaint.reasons]),
+          ...say(complaint.after),
+        ]),
+    ...say(text.redress),
   ];
-  return lines.map((line) => intl.formatMessage({ id: line.id }, line.values));
 }
 
 const REDRESS = [en["statements.disputeBody"], en["statements.courts"]];
@@ -49,6 +57,8 @@ const LODGED_SENTENCE = intl.formatMessage(
   { id: "statements.complaintLodged" },
   { date: new Date(LODGED.lodged_at * 1000) },
 );
+const REASONS = "The post does not break the law.";
+const UPHELD = { ...LODGED, state: "decided", outcome: "upheld", decided_at: DECIDED + 2 * 86_400 };
 
 describe("the sentences of a report", () => {
   it.each<[string, Record<string, unknown> | null, string[]]>([
@@ -86,8 +96,32 @@ describe("the sentences of a report", () => {
       ],
     ],
     [
+      "removed, then reversed",
+      decided({ outcome: "removed", ground: "illegal", reversed_at: DECIDED + 86_400 }),
+      [
+        "On January 16, 2027, Whitespace reversed this decision. It no longer applies.",
+        "Whitespace removed the post on January 15, 2027.",
+        en["reports.illegal"],
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+    ],
+    [
+      "decided, with a complaint upheld",
+      decided({ complaint: { ...UPHELD, reasons: REASONS } }),
+      [
+        "On January 15, 2027, Whitespace decided to take no action on the post.",
+        en["reports.byPerson"],
+        "On January 17, 2027, Whitespace looked at your complaint and decided that the decision stands.",
+        REASONS,
+        en["statements.complaintFinal"],
+        ...REDRESS,
+      ],
+    ],
+    [
       "decided, with a newer member that says nothing",
-      decided({ reversed_at: null }),
+      decided({ withdrawn_at: null }),
       [
         "On January 15, 2027, Whitespace decided to take no action on the post.",
         en["reports.byPerson"],
@@ -118,7 +152,7 @@ describe("the sentences of a report", () => {
     ],
     [
       "complaint state",
-      { complaint: { state: "decided" } },
+      { complaint: { state: "withdrawn" } },
       [
         "On January 15, 2027, Whitespace decided to take no action on the post.",
         en["reports.byPerson"],
@@ -126,7 +160,7 @@ describe("the sentences of a report", () => {
     ],
     [
       "member",
-      { reversed_at: DECIDED + 86_400 },
+      { suspended_until: DECIDED + 86_400 },
       [
         "On January 15, 2027, Whitespace decided to take no action on the post.",
         en["reports.byPerson"],
@@ -178,20 +212,25 @@ describe("the page", () => {
     expect(screen.getAllByTestId("report")).toHaveLength(2);
   });
 
-  it("sends a complaint that names the report, and then says it was received", async () => {
-    const memory = memoryApi({ reports: [report(decided())], time: DECIDED + 86_400 });
+  it("sends a complaint that names the report its button names, and then says it was received", async () => {
+    // Two reports of one day, decided at the same time: their buttons differ by the report's time.
+    const older = { ...report(decided(), "4".repeat(32)), received_at: DECIDED - 7200 };
+    const memory = memoryApi({ reports: [report(decided()), older], time: DECIDED + 86_400 });
     await renderScreens(memory.api, { index: () => <ReportsScreen api={memory.api} /> });
-    await fireEvent.press(
-      await screen.findByRole("button", {
-        name: "Complain about this decision of January 15, 2027",
-      }),
-    );
+    const name = (seconds: number) =>
+      intl.formatMessage({ id: "complaint.openNameReport" }, { date: new Date(seconds * 1000) });
+    expect(await screen.findByRole("button", { name: name(DECIDED - 7200) })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: name(DECIDED - 3600) }));
     await fireEvent.changeText(
       screen.getByLabelText(en["complaint.label"]),
       "The post still threatens.",
     );
     await fireEvent.press(screen.getByRole("button", { name: en["complaint.send"] }));
-    expect(await screen.findByTestId("statement-complaint")).toHaveTextContent(LODGED_SENTENCE);
+    const [first] = screen.getAllByTestId("report");
+    if (first === undefined) throw new Error("no report");
+    expect(await within(first).findByTestId("statement-complaint")).toHaveTextContent(
+      LODGED_SENTENCE,
+    );
     expect(memory.complaints).toEqual([
       { report_id: REPORT, explanation: "The post still threatens." },
     ]);

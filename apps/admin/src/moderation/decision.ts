@@ -6,6 +6,7 @@
 
 import {
   type ApiError,
+  type ApiProblem,
   type components,
   knownCode,
   moderationProblemCodes,
@@ -86,6 +87,11 @@ function fits(text: string, max: number): boolean {
   return text.trim() !== "" && [...text].length <= max;
 }
 
+/** Whether `text` keeps the rule of a decision's explanation, which a complaint's reasons share. */
+export function explanationFits(text: string): boolean {
+  return fits(text, EXPLANATION_MAX) && !CONTROL_BUT_LINES.test(text);
+}
+
 /**
  * The body for `draft`, holding only the members its outcome and ground
  * take, since the hub refuses a member that does not belong; or the
@@ -103,9 +109,7 @@ export function bodyOf(
   const lawOk = fits(law, LAW_MAX) && !CONTROL.test(law) && !SEPARATOR.test(law);
   if (outcome === "removed" && ground === "illegal" && !lawOk) fields.push("law");
   if (outcome === "removed" && ground === "guideline" && rule === null) fields.push("rule");
-  if (!fits(explanation, EXPLANATION_MAX) || CONTROL_BUT_LINES.test(explanation)) {
-    fields.push("explanation");
-  }
+  if (!explanationFits(explanation)) fields.push("explanation");
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
   if (outcome === "no_action") return { ok: true, body: { outcome, explanation } };
   if (ground === "illegal") {
@@ -128,15 +132,39 @@ export function questionOf(t: Format, body: NewDecision): string {
   return `${decision} ${t("decide.question_once")}`;
 }
 
-/** What the hub's answer to a decision means for the form. */
-export type Sent =
+/** What the hub's answer to a decision means for its form, whose fields are `F`. */
+export type Sent<F> =
   /** No answer, or one that is not the hub's: the hub may hold the decision, so a retry sends the same body. */
   | { readonly kind: "lost" }
-  /** `case_closed`: another moderator decided first, or this one decided otherwise before. */
-  | { readonly kind: "closed" }
+  /** Decided before: by another moderator, or by this one otherwise. */
+  | { readonly kind: "first" }
   /** `invalid_decision` with a pointer the form has a field for. */
-  | { readonly kind: "field"; readonly field: Field }
+  | { readonly kind: "field"; readonly field: F }
   | { readonly kind: "refused"; readonly refusal: Refusal };
+
+/**
+ * The meaning of `error` for a decision, given what `own` makes of the
+ * hub's problems that are particular to the route.
+ */
+export function sentWith<F>(
+  error: ApiError,
+  own: (problem: ApiProblem) => Sent<F> | null,
+): Sent<F> {
+  // An answer that is no problem document of the hub (a gateway's timeout
+  // page, a body that does not parse) says nothing of whether the hub
+  // recorded the decision, so it counts as lost, as no answer does. So
+  // does a server error with no code this mapping knows, such as the hub's
+  // own timeout, which can come after the decision was recorded.
+  if (error.kind === "network" || error.kind === "response") return { kind: "lost" };
+  if (error.kind === "problem") {
+    const meant = own(error);
+    if (meant !== null) return meant;
+    if (knownCode(error, moderationProblemCodes) === null && error.status >= 500) {
+      return { kind: "lost" };
+    }
+  }
+  return { kind: "refused", refusal: refusalOf(error) };
+}
 
 const POINTERS = new Map<string | null, Field>([
   ["/explanation", "explanation"],
@@ -146,35 +174,14 @@ const POINTERS = new Map<string | null, Field>([
   ["/delist_media", "delist_media"],
 ]);
 
-export function sentOf(error: ApiError): Sent {
-  // An answer that is no problem document of the hub (a gateway's timeout
-  // page, a body that does not parse) says nothing of whether the hub
-  // recorded the decision, so it counts as lost, as no answer does. So
-  // does a server error with no code this mapping knows, such as the hub's
-  // own timeout, which can come after the decision was recorded.
-  if (error.kind === "network" || error.kind === "response") return { kind: "lost" };
-  if (error.kind === "problem") {
-    switch (knownCode(error, moderationProblemCodes)) {
-      case "case_closed":
-        return { kind: "closed" };
-      case "invalid_decision": {
-        const field = POINTERS.get(error.read().pointer);
-        if (field !== undefined) return { kind: "field", field };
-        break;
-      }
-      case "malformed":
-      case "invalid_report":
-      case "invalid_cursor":
-      case "post_not_found":
-      case "case_not_found":
-      case "account_deleted":
-        break;
-      case null:
-        if (error.status >= 500) return { kind: "lost" };
-        break;
-    }
-  }
-  return { kind: "refused", refusal: refusalOf(error) };
+/** What the hub's answer to a case's decision means. `case_closed` is a decision made first. */
+export function sentOf(error: ApiError): Sent<Field> {
+  return sentWith(error, (problem) => {
+    if (problem.is("case_closed")) return { kind: "first" };
+    if (!problem.is("invalid_decision")) return null;
+    const field = POINTERS.get(problem.read().pointer);
+    return field === undefined ? null : { kind: "field", field };
+  });
 }
 
 /**

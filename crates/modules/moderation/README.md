@@ -102,7 +102,7 @@ An entry holds nothing else: not the post's author, which the report did not nam
 
 One open case holds at most one report of an account, so each report lists with the decision of its own case: a report of the same post after a decision opens a new case and gets that case's decision, and a decision reaches every reporter of its case, each on their own report. A removal of a post that was gone before the decision is told as `removed`, since that was the decision on the report. Reading writes nothing: no staff log entry, no record that the reporter looked.
 
-What article 16(5) still lacks: no client shows the list yet, and nothing tells the reporter that a decision arrived. A client that shows a decided report has to name out-of-court settlement and the courts itself, as for a statement.
+What article 16(5) still lacks: nothing tells the reporter that a decision arrived. The phone app shows the list on its page "Your reports", which the reporter has to open. A client that shows a decided report has to name out-of-court settlement and the courts itself, as for a statement, and the app does.
 
 ## Complaints
 

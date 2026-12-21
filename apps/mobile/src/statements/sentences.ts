@@ -24,7 +24,7 @@ export type StatementText = {
   /** What started the case, whether automated means were used, and the media. */
   readonly facts: readonly Line[];
   /** Where a complaint to the platform stands, or null for a state without words. */
-  readonly complaint: Line | null;
+  readonly complaint: ComplaintText | null;
   /** The ways to contest the decision outside the platform. */
   readonly redress: readonly Line[];
   /** False when a value has no words in this version, which then says so. */
@@ -82,31 +82,106 @@ export function dateOf(seconds: number): Date {
   return new Date(seconds * 1000);
 }
 
+/** Where a complaint to the platform stands, in words. */
+export type ComplaintText = {
+  readonly lines: readonly Line[];
+  /**
+   * The moderator's reasons for a decided complaint, plain text exactly as
+   * written, shown after the first line; null for any other state.
+   */
+  readonly reasons: string | null;
+  /** Said after the reasons. */
+  readonly after: readonly Line[];
+};
+
 /**
  * Where a complaint to the platform stands, in the words section 8.2 of
  * the moderation protocol allows: no last day, no promise of when or how
- * it is decided. Null for a state this version has no words for. The one
- * place for these words, for the author and the reporter alike.
+ * it is decided; once decided, the outcome, the reasons and that the
+ * decision of the complaint is final, never a second complaint and never
+ * automated means. Null for a state or an outcome this version has no
+ * words for. The one place for these words, for the author and the
+ * reporter alike.
  */
-export function complaintLine(complaint: ComplaintState): Line | null {
-  // Read as a string: a newer hub may send a state the generated types do not name.
-  const state: string = complaint.state;
-  if (complaint.state === "lodged") {
-    return { id: "statements.complaintLodged", values: { date: dateOf(complaint.lodged_at) } };
+export function complaintText(complaint: ComplaintState): ComplaintText | null {
+  const only = (line: Line): ComplaintText => ({ lines: [line], reasons: null, after: [] });
+  // A newer hub may send a state the generated types do not name: it falls through.
+  switch (complaint.state) {
+    case "possible":
+      return only({ id: "statements.complaintPossible" });
+    case "lodged":
+      return only({
+        id: "statements.complaintLodged",
+        values: { date: dateOf(complaint.lodged_at) },
+      });
+    case "decided": {
+      const outcome: string = complaint.outcome;
+      const id: MessageId | null =
+        outcome === "upheld"
+          ? "statements.complaintUpheld"
+          : outcome === "reversed"
+            ? "statements.complaintReversed"
+            : null;
+      if (id === null) return null;
+      return {
+        lines: [{ id, values: { date: dateOf(complaint.decided_at) } }],
+        reasons: complaint.reasons,
+        after: [{ id: "statements.complaintFinal" }],
+      };
+    }
   }
-  return state === "possible" ? { id: "statements.complaintPossible" } : null;
+  return null;
 }
+
+/**
+ * Whether every member of `record` is one this version has words for, or
+ * null or false, which say nothing happened. A member a newer hub adds,
+ * such as the one that said a decision was reversed, may change what the
+ * others mean, so a text with another member says it is not whole.
+ */
+export function onlyKnownMembers(record: object, known: ReadonlySet<string>): boolean {
+  return Object.entries(record).every(
+    ([member, value]) => known.has(member) || value === null || value === false,
+  );
+}
+
+/** The members of a statement this version has words for (section 6). */
+const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
+  "case_id",
+  "content",
+  "outcome",
+  "reach",
+  "ends_at",
+  "decided_at",
+  "started_by",
+  "automated",
+  "ground",
+  "law",
+  "rule",
+  "explanation",
+  "media_delisted",
+  "complaint",
+  "reversed_at",
+]);
 
 /**
  * The sentences of `statement`. A value without words leaves its sentence
  * out and marks the text incomplete; it never stands for another value.
+ *
+ * A reversed removal (section 6, `reversed_at`) says first that it was
+ * reversed and no longer applies, and that the post is back unless its
+ * author deleted it meanwhile, which the read does not tell. Then it says
+ * what the decision was: what stays true keeps its words, its reach turns
+ * to the past, and its duration goes, since the reversal ended it. Photos
+ * a removal delisted stay off, and the text says so.
  */
 export function statementText(statement: Statement): StatementText {
   // Read as strings: a newer hub may send what the generated types do not name.
   const reach: string = statement.reach;
   const ground: string = statement.ground;
   const startedBy: string = statement.started_by;
-  const known: boolean[] = [];
+  const reversedAt = statement.reversed_at ?? null;
+  const known: boolean[] = [onlyKnownMembers(statement, STATEMENT_MEMBERS)];
   const decision: Line[] = [];
   const removal = removedPost(statement);
   known.push(removal);
@@ -116,15 +191,25 @@ export function statementText(statement: Statement): StatementText {
   // Every other sentence of the decision speaks of a removed post, so none
   // of them stands for another content or another outcome.
   if (removal) {
+    if (reversedAt !== null) {
+      decision.push({ id: "statements.reversed", values: { date: dateOf(reversedAt) } });
+      decision.push({ id: "statements.reversedPost" });
+    }
     decision.push({ id: "statements.removed", values: { date: dateOf(statement.decided_at) } });
     known.push(reach === "platform");
-    if (reach === "platform") decision.push({ id: "statements.reachPlatform" });
+    if (reach === "platform") {
+      decision.push({
+        id: reversedAt === null ? "statements.reachPlatform" : "statements.reachPlatformWas",
+      });
+    }
     const ends = statement.ends_at ?? null;
-    decision.push(
-      ends === null
-        ? { id: "statements.noEnd" }
-        : { id: "statements.endsAt", values: { date: dateOf(ends) } },
-    );
+    if (reversedAt === null) {
+      decision.push(
+        ends === null
+          ? { id: "statements.noEnd" }
+          : { id: "statements.endsAt", values: { date: dateOf(ends) } },
+      );
+    }
     const law = statement.law ?? null;
     const rule: string | null = statement.rule ?? null;
     if (ground === "illegal" && law !== null) {
@@ -138,8 +223,11 @@ export function statementText(statement: Statement): StatementText {
     facts.push({
       id: statement.media_delisted ? "statements.mediaDelisted" : "statements.mediaKept",
     });
+    if (statement.media_delisted && reversedAt !== null) {
+      facts.push({ id: "statements.reversedMediaStaysOff" });
+    }
   }
-  const complaint = complaintLine(statement.complaint);
+  const complaint = complaintText(statement.complaint);
   known.push(complaint !== null);
   return {
     decision,

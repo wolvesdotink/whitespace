@@ -111,7 +111,7 @@ test("a reporter reads what became of their report, with the redress, and compla
   await expectAccessible(page, "reports");
 
   // The complaint, with the hub's answer held: the button says so and is off.
-  await entry.getByRole("button", { name: new RegExp(`^${text("complaint.open")} of `) }).click();
+  await entry.getByRole("button", { name: new RegExp(`^${text("complaint.open")} `) }).click();
   await entry.getByLabel(text("complaint.label")).fill(REASONS);
   let arrived = () => {};
   const held = new Promise<void>((resolve) => {

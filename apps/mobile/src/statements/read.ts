@@ -14,7 +14,11 @@ export type PostOfStatement =
   /** The hub no longer serves it, or has no route for it. The statement stands. */
   | { readonly kind: "gone" }
   | { readonly kind: "failed"; readonly problem: Problem }
-  /** The statement names content of a kind this version cannot read. */
+  /**
+   * Nothing to read: the statement names content of a kind this version
+   * cannot read, or a removal that was reversed, whose post the hub no
+   * longer serves as withheld (moderation protocol section 8.4).
+   */
   | { readonly kind: "none" };
 
 export type StatementEntry = {
@@ -32,7 +36,8 @@ export type StatementEntry = {
 const READS_AT_ONCE = 4;
 
 function postIdOf(statement: Statement): string | null {
-  return removedPost(statement) ? statement.content.post_id : null;
+  const withheld = removedPost(statement) && (statement.reversed_at ?? null) === null;
+  return withheld ? statement.content.post_id : null;
 }
 
 /** Reads one page of statements, then the post of each, a few at once. */

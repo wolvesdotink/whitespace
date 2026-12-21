@@ -64,20 +64,28 @@ export function postNotice(
   }
 }
 
+/** Whether a complaint reversed the case's decision. */
+export function reversedOf(view: CaseView): boolean {
+  return view.complaints.some((complaint) => complaint.decision?.outcome === "reversed");
+}
+
 /**
  * What a decision did beyond what the moderator gave, for a removal: that
- * it withholds the post and orders its media delisted, or, for a removal
- * of a post already gone (`withheld` false), that it withheld and delisted
- * nothing, whatever it chose.
+ * it withholds the post, or that a complaint reversed it (`reversed`), and
+ * that it orders its media delisted, which a reversal leaves; or, for a
+ * removal of a post already gone (`withheld` false), that it withheld and
+ * delisted nothing, whatever it chose.
  */
 export function decisionNotes(
   decision: Decision,
+  reversed: boolean,
 ): readonly (readonly [AdminMessageId, Record<string, string>?])[] {
   if (outcomeOf(decision) !== "removed") return [];
   if (!decision.withheld) {
     return [["case.not_withheld", { delist: decision.delist_media ? "yes" : "no" }]];
   }
-  return decision.delist_media ? [["case.withheld"], ["case.delist_media"]] : [["case.withheld"]];
+  const withheld: AdminMessageId = reversed ? "case.reversed" : "case.withheld";
+  return decision.delist_media ? [[withheld], ["case.delist_media"]] : [[withheld]];
 }
 
 function outcomeOf(decision: Decision | null): string | null {
