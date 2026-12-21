@@ -1,0 +1,674 @@
+//! [`Hetzner`]: reads which servers a Hetzner Cloud project has, through
+//! `GET /v1/servers` of the Cloud API, and answers them as [`Server`]s.
+//!
+//! # What leaves the service
+//!
+//! One `GET {base}/servers?sort=id:asc&page={n}&per_page=50` per page, on a new
+//! connection, with the [`Token`] in the `Authorization` header and nothing
+//! else of ours. The client follows no redirect, so the token reaches only
+//! the host of the base it was built with. With an `https` base it speaks
+//! TLS 1.3 only, checks the certificate against the system's roots, and
+//! offers the hybrid key exchange X25519MLKEM768 first. The provider's
+//! server picks the group.
+//!
+//! # What counts as an answer
+//!
+//! The answer is bytes from strangers. Only a `200` whose body of at most
+//! [`MAX_PAGE_LEN`] bytes holds the fields [`Server`] has, with numbers in
+//! range, counts; unknown fields are ignored and an unknown status becomes
+//! [`Status::Unrecognised`]. Everything else is an [`Error`] from a closed
+//! set, so nothing the provider wrote reaches an error or a log line. The
+//! crate logs nothing.
+
+// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic, cast or call in the lists of clippy.toml may panic or
+// wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
+// "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::num::NonZeroU64;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Empty, Limited};
+use hyper::header::{self, HeaderMap, HeaderValue};
+use hyper::{Request, Uri};
+use hyper_util::rt::TokioIo;
+use rustls::pki_types::ServerName;
+use serde::Deserialize;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+use tokio::time::timeout;
+use tokio_rustls::TlsConnector;
+
+/// The Cloud API that [`Hetzner::new`] asks.
+pub const API: &str = "https://api.hetzner.cloud/v1";
+
+/// The largest page body the client reads. The API reference's example of
+/// one server, with every documented field, takes 2.8 KB; with prices for
+/// six locations and a few labels a server stays under 8 KB, so a full page
+/// of 50 servers, the most `per_page` allows, stays under 400 KB.
+pub const MAX_PAGE_LEN: usize = 1024 * 1024;
+
+/// The most pages the client asks for: 1000 servers, over a hundred times
+/// the largest pools `infra/variables.tf` allows. A provider that answers
+/// "next" past it gets [`Error::TooManyPages`].
+pub const MAX_PAGES: u32 = 20;
+
+/// Servers per page: the most the API allows (`per_page`, at most 50).
+const PER_PAGE: u32 = 50;
+
+/// The time limit on the TCP connection, and again on the TLS handshake.
+/// Both take well under a second to a server in the same region.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The time limit on the whole call, every page included: an operator
+/// waits on a screen for the answer, and gets an error instead.
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Bounds far above any cloud server type Hetzner sells, which has tens of
+/// cores and hundreds of GB. A value past one is a broken answer.
+const MAX_CORES: u16 = 1024;
+const MAX_MEMORY_GB: f64 = 65_536.0;
+const MAX_DISK_GB: u32 = 1_000_000;
+
+/// The API token of a Hetzner Cloud project. It never prints: its `Debug`
+/// says `Token(<redacted>)`, and it has no `Display`.
+pub struct Token(HeaderValue);
+
+impl Token {
+    /// The token `secret`, to send as a bearer token.
+    ///
+    /// # Errors
+    ///
+    /// [`SetupError::Token`] if `secret` is empty or holds a character an
+    /// HTTP header cannot carry. The error does not hold the token.
+    pub fn new(secret: &str) -> Result<Self, SetupError> {
+        if secret.is_empty() {
+            return Err(SetupError::Token);
+        }
+        let mut value =
+            HeaderValue::try_from(format!("Bearer {secret}")).map_err(|_| SetupError::Token)?;
+        // hyper's HPACK encoder would not index it; HTTP/1.1 sends it as is.
+        value.set_sensitive(true);
+        Ok(Self(value))
+    }
+}
+
+impl fmt::Debug for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Token(<redacted>)")
+    }
+}
+
+/// A setting the client cannot use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SetupError {
+    /// The base is not usable.
+    #[error(
+        "the base is not an https URL with a host and no user, query or fragment, \
+         or an http URL to 127.0.0.1 or [::1]"
+    )]
+    Base,
+    /// The token is empty or cannot go in a header.
+    #[error("the token is empty or holds a character an HTTP header cannot carry")]
+    Token,
+    /// The system holds no certificate root the client can read.
+    #[error("the system holds no certificate root that can be read")]
+    NoRoots,
+    /// TLS cannot be set up with the crypto provider.
+    #[error("TLS 1.3 cannot be set up")]
+    Tls,
+}
+
+/// Why the client has no list of servers. Each is a fixed sentence: no
+/// error holds a word of the provider's body or the token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    /// The provider refused the token (401).
+    #[error("Hetzner refused the API token")]
+    TokenRefused,
+    /// The token may not read servers (403).
+    #[error("the API token may not read the servers")]
+    Forbidden,
+    /// The project used up its requests (429).
+    #[error("Hetzner's rate limit is reached")]
+    RateLimited {
+        /// When the provider says its limit is full again
+        /// (`RateLimit-Reset`), if it named a time that can be read and
+        /// that is at most an hour after the system clock's time.
+        reset: Option<OffsetDateTime>,
+    },
+    /// The provider cannot be reached, broke off, or answered that it is
+    /// down or in maintenance (5xx, or 403 with the code `maintenance`).
+    #[error("Hetzner cannot be reached or is unavailable")]
+    Unavailable,
+    /// The connection or the whole call took too long.
+    #[error("Hetzner did not answer in time")]
+    TimedOut,
+    /// The TLS handshake failed or the certificate was refused.
+    #[error("no trusted connection to Hetzner could be set up")]
+    Tls,
+    /// A page is larger than [`MAX_PAGE_LEN`].
+    #[error("a page of Hetzner's answer is too large")]
+    TooLarge,
+    /// The provider answered "next" past [`MAX_PAGES`].
+    #[error("Hetzner's answer has more pages than the client reads")]
+    TooManyPages,
+    /// The list changed between two pages: a page starts at or below the
+    /// last id of the page before, or the count of servers differs from
+    /// page to page or from the list. Reading again is the answer. Ids out
+    /// of order within one page are [`Error::Malformed`]: one page is one
+    /// read, and reading again does not help.
+    #[error("the list of servers changed while it was read")]
+    Changed,
+    /// The answer is not what the API documents, or holds a number out of
+    /// range.
+    #[error("Hetzner's answer is not what its API documents")]
+    Malformed,
+    /// Another status, a redirect included.
+    #[error("Hetzner answered with the unexpected status {0}")]
+    UnexpectedStatus(u16),
+}
+
+/// What runs at the provider, as the operators' first view needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Server {
+    /// The provider's id of the server.
+    pub id: NonZeroU64,
+    /// Its name, unique in the project.
+    pub name: String,
+    /// What it is doing.
+    pub status: Status,
+    /// Its type, which says what it has.
+    pub server_type: ServerType,
+    /// Where it runs.
+    pub location: Location,
+    /// When it was created.
+    pub created: OffsetDateTime,
+    /// Its labels. `infra/servers.tf` sets `service` and `role`. Keys and
+    /// values are text from strangers, bounded only by [`MAX_PAGE_LEN`]:
+    /// the screen that shows them escapes and shortens them.
+    pub labels: BTreeMap<String, String>,
+}
+
+/// The status of a server, by the API's list, and one for a status this
+/// version does not know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// `running`.
+    Running,
+    /// `initializing`.
+    Initializing,
+    /// `starting`.
+    Starting,
+    /// `stopping`.
+    Stopping,
+    /// `off`.
+    Off,
+    /// `deleting`.
+    Deleting,
+    /// `migrating`.
+    Migrating,
+    /// `rebuilding`.
+    Rebuilding,
+    /// `unknown`: the provider does not know.
+    Unknown,
+    /// A status the API reference did not list when this version was made.
+    Unrecognised,
+}
+
+/// A server type and what a server of it has.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServerType {
+    /// Its name, such as `cpx22`.
+    pub name: String,
+    /// CPU cores.
+    pub cores: u16,
+    /// Memory in GB, as the API gives it: a number that need not be whole.
+    pub memory_gb: f64,
+    /// Disk in GB.
+    pub disk_gb: u32,
+}
+
+/// A location of the provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    /// Its name, such as `fsn1`.
+    pub name: String,
+    /// Its country, as an ISO 3166-1 alpha-2 code.
+    pub country: String,
+}
+
+/// Reads the servers of one project.
+pub struct Hetzner {
+    /// The host to connect to, an IPv6 address without brackets.
+    host: String,
+    port: u16,
+    /// The `Host` header: the base's authority.
+    authority: String,
+    /// The base's path, without a trailing slash.
+    prefix: String,
+    token: Token,
+    /// `None` only for a loopback `http` base.
+    tls: Option<(TlsConnector, ServerName<'static>)>,
+}
+
+impl Hetzner {
+    /// A client for the Cloud API at [`API`].
+    ///
+    /// # Errors
+    ///
+    /// [`SetupError::NoRoots`] or [`SetupError::Tls`], as for
+    /// [`Hetzner::with_base`].
+    pub fn new(token: Token) -> Result<Self, SetupError> {
+        Self::with_base(API, token)
+    }
+
+    /// A client for the API at `base`: an `https` URL, or an `http` URL to
+    /// 127.0.0.1 or `[::1]`, for tests. The token travels in clear only
+    /// where it never leaves the machine; a name such as `localhost` could
+    /// resolve elsewhere, so it needs `https`.
+    ///
+    /// # Errors
+    ///
+    /// [`SetupError::Base`] if `base` is neither, or names a user, a query,
+    /// a fragment or a port that cannot be read. For an `https` base,
+    /// [`SetupError::NoRoots`] if the system holds no certificate root, and
+    /// [`SetupError::Tls`] if the crypto provider cannot set up TLS 1.3.
+    pub fn with_base(base: &str, token: Token) -> Result<Self, SetupError> {
+        let uri: Uri = base.parse().map_err(|_| SetupError::Base)?;
+        let authority = uri.authority().ok_or(SetupError::Base)?;
+        let host = authority.host();
+        // `Uri` drops a fragment without a word, and gives no port for one
+        // it cannot read.
+        let unread_port = authority.port().is_none() && authority.as_str() != host;
+        if uri.query().is_some()
+            || base.contains('#')
+            || authority.as_str().contains('@')
+            || unread_port
+        {
+            return Err(SetupError::Base);
+        }
+        let bare_host = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_owned();
+        let (tls, default_port) = match uri.scheme_str() {
+            Some("https") => {
+                let name = ServerName::try_from(bare_host.clone()).map_err(|_| SetupError::Base)?;
+                (Some((connector()?, name)), 443)
+            }
+            Some("http") if matches!(host, "127.0.0.1" | "[::1]") => (None, 80),
+            _ => return Err(SetupError::Base),
+        };
+        Ok(Self {
+            host: bare_host,
+            port: authority.port_u16().unwrap_or(default_port),
+            authority: authority.as_str().to_owned(),
+            prefix: uri.path().trim_end_matches('/').to_owned(),
+            token,
+            tls,
+        })
+    }
+
+    /// The servers of the project, by rising id, page by page.
+    ///
+    /// The API keeps no snapshot between pages, so the client checks that
+    /// the pages fit together: ids rise strictly from page to page, and
+    /// every page that gives `total_entries` gives the same number, which
+    /// is the length of the list. A list that fails either check is
+    /// [`Error::Changed`], and the caller may read again.
+    ///
+    /// What still slips through, with more than one page: a server deleted
+    /// and another created between the reads of two pages leave the total
+    /// as it was, and a server can be missing from the list. The API also
+    /// allows a page to give no `total_entries`; such a page checks
+    /// nothing, so a server deleted before the first page that gives the
+    /// total can be missing too. The API offers no way to close either. A
+    /// project that fits on one page is read in one answer and is not
+    /// affected.
+    ///
+    /// # Errors
+    ///
+    /// An [`Error`] if any page fails or the pages do not fit together; no
+    /// part of a list is returned.
+    pub async fn servers(&self) -> Result<Vec<Server>, Error> {
+        let pages = async {
+            let mut servers: Vec<Server> = Vec::new();
+            let mut total = None;
+            let mut page = 1;
+            loop {
+                let found = self.page(page).await?;
+                for server in found.servers {
+                    if servers.last().is_some_and(|last| server.id <= last.id) {
+                        return Err(Error::Changed);
+                    }
+                    servers.push(server);
+                }
+                if let Some(count) = found.total {
+                    if total.is_some_and(|t| t != count) {
+                        return Err(Error::Changed);
+                    }
+                    total = Some(count);
+                }
+                match found.next {
+                    None if total.is_some_and(|t| u64::try_from(servers.len()) != Ok(t)) => {
+                        return Err(Error::Changed);
+                    }
+                    None => return Ok(servers),
+                    Some(_) if page >= MAX_PAGES => return Err(Error::TooManyPages),
+                    Some(next) => page = next,
+                }
+            }
+        };
+        timeout(CALL_TIMEOUT, pages)
+            .await
+            .unwrap_or(Err(Error::TimedOut))
+    }
+
+    /// Page `page`.
+    async fn page(&self, page: u32) -> Result<Found, Error> {
+        let tcp = timeout(
+            CONNECT_TIMEOUT,
+            TcpStream::connect((self.host.as_str(), self.port)),
+        )
+        .await
+        .map_err(|_| Error::TimedOut)?
+        .map_err(|_| Error::Unavailable)?;
+        let (status, headers, body) = match &self.tls {
+            None => self.get(tcp, page).await?,
+            Some((connector, name)) => {
+                let stream = timeout(CONNECT_TIMEOUT, connector.connect(name.clone(), tcp))
+                    .await
+                    .map_err(|_| Error::TimedOut)?
+                    .map_err(|_| Error::Tls)?;
+                self.get(stream, page).await?
+            }
+        };
+        match status {
+            200 => parse_page(&body, page),
+            401 => Err(Error::TokenRefused),
+            403 if in_maintenance(&body) => Err(Error::Unavailable),
+            403 => Err(Error::Forbidden),
+            429 => Err(Error::RateLimited {
+                reset: rate_limit_reset(&headers),
+            }),
+            500 | 502 | 503 | 504 => Err(Error::Unavailable),
+            other => Err(Error::UnexpectedStatus(other)),
+        }
+    }
+
+    /// One request over `stream`: the status, the headers and the body,
+    /// read up to [`MAX_PAGE_LEN`].
+    async fn get<S>(&self, stream: S, page: u32) -> Result<(u16, HeaderMap, Bytes), Error>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        // The driver ends with this future, whatever ends it.
+        let _driver = AbortOnDrop(tokio::spawn(connection));
+        let request = Request::get(format!(
+            "{}/servers?sort=id:asc&page={page}&per_page={PER_PAGE}",
+            self.prefix
+        ))
+        .header(header::HOST, self.authority.as_str())
+        .header(header::ACCEPT, "application/json")
+        .header(header::USER_AGENT, "ws-hetzner")
+        .header(header::AUTHORIZATION, self.token.0.clone())
+        .body(Empty::<Bytes>::new())
+        .map_err(|_| Error::Malformed)?;
+        let response = sender
+            .send_request(request)
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        let status = response.status().as_u16();
+        let (parts, body) = response.into_parts();
+        let body = Limited::new(body, MAX_PAGE_LEN)
+            .collect()
+            .await
+            .map_err(|e| {
+                if e.is::<http_body_util::LengthLimitError>() {
+                    Error::TooLarge
+                } else {
+                    Error::Unavailable
+                }
+            })?
+            .to_bytes();
+        Ok((status, parts.headers, body))
+    }
+}
+
+impl fmt::Debug for Hetzner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Hetzner")
+            .field("authority", &self.authority)
+            .field("prefix", &self.prefix)
+            .field("token", &self.token)
+            .field("tls", &self.tls.is_some())
+            .finish()
+    }
+}
+
+/// TLS 1.3 with aws-lc-rs, against the system's roots. rustls's
+/// `prefer-post-quantum` feature puts X25519MLKEM768 first.
+fn connector() -> Result<TlsConnector, SetupError> {
+    let mut roots = rustls::RootCertStore::empty();
+    let (added, _unreadable) =
+        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    if added == 0 {
+        return Err(SetupError::NoRoots);
+    }
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .map_err(|_| SetupError::Tls)?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    Ok(TlsConnector::from(Arc::new(config)))
+}
+
+/// The fields of a page the client reads; serde ignores the others.
+#[derive(Deserialize)]
+struct Page {
+    servers: Vec<WireServer>,
+    meta: Meta,
+}
+
+#[derive(Deserialize)]
+struct Meta {
+    pagination: Pagination,
+}
+
+#[derive(Deserialize)]
+struct Pagination {
+    page: u32,
+    next_page: Option<u32>,
+    total_entries: Option<u64>,
+}
+
+/// A page, read and checked on its own.
+struct Found {
+    servers: Vec<Server>,
+    /// The number of the next page, if any.
+    next: Option<u32>,
+    /// `total_entries`, if the provider gave it.
+    total: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct WireServer {
+    id: NonZeroU64,
+    name: String,
+    status: String,
+    created: String,
+    server_type: WireType,
+    location: WireLocation,
+    labels: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct WireType {
+    name: String,
+    // The API documents these as numbers, not integers.
+    cores: serde_json::Number,
+    memory: f64,
+    disk: serde_json::Number,
+}
+
+#[derive(Deserialize)]
+struct WireLocation {
+    name: String,
+    country: String,
+}
+
+/// Page `page`. The next page must be the one after, so a provider cannot
+/// send the client back or keep it on one page. The ids must rise strictly,
+/// as the order the client asks for gives them.
+fn parse_page(body: &[u8], page: u32) -> Result<Found, Error> {
+    let parsed: Page = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
+    let after = page.checked_add(1);
+    if parsed.meta.pagination.page != page
+        || parsed
+            .meta
+            .pagination
+            .next_page
+            .is_some_and(|n| Some(n) != after)
+    {
+        return Err(Error::Malformed);
+    }
+    let servers = parsed
+        .servers
+        .into_iter()
+        .map(server)
+        .collect::<Option<Vec<_>>>()
+        .ok_or(Error::Malformed)?;
+    if servers
+        .iter()
+        .zip(servers.iter().skip(1))
+        .any(|(before, after)| after.id <= before.id)
+    {
+        return Err(Error::Malformed);
+    }
+    Ok(Found {
+        servers,
+        next: parsed.meta.pagination.next_page,
+        total: parsed.meta.pagination.total_entries,
+    })
+}
+
+/// A server of ours from the wire, if its numbers and time are in range.
+fn server(wire: WireServer) -> Option<Server> {
+    let cores = wire.server_type.cores.as_u64()?;
+    let cores = u16::try_from(cores)
+        .ok()
+        .filter(|c| (1..=MAX_CORES).contains(c))?;
+    let disk_gb = u32::try_from(wire.server_type.disk.as_u64()?)
+        .ok()
+        .filter(|d| (1..=MAX_DISK_GB).contains(d))?;
+    let memory_gb = wire.server_type.memory;
+    if !(f64::MIN_POSITIVE..=MAX_MEMORY_GB).contains(&memory_gb) {
+        return None;
+    }
+    Some(Server {
+        id: wire.id,
+        name: wire.name,
+        status: status(&wire.status),
+        server_type: ServerType {
+            name: wire.server_type.name,
+            cores,
+            memory_gb,
+            disk_gb,
+        },
+        location: Location {
+            name: wire.location.name,
+            country: wire.location.country,
+        },
+        created: OffsetDateTime::parse(&wire.created, &Rfc3339).ok()?,
+        labels: wire.labels,
+    })
+}
+
+fn status(wire: &str) -> Status {
+    match wire {
+        "running" => Status::Running,
+        "initializing" => Status::Initializing,
+        "starting" => Status::Starting,
+        "stopping" => Status::Stopping,
+        "off" => Status::Off,
+        "deleting" => Status::Deleting,
+        "migrating" => Status::Migrating,
+        "rebuilding" => Status::Rebuilding,
+        "unknown" => Status::Unknown,
+        _ => Status::Unrecognised,
+    }
+}
+
+/// Whether an error body is `{"error": {"code": "maintenance", ...}}`.
+fn in_maintenance(body: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Body {
+        error: Code,
+    }
+    #[derive(Deserialize)]
+    struct Code {
+        code: String,
+    }
+    serde_json::from_slice::<Body>(body).is_ok_and(|b| b.error.code == "maintenance")
+}
+
+/// The furthest ahead, in seconds, a reset time the client hands on may
+/// lie. The API's budget is a number of requests per hour that refills
+/// evenly, so it is full again within an hour; a later time is not one a
+/// screen should show.
+const MAX_RESET_AHEAD: i64 = 3600;
+
+/// The time `RateLimit-Reset` names, a UNIX time in seconds, if it is at
+/// most [`MAX_RESET_AHEAD`] after the system clock's time.
+fn rate_limit_reset(headers: &HeaderMap) -> Option<OffsetDateTime> {
+    let seconds: i64 = headers
+        .get("ratelimit-reset")?
+        .to_str()
+        .ok()?
+        .parse()
+        .ok()?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    if seconds > i64::try_from(now).ok()?.checked_add(MAX_RESET_AHEAD)? {
+        return None;
+    }
+    OffsetDateTime::from_unix_timestamp(seconds).ok()
+}
+
+/// Aborts a task when dropped. A dropped [`tokio::task::JoinHandle`]
+/// detaches its task instead.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
