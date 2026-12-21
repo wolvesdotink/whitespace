@@ -127,7 +127,7 @@ test("the author reads why a moderator removed their post, with the redress and 
   const statement = page.getByTestId("statement");
   await expect(statement.getByText(BODY, { exact: true })).toBeVisible();
   for (const sentence of [
-    text("statements.illegal", { law: isolated(LAW) }),
+    text("statements.illegal", { law: isolated(LAW), content: "post" }),
     EXPLANATION,
     text("statements.startedByReport"),
     text("statements.complaintPossible"),
@@ -231,8 +231,8 @@ test("the author reads why a moderator removed their post, with the redress and 
   await page.getByRole("button", { name: text("statements.link") }).click();
   for (const sentence of [
     onDay("statements.reversed", reversal.decided_at),
-    text("statements.reversedPost"),
-    text("statements.illegal", { law: isolated(LAW) }),
+    text("statements.reversedPost", { content: "post" }),
+    text("statements.illegal", { law: isolated(LAW), content: "post" }),
     onDay("statements.complaintReversed", reversal.decided_at),
     REVERSAL,
     text("statements.complaintFinal"),
