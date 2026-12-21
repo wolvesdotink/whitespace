@@ -15,10 +15,20 @@ const en = MESSAGES.en;
 const DECIDED = 1_800_000_000;
 const REPORT = "3".repeat(32);
 const POST = `01${"1".repeat(64)}`;
+const COMMENT = `01${"2".repeat(64)}`;
 const intl = createIntl({ locale: "en", messages: en });
 
-function report(decision: Record<string, unknown> | null, id = REPORT): OwnReport {
-  const base: OwnReport = { report_id: id, received_at: DECIDED - 3600, post_id: POST };
+function report(
+  decision: Record<string, unknown> | null,
+  id = REPORT,
+  comment?: string,
+): OwnReport {
+  const base: OwnReport = {
+    report_id: id,
+    received_at: DECIDED - 3600,
+    post_id: POST,
+    ...(comment !== undefined && { comment_id: comment }),
+  };
   // A newer hub's values, which the generated types do not name.
   return Object.assign(base, { decision });
 }
@@ -75,8 +85,19 @@ const NO_ACTION = [
 ];
 
 describe("the sentences of a report", () => {
-  it.each<[string, Record<string, unknown> | null, string[]]>([
+  it.each<[string, Record<string, unknown> | null, string[], string?]>([
     ["open", null, [en["reports.open"]]],
+    [
+      "of a comment, decided with no action",
+      decided(),
+      [
+        "On January 15, 2027, Whitespace decided to take no action on the comment.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+      COMMENT,
+    ],
     [
       "decided with no action",
       decided(),
@@ -193,13 +214,31 @@ describe("the sentences of a report", () => {
         ...REDRESS,
       ],
     ],
-  ])("say a report %s in order, and no more", (_, decision, sentences) => {
-    const text = reportText(report(decision));
+    // The default keeps the function at three parameters, so jest passes no `done` for a row of three.
+  ])("say a report %s in order, and no more", (_, decision, sentences, comment = undefined) => {
+    const text = reportText(report(decision, REPORT, comment));
     expect(said(text)).toEqual(sentences);
     expect(text.complete).toBe(true);
   });
 
-  it.each<[string, Record<string, unknown>, string[]]>([
+  it.each<[string, Record<string, unknown>, string[], string?]>([
+    [
+      "removal of a comment, which this version cannot say",
+      { outcome: "removed", ground: "illegal" },
+      [en["reports.byPerson"], en["statements.complaintPossible"]],
+      COMMENT,
+    ],
+    [
+      "removal in place of a decision on a comment",
+      replaced(),
+      [
+        REVERSED,
+        "On January 15, 2027, Whitespace decided to take no action on the comment.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+      ],
+      COMMENT,
+    ],
     [
       "outcome",
       { outcome: "suspended" },
@@ -248,8 +287,8 @@ describe("the sentences of a report", () => {
     ],
   ])(
     "show an unknown %s as nothing else, and say the decision is not whole",
-    (_, change, sentences) => {
-      const text = reportText(report(decided(change)));
+    (_, change, sentences, comment = undefined) => {
+      const text = reportText(report(decided(change), REPORT, comment));
       expect(said(text)).toEqual([...sentences, ...REDRESS]);
       expect(text.complete).toBe(false);
     },
@@ -260,12 +299,27 @@ describe("the page", () => {
   const heading = (seconds: number) =>
     intl.formatMessage({ id: "reports.heading" }, { date: new Date(seconds * 1000) });
 
-  it("shows each report under its own heading, with the redress beside a decided one only", async () => {
+  it("shows each report under its own heading, of a comment among those of posts by time, with the redress beside a decided one only", async () => {
     const older = { ...report(null, "4".repeat(32)), received_at: DECIDED - 7200 };
-    const memory = memoryApi({ reports: [report(decided({ outcome: "suspended" })), older] });
+    const ofComment = { ...report(null, "5".repeat(32), COMMENT), received_at: DECIDED - 5400 };
+    const memory = memoryApi({
+      reports: [report(decided({ outcome: "suspended" })), ofComment, older],
+    });
     await renderScreens(memory.api, { index: () => <ReportsScreen api={memory.api} /> });
-    const [first, second] = await screen.findAllByTestId("report");
-    if (first === undefined || second === undefined) throw new Error("no two reports");
+    const [first, middle, second] = await screen.findAllByTestId("report");
+    if (first === undefined || middle === undefined || second === undefined) {
+      throw new Error("no three reports");
+    }
+    expect(
+      within(middle).getByRole("heading", {
+        name: intl.formatMessage(
+          { id: "reports.commentHeading" },
+          { date: new Date((DECIDED - 5400) * 1000) },
+        ),
+      }),
+    ).toBeOnTheScreen();
+    expect(within(middle).getByText(`Reported comment: ${COMMENT}`)).toBeOnTheScreen();
+    expect(within(middle).getByText(`Under the post: ${POST}`)).toBeOnTheScreen();
     expect(screen.getByRole("heading", { name: en["reports.title"] })).toBeOnTheScreen();
     expect(within(first).getByRole("heading", { name: heading(DECIDED - 3600) })).toBeOnTheScreen();
     expect(

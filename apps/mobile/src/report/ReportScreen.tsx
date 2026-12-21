@@ -20,6 +20,8 @@ import {
   type ReportDraft,
   type ReportForm,
   reportBody,
+  SUBJECT_WORDS,
+  type Subject,
 } from "./report";
 
 /** Where focus goes once the form's state changed. */
@@ -28,13 +30,16 @@ type Landing = "start" | "send" | "result" | ReportField;
 const GROUNDS: readonly Ground[] = ["illegal", "guideline"];
 
 /**
- * The form that reports `post`, a page of its own. Opening it sends
+ * The form that reports `subject`, a post or a comment, a page of its own.
+ * Both ask the same and send one body, which names a comment beside its
+ * post; only the sentences that name what is reported differ. Opening it sends
  * nothing; "Send report" sends one signed request. What the person enters
  * lives here, in memory, until the page closes or the hub took the report;
  * nothing of it is stored, put in the address or announced.
  */
-export function ReportScreen({ api, post }: { api: AccountApi; post: string }) {
+export function ReportScreen({ api, subject }: { api: AccountApi; subject: Subject }) {
   const intl = useIntl();
+  const words = SUBJECT_WORDS[subject.kind];
   const theme = useTheme();
   const leave = useLeave();
   const [draft, setDraft] = useState<ReportDraft>(EMPTY_DRAFT);
@@ -56,7 +61,7 @@ export function ReportScreen({ api, post }: { api: AccountApi; post: string }) {
     else focus(view);
   }, [form]);
 
-  const body = reportBody(post, draft);
+  const body = reportBody(subject, draft);
   const send = async () => {
     if (form.kind !== "open" || body === null) return;
     setForm({ kind: "sending" });
@@ -83,18 +88,18 @@ export function ReportScreen({ api, post }: { api: AccountApi; post: string }) {
       <ActionScreen testID="report" actions={back}>
         <Panel gap="lg">
           <Text variant="title" role="heading">
-            {intl.formatMessage({ id: "report.title" })}
+            {intl.formatMessage({ id: words.title })}
           </Text>
           {form.kind === "gone" ? (
             <View ref={keep("result")} tabIndex={-1} testID="report-result">
-              <Text>{intl.formatMessage({ id: "report.gone" })}</Text>
+              <Text>{intl.formatMessage({ id: words.gone })}</Text>
             </View>
           ) : (
             <>
               <View ref={keep("result")} tabIndex={-1} testID="report-result">
                 <Text>
                   {intl.formatMessage(
-                    { id: form.receipt.repeat ? "report.repeat" : "report.received" },
+                    { id: form.receipt.repeat ? words.repeat : "report.received" },
                     { date: new Date(form.receipt.received_at * 1000) },
                   )}
                 </Text>
@@ -155,10 +160,10 @@ export function ReportScreen({ api, post }: { api: AccountApi; post: string }) {
       <Panel gap="lg">
         <View ref={keep("start")} tabIndex={-1}>
           <Text variant="title" role="heading">
-            {intl.formatMessage({ id: "report.title" })}
+            {intl.formatMessage({ id: words.title })}
           </Text>
         </View>
-        <Text>{intl.formatMessage({ id: "report.intro" })}</Text>
+        <Text>{intl.formatMessage({ id: words.intro })}</Text>
         <Choices
           testID="report-category"
           question={intl.formatMessage({ id: "report.categoryQuestion" })}
