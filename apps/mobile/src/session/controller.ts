@@ -117,6 +117,24 @@ export type StatementsPage = {
   readonly nextCursor: string | null;
 };
 
+/**
+ * One of this account's reports with the decision of its case (moderation
+ * protocol section 7), as the hub sent it. As with `Statement`, a newer
+ * hub's value arrives as it is, and `reportText` checks it.
+ */
+export type OwnReport = components["schemas"]["OwnReport"];
+
+export type ReportsPage = {
+  readonly reports: readonly OwnReport[];
+  readonly nextCursor: string | null;
+};
+
+/**
+ * What names the decision a complaint contests (moderation protocol
+ * section 8.1): the case of the author's statement, or the reporter's report.
+ */
+export type ComplaintAbout = { readonly case_id: string } | { readonly report_id: string };
+
 /** One of this account's posts that a moderation decision withheld, verified on this device. */
 export type WithheldPost = {
   readonly post: Post;
@@ -312,12 +330,14 @@ export interface AccountApi {
    * id that is not a post id gets `null` without a request. Signed.
    */
   readWithheldPost(postId: string): Promise<Outcome<WithheldPost | null>>;
+  /** One page of this account's reports with their decisions, newest first. Signed. */
+  readReports(cursor: string | null): Promise<Outcome<ReportsPage>>;
   /**
-   * Lodges the account's complaint against the decision of the statement
-   * `caseId` names. The hub answers a repeat with the first complaint, so
-   * sending the same again after a lost answer changes nothing. Signed.
+   * Lodges the account's complaint against the decision `about` names. The
+   * hub answers a repeat with the first complaint, so sending the same
+   * again after a lost answer changes nothing. Signed.
    */
-  lodgeComplaint(caseId: string, explanation: string): Promise<Outcome<ComplaintReceived>>;
+  lodgeComplaint(about: ComplaintAbout, explanation: string): Promise<Outcome<ComplaintReceived>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
@@ -1589,9 +1609,17 @@ export class SessionController {
         const { statements, next_cursor } = answer.data;
         return { ok: true, value: { statements, nextCursor: next_cursor ?? null } };
       },
-      lodgeComplaint: async (caseId, explanation) => {
+      readReports: async (cursor) => {
+        const answer = await hub.get("/moderation/reports", {
+          query: cursor === null ? {} : { cursor },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const { reports, next_cursor } = answer.data;
+        return { ok: true, value: { reports, nextCursor: next_cursor ?? null } };
+      },
+      lodgeComplaint: async (about, explanation) => {
         const answer = await hub.post("/moderation/complaints", {
-          body: { case_id: caseId, explanation },
+          body: { ...about, explanation },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "complaint") };
         // The client does not check the answer against the schema; a day

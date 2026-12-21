@@ -3,6 +3,7 @@
 // a reload starts from nothing.
 
 import { useSyncExternalStore } from "react";
+import { type ReportEntry, readReportsPage } from "../reports/reports";
 import type { AccountApi, Outcome, Post, PublicProfile } from "../session/controller";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
 import { OpenedStories } from "../stories/opened";
@@ -53,6 +54,8 @@ export type AccountStores = {
   readonly opened: OpenedStories;
   /** The statements of reasons about this account's posts, each with its post. */
   readonly statements: PagedList<StatementEntry>;
+  /** The account's reports with the decision of each. */
+  readonly reports: PagedList<ReportEntry>;
 };
 
 const stores = new WeakMap<AccountApi, AccountStores>();
@@ -130,6 +133,7 @@ export function storesFor(api: AccountApi): AccountStores {
     storyRow,
     opened,
     statements: new PagedList((cursor) => readStatementsPage(api, cursor)),
+    reports: new PagedList((cursor) => readReportsPage(api, cursor)),
   };
   stores.set(api, made);
   return made;

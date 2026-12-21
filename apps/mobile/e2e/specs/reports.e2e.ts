@@ -1,0 +1,154 @@
+// A person who reported a post reads on their reports page that it is not
+// decided yet, then the decision of no action with the redress, lodges a
+// complaint from the page, which staff read as the reporter's; the page
+// sends nothing but its signed read and the complaint.
+
+import { loadCrypto, StaffClient, type StaffKey } from "@whitespace/crypto";
+import { imageAuthor } from "@whitespace/crypto/test-author";
+import { MESSAGES, type MessageId } from "@whitespace/i18n";
+import { createIntl } from "react-intl";
+import { test as base, expect } from "../fixtures";
+import { newProfile, openAccount, openApp, openProfile, signedInAccount } from "../support/app";
+import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
+import { ownAuthor, recordHubRequests } from "../support/hub";
+import { walkScreen } from "../support/keyboard";
+import { text } from "../support/messages";
+
+/** A hub of this file's own, whose first owner, a key made here, decides the case. */
+const test = base.extend<object, { ownerKey: StaffKey }>({
+  ownerKey: [
+    // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what a fixture needs from this pattern.
+    async ({}, use) => use((await loadCrypto()).generateStaffKey()),
+    { scope: "worker" },
+  ],
+  hubEnv: [
+    async ({ ownerKey }, use) => use({ WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText }),
+    { scope: "worker" },
+  ],
+});
+
+const REASONS = "The post still threatens a neighbour by name.";
+
+/** A sentence with a day the hub gave in seconds, in the browser's zone. */
+function onDay(id: MessageId, seconds: number): string {
+  const intl = createIntl({ locale: "en", messages: MESSAGES.en, timeZone: "UTC" });
+  return intl.formatMessage({ id }, { date: new Date(seconds * 1000) });
+}
+
+test("a reporter reads what became of their report, with the redress, and complains from the page @desktop", async ({
+  page,
+  stack,
+  ownerKey,
+  shoot,
+}) => {
+  const crypto = await loadCrypto();
+  const rootKey = Buffer.from(stack.hubRootKey, "base64url");
+  const author = await imageAuthor(crypto, { url: stack.hubUrl, rootKey }, newProfile("Ada"));
+  const posted = await author.publish("A post someone will report.", []);
+  if (posted.kind !== "published") throw new Error("the hub did not publish the post");
+
+  // The person reports it through the hub's API, signed with the app's account.
+  await signedInAccount(page);
+  const reporter = await ownAuthor(page, crypto, stack);
+  const sent = await reporter.client.post("/moderation/reports", {
+    body: {
+      post_id: posted.postId,
+      category: "harassment",
+      ground: "guideline",
+      explanation: "A threat.",
+    },
+  });
+  if (!sent.ok) throw new Error(sent.error.message);
+  const reportId = sent.data.report_id;
+
+  await openProfile(page);
+  await openAccount(page);
+  const opened = recordHubRequests(page);
+  await page.getByRole("button", { name: text("reports.link") }).click();
+  const entry = page.getByTestId("report");
+  await expect(entry.getByText(text("reports.open"), { exact: true })).toBeVisible();
+  await expect(
+    entry.getByText(text("reports.reference", { reportId }), { exact: true }),
+  ).toBeVisible();
+  await expect(entry.getByText(text("statements.courts"))).toHaveCount(0);
+  expect(opened).toEqual([{ method: "GET", path: "/moderation/reports", signed: true }]);
+  await expectNoHorizontalOverflow(page, "reports");
+  await shoot(page, "reports");
+
+  // The first owner decides no action.
+  if (stack.firstOwner === undefined) throw new Error("the hub enrolled no first owner");
+  const signer = ownerKey.staffSigner({ hubRootKey: rootKey, staffId: stack.firstOwner });
+  const owner = new StaffClient({ baseUrl: stack.hubUrl, signer, allowCleartextSigning: true });
+  const queue = await owner.cases();
+  if (!queue.ok) throw new Error(queue.error.message);
+  const caseId = queue.data.cases[0]?.case_id ?? "";
+  const decided = await owner.decide(caseId, {
+    outcome: "no_action",
+    explanation: "Not a threat.",
+  });
+  if (!decided.ok) throw new Error(decided.error.message);
+  const read = await reporter.client.get("/moderation/reports", { query: {} });
+  if (!read.ok) throw new Error(read.error.message);
+  const decidedAt = read.data.reports[0]?.decision?.decided_at ?? 0;
+
+  await openApp(page, "/profile");
+  await openAccount(page);
+  const requests = recordHubRequests(page);
+  await page.getByRole("button", { name: text("reports.link") }).click();
+  for (const sentence of [
+    onDay("reports.noAction", decidedAt),
+    text("reports.byPerson"),
+    text("statements.complaintPossible"),
+    text("statements.disputeBody"),
+    text("statements.courts"),
+  ]) {
+    await expect(entry.getByText(sentence, { exact: true })).toBeVisible();
+  }
+  await expect(entry.getByText("Not a threat.")).toHaveCount(0);
+  await expectNoHorizontalOverflow(page, "decided report");
+  await shoot(page, "decided report");
+  await walkScreen(page, "reports");
+  await expectAccessible(page, "reports");
+
+  // The complaint, with the hub's answer held: the button says so and is off.
+  await entry.getByRole("button", { name: new RegExp(`^${text("complaint.open")} of `) }).click();
+  await entry.getByLabel(text("complaint.label")).fill(REASONS);
+  let arrived = () => {};
+  const held = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const isComplaint = (url: URL) => url.pathname === "/moderation/complaints";
+  await page.route(
+    isComplaint,
+    async (route) => {
+      arrived();
+      await released;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  const answer = page.waitForResponse((response) => isComplaint(new URL(response.url())));
+  await entry.getByRole("button", { name: text("complaint.send") }).click();
+  await held;
+  await expect(entry.getByRole("button", { name: text("complaint.sending") })).toBeDisabled();
+  release();
+  const received: unknown = (await (await answer).json()).received_at;
+  if (typeof received !== "number") throw new Error("the hub answered no time");
+  const lodged = entry.getByTestId("statement-complaint");
+  await expect(lodged).toHaveText(onDay("statements.complaintLodged", received));
+  await expect(lodged).toBeFocused();
+  expect(requests).toEqual([
+    { method: "GET", path: "/moderation/reports", signed: true },
+    { method: "POST", path: "/moderation/complaints", signed: true },
+  ]);
+
+  const staffRead = await owner.readCase(caseId);
+  if (!staffRead.ok) throw new Error(staffRead.error.message);
+  expect(
+    staffRead.data.complaints.map(({ party, explanation }) => ({ party, explanation })),
+  ).toEqual([{ party: "reporter", explanation: REASONS }]);
+});

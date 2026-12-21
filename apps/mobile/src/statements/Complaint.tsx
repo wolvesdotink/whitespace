@@ -6,14 +6,17 @@ import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COMPLAINT_MAX, complaintRoomOf } from "../compose/rules";
 import { NAMED_LABELS } from "../i18n/namedLabels";
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, ComplaintAbout } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
-import type { PagedList } from "../state/pagedList";
-import { lodgeComplaint, mayHoldComplaint } from "./complaint";
-import type { StatementEntry } from "./read";
+import {
+  type ComplaintState,
+  type LodgedComplaint,
+  lodgeComplaint,
+  mayHoldComplaint,
+} from "./complaint";
 
-/** Where the form stands. The statement's complaint state is the list's, not the form's. */
+/** Where the form stands. The decision's complaint state is its list's, not the form's. */
 type Form =
   | { readonly kind: "closed" }
   | { readonly kind: "open"; readonly problem: Problem | null }
@@ -33,13 +36,20 @@ type Landing = "button" | "field" | "send" | "sentence" | "gone";
  */
 export function Complaint({
   api,
-  entry,
-  list,
+  about,
+  complaint,
+  decidedAt,
+  onLodged,
   sentence,
 }: {
   api: AccountApi;
-  entry: StatementEntry;
-  list: PagedList<StatementEntry>;
+  /** The decision, as the complaint names it to the hub. */
+  about: ComplaintAbout;
+  complaint: ComplaintState;
+  /** When the decision was made, in seconds since the Unix epoch. */
+  decidedAt: number;
+  /** Puts the confirmed complaint into the list that shows the decision. */
+  onLodged: (complaint: LodgedComplaint) => void;
   /** Where the complaint stands in words, or null for a state without words. */
   sentence: string | null;
 }) {
@@ -72,7 +82,7 @@ export function Complaint({
   const send = async () => {
     if (form.kind !== "open") return;
     setForm({ kind: "sending" });
-    const answer = await lodgeComplaint(api, list, entry.id, text);
+    const answer = await lodgeComplaint(api, about, text, onLodged);
     if (answer.ok) {
       setText("");
       move("sentence", { kind: "closed" });
@@ -91,8 +101,8 @@ export function Complaint({
     move(problem.kind === "complaint_text" ? "field" : "send", { kind: "open", problem });
   };
 
-  const possible = entry.statement.complaint.state === "possible";
-  const date = new Date(entry.statement.decided_at * 1000);
+  const possible = complaint.state === "possible";
+  const date = new Date(decidedAt * 1000);
   return (
     <>
       {sentence !== null && (

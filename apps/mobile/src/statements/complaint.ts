@@ -1,34 +1,31 @@
-// A complaint against the decision of one statement of reasons (moderation
-// protocol section 8.1), and what the list of statements makes of the
-// hub's answer.
+// A complaint against a decision (moderation protocol section 8.1), by the
+// author of a statement or by a reporter, and what the list that shows the
+// decision makes of the hub's answer.
 
-import type { AccountApi, Outcome } from "../session/controller";
+import type { AccountApi, ComplaintAbout, Outcome, Statement } from "../session/controller";
 import type { Problem } from "../session/problems";
-import type { PagedList } from "../state/pagedList";
-import type { StatementEntry } from "./read";
+
+/** Where a complaint stands in a statement and in a decided report alike (section 8.2). */
+export type ComplaintState = Statement["complaint"];
+
+export type LodgedComplaint = Extract<ComplaintState, { state: "lodged" }>;
 
 /**
- * Sends the complaint and, once the hub took it, marks the statement
- * lodged in the list from the confirmation, which carries what a read of
- * the statements would say (section 8.2). The list stays the one owner of
- * the statement's state; the text goes to the hub and nowhere else.
+ * Sends the complaint and, once the hub took it, hands `lodged` the state
+ * a read would now say, from the confirmation (section 8.2). The list that
+ * shows the decision stays the one owner of its state; the text goes to
+ * the hub and nowhere else.
  */
 export async function lodgeComplaint(
   api: AccountApi,
-  list: PagedList<StatementEntry>,
-  caseId: string,
+  about: ComplaintAbout,
   explanation: string,
+  lodged: (complaint: LodgedComplaint) => void,
 ): Promise<Outcome<null>> {
-  const answer = await api.lodgeComplaint(caseId, explanation);
+  const answer = await api.lodgeComplaint(about, explanation);
   if (!answer.ok) return answer;
   const { complaint_id, received_at } = answer.value;
-  list.update(caseId, (entry) => ({
-    ...entry,
-    statement: {
-      ...entry.statement,
-      complaint: { state: "lodged", complaint_id, lodged_at: received_at },
-    },
-  }));
+  lodged({ state: "lodged", complaint_id, lodged_at: received_at });
   return { ok: true, value: null };
 }
 
