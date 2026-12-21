@@ -204,6 +204,7 @@ fn no_module_crate_depends_on_another() {
         "ws-comments",
         "ws-stories",
         "ws-moderation",
+        "ws-notifications",
     ] {
         assert!(
             modules.iter().any(|m| m == expected),
