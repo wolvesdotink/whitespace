@@ -196,12 +196,10 @@ async fn a_volume_holds_its_fields_and_reads_assignee_not_server() {
         v["name"] = json!("future-status");
         v["status"] = json!("resizing");
     });
-    let (base, _served) = stub(vec![volume_page(
-        1,
-        None,
-        Some(4),
-        vec![attached, detached, non_server_assignee, unknown_status],
-    )])
+    let (base, served) = stub(vec![
+        volume_page(1, Some(2), Some(4), vec![attached, detached]),
+        volume_page(2, None, Some(4), vec![non_server_assignee, unknown_status]),
+    ])
     .await;
 
     let volumes = client(&base).volumes().await.unwrap();
@@ -235,6 +233,21 @@ async fn a_volume_holds_its_fields_and_reads_assignee_not_server() {
         "a non-server assignee is treated as not attached"
     );
     assert_eq!(volumes[3].status, VolumeStatus::Unrecognised);
+    let heads = served.await.unwrap();
+    for (n, head) in heads.iter().enumerate() {
+        let page = n + 1;
+        assert!(
+            head.starts_with(&format!(
+                "GET /v1/volumes?sort=id:asc&page={page}&per_page=50 HTTP/1.1\r\n"
+            )),
+            "{head}"
+        );
+        assert!(
+            head.to_lowercase()
+                .contains(&format!("authorization: bearer {SECRET}\r\n")),
+            "{head}"
+        );
+    }
 }
 
 /// How a stub fails the client.
@@ -469,6 +482,11 @@ async fn volumes_share_the_paging_errors_of_servers() {
         (
             "bad time (volume)",
             vol_page(|v| v["created"] = json!("yesterday")),
+            Error::Malformed,
+        ),
+        (
+            "assignee id zero",
+            vol_page(|v| v["assignee"] = json!({"id": 0, "type": "server"})),
             Error::Malformed,
         ),
     ];

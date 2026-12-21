@@ -379,6 +379,7 @@ async fn the_staff_check_refuses_before_the_provider_is_asked(pool: PgPool) {
 
     let by_moderator = sign(&moderator.0, moderator.1, "GET", "/ops/servers", b"");
     let by_revoked = sign(&revoked.0, revoked.1, "GET", "/ops/servers", b"");
+    let by_moderator_volumes = sign(&moderator.0, moderator.1, "GET", "/ops/volumes", b"");
     for (label, path, signature, expected, code) in [
         (
             "unsigned",
@@ -388,9 +389,23 @@ async fn the_staff_check_refuses_before_the_provider_is_asked(pool: PgPool) {
             json!("not_staff"),
         ),
         (
+            "unsigned (volumes)",
+            "/ops/volumes",
+            None,
+            StatusCode::UNAUTHORIZED,
+            json!("not_staff"),
+        ),
+        (
             "a moderator",
             "/ops/servers",
             Some(&by_moderator),
+            StatusCode::FORBIDDEN,
+            json!("missing_permission"),
+        ),
+        (
+            "a moderator (volumes)",
+            "/ops/volumes",
+            Some(&by_moderator_volumes),
             StatusCode::FORBIDDEN,
             json!("missing_permission"),
         ),
@@ -899,37 +914,23 @@ async fn get_volumes(
     .await
 }
 
-/// The stand-in that answers one volume page then one server page (the
-/// server list reads share the stub).
+/// The stand-in that answers one volume page.
 fn volume_provider_answers() -> Vec<Vec<u8>> {
-    vec![
-        volume_page(
-            1,
-            None,
-            2,
-            vec![
-                vol(
-                    100,
-                    "available",
-                    json!(4711),
-                    true,
-                    json!({"service": "example", "role": "database"}),
-                ),
-                vol(101, "creating", Value::Null, false, json!({})),
-            ],
-        ),
-        // The server list for tests that also read servers.
-        page(
-            1,
-            None,
-            1,
-            vec![server(
-                4711,
-                "running",
-                json!({"service": "example", "role": "hub"}),
-            )],
-        ),
-    ]
+    vec![volume_page(
+        1,
+        None,
+        2,
+        vec![
+            vol(
+                100,
+                "available",
+                json!(4711),
+                true,
+                json!({"service": "example", "role": "database"}),
+            ),
+            vol(101, "creating", Value::Null, false, json!({})),
+        ],
+    )]
 }
 
 #[sqlx::test(migrations = false)]
@@ -939,6 +940,7 @@ async fn an_operator_reads_the_volumes_from_one_read(pool: PgPool) {
     let operator = member(&hub, &owner, "operator").await;
     let provider = provider(volume_provider_answers()).await;
     let ops = ops(&pool, &provider);
+    let logged_before = entries(&pool).await;
 
     let view =
         |id: u64, status: &str, server: Value, protected: bool, service: Value, role: Value| {
@@ -964,43 +966,11 @@ async fn an_operator_reads_the_volumes_from_one_read(pool: PgPool) {
         1,
         "one volume read serves every caller"
     );
-}
-
-#[sqlx::test(migrations = false)]
-async fn the_staff_check_refuses_a_volume_read_before_the_provider_is_asked(pool: PgPool) {
-    let hub = hub(&pool).await;
-    let owner = owner(&pool).await;
-    let moderator = member(&hub, &owner, "moderator").await;
-    let provider = provider(Vec::new()).await;
-    let ops = ops(&pool, &provider);
-
-    let by_moderator = sign(&moderator.0, moderator.1, "GET", "/ops/volumes", b"");
-    for (label, signature, expected, code) in [
-        (
-            "unsigned",
-            None,
-            StatusCode::UNAUTHORIZED,
-            json!("not_staff"),
-        ),
-        (
-            "a moderator",
-            Some(&by_moderator),
-            StatusCode::FORBIDDEN,
-            json!("missing_permission"),
-        ),
-    ] {
-        let headers: Vec<(&str, &str)> = signature
-            .map(|s| ("whitespace-signature", s.as_str()))
-            .into_iter()
-            .collect();
-        let (status, _, body) = send(&ops, "GET", "/ops/volumes", &headers, Vec::new()).await;
-        assert_eq!(
-            (status, &body["code"]),
-            (expected, &code),
-            "{label}: {body}"
-        );
-    }
-    assert_eq!(provider.asked.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        entries(&pool).await,
+        logged_before,
+        "a read of volumes logs nothing"
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -1038,25 +1008,6 @@ async fn each_failure_of_the_provider_is_a_502_for_volumes_too(pool: PgPool) {
         );
         assert!(headers.contains_key("retry-after"), "{label}");
     }
-}
-
-#[sqlx::test(migrations = false)]
-async fn asking_again_within_the_kept_time_asks_the_provider_once_for_volumes(pool: PgPool) {
-    let hub = hub(&pool).await;
-    let owner = owner(&pool).await;
-    let operator = member(&hub, &owner, "operator").await;
-    let provider = provider(volume_provider_answers()).await;
-    let ops = ops(&pool, &provider);
-
-    for _ in 0..3 {
-        let (got, _, _) = get_volumes(&ops, (&operator.0, operator.1)).await;
-        assert_eq!(got, StatusCode::OK);
-    }
-    assert_eq!(
-        provider.asked.load(Ordering::SeqCst),
-        1,
-        "one volume read for three callers"
-    );
 }
 
 #[tokio::test]

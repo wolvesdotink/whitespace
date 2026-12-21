@@ -44,6 +44,7 @@
 pub mod config;
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -79,13 +80,14 @@ use crate::config::Config;
 /// route under it, and a test keeps it so.
 pub const PREFIX: &str = "/ops/";
 
-/// How long one read of the provider serves every later caller who passed
-/// the staff check, and so the oldest an answer can be. The provider allows
-/// 3600 requests an hour for the whole project. One read is at most two
-/// calls (a list that changed is read once more) of at most
-/// [`ws_hetzner::MAX_PAGES`] pages each, so a read a minute costs at most
-/// 2400 requests an hour, whoever asks and however often; a project on one
-/// page, as `infra/` declares, costs at most 120.
+/// How long one read of one list serves every later caller who passed the
+/// staff check, and so the oldest an answer can be. Each list (servers,
+/// volumes) is kept on its own. The provider allows 3600 requests an hour
+/// for the whole project. One read is at most two calls (a list that
+/// changed is read once more) of at most [`ws_hetzner::MAX_PAGES`] pages
+/// each, so a read a minute of one list costs at most 2400 requests an
+/// hour, whoever asks and however often; a project on one page, as
+/// `infra/` declares, costs at most 120.
 pub const FRESH_FOR: Duration = Duration::from_secs(60);
 
 /// How long the service answers an accepted reboot of a server again,
@@ -400,7 +402,7 @@ impl Code {
         match self {
             Code::TokenRefused => {
                 "The provider refused the service's API token, or the token may not read \
-                 servers. An owner must put a new token into the service's token file and \
+                 the list. An owner must put a new token into the service's token file and \
                  restart the service."
             }
             Code::ProviderRateLimited => {
@@ -416,7 +418,7 @@ impl Code {
                  or is not what its API documents."
             }
             Code::ServersChanged => {
-                "The list of servers changed while it was read, twice in a row. Try again \
+                "The list changed while it was read, twice in a row. Try again \
                  after Retry-After."
             }
         }
@@ -597,17 +599,53 @@ fn retry_after(mut response: Response, seconds: u64) -> Response {
     response
 }
 
-/// What one read of the provider gave.
-type Outcome = Result<Arc<ServerList>, ProviderError>;
-
-/// Reads the servers, one read at a time, and keeps the last outcome for
-/// [`FRESH_FOR`]. It sits in the state as an extension.
-struct Reader {
-    hetzner: Arc<Hetzner>,
-    last: Arc<Mutex<Option<(Instant, Outcome)>>>,
+/// A list that [`ListReader`] reads from the provider.
+trait ProviderList: Send + Sync + 'static {
+    /// Fetches the list from the provider and converts it.
+    fn fetch(hetzner: &Hetzner) -> impl Future<Output = Result<Self, ProviderError>> + Send + '_
+    where
+        Self: Sized;
+    /// The name for the log line on failure.
+    const LABEL: &'static str;
 }
 
-impl Reader {
+impl ProviderList for ServerList {
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "the trait requires Send on the future"
+    )]
+    fn fetch(hetzner: &Hetzner) -> impl Future<Output = Result<Self, ProviderError>> + Send + '_ {
+        async { hetzner.servers().await.map(Self::from) }
+    }
+    const LABEL: &'static str = "servers";
+}
+
+impl ProviderList for VolumeList {
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "the trait requires Send on the future"
+    )]
+    fn fetch(hetzner: &Hetzner) -> impl Future<Output = Result<Self, ProviderError>> + Send + '_ {
+        async { hetzner.volumes().await.map(Self::from) }
+    }
+    const LABEL: &'static str = "volumes";
+}
+
+/// What one read of the provider gave: the list, or the error.
+type ListOutcome<T> = Result<Arc<T>, ProviderError>;
+
+/// The kept state of one list: when it was read, and the outcome.
+type KeptList<T> = Arc<Mutex<Option<(Instant, ListOutcome<T>)>>>;
+
+/// Reads one list of the provider, one read at a time, and keeps the last
+/// outcome for [`FRESH_FOR`]. Both the servers and the volumes use one; it
+/// sits in the state as an extension, one per list.
+struct ListReader<T: ProviderList> {
+    hetzner: Arc<Hetzner>,
+    last: KeptList<T>,
+}
+
+impl<T: ProviderList> ListReader<T> {
     /// The outcome of a read at most [`FRESH_FOR`] old, and when the next
     /// read may ask the provider. Callers wait for a read in progress, so
     /// the provider sees one read at a time.
@@ -618,7 +656,7 @@ impl Reader {
     /// task ends; a panic in it releases the lock with nothing stored, and
     /// the next caller reads again. The runtime drops the task when the
     /// process ends.
-    async fn read(&self) -> Result<(Outcome, Option<Instant>), tokio::task::JoinError> {
+    async fn read(&self) -> Result<(ListOutcome<T>, Option<Instant>), tokio::task::JoinError> {
         let mut last = Arc::clone(&self.last).lock_owned().await;
         if let Some((at, outcome)) = &*last
             && at.elapsed() < FRESH_FOR
@@ -631,13 +669,13 @@ impl Reader {
             // list that changed between two pages is read once more at
             // once: that is the answer the crate names, and the screen
             // could do no better.
-            let outcome = match hetzner.servers().await {
-                Err(ProviderError::Changed) => hetzner.servers().await,
+            let outcome = match T::fetch(&hetzner).await {
+                Err(ProviderError::Changed) => T::fetch(&hetzner).await,
                 other => other,
             }
-            .map(|servers| Arc::new(ServerList::from(servers)));
+            .map(Arc::new);
             if let Err(err) = &outcome {
-                warn!(error = %err, "no list of servers");
+                warn!(error = %err, "no list of {}", T::LABEL);
             }
             let at = Instant::now();
             *last = Some((at, outcome.clone()));
@@ -671,7 +709,7 @@ async fn servers(
 
 /// The kept list, or the answer when there is none.
 async fn list(state: &AppState) -> Result<Arc<ServerList>, Response> {
-    let Some(reader) = state.extension::<Reader>() else {
+    let Some(reader) = state.extension::<ListReader<ServerList>>() else {
         error!("the state has no reader of servers");
         return Err(Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response());
     };
@@ -691,43 +729,6 @@ fn declared(server: &OpsServer) -> bool {
     server.service.as_deref().is_some_and(|s| !s.is_empty())
 }
 
-/// What one read of the provider's volumes gave.
-type VolumeOutcome = Result<Arc<VolumeList>, ProviderError>;
-
-/// Reads the volumes, one read at a time, and keeps the last outcome for
-/// [`FRESH_FOR`], as [`Reader`] does for servers.
-struct VolumeReader {
-    hetzner: Arc<Hetzner>,
-    last: Arc<Mutex<Option<(Instant, VolumeOutcome)>>>,
-}
-
-impl VolumeReader {
-    /// The outcome of a read at most [`FRESH_FOR`] old.
-    async fn read(&self) -> Result<(VolumeOutcome, Option<Instant>), tokio::task::JoinError> {
-        let mut last = Arc::clone(&self.last).lock_owned().await;
-        if let Some((at, outcome)) = &*last
-            && at.elapsed() < FRESH_FOR
-        {
-            return Ok((outcome.clone(), at.checked_add(FRESH_FOR)));
-        }
-        let hetzner = Arc::clone(&self.hetzner);
-        tokio::spawn(async move {
-            let outcome = match hetzner.volumes().await {
-                Err(ProviderError::Changed) => hetzner.volumes().await,
-                other => other,
-            }
-            .map(|volumes| Arc::new(VolumeList::from(volumes)));
-            if let Err(err) = &outcome {
-                warn!(error = %err, "no list of volumes");
-            }
-            let at = Instant::now();
-            *last = Some((at, outcome.clone()));
-            (outcome, at.checked_add(FRESH_FOR))
-        })
-        .await
-    }
-}
-
 #[utoipa::path(
     get,
     path = "/ops/volumes",
@@ -744,7 +745,7 @@ async fn volumes(
     State(state): State<AppState>,
     _staff: StaffRequest<require::OperateInfrastructure>,
 ) -> Response {
-    let Some(reader) = state.extension::<VolumeReader>() else {
+    let Some(reader) = state.extension::<ListReader<VolumeList>>() else {
         error!("the state has no reader of volumes");
         return Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response();
     };
@@ -1062,11 +1063,11 @@ pub fn state(pool: PgPool, audience: Audience, hetzner: Hetzner) -> AppState {
     AppState::new(pool)
         .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
         .with_staff_log(ws_staff::Log)
-        .with_extension(Reader {
+        .with_extension(ListReader::<ServerList> {
             hetzner: Arc::clone(&hetzner),
             last: Arc::default(),
         })
-        .with_extension(VolumeReader {
+        .with_extension(ListReader::<VolumeList> {
             hetzner: Arc::clone(&hetzner),
             last: Arc::default(),
         })

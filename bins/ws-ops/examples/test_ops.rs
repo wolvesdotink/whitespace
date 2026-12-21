@@ -10,8 +10,8 @@
 //! port of 127.0.0.1, as in `tests/servers.rs`, that answers every read
 //! of servers with the same list of two servers, one with the labels
 //! `infra/` sets and one without, every read of volumes with one volume
-//! attached to the database server, protected, with the labels `infra/`
-//! gives it, every reboot with an accepted action of the first server that
+//! attached to server 4711, the declared one of the stand-in, protected,
+//! with the labels `infra/` gives it, every reboot with an accepted action of the first server that
 //! is `running`, and every read of an action with that action ended in
 //! `success`: it ends by the time anyone reads it, so a test needs no clock.
 //! No token reaches it but a made-up one, and nothing is sent to the
@@ -63,8 +63,9 @@ fn servers_page() -> String {
     )
 }
 
-/// The provider's page of volumes: one volume attached to the database
-/// server, protected, with the labels `infra/` gives it.
+/// The provider's page of volumes: one volume attached to server 4711,
+/// the declared one of the stand-in, protected, with the labels `infra/`
+/// gives it.
 fn volumes_page() -> String {
     respond(
         "200 OK",

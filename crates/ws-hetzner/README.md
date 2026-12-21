@@ -82,11 +82,6 @@ Building aws-lc-sys compiles C with the system's C compiler; it needs no cmake o
 | A read of an action | Must be a `reboot_server` of one server, or it is `NotFound` | Handing on any action: the provider answers every action of the project, of any resource and command. `Malformed` for another action: the provider kept its API, it is the action that is not one the crate reads |
 | A failed action's code | Handed on if it has the form of a code; the message never | The message: it is text from strangers. Any code: a provider's long or odd string would reach a screen |
 | Connections | One per page; a project of the size `infra/` declares fits on one page | Keeping the connection for the next page: less code to get wrong for a gain only large projects see |
-
-## Decisions
-
-| Decision | Chosen | Rejected, and why |
-| --- | --- | --- |
 | Read `assignee`, not the deprecated `server` | The API reference says `server` is deprecated and to use `assignee` instead. The code reads `assignee` where the type is `server` | The deprecated `server` field: it carries the same id but is marked for removal |
 | A non-server assignee is not attached | The code does not model other resource types. An assignee of an unknown type is treated as null | Failing with `Malformed`: a future resource type would break every read |
 | No device path, no format | An operator sees that the volume exists, its size, where it is and what it is attached to. The device path and the file system are for the server's operating system | Handing them on: the operator cannot act on them from the admin app |

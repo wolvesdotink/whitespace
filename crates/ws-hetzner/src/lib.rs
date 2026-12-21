@@ -215,7 +215,7 @@ pub enum Error {
     /// page to page or from the list. Reading again is the answer. Ids out
     /// of order within one page are [`Error::Malformed`]: one page is one
     /// read, and reading again does not help.
-    #[error("the list of servers changed while it was read")]
+    #[error("the list changed while it was read")]
     Changed,
     /// The answer is not what the API documents, or holds a number out of
     /// range.
@@ -875,7 +875,7 @@ fn volume(wire: WireVolume) -> Option<Volume> {
         .ok()
         .filter(|s| (1..=MAX_VOLUME_SIZE_GB).contains(s))?;
     let server = match wire.assignee {
-        Some(ref a) if a.kind == "server" => NonZeroU64::new(a.id),
+        Some(ref a) if a.kind == "server" => Some(NonZeroU64::new(a.id)?),
         _ => None,
     };
     Some(Volume {
