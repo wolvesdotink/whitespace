@@ -24,7 +24,7 @@ use ws_protocol::{AccountId, ContentId};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
-use crate::store::{self, FOLLOWING_LIMIT, Follow, List, Page};
+use crate::store::{self, FOLLOWING_LIMIT, Block, Follow, List, Page};
 use crate::text;
 
 /// The largest body the module reads: none. No route takes a body, and a
@@ -60,6 +60,11 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(list_followers)))
         .routes(limited(LimitClass::Follow, routes!(delete_follower)))
         .routes(limited(LimitClass::AccountRead, routes!(get_me)))
+        .routes(limited(
+            LimitClass::Follow,
+            routes!(put_block, delete_block),
+        ))
+        .routes(limited(LimitClass::AccountRead, routes!(list_blocks)))
         .routes(limited(LimitClass::Like, routes!(put_like, delete_like)))
         .routes(limited(LimitClass::AccountRead, routes!(get_likes)))
         .routes(limited(LimitClass::AccountRead, routes!(list_likers)))
@@ -299,6 +304,7 @@ const fn cursor_tag(list: Cursor) -> u8 {
         Cursor::Follows(List::Following) => 0x01,
         Cursor::Follows(List::Followers) => 0x02,
         Cursor::Likes => 0x03,
+        Cursor::Blocks => 0x04,
     }
 }
 
@@ -309,6 +315,8 @@ enum Cursor {
     Follows(List),
     /// The likes of a post of the caller.
     Likes,
+    /// The caller's blocks.
+    Blocks,
 }
 
 /// The length of a cursor: 18 lowercase hex digits, the list's tag and the
@@ -860,6 +868,245 @@ async fn get_me(
     }))
 }
 
+// Blocks.
+
+/// Block an account.
+///
+/// The caller blocks the account in the path. From then on neither
+/// follows the other, and the blocked account cannot follow the caller
+/// until the block is lifted. If either side followed the other, the
+/// block ends both follows.
+///
+/// Idempotent: 201 when the block began, 200 when the caller already
+/// blocked it. Any well-formed account id can be blocked, whether or not
+/// an account has it.
+#[utoipa::path(
+    put,
+    path = "/blocks/{account}",
+    tag = "social",
+    params(("account" = String, Path, description = "The account to block, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (
+            status = 201,
+            description = "The caller blocks the account now.",
+            body = FollowView,
+            headers(("Location" = String, description = "The path of this block.")),
+        ),
+        (status = 200, description = "The caller already blocked the account.", body = FollowView),
+        (
+            status = 400,
+            description = "`malformed`: the account id is not 32 lowercase hex digits, or \
+                           the request has a query. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 409,
+            description = "`block_limit_reached`: the caller already has 5,000 blocks.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account or the \
+                           account in the path.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The request has a body. No route of this module takes one.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 422,
+            description = "`cannot_block_self`: the account is the caller's own.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn put_block(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    account: AccountPath,
+    signed: SignedRequest,
+) -> Result<Response, Failure> {
+    let blocked = path_account(account)?;
+    no_query(&signed)?;
+    let blocker = signed.caller().account();
+    if blocker == blocked {
+        return Err(Failure::refuse(
+            Code::CannotBlockSelf,
+            "An account cannot block itself.",
+        ));
+    }
+    let view = follow_view(&blocked, true);
+    Ok(
+        match store::block(
+            state.pool(),
+            standing(&state)?,
+            &blocker,
+            &blocked,
+            &shared.env,
+        )
+        .await?
+        {
+            Block::Started => {
+                let location =
+                    HeaderValue::from_str(&format!("/social/blocks/{}", view.account))
+                        .map_err(|_| Failure::Internal("an account id is not a header value"))?;
+                (
+                    StatusCode::CREATED,
+                    [(header::LOCATION, location)],
+                    Json(view),
+                )
+                    .into_response()
+            }
+            Block::Already => (StatusCode::OK, Json(view)).into_response(),
+        },
+    )
+}
+
+/// Lift a block.
+///
+/// Idempotent: 204 whether or not the caller blocked the account.
+/// Lifting a block restores no follow.
+#[utoipa::path(
+    delete,
+    path = "/blocks/{account}",
+    tag = "social",
+    params(("account" = String, Path, description = "The account to unblock, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The caller does not block the account."),
+        (
+            status = 400,
+            description = "`malformed`: the account id is not 32 lowercase hex digits, or \
+                           the request has a query. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The request has a body. No route of this module takes one.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn delete_block(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    account: AccountPath,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let blocked = path_account(account)?;
+    no_query(&signed)?;
+    let blocker = signed.caller().account();
+    store::unblock(
+        state.pool(),
+        standing(&state)?,
+        &blocker,
+        &blocked,
+        &shared.env,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Your blocks.
+///
+/// Only the caller's own list: nobody can read whom another account
+/// blocks. The order: newest block first. Nothing else decides the order.
+///
+/// Pages are read with `cursor`. A cursor of another list, or a
+/// malformed one, gets `invalid_cursor`.
+#[utoipa::path(
+    get,
+    path = "/blocks",
+    tag = "social",
+    params(
+        ("cursor" = Option<String>, Query, description = "A position in the caller's blocks, as the `next_cursor` of the page before gives it. Without it, the first page."),
+        ("limit" = Option<u32>, Query, description = "How many accounts a page holds at most: 1 to 100, by default 50.", minimum = 1, maximum = 100),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "One page of the accounts the caller blocks, newest block first.", body = AccountPage),
+        (
+            status = 400,
+            description = "`invalid_cursor`: the cursor is malformed, or it is a cursor of \
+                           another list. \
+                           `invalid_limit`: the limit is not a whole number from 1 to 100. \
+                           `malformed`: the query has another parameter, or one twice. Or \
+                           the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The request has a body. No route of this module takes one.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn list_blocks(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<AccountPage>, Failure> {
+    let [cursor, limit] = query(&signed, [b"cursor", b"limit"])?;
+    let limit = page_limit(limit)?;
+    let before = decode_cursor(Cursor::Blocks, cursor)?;
+    let account = signed.caller().account();
+    let page = store::blocks_page(
+        state.pool(),
+        standing(&state)?,
+        &account,
+        before,
+        limit,
+    )
+    .await?;
+    Ok(Json(AccountPage {
+        accounts: entries(&page),
+        next_cursor: page
+            .next
+            .map(|position| encode_cursor(Cursor::Blocks, position)),
+    }))
+}
+
 // Likes of posts.
 
 /// The 404 of the likes routes, see `store::likes_page`.
@@ -1173,6 +1420,7 @@ mod tests {
             Cursor::Follows(List::Following),
             Cursor::Follows(List::Followers),
             Cursor::Likes,
+            Cursor::Blocks,
         ];
         for list in lists {
             let cursor = encode_cursor(list, 4_711);

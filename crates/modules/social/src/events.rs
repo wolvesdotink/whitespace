@@ -86,13 +86,59 @@ impl Event for FollowerRemoved {
     }
 }
 
+/// `social.blocked`: `blocker` blocked `blocked`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Blocked {
+    /// The account that blocked.
+    pub blocker: String,
+    /// The account that was blocked.
+    pub blocked: String,
+}
+
+impl Event for Blocked {
+    const TOPIC: &'static str = "social.blocked";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        [&self.blocker, &self.blocked]
+            .into_iter()
+            .filter_map(|a| parse_account(a))
+            .collect()
+    }
+}
+
+/// `social.unblocked`: `blocker` lifted its block of `blocked`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unblocked {
+    /// The account that lifted the block.
+    pub blocker: String,
+    /// The account that is no longer blocked.
+    pub blocked: String,
+}
+
+impl Event for Unblocked {
+    const TOPIC: &'static str = "social.unblocked";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        [&self.blocker, &self.blocked]
+            .into_iter()
+            .filter_map(|a| parse_account(a))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn topics_are_valid_and_payloads_name_the_two_accounts_only() {
-        for topic in [Followed::TOPIC, Unfollowed::TOPIC, FollowerRemoved::TOPIC] {
+        for topic in [
+            Followed::TOPIC,
+            Unfollowed::TOPIC,
+            FollowerRemoved::TOPIC,
+            Blocked::TOPIC,
+            Unblocked::TOPIC,
+        ] {
             assert!(ws_core::validate_topic(topic).is_ok(), "{topic}");
         }
         let (a, b) = ("ab".repeat(16), "cd".repeat(16));
@@ -108,10 +154,21 @@ mod tests {
             json(serde_json::to_value(Unfollowed { follower, followee })),
             expected
         );
-        let (follower, followee) = (a, b);
+        let (follower, followee) = (a.clone(), b.clone());
         assert_eq!(
             json(serde_json::to_value(FollowerRemoved { follower, followee })),
             expected
+        );
+        let expected_block = serde_json::json!({"blocker": a, "blocked": b});
+        let (blocker, blocked) = (a.clone(), b.clone());
+        assert_eq!(
+            json(serde_json::to_value(Blocked { blocker, blocked })),
+            expected_block
+        );
+        let (blocker, blocked) = (a, b);
+        assert_eq!(
+            json(serde_json::to_value(Unblocked { blocker, blocked })),
+            expected_block
         );
     }
 }

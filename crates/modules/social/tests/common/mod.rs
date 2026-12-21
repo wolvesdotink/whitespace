@@ -438,6 +438,54 @@ impl Site {
         }
     }
 
+    /// `PUT /social/blocks/{blocked}` as `blocker`.
+    pub async fn block(&self, blocker: AccountId, blocked: AccountId) -> Reply {
+        let path = format!("/social/blocks/{}", id(blocked));
+        self.call("PUT", &path, Some(blocker)).await
+    }
+
+    /// `DELETE /social/blocks/{blocked}` as `blocker`.
+    pub async fn unblock(&self, blocker: AccountId, blocked: AccountId) -> Reply {
+        let path = format!("/social/blocks/{}", id(blocked));
+        self.call("DELETE", &path, Some(blocker)).await
+    }
+
+    /// `GET /social/blocks` as `account`, with `query`.
+    pub async fn blocks(&self, account: AccountId, query: &str) -> Reply {
+        self.call("GET", &with_query("/social/blocks", query), Some(account))
+            .await
+    }
+
+    /// Walks the whole blocks list with pages of `limit`, and returns the accounts.
+    pub async fn walk_blocks(&self, account: AccountId, limit: u32) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut query = format!("limit={limit}");
+            if let Some(cursor) = &cursor {
+                query.push_str(&format!("&cursor={cursor}"));
+            }
+            let reply = self.blocks(account, &query).await;
+            out.extend(reply.accounts());
+            match reply.next_cursor() {
+                Some(next) => cursor = Some(next),
+                None => return out,
+            }
+        }
+    }
+
+    /// The rows of `social.blocks` that name `account`.
+    pub async fn block_rows_naming(&self, account: AccountId) -> i64 {
+        let id = account.as_bytes().to_vec();
+        sqlx::query_scalar(
+            "SELECT count(*) FROM social.blocks WHERE blocker = $1 OR blocked = $1",
+        )
+        .bind(&id)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+    }
+
     /// `PUT /social/post-likes/{post}` as `liker`.
     pub async fn like(&self, liker: AccountId, post: ContentId) -> Reply {
         let path = format!("/social/post-likes/{}", post.to_text());

@@ -220,6 +220,8 @@ fn requests(template: &str, method: &str) -> Option<Vec<String>> {
         ("get", "/social/following") => Some(lists("/social/following")),
         ("get", "/social/followers") => Some(lists("/social/followers")),
         ("get", "/social/me") => Some(vec!["/social/me".to_owned()]),
+        ("put" | "delete", "/social/blocks/{account}") => Some(with_account("/social/blocks")),
+        ("get", "/social/blocks") => Some(lists("/social/blocks")),
         _ => None,
     }
 }
@@ -407,8 +409,8 @@ async fn stored(
 /// from nothing.
 async fn reset(site: &Site) {
     sqlx::query(
-        "TRUNCATE social.follows, social.accounts, social.post_likes, social.liked_posts,
-                  test_posts.posts, ws_core.events CASCADE",
+        "TRUNCATE social.follows, social.blocks, social.accounts, social.post_likes,
+                  social.liked_posts, test_posts.posts, ws_core.events CASCADE",
     )
     .execute(&site.pool)
     .await
@@ -426,7 +428,7 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
             "{method} {template} is not in the privacy script"
         );
     }
-    assert_eq!(routes.len(), 11, "{routes:?}");
+    assert_eq!(routes.len(), 14, "{routes:?}");
 
     let mut worlds = Vec::new();
     let mut quill_has = Vec::new();
@@ -532,14 +534,16 @@ async fn no_answer_tells_moss_or_a_stranger_anything_about_quills_graph(pool: Pg
             .any(|(request, _)| request.starts_with("head /social/followers?limit=1&cursor=")),
         "no HEAD of a page that a cursor leads to"
     );
-    // Moss's writes went through in both worlds, quill's follow limit
-    // aside: moss followed quill, and removed quill as a follower.
+    // Moss's writes went through in both worlds. The block routes come
+    // before the follow routes in the script's order, so moss blocks quill
+    // before it tries to follow, and the follow is refused. The refusal is
+    // the same indistinguishable 409 in both worlds.
     let follow = one
         .0
         .iter()
         .find(|(request, _)| *request == format!("put /social/following/{}", id(account(QUILL))))
         .map(|(_, reply)| reply.status);
-    assert_eq!(follow, Some(StatusCode::CREATED));
+    assert_eq!(follow, Some(StatusCode::CONFLICT));
 
     // The likes routes showed moss its own likes and the likes of its own
     // post, and no other account's like and no other total.
@@ -627,7 +631,13 @@ async fn the_module_stores_nothing_about_reads(pool: PgPool) {
         .fetch_all(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-        (rows, edges, likes, posts, site.all_events().await)
+        let blocks: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT blocker, blocked, position FROM social.blocks ORDER BY blocker, blocked",
+        )
+        .fetch_all(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        (rows, edges, likes, posts, blocks, site.all_events().await)
     };
     let before = snapshot(site.clone()).await;
     // Every read, by every kind of caller, about every kind of account.
@@ -645,6 +655,7 @@ async fn the_module_stores_nothing_about_reads(pool: PgPool) {
             ),
             format!("/social/post-likes/{}/likers", quills_post().to_text()),
             format!("/social/post-likes/{}/likers", unknown_post().to_text()),
+            "/social/blocks".to_owned(),
         ] {
             site.call("GET", &path, caller).await;
         }
