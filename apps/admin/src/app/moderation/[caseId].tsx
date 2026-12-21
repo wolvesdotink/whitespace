@@ -553,7 +553,13 @@ function ReportedPost({
 }) {
   const t = useText();
   const theme = useTheme();
-  const notice = post === null ? null : postNotice(post, view.decision ?? null, reversedOf(view));
+  // A comment's case decides about the comment: its decision says nothing
+  // of why the post the comment stands under is not served.
+  const decided = heading === "case.post";
+  const notice =
+    post === null
+      ? null
+      : postNotice(post, decided ? (view.decision ?? null) : null, decided && reversedOf(view));
   const { texts, unsupported } = postParts(post?.kind === "verified" ? post.post.blocks : []);
   const images = post?.kind === "verified" ? imagesOf(post.post) : [];
   return (
