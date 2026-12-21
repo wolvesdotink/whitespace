@@ -1,8 +1,9 @@
 // A person who reported a post reads on their reports page that it is not
-// decided yet, then the decision of no action with the redress, lodges a
-// complaint from the page, which staff read as the reporter's, and reads
-// the removal that replaced the decision once a moderator reversed it; the
-// page sends nothing but its signed read and the complaint.
+// decided yet, then follows the notification of the decision to the page
+// and reads the decision of no action with the redress, lodges a complaint
+// from the page, which staff read as the reporter's, and reads the removal
+// that replaced the decision once a moderator reversed it; the page sends
+// nothing but its signed read and the complaint.
 
 import { loadCrypto, StaffClient, type StaffKey } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
@@ -26,6 +27,8 @@ const test = base.extend<object, { ownerKey: StaffKey }>({
     async ({ ownerKey }, use) => use({ WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText }),
     { scope: "worker" },
   ],
+  // The notifications module writes a decided report's notification in its handler.
+  hubHandlers: [true, { scope: "worker" }],
 });
 
 const REASONS = "The post still threatens a neighbour by name.";
@@ -91,11 +94,22 @@ test("a reporter reads what became of their report, with the redress, complains 
   const read = await reporter.client.get("/moderation/reports", { query: {} });
   if (!read.ok) throw new Error(read.error.message);
   const decidedAt = read.data.reports[0]?.decision?.decided_at ?? 0;
+  // The handler writes the notification after the decision commits.
+  const notified = async () => {
+    const answer = await reporter.client.get("/notifications/mine");
+    return answer.ok ? answer.data.notifications.length : answer.error.message;
+  };
+  await expect.poll(notified).toBe(1);
 
   await openApp(page, "/profile");
   await openAccount(page);
+  await page.getByRole("link", { name: text("notifications.linkNew"), exact: true }).click();
+  const notice = page.getByTestId("notification");
+  await expect(
+    notice.getByText(text("notifications.reportDecided"), { exact: true }),
+  ).toBeVisible();
   const requests = recordHubRequests(page);
-  await page.getByRole("button", { name: text("reports.link") }).click();
+  await notice.getByRole("link", { name: text("reports.link") }).click();
   for (const sentence of [
     onDay("reports.noAction", decidedAt),
     text("reports.byPerson"),
