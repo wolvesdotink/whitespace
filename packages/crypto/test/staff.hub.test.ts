@@ -222,7 +222,8 @@ test("a moderator reads the comment a case names, verified as the case's writer'
     explanation: "The reply insults the author.",
   } as const;
   // The hub takes the report once the stand-in reviewer has published the comment.
-  for (let tries = 0; !(await reporter.client.post("/moderation/reports", { body })).ok; ) {
+  let tries = 0;
+  while (!(await reporter.client.post("/moderation/reports", { body })).ok) {
     if (++tries > 100) throw new Error("the comment was not published");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
