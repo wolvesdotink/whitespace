@@ -3,6 +3,7 @@
 // person reads it.
 
 import type { MessageId } from "@whitespace/i18n";
+import type { Href } from "expo-router";
 import type { AccountApi, Notification, Outcome } from "../session/controller";
 import type { Page } from "../state/pagedList";
 import { onlyKnownMembers } from "../statements/sentences";
@@ -32,26 +33,57 @@ export async function readNotificationsPage(
   return { ok: true, value: { items, nextCursor } };
 }
 
-/** The members of a removal this version has words for. */
-const REMOVAL_MEMBERS: ReadonlySet<string> = new Set(["kind", "case_id"]);
+/** What an entry says, by message id, and where its link leads. */
+type EntryWords = {
+  readonly sentence: MessageId;
+  readonly link: { readonly label: MessageId; readonly href: Href } | null;
+};
+
+/** The words of one kind, with the members of it this version knows. */
+type KindWords = EntryWords & { readonly members: ReadonlySet<string> };
 
 /**
- * What an entry says, by message id. A kind this version has no words for,
- * or a removal with a member it does not know, says that the app cannot
- * show it: never another kind's sentence.
+ * The kinds this version has words for. Each link leads to a page, not to
+ * the one statement or report: neither page has an address for one, and an
+ * id in the address would stay in the browser's history.
  */
-export function notificationSentence(notification: Notification): {
-  readonly id: MessageId;
-  /** Whether the entry links to the statements of reasons. */
-  readonly decisions: boolean;
-} {
+const KINDS: ReadonlyMap<string, KindWords> = new Map([
+  [
+    "post_removed",
+    {
+      members: new Set(["kind", "case_id"]),
+      sentence: "notifications.postRemoved",
+      link: { label: "statements.link", href: "/decisions" },
+    },
+  ],
+  [
+    "report_decided",
+    {
+      members: new Set(["kind", "report_id"]),
+      sentence: "notifications.reportDecided",
+      link: { label: "reports.link", href: "/reports" },
+    },
+  ],
+]);
+
+const UNKNOWN: EntryWords = { sentence: "notifications.unknown", link: null };
+
+/**
+ * What an entry says. A kind this version has no words for, or a member
+ * of a known kind it does not know, says that the app cannot show it, with
+ * no link: never another kind's sentence.
+ */
+export function notificationSentence(notification: Notification): EntryWords {
   // Read as unknown: a newer hub may send what the generated types do not name.
   const about: unknown = notification.about;
-  return typeof about === "object" &&
-    about !== null &&
-    "kind" in about &&
-    about.kind === "post_removed" &&
-    onlyKnownMembers(about, REMOVAL_MEMBERS)
-    ? { id: "notifications.postRemoved", decisions: true }
-    : { id: "notifications.unknown", decisions: false };
+  if (
+    typeof about !== "object" ||
+    about === null ||
+    !("kind" in about) ||
+    typeof about.kind !== "string"
+  ) {
+    return UNKNOWN;
+  }
+  const words = KINDS.get(about.kind);
+  return words !== undefined && onlyKnownMembers(about, words.members) ? words : UNKNOWN;
 }
