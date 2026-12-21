@@ -54,7 +54,7 @@ const LICENCE = /(^|\/)LICEN[CS]E(\.[a-z]+)?$/;
 const QUOTED = /(^|\/)(?:licenses|third_party)\//;
 // Lock files and generated code repeat what tools wrote.
 const GENERATED =
-  /(^|\/)(generated\/|pnpm-lock\.yaml$|Cargo\.lock$)|\.gen\.ts$|^api\/openapi\.json$/;
+  /(^|\/)(generated\/|pnpm-lock\.yaml$|Cargo\.lock$)|\.gen\.ts$|^api\/(ops\.)?openapi\.json$/;
 // Binary files have nothing to read.
 const BINARY = /\.(png|jpe?g|gif|webp|avif|ico|wasm|ttf|otf|woff2?)$/;
 
@@ -851,6 +851,7 @@ export const HOSTILE_CRATES = [
   "crates/modules/staff",
   "crates/modules/stories",
   "crates/modules/moderation",
+  "bins/ws-ops",
 ];
 
 /** The block every hostile crate's lib.rs carries, verbatim. */

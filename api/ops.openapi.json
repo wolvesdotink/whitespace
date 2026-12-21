@@ -1,0 +1,283 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Whitespace ops API",
+    "description": "The HTTP API of ws-ops, the service that holds the provider's API token. Every route is a staff request, as docs/protocol/staff.md describes, signed for the hub's audience, and every route is under /ops/, which the hub does not have. Every error response is an RFC 9457 problem details object with the media type application/problem+json. Only the admin app's origin may call it from a browser.",
+    "license": {
+      "name": "AGPL-3.0-only",
+      "identifier": "AGPL-3.0-only"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/ops/servers": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "operationId": "servers",
+        "responses": {
+          "200": {
+            "description": "The project's servers, by rising id, as the provider answered at most 60 seconds ago.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `operate_infrastructure`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider gave no list. `token_refused`: an owner must replace the token. `provider_rate_limited`, `provider_unavailable`, `servers_changed`: try again after `Retry-After`. `provider_answer_unusable`: the answer cannot be used. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "OpsServer": {
+        "type": "object",
+        "description": "One server of the project, as an operator sees it.",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "server_type",
+          "cores",
+          "memory_gb",
+          "disk_gb",
+          "location",
+          "country",
+          "created"
+        ],
+        "properties": {
+          "cores": {
+            "type": "integer",
+            "format": "int32",
+            "description": "CPU cores.",
+            "minimum": 0
+          },
+          "country": {
+            "type": "string",
+            "description": "The location's country, ISO 3166-1 alpha-2."
+          },
+          "created": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was created, in seconds since the Unix epoch."
+          },
+          "disk_gb": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Disk in GB.",
+            "minimum": 0
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The provider's id of the server.",
+            "minimum": 0
+          },
+          "location": {
+            "type": "string",
+            "description": "The name of its location, such as `fsn1`."
+          },
+          "memory_gb": {
+            "type": "number",
+            "format": "double",
+            "description": "Memory in GB; need not be whole."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The label `role` that `infra/servers.tf` sets, or null."
+          },
+          "server_type": {
+            "type": "string",
+            "description": "The name of its server type, such as `cpx22`."
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The label `service` that `infra/servers.tf` sets, or null."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServerStatus",
+            "description": "What it is doing."
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "An error response as defined by RFC 9457. Every error response of the API has this shape and the media type application/problem+json.",
+        "required": [
+          "type",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "block": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The index of the block of a post that caused the problem, counted\nfrom 0. An extension member in the sense of RFC 9457, as section\n12.1 of `docs/protocol/posts.md` defines it. Set only when one block\nis at fault.",
+            "example": 2,
+            "minimum": 0
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A stable, machine-readable error code, such as `bad_signature`. An\nextension member in the sense of RFC 9457. The identity module uses\nthe error codes of `docs/protocol/identity.md` here.",
+            "example": "bad_signature",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An explanation of this occurrence, meant for a human."
+          },
+          "instance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A URI that identifies this occurrence."
+          },
+          "objects": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The content ids of the objects that caused the problem, as 66\nlowercase hex digits each, in the order of the request. An\nextension member in the sense of RFC 9457. The media module sets it\nwhen the objects of a media manifest fail the publish gate of\nsection 8 of `docs/protocol/storage.md`, so that the app knows\nwhich objects to upload again."
+          },
+          "pointer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A JSON Pointer (RFC 6901) to the member of the request body that\ncaused the problem, such as `/handle`. An extension member in the\nsense of RFC 9457. Set only when one member of the body is at fault.",
+            "example": "/handle"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The HTTP status code of the response.",
+            "maximum": 599,
+            "minimum": 100
+          },
+          "title": {
+            "type": "string",
+            "description": "A short summary of the problem type. It does not change from one\noccurrence to the next."
+          },
+          "type": {
+            "type": "string",
+            "description": "A URI that identifies the problem type. `about:blank` means the\nproblem is described by its status alone.",
+            "default": "about:blank"
+          }
+        },
+        "example": {
+          "detail": "The database is not reachable.",
+          "status": 503,
+          "title": "Service Unavailable",
+          "type": "about:blank"
+        }
+      },
+      "ServerList": {
+        "type": "object",
+        "description": "The answer of `GET /ops/servers`.",
+        "required": [
+          "servers"
+        ],
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpsServer"
+            },
+            "description": "The servers, by rising id."
+          }
+        }
+      },
+      "ServerStatus": {
+        "type": "string",
+        "description": "The status of a server.",
+        "enum": [
+          "running",
+          "initializing",
+          "starting",
+          "stopping",
+          "off",
+          "deleting",
+          "migrating",
+          "rebuilding",
+          "unknown",
+          "unrecognised"
+        ]
+      }
+    },
+    "securitySchemes": {
+      "whitespace_signature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Whitespace-Signature",
+        "description": "A staff request, as docs/protocol/staff.md defines: signed by a staff key under the staff context, for the hub's audience. A refused signature gets 401 with a problem whose code says why."
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "ops",
+      "description": "The provider's project, as operators see it."
+    }
+  ]
+}
