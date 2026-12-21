@@ -20,7 +20,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::identity::{HttpRequest, RequestDomain, RequestNonce, RequestSignature};
+use ws_protocol::identity::{
+    AccountDeletion, HttpRequest, RequestDomain, RequestNonce, RequestSignature,
+};
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post};
 use ws_protocol::{AccountId, ContentId};
 use ws_staff::{Chain, FirstOwner};
@@ -436,4 +438,59 @@ async fn a_moderator_reads_the_comment_of_a_case_in_each_state_with_the_bytes_th
         actions,
         [read.clone(), read.clone(), decided, read.clone(), read]
     );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_moderator_reads_the_comment_of_a_deleted_account_as_gone_before_it_is_erased(
+    pool: PgPool,
+) {
+    let owner = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+    let setup = Setup::start_with_owner(pool.clone(), owner.verifying_key()).await;
+    let owner_id =
+        match ws_staff::enrol_first_owner(setup.state.pool(), owner.verifying_key()).await {
+            Ok(FirstOwner::Recorded(staff)) => hex(staff.as_bytes()),
+            other => panic!("{other:?}"),
+        };
+    let by_owner = (&owner, owner_id.as_str());
+    let (author, writer) = (setup.device().await, setup.device().await);
+    let post = publish(&setup, &author, "A walk by the sea.").await;
+    let envelope = comment(&writer, &post, "You took the long way round again.");
+    let id = comment_id(&envelope);
+    assert_eq!(
+        send(&setup, &writer, &envelope).await.status,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(review(&setup).await.decided, 1);
+    let report = json!({"post_id": post, "comment_id": id, "category": "harassment",
+                        "ground": "guideline", "explanation": "Follows me under every post."})
+    .to_string();
+    let reported = setup
+        .send(setup.signed(&author, "POST", "/moderation/reports", &report))
+        .await;
+    assert_eq!(reported.status, StatusCode::CREATED);
+    let (_, queue) = staff_call(&setup, by_owner, "GET", "/moderation/cases", None).await;
+    let case_id = queue["cases"][0]["case_id"].as_str().unwrap_or_default();
+    let path = format!("/moderation/cases/{case_id}/comment");
+    let (_, before) = staff_call(&setup, by_owner, "GET", &path, None).await;
+    assert_eq!(before["state"], json!("published"));
+
+    let deletion = AccountDeletion::new(writer.account, setup.audience, now())
+        .sign(&writer.root)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let body = json!({ "deletion": URL_SAFE_NO_PAD.encode(deletion.as_bytes()) }).to_string();
+    let account = hex(writer.account.as_bytes());
+    let target = format!("/identity/accounts/{account}/deletion");
+    let deleted = setup.send(request("POST", &target, body, None)).await;
+    assert_eq!(deleted.status, StatusCode::ACCEPTED);
+    // No handler ran: the comments module still holds the row.
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM comments.comments")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(rows, 1);
+    let (status, answer) = staff_call(&setup, by_owner, "GET", &path, None).await;
+    let gone = json!({"writer": account, "state": "gone", "comment": null, "record": null,
+                      "published_at": null,
+                      "directory": {"key_standings": [], "hub_key_certificates": []}});
+    assert_eq!((status, answer), (StatusCode::OK, gone));
 }

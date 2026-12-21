@@ -548,7 +548,8 @@ pub enum CommentStanding {
     Published,
     /// Hidden by the post's author: to the writer and the post's author.
     Hidden,
-    /// Withheld by a moderator's removal: to the writer alone.
+    /// Withheld by a moderator's removal: to the writer, and to a
+    /// moderator through the case that names it.
     Withheld,
 }
 

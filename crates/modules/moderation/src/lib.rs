@@ -33,8 +33,9 @@
 //!
 //! The module asks [`ws_core::PublishedPosts`] whether a post is
 //! published and whose it is, [`ws_core::PublishedComments`] whether a
-//! comment is published, whose it is and under which post, and [`ws_core::AccountStanding`] whether the
-//! reporter's account was deleted. It depends on no other module crate and
+//! comment is published, whose it is and under which post, and for the
+//! comment a case names, and [`ws_core::AccountStanding`] whether the
+//! account of a reporter, or of the writer of that comment, was deleted. It depends on no other module crate and
 //! reads no other module's tables. The README holds the routes, what a
 //! case holds and the decisions.
 //!
@@ -45,6 +46,7 @@
 //! | `POST /moderation/reports` | The signed-in caller reports a post or a comment |
 //! | `GET /moderation/cases` | The open cases, `illegal` first, then oldest first |
 //! | `GET /moderation/cases/{case_id}` | One case with its reports and its decision |
+//! | `GET /moderation/cases/{case_id}/comment` | The comment a case names, in any state, or that it is gone |
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
 //! | `GET /moderation/statements` | The statements of reasons about the caller's own content |
 //! | `GET /moderation/reports` | The caller's own reports, each with its case's decision |

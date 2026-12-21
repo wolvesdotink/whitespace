@@ -1,6 +1,7 @@
 // Finding the reported comment of a comment case in the post's public list
-// of comments, page by page, since the hub has no read of one comment by
-// its id for staff. Each page arrives verified (`readPostComments` of
+// of comments, page by page. The hub has a staff read of a case's comment
+// (`GET /moderation/cases/{case_id}/comment`), which this version does
+// not use yet. Each page arrives verified (`readPostComments` of
 // `@whitespace/crypto`); this decides what the page says of the comment.
 
 import type { CommentPage, PublishedComment } from "@whitespace/crypto";

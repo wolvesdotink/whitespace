@@ -550,20 +550,20 @@ pub(crate) async fn read_case(
 }
 
 /// The comment the case `case_id` names, with its writer, as the comments
-/// module holds it now, `None` when it is gone. Writes the entry
-/// `case_read` with `caller` to the staff log in the same transaction, as
-/// [`read_case`] does. Refuses an unknown case with `case_not_found` and a
-/// case of a post with `comment_not_found`, and then writes nothing.
+/// module holds it now, `None` when it is gone or its writer's account was
+/// deleted. Writes the entry `case_read` with `caller` to the staff log in
+/// the same transaction, as [`read_case`] does. Refuses an unknown case
+/// with `case_not_found` and a case of a post with `comment_not_found`,
+/// and then writes nothing.
 pub(crate) async fn read_case_comment(
     pool: &PgPool,
     log: &dyn StaffLog,
     comments: &dyn PublishedComments,
+    standing: &dyn AccountStanding,
     caller: StaffCaller,
     case_id: [u8; 16],
 ) -> Result<(AccountId, Option<HeldComment>), Failure> {
     let mut tx = begin(pool).await?;
-    // Kind, author, content id and post id.
-    type NamedRow = (String, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
     let row: Option<NamedRow> = sqlx::query_as(
         "SELECT kind, author, content_id, post_id FROM moderation.cases WHERE case_id = $1",
     )
@@ -577,7 +577,12 @@ pub(crate) async fn read_case_comment(
         Code::CommentNotFound,
         "The case names a post, not a comment.",
     ))?;
-    let held = comments.held_comment(&mut tx, &comment_id).await?;
+    // A deletion of the writer's account holds at once, and the comments
+    // module erases the account's comments a moment later.
+    let held = match standing.deleted(&mut tx, &[named.author]).await? {
+        deleted if deleted.is_empty() => comments.held_comment(&mut tx, &comment_id).await?,
+        _ => None,
+    };
     let entry = StaffLogEntry {
         action: StaffAction::CaseRead,
         resource: StaffResource::Case(case_id),

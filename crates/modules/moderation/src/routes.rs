@@ -117,7 +117,7 @@ pub struct ContentRef {
     pub author: String,
     /// The post id, 66 lowercase hex digits: the post, or the post the
     /// comment stands under. Read the post through `GET /posts/{post_id}`
-    /// and its comments through `GET /comments/by-post/{post_id}`.
+    /// and the comment through `GET /moderation/cases/{case_id}/comment`.
     pub post_id: String,
     /// For a comment only: the comment id, 66 lowercase hex digits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -187,10 +187,12 @@ pub enum CaseCommentState {
     Published,
     /// Hidden by the post's author: to the writer and the post's author.
     Hidden,
-    /// Withheld by a moderator's removal: to the writer alone.
+    /// Withheld by a moderator's removal: to the writer, and to a
+    /// moderator through the case.
     Withheld,
     /// To nobody: the writer deleted it, or it went with its post or an
-    /// account. The hub keeps none of its text.
+    /// account, the writer's from the moment of its deletion. The answer
+    /// holds none of its text.
     Gone,
 }
 
@@ -1086,8 +1088,16 @@ async fn get_case_comment(
         state.published_comments(),
         "the app has no published comments",
     )?;
-    let (writer, held) =
-        store::read_case_comment(state.pool(), log, comments, staff.caller(), case_id).await?;
+    let standing = wired(state.account_standing(), "the app has no account standing")?;
+    let (writer, held) = store::read_case_comment(
+        state.pool(),
+        log,
+        comments,
+        standing,
+        staff.caller(),
+        case_id,
+    )
+    .await?;
     let writer = hex(writer.as_bytes());
     let base64 = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
     let Some(held) = held else {
