@@ -3,21 +3,14 @@ import { useIntl } from "react-intl";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { languageName } from "../compose/rules";
 import { isolate } from "../i18n/isolate";
+import { NAMED_LABELS } from "../i18n/namedLabels";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
 import { Complaint } from "./Complaint";
-import { DecisionsPage, type DecisionsWords, say } from "./DecisionsPage";
+import { DecisionsPage, type DecisionsWords, say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
 import type { PostOfStatement, StatementEntry } from "./read";
 import { statementText } from "./sentences";
-
-/**
- * The language of text whose language the app does not know, such as a
- * moderator's explanation: the empty value of HTML's `lang`, so a screen
- * reader does not read it as the app's language. React Native's types do
- * not name `lang`, which react-native-web passes on to the element.
- */
-const UNKNOWN_LANGUAGE: Record<string, unknown> = { lang: "" };
 
 function languageOf(language: string | null): Record<string, unknown> {
   return language === null ? UNKNOWN_LANGUAGE : { lang: language };
@@ -85,14 +78,14 @@ function StatementPanel({
         api={api}
         about={{ case_id: entry.id }}
         complaint={entry.statement.complaint}
-        decidedAt={entry.statement.decided_at}
+        name={intl.formatMessage({ id: NAMED_LABELS.complain.name }, { date })}
         onLodged={(complaint) =>
           list.update(entry.id, (current) => ({
             ...current,
             statement: { ...current.statement, complaint },
           }))
         }
-        sentence={text.complaint === null ? null : say(intl, text.complaint)}
+        text={text.complaint}
       />
       {text.redress.map((line) => (
         <Text key={line.id}>{say(intl, line)}</Text>

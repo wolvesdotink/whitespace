@@ -15,6 +15,8 @@ import {
   lodgeComplaint,
   mayHoldComplaint,
 } from "./complaint";
+import { say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
+import type { ComplaintText } from "./sentences";
 
 /** Where the form stands. The decision's complaint state is its list's, not the form's. */
 type Form =
@@ -38,20 +40,23 @@ export function Complaint({
   api,
   about,
   complaint,
-  decidedAt,
+  name,
   onLodged,
-  sentence,
+  text: said,
 }: {
   api: AccountApi;
   /** The decision, as the complaint names it to the hub. */
   about: ComplaintAbout;
   complaint: ComplaintState;
-  /** When the decision was made, in seconds since the Unix epoch. */
-  decidedAt: number;
+  /**
+   * The button's name for screen readers and speech input: its label and
+   * what tells this decision apart from the others on the page.
+   */
+  name: string;
   /** Puts the confirmed complaint into the list that shows the decision. */
   onLodged: (complaint: LodgedComplaint) => void;
   /** Where the complaint stands in words, or null for a state without words. */
-  sentence: string | null;
+  text: ComplaintText | null;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -102,12 +107,31 @@ export function Complaint({
   };
 
   const possible = complaint.state === "possible";
-  const date = new Date(decidedAt * 1000);
   return (
     <>
-      {sentence !== null && (
-        <View ref={keep("sentence")} tabIndex={-1} testID="statement-complaint">
-          <Text>{sentence}</Text>
+      {said !== null && (
+        <View
+          ref={keep("sentence")}
+          tabIndex={-1}
+          testID="statement-complaint"
+          style={{ gap: theme.space.md }}
+        >
+          {said.lines.map((line) => (
+            <Text key={line.id}>{say(intl, line)}</Text>
+          ))}
+          {said.reasons !== null && (
+            <>
+              <Text tone="muted">
+                {intl.formatMessage({ id: "statements.complaintReasonsLabel" })}
+              </Text>
+              <Text {...UNKNOWN_LANGUAGE} testID="complaint-reasons">
+                {said.reasons}
+              </Text>
+            </>
+          )}
+          {said.after.map((line) => (
+            <Text key={line.id}>{say(intl, line)}</Text>
+          ))}
         </View>
       )}
       {form.kind === "gone" && (
@@ -120,7 +144,7 @@ export function Complaint({
           <PillButton
             ref={keep("button")}
             label={intl.formatMessage({ id: NAMED_LABELS.complain.label })}
-            name={intl.formatMessage({ id: NAMED_LABELS.complain.name }, { date })}
+            name={name}
             onPress={() => move("field", { kind: "open", problem: null })}
           />
         </View>
