@@ -372,7 +372,7 @@ pub struct RebootRead {
 /// action answers these too when the provider fails it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
-    /// The provider refused the token, or the token may not read servers.
+    /// The provider refused the token, or the token may not read the list.
     TokenRefused,
     /// The project's request budget at the provider is spent.
     ProviderRateLimited,
@@ -794,7 +794,7 @@ impl Rebooter {
     /// provider's answer, which is kept. Each with when the service asks
     /// the provider for this server again. `Err` is the log's refusal.
     ///
-    /// As [`Reader::read`], the work runs in a task of its own that holds
+    /// As [`ListReader::read`], the work runs in a task of its own that holds
     /// the lock, so a caller who goes away cancels neither the entry nor
     /// the call, and the outcome is kept whoever waits for it.
     async fn reboot(
@@ -934,7 +934,7 @@ impl RebootReader {
     /// sees at most one read per server a minute, whichever ids a caller
     /// names.
     ///
-    /// As [`Reader::read`], the read runs in a task of its own that holds
+    /// As [`ListReader::read`], the read runs in a task of its own that holds
     /// the lock, so a caller who goes away cancels nothing.
     async fn read(
         &self,
