@@ -559,6 +559,15 @@ impl Site {
             .unwrap_or_else(|err| panic!("{err}"))
     }
 
+    /// The case that withholds the comment `comment_id`, if any.
+    async fn comment_withheld(&self, comment_id: ContentId) -> Option<Vec<u8>> {
+        sqlx::query_scalar("SELECT withheld_by FROM test_comments.comments WHERE comment_id = $1")
+            .bind(&comment_id.to_bytes()[..])
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
     /// The posts whose media decisions listed, in no particular order.
     async fn delisted(&self) -> Vec<Vec<u8>> {
         sqlx::query_scalar("SELECT post_id FROM test_media.delisted")
@@ -2764,7 +2773,9 @@ async fn a_comment_others_cannot_see_under_the_post_gets_one_answer(pool: PgPool
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_comment_case_closes_on_no_action_and_refuses_a_removal(pool: PgPool) {
+async fn a_comment_case_closes_on_no_action_and_a_reversal_that_would_remove_it_is_refused(
+    pool: PgPool,
+) {
     let site = Site::start(pool).await;
     let (under, ada) = (post("under"), account(10));
     site.publish(under, account(1)).await;
@@ -2773,15 +2784,6 @@ async fn a_comment_case_closes_on_no_action_and_refuses_a_removal(pool: PgPool) 
         .report(ada, &of_comment(guideline(under), comment))
         .await;
     let case_id = site.first_case().await;
-    let (status, refused) = site.decide(&case_id, "staff moderate", &removal()).await;
-    assert_eq!(
-        (status, refused["code"].as_str()),
-        (StatusCode::UNPROCESSABLE_ENTITY, Some("removal_not_built")),
-        "{refused}"
-    );
-    assert_eq!(site.queue().await.len(), 1);
-    assert_eq!(site.logged().await, []);
-
     let no_action = json!({"outcome": "no_action", "explanation": "Rude, not abusive."});
     let (status, _) = site.decide(&case_id, "staff moderate", &no_action).await;
     assert_eq!(status, StatusCode::CREATED);
@@ -2811,7 +2813,165 @@ async fn a_comment_case_closes_on_no_action_and_refuses_a_removal(pool: PgPool) 
         "{refused}"
     );
     assert_eq!(site.withheld(under).await, None);
+    assert_eq!(site.comment_withheld(comment).await, None);
     assert_eq!(open_complaints(&site).await.len(), 1);
     assert_eq!(site.logged().await.len(), 1);
     assert_eq!(site.events().await, Vec::<Value>::new());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_removal_withholds_the_comment_and_its_writer_reads_the_statement(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (author, writer, ada) = (account(1), account(2), account(10));
+    let under = post("under");
+    site.publish(under, author).await;
+    let comment = site.comment("comment", under, writer).await;
+    let (_, report) = site.report(ada, &of_comment(illegal(under), comment)).await;
+    let case_id = site.first_case().await;
+    let case_bytes = unhex(&case_id).unwrap_or_default();
+    // A comment has no media: a delisting is refused, and changes nothing.
+    let (status, refused) = site.decide(&case_id, "staff moderate", &delisting()).await;
+    assert_eq!(
+        (
+            status,
+            refused["code"].as_str(),
+            refused["pointer"].as_str()
+        ),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("invalid_decision"),
+            Some("/delist_media")
+        ),
+        "{refused}"
+    );
+    assert_eq!(site.queue().await.len(), 1);
+    assert_eq!(site.comment_withheld(comment).await, None);
+
+    let (status, decided) = site.decide(&case_id, "staff moderate", &removal()).await;
+    assert_eq!(
+        (status, &decided["withheld"], &decided["delist_media"]),
+        (StatusCode::CREATED, &json!(true), &json!(false)),
+        "{decided}"
+    );
+    let (status, again) = site.decide(&case_id, "staff moderate", &removal()).await;
+    assert_eq!((status, &again), (StatusCode::OK, &decided));
+    assert_eq!(
+        site.comment_withheld(comment).await,
+        Some(case_bytes.clone())
+    );
+    // No longer published, so a new report of it is refused.
+    let (status, refused) = site
+        .report(account(11), &of_comment(guideline(under), comment))
+        .await;
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("comment_not_found"))
+    );
+    assert_eq!(
+        site.logged().await,
+        [(MODERATOR.to_vec(), "case_decide".to_owned(), case_bytes)]
+    );
+    // The reporter is told; the writer's notification is a later change.
+    assert_eq!(site.events().await, Vec::<Value>::new());
+    assert_eq!(
+        site.notices().await,
+        [(
+            report["report_id"].as_str().unwrap_or_default().to_owned(),
+            ada
+        )]
+    );
+    let decision = &own_reports(&site, ada).await["comment_reports"][0]["decision"];
+    assert_eq!(
+        (&decision["outcome"], &decision["ground"]),
+        (&json!("removed"), &json!("illegal"))
+    );
+
+    // The writer reads the statement apart from those of posts; nobody
+    // else reads it.
+    let read = |by: AccountId| {
+        let signature = format!("test {}", hex(by.as_bytes()));
+        let site = &site;
+        async move {
+            let (status, page) = site
+                .send("GET", "/moderation/statements", &signature, Vec::new())
+                .await;
+            assert_eq!(status, StatusCode::OK, "{page}");
+            page
+        }
+    };
+    let page = read(writer).await;
+    assert_eq!(
+        page,
+        json!({"statements": [], "next_cursor": null,
+               "comment_statements": [{"case_id": case_id,
+                   "content": {"kind": "comment", "author": hex(writer.as_bytes()),
+                               "post_id": under.to_text(), "comment_id": comment.to_text()},
+                   "outcome": "removed", "reach": "platform", "ends_at": null,
+                   "decided_at": decided["decided_at"], "started_by": "report",
+                   "automated": false, "ground": "illegal",
+                   "law": "Section 130 of the Criminal Code", "rule": null,
+                   "explanation": "The post calls for violence against a group.",
+                   "media_delisted": false, "complaint": possible(), "reversed_at": null}]})
+    );
+    for other in [author, ada] {
+        assert_eq!(read(other).await["comment_statements"], json!([]));
+    }
+
+    // The writer's complaint can be lodged and upheld; a reversal would
+    // lift the withholding, which is not built, and changes nothing.
+    let complaint = json!({"case_id": case_id, "explanation": "It quotes the threat."});
+    let (status, lodged) = site.complain(writer, &complaint).await;
+    assert_eq!(status, StatusCode::CREATED, "{lodged}");
+    let complaint_id = lodged["complaint_id"].as_str().unwrap_or_default();
+    let (status, refused) = decide_complaint(
+        &site,
+        complaint_id,
+        "staff second",
+        "reversed",
+        "It quotes it.",
+    )
+    .await;
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("reversal_not_built")),
+        "{refused}"
+    );
+    assert_eq!(open_complaints(&site).await.len(), 1);
+    assert_eq!(site.logged().await.len(), 1);
+    let (status, upheld) = decide_complaint(
+        &site,
+        complaint_id,
+        "staff second",
+        "upheld",
+        "It threatens.",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{upheld}");
+    assert_eq!(
+        read(writer).await["comment_statements"][0]["complaint"]["outcome"],
+        json!("upheld")
+    );
+    assert!(site.comment_withheld(comment).await.is_some());
+
+    // A removal of a comment that is gone stands, and withholds nothing.
+    let gone = site.comment("gone", under, writer).await;
+    site.report(ada, &of_comment(guideline(under), gone)).await;
+    let gone_case = site.first_case().await;
+    sqlx::query("DELETE FROM test_comments.comments WHERE comment_id = $1")
+        .bind(&gone.to_bytes()[..])
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let (status, decided) = site.decide(&gone_case, "staff moderate", &removal()).await;
+    assert_eq!(
+        (status, &decided["withheld"]),
+        (StatusCode::CREATED, &json!(false)),
+        "{decided}"
+    );
+    assert_eq!(
+        read(writer).await["comment_statements"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
 }
