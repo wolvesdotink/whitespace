@@ -2,11 +2,15 @@
 //! or decided about it, in the Postgres schema `notifications`.
 //!
 //! A notification is a pointer: its kind, the id of what it points to,
-//! and when it happened. It holds no content of its own. The one kind so
-//! far, [`About::PostRemoved`], says that a moderator's decision removed
-//! one of the account's posts and names the case, whose statement of
-//! reasons the account reads at `GET /moderation/statements`. The handler
-//! of `moderation.post_removed` ([`ws_core::PostRemoved`]) writes it.
+//! and when it happened. It holds no content of its own. Two kinds so far:
+//! [`About::PostRemoved`] says that a moderator's decision removed one of
+//! the account's posts and names the case, whose statement of reasons the
+//! account reads at `GET /moderation/statements`; the handler of
+//! `moderation.post_removed` ([`ws_core::PostRemoved`]) writes it.
+//! [`About::ReportDecided`] says that a moderator decided the case of one
+//! of the account's reports and names the report, whose decision the
+//! account reads at `GET /moderation/reports`; the handler of
+//! `moderation.report_decided` ([`ws_core::ReportDecided`]) writes it.
 //!
 //! The account reads its own at `GET /notifications/mine`, newest first,
 //! in pages, or only those newer than the newest its device has shown.
@@ -15,7 +19,7 @@
 //!
 //! The module asks [`ws_core::AccountStanding`] whether the account
 //! exists before it writes. It depends on no other module crate and reads
-//! no other module's tables. The README holds the route, the kind, the
+//! no other module's tables. The README holds the route, the kinds, the
 //! bound and the decisions.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
@@ -48,7 +52,9 @@ mod store;
 use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
+use ws_core::{
+    AccountExport, AppState, Migration, Module, PostRemoved, ReportDecided, Subscription,
+};
 
 pub use routes::{About, Notification, NotificationList};
 pub use store::{KEPT, PAGE};
@@ -70,11 +76,18 @@ impl Module for Notifications {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "notifications",
-            include_str!("../migrations/0001_notifications.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "notifications",
+                include_str!("../migrations/0001_notifications.sql"),
+            ),
+            Migration::new(
+                2,
+                "report_decided",
+                include_str!("../migrations/0002_report_decided.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
@@ -82,7 +95,11 @@ impl Module for Notifications {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![events::notify_on_removal(), events::erase_on_deletion()]
+        vec![
+            events::notify::<PostRemoved>("notify_post_removed"),
+            events::notify::<ReportDecided>("notify_report_decided"),
+            events::erase_on_deletion(),
+        ]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
