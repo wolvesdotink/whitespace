@@ -59,6 +59,16 @@ export function isCommentTextCode(code: string): code is CommentTextCode {
   return COMMENT_TEXT_CODES.some((known) => known === code);
 }
 
+/** A member of a report the hub can refuse, by the pointer of `invalid_report`. */
+export type ReportField = "explanation" | "good_faith" | "name" | "email";
+
+const REPORT_FIELDS: Readonly<Record<string, ReportField>> = {
+  "/explanation": "explanation",
+  "/good_faith": "good_faith",
+  "/name": "name",
+  "/email": "email",
+};
+
 export type Problem =
   /** No answer: offline, a dropped connection or a timeout. */
   | { readonly kind: "unreachable" }
@@ -144,6 +154,11 @@ export type Problem =
    * account, or never was its to contest.
    */
   | { readonly kind: "decision_gone" }
+  /**
+   * The hub refused a member of a report (422 `invalid_report`, moderation
+   * protocol section 1), which its pointer names.
+   */
+  | { readonly kind: "report_field"; readonly field: ReportField }
   /** The text of a story breaks a rule of the posts protocol, which stories take on. */
   | { readonly kind: "story_text"; readonly code: PostTextCode }
   /**
@@ -203,8 +218,16 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  * - `comment`: the sending of a comment, `PUT /comments/{comment_id}`, signed.
  * - `story`: the publication of a story, `PUT /stories/{story_id}`, signed.
  * - `complaint`: a complaint, `POST /moderation/complaints`, signed.
+ * - `report`: a report, `POST /moderation/reports`, signed.
  */
-export type ProblemContext = "signed" | "creation" | "post" | "comment" | "story" | "complaint";
+export type ProblemContext =
+  | "signed"
+  | "creation"
+  | "post"
+  | "comment"
+  | "story"
+  | "complaint"
+  | "report";
 
 function isFieldCode(code: string): code is FieldCode {
   return FIELD_CODES.some((known) => known === code);
@@ -248,8 +271,12 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           return { kind: "complaint_text" };
         if (error.status === 404 && code === "decision_not_found") return { kind: "decision_gone" };
       }
+      if (context === "report" && error.status === 422 && code === "invalid_report") {
+        const field = data.pointer === null ? undefined : REPORT_FIELDS[data.pointer];
+        if (field !== undefined) return { kind: "report_field", field };
+      }
       if (
-        (context === "signed" || context === "complaint") &&
+        (context === "signed" || context === "complaint" || context === "report") &&
         error.status === 401 &&
         code === "wrong_signer"
       ) {
@@ -407,6 +434,8 @@ export function messageOf(problem: Problem): {
       return { id: "complaint.error.text" };
     case "decision_gone":
       return { id: "complaint.error.gone" };
+    case "report_field":
+      return { id: REPORT_FIELD_MESSAGES[problem.field] };
     case "too_many_waiting":
       return { id: "comments.error.tooManyWaiting" };
     case "costs_unreadable":
@@ -420,6 +449,22 @@ export function messageOf(problem: Problem): {
     case "field":
       return fieldMessage(problem.field, problem.code, problem.retryAt);
   }
+}
+
+const REPORT_FIELD_MESSAGES: Readonly<Record<ReportField, MessageId>> = {
+  explanation: "report.error.explanation",
+  good_faith: "report.error.goodFaith",
+  name: "report.error.name",
+  email: "report.error.email",
+};
+
+/**
+ * Whether the hub may hold what a request sent although no answer came: it
+ * may have arrived before the connection or the hub failed. For a request
+ * the hub answers again with its first result, sending again is safe.
+ */
+export function mayHaveArrived(problem: Problem): boolean {
+  return problem.kind === "unreachable" || problem.kind === "server";
 }
 
 function fieldMessage(

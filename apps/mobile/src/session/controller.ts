@@ -109,6 +109,16 @@ export type PostsPage = {
  */
 export type Statement = components["schemas"]["Statement"];
 
+/** A report of a post, as `POST /moderation/reports` takes it (moderation protocol section 1). */
+export type NewReport = components["schemas"]["NewReport"];
+
+/**
+ * The hub's confirmation of a report: its id and when the hub received it.
+ * `repeat` when the account reported the post in its open case before, and
+ * the confirmation is that first report's.
+ */
+export type ReportReceipt = components["schemas"]["ReportReceived"] & { readonly repeat: boolean };
+
 /** The hub's confirmation of a complaint: its id and when the hub received it. */
 export type ComplaintReceived = components["schemas"]["ComplaintReceived"];
 
@@ -318,6 +328,13 @@ export interface AccountApi {
    * sending the same again after a lost answer changes nothing. Signed.
    */
   lodgeComplaint(caseId: string, explanation: string): Promise<Outcome<ComplaintReceived>>;
+  /**
+   * Reports a post. The hub answers a repeat while the post's case is open
+   * with the first report, so sending the same again after a lost answer
+   * changes nothing. A post id that is not one gets the answer of a post
+   * that is gone without a request. Signed.
+   */
+  reportPost(report: NewReport): Promise<Outcome<ReportReceipt>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
@@ -1600,6 +1617,17 @@ export class SessionController {
           answer.data;
         return typeof complaint_id === "string" && Number.isSafeInteger(received_at)
           ? { ok: true, value: answer.data }
+          : { ok: false, problem: { kind: "server" } };
+      },
+      reportPost: async (report) => {
+        if (!isPostId(report.post_id)) return { ok: false, problem: { kind: "post_gone" } };
+        const answer = await hub.post("/moderation/reports", { body: report });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "report") };
+        // As for a complaint: an answer without a day the page can show is unreadable.
+        const { report_id, received_at }: { report_id: unknown; received_at: unknown } =
+          answer.data;
+        return typeof report_id === "string" && Number.isSafeInteger(received_at)
+          ? { ok: true, value: { ...answer.data, repeat: answer.status === 200 } }
           : { ok: false, problem: { kind: "server" } };
       },
       readWithheldPost: async (postId) => {

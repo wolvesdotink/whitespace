@@ -326,6 +326,13 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       return { ok: true, value: { complaint_id: "c".repeat(32), received_at: state.time } };
     },
+    reportPost: async () => {
+      requests.push("POST /moderation/reports");
+      return {
+        ok: true,
+        value: { report_id: "r".repeat(32), received_at: state.time, repeat: false },
+      };
+    },
     readWithheldPost: async (postId) => {
       requests.push(`GET /posts/withheld/${postId}`);
       const answer = queued<WithheldPost | null>("readWithheldPost");

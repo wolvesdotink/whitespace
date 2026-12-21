@@ -3,7 +3,6 @@
 // hub's answer.
 
 import type { AccountApi, Outcome } from "../session/controller";
-import type { Problem } from "../session/problems";
 import type { PagedList } from "../state/pagedList";
 import type { StatementEntry } from "./read";
 
@@ -30,14 +29,4 @@ export async function lodgeComplaint(
     },
   }));
   return { ok: true, value: null };
-}
-
-/**
- * Whether the hub may hold the complaint although no confirmation came:
- * the request may have reached it before the connection or the hub
- * failed. The hub answers a repeat with the first complaint, so sending
- * again is safe.
- */
-export function mayHoldComplaint(problem: Problem): boolean {
-  return problem.kind === "unreachable" || problem.kind === "server";
 }

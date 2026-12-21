@@ -1,0 +1,104 @@
+// A report of a post (moderation protocol section 1): what the form holds,
+// the body it sends, and what the hub's answer makes of the form.
+
+import type { components } from "@whitespace/api-client";
+import type { MessageId } from "@whitespace/i18n";
+import { complaintRoomOf } from "../compose/rules";
+import type { NewReport, Outcome, ReportReceipt } from "../session/controller";
+import type { Problem } from "../session/problems";
+
+export type Category = components["schemas"]["ReportCategory"];
+export type Ground = components["schemas"]["Ground"];
+
+/**
+ * The words for each category, in the protocol's order. A category the hub
+ * adds fails the type check here once the API client is generated again.
+ */
+export const CATEGORIES: Readonly<Record<Category, MessageId>> = {
+  violence_or_threat: "report.category.violence_or_threat",
+  harassment: "report.category.harassment",
+  hate: "report.category.hate",
+  sexual_content: "report.category.sexual_content",
+  child_sexual_abuse: "report.category.child_sexual_abuse",
+  self_harm: "report.category.self_harm",
+  fraud: "report.category.fraud",
+  intellectual_property: "report.category.intellectual_property",
+  privacy: "report.category.privacy",
+  spam: "report.category.spam",
+  other: "report.category.other",
+};
+
+function isCategory(value: string): value is Category {
+  return Object.hasOwn(CATEGORIES, value);
+}
+
+/** The categories in the order the form offers them, the protocol's. */
+export const CATEGORY_ORDER: readonly Category[] = Object.keys(CATEGORIES).filter(isCategory);
+
+/** What the person entered, as typed. It lives in the form's memory only. */
+export type ReportDraft = {
+  readonly category: Category | null;
+  readonly ground: Ground | null;
+  readonly explanation: string;
+  /** Ticked by the person, and by nothing else. */
+  readonly goodFaith: boolean;
+  readonly name: string;
+  readonly email: string;
+};
+
+export const EMPTY_DRAFT: ReportDraft = {
+  category: null,
+  ground: null,
+  explanation: "",
+  goodFaith: false,
+  name: "",
+  email: "",
+};
+
+/**
+ * Whether the report asks for the reporter's name and email address: a
+ * notice of illegal content, outside the category `child_sexual_abuse`,
+ * which a person may report without giving their name.
+ */
+export function asksIdentity(draft: Pick<ReportDraft, "category" | "ground">): boolean {
+  return draft.ground === "illegal" && draft.category !== "child_sexual_abuse";
+}
+
+/**
+ * The body the form sends for `post`, or null while the draft lacks
+ * something the report needs. A member that does not apply is left out:
+ * the hub refuses it, and it would be personal data the hub has no use for.
+ * `good_faith` is sent only as the person's tick.
+ */
+export function reportBody(post: string, draft: ReportDraft): NewReport | null {
+  const { category, ground, explanation } = draft;
+  if (category === null || ground === null) return null;
+  const room = complaintRoomOf(explanation).kind;
+  if (room === "empty" || room === "over") return null;
+  const report = { post_id: post, category, ground, explanation };
+  if (ground === "guideline") return report;
+  if (!draft.goodFaith) return null;
+  if (!asksIdentity(draft)) return { ...report, good_faith: true };
+  // The hub takes no white space around an email address; the name keeps none either.
+  const name = draft.name.trim();
+  const email = draft.email.trim();
+  if (name === "" || email === "") return null;
+  return { ...report, good_faith: true, name, email };
+}
+
+/** Where the form stands. */
+export type ReportForm =
+  /** Taking input, with the last refusal or lost answer, if any. */
+  | { readonly kind: "open"; readonly problem: Problem | null }
+  | { readonly kind: "sending" }
+  /** The hub holds the report: the confirmation takes the form's place. */
+  | { readonly kind: "received"; readonly receipt: ReportReceipt }
+  /** The post was deleted or taken down meanwhile: nothing is left to report. */
+  | { readonly kind: "gone" };
+
+/** What the hub's answer to the report makes of the form. */
+export function formAfter(answer: Outcome<ReportReceipt>): ReportForm {
+  if (answer.ok) return { kind: "received", receipt: answer.value };
+  if (answer.problem.kind === "post_gone") return { kind: "gone" };
+  return { kind: "open", problem: answer.problem };
+}

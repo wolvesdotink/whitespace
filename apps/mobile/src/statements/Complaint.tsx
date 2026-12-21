@@ -7,10 +7,10 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { COMPLAINT_MAX, complaintRoomOf } from "../compose/rules";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import type { AccountApi } from "../session/controller";
-import { messageOf, type Problem } from "../session/problems";
+import { mayHaveArrived, messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
-import { lodgeComplaint, mayHoldComplaint } from "./complaint";
+import { lodgeComplaint } from "./complaint";
 import type { StatementEntry } from "./read";
 
 /** Where the form stands. The statement's complaint state is the list's, not the form's. */
@@ -156,7 +156,7 @@ function ComplaintForm({
   const intl = useIntl();
   const sending = form.kind === "sending";
   const problem = form.kind === "open" ? form.problem : null;
-  const lost = problem !== null && mayHoldComplaint(problem);
+  const lost = problem !== null && mayHaveArrived(problem);
   const room = complaintRoomOf(text);
   const error =
     problem?.kind === "complaint_text"
