@@ -88,8 +88,9 @@ export function postNotice(
 /**
  * The sentence for a comment the post's list does not hold. The list
  * leaves a withheld comment out as it leaves out a deleted or hidden one,
- * and the hub has no read of a withheld comment for staff yet, so the
- * page cannot show one; only the case's decision tells the causes apart.
+ * and this version does not use the hub's staff read of a case's comment
+ * yet, so the page cannot show one; only the case's decision tells the
+ * causes apart.
  */
 export function commentAbsent(decision: Decision | null, reversed: boolean): AdminMessageId {
   return NOT_SERVED.comment[notServed(decision, reversed)];

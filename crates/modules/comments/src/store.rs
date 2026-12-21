@@ -45,6 +45,7 @@
 //! | [`delete`] | 2 the writer; 5 |
 //! | [`set_hidden`] | 2 the post's author; 5 |
 //! | [`withhold`] and [`lift`], in a moderation decision | 5, before the decision's own locks |
+//! | [`held`], in a moderator's read of a case | nothing |
 //! | [`erase`], [`remove_post`], one batch | the rows they delete, nothing else |
 //!
 //! The posts module takes the post id first and then the account's
@@ -84,8 +85,8 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, DeviceKeyRecord, HubDirectory, HubRecordSigner, KeyDirectory, PublishedPosts,
-    ReviewReason, Standing, Verdict,
+    AccountStanding, CommentStanding, DeviceKeyRecord, HeldComment, HubDirectory, HubRecordSigner,
+    KeyDirectory, PublishedPosts, ReviewReason, Standing, Verdict,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::comment::{CommentRecord, SignedComment};
@@ -1479,6 +1480,43 @@ pub(crate) async fn published(
         ))
     })
     .transpose()
+}
+
+/// The comment `id` if it is published, hidden or withheld, read without
+/// a lock, for [`ws_core::PublishedComments::held_comment`].
+pub(crate) async fn held(
+    conn: &mut PgConnection,
+    id: &ContentId,
+) -> Result<Option<HeldComment>, Failure> {
+    // State, envelope, record, signer, media key and publication time.
+    type HeldRow = (String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, i64);
+    let row: Option<HeldRow> = sqlx::query_as(
+        "SELECT state, envelope, record, signer_key_id, media_key_id, published_at
+         FROM comments.comments
+         WHERE comment_id = $1 AND state IN ('published', 'hidden', 'withheld')",
+    )
+    .bind(&id.to_bytes()[..])
+    .fetch_optional(conn)
+    .await?;
+    let Some((state, envelope, record, signer, media, published_at)) = row else {
+        return Ok(None);
+    };
+    let standing = match State::from_db(&state)? {
+        State::Published => CommentStanding::Published,
+        State::Hidden => CommentStanding::Hidden,
+        State::Withheld => CommentStanding::Withheld,
+        State::Waiting | State::Rephrase | State::Held | State::Unreviewable | State::Deleted => {
+            return Err(Failure::Internal("the query read another state"));
+        }
+    };
+    Ok(Some(HeldComment {
+        standing,
+        envelope,
+        record,
+        signer_key_id: text::key_id_from_db(&signer)?,
+        media_key_id: text::key_id_from_db(&media)?,
+        published_at: UnixTime::from_secs(text::u64_from_db(published_at)?),
+    }))
 }
 
 /// Withholds the comment `id` for the decision of the case `case_id`, on
