@@ -900,6 +900,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/cases/{case_id}/comment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The comment a case names. Requires `moderate`.
+         * @description The comment as the hub holds it now, published, hidden by the post's
+         *     author or withheld by a removal, with its signed bytes and the
+         *     directory answers to verify them as for the post's list, or `gone`
+         *     with no text. Every read writes an entry `case_read` to the staff log
+         *     before it answers.
+         */
+        get: operations["get_case_comment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/cases/{case_id}/decision": {
         parameters: {
             query?: never;
@@ -1970,6 +1994,55 @@ export interface components {
              */
             next_cursor?: string | null;
         };
+        /**
+         * @description The comment a case names, as the hub holds it now. The hub does not
+         *     vouch for the text: a client verifies the signature as for the post's
+         *     list.
+         */
+        CaseComment: {
+            /** @description The comment envelope in base64url without padding, null when gone. */
+            comment?: string | null;
+            /** @description The directory answers to verify the comment, empty when gone. */
+            directory: components["schemas"]["CaseCommentDirectory"];
+            /**
+             * Format: int64
+             * @description Hub data, outside every signature: when the hub published the
+             *     comment, in seconds since the Unix epoch, null when gone.
+             */
+            published_at?: number | null;
+            /** @description The comment record in base64url without padding, null when gone. */
+            record?: string | null;
+            /** @description Who the comment is served to now. */
+            state: components["schemas"]["CaseCommentState"];
+            /**
+             * @description The comment's writer, the `author` of the case, 32 lowercase hex
+             *     digits.
+             */
+            writer: string;
+        };
+        /**
+         * @description The key directory's answers a moderator needs to verify the comment,
+         *     as the post's list serves them (section 9 of
+         *     docs/protocol/comments.md).
+         */
+        CaseCommentDirectory: {
+            /**
+             * @description The hub key certificate envelopes (structure type 48) of the hub
+             *     media key that signed the record and of the hub directory key, in
+             *     base64url without padding.
+             */
+            hub_key_certificates: string[];
+            /**
+             * @description The key standing envelopes (structure type 49) of the device key
+             *     that signed the comment, in base64url without padding.
+             */
+            key_standings: string[];
+        };
+        /**
+         * @description Who the comment a case names is served to now.
+         * @enum {string}
+         */
+        CaseCommentState: "published" | "hidden" | "withheld" | "gone";
         /** @description A page of the queue. */
         CaseList: {
             /**
@@ -2254,7 +2327,7 @@ export interface components {
             /**
              * @description The post id, 66 lowercase hex digits: the post, or the post the
              *     comment stands under. Read the post through `GET /posts/{post_id}`
-             *     and its comments through `GET /comments/by-post/{post_id}`.
+             *     and the comment through `GET /moderation/cases/{case_id}/comment`.
              */
             post_id: string;
         };
@@ -6489,6 +6562,83 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_case_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The comment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseComment"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. `comment_not_found`: the case names a post. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

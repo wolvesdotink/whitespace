@@ -10,8 +10,8 @@
 //! comment's open case row. The case row is taken by one statement that opens the
 //! case or finds the open one, so two reports of a post at the same moment
 //! make one case, and two reports of one account wait for each other and
-//! converge on the first. A case read writes its staff log entry last,
-//! on its own transaction.
+//! converge on the first. A case read, and a read of the comment a case
+//! names, writes its staff log entry last, on its own transaction.
 //!
 //! A decision runs at `READ COMMITTED`. A removal of a post first
 //! withholds it through [`PublishedPosts::withhold`], which locks the
@@ -57,7 +57,7 @@ use std::collections::HashMap;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, CommentRemoved, MediaDelisting, PostRemoved, PublishedComments,
+    AccountStanding, CommentRemoved, HeldComment, MediaDelisting, PostRemoved, PublishedComments,
     PublishedPosts, ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
     StaffResource, Standing,
 };
@@ -547,6 +547,49 @@ pub(crate) async fn read_case(
     log.append(&mut tx, caller, entry).await?;
     tx.commit().await?;
     Ok(Some(case))
+}
+
+/// The comment the case `case_id` names, with its writer, as the comments
+/// module holds it now, `None` when it is gone or its writer's account was
+/// deleted. Writes the entry `case_read` with `caller` to the staff log in
+/// the same transaction, as [`read_case`] does. Refuses an unknown case
+/// with `case_not_found` and a case of a post with `comment_not_found`,
+/// and then writes nothing.
+pub(crate) async fn read_case_comment(
+    pool: &PgPool,
+    log: &dyn StaffLog,
+    comments: &dyn PublishedComments,
+    standing: &dyn AccountStanding,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+) -> Result<(AccountId, Option<HeldComment>), Failure> {
+    let mut tx = begin(pool).await?;
+    let row: Option<NamedRow> = sqlx::query_as(
+        "SELECT kind, author, content_id, post_id FROM moderation.cases WHERE case_id = $1",
+    )
+    .bind(&case_id[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (kind, author, content_id, post_id) =
+        row.ok_or(Failure::refuse(Code::CaseNotFound, "No case has this id."))?;
+    let named = content(&kind, author, &content_id, post_id)?;
+    let comment_id = named.comment_id.ok_or(Failure::refuse(
+        Code::CommentNotFound,
+        "The case names a post, not a comment.",
+    ))?;
+    // A deletion of the writer's account holds at once, and the comments
+    // module erases the account's comments a moment later.
+    let held = match standing.deleted(&mut tx, &[named.author]).await? {
+        deleted if deleted.is_empty() => comments.held_comment(&mut tx, &comment_id).await?,
+        _ => None,
+    };
+    let entry = StaffLogEntry {
+        action: StaffAction::CaseRead,
+        resource: StaffResource::Case(case_id),
+    };
+    log.append(&mut tx, caller, entry).await?;
+    tx.commit().await?;
+    Ok((named.author, held))
 }
 
 /// The complaints against the decision of `case_id`, in the order
