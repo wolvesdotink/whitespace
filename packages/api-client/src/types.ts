@@ -6,16 +6,20 @@ import type { paths } from "./generated/openapi.ts";
 import type { SealedExport } from "./sealed.ts";
 
 export type { components, paths } from "./generated/openapi.ts";
+export type {
+  components as opsComponents,
+  paths as opsPaths,
+} from "./generated/ops.ts";
 
 export type HttpMethod = "get" | "put" | "post" | "delete" | "patch";
 
-/** The paths that have an operation for `M`. */
-export type PathsWith<M extends HttpMethod> = {
-  [P in keyof paths]: paths[P] extends { [K in M]: unknown } ? P : never;
-}[keyof paths];
+/** The paths of `S`, the hub's by default, that have an operation for `M`. */
+export type PathsWith<M extends HttpMethod, S = paths> = {
+  [P in keyof S]: S[P] extends { [K in M]: unknown } ? P : never;
+}[keyof S];
 
-/** The generated operation for a path and method. */
-export type Operation<P extends keyof paths, M extends HttpMethod> = paths[P] extends {
+/** The generated operation for a path and method of `S`, the hub's by default. */
+export type Operation<P extends keyof S, M extends HttpMethod, S = paths> = S[P] extends {
   [K in M]: infer O;
 }
   ? O
