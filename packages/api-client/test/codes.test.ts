@@ -8,6 +8,7 @@ import {
   mediaProblemCodes,
   moderationProblemCodes,
   notificationProblemCodes,
+  opsActionProblemCodes,
   opsProblemCodes,
   postProblemCodes,
   staffProblemCodes,
@@ -16,9 +17,13 @@ import {
 
 const repo = join(__dirname, "..", "..", "..");
 
-/** The codes of the `as_str` match of an error module, in its order. */
-function codesOf(path: string): string[] {
-  const source = readFileSync(join(repo, path), "utf8");
+/**
+ * The codes of the `as_str` match of an error module, in its order: the
+ * first one, or the first after `after`.
+ */
+function codesOf(path: string, after = ""): string[] {
+  const text = readFileSync(join(repo, path), "utf8");
+  const source = text.slice(text.indexOf(after));
   const body = source.split("const fn as_str")[1]?.split("const fn")[0] ?? "";
   return [...body.matchAll(/=> "([a-z_]+)"/g)].map((match) => match[1] ?? "");
 }
@@ -43,4 +48,10 @@ test.each([
   const rust = codesOf(path);
   expect(rust.length).toBeGreaterThan(1);
   expect([...codes]).toEqual(rust);
+});
+
+test("the codes of the operations service's actions are those of its ActionCode", () => {
+  const rust = codesOf("bins/ws-ops/src/lib.rs", "impl ActionCode");
+  expect(rust.length).toBeGreaterThan(1);
+  expect([...opsActionProblemCodes]).toEqual(rust);
 });

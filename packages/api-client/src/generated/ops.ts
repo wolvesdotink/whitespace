@@ -18,10 +18,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ops/servers/{id}/reboot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reboot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description The status of an action at the provider.
+         * @enum {string}
+         */
+        ActionStatus: "running" | "success" | "error" | "unrecognised";
         /** @description One server of the project, as an operator sees it. */
         OpsServer: {
             /**
@@ -127,6 +148,19 @@ export interface components {
              */
             type: string;
         };
+        /**
+         * @description The answer of `POST /ops/servers/{id}/reboot`: the provider accepted
+         *     the reboot. The action runs on after the answer.
+         */
+        RebootAccepted: {
+            /**
+             * Format: int64
+             * @description The provider's id of the action.
+             */
+            action_id: number;
+            /** @description How far the action got when the provider answered. */
+            status: components["schemas"]["ActionStatus"];
+        };
         /** @description The answer of `GET /ops/servers`. */
         ServerList: {
             /** @description The servers, by rising id. */
@@ -193,6 +227,74 @@ export interface operations {
             };
         };
     };
+    reboot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The provider's id of the server, as the list gives it. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider accepted a graceful reboot: an ACPI request that the server's operating system must act on. The action runs on; the list's status shows the server stopping and starting. Each accepted request writes an entry `server_reboot` to the staff log before the provider is asked. Asking again within five minutes of an accepted reboot answers the same action, asks the provider nothing and writes no entry. One operator's request is enough: no second operator confirms. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RebootAccepted"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `operate_infrastructure` or was revoked before the log entry. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `operate_infrastructure`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `server_not_found`: the list, or the provider, has no server with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `server_not_declared`: the server carries no label `service`, so nobody declared it in `infra/`. `server_busy`: the provider takes no action on the server now, because one already runs or the server is protected or unavailable; `Retry-After` says when the service asks again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The provider gave no list, or accepted no reboot, with the codes of `GET /ops/servers` and `token_read_only`: an owner must replace the token with one that may write. After a failure the provider answered late or unclearly to, it may still have accepted the reboot; the list's status shows it. `Retry-After` says when the service asks the provider again. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
 }
 
 
@@ -206,6 +308,14 @@ export const opsOperationTable = {
       "signed": true,
       "success": {
         "200": "json"
+      }
+    }
+  },
+  "/ops/servers/{id}/reboot": {
+    "post": {
+      "signed": true,
+      "success": {
+        "202": "json"
       }
     }
   }

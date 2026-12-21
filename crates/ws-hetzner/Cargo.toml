@@ -1,6 +1,6 @@
 [package]
 name = "ws-hetzner"
-description = "Reads the servers of a Hetzner Cloud project for the operators' view."
+description = "Reads the servers of a Hetzner Cloud project for the operators' view, and reboots one."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
