@@ -122,7 +122,7 @@ Answer 201, or 200 when every entry was in the ledger already:
 
 A client whose answer was lost signs a new request with the same entries: each one the ledger holds with the same values counts as already there, and the ledger ends as after one request.
 
-The staff log records one `costs_enter` entry per request that adds to the ledger, with an empty resource: an entry's id is text chosen by a person, not bytes. An owner finds what a request added by the entries' ids in the ledger with the day they were entered, which matches the log entry's time. A request that adds nothing writes no log entry.
+The staff log records one `costs_enter` entry per request that adds to the ledger, with one zero byte as its resource: an entry's id is text chosen by a person, not a fixed-size id. An owner finds what a request added by the entries' ids in the ledger with the day they were entered, which matches the log entry's time. A request that adds nothing writes no log entry.
 
 Refusals:
 
@@ -306,7 +306,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | Bounds | An entry at most 10^12 minor units either way, an id at most 64 bytes, a note at most 500 characters, a file at most 4 MiB and 10,000 entries | No bounds: an operator file is trusted input, but a wrong file of any size should fail fast, and sums must stay far inside `i64` |
 | The staff route's bound per request | 120 entries: a person enters a month, not a year, and 10 entries per category over 6 categories with corrections leaves room | The file's 10,000: a person at a screen who sent 10,000 entries got no feedback for minutes. No bound: a request whose answer was lost could retry with any size, but a bound protects the lock time |
 | One staff log entry per request (owner decision) | The log records who entered and when, once for the request. What the request added is in the ledger by its `entered_on` day, which matches the log entry's time | One entry per ledger entry added: the log would grow with the file, and each entry holds the same actor and the same empty resource. No entry when nothing was added: nothing changed, and the log records changes |
-| The staff log's resource is empty | An entry's id is text chosen by a person, 1 to 64 bytes, and the resource is bytes; forcing them into a fixed length would truncate or pad. The action name says what was done, and the entries' ids are in the ledger with the day they were entered | A hash of the entry ids: it names no entry and needs the ids to check. The first entry's id: a request of several entries names one |
+| The staff log's resource is one zero byte | An entry's id is text chosen by a person, 1 to 64 bytes, and the resource is bytes; forcing them into a fixed length would truncate or pad. The action name says what was done, and the entries' ids are in the ledger with the day they were entered. The resource is one zero byte because the log's constraint requires at least one byte | A hash of the entry ids: it names no entry and needs the ids to check. The first entry's id: a request of several entries names one |
 | No amount and no note in the log | An amount is a number a person typed, and a note can name a supplier or a person. The log records who acted, not what was entered. An owner reads the entries by their `entered_on` day | The total amount: a sum of a request that holds one salary entry is that person's salary. The entry count: `added` and `already` are in the route's answer, and the number alone says nothing the day does not |
 
 ## Events

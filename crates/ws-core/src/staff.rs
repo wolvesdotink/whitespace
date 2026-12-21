@@ -280,21 +280,21 @@ pub enum StaffResource {
     /// A server of the provider's project, by the provider's id as 8 bytes
     /// big endian.
     Server([u8; 8]),
-    /// The cost ledger, with no id: the entry ids are text chosen by a
+    /// The cost ledger: one zero byte. An entry's id is text chosen by a
     /// person, and the ledger with the day they were entered says which.
     Ledger,
 }
 
 impl StaffResource {
     /// The id's bytes: 16 for a staff id or a case id, 32 for a key id, 8
-    /// for a server, 0 for the ledger.
+    /// for a server, 1 (a zero byte) for the ledger.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             StaffResource::Staff(staff) => staff.as_bytes(),
             StaffResource::Key(key) => key.as_bytes(),
             StaffResource::Case(case) => case,
             StaffResource::Server(server) => server,
-            StaffResource::Ledger => &[],
+            StaffResource::Ledger => &[0],
         }
     }
 }
