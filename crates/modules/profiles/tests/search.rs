@@ -33,17 +33,33 @@ async fn search_matches_handle_prefix_and_name_words(pool: PgPool) {
         // Handle prefix "qui%" matches quill.fern and quilted.
         // Name tsquery "qui:*" matches "Quill Fern" and "Fernanda Quill"
         // (quill starts with qui in both).
-        ("qui", vec!["quill.fern", "quilted", "moonrise"], "handle and name prefix"),
+        (
+            "qui",
+            vec!["quill.fern", "quilted", "moonrise"],
+            "handle and name prefix",
+        ),
         // Handle prefix "quill%" matches only quill.fern.
         // Name tsquery "quill:*" matches "Quill Fern" and "Fernanda Quill".
-        ("quill", vec!["quill.fern", "moonrise"], "exact handle prefix and name"),
+        (
+            "quill",
+            vec!["quill.fern", "moonrise"],
+            "exact handle prefix and name",
+        ),
         // Handle prefix "fern%" matches fern.gully.
         // Name tsquery "fern:*" matches Quill Fern, Fern Gully, Fernanda Quill.
-        ("Fern", vec!["quill.fern", "moonrise", "fern.gully"], "name word prefix"),
+        (
+            "Fern",
+            vec!["quill.fern", "moonrise", "fern.gully"],
+            "name word prefix",
+        ),
         // Handle prefix "quill fern%" matches nothing (handles have no spaces).
         // Name tsquery "quill:* & fern:*" matches Quill Fern and Fernanda Quill
         // (fernanda starts with fern).
-        ("Quill+Fern", vec!["quill.fern", "moonrise"], "two word query"),
+        (
+            "Quill+Fern",
+            vec!["quill.fern", "moonrise"],
+            "two word query",
+        ),
         // Case insensitive: handle prefix "moss%" matches moss.lark.
         // Name tsquery "moss:*" matches "Moss Lark" and "Alder Moss".
         ("MOSS", vec!["moss.lark", "alder"], "case insensitive"),

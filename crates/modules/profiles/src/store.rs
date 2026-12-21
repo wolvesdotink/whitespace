@@ -997,8 +997,7 @@ impl SearchCursor {
                 if bytes.len() != 25 || bytes[0] != 0x01 {
                     return None;
                 }
-                let created_at =
-                    i64::from_be_bytes(bytes[1..9].try_into().ok()?);
+                let created_at = i64::from_be_bytes(bytes[1..9].try_into().ok()?);
                 let account: [u8; 16] = bytes[9..25].try_into().ok()?;
                 Some(SearchCursor {
                     sort,
@@ -1017,8 +1016,7 @@ impl SearchCursor {
                     return None;
                 }
                 let mut handle = [0u8; 30];
-                handle[..usize::from(handle_len)]
-                    .copy_from_slice(&bytes[2..]);
+                handle[..usize::from(handle_len)].copy_from_slice(&bytes[2..]);
                 Some(SearchCursor {
                     sort,
                     created_at: 0,

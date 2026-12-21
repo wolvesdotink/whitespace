@@ -579,7 +579,10 @@ fn parse_search_limit(value: Option<&str>) -> Result<u32, Failure> {
     let refused = || {
         Failure::refuse(
             Code::InvalidLimit,
-            format!("limit is a whole number from 1 to {}.", store::MAX_SEARCH_PAGE),
+            format!(
+                "limit is a whole number from 1 to {}.",
+                store::MAX_SEARCH_PAGE
+            ),
         )
     };
     if value.is_empty() || value.len() > 3 || !value.bytes().all(|b| b.is_ascii_digit()) {
@@ -702,9 +705,8 @@ async fn search_profiles(
         }
     }
 
-    let q_raw = q_val.ok_or_else(|| {
-        Failure::refuse(Code::Malformed, "The q parameter is required.")
-    })?;
+    let q_raw =
+        q_val.ok_or_else(|| Failure::refuse(Code::Malformed, "The q parameter is required."))?;
 
     let q = percent_decode(q_raw);
     let q = q.trim();
@@ -732,26 +734,18 @@ async fn search_profiles(
     let limit = parse_search_limit(limit_val)?;
 
     let cursor = match cursor_val {
-        Some(raw) => {
-            Some(store::SearchCursor::decode(raw.as_bytes(), sort).ok_or_else(|| {
+        Some(raw) => Some(
+            store::SearchCursor::decode(raw.as_bytes(), sort).ok_or_else(|| {
                 Failure::refuse(
                     Code::InvalidCursor,
                     "The cursor is malformed or belongs to another sort.",
                 )
-            })?)
-        }
+            })?,
+        ),
         None => None,
     };
 
-    let page = store::search(
-        state.pool(),
-        standing(&state)?,
-        q,
-        sort,
-        cursor,
-        limit,
-    )
-    .await?;
+    let page = store::search(state.pool(), standing(&state)?, q, sort, cursor, limit).await?;
 
     Ok(Json(SearchPage {
         profiles: page.profiles.into_iter().map(profile_view).collect(),
