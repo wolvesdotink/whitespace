@@ -35,7 +35,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | The declared infrastructure is formatted and valid, and its validations refuse a pool outside its limits and a location outside Germany and Finland | CI job `infra`: `tofu fmt -check`, `tofu validate`, `tofu test` in `infra/` |
 | Formatting | `cargo fmt --all --check`, Biome (`pnpm check`) |
 | No clippy warnings | `cargo clippy ... -D warnings` (`pnpm check`, CI job `rust`) |
-| No panic or wrap-around on bytes from strangers | clippy lints for indexing, arithmetic, casts and unwraps, and the calls listed in `clippy.toml`, at the top of `lib.rs` in `ws-crypto`, `ws-protocol`, `ws-storage-http`, `ws-core`, `ws-imaging`, `ws-reviewer-http`, `ws-hetzner`, `ws-staff`, `ws-stories` (not every panic, see docs/engineering.md); `scripts/rules.mjs`: `hostile-lints` |
+| No panic or wrap-around on bytes from strangers | clippy lints for indexing, arithmetic, casts and unwraps, and the calls listed in `clippy.toml`, at the top of `lib.rs` in `ws-crypto`, `ws-protocol`, `ws-storage-http`, `ws-core`, `ws-imaging`, `ws-reviewer-http`, `ws-hetzner`, `ws-staff`, `ws-stories`, `ws-ops` (not every panic, see docs/engineering.md); `scripts/rules.mjs`: `hostile-lints` |
 | An exception to a lint is an `#[expect]` with a reason, so it fails once nothing needs it | clippy `allow_attributes`, `allow_attributes_without_reason` |
 | No `dbg!`, `todo!`, `unimplemented!`, prints in libraries | clippy `dbg_macro`, `todo`, `unimplemented`, `print_stdout`, `print_stderr` |
 | Every public Rust item is documented | `missing_docs` in `Cargo.toml` |
@@ -50,7 +50,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | No home paths or personal email addresses in files | `scripts/rules.mjs`: `home-path`, `email` |
 | Every tool CI downloads is pinned by version and checksum or commit | review |
 | Only the hub binary holds the hub media key; only ws-posts, ws-comments and ws-stories ask for its signer, which signs only publication and comment records | test `only_the_modules_that_sign_records_ask_for_the_signer` in `crates/ws-app/tests/module_boundaries.rs`; `HubMediaKey` lives in `bins/ws-api`, which no module can depend on |
-| Only ws-staff answers who signed a staff request, and only the hub binary installs that verifier, so no module can make the caller the staff log takes as its actor | test `only_the_staff_module_verifies_staff_requests_and_only_the_hub_installs_it` in `crates/ws-app/tests/module_boundaries.rs` |
+| Only ws-staff answers who signed a staff request, and only the hub and `ws-ops` binaries install that verifier, so no module can make the caller the staff log takes as its actor | test `only_the_staff_module_verifies_staff_requests_and_only_the_hub_and_ws_ops_install_it` in `crates/ws-app/tests/module_boundaries.rs` |
 | Errors are `ws_core::Problem`; routes use `#[utoipa::path]` | review |
 | Plain words, active voice, no filler | review |
 | Expo packages added with `npx expo install`; no analytics or tracking SDKs | review |

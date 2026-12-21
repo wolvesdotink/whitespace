@@ -19,7 +19,8 @@
       "!**/generated",
       "!**/tests/vectors",
       "!**/*.gen.ts",
-      "!api/openapi.json"
+      "!api/openapi.json",
+      "!api/ops.openapi.json"
     ]
   },
   "formatter": {

@@ -2,7 +2,7 @@
 
 The staff module: the people who run the platform, their staff keys and their roles, in the Postgres schema `staff`, and the check of staff requests. It builds the first two steps of "Staff and roles" in [docs/PLAN.md](../../../docs/PLAN.md): a request signed by a current staff key reaches a route that requires a permission, and the route learns who signed; owners enrol staff, give and take roles and revoke, and every such change is in the staff log.
 
-It depends on no other module crate and reads no other module's tables. A route of any module requires a staff request with `ws_core::StaffRequest<R>`, where `R` names the permission (`ws_core::require::Moderate`, or `require::AnyStaff` for any staff member), and writes a staff action to the log with `ws_core::StaffLog`, on the transaction of its change, with the `StaffCaller` its request verified as the actor. The hub puts this module's `StaffVerifier` and `Log` into the app state.
+It depends on no other module crate and reads no other module's tables. A route of any module requires a staff request with `ws_core::StaffRequest<R>`, where `R` names the permission (`ws_core::require::Moderate`, or `require::AnyStaff` for any staff member), and writes a staff action to the log with `ws_core::StaffLog`, on the transaction of its change, with the `StaffCaller` its request verified as the actor. The hub puts this module's `StaffVerifier` and `Log` into the app state. The service `ws-ops` puts in the verifier alone, for the hub's audience, against the same database, so a request is accepted once at one of the two; the hub keeps no route under `/ops/`, which is reserved for it ([bins/ws-ops/README.md](../../../bins/ws-ops/README.md)).
 
 ## What it stores
 
@@ -87,4 +87,4 @@ Each entry also holds `previous`, the hash of the entry before it (32 zero bytes
 
 ## Not here
 
-Each is a later change: display names of staff; an invitation flow where the hub talks to the new member; a second person confirming an action; copying the log's head outside the database; `ws-ops`.
+Each is a later change: display names of staff; an invitation flow where the hub talks to the new member; a second person confirming an action; copying the log's head outside the database.

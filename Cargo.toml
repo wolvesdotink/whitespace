@@ -108,6 +108,7 @@ ws-costs = { path = "crates/modules/costs" }
 # crates/ws-crypto/Cargo.toml).
 ws-crypto = { path = "crates/ws-crypto", default-features = false }
 ws-ffi = { path = "crates/ws-ffi" }
+ws-hetzner = { path = "crates/ws-hetzner" }
 ws-identity = { path = "crates/modules/identity" }
 ws-imaging = { path = "crates/ws-imaging" }
 ws-media = { path = "crates/modules/media" }

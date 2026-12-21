@@ -1,0 +1,45 @@
+[package]
+name = "ws-ops"
+description = "The Whitespace operations service: holds the provider's API token and answers operators."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["http1", "json", "tokio"] }
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+# CORS for the one origin of the admin app: a feature of a crate already in
+# the tree.
+tower-http = { workspace = true, features = ["cors"] }
+tracing.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+# The settings reader, the database pool and the logging setup of the hub.
+ws-app.workspace = true
+ws-core.workspace = true
+# Reads the hub root public key, whose key id is the audience.
+ws-directory.workspace = true
+ws-hetzner.workspace = true
+ws-protocol.workspace = true
+# The staff verifier and the staff schema's migrations, to check them.
+ws-staff.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+# sqlx::test needs "migrate" even with `migrations = false`. Tests only.
+sqlx = { workspace = true, features = ["macros", "migrate"] }
+tower = { workspace = true, features = ["util"] }
+# Log lines read back in tests/servers.rs.
+tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
+ws-crypto.workspace = true
+
+[lints]
+workspace = true

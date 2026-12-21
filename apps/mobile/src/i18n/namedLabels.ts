@@ -20,4 +20,6 @@ export const NAMED_LABELS = {
    */
   complain: { label: "complaint.open", name: "complaint.openName" },
   complainReport: { label: "complaint.open", name: "complaint.openNameReport" },
+  /** The link that reports another account's post, with its author in its name. */
+  report: { label: "report.open", name: "report.openName" },
 } as const satisfies Record<string, { label: MessageId; name: MessageId }>;

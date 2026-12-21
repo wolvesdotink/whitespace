@@ -3,7 +3,6 @@
 // decision makes of the hub's answer.
 
 import type { AccountApi, ComplaintAbout, Outcome, Statement } from "../session/controller";
-import type { Problem } from "../session/problems";
 
 /** Where a complaint stands in a statement and in a decided report alike (section 8.2). */
 export type ComplaintState = Statement["complaint"];
@@ -27,14 +26,4 @@ export async function lodgeComplaint(
   const { complaint_id, received_at } = answer.value;
   lodged({ state: "lodged", complaint_id, lodged_at: received_at });
   return { ok: true, value: null };
-}
-
-/**
- * Whether the hub may hold the complaint although no confirmation came:
- * the request may have reached it before the connection or the hub
- * failed. The hub answers a repeat with the first complaint, so sending
- * again is safe.
- */
-export function mayHoldComplaint(problem: Problem): boolean {
-  return problem.kind === "unreachable" || problem.kind === "server";
 }

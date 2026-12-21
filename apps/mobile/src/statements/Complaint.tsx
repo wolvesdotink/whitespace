@@ -7,14 +7,9 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { COMPLAINT_MAX, complaintRoomOf } from "../compose/rules";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import type { AccountApi, ComplaintAbout } from "../session/controller";
-import { messageOf, type Problem } from "../session/problems";
+import { mayHaveArrived, messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
-import {
-  type ComplaintState,
-  type LodgedComplaint,
-  lodgeComplaint,
-  mayHoldComplaint,
-} from "./complaint";
+import { type ComplaintState, type LodgedComplaint, lodgeComplaint } from "./complaint";
 import { say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
 import type { ComplaintText } from "./sentences";
 
@@ -190,7 +185,7 @@ function ComplaintForm({
   const intl = useIntl();
   const sending = form.kind === "sending";
   const problem = form.kind === "open" ? form.problem : null;
-  const lost = problem !== null && mayHoldComplaint(problem);
+  const lost = problem !== null && mayHaveArrived(problem);
   const room = complaintRoomOf(text);
   const error =
     problem?.kind === "complaint_text"
