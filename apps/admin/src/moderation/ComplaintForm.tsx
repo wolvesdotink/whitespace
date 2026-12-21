@@ -8,6 +8,8 @@ import { useState } from "react";
 import { View } from "react-native";
 import { useText } from "../i18n";
 import {
+  type Asked,
+  askedBefore,
   type ComplaintDecision,
   type ComplaintField,
   type ComplaintOutcome,
@@ -15,13 +17,15 @@ import {
   complaintBodyOf,
   complaintQuestionOf,
   complaintSentOf,
-  type NewComplaintDecision,
+  complaintUnseenOf,
   outcomesFor,
   type Reversal,
+  reversalOf,
 } from "./complaint";
 import { RemovalFields } from "./DecisionForm";
 import { type Draft, EMPTY_DRAFT, FIELD_ERRORS, type Field } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
+import type { CaseView } from "./words";
 
 export function ComplaintForm({
   client,
@@ -33,6 +37,7 @@ export function ComplaintForm({
   firstModerator,
   onDecided,
   onFirst,
+  readAgain,
 }: {
   client: StaffClient;
   complaint: ComplaintView;
@@ -49,6 +54,8 @@ export function ComplaintForm({
   onDecided: (decision: ComplaintDecision) => void;
   /** Someone decided the complaint first (`complaint_decided`). */
   onFirst: () => void;
+  /** Reads the case again into the page, keeping this form: the new read, or `null` when it failed. */
+  readAgain: (signal: AbortSignal) => Promise<CaseView | null>;
 }) {
   const t = useText();
   const theme = useTheme();
@@ -57,11 +64,19 @@ export function ComplaintForm({
   const [removal, setRemoval] = useState<Draft>(EMPTY_DRAFT);
   const [errors, setErrors] = useState<readonly ComplaintField[]>([]);
   const sending = useSending(
-    (body: NewComplaintDecision, signal) =>
-      client.decideComplaint(complaint.complaint_id, body, signal),
-    (error) => complaintSentOf(error, reversal),
+    (asked: Asked, signal) => client.decideComplaint(complaint.complaint_id, asked.body, signal),
+    (error, asked, signal) =>
+      complaintSentOf(error, asked.reversal, async () => {
+        const view = await readAgain(signal);
+        return view === null ? null : reversalOf(view, complaint.party);
+      }),
     { done: onDecided, first: onFirst, field: (field) => setErrors([field]) },
   );
+  // Another complaint's decision can change what `reversed` does while the
+  // question is open: the form goes back to its fields, as React allows a
+  // component to set its own state while it renders.
+  if (askedBefore(sending.stage, reversal)) sending.back("complaint.changed");
+  const unseen = complaintUnseenOf(t, outcome, reversal, removal, post, seen);
   const edit = (field: ComplaintField) => {
     setErrors(errors.filter((error) => error !== field));
     sending.clear();
@@ -129,16 +144,19 @@ export function ComplaintForm({
         multiline
         disabled={locked}
       />
+      {unseen !== null && <Text testID="unseen">{unseen}</Text>}
       <SendControls
         sending={sending}
-        question={(body) => complaintQuestionOf(t, body, complaint.party, reversal, firstModerator)}
+        question={(asked) =>
+          complaintQuestionOf(t, asked.body, complaint.party, asked.reversal, firstModerator)
+        }
         words={{ submit: "decide.submit", confirm: "complaint.confirm", lost: "complaint.lost" }}
         name={name}
         onSubmit={() => {
           const checked = complaintBodyOf(outcome, reasons, reversal, removal);
           if (!checked.ok) return setErrors(checked.fields);
           setErrors([]);
-          sending.ask(checked.body);
+          sending.ask({ body: checked.body, reversal });
         }}
       />
     </View>

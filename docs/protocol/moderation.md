@@ -1,8 +1,8 @@
 # Whitespace moderation requests, version 1
 
-What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case and complaint ids 32 digits, post ids 66. Times are seconds since the Unix epoch.
+What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case and complaint ids 32 digits, post and comment ids 66. Times are seconds since the Unix epoch.
 
-## 1. Reporting a post
+## 1. Reporting a post or a comment
 
 `POST /moderation/reports`, signed by the reporter's account:
 
@@ -12,13 +12,16 @@ What a client sends to report content, what staff who moderate read and decide, 
  "good_faith": true, "name": "A. Reporter", "email": "reporter@example.org"}
 ```
 
+- `comment_id` is sent for a report of a comment only: the comment, which stands under the post `post_id` names. A client finds a comment through `GET /comments/by-post/{post_id}`, so it knows both. Without `comment_id` the report is of the post.
 - `category` is one of `violence_or_threat`, `harassment`, `hate`, `sexual_content`, `child_sexual_abuse`, `self_harm`, `fraud`, `intellectual_property`, `privacy`, `spam`, `other`.
 - `ground` is `illegal` or `guideline`.
 - `explanation` is 1 to 2000 characters, not only white space, with no control character but line feed and tab.
 - `good_faith` is sent with the ground `illegal` only, and is then true: the reporter believes the report accurate and complete, in good faith.
 - `name`, 1 to 200 characters on one line, not only white space, with no control character and no line or paragraph separator (U+2028, U+2029), and `email`, at most 254 characters with one `@` and text on both sides, are sent with the ground `illegal` outside the category `child_sexual_abuse` only, and are then required.
 
-The answer, 201 for a new report and 200 when the account reported this post in its open case before (the first report, unchanged):
+The hub takes a report of a comment that anyone can see under the post: a published comment, not hidden by the post's author, under a published post, of a writer and a post's author whose accounts the hub has not deleted. One exception: the hub does not check the comment's signing key here, as it does not check a reported post's. It takes a published comment that the post's list leaves out because of its key: a key revoked at or before the comment's receipt, a key of another account, or a hub key. Every member and rule above holds for a report of a comment as for a post.
+
+The answer, 201 for a new report and 200 when the account reported this post or comment in its open case before (the first report, unchanged):
 
 ```json
 {"report_id": "3f0c...a1", "received_at": 1767225600}
@@ -28,8 +31,9 @@ Section 7 gives what became of the report.
 
 | Code | Status | When |
 |---|---|---|
-| `malformed` | 400 | The body is not JSON of this shape, has another member, names an unknown category or ground, or the post id does not parse |
+| `malformed` | 400 | The body is not JSON of this shape, has another member, names an unknown category or ground, or the post id or comment id does not parse |
 | `post_not_found` | 404 | No published post has this id |
+| `comment_not_found` | 404 | For a report of a comment: no comment that the hub takes a report of (see above) has this id under this post. A comment the hub never received, one that waits for review, was sent back or held, one the post's author hid, one its writer deleted, one under another post, under a post the hub does not serve, or of a deleted account all get this same answer |
 | `account_deleted` | 410 | The hub deleted the reporter's account |
 | `invalid_report` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/good_faith`, `/name` or `/email` |
 
@@ -43,6 +47,8 @@ Section 7 gives what became of the report.
             "opened_at": 1767225600, "report_count": 2, "illegal": true}],
  "next_cursor": null}
 ```
+
+A case of a comment names the comment's writer as `author`, the post it stands under as `post_id`, and the comment as `comment_id`, which a case of a post does not have: `{"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}`. The case does not copy the comment; a client reads it in `GET /comments/by-post/{post_id}`.
 
 `invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one.
 
@@ -98,6 +104,7 @@ The hub adds what it knows without being told: `withheld`, whether the decision 
 | `case_not_found` | 404 | No case has this id |
 | `case_closed` | 409 | A moderator decided this case before, and this is not the same decision of the same moderator; a decision that differs only in `delist_media` is another decision |
 | `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/ground`, `/law`, `/rule` or `/delist_media` |
+| `removal_not_built` | 422 | `removed` on an open case of a comment: this version cannot remove a comment. Nothing changes and the case stays open. A closed case of a comment answers `case_closed` |
 
 Each decision writes an entry `case_decide` to the staff log, and one with `delist_media` that withheld the post a second entry, `media_delist`, both naming the case; a repeated decision writes none. The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.
 
@@ -162,6 +169,8 @@ A statement never holds anything of the reports: not their number, text, categor
  "next_cursor": null}
 ```
 
+The reports of comments are listed apart, in `comment_reports`, each with `comment_id` and as `post_id` the post the comment stands under, so that a client that knows only reports of posts shows none of them as a report of a post: `{"reports": [...], "comment_reports": [{"report_id": "7b2e...c4", "received_at": 1767225700, "post_id": "01a4...9e", "comment_id": "01d6...0c", "decision": null}], "next_cursor": null}`. A page holds at most 50 reports in the two lists together, and its cursor follows the last of both.
+
 `report_id` and `received_at` are what the confirmation of section 1 gave, `post_id` the post the report named. `decision` is null while the report's case is open. Once a moderator decides it: `decided_at`, `outcome` and `automated` as section 4 answers them; `ground`, for `removed`, whether the post was removed as illegal or as against the guideline, and null for `no_action`; `complaint` where the signer's own complaint against the decision stands (section 8.2); `reversed_at` when a moderator reversed the decision on a complaint, or null while it stands. It never says who complained. A client that shows a decision whose `reversed_at` is not null MUST say that the decision was reversed on that day and no longer applies, and MUST NOT show it as a decision that stands.
 
 `replaced_by` is what holds in place of a decision of no action that a reporter's complaint reversed (section 8.4): `{"outcome": "removed", "ground": "illegal", "decided_at": 1767398400, "reversed_at": null}`, the removal of the post, on which ground and when, and `reversed_at` when the author's complaint reversed that removal in turn. It is null while the decision stands and for a reversed removal, which nothing replaces. A client that shows it MUST say that the post was removed in its place, on that ground and that day, and with `reversed_at` not null that this removal was reversed too and no longer applies. It MUST NOT say who complained, or that the reader's own complaint led to the removal unless the reader's `complaint` says `reversed`. A client that does not know the member still says something true: the decision was reversed and no longer applies.
@@ -170,7 +179,7 @@ For a report on the ground `illegal`, a notice of article 16 of the Digital Serv
 
 A report the same account sends again while its case is open answers its first report (section 1), so each listed report has its own case. A report after a decision opens a new case, which gets a decision of its own. Every reporter of a case reads its decision on their own report.
 
-An entry never holds the post's author, another report of the case or their number, the case id, the removal's case id, the moderator, the law, the rule, the moderator's explanation, whether the media was delisted, or the report's category, ground, explanation, name or email address. Reading writes nothing, and no staff log entry.
+An entry never holds the post's author or the comment's writer, another report of the case or their number, the case id, the removal's case id, the moderator, the law, the rule, the moderator's explanation, whether the media was delisted, or the report's category, ground, explanation, name or email address. Reading writes nothing, and no staff log entry.
 
 `invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one. An account deletion takes the account off its reports, so nothing is left to list, and a request signed by a key of a deleted account is refused as section 10 of [the identity protocol](identity.md) says.
 
@@ -270,6 +279,7 @@ A reversal of a reporter's complaint against no action removes the post from the
 | `complaint_decided` | 409 | A moderator decided this complaint before, and this is not the same decision of the same moderator |
 | `invalid_decision` | 422 | A member breaks a rule; `pointer` names it: `/reasons`; a member of the removal by the rules of section 4, such as `/removal/law`; or `/removal` when it is missing on the first reversal of a reporter's complaint against no action, or sent with anything else, a later reversal of the same decision included |
 | `reversal_not_built` | 422 | `reversed` on a reporter's complaint against a removal: reversing it changes the ground of a removal, which this version does not build. `reversed` on a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed. Nothing changes and the complaint stays open |
+| `removal_not_built` | 422 | `reversed` on a reporter's complaint against no action on a case of a comment, which would remove the comment: this version cannot. Nothing changes and the complaint stays open |
 | `busy` | 503 | The post's open case changed on every attempt the hub made. Nothing changes; ask again after `Retry-After` |
 
 The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.

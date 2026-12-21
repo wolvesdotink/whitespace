@@ -1408,6 +1408,28 @@ async fn delete_in_batches(pool: &PgPool, sql: &'static str, key: &[u8]) -> Resu
     }
 }
 
+/// The writer and the post of `id` if it is published, read without a
+/// lock, for [`ws_core::PublishedComments`].
+pub(crate) async fn published(
+    conn: &mut PgConnection,
+    id: &ContentId,
+) -> Result<Option<(AccountId, ContentId)>, Failure> {
+    let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT account, post_id FROM comments.comments
+         WHERE comment_id = $1 AND state = 'published'",
+    )
+    .bind(&id.to_bytes()[..])
+    .fetch_optional(conn)
+    .await?;
+    row.map(|(account, post_id)| {
+        Ok((
+            text::account_from_db(&account)?,
+            text::id_from_db(&post_id)?,
+        ))
+    })
+    .transpose()
+}
+
 /// Removes every comment of `account`, in every state, its deleted ones
 /// included, every comment on its posts, and the positions of its posts.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
