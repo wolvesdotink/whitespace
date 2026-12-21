@@ -4,10 +4,13 @@
 // fails is left out and counted, so a page never fails as a whole.
 
 import type { ApiClient, ApiError, components } from "@whitespace/api-client";
-import { fromBase64, fromHex } from "./bytes.ts";
+import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
 import type { Clock, Session, SignedComment, VerifiedComment, ViewerState } from "./core.ts";
 
 type Schemas = components["schemas"];
+
+/** The structure type of a comment envelope (comments protocol section 6.2). */
+const COMMENT_TYPE = 64;
 
 /** Where a comment is in its review, as the hub says. */
 export type CommentState = Schemas["CommentState"];
@@ -31,12 +34,18 @@ export interface PublishedComment {
   readonly publishedAt: number;
 }
 
-/** A page of comments: those that passed, in the hub's order, and how many failed. */
+/** A page of comments: those that passed, in the hub's order, and those that failed. */
 export type CommentPage<C> =
   | {
       readonly ok: true;
       readonly comments: readonly C[];
       readonly failed: number;
+      /**
+       * The comment ids the hub listed for the entries that failed, as it
+       * sent them, unchecked. An id can stand here and among `comments`
+       * when the hub repeated it.
+       */
+      readonly failedIds: readonly string[];
       readonly nextCursor: string | null;
     }
   | { readonly ok: false; readonly error: ApiError };
@@ -59,18 +68,21 @@ function pageRequest(options: PageOptions) {
   };
 }
 
-/** `check(entry)` for each entry, keeping what passes and counting what throws. */
-function checkEach<E, C>(entries: readonly E[], check: (entry: E) => C) {
+/** `check(entry)` for each entry, keeping what passes and the ids of what throws. */
+function checkEach<E extends { readonly comment_id: string }, C>(
+  entries: readonly E[],
+  check: (entry: E) => C,
+) {
   const comments: C[] = [];
-  let failed = 0;
+  const failedIds: string[] = [];
   for (const entry of entries) {
     try {
       comments.push(check(entry));
     } catch {
-      failed++;
+      failedIds.push(entry.comment_id);
     }
   }
-  return { comments: Object.freeze(comments), failed };
+  return { comments: Object.freeze(comments), failedIds };
 }
 
 /**
@@ -132,7 +144,7 @@ export async function readOwnComments(
   const answer = await options.client.get("/comments/mine", pageRequest(options));
   if (!answer.ok) return { ok: false, error: answer.error };
   const now = options.clock();
-  const { comments, failed } = checkEach(answer.data.comments, (entry): OwnComment => {
+  const { comments, failedIds } = checkEach(answer.data.comments, (entry): OwnComment => {
     const comment = options.session.openOwnComment(fromBase64(entry.comment), now);
     if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
     return Object.freeze({
@@ -143,21 +155,13 @@ export async function readOwnComments(
       replaces: entry.replaces ?? null,
     });
   });
-  return { ok: true, comments, failed, nextCursor: answer.data.next_cursor ?? null };
-}
-
-/**
- * The account a comment envelope names, read without any check, to know
- * whose root key to pin: the envelope header (storage protocol section
- * 6.2) is 42 bytes, then the payload's version byte, then the account.
- * `null` for bytes that are not a comment envelope.
- */
-function claimedWriter(envelope: Uint8Array): string | null {
-  const magic = [0x77, 0x73, 0x73, 0x70];
-  if (envelope.length < 59 || magic.some((byte, i) => envelope[i] !== byte) || envelope[5] !== 64) {
-    return null;
-  }
-  return [...envelope.subarray(43, 59)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return {
+    ok: true,
+    comments,
+    failed: failedIds.length,
+    failedIds,
+    nextCursor: answer.data.next_cursor ?? null,
+  };
 }
 
 /**
@@ -192,8 +196,12 @@ export async function readPostComments(
   // The first entry of each comment id counts; a repeat fails, so no
   // comment shows twice on one page.
   const seen = new Set<string>();
+  const repeats: string[] = [];
   const entries = page.comments.filter((entry) => {
-    if (seen.has(entry.comment_id)) return false;
+    if (seen.has(entry.comment_id)) {
+      repeats.push(entry.comment_id);
+      return false;
+    }
     seen.add(entry.comment_id);
     return true;
   });
@@ -201,7 +209,7 @@ export async function readPostComments(
   for (const entry of entries) {
     let writer: string | null = null;
     try {
-      writer = claimedWriter(fromBase64(entry.comment));
+      writer = claimedAccount(fromBase64(entry.comment), COMMENT_TYPE);
     } catch {
       // Not base64url: the comment fails on its own.
     }
@@ -232,7 +240,7 @@ export async function readPostComments(
   if (abort !== undefined) return { ok: false, error: abort };
   const requestedPost = fromHex(options.postId);
   let standings: Uint8Array[] | undefined;
-  const { comments, failed } = checkEach(entries, (entry): PublishedComment => {
+  const { comments, failedIds } = checkEach(entries, (entry): PublishedComment => {
     // Decoded inside the check: standings that do not decode fail the
     // comments, not the page.
     standings ??= page.directory.key_standings.map(fromBase64);
@@ -248,7 +256,8 @@ export async function readPostComments(
   return {
     ok: true,
     comments,
-    failed: failed + page.comments.length - entries.length,
+    failed: failedIds.length + repeats.length,
+    failedIds: [...failedIds, ...repeats],
     nextCursor: page.next_cursor ?? null,
   };
 }
