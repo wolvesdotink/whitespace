@@ -1,14 +1,18 @@
 // Staff requests against the real hub: the first owner of the hub's setting
 // enrols a moderator, who is staff but not an owner, and the log shows it;
-// the moderator reads the queue, the case a report opened and its post, and decides it.
+// the moderator reads the queue, the case a report opened and its post, and decides it;
+// and the comment a comment's case names, verified as the case's.
 
 import { ApiProblem, createApiClient } from "@whitespace/api-client";
 import {
   createAccount,
+  deleteComment,
+  fromHex,
   loadCrypto,
   MemorySecretStore,
   readPost,
   StaffClient,
+  sendComment,
   systemClock,
   type WhitespaceCrypto,
 } from "../src/index.ts";
@@ -169,4 +173,88 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
   const closed = await owners.readCase(caseId);
   if (!closed.ok) throw new Error(closed.error.message);
   expect(closed.data).toMatchObject({ state: "closed", decision: decided.data });
+});
+
+test("a moderator reads the comment a case names, verified as the case's writer's, until it is gone", async () => {
+  const ownerKey = crypto.generateStaffKey();
+  const hub = await startHub({
+    env: { WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText, WS_TEST_HUB_REVIEWER: "pass" },
+  });
+  const owner = hub.firstOwner;
+  if (owner === null) throw new Error("the hub enrolled no first owner");
+  const owners = new StaffClient({
+    baseUrl: hub.url,
+    signer: ownerKey.staffSigner({ hubRootKey: hub.rootKey, staffId: owner }),
+    allowCleartextSigning: true,
+  });
+  const account = async () => {
+    const made = await createAccount(crypto, {
+      baseUrl: hub.url,
+      hubRootKey: hub.rootKey,
+      store: new MemorySecretStore(),
+      allowCleartextSigning: true,
+    });
+    if (!made.ok) throw new Error(`${made.step}: ${made.error.message}`);
+    return made;
+  };
+  const author = await account();
+  const post = author.session.signPost(
+    { blocks: [{ kind: "text", text: "A post with a reply." }], language: "en" },
+    { createdAt: systemClock() },
+  );
+  const published = await author.client.put("/posts/{post_id}", {
+    path: { post_id: post.postIdText },
+    body: post.body,
+  });
+  if (!published.ok) throw new Error(published.error.message);
+  const writer = await account();
+  const comment = writer.session.signComment(fromHex(post.postIdText), "A rude reply.", {
+    language: "en",
+    createdAt: systemClock(),
+  });
+  if (!(await sendComment({ client: writer.client, comment })).ok) throw new Error("not sent");
+  const reporter = await account();
+  const body = {
+    post_id: post.postIdText,
+    comment_id: comment.commentIdText,
+    category: "harassment",
+    ground: "guideline",
+    explanation: "The reply insults the author.",
+  } as const;
+  // The hub takes the report once the stand-in reviewer has published the comment.
+  for (let tries = 0; !(await reporter.client.post("/moderation/reports", { body })).ok; ) {
+    if (++tries > 100) throw new Error("the comment was not published");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const queue = await owners.cases();
+  const caseId = (queue.ok && queue.data.cases[0]?.case_id) || "";
+
+  const read = (writerText: string) =>
+    owners.caseComment({
+      caseId,
+      postId: post.postIdText,
+      commentId: comment.commentIdText,
+      writer: writerText,
+      viewer: crypto.createViewerState(hub.rootKey),
+      directory: createApiClient({ baseUrl: hub.url }),
+    });
+  const asWriter = await read(writer.session.accountText);
+  expect(
+    asWriter.ok && [asWriter.state, asWriter.comment?.comment.text, asWriter.comment?.publishedAt],
+  ).toEqual(["published", "A rude reply.", expect.any(Number)]);
+  // The same answer, read for a case that names another writer, shows no text.
+  expect(await read(author.session.accountText)).toEqual({
+    ok: true,
+    state: "published",
+    comment: null,
+  });
+  const log = await owners.log();
+  expect(log.ok && log.data.entries[0]).toMatchObject({ action: "case_read", resource: caseId });
+
+  await deleteComment({ client: writer.client, commentId: comment.commentIdText });
+  expect(await read(writer.session.accountText)).toEqual({
+    ok: true,
+    state: "gone",
+    comment: null,
+  });
 });
