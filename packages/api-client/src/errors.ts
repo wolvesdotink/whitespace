@@ -537,6 +537,21 @@ export const opsProblemCodes = [
 export type OpsProblemCode = (typeof opsProblemCodes)[number];
 
 /**
+ * Every `code` an action of the operations service answers beyond
+ * `opsProblemCodes`, in the order of `ActionCode` in `bins/ws-ops/src/lib.rs`,
+ * checked against it by a test.
+ */
+export const opsActionProblemCodes = [
+  "server_not_found",
+  "server_not_declared",
+  "server_busy",
+  "token_read_only",
+] as const;
+
+/** A `code` of an action of the operations service, such as a reboot. */
+export type OpsActionProblemCode = (typeof opsActionProblemCodes)[number];
+
+/**
  * Every `code` the hub's stories module sends, in the order of
  * `crates/modules/stories/src/error.rs`, checked against it by a test.
  */

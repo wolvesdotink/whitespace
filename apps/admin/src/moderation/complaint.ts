@@ -18,7 +18,7 @@ import {
   unseenOf,
 } from "./decision";
 import type { Stage } from "./form";
-import { type CaseView, reversedOf } from "./words";
+import { type CaseView, kindOf, reversedOf } from "./words";
 
 export type ComplaintSummary = components["schemas"]["ComplaintSummary"];
 export type ComplaintView = components["schemas"]["ComplaintView"];
@@ -37,12 +37,23 @@ export type ComplaintField = Field | "reasons";
  * action that no complaint reversed yet); `repeat` removes nothing more,
  * since an earlier complaint reversed the same decision and removed the
  * post; `not_built` cannot be sent (a reporter's complaint against a
- * removal, or against a decision this version has no word for).
+ * removal, or against a decision this version has no word for); `comment`
+ * cannot be sent either, since it would remove a comment, which the hub
+ * refuses with `removal_not_built`; `unknown` is a case of a kind this
+ * version cannot show, whose complaints it does not decide.
  */
-export type Reversal = "lift" | "remove" | "repeat" | "not_built";
+export type Reversal = "lift" | "remove" | "repeat" | "not_built" | "comment" | "unknown";
 
 /** What `reversed` does on a complaint of `party` in the case `view`. */
 export function reversalOf(view: CaseView, party: Party): Reversal {
+  switch (kindOf(view.content)) {
+    case "post":
+      break;
+    case "comment":
+      return "comment";
+    case null:
+      return "unknown";
+  }
   switch (party) {
     case "author":
       return "lift";
@@ -70,9 +81,19 @@ export function askedBefore(stage: Stage<Asked>, reversal: Reversal): boolean {
   return stage.kind === "asking" && stage.body.reversal !== reversal;
 }
 
-/** The outcomes the form offers for a complaint whose reversal does `reversal`. */
+/** The outcomes the form offers for a complaint whose reversal does `reversal`; none, and no form, for `unknown`. */
 export function outcomesFor(reversal: Reversal): readonly ComplaintOutcome[] {
-  return reversal === "not_built" ? ["upheld"] : ["upheld", "reversed"];
+  switch (reversal) {
+    case "unknown":
+      return [];
+    case "not_built":
+    case "comment":
+      return ["upheld"];
+    case "lift":
+    case "remove":
+    case "repeat":
+      return ["upheld", "reversed"];
+  }
 }
 
 /**
@@ -89,9 +110,7 @@ export function complaintBodyOf(
   | { readonly ok: true; readonly body: NewComplaintDecision }
   | { readonly ok: false; readonly fields: ComplaintField[] } {
   const fields: ComplaintField[] = [];
-  if (outcome === null || (outcome === "reversed" && reversal === "not_built")) {
-    fields.push("outcome");
-  }
+  if (outcome === null || !outcomesFor(reversal).includes(outcome)) fields.push("outcome");
   const removing = outcome === "reversed" && reversal === "remove" ? removalOf(removal) : null;
   if (removing?.ok === false) fields.push(...removing.fields);
   if (!explanationFits(reasons)) fields.push("reasons");
@@ -158,6 +177,10 @@ function happens(t: Format, body: NewComplaintDecision, party: Party, reversal: 
       return t("complaint.question_repeat");
     case "not_built":
       return t("complaint.reporter_only");
+    case "comment":
+      return t("complaint.comment_only");
+    case "unknown":
+      return t("case.about_unknown");
   }
 }
 
@@ -182,6 +205,7 @@ export async function complaintSentOf(
   const sent = sentWith<ComplaintField>(error, (problem) => {
     if (problem.is("complaint_decided")) return { kind: "first" };
     if (problem.is("busy")) return refused("complaint.busy");
+    if (problem.is("removal_not_built")) return refused("complaint.comment_only");
     if (problem.is("reversal_not_built") && reversal === "repeat") {
       return refused("complaint.not_built_reversed");
     }

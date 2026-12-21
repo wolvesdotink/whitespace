@@ -14,7 +14,7 @@ import {
 import type { PostRead } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { refusalOf } from "../staff/refusal";
-import { postParts } from "./words";
+import { type ContentRef, kindOf, postParts } from "./words";
 
 export type NewDecision = components["schemas"]["NewDecision"];
 export type NewRemoval = components["schemas"]["NewRemoval"];
@@ -38,6 +38,22 @@ export const RULES = [
   "spam",
   "other",
 ] as const satisfies readonly Rule[];
+
+/**
+ * The outcomes the case's form offers for what the case names: both for a
+ * post; no action alone for a comment, since the hub refuses a removal of
+ * one with `removal_not_built`; none for a kind this version cannot show.
+ */
+export function outcomesOf(content: ContentRef): readonly Outcome[] {
+  switch (kindOf(content)) {
+    case "post":
+      return OUTCOMES;
+    case "comment":
+      return ["no_action"];
+    case null:
+      return [];
+  }
+}
 
 /**
  * The hub's limits of section 4, counted in characters (code points) as
@@ -202,6 +218,7 @@ export function fieldAt(pointer: string | null, prefix = ""): Field | null {
 export function sentOf(error: ApiError): Sent<Field> {
   return sentWith(error, (problem) => {
     if (problem.is("case_closed")) return { kind: "first" };
+    if (problem.is("removal_not_built")) return { kind: "refused", refusal: "decide.comment_only" };
     if (!problem.is("invalid_decision")) return null;
     const field = fieldAt(problem.read().pointer);
     return field === null ? null : { kind: "field", field };

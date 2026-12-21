@@ -7,10 +7,11 @@
 //! `WS_TEST_OPS_HUB_ROOT_KEY` (base64url, as the test hub prints it), so the
 //! test hub's staff are the service's. `WS_OPS_ADMIN_ORIGIN` is the admin
 //! app's origin, as for `ws-ops`. The provider is a stand-in on another
-//! port of 127.0.0.1, as in `tests/servers.rs`, that answers every request
-//! with the same list of two servers: one with the labels `infra/` sets
-//! and one without. No token reaches it but a made-up one, and nothing is
-//! sent to the provider's real address.
+//! port of 127.0.0.1, as in `tests/servers.rs`, that answers every read
+//! with the same list of two servers, one with the labels `infra/` sets
+//! and one without, and every reboot with an accepted action of the first.
+//! No token reaches it but a made-up one, and nothing is sent to the
+//! provider's real address.
 //!
 //! Once it accepts connections it prints one line of JSON to stdout,
 //! `{"url":"http://127.0.0.1:PORT"}`, and when stdin closes it stops.
@@ -46,16 +47,34 @@ fn servers_page() -> String {
             "labels": labels,
         })
     };
-    let body = json!({
-        "servers": [
-            server(4711, "example-hub-1", "running", json!({"service": "example", "role": "hub"})),
-            server(4712, "made-by-hand", "off", json!({})),
-        ],
-        "meta": {"pagination": {"page": 1, "next_page": null, "total_entries": 2}},
-    })
-    .to_string();
+    respond(
+        "200 OK",
+        &json!({
+            "servers": [
+                server(4711, "example-hub-1", "running", json!({"service": "example", "role": "hub"})),
+                server(4712, "made-by-hand", "off", json!({})),
+            ],
+            "meta": {"pagination": {"page": 1, "next_page": null, "total_entries": 2}},
+        }),
+    )
+}
+
+/// The provider's answer to a reboot of the declared server.
+fn reboot_action() -> String {
+    respond(
+        "201 Created",
+        &json!({"action": {
+            "id": 13, "command": "reboot_server", "status": "running", "progress": 0,
+            "started": "2026-12-21T09:30:00+00:00", "finished": null,
+            "resources": [{"id": 4711, "type": "server"}], "error": null,
+        }}),
+    )
+}
+
+fn respond(status: &str, body: &serde_json::Value) -> String {
+    let body = body.to_string();
     format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
          connection: close\r\n\r\n{body}",
         body.len()
     )
@@ -65,7 +84,7 @@ fn servers_page() -> String {
 async fn provider() -> Result<String, Error> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}/v1", listener.local_addr()?);
-    let answer = servers_page();
+    let (page, action) = (servers_page(), reboot_action());
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let mut head = Vec::new();
@@ -73,6 +92,11 @@ async fn provider() -> Result<String, Error> {
             while !head.ends_with(b"\r\n\r\n") && socket.read(&mut byte).await.unwrap_or(0) == 1 {
                 head.extend_from_slice(&byte);
             }
+            let answer = if head.starts_with(b"POST ") {
+                &action
+            } else {
+                &page
+            };
             let _ = socket.write_all(answer.as_bytes()).await;
         }
     });

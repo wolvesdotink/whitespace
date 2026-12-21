@@ -1,5 +1,5 @@
-//! The notifications of an account on a real database: a removal's event
-//! through the outbox, the account's read, the bound, and the deletion.
+//! The notifications of an account on a real database: the events of a
+//! removal and of a decided report through the outbox, the account's read, the bound, and the deletion.
 //!
 //! This crate may not depend on the identity or moderation module, so a
 //! request signed `test <account>` is that account's, and the deleted
@@ -15,7 +15,7 @@ use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
     AccountDeleted, AccountStanding, AppState, Caller, Dispatcher, DispatcherConfig, Event,
-    LookupFuture, ModuleRegistry, PostRemoved, Problem, RequestVerifier, Standing,
+    LookupFuture, ModuleRegistry, PostRemoved, Problem, ReportDecided, RequestVerifier, Standing,
     UnverifiedRequest, VerifyFuture,
 };
 use ws_notifications::Notifications;
@@ -113,6 +113,16 @@ fn removal(seed: u8, n: u32) -> PostRemoved {
     }
 }
 
+/// The decision of the case of the report `[n; 16]`, as `removal` builds
+/// a case id, of the account `seed`.
+fn decided(seed: u8, n: u32) -> ReportDecided {
+    let removal = removal(seed, n);
+    ReportDecided {
+        report_id: removal.case_id,
+        reporter: removal.account,
+    }
+}
+
 struct Site {
     router: Router,
     pool: PgPool,
@@ -148,6 +158,11 @@ impl Site {
 
     /// Publishes each event and delivers every pending one.
     async fn deliver<E: Event>(&self, events: impl IntoIterator<Item = E>) {
+        self.publish(events).await;
+        self.run().await;
+    }
+
+    async fn publish<E: Event>(&self, events: impl IntoIterator<Item = E>) {
         let mut tx = self
             .pool
             .begin()
@@ -159,7 +174,6 @@ impl Site {
                 .unwrap_or_else(|err| panic!("{err}"));
         }
         tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
-        self.run().await;
     }
 
     async fn run(&self) {
@@ -219,9 +233,12 @@ impl Site {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_removal_notifies_its_author_once_and_nobody_else(pool: PgPool) {
+async fn a_removal_and_a_decided_report_notify_their_account_once_and_nobody_else(pool: PgPool) {
     let site = Site::start(pool).await;
-    site.deliver([removal(1, 7)]).await;
+    // The removal of a post of account 1, and the decision of its case with
+    // the reports of accounts 4 and 5.
+    site.publish([removal(1, 7)]).await;
+    site.deliver([decided(4, 8), decided(5, 9)]).await;
     let (status, page) = site.read(1, "").await;
     let made_at = &page["notifications"][0]["made_at"];
     assert!(made_at.as_i64().is_some_and(|at| at > 0), "{page}");
@@ -237,12 +254,22 @@ async fn a_removal_notifies_its_author_once_and_nobody_else(pool: PgPool) {
     .await
     .unwrap_or_else(|err| panic!("{err}"));
     site.run().await;
-    let ran: i32 = sqlx::query_scalar("SELECT attempts FROM ws_core.deliveries")
-        .fetch_one(&site.pool)
+    let ran: Vec<i32> = sqlx::query_scalar("SELECT attempts FROM ws_core.deliveries")
+        .fetch_all(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(ran, 1, "the event was delivered again");
+    assert_eq!(ran, [1; 3], "the events were delivered again");
     assert_eq!(site.read(1, "").await, (StatusCode::OK, expected));
+    for (seed, n) in [(4, 8), (5, 9)] {
+        let (_, page) = site.read(seed, "").await;
+        let about = json!([{"kind": "report_decided", "report_id": decided(seed, n).report_id}]);
+        let got: Vec<Value> = page["notifications"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let got = Value::from(got.iter().map(|n| n["about"].clone()).collect::<Vec<_>>());
+        assert_eq!(got, about, "account {seed}");
+    }
     assert_eq!(
         site.read(2, "").await,
         (
@@ -276,7 +303,7 @@ async fn a_removal_notifies_its_author_once_and_nobody_else(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_removal_for_a_gone_account_or_that_does_not_parse_ends_without_one(pool: PgPool) {
+async fn an_event_for_a_gone_account_or_that_does_not_parse_ends_without_one(pool: PgPool) {
     let site = Site::start(pool).await;
     sqlx::query("INSERT INTO test_identity.deleted VALUES ($1)")
         .bind(account(3).as_bytes().as_slice())
@@ -285,15 +312,20 @@ async fn a_removal_for_a_gone_account_or_that_does_not_parse_ends_without_one(po
         .unwrap_or_else(|err| panic!("{err}"));
     let mut bad_case = removal(1, 1);
     bad_case.case_id = "zz".repeat(16);
+    let mut bad_report = decided(4, 2);
+    bad_report.report_id = "zz".repeat(16);
     site.deliver([removal(3, 1), bad_case]).await;
+    site.deliver([decided(3, 1), bad_report, decided(4, 1)])
+        .await;
     site.deliver([Junk { case_id: 1 }]).await;
     let attempts: Vec<(String, i32)> =
         sqlx::query_as("SELECT status, attempts FROM ws_core.deliveries")
             .fetch_all(&site.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(attempts, vec![("done".to_owned(), 1); 3]);
-    assert_eq!(site.rows().await, 0);
+    assert_eq!(attempts, vec![("done".to_owned(), 1); 6]);
+    // Only the reporter whose account stands.
+    assert_eq!((site.rows().await, site.ids(4, 0).await), (1, vec![1]));
 }
 
 #[sqlx::test(migrations = false)]

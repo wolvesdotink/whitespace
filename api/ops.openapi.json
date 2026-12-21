@@ -64,10 +64,106 @@
           }
         ]
       }
+    },
+    "/ops/servers/{id}/reboot": {
+      "post": {
+        "tags": [
+          "ops"
+        ],
+        "operationId": "reboot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The provider's id of the server, as the list gives it.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The provider accepted a graceful reboot: an ACPI request that the server's operating system must act on. The action runs on; the list's status shows the server stopping and starting. Each accepted request writes an entry `server_reboot` to the staff log before the provider is asked. Asking again within five minutes of an accepted reboot answers the same action, asks the provider nothing and writes no entry. One operator's request is enough: no second operator confirms.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebootAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `operate_infrastructure` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `operate_infrastructure`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`server_not_found`: the list, or the provider, has no server with this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`server_not_declared`: the server carries no label `service`, so nobody declared it in `infra/`. `server_busy`: the provider takes no action on the server now, because one already runs or the server is protected or unavailable; `Retry-After` says when the service asks again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider gave no list, or accepted no reboot, with the codes of `GET /ops/servers` and `token_read_only`: an owner must replace the token with one that may write. After a failure the provider answered late or unclearly to, it may still have accepted the reboot; the list's status shows it. `Retry-After` says when the service asks the provider again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
     }
   },
   "components": {
     "schemas": {
+      "ActionStatus": {
+        "type": "string",
+        "description": "The status of an action at the provider.",
+        "enum": [
+          "running",
+          "success",
+          "error",
+          "unrecognised"
+        ]
+      },
       "OpsServer": {
         "type": "object",
         "description": "One server of the project, as an operator sees it.",
@@ -230,6 +326,26 @@
           "status": 503,
           "title": "Service Unavailable",
           "type": "about:blank"
+        }
+      },
+      "RebootAccepted": {
+        "type": "object",
+        "description": "The answer of `POST /ops/servers/{id}/reboot`: the provider accepted\nthe reboot. The action runs on after the answer.",
+        "required": [
+          "action_id",
+          "status"
+        ],
+        "properties": {
+          "action_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The provider's id of the action.",
+            "minimum": 0
+          },
+          "status": {
+            "$ref": "#/components/schemas/ActionStatus",
+            "description": "How far the action got when the provider answered."
+          }
         }
       },
       "ServerList": {

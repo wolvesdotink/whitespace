@@ -1,5 +1,6 @@
 //! The client against a stub API on 127.0.0.1, over real TCP: what a list
-//! of servers holds, what each failure gives, and where the token goes.
+//! of servers holds, what a reboot answers, what each failure gives, and
+//! where the token goes.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -9,7 +10,8 @@ use time::macros::datetime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use ws_hetzner::{
-    Error, Hetzner, Location, MAX_PAGE_LEN, MAX_PAGES, Server, ServerType, Status, Token,
+    Action, ActionStatus, Error, Hetzner, Location, MAX_ACTION_LEN, MAX_PAGE_LEN, MAX_PAGES,
+    Server, ServerType, Status, Token,
 };
 
 const SECRET: &str = "made-up-token-0123456789";
@@ -321,6 +323,97 @@ fn each_failure_has_its_error() {
             client(&base).servers().await
         });
         assert_eq!(got, Err(expected), "{label}");
+    }
+}
+
+#[tokio::test]
+async fn a_reboot_answers_the_accepted_action_or_why_not() {
+    let action = |command: &str, server: u64, status: &str| {
+        let body = json!({"action": {
+            "id": 13, "command": command, "status": status, "progress": 0,
+            "started": "2026-12-21T09:30:00+00:00", "finished": null,
+            "resources": [{"id": server, "type": "server"}], "error": null,
+        }});
+        answer(201, "", body.to_string().as_bytes())
+    };
+    let error = |status, code: &str| {
+        let body = json!({"error": {"code": code, "message": "text from strangers"}});
+        answer(status, "", body.to_string().as_bytes())
+    };
+    let accepted = |status| {
+        Ok(Action {
+            id: std::num::NonZeroU64::new(13).unwrap(),
+            status,
+        })
+    };
+    let cases = [
+        (
+            "running",
+            action("reboot_server", 4711, "running"),
+            accepted(ActionStatus::Running),
+        ),
+        (
+            "a later status",
+            action("reboot_server", 4711, "paused"),
+            accepted(ActionStatus::Unrecognised),
+        ),
+        (
+            "another command",
+            action("reset_server", 4711, "running"),
+            Err(Error::Malformed),
+        ),
+        (
+            "another server",
+            action("reboot_server", 4712, "running"),
+            Err(Error::Malformed),
+        ),
+        (
+            "too large",
+            answer(201, "", &vec![b' '; MAX_ACTION_LEN + 1]),
+            Err(Error::TooLarge),
+        ),
+        ("not found", error(404, "not_found"), Err(Error::NotFound)),
+        ("locked", error(423, "locked"), Err(Error::Busy)),
+        ("protected", error(423, "protected"), Err(Error::Busy)),
+        ("conflict", error(409, "conflict"), Err(Error::Busy)),
+        (
+            "unavailable resource",
+            error(412, "resource_unavailable"),
+            Err(Error::Busy),
+        ),
+        ("read only", error(403, "forbidden"), Err(Error::Forbidden)),
+        (
+            "maintenance",
+            error(403, "maintenance"),
+            Err(Error::Unavailable),
+        ),
+        (
+            "token refused",
+            error(401, "unauthorized"),
+            Err(Error::TokenRefused),
+        ),
+        (
+            "rate limit",
+            error(429, "rate_limit_exceeded"),
+            Err(Error::RateLimited { reset: None }),
+        ),
+        (
+            "invalid input",
+            error(422, "invalid_input"),
+            Err(Error::UnexpectedStatus(422)),
+        ),
+        ("down", error(503, "unavailable"), Err(Error::Unavailable)),
+    ];
+    for (label, reply, expected) in cases {
+        let (base, served) = stub(vec![reply]).await;
+        let server = std::num::NonZeroU64::new(4711).unwrap();
+        assert_eq!(client(&base).reboot(server).await, expected, "{label}");
+        let head = served.await.unwrap().join("").to_lowercase();
+        assert!(
+            head.starts_with("post /v1/servers/4711/actions/reboot http/1.1\r\n")
+                && head.contains(&format!("authorization: bearer {SECRET}\r\n")),
+            "{label}: {head}"
+        );
     }
 }
 
