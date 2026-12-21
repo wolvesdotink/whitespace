@@ -274,8 +274,8 @@ jobs:
   # test hub.
   client-e2e:
     runs-on: ubuntu-latest
-    # A cold Rust cache takes most of it. The browser suite took under a
-    # minute on a 16-core machine and has a limit of its own below.
+    # A cold Rust cache takes most of it. The browser suite has a limit of
+    # its own below.
     timeout-minutes: 30
     services:
       postgres:
