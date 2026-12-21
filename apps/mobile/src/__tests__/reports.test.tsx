@@ -138,7 +138,7 @@ describe("the sentences of a report", () => {
       replaced(),
       [
         ...REPLACED,
-        en["reports.illegal"],
+        en["reports.replacedIllegal"],
         ...NO_ACTION,
         en["statements.complaintPossible"],
         ...REDRESS,
@@ -149,7 +149,7 @@ describe("the sentences of a report", () => {
       replaced({ ground: "guideline", reversed_at: REVERSED_AT + 86_400 }),
       [
         ...REPLACED,
-        en["reports.guideline"],
+        en["reports.replacedGuideline"],
         "On January 19, 2027, Whitespace reversed this removal too. It no longer applies.",
         ...NO_ACTION,
         en["statements.complaintPossible"],
@@ -161,7 +161,7 @@ describe("the sentences of a report", () => {
       replaced({}, { ...UPHELD, outcome: "reversed", decided_at: REVERSED_AT, reasons: REASONS }),
       [
         ...REPLACED,
-        en["reports.illegal"],
+        en["reports.replacedIllegal"],
         ...NO_ACTION,
         "On January 18, 2027, Whitespace looked at your complaint and decided that the decision no longer applies.",
         REASONS,
@@ -174,12 +174,12 @@ describe("the sentences of a report", () => {
       replaced({}, { ...UPHELD, reasons: REASONS }),
       [
         ...REPLACED,
-        en["reports.illegal"],
+        en["reports.replacedIllegal"],
         ...NO_ACTION,
         "On January 17, 2027, Whitespace looked at your complaint and decided that the decision stands.",
         REASONS,
         en["statements.complaintFinal"],
-        "Despite this answer, Whitespace reversed the decision on January 18, 2027. It no longer applies.",
+        "Whitespace reversed the decision on January 18, 2027. It no longer applies.",
         ...REDRESS,
       ],
     ],
@@ -230,7 +230,12 @@ describe("the sentences of a report", () => {
     [
       "member of the removal in place",
       replaced({ law: "Section 130" }),
-      [...REPLACED, en["reports.illegal"], ...NO_ACTION, en["statements.complaintPossible"]],
+      [
+        ...REPLACED,
+        en["reports.replacedIllegal"],
+        ...NO_ACTION,
+        en["statements.complaintPossible"],
+      ],
     ],
     [
       "member",

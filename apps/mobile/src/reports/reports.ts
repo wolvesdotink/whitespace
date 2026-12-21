@@ -61,11 +61,18 @@ const REPLACING_MEMBERS: ReadonlySet<string> = new Set([
   "reversed_at",
 ]);
 
-/** Adds the sentence for the ground of a removal; false for a ground without words. */
-function sayGround(lines: Line[], ground: string | null): boolean {
-  if (ground === "illegal") lines.push({ id: "reports.illegal" });
-  else if (ground === "guideline") lines.push({ id: "reports.guideline" });
-  else return false;
+/**
+ * Adds the sentence for the ground of a removal; false for a ground without
+ * words. The removal in place of a reversed decision has sentences of its
+ * own, which say "the removal": "the decision" in that entry is the one
+ * that was reversed.
+ */
+function sayGround(lines: Line[], ground: string | null, replacing: boolean): boolean {
+  if (ground === "illegal") {
+    lines.push({ id: replacing ? "reports.replacedIllegal" : "reports.illegal" });
+  } else if (ground === "guideline") {
+    lines.push({ id: replacing ? "reports.replacedGuideline" : "reports.guideline" });
+  } else return false;
   return true;
 }
 
@@ -76,9 +83,9 @@ function sayGround(lines: Line[], ground: string | null): boolean {
  * decision says first that it was reversed and no longer applies, and
  * nothing of who complained or why (section 7); then the removal that
  * holds in its place, if any, and whether that was reversed too; then
- * what it was. A complaint of the reader's that upheld a decision someone
- * reversed all the same ends with the reversal, so the entry does not
- * leave "the decision stands" as its last word.
+ * what it was. The sentences of a complaint of the reader's that upheld a
+ * decision someone reversed end with the reversal, so "the decision
+ * stands" is not their last word; the redress follows them.
  */
 export function reportText(report: OwnReport): ReportText {
   const decision = report.decision ?? null;
@@ -101,7 +108,7 @@ export function reportText(report: OwnReport): ReportText {
     const replacingOutcome: string = replacing.outcome;
     if (replacingOutcome === "removed") {
       status.push({ id: "reports.replaced", values: { date: dateOf(replacing.decided_at) } });
-      known.push(sayGround(status, replacing.ground ?? null));
+      known.push(sayGround(status, replacing.ground ?? null, true));
       const replacingReversedAt = replacing.reversed_at ?? null;
       if (replacingReversedAt !== null) {
         status.push({
@@ -117,7 +124,7 @@ export function reportText(report: OwnReport): ReportText {
     status.push({ id: "reports.noAction", values: { date } });
   } else if (outcome === "removed") {
     status.push({ id: "reports.removed", values: { date } });
-    known.push(sayGround(status, ground));
+    known.push(sayGround(status, ground, false));
   } else {
     known.push(false);
   }
@@ -133,7 +140,7 @@ export function reportText(report: OwnReport): ReportText {
           ...said,
           after: [
             ...said.after,
-            { id: "reports.reversedDespiteAnswer", values: { date: dateOf(reversedAt) } },
+            { id: "reports.reversedBesideAnswer", values: { date: dateOf(reversedAt) } },
           ],
         }
       : said;

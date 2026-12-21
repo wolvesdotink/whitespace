@@ -169,7 +169,7 @@ test("a reporter reads what became of their report, with the redress, complains 
   for (const sentence of [
     onDay("reports.reversed", reversal.decided_at),
     onDay("reports.replaced", reversal.decided_at),
-    text("reports.guideline"),
+    text("reports.replacedGuideline"),
     onDay("reports.noAction", decidedAt),
     onDay("statements.complaintReversed", reversal.decided_at),
   ]) {
