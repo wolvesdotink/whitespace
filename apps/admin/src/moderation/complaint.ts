@@ -4,6 +4,8 @@
 // section 8.4 of docs/protocol/moderation.md.
 
 import type { ApiError, components } from "@whitespace/api-client";
+import type { PostRead } from "@whitespace/crypto";
+import type { AdminMessageId } from "@whitespace/i18n/admin";
 import {
   type Draft,
   explanationFits,
@@ -13,7 +15,9 @@ import {
   removalOf,
   type Sent,
   sentWith,
+  unseenOf,
 } from "./decision";
+import type { Stage } from "./form";
 import { type CaseView, reversedOf } from "./words";
 
 export type ComplaintSummary = components["schemas"]["ComplaintSummary"];
@@ -51,6 +55,21 @@ export function reversalOf(view: CaseView, party: Party): Reversal {
   }
 }
 
+/** A body the question was asked about, with what `reversed` did on the complaint then. */
+export interface Asked {
+  readonly body: NewComplaintDecision;
+  readonly reversal: Reversal;
+}
+
+/**
+ * Whether the question open in `stage` was asked while `reversed` did
+ * something other than `reversal`: its words and its body no longer fit
+ * the case, so the form goes back to its fields.
+ */
+export function askedBefore(stage: Stage<Asked>, reversal: Reversal): boolean {
+  return stage.kind === "asking" && stage.body.reversal !== reversal;
+}
+
 /** The outcomes the form offers for a complaint whose reversal does `reversal`. */
 export function outcomesFor(reversal: Reversal): readonly ComplaintOutcome[] {
   return reversal === "not_built" ? ["upheld"] : ["upheld", "reversed"];
@@ -80,6 +99,28 @@ export function complaintBodyOf(
   if (removing?.ok === true)
     return { ok: true, body: { outcome, reasons, removal: removing.removal } };
   return { ok: true, body: { outcome, reasons } };
+}
+
+/**
+ * What the moderator has not seen of the post, in the words of the case's
+ * form (`unseenOf`), when the decision as chosen takes the post's media
+ * off the platform, which this page cannot undo; otherwise, and while the
+ * post's read runs, `null`.
+ */
+export function complaintUnseenOf(
+  t: Format,
+  outcome: ComplaintOutcome | null,
+  reversal: Reversal,
+  removal: Draft,
+  post: PostRead | null,
+  seen: number,
+): string | null {
+  const delists =
+    outcome === "reversed" &&
+    reversal === "remove" &&
+    removal.ground === "illegal" &&
+    removal.delist;
+  return delists && post !== null ? unseenOf(t, post, seen) : null;
 }
 
 /**
@@ -121,21 +162,28 @@ function happens(t: Format, body: NewComplaintDecision, party: Party, reversal: 
 }
 
 /**
- * What the hub's answer to a complaint's decision means, for a complaint
- * whose reversal does `reversal`. `complaint_decided` is a decision made
- * first. `reversal_not_built` on a removal says that another case's
- * removal withholds the post, on a repeat that the removal an earlier
- * complaint made was reversed. `busy` changed nothing.
+ * What the hub's answer to a complaint's decision means, for a body sent
+ * while `reversed` did `reversal`. `complaint_decided` is a decision made
+ * first, and `busy` changed nothing. `reversal_not_built` on a repeat says
+ * that the removal an earlier complaint made was reversed. On a reversal
+ * with a removal, the page's read cannot tell the two causes of
+ * `reversal_not_built` apart, and `invalid_decision` at `/removal` says
+ * that another complaint reversed the decision since. Then `readAgain`
+ * reads the case once, giving what `reversed` does by that read or `null`
+ * when it failed, and the sentence is the one true of the case as read
+ * again, or that the case changed.
  */
-export function complaintSentOf(error: ApiError, reversal: Reversal): Sent<ComplaintField> {
-  return sentWith(error, (problem) => {
+export async function complaintSentOf(
+  error: ApiError,
+  reversal: Reversal,
+  readAgain: () => Promise<Reversal | null>,
+): Promise<Sent<ComplaintField>> {
+  const refused = (refusal: AdminMessageId): Sent<ComplaintField> => ({ kind: "refused", refusal });
+  const sent = sentWith<ComplaintField>(error, (problem) => {
     if (problem.is("complaint_decided")) return { kind: "first" };
-    if (problem.is("busy")) return { kind: "refused", refusal: "complaint.busy" };
-    if (problem.is("reversal_not_built") && reversal === "remove") {
-      return { kind: "refused", refusal: "complaint.not_built_standing" };
-    }
+    if (problem.is("busy")) return refused("complaint.busy");
     if (problem.is("reversal_not_built") && reversal === "repeat") {
-      return { kind: "refused", refusal: "complaint.not_built_reversed" };
+      return refused("complaint.not_built_reversed");
     }
     if (!problem.is("invalid_decision")) return null;
     const pointer = problem.read().pointer;
@@ -143,4 +191,13 @@ export function complaintSentOf(error: ApiError, reversal: Reversal): Sent<Compl
     const field = fieldAt(pointer, "/removal");
     return field === null ? null : { kind: "field", field };
   });
+  const notBuilt = error.kind === "problem" && error.is("reversal_not_built");
+  const removedSince =
+    error.kind === "problem" && error.is("invalid_decision") && error.read().pointer === "/removal";
+  if (reversal !== "remove" || !(notBuilt || removedSince)) return sent;
+  const now = await readAgain();
+  if (now === null) return refused("complaint.unread");
+  if (now === "remove") return notBuilt ? refused("complaint.not_built_standing") : sent;
+  if (now === "repeat" && notBuilt) return refused("complaint.not_built_reversed");
+  return refused("complaint.changed");
 }

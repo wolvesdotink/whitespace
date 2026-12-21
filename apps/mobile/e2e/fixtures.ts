@@ -2,7 +2,8 @@
 //
 // - `stack`: the hub and the app's server. The shared one by default; a
 //   file that sets `test.use({ hubEnv: {...} })` or
-//   `test.use({ hubOrigin: "other" })` gets a stack of its own.
+//   `test.use({ hubOrigin: "other" })` or `test.use({ hubHandlers: true })`
+//   gets a stack of its own.
 // - `shoot(page, name)`: screenshots of the screen in light and dark.
 // - `newContext()`: another browser profile with the same viewport and
 //   locale, such as for a second account.
@@ -76,6 +77,8 @@ export interface WorkerFixtures {
    * server, or `other`, the hub's own address. `other` gets a stack of its own.
    */
   hubOrigin: HubOrigin;
+  /** Whether the hub runs the modules' event handlers. `true` gets a stack of its own. */
+  hubHandlers: boolean;
   stack: Stack;
 }
 
@@ -161,13 +164,14 @@ export function guardFor(gate: Gate, origins: readonly string[], requests: strin
 export const test = base.extend<Fixtures, WorkerFixtures>({
   hubEnv: [{}, { scope: "worker", option: true }],
   hubOrigin: ["same", { scope: "worker", option: true }],
+  hubHandlers: [false, { scope: "worker", option: true }],
   stack: [
-    async ({ hubEnv, hubOrigin }, use) => {
-      if (Object.keys(hubEnv).length === 0 && hubOrigin === "same") {
+    async ({ hubEnv, hubOrigin, hubHandlers }, use) => {
+      if (Object.keys(hubEnv).length === 0 && hubOrigin === "same" && !hubHandlers) {
         await use(sharedStack());
         return;
       }
-      const stack = await startStack({ hubEnv, hubOrigin });
+      const stack = await startStack({ hubEnv, hubOrigin, handlers: hubHandlers });
       try {
         await use(stack);
       } finally {

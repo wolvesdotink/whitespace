@@ -1,16 +1,17 @@
 //! The moderation module: reports of content, the cases moderators work
 //! on and their decisions, in the Postgres schema `moderation`.
 //!
-//! A signed-in person reports a published post. The report opens a case
-//! for the post, or joins the open case the post already has: one open
-//! case per piece of content. Staff who hold the permission `moderate`
+//! A signed-in person reports a published post, or a comment others can
+//! see under one. The report opens a case for the content, or joins the
+//! open case it already has: one open case per piece of content. Staff who hold the permission `moderate`
 //! read the queue of open cases and each case with its reports, and every
 //! case read writes an entry to the staff log through
 //! [`ws_core::StaffLog`], on the route's transaction.
 //!
 //! A moderator decides a case once: no action, or the content is no
 //! longer shown. The decision closes the case, and its staff log entry and,
-//! for a removal, the event [`ws_core::PostRemoved`] commit with it. The
+//! for a removal, the event [`ws_core::PostRemoved`] commit with it. This
+//! version cannot remove a comment and refuses to. The
 //! posts module handles the event and withholds the post.
 //!
 //! Nobody else learns that a post was reported, by whom or how often: the
@@ -28,7 +29,8 @@
 //! of a case does.
 //!
 //! The module asks [`ws_core::PublishedPosts`] whether a post is
-//! published and whose it is, and [`ws_core::AccountStanding`] whether the
+//! published and whose it is, [`ws_core::PublishedComments`] whether a
+//! comment is published, whose it is and under which post, and [`ws_core::AccountStanding`] whether the
 //! reporter's account was deleted. It depends on no other module crate and
 //! reads no other module's tables. The README holds the routes, what a
 //! case holds and the decisions.
@@ -37,7 +39,7 @@
 //!
 //! | Route | What it does |
 //! |---|---|
-//! | `POST /moderation/reports` | The signed-in caller reports a post |
+//! | `POST /moderation/reports` | The signed-in caller reports a post or a comment |
 //! | `GET /moderation/cases` | The open cases, `illegal` first, then oldest first |
 //! | `GET /moderation/cases/{case_id}` | One case with its reports and its decision |
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
@@ -266,6 +268,9 @@ closed_set! {
     ContentKind {
         /// A post, named by its author and its post id.
         Post = "post",
+        /// A comment, named by its writer and its comment id, with the
+        /// post it stands under.
+        Comment = "comment",
     }
 }
 
@@ -331,6 +336,11 @@ impl Module for Moderation {
                 8,
                 "removals on a reporter's complaint",
                 include_str!("../migrations/0008_reporter_reversals.sql"),
+            ),
+            Migration::new(
+                9,
+                "cases of comments",
+                include_str!("../migrations/0009_comment_cases.sql"),
             ),
         ]
     }

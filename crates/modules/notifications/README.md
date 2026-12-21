@@ -71,4 +71,4 @@ The plan's principle "No pull-back mechanics" limits what this module may ever h
 
 ## Not here
 
-Each is a later change: the app's screen and its mark for something new; push to a device; email; a daily digest; settings per kind; the kinds for a decision on a report, a complaint's outcome and a reversal, which each need an event of the moderation module that does not exist yet; likes, comments, follows and messages.
+Each is a later change: push to a device; a mark for something new outside the app's account page; email; a daily digest; settings per kind; the kinds for a decision on a report, a complaint's outcome and a reversal, which each need an event of the moderation module that does not exist yet; likes, comments, follows and messages.

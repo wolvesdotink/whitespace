@@ -702,8 +702,11 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   expect(afterLog.data.head).toBe(hubLog.data.head);
 
   // A reporter complains about a decision of no action on a second post,
-  // and the member reverses it with a removal against the guideline.
-  const noAction = await admin.report("A second post to report.", notice);
+  // with a photo the member does not open, and the member reverses it with
+  // a removal against the guideline, after ticking delisting once.
+  const noAction = await admin.report("A second post to report.", notice, [
+    { bytes: scene(800, 1000, 1), width: 800, height: 1000, altText: alt },
+  ]);
   const keptPost = await admin.owner.decide(noAction.caseId, {
     outcome: "no_action",
     explanation: "The post breaks no law.",
@@ -716,6 +719,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   // The post loads above the complaint's form and moves it: a press before that can miss.
   await expect(page.getByTestId("post-text")).toHaveText("A second post to report.");
   await ofComplaint(en["complaint.reversed"]).click();
+  await ofComplaint(en["decide.ground_illegal"]).click();
+  await page.getByRole("checkbox", { name: en["decide.delist"] }).click();
+  await expect(page.getByTestId("unseen")).toContainText("You have not seen 1 image");
   await ofComplaint(en["decide.ground_guideline"]).click();
   await ofComplaint(en["category.spam"]).click();
   const forAuthor = "The post repeats the same advertisement.";

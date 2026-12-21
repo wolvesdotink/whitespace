@@ -37,8 +37,13 @@ mod text;
 
 use std::sync::Arc;
 
+use sqlx::PgConnection;
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountExport, AppState, Migration, Module, Subscription, Task};
+use ws_core::{
+    AccountExport, AppState, CommentOf, LookupError, LookupFuture, Migration, Module,
+    PublishedComments, Subscription, Task,
+};
+use ws_protocol::ContentId;
 
 pub use error::Code;
 pub use review::{Round, RoundError, review_round};
@@ -96,5 +101,36 @@ impl Module for Comments {
 
     fn tasks(&self) -> Vec<Task> {
         vec![review::task()]
+    }
+}
+
+/// The module's answer to modules that keep records about a comment, such
+/// as the reports of the moderation module: whether a comment id names a
+/// published comment, who wrote it and under which post. The app puts it
+/// into the [`AppState`] with [`AppState::with_published_comments`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CommentRecords;
+
+impl PublishedComments for CommentRecords {
+    fn published_comment<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<CommentOf>> {
+        Box::pin(async move {
+            match store::published(conn, comment_id).await {
+                Ok(found) => Ok(found.map(|(writer, post_id)| CommentOf { writer, post_id })),
+                Err(error::Failure::Database(err)) => Err(LookupError::Database(err)),
+                Err(error::Failure::Internal(what)) => Err(LookupError::Internal(what)),
+                // The lookup reads one row and signs nothing.
+                Err(
+                    error::Failure::Refused { .. }
+                    | error::Failure::HubKeyUnusable(_)
+                    | error::Failure::Busy,
+                ) => Err(LookupError::Internal(
+                    "a lookup of published comments failed otherwise",
+                )),
+            }
+        })
     }
 }

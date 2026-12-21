@@ -1,12 +1,15 @@
-//! What account deletion, post deletion and the export do with comments.
-//! A deletion commits first and publishes its event; the module's handler
-//! removes the rows when the outbox runs.
+//! What account deletion, post deletion and the export do with comments,
+//! and which of the comments in every state the module answers as
+//! published to other modules. A deletion commits first and publishes its
+//! event; the module's handler removes the rows when the outbox runs.
 
 mod common;
 
 use axum::http::StatusCode;
 use common::*;
 use serde_json::{Value, json};
+use ws_comments::CommentRecords;
+use ws_core::{CommentOf, PublishedComments};
 use ws_protocol::{AccountId, ContentId};
 
 /// Comments of `writer` on `post` of `author` in every state: published,
@@ -287,4 +290,37 @@ async fn the_export_pages_through_many_comments_oldest_first(pool: sqlx::PgPool)
         })
         .collect();
     assert_eq!(exported, ids);
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_a_published_comment_answers_as_published_with_its_writer_and_post(
+    pool: sqlx::PgPool,
+) {
+    let site = Site::start(pool).await;
+    let ada = site.writer(account(1), 1).await;
+    let under = post("under");
+    site.publish_post(under, account(9)).await;
+    let mut ids = every_state(&site, &ada, (under, account(9)), "all").await;
+    ids.push(post("never sent").to_text());
+    let mut conn = site
+        .pool
+        .acquire()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut answered = Vec::new();
+    for id in &ids {
+        let id = ContentId::from_text(id).unwrap_or_else(|err| panic!("{err:?}"));
+        answered.push(
+            CommentRecords
+                .published_comment(&mut conn, &id)
+                .await
+                .unwrap_or_else(|err| panic!("{err}")),
+        );
+    }
+    let published = CommentOf {
+        writer: account(1),
+        post_id: under,
+    };
+    // Published, held, the rephrasing, waiting, hidden, and never sent.
+    assert_eq!(answered, [Some(published), None, None, None, None, None]);
 }
