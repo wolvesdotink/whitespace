@@ -37,10 +37,10 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, CommentOf, LookupFuture, MediaDelisting, ModuleRegistry,
-    Problem, PublishedComments, PublishedPosts, RequestVerifier, StaffCaller, StaffId, StaffLog,
-    StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Standing,
-    UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, Caller, CommentOf, HeldComment, LookupFuture, MediaDelisting,
+    ModuleRegistry, Problem, PublishedComments, PublishedPosts, RequestVerifier, StaffCaller,
+    StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture,
+    Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -254,6 +254,16 @@ impl PublishedComments for Comments {
                 })
             }))
         })
+    }
+
+    /// No stand-in holds a comment's bytes, so every comment reads as
+    /// gone; `bins/ws-api/tests/staff.rs` reads them from the real module.
+    fn held_comment<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<HeldComment>> {
+        Box::pin(async { Ok(None) })
     }
 
     fn withhold<'a>(
@@ -942,34 +952,51 @@ async fn a_case_read_shows_the_notice_never_the_reporter_and_writes_the_log(pool
         .unwrap_or_default()
         .to_owned();
     let path = format!("/moderation/cases/{case_id}");
-    // Nobody but staff with `moderate` reads it, and a refused read logs nothing.
-    for (signature, status) in [
-        ("staff none", StatusCode::FORBIDDEN),
+    let comment_path = format!("{path}/comment");
+    // Nobody but staff with `moderate` reads it or the comment it names,
+    // and a refused read logs nothing.
+    for read in [&path, &comment_path] {
+        for (signature, status) in [
+            ("staff none", StatusCode::FORBIDDEN),
+            (
+                &*format!("test {}", hex(reporter.as_bytes())),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                &*format!("test {}", hex(author.as_bytes())),
+                StatusCode::UNAUTHORIZED,
+            ),
+        ] {
+            assert_eq!(
+                site.staff_get(read, signature).await.0,
+                status,
+                "{read} {signature}"
+            );
+        }
+    }
+    let unknown = format!("/moderation/cases/{}", hex(&[7; 16]));
+    for (read, status, code) in [
+        (unknown.clone(), StatusCode::NOT_FOUND, "case_not_found"),
         (
-            &*format!("test {}", hex(reporter.as_bytes())),
-            StatusCode::UNAUTHORIZED,
+            format!("{unknown}/comment"),
+            StatusCode::NOT_FOUND,
+            "case_not_found",
         ),
+        // A case of a post names no comment.
+        (comment_path, StatusCode::NOT_FOUND, "comment_not_found"),
         (
-            &*format!("test {}", hex(author.as_bytes())),
-            StatusCode::UNAUTHORIZED,
+            "/moderation/cases/07/comment".to_owned(),
+            StatusCode::BAD_REQUEST,
+            "malformed",
         ),
     ] {
+        let (got, answer) = site.staff_get(&read, "staff moderate").await;
         assert_eq!(
-            site.staff_get(&path, signature).await.0,
-            status,
-            "{signature}"
+            (got, answer["code"].as_str()),
+            (status, Some(code)),
+            "{read}"
         );
     }
-    let unknown = site
-        .staff_get(
-            &format!("/moderation/cases/{}", hex(&[7; 16])),
-            "staff moderate",
-        )
-        .await;
-    assert_eq!(
-        (unknown.0, unknown.1["code"].as_str()),
-        (StatusCode::NOT_FOUND, Some("case_not_found"))
-    );
     assert_eq!(site.logged().await, []);
 
     let (status, case) = site.staff_get(&path, "staff moderate").await;

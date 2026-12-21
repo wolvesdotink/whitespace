@@ -211,7 +211,7 @@ pub enum StaffAction {
     /// An owner revoked a member with all their keys.
     RevokeMember,
     /// A moderator opened a moderation case, which can hold a reporter's
-    /// name and email address.
+    /// name and email address, or read the comment a case names.
     CaseRead,
     /// A moderator decided a moderation case, which closes it.
     CaseDecide,
