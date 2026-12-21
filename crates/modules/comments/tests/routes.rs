@@ -825,13 +825,17 @@ async fn a_withheld_comment_answers_as_deleted_but_to_its_writer(pool: sqlx::PgP
     }
     assert!(site.withhold(&published, later).await);
     // Each keeps whether it was hidden, for a later lifting.
-    let was_hidden: Vec<bool> = sqlx::query_scalar(
-        "SELECT withheld_hidden FROM comments.comments WHERE state = 'withheld' ORDER BY position",
-    )
-    .fetch_all(&site.pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(was_hidden, [false, true]);
+    for (id, was_hidden) in [(&published, false), (&hidden, true)] {
+        let bytes = ContentId::from_text(id).unwrap_or_else(|err| panic!("{err:?}"));
+        let stored: bool = sqlx::query_scalar(
+            "SELECT withheld_hidden FROM comments.comments WHERE comment_id = $1",
+        )
+        .bind(&bytes.to_bytes()[..])
+        .fetch_one(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(stored, was_hidden, "{id}");
+    }
     let never = ContentId::of(b"never sent").to_text();
     for id in [&deleted, &never] {
         assert!(!site.withhold(id, case).await, "{id}");
