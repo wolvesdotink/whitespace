@@ -35,13 +35,19 @@ export interface Admin {
   /**
    * A new account publishes a post of `text` and `pictures`, and another
    * reports it with the ground illegal, through the hub's routes. Answers
-   * the case it opened.
+   * the case it opened, and how its author complains once it is decided,
+   * which answers the complaint's id.
    */
   report(
     text: string,
     notice: Notice,
     pictures?: readonly Picture[],
-  ): Promise<{ readonly caseId: string; readonly author: string; readonly postId: string }>;
+  ): Promise<{
+    readonly caseId: string;
+    readonly author: string;
+    readonly postId: string;
+    complain(explanation: string): Promise<string>;
+  }>;
 }
 
 /** What an illegal report says, besides its category. */
@@ -135,11 +141,15 @@ export const test = base.extend<object, { admin: Admin }>({
               (entry) => entry.content.post_id === post.postIdText,
             );
             if (opened === undefined) throw new Error("The report opened no case.");
-            return {
-              caseId: opened.case_id,
-              author: author.account,
-              postId: post.postIdText,
+            const caseId = opened.case_id;
+            const complain = async (explanation: string) => {
+              const lodged = await author.client.post("/moderation/complaints", {
+                body: { case_id: caseId, explanation },
+              });
+              if (!lodged.ok) throw new Error(lodged.error.message);
+              return lodged.data.complaint_id;
             };
+            return { caseId, author: author.account, postId: post.postIdText, complain };
           };
           await use({ owner, ownerId, stack, report });
         } finally {
