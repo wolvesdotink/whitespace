@@ -8,7 +8,7 @@
 // until the garbage collector frees them.
 
 import type { components, SignatureInput, Signer } from "@whitespace/api-client";
-import { fromHex, toHex } from "./bytes.ts";
+import { fromBase64, fromHex, toHex } from "./bytes.ts";
 import { CryptoError, call, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
 import type * as wasm from "./generated/ws_ffi.js";
 
@@ -1259,6 +1259,16 @@ export class WhitespaceCrypto {
       token,
       withSecret(stored, (copy) => call(() => this.#module.StaffKey.restore(copy))),
     );
+  }
+
+  /**
+   * The key id of the staff key whose text is `verifyingKeyText`, 64
+   * lowercase hex digits, as `GET /staff/members` lists it: the BLAKE3 hash
+   * of the encoded key (staff protocol section 1). A content id is the
+   * hash's one-byte tag followed by that hash (storage section 5).
+   */
+  staffKeyIdText(verifyingKeyText: string): string {
+    return toHex(this.contentId(fromBase64(verifyingKeyText)).subarray(1));
   }
 
   /**

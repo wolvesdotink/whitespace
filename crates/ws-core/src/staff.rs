@@ -219,6 +219,9 @@ pub enum StaffAction {
     /// of the removed post's media, which cannot be undone. The entry
     /// commits with the decision, before the hub delists.
     MediaDelist,
+    /// A moderator decided a complaint against the decision of a
+    /// moderation case: it stands, or it is reversed.
+    ComplaintDecide,
 }
 
 impl StaffAction {
@@ -233,6 +236,7 @@ impl StaffAction {
         StaffAction::CaseRead,
         StaffAction::CaseDecide,
         StaffAction::MediaDelist,
+        StaffAction::ComplaintDecide,
     ];
 
     /// The stable name of the action, as the log stores and answers it.
@@ -247,6 +251,7 @@ impl StaffAction {
             StaffAction::CaseRead => "case_read",
             StaffAction::CaseDecide => "case_decide",
             StaffAction::MediaDelist => "media_delist",
+            StaffAction::ComplaintDecide => "complaint_decide",
         }
     }
 }
@@ -284,9 +289,10 @@ impl StaffAction {
             | StaffAction::SetRoles
             | StaffAction::RevokeKey
             | StaffAction::RevokeMember => Permission::ManageStaff,
-            StaffAction::CaseRead | StaffAction::CaseDecide | StaffAction::MediaDelist => {
-                Permission::Moderate
-            }
+            StaffAction::CaseRead
+            | StaffAction::CaseDecide
+            | StaffAction::MediaDelist
+            | StaffAction::ComplaintDecide => Permission::Moderate,
         }
     }
 }

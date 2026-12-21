@@ -3258,12 +3258,89 @@
       }
     },
     "/moderation/complaints": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The open complaints. Requires `moderate`.",
+        "description": "Each complaint not yet decided, oldest first: its id, the case whose\ndecision it contests and who lodged it, the author or a reporter, never\nan account. Read its text in the case, which writes the staff log.\nPass `cursor` from the last page for the next.",
+        "operationId": "list_complaints",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of open complaints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      },
       "post": {
         "tags": [
           "moderation"
         ],
         "summary": "Complain about a decision.",
-        "description": "The author of a post a decision withheld contests it by the `case_id`\nof its statement of reasons; a reporter contests the decision of their\nreport's case by the `report_id`. The hub takes a complaint at any\ntime after the decision. The answer is the complainant's confirmation.\nComplaining again about the same decision answers the first complaint\nand changes nothing. Staff who moderate read the complaint with the\ncase; nobody else learns of it. This version decides no complaint: it\nwaits.",
+        "description": "The author of a post a decision withheld contests it by the `case_id`\nof its statement of reasons; a reporter contests the decision of their\nreport's case by the `report_id`. The hub takes a complaint at any\ntime after the decision. The answer is the complainant's confirmation.\nComplaining again about the same decision answers the first complaint\nand changes nothing. Staff who moderate read the complaint with the\ncase, nobody else learns of it, and a moderator decides it once; the\ncomplainant reads the outcome in `complaint`.",
         "operationId": "post_complaint",
         "requestBody": {
           "content": {
@@ -3363,6 +3440,135 @@
           }
         ],
         "x-whitespace-limit-class": "report"
+      }
+    },
+    "/moderation/complaints/{complaint_id}/decision": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Decide a complaint. Requires `moderate`.",
+        "description": "The moderator decides whether the decision the complaint contests\nstands (`upheld`) or is reversed (`reversed`), and gives the reasons\nthe complainant reads. Reversing the author's complaint against a\nremoval serves the post again from the answer on, where it was served\nbefore; media the removal delisted stays delisted, and a post its\nauthor deleted while it was withheld is deleted instead. A reporter's\ncomplaint can only be upheld in this version. The case and its\ndecision stay as they are. Each decision writes an entry\n`complaint_decide` to the staff log. The same moderator sending the\nsame decision again gets the first, unchanged; any other decision of a\ndecided complaint is refused.",
+        "operationId": "decide_complaint",
+        "parameters": [
+          {
+            "name": "complaint_id",
+            "in": "path",
+            "description": "The complaint id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewComplaintDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller sent this decision of this complaint before: the first, unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintDecisionView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub recorded the decision now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintDecisionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the complaint id does not parse, or the body is not JSON of this shape or names an unknown outcome.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`complaint_not_found`: no complaint has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`complaint_decided`: a moderator decided this complaint before, other than this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_decision`: the reasons are empty, too long or hold control characters; `pointer` is `/reasons`. `reversal_not_built`: a reporter's complaint can only be upheld in this version.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
       }
     },
     "/moderation/reports": {
@@ -7243,7 +7449,7 @@
           },
           {
             "type": "object",
-            "description": "The hub received the reader's complaint. This version decides no\ncomplaint: it waits.",
+            "description": "The hub received the reader's complaint, and no moderator has\ndecided it yet.",
             "required": [
               "complaint_id",
               "lodged_at",
@@ -7266,9 +7472,116 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A moderator decided the reader's complaint. The decision is final\non the platform: one complaint per person and decision.",
+            "required": [
+              "complaint_id",
+              "lodged_at",
+              "outcome",
+              "decided_at",
+              "reasons",
+              "state"
+            ],
+            "properties": {
+              "complaint_id": {
+                "type": "string",
+                "description": "The complaint id, 32 lowercase hex digits, as the confirmation\ngave it."
+              },
+              "decided_at": {
+                "type": "integer",
+                "format": "int64",
+                "description": "When the moderator decided the complaint, in seconds since the\nUnix epoch."
+              },
+              "lodged_at": {
+                "type": "integer",
+                "format": "int64",
+                "description": "When the hub received the complaint, in seconds since the Unix\nepoch."
+              },
+              "outcome": {
+                "$ref": "#/components/schemas/ComplaintOutcome",
+                "description": "Whether the decision stands or was reversed."
+              },
+              "reasons": {
+                "type": "string",
+                "description": "The moderator's reasons, plain text as they wrote it."
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "decided"
+                ]
+              }
+            }
           }
         ],
         "description": "Whether the person who reads a decision can contest it through the\nplatform (article 20 of the Digital Services Act). Out-of-court\nsettlement and the courts stay open whatever this says; a client names\nthem itself, since the hub sends nothing for them."
+      },
+      "ComplaintDecisionView": {
+        "type": "object",
+        "description": "A complaint's decision as the hub holds it.",
+        "required": [
+          "outcome",
+          "reasons",
+          "staff",
+          "same_moderator",
+          "decided_at"
+        ],
+        "properties": {
+          "decided_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub recorded it, in seconds since the Unix epoch."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ComplaintOutcome",
+            "description": "Whether the decision stands or was reversed."
+          },
+          "reasons": {
+            "type": "string",
+            "description": "The moderator's reasons for the complainant."
+          },
+          "same_moderator": {
+            "type": "boolean",
+            "description": "Whether that moderator also made the decision the complaint\ncontests. The hub does not refuse it; see the module README."
+          },
+          "staff": {
+            "type": "string",
+            "description": "The staff id of the moderator who decided the complaint, 32\nlowercase hex digits."
+          }
+        }
+      },
+      "ComplaintList": {
+        "type": "object",
+        "description": "A page of the open complaints.",
+        "required": [
+          "complaints"
+        ],
+        "properties": {
+          "complaints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComplaintSummary"
+            },
+            "description": "Open complaints, oldest first. At most 50."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          }
+        }
+      },
+      "ComplaintOutcome": {
+        "type": "string",
+        "description": "What a moderator decided of a complaint.",
+        "enum": [
+          "upheld",
+          "reversed"
+        ]
       },
       "ComplaintReceived": {
         "type": "object",
@@ -7289,15 +7602,60 @@
           }
         }
       },
+      "ComplaintSummary": {
+        "type": "object",
+        "description": "An open complaint as the staff list shows it. Its text is in the case\nread, which writes the staff log.",
+        "required": [
+          "complaint_id",
+          "case_id",
+          "party",
+          "received_at"
+        ],
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "The case whose decision it contests, 32 lowercase hex digits."
+          },
+          "complaint_id": {
+            "type": "string",
+            "description": "The complaint id, 32 lowercase hex digits."
+          },
+          "party": {
+            "$ref": "#/components/schemas/Party",
+            "description": "Who lodged it: the author of the content, or a reporter of the case."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received it, in seconds since the Unix epoch."
+          }
+        }
+      },
       "ComplaintView": {
         "type": "object",
         "description": "A complaint against a case's decision, as a moderator reads it. It\nnever names the complainant's account.",
         "required": [
+          "complaint_id",
           "party",
           "received_at",
           "explanation"
         ],
         "properties": {
+          "complaint_id": {
+            "type": "string",
+            "description": "The complaint id, 32 lowercase hex digits, which its decision names."
+          },
+          "decision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComplaintDecisionView",
+                "description": "The moderator's decision of the complaint, or null while it is open."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "explanation": {
             "type": "string",
             "description": "The complainant's reasons, plain text as they wrote it."
@@ -8498,6 +8856,25 @@
         },
         "additionalProperties": false
       },
+      "NewComplaintDecision": {
+        "type": "object",
+        "description": "A moderator's decision of a complaint (article 20 of the Digital\nServices Act).",
+        "required": [
+          "outcome",
+          "reasons"
+        ],
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/ComplaintOutcome",
+            "description": "Whether the decision stands or is reversed. Only the author's\ncomplaint can be reversed in this version."
+          },
+          "reasons": {
+            "type": "string",
+            "description": "Why, in plain text, for the complainant: 1 to 2000 characters, not\nonly white space, no control characters but line feed and tab."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewDecision": {
         "type": "object",
         "description": "A moderator's decision of a case: the facts of a statement of reasons\n(article 17(3) of the Digital Services Act) that the moderator gives.",
@@ -8984,6 +9361,14 @@
           "outcome": {
             "$ref": "#/components/schemas/Outcome",
             "description": "What was decided."
+          },
+          "reversed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When a moderator reversed the decision on a complaint, in seconds\nsince the Unix epoch, or null while it stands. It never says who\ncomplained."
           }
         }
       },
@@ -9615,7 +10000,8 @@
           "revoke_member",
           "case_read",
           "case_decide",
-          "media_delist"
+          "media_delist",
+          "complaint_decide"
         ]
       },
       "StartedBy": {
@@ -9697,6 +10083,14 @@
           "reach": {
             "$ref": "#/components/schemas/Reach",
             "description": "How far the decision reaches."
+          },
+          "reversed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When a moderator reversed the decision on a complaint, in seconds\nsince the Unix epoch, or null while it stands. A reversed removal no\nlonger withholds the post; media it delisted stays delisted."
           },
           "rule": {
             "oneOf": [

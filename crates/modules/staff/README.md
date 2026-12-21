@@ -59,7 +59,7 @@ Refusals are problem details with a `code`, as section 4 of [staff requests](../
 
 ## The staff log
 
-Each change of staff writes one entry in the transaction of the change: its `seq`, counted from 1; `at`, the staff clock in seconds; `actor`, the staff id of who acted, or none for the hub enrolling the first owner from its setting; `action`, one of `ws_core::StaffAction` (`enrol_first_owner`, `enrol_member`, `add_key`, `set_roles`, `revoke_key`, `revoke_member`, `case_read`, which the moderation module writes when a moderator opens a case, `case_decide`, when a moderator decides one, and `media_delist`, when that decision delists the post's media); and `resource`, the staff id, key id or case id it was done to. An entry holds no content and no key material. The log records changes, and reads where a module asks for an entry (a moderator's read of a case), not attempts: a retry that changes nothing and a refused request write no entry.
+Each change of staff writes one entry in the transaction of the change: its `seq`, counted from 1; `at`, the staff clock in seconds; `actor`, the staff id of who acted, or none for the hub enrolling the first owner from its setting; `action`, one of `ws_core::StaffAction` (`enrol_first_owner`, `enrol_member`, `add_key`, `set_roles`, `revoke_key`, `revoke_member`, `case_read`, which the moderation module writes when a moderator opens a case, `case_decide`, when a moderator decides one, `media_delist`, when that decision delists the post's media, and `complaint_decide`, when a moderator decides a complaint against a case's decision, naming the case); and `resource`, the staff id, key id or case id it was done to. An entry holds no content and no key material. The log records changes, and reads where a module asks for an entry (a moderator's read of a case), not attempts: a retry that changes nothing and a refused request write no entry.
 
 Each entry also holds `previous`, the hash of the entry before it (32 zero bytes for the first), and `hash`, BLAKE3 over this encoding:
 
@@ -87,4 +87,4 @@ Each entry also holds `previous`, the hash of the entry before it (32 zero bytes
 
 ## Not here
 
-Each is a later change: the admin app's screens that add a key and revoke a single key (`apps/admin` has a device's key, sign-in, the list of members, enrolment, changing a member's roles and revoking a member); display names of staff; an invitation flow where the hub talks to the new member; a second person confirming an action; copying the log's head outside the database.
+Each is a later change: display names of staff; an invitation flow where the hub talks to the new member; a second person confirming an action; copying the log's head outside the database.
