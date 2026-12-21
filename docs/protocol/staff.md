@@ -30,6 +30,10 @@ The hub:
 
 A revocation of a key or of a staff member, and a change of a member's roles, is ordered against step 4 as identity section 11 orders a device revocation: every request is accepted before the change is recorded, or not at all.
 
+### 3.1 Two services, one audience
+
+The operations service `ws-ops` verifies staff requests too, for the hub's audience, with the hub's staff keys, replay records and replay clock. The canonical form names the audience but no service, so a request made for the hub and one made for `ws-ops` differ only in their method, path, query and body. The path prefix `/ops/` is reserved for `ws-ops`: the hub has no route under it, and `ws-ops` has no other. A request signed for one service therefore names a path the other does not serve, and since both record it in the same replay records, it is accepted at most once, at one of them. A client signs a request to `ws-ops` exactly as one to the hub.
+
 ## 4. Refusals
 
 The hub answers with a problem whose `code` is one of these:

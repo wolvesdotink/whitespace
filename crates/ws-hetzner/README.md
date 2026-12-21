@@ -1,6 +1,6 @@
 # ws-hetzner
 
-Reads which servers a Hetzner Cloud project has. It is the first part of the service `ws-ops` that "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md) describes: `ws-ops` will hold the project's API token, and neither the hub nor a browser sees it. Nothing uses the crate yet.
+Reads which servers a Hetzner Cloud project has. It is the first part of the service `ws-ops` that "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md) describes: `ws-ops` holds the project's API token, and neither the hub nor a browser sees it. [bins/ws-ops](../../bins/ws-ops/README.md) uses it.
 
 `Hetzner::new(Token::new(secret)?)?.servers().await` returns the project's servers by rising id, or an `Error`, never part of a list. Each call sends `GET /v1/servers?sort=id:asc&page=N&per_page=50` to `https://api.hetzner.cloud`, on a new connection per page, and follows `meta.pagination.next_page` until it is null. A next page that is not the page after, or more than `MAX_PAGES` pages, stops the call with an error, so a provider that answers "next" for ever cannot keep it in a loop.
 
@@ -52,4 +52,4 @@ Building aws-lc-sys compiles C with the system's C compiler; it needs no cmake o
 
 ## Not here
 
-Each is a later change: the service `ws-ops`, its settings and its staff sign-in; the admin app's view; volumes, networks, firewalls, load balancers, prices and metrics; any call that changes something at the provider; caching. The token is not wiped from memory when the client is dropped: `hyper`'s header value cannot be wiped.
+Each is a later change: the admin app's view; volumes, networks, firewalls, load balancers, prices and metrics; any call that changes something at the provider. `ws-ops` keeps the last answer for a minute; the crate keeps nothing. The token is not wiped from memory when the client is dropped: `hyper`'s header value cannot be wiped.

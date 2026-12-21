@@ -20,6 +20,7 @@ bins/         Rust binaries
   ws-api      HTTP API
   ws-rootkey  Offline tool for the hub root key: generates it and signs hub key certificates
   ws-worker   Background work: delivers outbox events and runs the modules' tasks, such as the review of comments
+  ws-ops      Holds the provider's API token and lists the servers for operators: see bins/ws-ops/README.md
 crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
   ws-app      Module list and process setup shared by the binaries
@@ -40,7 +41,7 @@ crates/       Rust library crates
     staff     The people who run the platform: their staff keys, roles and permissions, and the check of staff requests
     stories   Text stories: publishing, an account's live stories until each ends, the followed accounts with one, deleting
     moderation Reports of posts, the cases moderators work on and their decisions
-api/          OpenAPI document, generated from the code
+api/          OpenAPI documents of the hub and of ws-ops, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
   protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, stories.md, directory.md, staff.md, moderation.md
@@ -568,6 +569,8 @@ The staff module in `crates/modules/staff` holds the people who run the platform
 | `GET /staff/log` | by an auditor or owner | The staff log, newest first, with its head hash |
 
 A request not signed by a current staff key gets one refusal, `not_staff`, whatever the reason. No change leaves the platform without a current owner. `crates/modules/staff/README.md` lists the roles, each decision and why. Staff work in the admin app, `apps/admin`: its README says how to run it and where it keeps the key.
+
+The service `ws-ops` (`bins/ws-ops`) checks staff requests with the same verifier against the same database, for the hub's audience. A staff request does not sign which service it is for, so the hub has no route under `/ops/`: that prefix is reserved for `ws-ops`, and a test of `ws-ops` fails if `api/openapi.json` has a path there.
 
 ## Moderation
 
