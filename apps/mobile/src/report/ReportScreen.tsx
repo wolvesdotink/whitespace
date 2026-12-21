@@ -1,0 +1,294 @@
+import { Checkbox, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useIntl } from "react-intl";
+import { View } from "react-native";
+import { ActionScreen } from "../components/ActionScreen";
+import { type FocusTarget, focus, refocus } from "../components/focus";
+import { ProblemNotice } from "../components/ProblemNotice";
+import { COMPLAINT_MAX, complaintRoomOf } from "../compose/rules";
+import { useLeave } from "../people/useLeave";
+import type { AccountApi } from "../session/controller";
+import { mayHaveArrived, messageOf, type ReportField } from "../session/problems";
+import {
+  asksIdentity,
+  CATEGORIES,
+  CATEGORY_ORDER,
+  changed,
+  EMPTY_DRAFT,
+  formAfter,
+  type Ground,
+  type ReportDraft,
+  type ReportForm,
+  reportBody,
+} from "./report";
+
+/** Where focus goes once the form's state changed. */
+type Landing = "start" | "send" | "result" | ReportField;
+
+const GROUNDS: readonly Ground[] = ["illegal", "guideline"];
+
+/**
+ * The form that reports `post`, a page of its own. Opening it sends
+ * nothing; "Send report" sends one signed request. What the person enters
+ * lives here, in memory, until the page closes or the hub took the report;
+ * nothing of it is stored, put in the address or announced.
+ */
+export function ReportScreen({ api, post }: { api: AccountApi; post: string }) {
+  const intl = useIntl();
+  const theme = useTheme();
+  const leave = useLeave();
+  const [draft, setDraft] = useState<ReportDraft>(EMPTY_DRAFT);
+  const [form, setForm] = useState<ReportForm>({ kind: "open", problem: null });
+  const views = useRef<Partial<Record<Landing, FocusTarget | null>>>({});
+  const keep = (target: Landing) => (view: FocusTarget | null) => {
+    views.current[target] = view;
+  };
+  const landing = useRef<Landing | null>("start");
+  useEffect(() => {
+    if (form.kind === "sending") return;
+    const target = landing.current;
+    landing.current = null;
+    if (target === null) return;
+    const view = views.current[target] ?? null;
+    // After a refusal of the whole request focus stays where the person
+    // put it, unless it fell to the page with the button that turned off.
+    if (target === "send") refocus(view);
+    else focus(view);
+  }, [form]);
+
+  const body = reportBody(post, draft);
+  const send = async () => {
+    if (form.kind !== "open" || body === null) return;
+    setForm({ kind: "sending" });
+    const next = formAfter(await api.reportPost(body));
+    // The hub holds the report, or there is nothing left to report: what
+    // the person entered has done its work.
+    if (next.kind !== "open") setDraft(EMPTY_DRAFT);
+    const problem = next.kind === "open" ? next.problem : null;
+    landing.current =
+      next.kind !== "open" ? "result" : problem?.kind === "report_field" ? problem.field : "send";
+    setForm(next);
+  };
+  const change = (patch: Partial<ReportDraft>) => {
+    setDraft((current) => changed(current, patch));
+    // A refusal of a member ends with a change; a lost answer stays said.
+    if (form.kind === "open" && form.problem?.kind === "report_field") {
+      setForm({ kind: "open", problem: null });
+    }
+  };
+
+  const back = <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />;
+  if (form.kind === "received" || form.kind === "gone") {
+    return (
+      <ActionScreen testID="report" actions={back}>
+        <Panel gap="lg">
+          <Text variant="title" role="heading">
+            {intl.formatMessage({ id: "report.title" })}
+          </Text>
+          {form.kind === "gone" ? (
+            <View ref={keep("result")} tabIndex={-1} testID="report-result">
+              <Text>{intl.formatMessage({ id: "report.gone" })}</Text>
+            </View>
+          ) : (
+            <>
+              <View ref={keep("result")} tabIndex={-1} testID="report-result">
+                <Text>
+                  {intl.formatMessage(
+                    { id: form.receipt.repeat ? "report.repeat" : "report.received" },
+                    { date: new Date(form.receipt.received_at * 1000) },
+                  )}
+                </Text>
+              </View>
+              <Text>{intl.formatMessage({ id: "report.next" })}</Text>
+              <Text>{intl.formatMessage({ id: "report.where" })}</Text>
+              <Text variant="caption" tone="muted" selectable testID="report-reference">
+                {intl.formatMessage(
+                  { id: "report.reference" },
+                  { reportId: form.receipt.report_id },
+                )}
+              </Text>
+            </>
+          )}
+        </Panel>
+      </ActionScreen>
+    );
+  }
+
+  const sending = form.kind === "sending";
+  const problem = form.kind === "open" ? form.problem : null;
+  const refused = (field: ReportField) =>
+    problem?.kind === "report_field" && problem.field === field
+      ? intl.formatMessage(messageOf(problem))
+      : undefined;
+  const lost = problem !== null && mayHaveArrived(problem);
+  const room = complaintRoomOf(draft.explanation);
+  const explanationError =
+    refused("explanation") ??
+    (room.kind === "over"
+      ? intl.formatMessage({ id: "report.over" }, { over: room.over })
+      : undefined);
+  const goodFaithError = refused("good_faith");
+  const nameError = refused("name");
+  const emailError = refused("email");
+  return (
+    <ActionScreen
+      testID="report"
+      actions={
+        <>
+          <PillButton
+            label={intl.formatMessage({ id: "common.cancel" })}
+            disabled={sending}
+            onPress={leave}
+          />
+          <PillButton
+            ref={keep("send")}
+            variant="primary"
+            label={intl.formatMessage({
+              id: sending ? "report.sending" : lost ? "common.tryAgain" : "report.send",
+            })}
+            disabled={sending || body === null}
+            onPress={() => void send()}
+          />
+        </>
+      }
+    >
+      <Panel gap="lg">
+        <View ref={keep("start")} tabIndex={-1}>
+          <Text variant="title" role="heading">
+            {intl.formatMessage({ id: "report.title" })}
+          </Text>
+        </View>
+        <Text>{intl.formatMessage({ id: "report.intro" })}</Text>
+        <Choices
+          testID="report-category"
+          question={intl.formatMessage({ id: "report.categoryQuestion" })}
+        >
+          {CATEGORY_ORDER.map((category) => (
+            <PillButton
+              key={category}
+              variant={draft.category === category ? "primary" : "outline"}
+              active={draft.category === category}
+              label={intl.formatMessage({ id: CATEGORIES[category] })}
+              disabled={sending}
+              onPress={() => change({ category })}
+            />
+          ))}
+        </Choices>
+        {draft.category === "child_sexual_abuse" && (
+          <Text>{intl.formatMessage({ id: "report.anonymous" })}</Text>
+        )}
+        <Choices
+          testID="report-ground"
+          question={intl.formatMessage({ id: "report.groundQuestion" })}
+          description={GROUNDS.map((ground) =>
+            intl.formatMessage({ id: `report.groundMeans.${ground}` }),
+          )}
+        >
+          {GROUNDS.map((ground) => (
+            <PillButton
+              key={ground}
+              variant={draft.ground === ground ? "primary" : "outline"}
+              active={draft.ground === ground}
+              label={intl.formatMessage({ id: `report.ground.${ground}` })}
+              disabled={sending}
+              onPress={() => change({ ground })}
+            />
+          ))}
+        </Choices>
+        <TextField
+          ref={keep("explanation")}
+          testID="report-explanation"
+          label={intl.formatMessage({ id: "report.explanation" })}
+          value={draft.explanation}
+          onChangeText={(explanation) => change({ explanation })}
+          multiline
+          disabled={sending}
+          hint={
+            room.kind === "left"
+              ? intl.formatMessage({ id: "compose.left" }, { left: room.left })
+              : intl.formatMessage({ id: "report.explanationHint" }, { max: COMPLAINT_MAX })
+          }
+          {...(explanationError !== undefined && { error: explanationError })}
+        />
+        {draft.ground === "illegal" && (
+          <View ref={keep("good_faith")} tabIndex={-1} style={{ gap: theme.space.xs }}>
+            <Checkbox
+              testID="report-good-faith"
+              label={intl.formatMessage({ id: "report.goodFaith" })}
+              checked={draft.goodFaith}
+              disabled={sending}
+              onChange={(goodFaith) => change({ goodFaith })}
+            />
+            {goodFaithError !== undefined && <Text>{goodFaithError}</Text>}
+          </View>
+        )}
+        {asksIdentity(draft) && (
+          <>
+            <Text>{intl.formatMessage({ id: "report.identityWhy" })}</Text>
+            <TextField
+              ref={keep("name")}
+              testID="report-name"
+              label={intl.formatMessage({ id: "report.name" })}
+              value={draft.name}
+              onChangeText={(name) => change({ name })}
+              hint={intl.formatMessage({ id: "report.nameHint" })}
+              {...(nameError !== undefined && { error: nameError })}
+              autoComplete="off"
+              disabled={sending}
+            />
+            <TextField
+              ref={keep("email")}
+              testID="report-email"
+              label={intl.formatMessage({ id: "report.email" })}
+              value={draft.email}
+              onChangeText={(email) => change({ email })}
+              hint={intl.formatMessage({ id: "report.emailHint" })}
+              {...(emailError !== undefined && { error: emailError })}
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect={false}
+              spellCheck={false}
+              inputMode="email"
+              disabled={sending}
+            />
+          </>
+        )}
+        {problem !== null && problem.kind !== "report_field" && (
+          <ProblemNotice problem={problem} testID="report-problem" />
+        )}
+        {lost && <Text>{intl.formatMessage({ id: "report.lost" })}</Text>}
+        <Text variant="caption" tone="muted">
+          {intl.formatMessage({ id: "report.memory" })}
+        </Text>
+      </Panel>
+    </ActionScreen>
+  );
+}
+
+/** A set of choices a screen reader announces as one group, with its question. */
+function Choices({
+  question,
+  description = [],
+  children,
+  testID,
+}: {
+  question: string;
+  description?: readonly string[];
+  children: ReactNode;
+  testID: string;
+}) {
+  const theme = useTheme();
+  return (
+    <View role="group" aria-label={question} testID={testID} style={{ gap: theme.space.sm }}>
+      <Text variant="label">{question}</Text>
+      {description.map((sentence) => (
+        <Text key={sentence} tone="muted">
+          {sentence}
+        </Text>
+      ))}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+        {children}
+      </View>
+    </View>
+  );
+}

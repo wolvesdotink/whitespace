@@ -1,4 +1,4 @@
-// The hub's refusals of following, posting, commenting and complaining, as the
+// The hub's refusals of following, posting, commenting, complaining and reporting, as the
 // sentences a person reads. Each case goes through the API client, as the
 // app reads answers.
 
@@ -142,5 +142,23 @@ describe("complaining", () => {
 
   it("does not read a complaint code outside a complaint", async () => {
     expect(await refusal(404, "decision_not_found", "signed")).toEqual({ kind: "refused" });
+  });
+});
+
+describe("reporting", () => {
+  it.each<[number, string, string | undefined, Problem]>([
+    [422, "invalid_report", "/explanation", { kind: "report_field", field: "explanation" }],
+    [422, "invalid_report", "/good_faith", { kind: "report_field", field: "good_faith" }],
+    [422, "invalid_report", "/name", { kind: "report_field", field: "name" }],
+    [422, "invalid_report", "/email", { kind: "report_field", field: "email" }],
+    [422, "invalid_report", undefined, { kind: "refused" }],
+    [404, "post_not_found", undefined, { kind: "post_gone" }],
+    [410, "account_deleted", undefined, { kind: "account_deleted" }],
+    [401, "wrong_signer", undefined, { kind: "device_not_accepted" }],
+    [429, "rate_limited", undefined, { kind: "rate_limited" }],
+  ])("reads the hub's %i %s (pointer %s) to a report", async (status, code, pointer, expected) => {
+    const found = await refusal(status, code, "report", pointer);
+    expect(found).toEqual(expected);
+    expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
   });
 });
