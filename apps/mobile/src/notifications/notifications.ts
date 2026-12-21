@@ -69,10 +69,9 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map([
 const UNKNOWN: EntryWords = { sentence: "notifications.unknown", link: null };
 
 /**
- * What an entry says. A kind this
- * version has no words for, or a member of a known kind it does not know,
- * says that the app cannot show it, with no link: never another kind's
- * sentence.
+ * What an entry says. A kind this version has no words for, or a member
+ * of a known kind it does not know, says that the app cannot show it, with
+ * no link: never another kind's sentence.
  */
 export function notificationSentence(notification: Notification): EntryWords {
   // Read as unknown: a newer hub may send what the generated types do not name.
