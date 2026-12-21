@@ -1,9 +1,12 @@
 //! [`Hetzner`]: reads which servers a Hetzner Cloud project has, through
-//! `GET /v1/servers` of the Cloud API, and answers them as [`Server`]s.
+//! `GET /v1/servers` of the Cloud API, and answers them as [`Server`]s; and
+//! asks the provider to reboot one server gracefully, through
+//! `POST /v1/servers/{id}/actions/reboot`, and answers the [`Action`].
 //!
 //! # What leaves the service
 //!
-//! One `GET {base}/servers?sort=id:asc&page={n}&per_page=50` per page, on a new
+//! One `GET {base}/servers?sort=id:asc&page={n}&per_page=50` per page, or
+//! one `POST {base}/servers/{id}/actions/reboot` without a body, on a new
 //! connection, with the [`Token`] in the `Authorization` header and nothing
 //! else of ours. The client follows no redirect, so the token reaches only
 //! the host of the base it was built with. With an `https` base it speaks
@@ -15,7 +18,8 @@
 //!
 //! The answer is bytes from strangers. Only a `200` whose body of at most
 //! [`MAX_PAGE_LEN`] bytes holds the fields [`Server`] has, with numbers in
-//! range, counts; unknown fields are ignored and an unknown status becomes
+//! range, counts as a page, and only a `201` of at most [`MAX_ACTION_LEN`]
+//! bytes that names a reboot of the server asked for counts as an action; unknown fields are ignored and an unknown status becomes
 //! [`Status::Unrecognised`]. Everything else is an [`Error`] from a closed
 //! set, so nothing the provider wrote reaches an error or a log line. The
 //! crate logs nothing.
@@ -51,7 +55,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Limited};
 use hyper::header::{self, HeaderMap, HeaderValue};
-use hyper::{Request, Uri};
+use hyper::{Method, Request, Uri};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
 use serde::Deserialize;
@@ -76,6 +80,10 @@ pub const MAX_PAGE_LEN: usize = 1024 * 1024;
 /// "next" past it gets [`Error::TooManyPages`].
 pub const MAX_PAGES: u32 = 20;
 
+/// The largest action body the client reads. The API reference's example
+/// of an action with one resource takes 0.3 KB.
+pub const MAX_ACTION_LEN: usize = 64 * 1024;
+
 /// Servers per page: the most the API allows (`per_page`, at most 50).
 const PER_PAGE: u32 = 50;
 
@@ -83,8 +91,9 @@ const PER_PAGE: u32 = 50;
 /// Both take well under a second to a server in the same region.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The time limit on the whole call, every page included: an operator
-/// waits on a screen for the answer, and gets an error instead.
+/// The time limit on the whole call, every page included, or on the
+/// reboot: an operator waits on a screen for the answer, and gets an error
+/// instead.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Bounds far above any cloud server type Hetzner sells, which has tens of
@@ -142,16 +151,25 @@ pub enum SetupError {
     Tls,
 }
 
-/// Why the client has no list of servers. Each is a fixed sentence: no
-/// error holds a word of the provider's body or the token.
+/// Why the client has no list of servers, or no accepted action. Each is a
+/// fixed sentence: no error holds a word of the provider's body or the
+/// token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     /// The provider refused the token (401).
     #[error("Hetzner refused the API token")]
     TokenRefused,
-    /// The token may not read servers (403).
-    #[error("the API token may not read the servers")]
+    /// The token may not do this (403): read servers, or, for a token
+    /// that may only read, act on one.
+    #[error("the API token may not do this")]
     Forbidden,
+    /// An action names a server the provider does not have (404).
+    #[error("Hetzner has no server with this id")]
+    NotFound,
+    /// The provider takes no action on the server now (409, 412, 423): one
+    /// already runs, or the server is protected or unavailable.
+    #[error("Hetzner takes no action on the server now")]
+    Busy,
     /// The project used up its requests (429).
     #[error("Hetzner's rate limit is reached")]
     RateLimited {
@@ -213,6 +231,29 @@ pub struct Server {
     pub labels: BTreeMap<String, String>,
 }
 
+/// An action the provider accepted. It runs on after the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Action {
+    /// The provider's id of the action.
+    pub id: NonZeroU64,
+    /// How far it got when the provider answered.
+    pub status: ActionStatus,
+}
+
+/// The status of an action, by the API's list, and one for a status this
+/// version does not know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionStatus {
+    /// `running`.
+    Running,
+    /// `success`.
+    Success,
+    /// `error`.
+    Error,
+    /// A status the API reference did not list when this version was made.
+    Unrecognised,
+}
+
 /// The status of a server, by the API's list, and one for a status this
 /// version does not know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,7 +302,7 @@ pub struct Location {
     pub country: String,
 }
 
-/// Reads the servers of one project.
+/// Reads the servers of one project and reboots them.
 pub struct Hetzner {
     /// The host to connect to, an IPv6 address without brackets.
     host: String,
@@ -388,8 +429,54 @@ impl Hetzner {
             .unwrap_or(Err(Error::TimedOut))
     }
 
+    /// Asks the provider to reboot `server` gracefully: an ACPI request
+    /// that the server's operating system must act on. The answer comes
+    /// once the provider accepted the action, which runs on after it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotFound`] and [`Error::Busy`] for the provider's refusals
+    /// of the server, the other [`Error`]s as for [`Hetzner::servers`]. A
+    /// failure after the request left, such as [`Error::TimedOut`] or
+    /// [`Error::Malformed`], does not show that the provider did not
+    /// accept it.
+    pub async fn reboot(&self, server: NonZeroU64) -> Result<Action, Error> {
+        let path = format!("{}/servers/{server}/actions/reboot", self.prefix);
+        let call = async {
+            let (status, headers, body) = self.call(Method::POST, &path, MAX_ACTION_LEN).await?;
+            match status {
+                201 => parse_action(&body, server),
+                404 => Err(Error::NotFound),
+                409 | 412 | 423 => Err(Error::Busy),
+                other => Err(refusal(other, &headers, &body)),
+            }
+        };
+        timeout(CALL_TIMEOUT, call)
+            .await
+            .unwrap_or(Err(Error::TimedOut))
+    }
+
     /// Page `page`.
     async fn page(&self, page: u32) -> Result<Found, Error> {
+        let path = format!(
+            "{}/servers?sort=id:asc&page={page}&per_page={PER_PAGE}",
+            self.prefix
+        );
+        let (status, headers, body) = self.call(Method::GET, &path, MAX_PAGE_LEN).await?;
+        match status {
+            200 => parse_page(&body, page),
+            other => Err(refusal(other, &headers, &body)),
+        }
+    }
+
+    /// One request on a new connection: the status, the headers and the
+    /// body, read up to `limit` bytes.
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        limit: usize,
+    ) -> Result<(u16, HeaderMap, Bytes), Error> {
         let tcp = timeout(
             CONNECT_TIMEOUT,
             TcpStream::connect((self.host.as_str(), self.port)),
@@ -397,32 +484,26 @@ impl Hetzner {
         .await
         .map_err(|_| Error::TimedOut)?
         .map_err(|_| Error::Unavailable)?;
-        let (status, headers, body) = match &self.tls {
-            None => self.get(tcp, page).await?,
+        match &self.tls {
+            None => self.send(tcp, method, path, limit).await,
             Some((connector, name)) => {
                 let stream = timeout(CONNECT_TIMEOUT, connector.connect(name.clone(), tcp))
                     .await
                     .map_err(|_| Error::TimedOut)?
                     .map_err(|_| Error::Tls)?;
-                self.get(stream, page).await?
+                self.send(stream, method, path, limit).await
             }
-        };
-        match status {
-            200 => parse_page(&body, page),
-            401 => Err(Error::TokenRefused),
-            403 if in_maintenance(&body) => Err(Error::Unavailable),
-            403 => Err(Error::Forbidden),
-            429 => Err(Error::RateLimited {
-                reset: rate_limit_reset(&headers),
-            }),
-            500 | 502 | 503 | 504 => Err(Error::Unavailable),
-            other => Err(Error::UnexpectedStatus(other)),
         }
     }
 
-    /// One request over `stream`: the status, the headers and the body,
-    /// read up to [`MAX_PAGE_LEN`].
-    async fn get<S>(&self, stream: S, page: u32) -> Result<(u16, HeaderMap, Bytes), Error>
+    /// One request over `stream`.
+    async fn send<S>(
+        &self,
+        stream: S,
+        method: Method,
+        path: &str,
+        limit: usize,
+    ) -> Result<(u16, HeaderMap, Bytes), Error>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -431,23 +512,26 @@ impl Hetzner {
             .map_err(|_| Error::Unavailable)?;
         // The driver ends with this future, whatever ends it.
         let _driver = AbortOnDrop(tokio::spawn(connection));
-        let request = Request::get(format!(
-            "{}/servers?sort=id:asc&page={page}&per_page={PER_PAGE}",
-            self.prefix
-        ))
-        .header(header::HOST, self.authority.as_str())
-        .header(header::ACCEPT, "application/json")
-        .header(header::USER_AGENT, "ws-hetzner")
-        .header(header::AUTHORIZATION, self.token.0.clone())
-        .body(Empty::<Bytes>::new())
-        .map_err(|_| Error::Malformed)?;
+        let mut request = Request::builder()
+            .method(method.clone())
+            .uri(path)
+            .header(header::HOST, self.authority.as_str())
+            .header(header::ACCEPT, "application/json")
+            .header(header::USER_AGENT, "ws-hetzner")
+            .header(header::AUTHORIZATION, self.token.0.clone());
+        if method == Method::POST {
+            request = request.header(header::CONTENT_LENGTH, "0");
+        }
+        let request = request
+            .body(Empty::<Bytes>::new())
+            .map_err(|_| Error::Malformed)?;
         let response = sender
             .send_request(request)
             .await
             .map_err(|_| Error::Unavailable)?;
         let status = response.status().as_u16();
         let (parts, body) = response.into_parts();
-        let body = Limited::new(body, MAX_PAGE_LEN)
+        let body = Limited::new(body, limit)
             .collect()
             .await
             .map_err(|e| {
@@ -626,6 +710,64 @@ fn status(wire: &str) -> Status {
         "unknown" => Status::Unknown,
         _ => Status::Unrecognised,
     }
+}
+
+/// The error of a status that every call maps alike.
+fn refusal(status: u16, headers: &HeaderMap, body: &[u8]) -> Error {
+    match status {
+        401 => Error::TokenRefused,
+        403 if in_maintenance(body) => Error::Unavailable,
+        403 => Error::Forbidden,
+        429 => Error::RateLimited {
+            reset: rate_limit_reset(headers),
+        },
+        500 | 502 | 503 | 504 => Error::Unavailable,
+        other => Error::UnexpectedStatus(other),
+    }
+}
+
+/// The fields of an action's answer the client reads.
+#[derive(Deserialize)]
+struct WireAnswer {
+    action: WireAction,
+}
+
+#[derive(Deserialize)]
+struct WireAction {
+    id: NonZeroU64,
+    command: String,
+    status: String,
+    resources: Vec<WireResource>,
+}
+
+#[derive(Deserialize)]
+struct WireResource {
+    id: u64,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+/// The action of a `201`, if it is a reboot of `server`.
+fn parse_action(body: &[u8], server: NonZeroU64) -> Result<Action, Error> {
+    let answer: WireAnswer = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
+    let action = answer.action;
+    let names_server = action
+        .resources
+        .iter()
+        .any(|r| r.kind == "server" && r.id == server.get());
+    if action.command != "reboot_server" || !names_server {
+        return Err(Error::Malformed);
+    }
+    let status = match action.status.as_str() {
+        "running" => ActionStatus::Running,
+        "success" => ActionStatus::Success,
+        "error" => ActionStatus::Error,
+        _ => ActionStatus::Unrecognised,
+    };
+    Ok(Action {
+        id: action.id,
+        status,
+    })
 }
 
 /// Whether an error body is `{"error": {"code": "maintenance", ...}}`.
