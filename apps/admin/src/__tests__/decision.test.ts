@@ -4,9 +4,10 @@ import {
   ApiProblem,
   ApiResponseError,
 } from "@whitespace/api-client";
-import type { PostBlock, PostRead, VerifiedPost } from "@whitespace/crypto";
+import type { PostBlock, PostRead, PublishedComment, VerifiedPost } from "@whitespace/crypto";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
+import type { Found } from "../moderation/comment";
 import {
   type Asked,
   askedBefore,
@@ -24,6 +25,7 @@ import {
 } from "../moderation/complaint";
 import {
   bodyOf,
+  commentUnseenOf,
   type Draft,
   EMPTY_DRAFT,
   FIELD_ERRORS,
@@ -272,6 +274,18 @@ test.each<[string, PostRead, number, string | null]>([
     ]).toEqual([expected, expected]);
   },
 );
+
+test.each<[string, Found | null, string | null]>([
+  ["a search that runs", null, null],
+  ["a comment found and verified", { kind: "found", comment: {} as PublishedComment }, null],
+  [
+    "a comment the list does not hold",
+    { kind: "absent" },
+    "You decide without having read the comment here: the page did not find it in the post's list of comments, it did not verify, or the list could not be read.",
+  ],
+])("what the moderator has not read of %s on a comment's case", (_, found, expected) => {
+  expect(commentUnseenOf(t, found)).toBe(expected);
+});
 
 const delists = draft({ ...illegal, delist: true });
 
