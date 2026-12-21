@@ -26,9 +26,10 @@
 //! case and nobody else learns of. A moderator decides each complaint
 //! once, and its complainant reads the outcome and the reasons. A reversed
 //! removal lifts the withholding through
-//! [`ws_core::PublishedPosts::lift`] in the complaint's decision, and a
-//! reversed decision of no action removes the post there, as a decision
-//! of a case does.
+//! [`ws_core::PublishedPosts::lift`] or
+//! [`ws_core::PublishedComments::lift`] in the complaint's decision, and a
+//! reversed decision of no action removes the post or the comment there,
+//! as a decision of a case does.
 //!
 //! The module asks [`ws_core::PublishedPosts`] whether a post is
 //! published and whose it is, [`ws_core::PublishedComments`] whether a
