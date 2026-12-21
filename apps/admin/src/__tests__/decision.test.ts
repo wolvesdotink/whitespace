@@ -8,10 +8,14 @@ import type { PostBlock, PostRead, VerifiedPost } from "@whitespace/crypto";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
 import {
+  type Asked,
+  askedBefore,
   type ComplaintField,
+  type ComplaintOutcome,
   complaintBodyOf,
   complaintQuestionOf,
   complaintSentOf,
+  complaintUnseenOf,
   type NewComplaintDecision,
   outcomesFor,
   type Party,
@@ -30,6 +34,7 @@ import {
   sentOf,
   unseenOf,
 } from "../moderation/decision";
+import type { Stage } from "../moderation/form";
 import { type CaseView, type Decision, decisionNotes } from "../moderation/words";
 
 const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
@@ -225,8 +230,33 @@ test.each<[string, PostRead, number, string | null]>([
     0,
     unread,
   ],
-])("what the moderator has not seen of %s", (_, post, seen, expected) => {
-  expect(unseenOf(t, post, seen)).toBe(expected);
+])(
+  "what the moderator has not seen of %s, on the case's form and on a reversal that delists",
+  (_, post, seen, expected) => {
+    const delisting = draft({ ground: "illegal", law: "Section 130", delist: true });
+    expect([
+      unseenOf(t, post, seen),
+      complaintUnseenOf(t, "reversed", "remove", delisting, post, seen),
+    ]).toEqual([expected, expected]);
+  },
+);
+
+const delists = draft({ ...illegal, delist: true });
+
+test.each<[string, ComplaintOutcome, Reversal, Draft, PostRead | null]>([
+  ["a removal that keeps the media", "reversed", "remove", draft(illegal), posted("image")],
+  [
+    "a guideline removal with the box ticked before",
+    "reversed",
+    "remove",
+    draft({ ground: "guideline", delist: true }),
+    posted("image"),
+  ],
+  ["an upheld complaint", "upheld", "remove", delists, posted("image")],
+  ["a later reversal, which takes no removal", "reversed", "repeat", delists, posted("image")],
+  ["a post whose read runs", "reversed", "remove", delists, null],
+])("the complaint's form says nothing unseen for %s", (_, outcome, reversal, removal, post) => {
+  expect(complaintUnseenOf(t, outcome, reversal, removal, post, 0)).toBeNull();
 });
 
 const decision = (fields: Partial<Decision>) => ({ ...fields }) as Decision;
@@ -474,59 +504,141 @@ test.each<[string, NewComplaintDecision, Party, Reversal, boolean, string]>([
   expect(complaintQuestionOf(t, body, party, kind, first)).toBe(expected);
 });
 
-test.each<[string, ApiError, Reversal, Sent<ComplaintField>]>([
-  ["no answer", new ApiNetworkError(false), "lift", { kind: "lost" }],
-  ["own timeout, a 503 problem without a code", problem(503, null), "lift", { kind: "lost" }],
-  ["complaint_decided", problem(409, "complaint_decided"), "lift", { kind: "first" }],
+const asked = (reversal: Reversal): Asked => ({
+  body: { outcome: "reversed", reasons: why },
+  reversal,
+});
+
+test.each<[string, Stage<Asked>, Reversal, boolean]>([
+  [
+    "a question asked for the case as it is",
+    { kind: "asking", body: asked("remove") },
+    "remove",
+    false,
+  ],
+  [
+    "a question asked before another complaint reversed the decision",
+    { kind: "asking", body: asked("remove") },
+    "repeat",
+    true,
+  ],
+  [
+    "a body out, which the hub may hold",
+    { kind: "sending", body: asked("remove"), asked: true },
+    "repeat",
+    false,
+  ],
+  [
+    "a body kept after a lost answer",
+    { kind: "lost", body: asked("remove"), refusal: null },
+    "repeat",
+    false,
+  ],
+])("whether %s goes back to the fields", (_, stage, reversal, expected) => {
+  expect(askedBefore(stage, reversal)).toBe(expected);
+});
+
+// The last column is what `reversed` does by the page's second read, `null`
+// for a read that failed, or `undefined` where the page reads nothing.
+test.each<[string, ApiError, Reversal, Reversal | null | undefined, Sent<ComplaintField>]>([
+  ["no answer", new ApiNetworkError(false), "lift", undefined, { kind: "lost" }],
+  [
+    "own timeout, a 503 problem without a code",
+    problem(503, null),
+    "lift",
+    undefined,
+    { kind: "lost" },
+  ],
+  ["complaint_decided", problem(409, "complaint_decided"), "lift", undefined, { kind: "first" }],
   [
     "invalid_decision at /reasons",
     problem(422, "invalid_decision", "/reasons"),
     "lift",
+    undefined,
     { kind: "field", field: "reasons" },
   ],
   [
     "invalid_decision at /removal/law",
     problem(422, "invalid_decision", "/removal/law"),
     "remove",
+    undefined,
     { kind: "field", field: "law" },
   ],
   [
     "invalid_decision at /removal/explanation",
     problem(422, "invalid_decision", "/removal/explanation"),
     "remove",
+    undefined,
     { kind: "field", field: "explanation" },
   ],
   [
-    "invalid_decision at /removal, a removal missing or not taken",
+    "invalid_decision at /removal on a repeat",
     problem(422, "invalid_decision", "/removal"),
     "repeat",
+    undefined,
     { kind: "refused", refusal: "refusal.other" },
+  ],
+  [
+    "invalid_decision at /removal, read again after another complaint reversed the decision",
+    problem(422, "invalid_decision", "/removal"),
+    "remove",
+    "repeat",
+    { kind: "refused", refusal: "complaint.changed" },
   ],
   [
     "complaint_not_found",
     problem(404, "complaint_not_found"),
     "lift",
+    undefined,
     { kind: "refused", refusal: "refusal.other" },
   ],
   [
-    "reversal_not_built on a removal, while another case's removal stands",
+    "reversal_not_built on a removal, read again while another case's removal stands",
     problem(422, "reversal_not_built"),
     "remove",
+    "remove",
     { kind: "refused", refusal: "complaint.not_built_standing" },
+  ],
+  [
+    "reversal_not_built on a removal, read again after another complaint's removal was reversed",
+    problem(422, "reversal_not_built"),
+    "remove",
+    "repeat",
+    { kind: "refused", refusal: "complaint.not_built_reversed" },
+  ],
+  [
+    "reversal_not_built on a removal, with a second read that failed",
+    problem(422, "reversal_not_built"),
+    "remove",
+    null,
+    { kind: "refused", refusal: "complaint.unread" },
   ],
   [
     "reversal_not_built on a repeat, once the earlier removal was reversed",
     problem(422, "reversal_not_built"),
     "repeat",
+    undefined,
     { kind: "refused", refusal: "complaint.not_built_reversed" },
   ],
-  ["busy", problem(503, "busy"), "remove", { kind: "refused", refusal: "complaint.busy" }],
+  [
+    "busy",
+    problem(503, "busy"),
+    "remove",
+    undefined,
+    { kind: "refused", refusal: "complaint.busy" },
+  ],
   [
     "not_staff",
     problem(401, "not_staff"),
     "lift",
+    undefined,
     { kind: "refused", refusal: "refusal.not_staff" },
   ],
-])("the hub's %s means this for the complaint's form", (_, error, kind, expected) => {
-  expect(complaintSentOf(error, kind)).toEqual(expected);
+])("the hub's %s means this for the complaint's form", async (_, error, kind, now, expected) => {
+  let reads = 0;
+  const sent = await complaintSentOf(error, kind, async () => {
+    reads += 1;
+    return now ?? null;
+  });
+  expect([sent, reads]).toEqual([expected, now === undefined ? 0 : 1]);
 });
