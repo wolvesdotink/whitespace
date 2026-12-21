@@ -1,7 +1,7 @@
 //! The operations service `ws-ops`: it holds the API token of the
 //! provider's project, which the hub never holds, and answers operators.
 //!
-//! [`app`] builds the router: `GET /ops/servers`,
+//! [`app`] builds the router: `GET /ops/servers`, `GET /ops/volumes`,
 //! `POST /ops/servers/{id}/reboot` and
 //! `GET /ops/servers/{id}/reboot/{action_id}`, each for a staff request whose signer
 //! holds `operate_infrastructure`. [`state`] puts the staff module's
@@ -233,6 +233,78 @@ impl From<Vec<ws_hetzner::Server>> for ServerList {
             })
             .collect();
         Self { servers }
+    }
+}
+
+/// One volume of the project, as an operator sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct OpsVolume {
+    /// The provider's id of the volume.
+    pub id: u64,
+    /// Its name.
+    pub name: String,
+    /// What it is doing.
+    pub status: OpsVolumeStatus,
+    /// Size in GB.
+    pub size_gb: u32,
+    /// The name of its location, such as `fsn1`.
+    pub location: String,
+    /// The location's country, ISO 3166-1 alpha-2.
+    pub country: String,
+    /// When it was created, in seconds since the Unix epoch.
+    pub created: i64,
+    /// The server the volume is attached to, or null.
+    pub server: Option<u64>,
+    /// Whether the provider refuses to delete it.
+    pub protected: bool,
+    /// The label `service` that `infra/servers.tf` sets, or null.
+    pub service: Option<String>,
+    /// The label `role` that `infra/servers.tf` sets, or null.
+    pub role: Option<String>,
+}
+
+/// The status of a volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OpsVolumeStatus {
+    /// Ready to use.
+    Available,
+    /// Being created.
+    Creating,
+    /// A status this version of the service does not know.
+    Unrecognised,
+}
+
+/// The answer of `GET /ops/volumes`.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct VolumeList {
+    /// The volumes, by rising id.
+    pub volumes: Vec<OpsVolume>,
+}
+
+impl From<Vec<ws_hetzner::Volume>> for VolumeList {
+    fn from(volumes: Vec<ws_hetzner::Volume>) -> Self {
+        let volumes = volumes
+            .into_iter()
+            .map(|mut vol| OpsVolume {
+                id: vol.id.get(),
+                status: match vol.status {
+                    ws_hetzner::VolumeStatus::Available => OpsVolumeStatus::Available,
+                    ws_hetzner::VolumeStatus::Creating => OpsVolumeStatus::Creating,
+                    ws_hetzner::VolumeStatus::Unrecognised => OpsVolumeStatus::Unrecognised,
+                },
+                size_gb: vol.size_gb,
+                location: vol.location.name,
+                country: vol.location.country,
+                created: vol.created.unix_timestamp(),
+                server: vol.server.map(|s| s.get()),
+                protected: vol.protection_delete,
+                service: vol.labels.remove("service"),
+                role: vol.labels.remove("role"),
+                name: vol.name,
+            })
+            .collect();
+        Self { volumes }
     }
 }
 
@@ -619,6 +691,75 @@ fn declared(server: &OpsServer) -> bool {
     server.service.as_deref().is_some_and(|s| !s.is_empty())
 }
 
+/// What one read of the provider's volumes gave.
+type VolumeOutcome = Result<Arc<VolumeList>, ProviderError>;
+
+/// Reads the volumes, one read at a time, and keeps the last outcome for
+/// [`FRESH_FOR`], as [`Reader`] does for servers.
+struct VolumeReader {
+    hetzner: Arc<Hetzner>,
+    last: Arc<Mutex<Option<(Instant, VolumeOutcome)>>>,
+}
+
+impl VolumeReader {
+    /// The outcome of a read at most [`FRESH_FOR`] old.
+    async fn read(
+        &self,
+    ) -> Result<(VolumeOutcome, Option<Instant>), tokio::task::JoinError> {
+        let mut last = Arc::clone(&self.last).lock_owned().await;
+        if let Some((at, outcome)) = &*last
+            && at.elapsed() < FRESH_FOR
+        {
+            return Ok((outcome.clone(), at.checked_add(FRESH_FOR)));
+        }
+        let hetzner = Arc::clone(&self.hetzner);
+        tokio::spawn(async move {
+            let outcome = match hetzner.volumes().await {
+                Err(ProviderError::Changed) => hetzner.volumes().await,
+                other => other,
+            }
+            .map(|volumes| Arc::new(VolumeList::from(volumes)));
+            if let Err(err) = &outcome {
+                warn!(error = %err, "no list of volumes");
+            }
+            let at = Instant::now();
+            *last = Some((at, outcome.clone()));
+            (outcome, at.checked_add(FRESH_FOR))
+        })
+        .await
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/ops/volumes",
+    tag = "ops",
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The project's volumes, by rising id, as the provider answered at most 60 seconds ago.", body = VolumeList),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 403, description = "`missing_permission`: the signer does not hold `operate_infrastructure`.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 502, description = "The provider gave no list. `token_refused`: an owner must replace the token. `provider_rate_limited`, `provider_unavailable`, `servers_changed`: try again after `Retry-After`. `provider_answer_unusable`: the answer cannot be used. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later.", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+async fn volumes(
+    State(state): State<AppState>,
+    _staff: StaffRequest<require::OperateInfrastructure>,
+) -> Response {
+    let Some(reader) = state.extension::<VolumeReader>() else {
+        error!("the state has no reader of volumes");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response();
+    };
+    match reader.read().await {
+        Ok((Ok(list), _)) => Json(&*list).into_response(),
+        Ok((Err(error), next_read)) => failure(error, false, next_read),
+        Err(err) => {
+            error!(error = %err, "the read of volumes failed");
+            Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response()
+        }
+    }
+}
+
 /// What the provider answered to a reboot of one server.
 type Rebooted = Result<RebootAccepted, ProviderError>;
 
@@ -898,6 +1039,7 @@ async fn reboot_read(
 fn documented() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(servers))
+        .routes(routes!(volumes))
         .routes(routes!(reboot))
         .routes(routes!(reboot_read))
 }
@@ -915,14 +1057,18 @@ pub fn openapi_json() -> Result<String, serde_json::Error> {
 }
 
 /// The state: `pool`, the staff module's verifier for `audience`, the
-/// hub's, its staff log, and the reader and the rebooter of servers and the
-/// reader of reboots through `hetzner`.
+/// hub's, its staff log, the readers of servers and volumes, the rebooter
+/// and the reader of reboots, through `hetzner`.
 pub fn state(pool: PgPool, audience: Audience, hetzner: Hetzner) -> AppState {
     let hetzner = Arc::new(hetzner);
     AppState::new(pool)
         .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
         .with_staff_log(ws_staff::Log)
         .with_extension(Reader {
+            hetzner: Arc::clone(&hetzner),
+            last: Arc::default(),
+        })
+        .with_extension(VolumeReader {
             hetzner: Arc::clone(&hetzner),
             last: Arc::default(),
         })
