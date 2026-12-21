@@ -790,113 +790,44 @@ async fn a_read_the_service_does_not_answer_has_its_code(pool: PgPool) {
     let owner = owner(&pool).await;
     let operator = member(&hub, &owner, "operator").await;
     let moderator = member(&hub, &owner, "moderator").await;
-    let error = |status, code: &str| {
-        let body = json!({"error": {"code": code, "message": "text from strangers"}});
-        answer(status, "", &body.to_string())
-    };
-    let running = |command, server| action(command, server, "running", Value::Null);
-    let not_found = (404, "action_not_found");
-    // The last member: how many requests the provider saw.
-    let cases = [
-        (
-            "a moderator",
-            &moderator,
-            "4711/13",
-            None,
-            (403, "missing_permission"),
-            0,
-        ),
-        ("not an id", &operator, "4711/abc", None, not_found, 0),
-        ("a server not listed", &operator, "9/13", None, not_found, 1),
-        (
-            "a server made by hand",
-            &operator,
-            "4712/13",
-            None,
-            not_found,
-            1,
-        ),
-        (
-            "another command",
-            &operator,
-            "4711/13",
-            Some(running("reset_server", 4711)),
-            not_found,
-            2,
-        ),
-        (
-            "another server",
-            &operator,
-            "4711/13",
-            Some(running("reboot_server", 4712)),
-            not_found,
-            2,
-        ),
-        (
-            "unknown to the provider",
-            &operator,
-            "4711/13",
-            Some(error(404, "not_found")),
-            not_found,
-            2,
-        ),
-        (
-            "token refused",
-            &operator,
-            "4711/13",
-            Some(error(401, "unauthorized")),
-            (502, "token_refused"),
-            2,
-        ),
-        (
-            "token forbidden",
-            &operator,
-            "4711/13",
-            Some(error(403, "forbidden")),
-            (502, "token_refused"),
-            2,
-        ),
-        (
-            "budget spent",
-            &operator,
-            "4711/13",
-            Some(error(429, "rate_limit_exceeded")),
-            (502, "provider_rate_limited"),
-            2,
-        ),
-        (
-            "down",
-            &operator,
-            "4711/13",
-            Some(error(503, "unavailable")),
-            (502, "provider_unavailable"),
-            2,
-        ),
+    let run = |command, server| action(command, server, "running", Value::Null);
+    let fail = |status| answer(status, "", r#"{"error": {"code": "x", "message": "y"}}"#);
+    let gone = "404 action_not_found";
+    // Refused before the provider is asked for the action; the last member
+    // is how many requests the provider saw.
+    let before = [
+        ("a moderator", "4711/13", None, "403 missing_permission", 0),
+        ("not an id", "4711/abc", None, gone, 0),
+        ("a server not listed", "9/13", None, gone, 1),
+        ("a server made by hand", "4712/13", None, gone, 1),
+    ];
+    // The provider's answers to a read of action 13 of server 4711.
+    let after = [
+        ("another command", run("reset_server", 4711), gone),
+        ("another server", run("reboot_server", 4712), gone),
+        ("unknown to the provider", fail(404), gone),
+        ("token refused", fail(401), "502 token_refused"),
+        ("token forbidden", fail(403), "502 token_refused"),
+        ("budget spent", fail(429), "502 provider_rate_limited"),
+        ("down", fail(503), "502 provider_unavailable"),
         (
             "unclear",
-            &operator,
-            "4711/13",
-            Some(answer(200, "", "not json")),
-            (502, "provider_answer_unusable"),
-            2,
+            answer(200, "", "x"),
+            "502 provider_answer_unusable",
         ),
     ];
-    for (label, who, path, reply, (status, code), asked) in cases {
-        let provider =
-            provider([vec![declared_and_not()], reply.into_iter().collect()].concat()).await;
+    let after = after.map(|(label, reply, expected)| (label, "4711/13", Some(reply), expected, 2));
+    let cases = before.into_iter().chain(after);
+    for (label, path, reply, expected, asked) in cases {
+        let provider = provider([declared_and_not()].into_iter().chain(reply).collect()).await;
         let ops = ops(&pool, &provider);
+        let who = [&operator, &moderator][usize::from(label == "a moderator")];
         let (server, action) = path.split_once('/').unwrap();
         let (got, headers, body) = read(&ops, (&who.0, who.1), server, action).await;
-        assert_eq!(
-            (got.as_u16(), &body["code"]),
-            (status, &json!(code)),
-            "{label}: {body}"
-        );
-        assert_eq!(
-            headers.contains_key("retry-after"),
-            status == 502,
-            "{label}"
-        );
+        let code = body["code"].as_str().unwrap_or_default();
+        assert_eq!(format!("{} {code}", got.as_u16()), expected, "{label}");
+        let retry = headers.contains_key("retry-after");
+        assert_eq!(retry, expected.starts_with("502"), "{label}");
         assert_eq!(provider.asked.load(Ordering::SeqCst), asked, "{label}");
     }
 }

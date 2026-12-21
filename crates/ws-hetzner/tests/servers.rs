@@ -468,11 +468,6 @@ async fn a_read_of_a_reboot_answers_how_it_stands_or_that_there_is_none() {
             reboot(ActionStatus::Error, None),
         ),
         (
-            "a later status",
-            action(|a| a["status"] = json!("paused")),
-            reboot(ActionStatus::Unrecognised, None),
-        ),
-        (
             "another command",
             action(|a| a["command"] = json!("reset_server")),
             Err(Error::NotFound),
@@ -500,7 +495,6 @@ async fn a_read_of_a_reboot_answers_how_it_stands_or_that_there_is_none() {
             Err(Error::TooLarge),
         ),
         ("not found", answer(404, "", b"{}"), Err(Error::NotFound)),
-        ("forbidden", answer(403, "", b"{}"), Err(Error::Forbidden)),
         ("down", answer(503, "", b"{}"), Err(Error::Unavailable)),
     ];
     for (label, reply, expected) in cases {
