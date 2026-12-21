@@ -458,6 +458,8 @@
   "stories.previous": "Vorherige Story",
   "stories.next": "Nächste Story",
   "stories.close": "Storys schließen",
+  "stories.pause": "Pause",
+  "stories.play": "Abspielen",
   "ownProfile.newStory": "Neue Story",
   "stories.delete": "Story löschen",
   "stories.deleteConfirm": "Diese Story löschen? Sie endet sofort für alle und lässt sich nicht wiederherstellen.",
