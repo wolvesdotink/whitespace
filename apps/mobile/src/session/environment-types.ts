@@ -41,6 +41,7 @@ export type CryptoCore = Pick<
   | "publishPost"
   | "abandonPost"
   | "readPostComments"
+  | "readHiddenComments"
   | "readAccountStories"
   | "readFollowedStories"
   | "publishStory"
@@ -48,6 +49,7 @@ export type CryptoCore = Pick<
   | "readOwnComments"
   | "sendComment"
   | "deleteComment"
+  | "setCommentHidden"
   | "MemoryPendingStore"
 >;
 
