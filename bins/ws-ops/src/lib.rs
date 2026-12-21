@@ -454,8 +454,8 @@ impl ReadCode {
                 "The service knows no reboot with this id of a declared server with this id."
             }
             ReadCode::ReadTooSoon => {
-                "The service read another reboot of this server less than a minute ago. Try \
-                 again after Retry-After."
+                "The service asked the provider about another action of this server less than \
+                 a minute ago. Try again after Retry-After."
             }
         }
     }
@@ -769,8 +769,7 @@ type ReadOutcome = Result<RebootRead, ProviderError>;
 /// What [`RebootReader::read`] answers, each with when the service asks the
 /// provider for this server again.
 enum Kept {
-    /// The outcome of a read of the action asked for, or a failure of the
-    /// provider, which is not about one action.
+    /// The outcome of a read of the action asked for.
     Outcome(ReadOutcome, Option<Instant>),
     /// The service read another action of this server too recently.
     TooSoon(Option<Instant>),
@@ -790,9 +789,8 @@ type KeptRead = (Instant, NonZeroU64, ReadOutcome);
 
 impl RebootReader {
     /// How the reboot `action` of `server` stands: the kept read of the
-    /// server if it is younger than [`FRESH_FOR`] and of this action or a
-    /// failure of the provider, [`Kept::TooSoon`] if it is of another
-    /// action, else the provider's answer, which is kept. So the provider
+    /// server if it is younger than [`FRESH_FOR`] and of this action,
+    /// [`Kept::TooSoon`] if it is of another action, else the provider's answer, which is kept. So the provider
     /// sees at most one read per server a minute, whichever ids a caller
     /// names.
     ///
@@ -809,12 +807,10 @@ impl RebootReader {
             kept.retain(|_, (at, _, _)| at.elapsed() < FRESH_FOR);
             if let Some((at, id, outcome)) = kept.get(&server) {
                 let next = at.checked_add(FRESH_FOR);
-                return match outcome {
-                    Err(error) if *error != ProviderError::NotFound => {
-                        Kept::Outcome(Err(*error), next)
-                    }
-                    _ if *id == action => Kept::Outcome(outcome.clone(), next),
-                    Ok(_) | Err(_) => Kept::TooSoon(next),
+                return if *id == action {
+                    Kept::Outcome(outcome.clone(), next)
+                } else {
+                    Kept::TooSoon(next)
                 };
             }
             let outcome = match hetzner.read_reboot(action).await {
