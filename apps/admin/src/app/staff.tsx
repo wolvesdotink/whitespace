@@ -11,6 +11,7 @@ import { Heading } from "../screens/Heading";
 import { ChangeForm, type ChangeResult } from "../staff/ChangeForm";
 import {
   type Action,
+  addedText,
   afterOf,
   type ChangeRefusal,
   currentKeys,
@@ -187,6 +188,7 @@ function Members({ me, client, keyId }: { me: Me; client: StaffClient; keyId: st
                             t("keys.revoke"),
                             t("keys.revoke_name", {
                               key: shortKeyId(key.key_id),
+                              added: addedText(intl, key.enrolled_at),
                               staff: member.staff,
                             }),
                           )}

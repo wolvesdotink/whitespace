@@ -13,9 +13,9 @@ import {
   type Change,
   type Checked,
   checkedOf,
+  type KeyToRevoke,
   keyLine,
   questionOf,
-  revokeKeyChange,
   rolesChange,
   type Sent,
   sentOf,
@@ -23,9 +23,8 @@ import {
 } from "../staff/change";
 import { ROLES } from "../staff/enrol";
 
-const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
+const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en, timeZone: "UTC" });
 const t: Format = (id, values) => intl.formatMessage({ id }, values);
-const list = (items: string[]) => intl.formatList(items);
 const ID = "9a3e8d7b41c2a6e0f1d2c3b4a5965f0c";
 const ME = "5f0c9a3e8d7b41c2a6e0f1d2c3b4a596";
 
@@ -79,7 +78,7 @@ test.each<[string, StaffRole[], StaffRole[], boolean, string | null]>([
       staff: ID,
       roles: ROLES.filter((role) => chosen.includes(role)),
     });
-    expect(change && questionOf(t, list, change, self)).toBe(expected);
+    expect(change && questionOf(t, intl, change, self)).toBe(expected);
   },
 );
 
@@ -97,7 +96,16 @@ const holder = (roles: StaffRole[], keys: ReturnType<typeof key>[]) => ({
   revoked_at: null,
   keys,
 });
-const REVOKE_KEY = `Revoke key 3f2a9c1b of ${ID}? ${t("keys.revoke_facts")}`;
+const revokeKey: Change = {
+  kind: "revoke_key",
+  staff: ID,
+  keyId: KEY,
+  added: 1767225600,
+  last: false,
+  owner: false,
+  own: false,
+};
+const REVOKE_KEY = `Revoke key 3f2a9c1b, added Jan 1, 2026, 12:00 AM, of ${ID}? ${t("keys.revoke_facts")}`;
 const ADD_KEY = `Add this key to ${ID}? ${t("keys.add_facts")}`;
 test.each<[string, Change, boolean, string]>([
   [
@@ -112,21 +120,16 @@ test.each<[string, Change, boolean, string]>([
     true,
     `Revoke ${ID}? ${t("change.revoke_facts")} ${t("change.revoke_self")}`,
   ],
-  [
-    "a key of a member with another key, a revoked one aside",
-    revokeKeyChange(holder(["moderator"], [key(KEY), key(OTHER_KEY), key("aa", 5)]), KEY, ME),
-    false,
-    REVOKE_KEY,
-  ],
+  ["a key of a member with another key", revokeKey, false, REVOKE_KEY],
   [
     "a member's last key",
-    revokeKeyChange(holder(["moderator"], [key(KEY), key(OTHER_KEY, 5)]), KEY, ME),
+    { ...revokeKey, last: true },
     false,
     `${REVOKE_KEY} ${t("keys.revoke_last")}`,
   ],
   [
     "an owner's last key, which this device signs with",
-    revokeKeyChange(holder(["owner"], [key(KEY)]), KEY, KEY),
+    { ...revokeKey, last: true, owner: true, own: true },
     true,
     `${REVOKE_KEY} ${t("keys.revoke_last")} ${t("keys.revoke_last_owner")} ${t("keys.revoke_own")}`,
   ],
@@ -143,15 +146,14 @@ test.each<[string, Change, boolean, string]>([
     `${ADD_KEY} ${t("keys.add_no_role")}`,
   ],
 ])("the question before %s says who and what follows", (_, change, self, expected) => {
-  expect(questionOf(t, list, change, self)).toBe(expected);
+  expect(questionOf(t, intl, change, self)).toBe(expected);
 });
 
 test.each([
   ["a key of another device", OTHER_KEY, "Key 3f2a9c1b, added Jan 1, 2026, 12:00 AM"],
   ["the key of this device", KEY, "Key 3f2a9c1b, added Jan 1, 2026, 12:00 AM, this device"],
 ])("%s shows in the row by its short id and when it was added", (_, own, expected) => {
-  const utc = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en, timeZone: "UTC" });
-  expect(keyLine(t, utc, key(KEY), own)).toBe(expected);
+  expect(keyLine(t, intl, key(KEY), own)).toBe(expected);
 });
 
 function problem(status: number, code: string | null): ApiProblem {
@@ -159,14 +161,6 @@ function problem(status: number, code: string | null): ApiProblem {
   return new ApiProblem(status, { ...body, block: null, objects: null, code }, {}, new Headers());
 }
 
-const revokeKey: Change = {
-  kind: "revoke_key",
-  staff: ID,
-  keyId: KEY,
-  last: true,
-  owner: true,
-  own: false,
-};
 const addKey: Change = { kind: "add_key", staff: ID, key: "MQ", roles: [] };
 test.each<[string, ApiError, Sent, Change?]>([
   ["last_owner", problem(409, "last_owner"), { kind: "refused", refusal: "change.last_owner" }],
@@ -249,9 +243,10 @@ const member = (roles: StaffRole[], revoked_at: number | null = null) => [
   { staff: ME, roles: ["owner" as const], enrolled_at: 1, keys: [], revoked_at: null },
   { staff: ID, roles, enrolled_at: 2, keys: [], revoked_at },
 ];
+const toRevoke: KeyToRevoke = { kind: "revoke_key", staff: ID, keyId: KEY, own: false };
 // The members read just before the question, for a change computed
 // against the Moderator role the form opened with.
-test.each<[string, Parameters<typeof checkedOf>[0], Checked, Change?]>([
+test.each<[string, Parameters<typeof checkedOf>[0], Checked, Parameters<typeof checkedOf>[2]?]>([
   ["holds the roles the form opened with", member(["moderator"]), { kind: "ask", change: gain }],
   [
     "had their roles changed since",
@@ -269,6 +264,30 @@ test.each<[string, Parameters<typeof checkedOf>[0], Checked, Change?]>([
     member(["auditor"]),
     { kind: "ask", change: { ...addKey, roles: ["auditor"] } },
     addKey,
+  ],
+  [
+    "keeps another key besides the one revoked, a revoked one aside",
+    [holder(["moderator"], [key(KEY), key(OTHER_KEY), key("aa", 5)])],
+    { kind: "ask", change: revokeKey },
+    toRevoke,
+  ],
+  [
+    "is an owner whose other key was revoked since",
+    [holder(["owner"], [key(KEY), key(OTHER_KEY, 5)])],
+    { kind: "ask", change: { ...revokeKey, last: true, owner: true } },
+    toRevoke,
+  ],
+  [
+    "had the key revoked since",
+    [holder([], [key(KEY, 5), key(OTHER_KEY)])],
+    { kind: "stale", refusal: "keys.revoked_meanwhile" },
+    toRevoke,
+  ],
+  [
+    "does not hold the key",
+    [holder([], [key(OTHER_KEY)])],
+    { kind: "stale", refusal: "keys.not_found" },
+    toRevoke,
   ],
   [
     "could not be read",
@@ -314,15 +333,19 @@ test.each<[string, Change, { readMe: boolean; announce: AdminMessageId }, boolea
   },
 );
 
-test("each action's name for screen readers names the member and the key and holds the label's words", () => {
+test("each action's name for screen readers names the member, the key and when it was added, and holds the label's words", () => {
   const missing = (["en", "de"] as const).flatMap((locale) => {
     const named = createIntl({ locale, messages: ADMIN_MESSAGES[locale] });
     return (["change.roles", "change.revoke", "change.add_key", "keys.revoke"] as const).flatMap(
       (id) => {
         const label = named.formatMessage({ id });
-        const name = named.formatMessage({ id: `${id}_name` }, { staff: ID, key: "3f2a9c1b" });
+        const name = named.formatMessage(
+          { id: `${id}_name` },
+          { staff: ID, key: "3f2a9c1b", added: "1.1.2026" },
+        );
         const named_ = name.includes(label) && name.includes(ID);
-        return named_ && (id !== "keys.revoke" || name.includes("3f2a9c1b"))
+        return named_ &&
+          (id !== "keys.revoke" || (name.includes("3f2a9c1b") && name.includes("1.1.2026")))
           ? []
           : [`${locale}: ${name}`];
       },

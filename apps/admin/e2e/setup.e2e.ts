@@ -310,18 +310,18 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   if (secondShort === undefined) throw new Error("The second device shows no key.");
 
   // The owner revokes that key; the hub's answer is held until the busy state shows.
-  const revokeKey = page.getByRole("button", { name: `Revoke key ${secondShort} of ${newId}` });
+  const keyOf = `Revoke key ${secondShort}, added [^?]+, of ${newId}`;
+  const revokeKey = page.getByRole("button", { name: new RegExp(`^${keyOf}$`) });
   await revokeKey.click();
-  const revokeKeyQuestion = page.getByText(`Revoke key ${secondShort} of ${newId}?`, {
-    exact: false,
-  });
+  const revokeKeyQuestion = page.getByText(new RegExp(`^${keyOf}\\?`));
   await expect(revokeKeyQuestion.locator("..")).toBeFocused();
   await expect(revokeKeyQuestion).toHaveText(
-    `Revoke key ${secondShort} of ${newId}? ${en["keys.revoke_facts"]}`,
+    new RegExp(`^${keyOf}\\? ${en["keys.revoke_facts"].replaceAll(".", "\\.")}$`),
   );
   await page.getByRole("button", { name: en["change.cancel"] }).click();
   await expect(revokeKey).toBeFocused();
   await revokeKey.click();
+  await expect(revokeKeyQuestion.locator("..")).toBeFocused();
   await checkStep(page, "revoke key question", shoot);
   let releaseKey = () => {};
   const keyHeld = new Promise<void>((resolve) => {

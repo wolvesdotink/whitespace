@@ -21,8 +21,8 @@ import {
   checkedOf,
   currentKeys,
   dropsOwnOwner,
+  type KeyToRevoke,
   questionOf,
-  revokeKeyChange,
   rolesChange,
   sentOf,
   unavailableOf,
@@ -80,7 +80,7 @@ const BUTTONS = {
   roles: ["change.save", "change.confirm_roles", "change.saving"],
   revoke: ["change.save", "change.confirm_revoke", "change.revoking"],
   add_key: ["keys.submit", "keys.confirm_add", "keys.adding"],
-  revoke_key: ["change.save", "keys.confirm_revoke", "keys.revoking"],
+  revoke_key: ["keys.revoke", "keys.confirm_revoke", "keys.revoking"],
 } as const satisfies Record<Action["kind"], readonly AdminMessageId[]>;
 
 /**
@@ -133,16 +133,14 @@ export function ChangeForm({
   // The list read before the question, which tells why the hub refused a key added.
   const read = useRef<readonly Member[]>([]);
   const [stage, setStage] = useState<Stage>(() => {
-    // A revocation needs no read first: it sets nothing a list out of date could get wrong.
+    // A revocation of a member needs no read first: it sets nothing a list
+    // out of date could get wrong. A key's revocation reads the member at
+    // once, since its question says whether the key is their last.
     switch (action.kind) {
       case "revoke":
         return { kind: "asking", change: { kind: "revoke", staff: member.staff }, refusal: null };
       case "revoke_key":
-        return {
-          kind: "asking",
-          change: revokeKeyChange(member, action.keyId, ownKeyId),
-          refusal: null,
-        };
+        return { kind: "checking" };
       case "roles":
       case "add_key":
         return { kind: "editing", note: null };
@@ -155,9 +153,13 @@ export function ChangeForm({
   const button = useRef<ComponentRef<typeof Pressable>>(null);
   const abort = useRef(new AbortController());
   useEffect(() => () => abort.current.abort(), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the read runs once, as the form opens.
+  useEffect(() => {
+    if (action.kind === "revoke_key") void ask();
+  }, []);
   useEffect(() => {
     // The question takes focus when it is asked, and again after a refusal;
-    // the form when it opens on the roles; the button that sends when the
+    // the form when it opens without one; the button that sends when the
     // form comes back to it.
     if (stage.kind === "asking") webElement(question.current)?.focus();
     else if (!opened.current) webElement(box.current)?.focus();
@@ -198,11 +200,14 @@ export function ChangeForm({
     }
   };
   const ask = async () => {
-    let change: Change | null;
+    let change: Change | KeyToRevoke | null;
     if (action.kind === "add_key") {
       const key = parseStaffKey(keyText);
       if (key === null) return setKeyError("enrol.error.key");
       change = { kind: "add_key", staff: member.staff, key, roles: base };
+    } else if (action.kind === "revoke_key") {
+      const { keyId } = action;
+      change = { kind: "revoke_key", staff: member.staff, keyId, own: keyId === ownKeyId };
     } else {
       change = rolesChange(member.staff, base, chosen);
       if (change === null) return setStage({ kind: "editing", note: { kind: "nothing" } });
@@ -285,9 +290,7 @@ export function ChangeForm({
       {stage.kind === "asking" || (stage.kind === "sending" && stage.asked) ? (
         <>
           <View ref={question} tabIndex={-1}>
-            <Text role="alert">
-              {questionOf(t, (items) => intl.formatList(items), stage.change, self)}
-            </Text>
+            <Text role="alert">{questionOf(t, intl, stage.change, self)}</Text>
           </View>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             <PillButton

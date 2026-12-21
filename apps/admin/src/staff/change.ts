@@ -42,6 +42,8 @@ export type Change =
       readonly kind: "revoke_key";
       readonly staff: string;
       readonly keyId: string;
+      /** When the hub added the key, in seconds. */
+      readonly added: number;
       /** No other current key of the member remains. */
       readonly last: boolean;
       /** The member holds the owner role. */
@@ -49,6 +51,15 @@ export type Change =
       /** This device signs with the key. */
       readonly own: boolean;
     };
+
+/**
+ * A key to revoke as the form opens on it, before the read that gives the
+ * rest of the change.
+ */
+export type KeyToRevoke = Pick<
+  Extract<Change, { kind: "revoke_key" }>,
+  "kind" | "staff" | "keyId" | "own"
+>;
 
 /** What a form under a member's row does; `revoke_key` names the key. */
 export type Action =
@@ -71,16 +82,22 @@ export function currentKeys(member: Member): Key[] {
 
 /**
  * A key as a person tells it: the first 8 of its 64 hex digits, which the
- * staff log's full id starts with. A member holds a few keys, so 32 bits
- * tell them apart.
+ * staff log's full id starts with. They tell a member's keys apart unless
+ * someone made a key to look like another; when the key was added, and the
+ * full id in the staff log, settle it.
  */
 export function shortKeyId(keyId: string): string {
   return keyId.slice(0, 8);
 }
 
+/** When the hub added a key, `added` in seconds, to the minute in the reader's zone. */
+export function addedText(intl: Pick<IntlShape, "formatDate">, added: number): string {
+  return intl.formatDate(added * 1000, { dateStyle: "medium", timeStyle: "short" });
+}
+
 /**
- * How a key shows in its member's row: its short id, when it was added, to
- * the minute in the reader's zone, and whether this device signs with it.
+ * How a key shows in its member's row: its short id, when it was added,
+ * and whether this device signs with it.
  * The person who holds a device tells the owner when they set it up, and
  * their overview shows this device's short id.
  */
@@ -92,20 +109,8 @@ export function keyLine(
 ): string {
   return t(key.key_id === ownKeyId ? "keys.key_own" : "keys.key", {
     key: shortKeyId(key.key_id),
-    added: intl.formatDate(key.enrolled_at * 1000, { dateStyle: "medium", timeStyle: "short" }),
+    added: addedText(intl, key.enrolled_at),
   });
-}
-
-/** The revocation of `key` of `member`; `ownKeyId` is the key this device signs with. */
-export function revokeKeyChange(member: Member, keyId: string, ownKeyId: string): Change {
-  return {
-    kind: "revoke_key",
-    staff: member.staff,
-    keyId,
-    last: currentKeys(member).every((key) => key.key_id === keyId),
-    owner: member.roles.includes("owner"),
-    own: keyId === ownKeyId,
-  };
 }
 
 /**
@@ -132,15 +137,17 @@ export function rolesChange(
 
 /**
  * What the question before `change` says. `self` is true when the owner
- * changes their own row. `list` joins words as the locale does.
+ * changes their own row. `intl` joins words and writes times as the locale
+ * does.
  */
 export function questionOf(
   t: Format,
-  list: (items: string[]) => string,
+  intl: Pick<IntlShape, "formatList" | "formatDate">,
   change: Change,
   self: boolean,
 ): string {
-  const names = (roles: readonly StaffRole[]) => list(roles.map((role) => t(`role.${role}`)));
+  const names = (roles: readonly StaffRole[]) =>
+    intl.formatList(roles.map((role) => t(`role.${role}`)));
   switch (change.kind) {
     case "revoke":
       return [
@@ -159,7 +166,11 @@ export function questionOf(
       ].join(" ");
     case "revoke_key":
       return [
-        t("keys.revoke_question", { key: shortKeyId(change.keyId), staff: change.staff }),
+        t("keys.revoke_question", {
+          key: shortKeyId(change.keyId),
+          added: addedText(intl, change.added),
+          staff: change.staff,
+        }),
         t("keys.revoke_facts"),
         ...(change.last ? [t("keys.revoke_last")] : []),
         ...(change.last && change.owner ? [t("keys.revoke_last_owner")] : []),
@@ -209,6 +220,7 @@ export type ChangeRefusal =
         | "change.not_found"
         | "keys.last_owner"
         | "keys.not_found"
+        | "keys.revoked_meanwhile"
       ));
 
 /** What the hub's answer to a change means for the form. */
@@ -284,16 +296,17 @@ export function unavailableOf(
     : "keys.error.other_member";
 }
 
-/** What the members read before the question mean for a change of roles or a key added. */
+/** What the members read before the question mean for a change of roles, a key added or a key revoked. */
 export type Checked =
   /**
-   * The member holds the roles the form opened with, or a key is added:
-   * the question asks about the change, with the roles the member holds.
+   * The member holds the roles the form opened with, or a key is added or
+   * revoked: the question asks about the change, with the roles and keys
+   * the member holds.
    */
   | { readonly kind: "ask"; readonly change: Change }
   /** Their roles changed since: the form ticks these, and the owner chooses again. */
   | { readonly kind: "moved"; readonly roles: readonly StaffRole[] }
-  /** The member is revoked or gone: the form closes and the list is read again. */
+  /** The member or the key revoked is revoked or gone: the form closes and the list is read again. */
   | { readonly kind: "stale"; readonly refusal: ChangeRefusal }
   /** The read failed: nothing is sent, and the form keeps what was chosen. */
   | { readonly kind: "unread"; readonly refusal: Refusal };
@@ -307,7 +320,7 @@ export type Checked =
 export function checkedOf(
   read: components["schemas"]["Member"][] | ApiError,
   opened: readonly StaffRole[],
-  change: Change,
+  change: Change | KeyToRevoke,
 ): Checked {
   if (!Array.isArray(read)) return { kind: "unread", refusal: refusalOf(read) };
   const member = read.find((each) => each.staff === change.staff);
@@ -315,6 +328,18 @@ export function checkedOf(
   if (typeof member.revoked_at === "number")
     return { kind: "stale", refusal: "change.member_revoked" };
   if (change.kind === "add_key") return { kind: "ask", change: { ...change, roles: member.roles } };
+  if (change.kind === "revoke_key") {
+    const key = member.keys.find((each) => each.key_id === change.keyId);
+    if (key === undefined) return { kind: "stale", refusal: "keys.not_found" };
+    if (key.revoked_at != null) return { kind: "stale", refusal: "keys.revoked_meanwhile" };
+    const { kind, staff, keyId, own } = change;
+    const last = currentKeys(member).every((each) => each.key_id === keyId);
+    const owner = member.roles.includes("owner");
+    return {
+      kind: "ask",
+      change: { kind, staff, keyId, own, added: key.enrolled_at, last, owner },
+    };
+  }
   if (rolesDiffer(member.roles, opened)) return { kind: "moved", roles: member.roles };
   return { kind: "ask", change };
 }
