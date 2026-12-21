@@ -13,6 +13,7 @@ import {
   asksIdentity,
   CATEGORIES,
   CATEGORY_ORDER,
+  changed,
   EMPTY_DRAFT,
   formAfter,
   type Ground,
@@ -69,7 +70,7 @@ export function ReportScreen({ api, post }: { api: AccountApi; post: string }) {
     setForm(next);
   };
   const change = (patch: Partial<ReportDraft>) => {
-    setDraft((current) => ({ ...current, ...patch }));
+    setDraft((current) => changed(current, patch));
     // A refusal of a member ends with a change; a lost answer stays said.
     if (form.kind === "open" && form.problem?.kind === "report_field") {
       setForm({ kind: "open", problem: null });

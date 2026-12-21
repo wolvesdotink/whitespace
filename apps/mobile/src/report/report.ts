@@ -56,6 +56,17 @@ export const EMPTY_DRAFT: ReportDraft = {
 };
 
 /**
+ * `draft` after the person changed `patch`. The statement of good faith
+ * was given for one category and ground, so a change of either takes the
+ * tick away and the person gives it again.
+ */
+export function changed(draft: ReportDraft, patch: Partial<ReportDraft>): ReportDraft {
+  const next = { ...draft, ...patch };
+  const same = next.category === draft.category && next.ground === draft.ground;
+  return same ? next : { ...next, goodFaith: false };
+}
+
+/**
  * Whether the report asks for the reporter's name and email address: a
  * notice of illegal content, outside the category `child_sexual_abuse`,
  * which a person may report without giving their name.

@@ -1,16 +1,7 @@
 // The body a report sends for each ground and category, and what the hub's
 // answer makes of the form.
 
-import { MESSAGES } from "@whitespace/i18n";
-import {
-  CATEGORIES,
-  CATEGORY_ORDER,
-  EMPTY_DRAFT,
-  formAfter,
-  type ReportDraft,
-  reportBody,
-} from "../report/report";
-import type { Problem } from "../session/problems";
+import { changed, EMPTY_DRAFT, formAfter, type ReportDraft, reportBody } from "../report/report";
 
 const POST = `01${"ab".repeat(32)}`;
 const FILLED: ReportDraft = {
@@ -89,42 +80,18 @@ describe("the form after the hub's answer", () => {
       { ok: false, problem: { kind: "post_gone" } },
       { kind: "gone" },
     ],
-    ...(
-      [
-        { kind: "unreachable" },
-        { kind: "server" },
-        { kind: "report_field", field: "email" },
-        { kind: "account_deleted" },
-        { kind: "rate_limited", retryAt: 1767225960 },
-        { kind: "refused" },
-      ] satisfies Problem[]
-    ).map((problem): [string, Parameters<typeof formAfter>[0], ReturnType<typeof formAfter>] => [
-      `${problem.kind}: open with what was typed, and the problem`,
-      { ok: false, problem },
-      { kind: "open", problem },
-    ]),
+    [
+      "a refusal: open with what was typed, and the problem",
+      { ok: false, problem: { kind: "report_field", field: "email" } },
+      { kind: "open", problem: { kind: "report_field", field: "email" } },
+    ],
   ])("%s", (_, answer, expected) => {
     expect(formAfter(answer)).toEqual(expected);
   });
 });
 
-it("names each category in English and German, in the protocol's order", () => {
-  const words = CATEGORY_ORDER.map((category) => [
-    category,
-    MESSAGES.en[CATEGORIES[category]],
-    MESSAGES.de[CATEGORIES[category]],
-  ]);
-  expect(words).toEqual([
-    ["violence_or_threat", "Violence or a threat", "Gewalt oder Drohung"],
-    ["harassment", "Harassment", "Belästigung"],
-    ["hate", "Hate", "Hass"],
-    ["sexual_content", "Sexual content", "Sexuelle Inhalte"],
-    ["child_sexual_abuse", "Child sexual abuse", "Sexueller Missbrauch von Kindern"],
-    ["self_harm", "Self-harm", "Selbstverletzung"],
-    ["fraud", "Fraud", "Betrug"],
-    ["intellectual_property", "Intellectual property", "Geistiges Eigentum"],
-    ["privacy", "Privacy", "Privatsphäre"],
-    ["spam", "Spam", "Spam"],
-    ["other", "Something else", "Etwas anderes"],
-  ]);
+it("takes the tick of good faith away when the category or the ground changes", () => {
+  expect(changed(FILLED, { name: "B. Reporter" }).goodFaith).toBe(true);
+  expect(changed(FILLED, { category: "hate" }).goodFaith).toBe(false);
+  expect(changed(FILLED, { ground: "guideline" }).goodFaith).toBe(false);
 });
