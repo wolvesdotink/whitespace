@@ -5,7 +5,8 @@
 // given a second role, a second device's key added and revoked, and the
 // member revoked from that section, a reported post's case
 // read from the moderation queue, its photo shown and covered again, the
-// case decided, the staff log read, and a device forgotten again, leaving
+// case decided, its author's complaint found, read and decided, the staff
+// log read, and a device forgotten again, leaving
 // nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
 
@@ -403,7 +404,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     email: "reporter@example.org",
   };
   const alt = "Green hills under a pale sun.";
-  const { caseId, author, postId } = await admin.report("A post to report.", notice, [
+  const { caseId, author, postId, complain } = await admin.report("A post to report.", notice, [
     { bytes: scene(800, 1000, 0), width: 800, height: 1000, altText: alt },
   ]);
   await page.getByRole("navigation").getByRole("link", { name: en["moderation.title"] }).click();
@@ -577,6 +578,82 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   ]);
   expect(page.url()).toBe(`${admin.stack.url}/moderation`);
 
+  // The author complains. The member finds the complaint below the queue,
+  // reads it in the case and reverses the decision they made.
+  const complaintText = `Quoted to criticise it. <i>Read</i> https://example.org \u202Eesrever`;
+  const complaintId = await complain(complaintText);
+  await page.reload();
+  await expect(heading(page, en["moderation.title"])).toBeVisible();
+  const complaintLink = page.getByTestId(`complaint-${complaintId}`);
+  await expect(complaintLink).toHaveAccessibleName(/^From the post's author\. Received .+\.$/);
+  await checkStep(page, "open complaints", shoot);
+  await complaintLink.click();
+  await expect(heading(page, en["case.title"])).toBeVisible();
+  // The post loads above the complaint's form and moves it: a press before that can miss.
+  await expect(page.getByText(en["case.post_withheld"])).toBeVisible();
+  await expect(
+    page.getByText("Quoted to criticise it. <i>Read</i> https://example.org [U+202E]esrever"),
+  ).toBeVisible();
+  const ofComplaint = (label: string) =>
+    page.getByRole("button", { name: `${label} (`, exact: false });
+  await ofComplaint(en["complaint.reversed"]).click();
+  const reasons = "The post quotes the call in order to criticise it.";
+  await page.getByRole("textbox", { name: en["complaint.reasons"] }).fill(reasons);
+  const complaintStops = await checkStep(page, "complaint form", shoot);
+  const firstStop = complaintStops.indexOf(
+    complaintStops.find((stop) => stop.startsWith(`button "${en["complaint.upheld"]} (`)) ?? "",
+  );
+  // The walk starts where focus was: its stops in a ring, from the complaint's first control.
+  expect(
+    [...complaintStops.slice(firstStop), ...complaintStops.slice(0, firstStop)]
+      .slice(0, 4)
+      .map((stop) => stop.replace(/ \(the post's author, received [^)]+\)/, "")),
+  ).toEqual([
+    `button "${en["complaint.upheld"]}"`,
+    `button "${en["complaint.reversed"]}"`,
+    `textbox "${en["complaint.reasons"]}"`,
+    `button "${en["decide.submit"]}"`,
+  ]);
+  const decideComplaint = ofComplaint(en["decide.submit"]);
+  await decideComplaint.click();
+  const complaintQuestion = page.getByText(en["complaint.question_reversed"], { exact: false });
+  await expect(complaintQuestion).toHaveText(
+    [
+      en["complaint.question_reversed"],
+      en["complaint.question_first"],
+      en["complaint.question_once"],
+    ].join(" "),
+  );
+  await expect(complaintQuestion.locator("..")).toBeFocused();
+  await ofComplaint(en["decide.cancel"]).click();
+  await expect(decideComplaint).toBeFocused();
+  await decideComplaint.click();
+  await checkStep(page, "complaint question", shoot);
+  let releaseComplaint = () => {};
+  const complaintHeld = new Promise<void>((resolve) => {
+    releaseComplaint = resolve;
+  });
+  await page.route(`**/moderation/complaints/${complaintId}/decision`, async (route) => {
+    await complaintHeld;
+    await route.continue();
+  });
+  await ofComplaint(en["complaint.confirm"]).click();
+  await expect(ofComplaint(en["decide.sending"])).toBeDisabled();
+  releaseComplaint();
+  await expectAnnounced(page, "announcement", en["complaint.done"]);
+  await expect(
+    page.getByRole("heading", { name: /^From the post's author\./, level: 3 }).locator(".."),
+  ).toBeFocused();
+  await expect(page.getByText("Reversed: the case's decision no longer applies.")).toBeVisible();
+  await expect(page.getByText(reasons, { exact: true })).toBeVisible();
+  await expect(page.getByText(en["case.reversed"])).toBeVisible();
+  // The screen reads the post again, which the hub serves again.
+  await expect(page.getByTestId("post-text")).toHaveText("A post to report.");
+  const servedAgain = await fetch(`${admin.stack.hubUrl}/posts/${postId}`);
+  expect(servedAgain.status).toBe(200);
+  await page.getByRole("link", { name: en["case.back"] }).click();
+  await expect(page.getByText(en["moderation.complaints_empty"])).toBeVisible();
+
   // The member, an owner now, reads the staff log: the entries of this
   // walk, newest first, and the head hash. Paging is left to the logic's
   // tests: a page boundary takes 100 entries.
@@ -586,6 +663,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(heading(page, en["log.title"])).toBeVisible();
   await expect(page.getByTestId("head")).toHaveText(hubLog.data.head ?? "");
   const logged = [
+    `Member ${staffId} decided a complaint about case ${caseId}.`,
+    `Member ${staffId} opened case ${caseId}.`,
     `A decision of member ${staffId} delisted the media of case ${caseId}.`,
     `Member ${staffId} decided case ${caseId}.`,
     `Member ${staffId} opened case ${caseId}.`,
@@ -636,13 +715,16 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   expect([left.keys, left.entries, left.cached]).toEqual([[], [], []]);
 
   // The only unsigned requests are the public reads of the reported post,
-  // once for each time the case opened, and of the photo shown once.
+  // once for each time the case opened, without the author's key while the
+  // hub withholds it, and once after the reversal, and of the photo shown once.
   const postReads = [`GET /posts/${postId}`, `GET /directory/accounts/${author}/root-key`];
   const unsigned = sent.filter((request) => !request.signed).map(({ line }) => line);
   expect(unsigned).toEqual([
     ...postReads,
     expect.stringMatching(/^GET \/directory\/providers\/[0-9a-f]{64}$/),
     expect.stringMatching(/^GET \/hosted-storage\/v1\/objects\/[0-9a-f]{66}$/),
+    ...postReads,
+    `GET /posts/${postId}`,
     ...postReads,
   ]);
   expect(violations).toEqual([]);

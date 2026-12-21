@@ -162,6 +162,35 @@ export class StaffClient {
   }
 
   /**
+   * `GET /moderation/complaints`: a page of the open complaints, oldest
+   * first, after the page whose `next_cursor` is `cursor`, if given. It
+   * holds no text, and the hub logs nothing.
+   */
+  complaints(cursor?: string, signal?: AbortSignal): Answer<"get", "/moderation/complaints"> {
+    return this.#client.get("/moderation/complaints", {
+      ...(cursor !== undefined && { query: { cursor } }),
+      ...withSignal(signal),
+    });
+  }
+
+  /**
+   * `POST /moderation/complaints/{complaint_id}/decision`: decides a
+   * complaint once. The same moderator sending the same decision again gets
+   * the first one back; any other decision of it gets `complaint_decided`.
+   */
+  decideComplaint(
+    complaintId: string,
+    decision: components["schemas"]["NewComplaintDecision"],
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/complaints/{complaint_id}/decision"> {
+    return this.#client.post("/moderation/complaints/{complaint_id}/decision", {
+      path: { complaint_id: complaintId },
+      body: decision,
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `GET /staff/log`: up to 100 entries, newest first, before the seq
    * `before` if given, and the head hash.
    */

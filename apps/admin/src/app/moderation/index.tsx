@@ -3,7 +3,9 @@ import { router } from "expo-router";
 import { type ComponentRef, useEffect, useRef } from "react";
 import { useIntl } from "react-intl";
 import { type Pressable, View } from "react-native";
+import { useDevice } from "../../device/DeviceProvider";
 import { useText } from "../../i18n";
+import { OpenComplaints } from "../../moderation/OpenComplaints";
 import { useQueue } from "../../moderation/queue";
 import { caseRow } from "../../moderation/words";
 import { Heading } from "../../screens/Heading";
@@ -11,12 +13,14 @@ import { Heading } from "../../screens/Heading";
 /**
  * The queue: the open cases in the hub's order, which this screen keeps.
  * The sentence about the staff log stands once, above the rows, so it is
- * read before the first case opens and not repeated on every row.
+ * read before the first case opens and not repeated on every row. The open
+ * complaints follow the queue, since each leads to a case as a row does.
  */
 export default function Queue() {
   const t = useText();
   const intl = useIntl();
   const theme = useTheme();
+  const { step } = useDevice();
   const { queue, reload, more, takeLeft } = useQueue();
   const rows = useRef(new Map<string, ComponentRef<typeof Pressable>>());
   // Back from a case, focus goes to its row, after the heading took it.
@@ -83,6 +87,7 @@ export default function Queue() {
           />
         </View>
       )}
+      {step.kind === "signed_in" && <OpenComplaints client={step.client} />}
     </>
   );
 }

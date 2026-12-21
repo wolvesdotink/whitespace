@@ -8,9 +8,19 @@ import type { PostBlock, PostRead, VerifiedPost } from "@whitespace/crypto";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
 import {
+  type ComplaintField,
+  complaintBodyOf,
+  complaintQuestionOf,
+  complaintSentOf,
+  type NewComplaintDecision,
+  outcomesFor,
+  type Party,
+} from "../moderation/complaint";
+import {
   bodyOf,
   type Draft,
   EMPTY_DRAFT,
+  type Field,
   type Format,
   type NewDecision,
   questionOf,
@@ -138,7 +148,7 @@ function problem(status: number, code: string | null, pointer: string | null = n
   return new ApiProblem(status, { ...members, objects: null, code, pointer }, {}, new Headers());
 }
 
-test.each<[string, ApiError, Sent]>([
+test.each<[string, ApiError, Sent<Field>]>([
   ["no answer", new ApiNetworkError(false), { kind: "lost" }],
   [
     "answer that is not the hub's, as a gateway's timeout page",
@@ -146,9 +156,9 @@ test.each<[string, ApiError, Sent]>([
     { kind: "lost" },
   ],
   ["own timeout, a 503 problem without a code", problem(503, null), { kind: "lost" }],
-  ["case_closed", problem(409, "case_closed"), { kind: "closed" }],
+  ["case_closed", problem(409, "case_closed"), { kind: "first" }],
   ...(["explanation", "ground", "law", "rule", "delist_media"] as const).map(
-    (field): [string, ApiError, Sent] => [
+    (field): [string, ApiError, Sent<Field>] => [
       `invalid_decision at /${field}`,
       problem(422, "invalid_decision", `/${field}`),
       { kind: "field", field },
@@ -219,16 +229,23 @@ test.each<[string, PostRead, number, string | null]>([
 
 const decision = (fields: Partial<Decision>) => ({ ...fields }) as Decision;
 
-test.each<[string, Decision, string[]]>([
-  ["no action", decision({ outcome: "no_action", withheld: false, delist_media: false }), []],
+test.each<[string, Decision, boolean, string[]]>([
+  [
+    "no action",
+    decision({ outcome: "no_action", withheld: false, delist_media: false }),
+    false,
+    [],
+  ],
   [
     "a removal that withheld the post",
     decision({ outcome: "removed", withheld: true, delist_media: false }),
+    false,
     ["The decision withholds the post: the hub no longer serves it."],
   ],
   [
     "a removal that withheld the post and delists its media",
     decision({ outcome: "removed", withheld: true, delist_media: true }),
+    false,
     [
       "The decision withholds the post: the hub no longer serves it.",
       "The decision orders the post's media taken off the platform (delisted). This cannot be undone.",
@@ -237,15 +254,102 @@ test.each<[string, Decision, string[]]>([
   [
     "a removal of a post already gone",
     decision({ outcome: "removed", withheld: false, delist_media: false }),
+    false,
     ["Nothing was withheld: the post was already gone when the case was decided."],
   ],
   [
     "a removal of a post already gone that chose delisting",
     decision({ outcome: "removed", withheld: false, delist_media: true }),
+    false,
     [
       "Nothing was withheld: the post was already gone when the case was decided. No media was delisted, although the decision chose it.",
     ],
   ],
-])("a decision of %s says what it did", (_, given, expected) => {
-  expect(decisionNotes(given).map(([id, values]) => t(id, values))).toEqual(expected);
+  [
+    "a removal that delists the media, reversed by a complaint",
+    decision({ outcome: "removed", withheld: true, delist_media: true }),
+    true,
+    [
+      "A complaint reversed this decision: it no longer applies, and the hub serves the post again if it still exists.",
+      "The decision orders the post's media taken off the platform (delisted). This cannot be undone.",
+    ],
+  ],
+])("a decision of %s says what it did", (_, given, reversed, expected) => {
+  expect(decisionNotes(given, reversed).map(([id, values]) => t(id, values))).toEqual(expected);
+});
+
+test.each<[Party, string[]]>([
+  ["author", ["upheld", "reversed"]],
+  ["reporter", ["upheld"]],
+])("the complaint of the %s can be decided as %j, which the hub takes", (party, expected) => {
+  expect(outcomesFor(party)).toEqual(expected);
+});
+
+test.each<[string, Parameters<typeof complaintBodyOf>, ReturnType<typeof complaintBodyOf>]>([
+  ["nothing chosen and nothing written", [null, ""], { ok: false, fields: ["outcome", "reasons"] }],
+  ["reasons of 2001 characters", ["upheld", "x".repeat(2001)], { ok: false, fields: ["reasons"] }],
+  [
+    "a reversal with reasons",
+    ["reversed", why],
+    { ok: true, body: { outcome: "reversed", reasons: why } },
+  ],
+])("the complaint's body for %s", (_, [outcome, reasons], expected) => {
+  expect(complaintBodyOf(outcome, reasons)).toEqual(expected);
+});
+
+const reversal =
+  "The case's decision no longer applies: the hub serves the post to everyone again at once, with its likes and comments, if it still exists. Images the removal took off the platform stay off. The author reads your reasons.";
+const yours =
+  "You made the case's decision yourself. The hub records that you decide this complaint about it too.";
+const once = "A complaint is decided once: this page cannot change the decision afterwards.";
+
+test.each<[string, NewComplaintDecision["outcome"], Party, boolean, string]>([
+  ["a reversal of the author's complaint", "reversed", "author", false, `${reversal} ${once}`],
+  [
+    "the author's complaint upheld",
+    "upheld",
+    "author",
+    false,
+    `The case's decision stands, and the post's author reads your reasons. ${once}`,
+  ],
+  [
+    "a reporter's complaint upheld",
+    "upheld",
+    "reporter",
+    false,
+    `The case's decision stands, and the person who reported the post reads your reasons. ${once}`,
+  ],
+  [
+    "a reversal by the moderator of the case's decision",
+    "reversed",
+    "author",
+    true,
+    `${reversal} ${yours} ${once}`,
+  ],
+])("the question before %s says what happens", (_, outcome, party, first, expected) => {
+  expect(complaintQuestionOf(t, { outcome, reasons: why }, party, first)).toBe(expected);
+});
+
+test.each<[string, ApiError, Sent<ComplaintField>]>([
+  ["no answer", new ApiNetworkError(false), { kind: "lost" }],
+  ["own timeout, a 503 problem without a code", problem(503, null), { kind: "lost" }],
+  ["complaint_decided", problem(409, "complaint_decided"), { kind: "first" }],
+  [
+    "invalid_decision at /reasons",
+    problem(422, "invalid_decision", "/reasons"),
+    { kind: "field", field: "reasons" },
+  ],
+  [
+    "complaint_not_found",
+    problem(404, "complaint_not_found"),
+    { kind: "refused", refusal: "refusal.other" },
+  ],
+  [
+    "reversal_not_built",
+    problem(422, "reversal_not_built"),
+    { kind: "refused", refusal: "refusal.other" },
+  ],
+  ["not_staff", problem(401, "not_staff"), { kind: "refused", refusal: "refusal.not_staff" }],
+])("the hub's %s means this for the complaint's form", (_, error, expected) => {
+  expect(complaintSentOf(error)).toEqual(expected);
 });

@@ -1,4 +1,5 @@
-// One case: its reports, its decision, and the post it names. Every string
+// One case: its reports, its decision, the post it names, and the
+// complaints against the decision. Every string
 // of the hub's answers is other people's words and, for an illegal report,
 // a name and an email address: this screen shows them as plain text and
 // keeps them in its own state only, which goes with the screen.
@@ -22,6 +23,8 @@ import { View } from "react-native";
 import { useDevice } from "../../device/DeviceProvider";
 import type { Hub } from "../../device/hub";
 import { useText } from "../../i18n";
+import { ComplaintForm } from "../../moderation/ComplaintForm";
+import type { ComplaintDecision, ComplaintView } from "../../moderation/complaint";
 import { DecisionForm } from "../../moderation/DecisionForm";
 import { delistedOf, openImage } from "../../moderation/images";
 import {
@@ -38,6 +41,7 @@ import {
   plain,
   postNotice,
   postParts,
+  reversedOf,
   when,
   wordFor,
 } from "../../moderation/words";
@@ -58,6 +62,8 @@ function CaseScreen({ caseId }: { caseId: string }) {
   const [attempt, setAttempt] = useState(0);
   // Set once this screen's decision stands, or another moderator's stood first.
   const [decided, setDecided] = useState<"here" | "first" | null>(null);
+  // The complaint decided last on this screen, and whether someone decided it first.
+  const [complaintDone, setComplaintDone] = useState<{ id: string; first: boolean } | null>(null);
   const client = step.kind === "signed_in" ? step.client : null;
   useEffect(() => leave(caseId), [leave, caseId]);
   const isClosed = read !== null && typeof read !== "string" && closed(read);
@@ -119,34 +125,83 @@ function CaseScreen({ caseId }: { caseId: string }) {
                     }}
                     onClosedFirst={() => {
                       setDecided("first");
-                      setAttempt(attempt + 1);
+                      setAttempt((n) => n + 1);
                     }}
                   />
                 )
           }
           focusDecision={decided !== null}
+          complaints={read.complaints.map((complaint) => {
+            const id = complaint.complaint_id;
+            const done = complaintDone?.id === id ? complaintDone : null;
+            const decide = (decision: ComplaintDecision) => {
+              // The hub's answer is the complaint's decision: no second read.
+              // From the state as it then is: the answer of another complaint
+              // of this case may have landed since the press.
+              setRead((now) =>
+                now === null || typeof now === "string"
+                  ? now
+                  : {
+                      ...now,
+                      complaints: now.complaints.map((c) =>
+                        c.complaint_id === id ? { ...c, decision } : c,
+                      ),
+                    },
+              );
+              setComplaintDone({ id, first: false });
+              announce("complaint.done");
+            };
+            return (
+              <ComplaintPanel
+                key={id}
+                complaint={complaint}
+                focus={done !== null}
+                first={done?.first === true}
+                form={
+                  read.decision == null || complaint.decision != null
+                    ? null
+                    : (who) => (
+                        <ComplaintForm
+                          client={step.client}
+                          complaint={complaint}
+                          who={who}
+                          firstModerator={read.decision?.staff === step.me.staff}
+                          onDecided={decide}
+                          onFirst={() => {
+                            setComplaintDone({ id, first: true });
+                            setAttempt((n) => n + 1);
+                          }}
+                        />
+                      )
+                }
+              />
+            );
+          })}
         />
       )}
     </>
   );
 }
 
-/** The reports, a closed case's decision, the reported post and, for an open case, the form. */
+/** The reports, a closed case's decision, the reported post, its complaints and, for an open case, the form. */
 function CaseBody({
   view,
   hub,
   form,
   focusDecision,
+  complaints,
 }: {
   view: CaseView;
   hub: Hub;
   /** The form for an open case, given the read of the post it decides on and how many of its images showed. */
   form: ((post: PostRead | null, seen: number) => ReactNode) | null;
   focusDecision: boolean;
+  complaints: readonly ReactNode[];
 }) {
   const t = useText();
   const intl = useIntl();
-  const { read: post, open } = usePost(hub, view);
+  const reversed = reversedOf(view);
+  const { read: post, open } = usePost(hub, view, reversed);
   const decision = view.decision ?? null;
   const delisted = useMemo(() => delistedOf(post, decision), [post, decision]);
   const frames = useImageFrames(open, delisted);
@@ -176,8 +231,16 @@ function CaseBody({
           )}
         </Panel>
       ))}
-      {view.decision != null && <DecisionPanel decision={view.decision} focus={focusDecision} />}
+      {view.decision != null && (
+        <DecisionPanel decision={view.decision} reversed={reversed} focus={focusDecision} />
+      )}
       <ReportedPost view={view} post={post} frames={frames} />
+      {complaints.length > 0 && (
+        <Text variant="title" level={2}>
+          {t("case.complaints")}
+        </Text>
+      )}
+      {complaints}
       {form?.(post, frames.seen)}
     </>
   );
@@ -217,8 +280,19 @@ function Quoted({ label, text }: { label: string; text: string }) {
   );
 }
 
-/** A closed case's decision. `focus` puts focus on its heading, once the decision made here stands. */
-function DecisionPanel({ decision, focus }: { decision: Decision; focus: boolean }) {
+/**
+ * A closed case's decision, which `reversed` says a complaint reversed.
+ * `focus` puts focus on its heading, once the decision made here stands.
+ */
+function DecisionPanel({
+  decision,
+  reversed,
+  focus,
+}: {
+  decision: Decision;
+  reversed: boolean;
+  focus: boolean;
+}) {
   const t = useText();
   const intl = useIntl();
   const heading = useRef<ComponentRef<typeof View>>(null);
@@ -241,7 +315,7 @@ function DecisionPanel({ decision, focus }: { decision: Decision; focus: boolean
         {decision.rule != null && (
           <Text>{t("case.rule", { rule: word(t, "category", decision.rule) })}</Text>
         )}
-        {decisionNotes(decision).map(([id, values]) => (
+        {decisionNotes(decision, reversed).map(([id, values]) => (
           <Text key={id}>{t(id, values)}</Text>
         ))}
         <Quoted label={t("case.explanation")} text={decision.explanation} />
@@ -250,6 +324,55 @@ function DecisionPanel({ decision, focus }: { decision: Decision; focus: boolean
         </Text>
       </Panel>
     </>
+  );
+}
+
+/**
+ * One complaint: who lodged it, when, and their text; then its decision,
+ * or the form that decides it. `focus` puts focus on its heading once it
+ * is decided here, and `first` says someone decided it first.
+ */
+function ComplaintPanel({
+  complaint,
+  focus,
+  first,
+  form,
+}: {
+  complaint: ComplaintView;
+  focus: boolean;
+  first: boolean;
+  /** The form for an open complaint, given which complaint it is in words. */
+  form: ((who: string) => ReactNode) | null;
+}) {
+  const t = useText();
+  const intl = useIntl();
+  const heading = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (focus) webElement(heading.current)?.focus();
+  }, [focus]);
+  const { party, decision } = complaint;
+  const received = when(intl, complaint.received_at);
+  return (
+    <Panel>
+      <View ref={heading} tabIndex={-1}>
+        <Text variant="title" level={3}>
+          {t("complaint.from", { party, received })}
+        </Text>
+      </View>
+      <Quoted label={t("complaint.text")} text={complaint.explanation} />
+      {first && <Notice text={t("complaint.decided_first")} />}
+      {decision != null && (
+        <>
+          <Text>{t("complaint.outcome", { outcome: plain(decision.outcome) })}</Text>
+          <Quoted label={t("complaint.reasons")} text={decision.reasons} />
+          {decision.same_moderator && <Text>{t("complaint.same_moderator")}</Text>}
+          <Text>
+            {t("case.decided", { decided: when(intl, decision.decided_at), staff: decision.staff })}
+          </Text>
+        </>
+      )}
+      {decision == null && form?.(t("complaint.who", { party, received }))}
+    </Panel>
   );
 }
 
@@ -264,9 +387,11 @@ type PostState = { readonly read: PostRead | null; readonly open: Open | null };
  * author's root key is cacheable for hours and its address names the
  * author, and an image's bytes are the moderator's to see and drop.
  */
-function usePost(hub: Hub, view: CaseView): PostState {
+function usePost(hub: Hub, view: CaseView, reversed: boolean): PostState {
   const [state, setState] = useState<PostState>({ read: null, open: null });
   const { post_id: postId, author } = view.content;
+  // A reversal serves the post again, so the screen reads it again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reversed` starts a new read.
   useEffect(() => {
     const abort = new AbortController();
     let viewer: ViewerState | null = null;
@@ -293,7 +418,7 @@ function usePost(hub: Hub, view: CaseView): PostState {
       abort.abort();
       viewer?.dispose();
     };
-  }, [hub, postId, author]);
+  }, [hub, postId, author, reversed]);
   return state;
 }
 
@@ -309,7 +434,8 @@ function ReportedPost({
   const t = useText();
   const theme = useTheme();
   const { author } = view.content;
-  const notice = post === null ? null : postNotice(post, view.decision ?? null);
+  const notice =
+    post === null ? null : postNotice(post, reversedOf(view) ? null : (view.decision ?? null));
   const { texts, unsupported } = postParts(post?.kind === "verified" ? post.post.blocks : []);
   const images = post?.kind === "verified" ? imagesOf(post.post) : [];
   return (
