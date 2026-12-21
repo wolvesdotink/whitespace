@@ -419,6 +419,29 @@ export const operationTable = {
       }
     }
   },
+  "/social/blocks": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/social/blocks/{account}": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/social/followers": {
     "get": {
       "signed": true,
