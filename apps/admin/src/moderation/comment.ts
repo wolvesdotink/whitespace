@@ -23,6 +23,8 @@ export type Found =
   | { readonly kind: "unverified" }
   /** The list ended without it. */
   | { readonly kind: "absent" }
+  /** The hub serves no post with this id, and so none of its comments. */
+  | { readonly kind: "gone" }
   /** `PAGES` pages did not hold it, and the list goes on from `cursor`. */
   | { readonly kind: "further"; readonly cursor: string }
   /** A page could not be read; a retry starts again at `cursor`. */
@@ -30,7 +32,8 @@ export type Found =
 
 /**
  * Reads up to `PAGES` pages from `cursor` with `read`, until one holds the
- * comment `commentId` of the account `writer` (hex) or the list ends.
+ * comment `commentId` of the account `writer` (hex), the list ends or
+ * the hub answers that it serves no such post.
  */
 export async function findComment(
   read: (cursor: string | null) => Promise<CommentPage<PublishedComment>>,
@@ -41,7 +44,13 @@ export async function findComment(
   let at = cursor;
   for (let page = 0; page < PAGES; page += 1) {
     const answer = await read(at);
-    if (!answer.ok) return { kind: "failed", refusal: refusalOf(answer.error), cursor: at };
+    if (!answer.ok) {
+      // No retry changes this answer, so it is not a failure to read.
+      if (answer.error.kind === "problem" && answer.error.is("post_not_found")) {
+        return { kind: "gone" };
+      }
+      return { kind: "failed", refusal: refusalOf(answer.error), cursor: at };
+    }
     const found = answer.comments.find(({ comment }) => comment.commentIdText === commentId);
     if (found !== undefined) {
       return found.comment.accountText === writer

@@ -627,6 +627,7 @@ function ReportedComment({ hub, view }: { hub: Hub; view: CaseView }) {
         )}
         {found?.kind === "unverified" && <Notice text={t("case.comment_unverified")} />}
         {found?.kind === "absent" && <Notice text={t("case.comment_absent")} />}
+        {found?.kind === "gone" && <Notice text={t("case.comment_post_gone")} />}
         {found?.kind === "further" && (
           <>
             <Text>{t("case.comment_further")}</Text>

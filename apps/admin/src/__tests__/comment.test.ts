@@ -1,8 +1,9 @@
 // What the case page says of a reported comment, for each page the post's
 // list answers: found and verified, not verified, not in the list, past
-// the pages one search reads, and a page that could not be read.
+// the pages one search reads, under a post that is gone, and a page that
+// could not be read.
 
-import { ApiNetworkError } from "@whitespace/api-client";
+import { ApiNetworkError, ApiProblem } from "@whitespace/api-client";
 import type { CommentPage, PublishedComment, VerifiedComment } from "@whitespace/crypto";
 import { type Found, findComment, PAGES } from "../moderation/comment";
 
@@ -24,6 +25,21 @@ const page = (
   nextCursor,
 });
 const other = published("03".repeat(33));
+const postGone = new ApiProblem(
+  404,
+  {
+    type: "about:blank",
+    title: null,
+    detail: null,
+    instance: null,
+    pointer: null,
+    block: null,
+    objects: null,
+    code: "post_not_found",
+  },
+  {},
+  new Headers(),
+);
 
 test.each<[string, CommentPage<PublishedComment>[], Found, (string | null)[]]>([
   [
@@ -50,6 +66,12 @@ test.each<[string, CommentPage<PublishedComment>[], Found, (string | null)[]]>([
     Array.from({ length: PAGES }, (_, n) => page([other], `c${n + 1}`)),
     { kind: "further", cursor: `c${PAGES}` },
     Array.from({ length: PAGES }, (_, n) => (n === 0 ? null : `c${n}`)),
+  ],
+  [
+    "under a post the hub no longer serves",
+    [{ ok: false, error: postGone }],
+    { kind: "gone" },
+    [null],
   ],
   [
     "behind a page that could not be read",
