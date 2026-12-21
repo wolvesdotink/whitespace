@@ -1,8 +1,8 @@
-//! The event of the moderation module that the modules serving content
-//! consume.
+//! The events of the moderation module that other modules consume.
 //!
-//! [`PostRemoved`] lives here, like [`PostDeleted`](crate::PostDeleted),
-//! so that the posts module can subscribe to it without depending on the
+//! [`PostRemoved`] and [`ReportDecided`] live here, like
+//! [`PostDeleted`](crate::PostDeleted), so that the posts and
+//! notifications modules can subscribe to them without depending on the
 //! moderation module.
 
 use serde::{Deserialize, Serialize};
@@ -58,6 +58,39 @@ impl Event for PostRemoved {
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `moderation.report_decided`: a moderator decided the case of the report
+/// `report_id` of `reporter`.
+///
+/// The moderation module publishes one for each report of the case that
+/// still names an account, in the transaction that records the decision,
+/// whatever the decision is. It names nothing else of the case: the
+/// reporter reads the decision at `GET /moderation/reports`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportDecided {
+    /// The report id, as 32 lowercase hex digits.
+    pub report_id: String,
+    /// The reporter's account, as 32 lowercase hex digits.
+    pub reporter: String,
+}
+
+impl ReportDecided {
+    /// The report id, or `None` if the payload does not hold one.
+    pub fn report(&self) -> Option<[u8; 16]> {
+        // 16 bytes in 32 hex digits, the form of an account id.
+        crate::usage::parse_account(&self.report_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for ReportDecided {
+    const TOPIC: &'static str = "moderation.report_decided";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.reporter)
             .into_iter()
             .collect()
     }
