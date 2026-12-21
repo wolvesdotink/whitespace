@@ -6,6 +6,7 @@ import type { FetchFunction } from "@whitespace/api-client";
 import type * as Core from "@whitespace/crypto";
 import type { SecretStore } from "@whitespace/crypto";
 import type { ImageDecoder } from "../images/read";
+import type { DeviceSeen } from "../notifications/seen";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
 import type { DeviceOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
@@ -97,6 +98,8 @@ export type SessionEnvironment =
       readonly progress: ProgressStore;
       /** The ids of the stories the signed-in account opened on this device. */
       readonly opened: DeviceOpened;
+      /** The highest notification id the signed-in account was shown on this device. */
+      readonly seen: DeviceSeen;
       readonly hub: HubConfig;
       /** The transport for every hub request, with a timeout. */
       readonly fetch: FetchFunction;

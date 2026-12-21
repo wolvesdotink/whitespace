@@ -3,13 +3,16 @@
 // page sends nothing but its two signed reads; the author lodges a
 // complaint, which the hub holds and staff read; a moderator reverses it,
 // and the page says so with the reasons, offers no complaint and reads no
-// withheld post; another account's page holds no statement.
+// withheld post; another account's page holds no statement. The account
+// page marks the link to the notifications after the removal, the
+// notifications page leads to the statements, and then the mark is gone.
 
 import { loadCrypto, StaffClient, type StaffKey } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { createIntl } from "react-intl";
 import { test as base, expect } from "../fixtures";
+import type { Stack } from "../harness/stack";
 import {
   isolated,
   newProfile,
@@ -21,7 +24,13 @@ import {
   writePost,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
-import { decideComplaint, hubAccountOf, hubPostIds, recordHubRequests } from "../support/hub";
+import {
+  decideComplaint,
+  hubAccountOf,
+  hubPostIds,
+  ownAuthor,
+  recordHubRequests,
+} from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
@@ -36,6 +45,8 @@ const test = base.extend<object, { ownerKey: StaffKey }>({
     async ({ ownerKey }, use) => use({ WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText }),
     { scope: "worker" },
   ],
+  // The notifications module writes a removal's notification in its handler.
+  hubHandlers: [true, { scope: "worker" }],
 });
 
 const BODY = "A post a moderator will remove.";
@@ -51,6 +62,34 @@ function onDay(id: MessageId, seconds: number): string {
 const lodgedOn = (seconds: number) => onDay("statements.complaintLodged", seconds);
 const REVERSAL = "The post quotes the call in order to criticise it, which the law allows.";
 
+/**
+ * Someone reports the post `postId`, and the hub's first owner removes it
+ * as illegal. Returns the case id and the owner's client and signer.
+ */
+async function removeAsOwner(stack: Stack, ownerKey: StaffKey, postId: string) {
+  const crypto = await loadCrypto();
+  const rootKey = Buffer.from(stack.hubRootKey, "base64url");
+  const reporter = await imageAuthor(crypto, { url: stack.hubUrl, rootKey }, newProfile("Rae"));
+  const report = await reporter.client.post("/moderation/reports", {
+    body: { post_id: postId, category: "hate", ground: "guideline", explanation: "Hateful." },
+  });
+  if (!report.ok) throw new Error(report.error.message);
+  if (stack.firstOwner === undefined) throw new Error("the hub enrolled no first owner");
+  const signer = ownerKey.staffSigner({ hubRootKey: rootKey, staffId: stack.firstOwner });
+  const owner = new StaffClient({ baseUrl: stack.hubUrl, signer, allowCleartextSigning: true });
+  const queue = await owner.cases();
+  if (!queue.ok) throw new Error(queue.error.message);
+  const caseId = queue.data.cases.find((open) => open.content.post_id === postId)?.case_id ?? "";
+  const decided = await owner.decide(caseId, {
+    outcome: "removed",
+    ground: "illegal",
+    law: LAW,
+    explanation: EXPLANATION,
+  });
+  if (!decided.ok) throw new Error(decided.error.message);
+  return { caseId, owner, signer };
+}
+
 test("the author reads why a moderator removed their post, with the redress and the post @desktop", async ({
   page,
   newContext,
@@ -64,27 +103,7 @@ test("the author reads why a moderator removed their post, with the redress and 
   const [postId] = await hubPostIds(stack.hubUrl, author);
   if (postId === undefined) throw new Error("the hub holds no post of the author");
 
-  // Someone reports the post, and the first owner removes it.
-  const crypto = await loadCrypto();
-  const rootKey = Buffer.from(stack.hubRootKey, "base64url");
-  const reporter = await imageAuthor(crypto, { url: stack.hubUrl, rootKey }, newProfile("Rae"));
-  const report = await reporter.client.post("/moderation/reports", {
-    body: { post_id: postId, category: "hate", ground: "guideline", explanation: "Hateful." },
-  });
-  if (!report.ok) throw new Error(report.error.message);
-  if (stack.firstOwner === undefined) throw new Error("the hub enrolled no first owner");
-  const signer = ownerKey.staffSigner({ hubRootKey: rootKey, staffId: stack.firstOwner });
-  const owner = new StaffClient({ baseUrl: stack.hubUrl, signer, allowCleartextSigning: true });
-  const queue = await owner.cases();
-  if (!queue.ok) throw new Error(queue.error.message);
-  const caseId = queue.data.cases[0]?.case_id ?? "";
-  const decided = await owner.decide(caseId, {
-    outcome: "removed",
-    ground: "illegal",
-    law: LAW,
-    explanation: EXPLANATION,
-  });
-  if (!decided.ok) throw new Error(decided.error.message);
+  const { caseId, owner, signer } = await removeAsOwner(stack, ownerKey, postId);
 
   // The post is gone from the author's profile.
   await openApp(page, "/profile");
@@ -221,4 +240,54 @@ test("the author reads why a moderator removed their post, with the redress and 
   await openAccount(other.page);
   await other.page.getByRole("button", { name: text("statements.link") }).click();
   await expect(other.page.getByTestId("statements-empty")).toHaveText(text("statements.empty"));
+});
+
+test("the account page marks a notification of a removal until the author opened the notifications @desktop", async ({
+  page,
+  stack,
+  ownerKey,
+}) => {
+  const profile = await signedInAccount(page);
+  await writePost(page, BODY);
+  const account = await hubAccountOf(stack.hubUrl, profile.handle);
+  const [postId] = await hubPostIds(stack.hubUrl, account);
+  if (postId === undefined) throw new Error("the hub holds no post of the author");
+  await removeAsOwner(stack, ownerKey, postId);
+  // The handler writes the notification after the decision commits.
+  const author = await ownAuthor(page, await loadCrypto(), stack);
+  const notifications = async () => {
+    const answer = await author.client.get("/notifications/mine");
+    return answer.ok ? answer.data.notifications.length : answer.error.message;
+  };
+  await expect.poll(notifications).toBe(1);
+
+  const mine = { method: "GET", path: "/notifications/mine", signed: true };
+  const link = (id: MessageId) => page.getByRole("link", { name: text(id), exact: true });
+  await openApp(page, "/profile");
+  const onAccount = recordHubRequests(page);
+  await openAccount(page);
+  await expect(link("notifications.linkNew")).toBeVisible();
+  expect(onAccount).toEqual([mine]);
+
+  const onPage = recordHubRequests(page);
+  await link("notifications.linkNew").click();
+  const entry = page.getByTestId("notification");
+  await expect(entry.getByText(text("notifications.postRemoved"), { exact: true })).toBeVisible();
+  expect(onPage).toEqual([mine]);
+  await expectAccessible(page, "notifications");
+  await walkScreen(page, "notifications");
+  await entry.getByRole("link", { name: text("statements.link") }).click();
+  await expect(page.getByTestId("statement")).toBeVisible();
+
+  // The page moved the remembered id: the hub holds nothing newer.
+  await openApp(page, "/profile");
+  const afterwards = recordHubRequests(page);
+  // The link shows before the hub answers: wait for the answer, then look.
+  const answered = page.waitForResponse((response) =>
+    response.url().endsWith("/notifications/mine?newer_than=1"),
+  );
+  await openAccount(page);
+  await answered;
+  await expect(link("notifications.link")).toBeVisible();
+  expect(afterwards).toEqual([{ ...mine, path: "/notifications/mine?newer_than=1" }]);
 });

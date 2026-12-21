@@ -15,6 +15,7 @@ import {
   type RetryReason,
 } from "@whitespace/crypto";
 import type { ImageRead, PostImage } from "../images/read";
+import { storedSeen } from "../notifications/seen";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
   type AccountApi,
@@ -23,6 +24,7 @@ import {
   type ComplaintReceived,
   constructText,
   isPostId,
+  type Notification,
   type Outcome,
   type OwnComment,
   type OwnComments,
@@ -53,6 +55,7 @@ type Method = Exclude<
   | "abandonPost"
   | "pendingStore"
   | "openedStorage"
+  | "seenStorage"
   | "signComment"
   | "signStory"
   | "storyTime"
@@ -139,6 +142,8 @@ export type World = {
   withheld: Map<string, WithheldPost>;
   /** The own account's reports with their decisions, newest first. */
   reports: OwnReport[];
+  /** The own account's notifications, newest first. */
+  notifications: Notification[];
 };
 
 export function profileOf(
@@ -209,12 +214,16 @@ export function memoryApi(
   options: {
     readonly pageSize?: number;
     readonly photos?: PhotoKit;
-    /** The local storage of the opened stories; a new one in memory by default. */
+    /**
+     * The local storage of the opened stories and the remembered
+     * notification id; a new one in memory by default.
+     */
     readonly storage?: KeyValue;
   } = {},
 ) {
   const pageSize = options.pageSize ?? 20;
   const opened = storedOpened(options.storage ?? memoryStorage());
+  const seen = storedSeen(options.storage ?? memoryStorage());
   const state: World = {
     profiles: world.profiles ?? new Map(),
     posts: world.posts ?? new Map(),
@@ -230,6 +239,7 @@ export function memoryApi(
     statements: world.statements ?? [],
     withheld: world.withheld ?? new Map(),
     reports: world.reports ?? [],
+    notifications: world.notifications ?? [],
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
@@ -330,6 +340,20 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       const { items, nextCursor } = page(state.reports, cursor);
       return { ok: true, value: { reports: items, nextCursor } };
+    },
+    readNotifications: async ({ cursor, newerThan }) => {
+      requests.push(
+        newerThan === null
+          ? "GET /notifications/mine"
+          : `GET /notifications/mine?newer_than=${newerThan}`,
+      );
+      const answer = queued<{ notifications: Notification[]; nextCursor: string | null }>(
+        "readNotifications",
+      );
+      if (answer !== undefined) return answer;
+      const newer = state.notifications.filter((n) => newerThan === null || n.id > newerThan);
+      const { items, nextCursor } = page(newer, cursor);
+      return { ok: true, value: { notifications: items, nextCursor } };
     },
     lodgeComplaint: async (about, explanation) => {
       requests.push("POST /moderation/complaints");
@@ -780,6 +804,7 @@ export function memoryApi(
     },
     pendingStore: () => new MemoryPendingStore(),
     openedStorage: () => opened.of(OWN),
+    seenStorage: () => seen.of(OWN),
     ...(options.photos !== undefined && { photos: options.photos }),
     deletePost: async (postId) => {
       requests.push(`DELETE /posts/${postId}`);

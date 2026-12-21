@@ -1,5 +1,6 @@
 import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -48,6 +49,15 @@ function SignedInDevice({
   // hub first, so the question says so, and closes if that changes while
   // it is open.
   const atStake = useSnapshot(storesFor(state.api).draft).pending !== "none";
+  // One question to the hub each time this page comes to the front, and at
+  // no other time: no timer, no other screen (app README, "Decisions").
+  const mark = storesFor(state.api).newNotifications;
+  const fresh = useSnapshot(mark);
+  useFocusEffect(
+    useCallback(() => {
+      void mark.check();
+    }, [mark]),
+  );
   const { confirming, ask, cancel, trigger } = useConfirmation(atStake);
   const running = state.busy;
   const busy = running !== null;
@@ -119,6 +129,12 @@ function SignedInDevice({
         <Text variant="title" level={2}>
           {intl.formatMessage({ id: "statements.accountTitle" })}
         </Text>
+        <Text>{intl.formatMessage({ id: "notifications.accountBody" })}</Text>
+        <PillButton
+          label={intl.formatMessage({ id: fresh ? "notifications.linkNew" : "notifications.link" })}
+          {...linkTo("/inbox")}
+          disabled={busy}
+        />
         <Text>{intl.formatMessage({ id: "statements.accountBody" })}</Text>
         <PillButton
           label={intl.formatMessage({ id: "statements.link" })}
