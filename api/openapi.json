@@ -376,6 +376,105 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/comments/withheld/{comment_id}": {
+      "get": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Read one of the caller's comments that a moderator removed.",
+        "description": "A comment a moderator's decision withholds answers as a deleted one on\nevery other route, its writer's included. Its writer reads it here, so\nthey can see which comment a statement of reasons at\n`GET /moderation/statements` names, with the case id it names. A\ncomment that is not withheld, one of another account and an id the hub\nnever received get the same 404.",
+        "operationId": "get_withheld",
+        "parameters": [
+          {
+            "name": "comment_id",
+            "in": "path",
+            "description": "The comment id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The withheld comment and the case that withholds it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithheldComment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`comment_not_found`: the caller has no withheld comment with this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/comments/{comment_id}": {
       "get": {
         "tags": [
@@ -645,7 +744,7 @@
           "comments"
         ],
         "summary": "Delete one of the caller's comments.",
-        "description": "The caller deletes one of its own comments, in any state: waiting,\npublished, sent back, held or unreviewable. Idempotent: 204 also when the comment was\ndeleted before. The hub never accepts the comment id again. A comment\nid the hub never received and a comment of another account get the\nsame 404.",
+        "description": "The caller deletes one of its own comments, in any state: waiting,\npublished, sent back, held, unreviewable, hidden or withheld by a\nmoderator. Idempotent: 204 also when the comment was\ndeleted before. The hub never accepts the comment id again. A comment\nid the hub never received and a comment of another account get the\nsame 404.",
         "operationId": "delete_comment",
         "parameters": [
           {
@@ -3134,7 +3233,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer\nshown, and gives what a statement of reasons holds: for a removal the\nground and the law or guideline rule it rests on, and for every\noutcome an explanation for the person who will read it. The hub adds\nthat a report started the case, that a person decided, that the\ndecision reaches the whole platform with no end, who decided and when.\nThe decision closes the case. A removal stops the hub serving the post\non every route from the answer on; the hub keeps the post. A removal of\nillegal content with `delist_media` also delists every object of the\npost's media, for good and for every post that holds the same bytes:\nfrom the answer on the hub issues no grant for them and names them\ndelisted wherever it serves their manifest, and its provider stops\nserving them shortly after, also when the author's account is deleted\nin between. A removal of a post its author or the\naccount deletion removed before still decides the case, and answers\n`withheld` false: nothing is withheld or delisted. Each decision writes\nan entry `case_decide` to the staff log, and one that delists the\nmedia of a post it withheld a second entry, `media_delist`. The same moderator sending the same\ndecision again gets the first, unchanged; any other decision of a\nclosed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer\nshown, and gives what a statement of reasons holds: for a removal the\nground and the law or guideline rule it rests on, and for every\noutcome an explanation for the person who will read it. The hub adds\nthat a report started the case, that a person decided, that the\ndecision reaches the whole platform with no end, who decided and when.\nThe decision closes the case. A removal stops the hub serving the post\nor the comment on every route from the answer on, to anyone but a\ncomment's writer; the hub keeps it. A removal of\nillegal content with `delist_media` also delists every object of the\npost's media, for good and for every post that holds the same bytes:\nfrom the answer on the hub issues no grant for them and names them\ndelisted wherever it serves their manifest, and its provider stops\nserving them shortly after, also when the author's account is deleted\nin between. A comment has no media, and `delist_media` on its case is\nrefused. A removal of content its author or the\naccount deletion removed before still decides the case, and answers\n`withheld` false: nothing is withheld or delisted. Each decision writes\nan entry `case_decide` to the staff log, and one that delists the\nmedia of a post it withheld a second entry, `media_delist`. The same moderator sending the same\ndecision again gets the first, unchanged; any other decision of a\nclosed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -3229,7 +3328,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content. `removal_not_built`: a removal of a comment, which this version cannot make; nothing changes.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3543,7 +3642,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed. `removal_not_built`: `reversed` on a reporter's complaint against no action on a comment, which would remove the comment; nothing changes.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; the writer's complaint against the removal of a comment, which would lift its withholding; a reporter's complaint against no action while another case's removal of the post stands, or once the removal an earlier complaint made on the same decision was reversed. `removal_not_built`: `reversed` on a reporter's complaint against no action on a comment, which would remove the comment; nothing changes.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3762,7 +3861,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content.",
-        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post. A statement says\nwhich post, what was decided, how far it reaches and until when, when,\nwhat started the case and that a person decided, the ground with the\nlaw or the guideline rule, the moderator's explanation, whether the\npost's media was delisted, and whether the platform takes a complaint\nabout it. It never says who reported, how often, or what a report\nsaid, and never names the moderator. A decision of no action is not\nlisted. Reading writes nothing. Pass `cursor` from the last page for\nthe next.",
+        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post or a comment, the\nstatements about comments in a list of their own. A statement says\nwhich post or comment, what was decided, how far it reaches and until when, when,\nwhat started the case and that a person decided, the ground with the\nlaw or the guideline rule, the moderator's explanation, whether the\npost's media was delisted, and whether the platform takes a complaint\nabout it. It never says who reported, how often, or what a report\nsaid, and never names the moderator. A decision of no action is not\nlisted. Reading writes nothing. Pass `cursor` from the last page for\nthe next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -10400,7 +10499,7 @@
           },
           "media_delisted": {
             "type": "boolean",
-            "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again."
+            "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again. Always false for a comment, which\nhas no media."
           },
           "outcome": {
             "$ref": "#/components/schemas/Outcome",
@@ -10439,9 +10538,17 @@
         "type": "object",
         "description": "A page of the caller's statements.",
         "required": [
-          "statements"
+          "statements",
+          "comment_statements"
         ],
         "properties": {
+          "comment_statements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Statement"
+            },
+            "description": "The statements about comments, newest first, each with a `content`\nof kind `comment`. Apart from `statements`, so that a client that\nknows only statements about posts shows none of them as one about a\npost. The two lists together hold at most 50, and the cursor follows\nthe last of both."
+          },
           "next_cursor": {
             "type": [
               "string",
@@ -10454,7 +10561,7 @@
             "items": {
               "$ref": "#/components/schemas/Statement"
             },
-            "description": "Newest first. At most 50."
+            "description": "The statements about posts, newest first."
           }
         }
       },
@@ -10608,6 +10715,48 @@
               "null"
             ],
             "description": "The `before` of the next page, or null on the last page."
+          }
+        }
+      },
+      "WithheldComment": {
+        "type": "object",
+        "description": "One of the caller's comments that a moderator removed, as only its\nwriter reads it.",
+        "required": [
+          "comment_id",
+          "post_id",
+          "case_id",
+          "received_at",
+          "published_at",
+          "comment"
+        ],
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "The case whose decision withholds the comment, 32 lowercase hex\ndigits: the `case_id` of its statement of reasons at\n`GET /moderation/statements`."
+          },
+          "comment": {
+            "type": "string",
+            "description": "The comment envelope, in base64url without padding."
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "The comment id, 66 lowercase hex digits."
+          },
+          "post_id": {
+            "type": "string",
+            "description": "The post the comment answers, 66 lowercase hex digits."
+          },
+          "published_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub published the comment, in seconds since the Unix\nepoch.",
+            "minimum": 0
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received the comment, by the hub clock, in seconds\nsince the Unix epoch.",
+            "minimum": 0
           }
         }
       },
