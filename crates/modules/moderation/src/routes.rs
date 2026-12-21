@@ -7,11 +7,16 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AppState, LimitClass, Problem, SignedRequest, StaffRequest, limited, require};
+use ws_core::{
+    AppState, CommentStanding, LimitClass, LookupError, Problem, SignedRequest, StaffRequest,
+    limited, require,
+};
 use ws_protocol::ContentId;
 
 use crate::error::{Code, Failure};
@@ -48,6 +53,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Report, routes!(post_report)))
         .routes(limited(LimitClass::Staff, routes!(list_cases)))
         .routes(limited(LimitClass::Staff, routes!(get_case)))
+        .routes(limited(LimitClass::Staff, routes!(get_case_comment)))
         .routes(limited(LimitClass::Staff, routes!(decide_case)))
         .routes(limited(LimitClass::AccountRead, routes!(list_statements)))
         .routes(limited(LimitClass::AccountRead, routes!(list_own_reports)))
@@ -111,7 +117,7 @@ pub struct ContentRef {
     pub author: String,
     /// The post id, 66 lowercase hex digits: the post, or the post the
     /// comment stands under. Read the post through `GET /posts/{post_id}`
-    /// and its comments through `GET /comments/by-post/{post_id}`.
+    /// and the comment through `GET /moderation/cases/{case_id}/comment`.
     pub post_id: String,
     /// For a comment only: the comment id, 66 lowercase hex digits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -171,6 +177,58 @@ pub struct ReportView {
     /// For an `illegal` report outside `child_sexual_abuse`, the name and
     /// email address the reporter gave; otherwise null.
     pub contact: Option<Contact>,
+}
+
+/// Who the comment a case names is served to now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CaseCommentState {
+    /// To everyone, in the post's list.
+    Published,
+    /// Hidden by the post's author: to the writer and the post's author.
+    Hidden,
+    /// Withheld by a moderator's removal: to the writer, and to a
+    /// moderator through the case.
+    Withheld,
+    /// To nobody: the writer deleted it, or it went with its post or an
+    /// account, the writer's from the moment of its deletion. The answer
+    /// holds none of its text.
+    Gone,
+}
+
+/// The key directory's answers a moderator needs to verify the comment,
+/// as the post's list serves them (section 9 of
+/// docs/protocol/comments.md).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct CaseCommentDirectory {
+    /// The key standing envelopes (structure type 49) of the device key
+    /// that signed the comment, in base64url without padding.
+    pub key_standings: Vec<String>,
+    /// The hub key certificate envelopes (structure type 48) of the hub
+    /// media key that signed the record and of the hub directory key, in
+    /// base64url without padding.
+    pub hub_key_certificates: Vec<String>,
+}
+
+/// The comment a case names, as the hub holds it now. The hub does not
+/// vouch for the text: a client verifies the signature as for the post's
+/// list.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseComment {
+    /// The comment's writer, the `author` of the case, 32 lowercase hex
+    /// digits.
+    pub writer: String,
+    /// Who the comment is served to now.
+    pub state: CaseCommentState,
+    /// The comment envelope in base64url without padding, null when gone.
+    pub comment: Option<String>,
+    /// The comment record in base64url without padding, null when gone.
+    pub record: Option<String>,
+    /// Hub data, outside every signature: when the hub published the
+    /// comment, in seconds since the Unix epoch, null when gone.
+    pub published_at: Option<u64>,
+    /// The directory answers to verify the comment, empty when gone.
+    pub directory: CaseCommentDirectory,
 }
 
 /// A case with its reports.
@@ -994,6 +1052,98 @@ async fn get_case(
                 decision: complaint.decided.map(complaint_decision_view),
             })
             .collect(),
+    }))
+}
+
+/// The comment a case names. Requires `moderate`.
+///
+/// The comment as the hub holds it now, published, hidden by the post's
+/// author or withheld by a removal, with its signed bytes and the
+/// directory answers to verify them as for the post's list, or `gone`
+/// with no text. Every read writes an entry `case_read` to the staff log
+/// before it answers.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/comment",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The comment.", body = CaseComment),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `comment_not_found`: the case names a post.", body = Problem, content_type = PROBLEM),
+        (status = 503, description = "`hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+async fn get_case_comment(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CaseComment>, Failure> {
+    let case_id = case_id_of(case_id)?;
+    let log = wired(state.staff_log(), "the app has no staff log")?;
+    let comments = wired(
+        state.published_comments(),
+        "the app has no published comments",
+    )?;
+    let standing = wired(state.account_standing(), "the app has no account standing")?;
+    let (writer, held) = store::read_case_comment(
+        state.pool(),
+        log,
+        comments,
+        standing,
+        staff.caller(),
+        case_id,
+    )
+    .await?;
+    let writer = hex(writer.as_bytes());
+    let base64 = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
+    let Some(held) = held else {
+        return Ok(Json(CaseComment {
+            writer,
+            state: CaseCommentState::Gone,
+            comment: None,
+            record: None,
+            published_at: None,
+            directory: CaseCommentDirectory::default(),
+        }));
+    };
+    let hub = wired(
+        state.hub_directory(),
+        "the app has no key directory that signs",
+    )?;
+    let answers = hub
+        .answers(&state, &[held.signer_key_id], &[held.media_key_id])
+        .await
+        .map_err(|error| match error {
+            LookupError::Busy => Failure::Busy,
+            LookupError::HubKeyUnusable(_) => Failure::Problem(
+                Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+                    .with_code(ws_core::HUB_KEY_UNUSABLE)
+                    .with_detail("The directory cannot answer with its keys now."),
+            ),
+            LookupError::Database(_) | LookupError::Internal(_) => Failure::from(error),
+        })?;
+    Ok(Json(CaseComment {
+        writer,
+        state: match held.standing {
+            CommentStanding::Published => CaseCommentState::Published,
+            CommentStanding::Hidden => CaseCommentState::Hidden,
+            CommentStanding::Withheld => CaseCommentState::Withheld,
+        },
+        comment: Some(base64(&held.envelope)),
+        record: Some(base64(&held.record)),
+        published_at: Some(held.published_at.as_secs()),
+        directory: CaseCommentDirectory {
+            key_standings: answers.key_standings.iter().map(|b| base64(b)).collect(),
+            hub_key_certificates: answers
+                .hub_key_certificates
+                .iter()
+                .map(|b| base64(b))
+                .collect(),
+        },
     }))
 }
 

@@ -29,7 +29,8 @@
 //! - [`PublishedComments`]: whether a comment id names a published
 //!   comment, who wrote it and under which post, from the comments module,
 //!   which also withholds a comment for a moderation decision through it,
-//!   and lifts that again on a reversal.
+//!   lifts that again on a reversal, and gives a moderator the comment a
+//!   case names.
 //! - [`HubDirectory`]: the signed answers of the key directory
 //!   (`docs/protocol/directory.md`), from the directory module. Unlike the
 //!   others it runs its own transactions, see its docs.
@@ -540,6 +541,37 @@ pub struct CommentOf {
     pub post_id: ContentId,
 }
 
+/// Who a comment the hub published is served to now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommentStanding {
+    /// To everyone, in the post's list.
+    Published,
+    /// Hidden by the post's author: to the writer and the post's author.
+    Hidden,
+    /// Withheld by a moderator's removal: to the writer, and to a
+    /// moderator through the case that names it.
+    Withheld,
+}
+
+/// A comment the hub published and still holds, as
+/// [`PublishedComments::held_comment`] answers it: its bytes as the post's
+/// list serves them, and the keys a viewer needs directory answers for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldComment {
+    /// Who the comment is served to now.
+    pub standing: CommentStanding,
+    /// The comment envelope, as received.
+    pub envelope: Vec<u8>,
+    /// The comment record the hub media key signed.
+    pub record: Vec<u8>,
+    /// The device key that signed the envelope.
+    pub signer_key_id: KeyId,
+    /// The hub media key that signed the record.
+    pub media_key_id: KeyId,
+    /// When the hub published the comment, by the hub clock.
+    pub published_at: UnixTime,
+}
+
 /// The comments the hub published, for modules that keep records about a
 /// comment, such as the reports of the moderation module: whether a
 /// comment id names a comment in the state `published`, who wrote it and
@@ -562,6 +594,17 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<CommentOf>>;
+
+    /// `comment_id` in any state it can reach once published: published,
+    /// hidden or withheld, for a moderator who reads the case that names
+    /// it. `None` when the hub holds no such comment: its writer deleted
+    /// it, it went with its post or an account, or it was never published,
+    /// so no caller reads a comment the writer alone has seen.
+    fn held_comment<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<HeldComment>>;
 
     /// Withholds `comment_id` for the moderation decision of the case
     /// `case_id`, on the caller's transaction: once it commits, no route

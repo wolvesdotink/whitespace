@@ -10,32 +10,13 @@ mod common;
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::comments::{comment, comment_id, review, send};
-use common::devices::{Device, Setup, hex, now, request};
+use common::comments::{comment, comment_id, publish, review, send};
+use common::devices::{Device, Setup, hex, now};
 use common::get;
 use common::hub::{Viewer, list};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_protocol::ContentId;
-use ws_protocol::post::{Block, Post, TextBlock};
-
-async fn publish(setup: &Setup, device: &Device, text: &str) -> String {
-    let block = Block::Text(TextBlock::new(text).unwrap_or_else(|err| panic!("{err}")));
-    let envelope = Post::new(device.account, now(), None, vec![block])
-        .and_then(|post| post.sign(&device.key))
-        .unwrap_or_else(|err| panic!("{err}"))
-        .as_bytes()
-        .to_vec();
-    let id = ContentId::of(&envelope).to_text();
-    let path = format!("/posts/{id}");
-    let body = json!({ "post": URL_SAFE_NO_PAD.encode(&envelope) }).to_string();
-    let signature = setup.sign(device, device.account, "PUT", &path, &body);
-    let reply = setup
-        .send(request("PUT", &path, body, Some(&signature)))
-        .await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
-    id
-}
 
 /// A viewer that learned the hub keys and pinned `writer`'s root key.
 async fn viewer(setup: &Setup, writer: &Device) -> Viewer {

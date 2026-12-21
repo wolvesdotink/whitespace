@@ -3227,6 +3227,105 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/moderation/cases/{case_id}/comment": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The comment a case names. Requires `moderate`.",
+        "description": "The comment as the hub holds it now, published, hidden by the post's\nauthor or withheld by a removal, with its signed bytes and the\ndirectory answers to verify them as for the post's list, or `gone`\nwith no text. Every read writes an entry `case_read` to the staff log\nbefore it answers.",
+        "operationId": "get_case_comment",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "description": "The case id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The comment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseComment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the case id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`case_not_found`: no case has this id. `comment_not_found`: the case names a post.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/moderation/cases/{case_id}/decision": {
       "post": {
         "tags": [
@@ -7434,6 +7533,86 @@
           }
         }
       },
+      "CaseComment": {
+        "type": "object",
+        "description": "The comment a case names, as the hub holds it now. The hub does not\nvouch for the text: a client verifies the signature as for the post's\nlist.",
+        "required": [
+          "writer",
+          "state",
+          "directory"
+        ],
+        "properties": {
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The comment envelope in base64url without padding, null when gone."
+          },
+          "directory": {
+            "$ref": "#/components/schemas/CaseCommentDirectory",
+            "description": "The directory answers to verify the comment, empty when gone."
+          },
+          "published_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Hub data, outside every signature: when the hub published the\ncomment, in seconds since the Unix epoch, null when gone.",
+            "minimum": 0
+          },
+          "record": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The comment record in base64url without padding, null when gone."
+          },
+          "state": {
+            "$ref": "#/components/schemas/CaseCommentState",
+            "description": "Who the comment is served to now."
+          },
+          "writer": {
+            "type": "string",
+            "description": "The comment's writer, the `author` of the case, 32 lowercase hex\ndigits."
+          }
+        }
+      },
+      "CaseCommentDirectory": {
+        "type": "object",
+        "description": "The key directory's answers a moderator needs to verify the comment,\nas the post's list serves them (section 9 of\ndocs/protocol/comments.md).",
+        "required": [
+          "key_standings",
+          "hub_key_certificates"
+        ],
+        "properties": {
+          "hub_key_certificates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The hub key certificate envelopes (structure type 48) of the hub\nmedia key that signed the record and of the hub directory key, in\nbase64url without padding."
+          },
+          "key_standings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The key standing envelopes (structure type 49) of the device key\nthat signed the comment, in base64url without padding."
+          }
+        }
+      },
+      "CaseCommentState": {
+        "type": "string",
+        "description": "Who the comment a case names is served to now.",
+        "enum": [
+          "published",
+          "hidden",
+          "withheld",
+          "gone"
+        ]
+      },
       "CaseList": {
         "type": "object",
         "description": "A page of the queue.",
@@ -7962,7 +8141,7 @@
           },
           "post_id": {
             "type": "string",
-            "description": "The post id, 66 lowercase hex digits: the post, or the post the\ncomment stands under. Read the post through `GET /posts/{post_id}`\nand its comments through `GET /comments/by-post/{post_id}`."
+            "description": "The post id, 66 lowercase hex digits: the post, or the post the\ncomment stands under. Read the post through `GET /posts/{post_id}`\nand the comment through `GET /moderation/cases/{case_id}/comment`."
           }
         }
       },
