@@ -12,12 +12,15 @@ export type CaseView = components["schemas"]["CaseView"];
 export type Decision = components["schemas"]["DecisionView"];
 export type ContentRef = components["schemas"]["ContentRef"];
 
+/** What a case names, of the kinds this version can show. */
+export type Kind = "post" | "comment";
+
 /**
  * What a case names, or `null` for a kind this version does not know, and
  * for a comment without its id. The kind is read as a string, see
  * `wordFor`: a later hub may add kinds.
  */
-export function kindOf(content: ContentRef): "post" | "comment" | null {
+export function kindOf(content: ContentRef): Kind | null {
   const kind: string = content.kind;
   if (kind === "post") return kind;
   return kind === "comment" && content.comment_id != null ? kind : null;
@@ -74,7 +77,7 @@ export function postNotice(
     case "verified":
       return null;
     case "not_found":
-      return notServed(outcomeOf(decision), reversed);
+      return NOT_SERVED.post[notServed(decision, reversed)];
     case "unverified":
       return "case.post_unverified";
     case "failed":
@@ -82,10 +85,41 @@ export function postNotice(
   }
 }
 
-function notServed(outcome: string | null, reversed: boolean): AdminMessageId {
-  if (outcome === "removed" && !reversed) return "case.post_withheld";
-  if (outcome === "no_action" && reversed) return "case.post_removed";
-  return "case.post_not_found";
+/**
+ * The sentence for a comment the post's list does not hold. The list
+ * leaves a withheld comment out as it leaves out a deleted or hidden one,
+ * and this version does not use the hub's staff read of a case's comment
+ * yet, so the page cannot show one; only the case's decision tells the
+ * causes apart.
+ */
+export function commentAbsent(decision: Decision | null, reversed: boolean): AdminMessageId {
+  return NOT_SERVED.comment[notServed(decision, reversed)];
+}
+
+const NOT_SERVED = {
+  post: {
+    withheld: "case.post_withheld",
+    removed: "case.post_removed",
+    other: "case.post_not_found",
+  },
+  comment: {
+    withheld: "case.comment_withheld",
+    removed: "case.comment_removed",
+    other: "case.comment_absent",
+  },
+} as const satisfies Record<Kind, Record<string, AdminMessageId>>;
+
+/**
+ * Why the hub does not serve the content, as far as the case tells:
+ * withheld by this case's removal, which withheld something and stands;
+ * removed by the removal a complaint's reversal of no action made; or
+ * for a reason the case does not tell.
+ */
+function notServed(decision: Decision | null, reversed: boolean): "withheld" | "removed" | "other" {
+  const outcome = outcomeOf(decision);
+  if (outcome === "removed" && decision?.withheld === true && !reversed) return "withheld";
+  if (outcome === "no_action" && reversed) return "removed";
+  return "other";
 }
 
 /** Whether a complaint reversed the case's decision. */
@@ -94,25 +128,32 @@ export function reversedOf(view: CaseView): boolean {
 }
 
 /**
- * What a decision did beyond what the moderator gave: for no action, that
- * a complaint reversed it with a removal (`reversed`); for a removal, that
- * it withholds the post, or that a complaint reversed it, and that it
- * orders its media delisted, which a reversal leaves; or, for a removal of
- * a post already gone (`withheld` false), that it withheld and delisted
- * nothing, whatever it chose.
+ * What a decision did beyond what the moderator gave, on content of
+ * `kind`: for no action, that a complaint reversed it with a removal
+ * (`reversed`); for a removal, that it withholds the content, or that a
+ * complaint reversed it, and that it orders a post's media delisted,
+ * which a reversal leaves; or, for a removal of content already gone
+ * (`withheld` false), that it withheld and delisted nothing, whatever it
+ * chose.
  */
 export function decisionNotes(
   decision: Decision,
   reversed: boolean,
-): readonly (readonly [AdminMessageId, Record<string, string>?])[] {
+  kind: Kind,
+): readonly (readonly [AdminMessageId, Record<string, string>])[] {
   const outcome = outcomeOf(decision);
-  if (outcome === "no_action") return reversed ? [["case.reversed_no_action"]] : [];
+  if (outcome === "no_action") return reversed ? [["case.reversed_no_action", { kind }]] : [];
   if (outcome !== "removed") return [];
   if (!decision.withheld) {
-    return [["case.not_withheld", { delist: decision.delist_media ? "yes" : "no" }]];
+    return [["case.not_withheld", { kind, delist: decision.delist_media ? "yes" : "no" }]];
   }
   const withheld: AdminMessageId = reversed ? "case.reversed" : "case.withheld";
-  return decision.delist_media ? [[withheld], ["case.delist_media"]] : [[withheld]];
+  return decision.delist_media
+    ? [
+        [withheld, { kind }],
+        ["case.delist_media", { kind }],
+      ]
+    : [[withheld, { kind }]];
 }
 
 function outcomeOf(decision: Decision | null): string | null {
