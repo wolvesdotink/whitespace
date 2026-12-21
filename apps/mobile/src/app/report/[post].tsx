@@ -13,7 +13,9 @@ export default function ReportRoute() {
   const params = useLocalSearchParams<{ post: string; comment?: string }>();
   if (api === null) return null;
   const post = Array.isArray(params.post) ? (params.post[0] ?? "") : params.post;
-  const comment = Array.isArray(params.comment) ? params.comment[0] : params.comment;
+  // A comment given twice names no one comment: the empty id reports
+  // nothing and closes the form, and never falls back to the post.
+  const comment = Array.isArray(params.comment) ? "" : params.comment;
   const subject: Subject =
     comment === undefined ? { kind: "post", post } : { kind: "comment", post, comment };
   return <ReportScreen key={`${post}:${comment ?? ""}`} api={api} subject={subject} />;
