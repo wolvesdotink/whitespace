@@ -1,8 +1,10 @@
 //! The client against a stub API on 127.0.0.1, over real TCP: what a list
-//! of servers holds, what a reboot answers, what a read of a reboot
-//! answers, what each failure gives, and where the token goes.
+//! of servers holds, what a list of volumes holds, what a reboot answers,
+//! what a read of a reboot answers, what each failure gives, and where the
+//! token goes.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -11,7 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use ws_hetzner::{
     Action, ActionStatus, Error, Hetzner, Location, MAX_ACTION_LEN, MAX_CODE_LEN, MAX_PAGE_LEN,
-    MAX_PAGES, Reboot, Server, ServerType, Status, Token,
+    MAX_PAGES, Reboot, Server, ServerType, Status, Token, Volume, VolumeStatus,
 };
 
 const SECRET: &str = "made-up-token-0123456789";
@@ -62,6 +64,38 @@ fn recorded(change: impl FnOnce(&mut Value)) -> Value {
 fn page(page: u32, next: Option<u32>, total: Option<u64>, servers: Vec<Value>) -> Vec<u8> {
     let body = json!({
         "servers": servers,
+        "meta": { "pagination": {
+            "page": page, "per_page": 50, "previous_page": null,
+            "next_page": next, "last_page": null, "total_entries": total,
+        }},
+    });
+    answer(
+        200,
+        "content-type: application/json\r\n",
+        body.to_string().as_bytes(),
+    )
+}
+
+/// The recorded volume, with `change` applied.
+fn recorded_volume(change: impl FnOnce(&mut Value)) -> Value {
+    let mut vol = json!({
+        "id": 100, "name": "example-database-data", "status": "available",
+        "size": 50, "created": "2026-11-02T09:30:00+00:00",
+        "server": 4711,
+        "assignee": {"id": 4711, "type": "server"},
+        "location": {"name": "fsn1", "country": "DE"},
+        "linux_device": "/dev/disk/by-id/scsi-0HC_Volume_100",
+        "protection": {"delete": true},
+        "labels": {"service": "example", "role": "database"},
+        "format": "ext4"
+    });
+    change(&mut vol);
+    vol
+}
+
+fn volume_page(page: u32, next: Option<u32>, total: Option<u64>, volumes: Vec<Value>) -> Vec<u8> {
+    let body = json!({
+        "volumes": volumes,
         "meta": { "pagination": {
             "page": page, "per_page": 50, "previous_page": null,
             "next_page": next, "last_page": null, "total_entries": total,
@@ -137,6 +171,70 @@ async fn two_pages_become_one_list_in_order_whatever_else_they_hold() {
             "{head}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_volume_holds_its_fields_and_reads_assignee_not_server() {
+    let attached = recorded_volume(|_| {});
+    let detached = recorded_volume(|v| {
+        v["id"] = json!(101);
+        v["name"] = json!("detached");
+        v["status"] = json!("creating");
+        v["assignee"] = Value::Null;
+        v["server"] = Value::Null;
+        v["protection"] = json!({"delete": false});
+        v["labels"] = json!({});
+    });
+    let non_server_assignee = recorded_volume(|v| {
+        v["id"] = json!(102);
+        v["name"] = json!("other-assignee");
+        v["assignee"] = json!({"id": 999, "type": "load_balancer"});
+        v["server"] = json!(999);
+    });
+    let unknown_status = recorded_volume(|v| {
+        v["id"] = json!(103);
+        v["name"] = json!("future-status");
+        v["status"] = json!("resizing");
+    });
+    let (base, _served) = stub(vec![volume_page(
+        1,
+        None,
+        Some(4),
+        vec![attached, detached, non_server_assignee, unknown_status],
+    )])
+    .await;
+
+    let volumes = client(&base).volumes().await.unwrap();
+
+    assert_eq!(volumes.len(), 4);
+    assert_eq!(
+        volumes[0],
+        Volume {
+            id: NonZeroU64::new(100).unwrap(),
+            name: "example-database-data".to_owned(),
+            status: VolumeStatus::Available,
+            size_gb: 50,
+            location: Location {
+                name: "fsn1".to_owned(),
+                country: "DE".to_owned(),
+            },
+            created: datetime!(2026-11-02 09:30 UTC),
+            server: Some(NonZeroU64::new(4711).unwrap()),
+            protection_delete: true,
+            labels: BTreeMap::from([
+                ("role".to_owned(), "database".to_owned()),
+                ("service".to_owned(), "example".to_owned()),
+            ]),
+        }
+    );
+    assert_eq!(volumes[1].server, None, "detached");
+    assert!(!volumes[1].protection_delete, "not protected");
+    assert_eq!(volumes[1].status, VolumeStatus::Creating);
+    assert_eq!(
+        volumes[2].server, None,
+        "a non-server assignee is treated as not attached"
+    );
+    assert_eq!(volumes[3].status, VolumeStatus::Unrecognised);
 }
 
 /// How a stub fails the client.
@@ -322,6 +420,67 @@ fn each_failure_has_its_error() {
             };
             client(&base).servers().await
         });
+        assert_eq!(got, Err(expected), "{label}");
+    }
+}
+
+#[tokio::test]
+async fn volumes_share_the_paging_errors_of_servers() {
+    let vol_id = |id: u64| recorded_volume(|v| v["id"] = json!(id));
+    let vol_page = |change: fn(&mut Value)| {
+        vec![volume_page(1, None, Some(1), vec![recorded_volume(change)])]
+    };
+    let vol_endless: Vec<_> = (1..=MAX_PAGES)
+        .map(|n| volume_page(n, Some(n + 1), None, vec![vol_id(n.into())]))
+        .collect();
+    let cases: Vec<(&str, Vec<Vec<u8>>, Error)> = vec![
+        (
+            "pages without end (volumes)",
+            vol_endless,
+            Error::TooManyPages,
+        ),
+        (
+            "total changes between pages (volumes)",
+            vec![
+                volume_page(1, Some(2), Some(3), vec![vol_id(1)]),
+                volume_page(2, None, Some(2), vec![vol_id(3)]),
+            ],
+            Error::Changed,
+        ),
+        (
+            "ids out of order on one page (volumes)",
+            vec![volume_page(
+                1,
+                None,
+                Some(2),
+                vec![vol_id(2), vol_id(1)],
+            )],
+            Error::Malformed,
+        ),
+        (
+            "size zero",
+            vol_page(|v| v["size"] = json!(0)),
+            Error::Malformed,
+        ),
+        (
+            "size too large",
+            vol_page(|v| v["size"] = json!(1u64 << 40)),
+            Error::Malformed,
+        ),
+        (
+            "id zero (volume)",
+            vol_page(|v| v["id"] = json!(0)),
+            Error::Malformed,
+        ),
+        (
+            "bad time (volume)",
+            vol_page(|v| v["created"] = json!("yesterday")),
+            Error::Malformed,
+        ),
+    ];
+    for (label, answers, expected) in cases {
+        let (base, _served) = stub(answers).await;
+        let got = client(&base).volumes().await;
         assert_eq!(got, Err(expected), "{label}");
     }
 }

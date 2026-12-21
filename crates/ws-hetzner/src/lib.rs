@@ -1,13 +1,15 @@
-//! [`Hetzner`]: reads which servers a Hetzner Cloud project has, through
-//! `GET /v1/servers` of the Cloud API, and answers them as [`Server`]s; and
-//! asks the provider to reboot one server gracefully, through
+//! [`Hetzner`]: reads which servers and volumes a Hetzner Cloud project
+//! has, through `GET /v1/servers` and `GET /v1/volumes` of the Cloud API,
+//! and answers them as [`Server`]s and [`Volume`]s; and asks the provider
+//! to reboot one server gracefully, through
 //! `POST /v1/servers/{id}/actions/reboot`, and answers the [`Action`]; and
 //! reads such a reboot again by its action's id, through
 //! `GET /v1/actions/{id}`, and answers the [`Reboot`].
 //!
 //! # What leaves the service
 //!
-//! One `GET {base}/servers?sort=id:asc&page={n}&per_page=50` per page,
+//! One `GET {base}/servers?sort=id:asc&page={n}&per_page=50` or
+//! `GET {base}/volumes?sort=id:asc&page={n}&per_page=50` per page,
 //! one `POST {base}/servers/{id}/actions/reboot` without a body, or one
 //! `GET {base}/actions/{id}`, on a new connection, with the [`Token`] in the `Authorization` header and nothing
 //! else of ours. The client follows no redirect, so the token reaches only
@@ -110,6 +112,9 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_CORES: u16 = 1024;
 const MAX_MEMORY_GB: f64 = 65_536.0;
 const MAX_DISK_GB: u32 = 1_000_000;
+
+/// Far above the largest volume the provider sells (10 TB = 10240 GB).
+const MAX_VOLUME_SIZE_GB: u32 = 1_000_000;
 
 /// The API token of a Hetzner Cloud project. It never prints: its `Debug`
 /// says `Token(<redacted>)`, and it has no `Display`.
@@ -327,7 +332,47 @@ pub struct Location {
     pub country: String,
 }
 
-/// Reads the servers of one project, reboots them, and reads a reboot again.
+/// A volume of the project, as an operator needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Volume {
+    /// The provider's id of the volume.
+    pub id: NonZeroU64,
+    /// Its name, unique in the project.
+    pub name: String,
+    /// What it is doing.
+    pub status: VolumeStatus,
+    /// Size in GB.
+    pub size_gb: u32,
+    /// Where it is.
+    pub location: Location,
+    /// When it was created.
+    pub created: OffsetDateTime,
+    /// The server it is attached to, if it is attached to one. Read from
+    /// `assignee` where the type is `server`. An assignee of another type
+    /// is treated as not attached: the volume is attached to a resource
+    /// the code does not model. The deprecated `server` field is not read.
+    pub server: Option<NonZeroU64>,
+    /// Whether the provider refuses to delete it.
+    pub protection_delete: bool,
+    /// Its labels. `infra/servers.tf` sets `service` and `role` on the
+    /// volume it declares.
+    pub labels: BTreeMap<String, String>,
+}
+
+/// The status of a volume, by the API's list, and one for a status this
+/// version does not know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolumeStatus {
+    /// `available`.
+    Available,
+    /// `creating`.
+    Creating,
+    /// A status the API reference did not list when this version was made.
+    Unrecognised,
+}
+
+/// Reads the servers and volumes of one project, reboots a server, and
+/// reads a reboot again.
 pub struct Hetzner {
     /// The host to connect to, an IPv6 address without brackets.
     host: String,
@@ -421,17 +466,65 @@ impl Hetzner {
     /// An [`Error`] if any page fails or the pages do not fit together; no
     /// part of a list is returned.
     pub async fn servers(&self) -> Result<Vec<Server>, Error> {
+        let prefix = &self.prefix;
+        self.paged(
+            |page| {
+                format!("{prefix}/servers?sort=id:asc&page={page}&per_page={PER_PAGE}")
+            },
+            parse_servers_page,
+            |s| s.id,
+        )
+        .await
+    }
+
+    /// The volumes of the project, by rising id, page by page.
+    ///
+    /// The paging care is the same as for [`Hetzner::servers`]: ids rise
+    /// across pages, the total stays the same, and a list that fails
+    /// either check is [`Error::Changed`].
+    ///
+    /// # Errors
+    ///
+    /// An [`Error`] if any page fails or the pages do not fit together; no
+    /// part of a list is returned.
+    pub async fn volumes(&self) -> Result<Vec<Volume>, Error> {
+        let prefix = &self.prefix;
+        self.paged(
+            |page| {
+                format!("{prefix}/volumes?sort=id:asc&page={page}&per_page={PER_PAGE}")
+            },
+            parse_volumes_page,
+            |v| v.id,
+        )
+        .await
+    }
+
+    /// Pages through one list, checking that ids rise across pages and
+    /// that every page that gives `total_entries` gives the same number.
+    /// Both [`Hetzner::servers`] and [`Hetzner::volumes`] go through here.
+    async fn paged<T>(
+        &self,
+        make_path: impl Fn(u32) -> String,
+        parse: impl Fn(&[u8], u32) -> Result<Paged<T>, Error>,
+        id_of: impl Fn(&T) -> NonZeroU64,
+    ) -> Result<Vec<T>, Error> {
         let pages = async {
-            let mut servers: Vec<Server> = Vec::new();
+            let mut items: Vec<T> = Vec::new();
             let mut total = None;
             let mut page = 1;
             loop {
-                let found = self.page(page).await?;
-                for server in found.servers {
-                    if servers.last().is_some_and(|last| server.id <= last.id) {
+                let path = make_path(page);
+                let (status, headers, body) =
+                    self.call(Method::GET, &path, MAX_PAGE_LEN).await?;
+                let found = match status {
+                    200 => parse(&body, page)?,
+                    other => return Err(refusal(other, &headers, &body)),
+                };
+                for item in found.items {
+                    if items.last().is_some_and(|last| id_of(&item) <= id_of(last)) {
                         return Err(Error::Changed);
                     }
-                    servers.push(server);
+                    items.push(item);
                 }
                 if let Some(count) = found.total {
                     if total.is_some_and(|t| t != count) {
@@ -440,10 +533,10 @@ impl Hetzner {
                     total = Some(count);
                 }
                 match found.next {
-                    None if total.is_some_and(|t| u64::try_from(servers.len()) != Ok(t)) => {
+                    None if total.is_some_and(|t| u64::try_from(items.len()) != Ok(t)) => {
                         return Err(Error::Changed);
                     }
-                    None => return Ok(servers),
+                    None => return Ok(items),
                     Some(_) if page >= MAX_PAGES => return Err(Error::TooManyPages),
                     Some(next) => page = next,
                 }
@@ -505,19 +598,6 @@ impl Hetzner {
         timeout(CALL_TIMEOUT, call)
             .await
             .unwrap_or(Err(Error::TimedOut))
-    }
-
-    /// Page `page`.
-    async fn page(&self, page: u32) -> Result<Found, Error> {
-        let path = format!(
-            "{}/servers?sort=id:asc&page={page}&per_page={PER_PAGE}",
-            self.prefix
-        );
-        let (status, headers, body) = self.call(Method::GET, &path, MAX_PAGE_LEN).await?;
-        match status {
-            200 => parse_page(&body, page),
-            other => Err(refusal(other, &headers, &body)),
-        }
     }
 
     /// One request on a new connection: the status, the headers and the
@@ -627,13 +707,7 @@ fn connector() -> Result<TlsConnector, SetupError> {
     Ok(TlsConnector::from(Arc::new(config)))
 }
 
-/// The fields of a page the client reads; serde ignores the others.
-#[derive(Deserialize)]
-struct Page {
-    servers: Vec<WireServer>,
-    meta: Meta,
-}
-
+/// Pagination, shared by every paged list of the API.
 #[derive(Deserialize)]
 struct Meta {
     pagination: Pagination,
@@ -646,13 +720,20 @@ struct Pagination {
     total_entries: Option<u64>,
 }
 
-/// A page, read and checked on its own.
-struct Found {
-    servers: Vec<Server>,
+/// A page of items, read and checked on its own.
+struct Paged<T> {
+    items: Vec<T>,
     /// The number of the next page, if any.
     next: Option<u32>,
     /// `total_entries`, if the provider gave it.
     total: Option<u64>,
+}
+
+/// The fields of a servers page; serde ignores the others.
+#[derive(Deserialize)]
+struct ServersPage {
+    servers: Vec<WireServer>,
+    meta: Meta,
 }
 
 #[derive(Deserialize)]
@@ -681,39 +762,47 @@ struct WireLocation {
     country: String,
 }
 
-/// Page `page`. The next page must be the one after, so a provider cannot
-/// send the client back or keep it on one page. The ids must rise strictly,
-/// as the order the client asks for gives them.
-fn parse_page(body: &[u8], page: u32) -> Result<Found, Error> {
-    let parsed: Page = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
+/// Checks pagination fields and within-page id ordering, shared by every
+/// paged list. The next page must be the one after, so a provider cannot
+/// send the client back or keep it on one page.
+fn checked_page<T>(
+    meta: Meta,
+    items: Option<Vec<T>>,
+    page: u32,
+    id_of: impl Fn(&T) -> NonZeroU64,
+) -> Result<Paged<T>, Error> {
+    let items = items.ok_or(Error::Malformed)?;
     let after = page.checked_add(1);
-    if parsed.meta.pagination.page != page
-        || parsed
-            .meta
+    if meta.pagination.page != page
+        || meta
             .pagination
             .next_page
             .is_some_and(|n| Some(n) != after)
     {
         return Err(Error::Malformed);
     }
-    let servers = parsed
-        .servers
-        .into_iter()
-        .map(server)
-        .collect::<Option<Vec<_>>>()
-        .ok_or(Error::Malformed)?;
-    if servers
+    if items
         .iter()
-        .zip(servers.iter().skip(1))
-        .any(|(before, after)| after.id <= before.id)
+        .zip(items.iter().skip(1))
+        .any(|(a, b)| id_of(b) <= id_of(a))
     {
         return Err(Error::Malformed);
     }
-    Ok(Found {
-        servers,
-        next: parsed.meta.pagination.next_page,
-        total: parsed.meta.pagination.total_entries,
+    Ok(Paged {
+        items,
+        next: meta.pagination.next_page,
+        total: meta.pagination.total_entries,
     })
+}
+
+fn parse_servers_page(body: &[u8], page: u32) -> Result<Paged<Server>, Error> {
+    let parsed: ServersPage = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
+    let items = parsed
+        .servers
+        .into_iter()
+        .map(server)
+        .collect::<Option<Vec<_>>>();
+    checked_page(parsed.meta, items, page, |s| s.id)
 }
 
 /// A server of ours from the wire, if its numbers and time are in range.
@@ -746,6 +835,81 @@ fn server(wire: WireServer) -> Option<Server> {
         created: OffsetDateTime::parse(&wire.created, &Rfc3339).ok()?,
         labels: wire.labels,
     })
+}
+
+/// The fields of a volumes page; serde ignores the others.
+#[derive(Deserialize)]
+struct VolumesPage {
+    volumes: Vec<WireVolume>,
+    meta: Meta,
+}
+
+#[derive(Deserialize)]
+struct WireVolume {
+    id: NonZeroU64,
+    name: String,
+    status: String,
+    size: serde_json::Number,
+    created: String,
+    location: WireLocation,
+    assignee: Option<WireAssignee>,
+    protection: WireProtection,
+    labels: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct WireAssignee {
+    id: u64,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct WireProtection {
+    delete: bool,
+}
+
+fn parse_volumes_page(body: &[u8], page: u32) -> Result<Paged<Volume>, Error> {
+    let parsed: VolumesPage = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
+    let items = parsed
+        .volumes
+        .into_iter()
+        .map(volume)
+        .collect::<Option<Vec<_>>>();
+    checked_page(parsed.meta, items, page, |v| v.id)
+}
+
+/// A volume from the wire, if its numbers and time are in range.
+fn volume(wire: WireVolume) -> Option<Volume> {
+    let size_gb = u32::try_from(wire.size.as_u64()?)
+        .ok()
+        .filter(|s| (1..=MAX_VOLUME_SIZE_GB).contains(s))?;
+    let server = match wire.assignee {
+        Some(ref a) if a.kind == "server" => NonZeroU64::new(a.id),
+        _ => None,
+    };
+    Some(Volume {
+        id: wire.id,
+        name: wire.name,
+        status: volume_status(&wire.status),
+        size_gb,
+        location: Location {
+            name: wire.location.name,
+            country: wire.location.country,
+        },
+        created: OffsetDateTime::parse(&wire.created, &Rfc3339).ok()?,
+        server,
+        protection_delete: wire.protection.delete,
+        labels: wire.labels,
+    })
+}
+
+fn volume_status(wire: &str) -> VolumeStatus {
+    match wire {
+        "available" => VolumeStatus::Available,
+        "creating" => VolumeStatus::Creating,
+        _ => VolumeStatus::Unrecognised,
+    }
 }
 
 fn status(wire: &str) -> Status {
