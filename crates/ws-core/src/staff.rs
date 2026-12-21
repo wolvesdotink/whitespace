@@ -222,6 +222,10 @@ pub enum StaffAction {
     /// A moderator decided a complaint against the decision of a
     /// moderation case: it stands, or it is reversed.
     ComplaintDecide,
+    /// An operator asked the operations service to reboot a server. The
+    /// entry commits before the service asks the provider, so it records
+    /// the request, not that the server rebooted.
+    ServerReboot,
 }
 
 impl StaffAction {
@@ -237,6 +241,7 @@ impl StaffAction {
         StaffAction::CaseDecide,
         StaffAction::MediaDelist,
         StaffAction::ComplaintDecide,
+        StaffAction::ServerReboot,
     ];
 
     /// The stable name of the action, as the log stores and answers it.
@@ -252,6 +257,7 @@ impl StaffAction {
             StaffAction::CaseDecide => "case_decide",
             StaffAction::MediaDelist => "media_delist",
             StaffAction::ComplaintDecide => "complaint_decide",
+            StaffAction::ServerReboot => "server_reboot",
         }
     }
 }
@@ -265,15 +271,20 @@ pub enum StaffResource {
     Key(KeyId),
     /// A moderation case, by its 16-byte case id.
     Case([u8; 16]),
+    /// A server of the provider's project, by the provider's id as 8 bytes
+    /// big endian.
+    Server([u8; 8]),
 }
 
 impl StaffResource {
-    /// The id's bytes: 16 for a staff id or a case id, 32 for a key id.
+    /// The id's bytes: 16 for a staff id or a case id, 32 for a key id, 8
+    /// for a server.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             StaffResource::Staff(staff) => staff.as_bytes(),
             StaffResource::Key(key) => key.as_bytes(),
             StaffResource::Case(case) => case,
+            StaffResource::Server(server) => server,
         }
     }
 }
@@ -293,6 +304,7 @@ impl StaffAction {
             | StaffAction::CaseDecide
             | StaffAction::MediaDelist
             | StaffAction::ComplaintDecide => Permission::Moderate,
+            StaffAction::ServerReboot => Permission::OperateInfrastructure,
         }
     }
 }

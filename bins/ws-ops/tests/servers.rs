@@ -1,7 +1,8 @@
-//! ws-ops against a real database with the staff module's verifier, and a
-//! stand-in for the provider on 127.0.0.1: who gets the servers, who is
-//! refused before the provider is asked, what each failure of the provider
-//! becomes, what a browser of the admin app may do, and the API document.
+//! ws-ops against a real database with the staff module's verifier and
+//! staff log, and a stand-in for the provider on 127.0.0.1: who gets the
+//! servers and who reboots one, who is refused before the provider is
+//! asked, what each failure of the provider becomes, what the staff log
+//! holds, what a browser of the admin app may do, and the API document.
 
 use std::io::Write;
 use std::path::Path;
@@ -502,6 +503,215 @@ async fn each_failure_of_the_provider_is_a_502_with_its_code(pool: PgPool) {
     assert!(logs.contains("no list of servers"), "{logs}");
 }
 
+/// A POST of `/ops/servers/{id}/reboot` signed by `key` of `staff`.
+async fn reboot(
+    app: &Router,
+    (key, staff): (&SigningKey, StaffId),
+    id: &str,
+) -> (StatusCode, Value) {
+    let path = format!("/ops/servers/{id}/reboot");
+    let signature = sign(key, staff, "POST", &path, b"");
+    let header = [("whitespace-signature", signature.as_str())];
+    let (status, _, body) = send(app, "POST", &path, &header, Vec::new()).await;
+    (status, body)
+}
+
+/// The provider's answer that it accepted a reboot of server 4711.
+fn accepted() -> Vec<u8> {
+    let action = json!({"action": {
+        "id": 13, "command": "reboot_server", "status": "running", "progress": 0,
+        "started": "2026-12-21T09:30:00+00:00", "finished": null,
+        "resources": [{"id": 4711, "type": "server"}], "error": null,
+    }});
+    answer(201, "", &action.to_string())
+}
+
+/// The list the reboot tests read: 4711 declared, 4712 made by hand.
+fn declared_and_not() -> Vec<u8> {
+    let declared = server(
+        4711,
+        "running",
+        json!({"service": "example", "role": "hub"}),
+    );
+    page(1, None, 2, vec![declared, server(4712, "off", json!({}))])
+}
+
+/// The actor and the resource of each `server_reboot` entry of the staff
+/// log, in hex, in order.
+async fn reboots_logged(pool: &PgPool) -> Vec<(String, String)> {
+    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT actor, resource FROM staff.log WHERE action = 'server_reboot' ORDER BY seq",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    rows.iter().map(|(a, r)| (hex(a), hex(r))).collect()
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_operators_at_once_and_a_retry_reboot_a_declared_server_once(pool: PgPool) {
+    let hub = hub(&pool).await;
+    let owner = owner(&pool).await;
+    let operator = member(&hub, &owner, "operator").await;
+    let provider = provider(vec![declared_and_not(), accepted()]).await;
+    let ops = ops(&pool, &provider);
+
+    let action = json!({"action_id": 13, "status": "running"});
+    let (first, second) = tokio::join!(
+        reboot(&ops, (&operator.0, operator.1), "4711"),
+        reboot(&ops, (&owner.0, owner.1), "4711"),
+    );
+    let again = reboot(&ops, (&operator.0, operator.1), "4711").await;
+    for (label, answer) in [("operator", first), ("owner", second), ("again", again)] {
+        assert_eq!(answer, (StatusCode::ACCEPTED, action.clone()), "{label}");
+    }
+    assert_eq!(
+        provider.asked.load(Ordering::SeqCst),
+        2,
+        "one read, one reboot"
+    );
+    let logged = reboots_logged(&pool).await;
+    let actors = [hex(operator.1.as_bytes()), hex(owner.1.as_bytes())];
+    assert!(
+        matches!(&logged[..], [(actor, resource)]
+            if actors.contains(actor) && resource == "0000000000001267"),
+        "{logged:?}"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reboot_refused_before_the_provider_is_asked_logs_nothing(pool: PgPool) {
+    let hub = hub(&pool).await;
+    let owner = owner(&pool).await;
+    let operator = member(&hub, &owner, "operator").await;
+    let moderator = member(&hub, &owner, "moderator").await;
+    let provider = provider(vec![declared_and_not()]).await;
+    let ops = ops(&pool, &provider);
+
+    for (label, who, id, status, code) in [
+        (
+            "a moderator",
+            &moderator,
+            "4711",
+            StatusCode::FORBIDDEN,
+            "missing_permission",
+        ),
+        (
+            "not in the list",
+            &operator,
+            "9",
+            StatusCode::NOT_FOUND,
+            "server_not_found",
+        ),
+        (
+            "not an id",
+            &operator,
+            "abc",
+            StatusCode::NOT_FOUND,
+            "server_not_found",
+        ),
+        (
+            "made by hand",
+            &operator,
+            "4712",
+            StatusCode::CONFLICT,
+            "server_not_declared",
+        ),
+    ] {
+        let (got, body) = reboot(&ops, (&who.0, who.1), id).await;
+        assert_eq!(
+            (got, &body["code"]),
+            (status, &json!(code)),
+            "{label}: {body}"
+        );
+    }
+    assert_eq!(provider.asked.load(Ordering::SeqCst), 1, "the list alone");
+    assert_eq!(reboots_logged(&pool).await, []);
+}
+
+#[sqlx::test(migrations = false)]
+async fn each_refusal_of_a_reboot_has_its_code_and_is_kept_with_its_entry(pool: PgPool) {
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .finish();
+    let _logs = tracing::subscriber::set_default(subscriber);
+    let hub = hub(&pool).await;
+    let owner = owner(&pool).await;
+    let operator = member(&hub, &owner, "operator").await;
+    let error = |status, code: &str| {
+        let body = json!({"error": {"code": code, "message": "text from strangers"}});
+        answer(status, "", &body.to_string())
+    };
+    let cases = [
+        (
+            "deleted since the list",
+            error(404, "not_found"),
+            404,
+            "server_not_found",
+        ),
+        ("an action runs", error(423, "locked"), 409, "server_busy"),
+        (
+            "a token that may only read",
+            error(403, "forbidden"),
+            502,
+            "token_read_only",
+        ),
+        (
+            "token refused",
+            error(401, "unauthorized"),
+            502,
+            "token_refused",
+        ),
+        (
+            "budget spent",
+            error(429, "rate_limit_exceeded"),
+            502,
+            "provider_rate_limited",
+        ),
+        (
+            "down",
+            error(503, "unavailable"),
+            502,
+            "provider_unavailable",
+        ),
+        (
+            "unclear",
+            answer(201, "", "not json"),
+            502,
+            "provider_answer_unusable",
+        ),
+    ];
+    for (n, (label, reply, status, code)) in cases.into_iter().enumerate() {
+        let provider = provider(vec![declared_and_not(), reply]).await;
+        let ops = ops(&pool, &provider);
+        for attempt in ["first", "again"] {
+            let path = "/ops/servers/4711/reboot";
+            let signature = sign(&operator.0, operator.1, "POST", path, b"");
+            let header = [("whitespace-signature", signature.as_str())];
+            let (got, headers, body) = send(&ops, "POST", path, &header, Vec::new()).await;
+            assert_eq!(
+                (
+                    got.as_u16(),
+                    &body["code"],
+                    headers.contains_key("retry-after")
+                ),
+                (status, &json!(code), true),
+                "{label}, {attempt}: {body}"
+            );
+        }
+        assert_eq!(provider.asked.load(Ordering::SeqCst), 2, "{label}");
+        assert_eq!(reboots_logged(&pool).await.len(), n + 1, "{label}");
+    }
+    let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    assert!(logs.contains("the provider accepted no reboot"), "{logs}");
+    assert!(
+        !logs.contains(SECRET) && !logs.contains("strangers"),
+        "{logs}"
+    );
+}
+
 #[tokio::test]
 async fn only_the_admin_origin_may_call_from_a_browser() {
     // Nothing here reaches the database or the provider.
@@ -529,7 +739,7 @@ async fn only_the_admin_origin_may_call_from_a_browser() {
     )
     .await;
     assert_eq!(headers["access-control-allow-origin"], ADMIN);
-    assert_eq!(headers["access-control-allow-methods"], "GET");
+    assert_eq!(headers["access-control-allow-methods"], "GET,POST");
     assert_eq!(
         headers["access-control-allow-headers"],
         "whitespace-signature,content-type"
