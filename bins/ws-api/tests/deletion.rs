@@ -721,19 +721,27 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         )],
         platform: Vec::new(),
     };
-    // A moderator's removal of a post, which notifies its author. The post
-    // id names no post, so no other module changes.
+    // A moderator's removal of a post, which notifies its author, and the
+    // decision of a report of the account, which notifies it as the
+    // reporter. The ids name nothing, so no other module changes.
     let removal = ws_core::PostRemoved {
         case_id: "0c".repeat(16),
         post_id: ContentId::of(b"no post").to_text(),
         account: hex(gone.account.as_bytes()),
         delist_media: false,
     };
+    let decided = ws_core::ReportDecided {
+        report_id: "0d".repeat(16),
+        reporter: hex(gone.account.as_bytes()),
+    };
     let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
     ws_core::publish(&mut tx, &usage)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     ws_core::publish(&mut tx, &removal)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    ws_core::publish(&mut tx, &decided)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
@@ -814,6 +822,17 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     .map(|(section, kind)| (section.to_owned(), kind.to_owned()))
     .collect();
     assert_eq!(kinds, expected);
+    // Each handler delivers on its own, so in either order.
+    let notifications: BTreeSet<String> = records
+        .iter()
+        .filter(|record| record["section"] == "notifications")
+        .map(|record| record["data"]["about"].to_string())
+        .collect();
+    let about = [
+        json!({"kind": "post_removed", "case_id": "0c".repeat(16)}),
+        json!({"kind": "report_decided", "report_id": "0d".repeat(16)}),
+    ];
+    assert_eq!(notifications, about.iter().map(Value::to_string).collect());
     // The sections come in the header's order.
     let order: Vec<&str> = records
         .iter()

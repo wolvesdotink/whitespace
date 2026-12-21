@@ -488,12 +488,44 @@ impl Site {
             .to_owned()
     }
 
-    /// The payloads of the events of the outbox.
+    /// The payloads of the removal events of the outbox.
     async fn events(&self) -> Vec<Value> {
-        sqlx::query_scalar("SELECT payload FROM ws_core.events ORDER BY id")
-            .fetch_all(&self.pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"))
+        sqlx::query_scalar(
+            "SELECT payload FROM ws_core.events WHERE topic = 'moderation.post_removed' ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// The report id and reporter of each `moderation.report_decided`, in
+    /// the order published, each the whole payload and the one account
+    /// the outbox records for it.
+    async fn notices(&self) -> Vec<(String, AccountId)> {
+        let rows: Vec<(Value, Vec<String>)> = sqlx::query_as(
+            "SELECT e.payload, array(SELECT encode(a.account, 'hex') FROM ws_core.event_accounts a
+                                     WHERE a.event_id = e.id)
+             FROM ws_core.events e WHERE e.topic = 'moderation.report_decided' ORDER BY e.id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        rows.into_iter()
+            .map(|(payload, named)| {
+                let reporter = payload["reporter"].as_str().unwrap_or_default();
+                let report = payload["report_id"].as_str().unwrap_or_default();
+                let expected = json!({"report_id": report, "reporter": reporter});
+                assert_eq!(
+                    (&payload, &named[..]),
+                    (&expected, &[reporter.to_owned()][..])
+                );
+                let account = unhex(reporter).and_then(|b| b.try_into().ok());
+                (
+                    report.to_owned(),
+                    AccountId::from_bytes(account.unwrap_or_default()),
+                )
+            })
+            .collect()
     }
 
     /// The case that withholds `post_id`, if any.
@@ -1524,9 +1556,25 @@ async fn a_reporter_reads_each_own_report_with_its_case_decision_and_nothing_els
                       "explanation": "You posted the same advert again."});
     site.decide(&case_b, "staff moderate", &rule).await;
     let (_, third) = site.report(ada, &illegal(other)).await;
+    let (_, authors) = site.report(author, &guideline(other)).await;
     let case_c = site.first_case().await;
     site.decide(&case_c, "staff moderate", &delisting()).await;
     let (logged, events) = (site.logged().await, site.events().await);
+    // Each decision tells each reporter of its case, once per report and
+    // whatever the outcome, the author of the post as a reporter too; a
+    // report in an earlier, closed case is not one of the later case.
+    let report = |received: &Value| {
+        received["report_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mut of_a = vec![(report(&first), ada), (report(&bobs), bob)];
+    let mut of_c = vec![(report(&third), ada), (report(&authors), author)];
+    of_a.sort();
+    of_c.sort();
+    let told = [of_a, vec![(report(&second), ada)], of_c].concat();
+    assert_eq!(site.notices().await, told);
 
     // The order is the paging's, below: these may share a second.
     let by_id = |mut list: Vec<Value>| {
@@ -1594,16 +1642,19 @@ async fn a_reporter_reads_each_own_report_with_its_case_decision_and_nothing_els
     ] {
         assert!(!text.contains(&needle), "{needle} in {text}");
     }
-    // The author and anyone else read nothing, and reading writes nothing.
+    // The author reads only their own report, anyone else nothing, and
+    // reading writes nothing.
+    let authors_read = own_list(&site, author, "reports").await;
     assert_eq!(
-        own_list(&site, author, "reports").await,
-        Vec::<Value>::new()
+        authors_read.iter().map(report).collect::<Vec<_>>(),
+        [report(&authors)]
     );
     assert_eq!(
         own_list(&site, account(2), "reports").await,
         Vec::<Value>::new()
     );
     assert_eq!((site.logged().await, site.events().await), (logged, events));
+    assert_eq!(site.notices().await, told);
 
     // Newest first in pages, with reports of the same second by report id.
     for seed in 0..50 {
@@ -2519,6 +2570,14 @@ async fn a_reversal_removes_the_post_once_whatever_became_of_it_meanwhile(pool: 
         let replaced = decision_read(&site, ada, &adas).await["replaced_by"]["outcome"].clone();
         assert_eq!(replaced, "removed", "{meanwhile}");
         assert!(site.queue().await.is_empty(), "{meanwhile}");
+        // A removal that decides the open case tells its reporters; the
+        // reporter of the reversed decision was told of that one alone.
+        let notices = site.notices().await;
+        for (whose, received) in [(ada, &adas), (carol, &carols)] {
+            let report = received["report_id"].as_str().unwrap_or_default();
+            let told = notices.iter().filter(|(r, a)| r == report && *a == whose);
+            assert_eq!(told.count(), 1, "{meanwhile}");
+        }
     }
     // Only the removals that withheld the post delisted its media.
     let mut delisted = site.delisted().await;

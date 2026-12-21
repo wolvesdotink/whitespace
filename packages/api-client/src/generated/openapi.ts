@@ -1064,9 +1064,9 @@ export interface paths {
         /**
          * The caller's notifications.
          * @description Newest first, 50 a page: what was done to the caller or decided about
-         *     them, each a pointer to where they read it. Today one kind,
-         *     `post_removed`. Pass `cursor` from the last page for the next. Pass
-         *     `newer_than`, the highest `id` the device has shown, to get only the
+         *     them, each a pointer to where they read it. Today two kinds,
+         *     `post_removed` and `report_decided`. Pass `cursor` from the last page
+         *     for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the
          *     newer ones. The hub keeps no record of what the caller read, and
          *     reading writes nothing.
          */
@@ -1855,6 +1855,11 @@ export interface components {
             case_id: string;
             /** @enum {string} */
             kind: "post_removed";
+        } | {
+            /** @enum {string} */
+            kind: "report_decided";
+            /** @description The report id, 32 lowercase hex digits. */
+            report_id: string;
         };
         /**
          * @description The answer to an account creation: which account was created, with

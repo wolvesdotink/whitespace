@@ -18,17 +18,19 @@
 //! post id exclusively, and one that delists media then lists the post's
 //! media through [`MediaDelisting::delist_post_media`], which takes the
 //! media module's delist list rows; then every decision locks the case
-//! row, writes the decision, closes the case, publishes its event and
-//! appends its staff log entries last, all on one transaction. A second
+//! row, writes the decision, closes the case, locks the case's report
+//! rows shared, publishes its events and appends its staff log entries
+//! last, all on one transaction. A second
 //! decision of the same case waits for the post id or the row and then
 //! finds the first.
 //!
 //! So every transaction that takes two of these locks takes them in one
 //! order: the post id, the delist list rows, the reporter's standing, the
-//! case row, the staff log. A report takes the post id, the standing and
-//! the case row, a decision of a removal the post id, for a delisting the
-//! list rows, the case row and the log, a decision of no action the last
-//! two, a case read only the log (it reads the case without locking it).
+//! case row, the report rows, the complaint rows, the staff log. A report
+//! takes the post id, the standing and the case row, a decision of a
+//! removal the post id, for a delisting the list rows, the case row, its
+//! report rows and the log, a decision of no action the last three, a
+//! case read only the log (it reads the case without locking it).
 //! A complaint takes the complainant's standing, shared, and then its
 //! own row of `moderation.complaints` through the unique index; it reads
 //! the decision without a lock, since no decision changes once made. A
@@ -36,18 +38,19 @@
 //! complaint, the post id through [`PublishedPosts::lift`]; for a reversal
 //! of a reporter's complaint that removes the post, the post id through
 //! [`PublishedPosts::withhold`], the delist list rows and the case row of
-//! the removal, as a decision of a case does; then the complaint row and
-//! the staff log.
+//! the removal and its report rows, as a decision of a case does; then
+//! the complaint row and the staff log.
 //! The posts module's publication, deletion and handlers, the account
-//! deletion, the media module and [`unlink`] take no case row and no
-//! staff log lock. No two transactions wait for each other in a cycle.
+//! deletion and the media module take no case row and no staff log lock,
+//! and [`unlink`] takes report rows and then complaint rows, each on its
+//! own statement. No two transactions wait for each other in a cycle.
 
 use std::collections::HashMap;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, MediaDelisting, PostRemoved, PublishedComments, PublishedPosts, StaffAction,
-    StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource, Standing,
+    AccountStanding, MediaDelisting, PostRemoved, PublishedComments, PublishedPosts, ReportDecided,
+    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource, Standing,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -740,7 +743,7 @@ fn decided(
 /// post through `posts`, and for one that withheld it and delists media
 /// lists the post's media through `delisting`, then stores the decision,
 /// closes the case, publishes [`PostRemoved`] for a removal that withheld
-/// the post and appends the entry `case_decide` to the staff log, and
+/// the post and [`ReportDecided`] for each of its reporters, and appends the entry `case_decide` to the staff log, and
 /// `media_delist` after it for such a removal that delists the post's
 /// media, on one transaction. A removal of a post that is gone stands as the case's
 /// decision and withholds, publishes and lists nothing. If the case is
@@ -849,8 +852,9 @@ fn decided_now(
 }
 
 /// Stores `decision` of the case `case_id`, whose row the caller locked,
-/// closes the case and publishes [`PostRemoved`] for a removal that
-/// withheld the post. Returns when the hub recorded it. A decision of a
+/// closes the case, publishes [`PostRemoved`] for a removal that
+/// withheld the post and [`ReportDecided`] for each report that still
+/// names its reporter. Returns when the hub recorded it. A decision of a
 /// case and a removal on a complaint's reversal share it.
 async fn record_decision(
     tx: &mut Transaction<'static, Postgres>,
@@ -898,7 +902,37 @@ async fn record_decision(
             .await
             .map_err(|_| Failure::Internal("publishing an event failed"))?;
     }
+    tell_reporters(tx, case_id).await?;
     Ok(decided_at)
+}
+
+/// Publishes [`ReportDecided`] for each report of the case `case_id` that
+/// still names its reporter, one event per report. The report rows are
+/// locked shared, so `moderation.unlink_reporter`, which an account's
+/// erasure waits for, either took the account off first or waits for this
+/// transaction, and the erasure sees the event.
+async fn tell_reporters(
+    tx: &mut Transaction<'static, Postgres>,
+    case_id: [u8; 16],
+) -> Result<(), Failure> {
+    let reports: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT report_id, reporter FROM moderation.reports
+         WHERE case_id = $1 AND reporter IS NOT NULL ORDER BY report_id FOR SHARE",
+    )
+    .bind(&case_id[..])
+    .fetch_all(&mut **tx)
+    .await?;
+    let events: Vec<ReportDecided> = reports
+        .iter()
+        .map(|(report_id, reporter)| ReportDecided {
+            report_id: hex(report_id),
+            reporter: hex(reporter),
+        })
+        .collect();
+    ws_core::publish_all(tx, &events)
+        .await
+        .map_err(|_| Failure::Internal("publishing an event failed"))?;
+    Ok(())
 }
 
 /// Appends the entry `case_decide` of the case `case_id` to the staff

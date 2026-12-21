@@ -1,5 +1,7 @@
-//! The handlers of a removal and of an account deletion, and the
-//! module's section of the account export.
+//! The handlers of the events that make notifications and of an account
+//! deletion, and the module's section of the account export.
+
+use std::marker::PhantomData;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,7 +9,7 @@ use sqlx::PgConnection;
 use tracing::warn;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, Delivery, Event, ExportError,
-    ExportFuture, ExportSink, HandlerError, PostRemoved, Subscription,
+    ExportFuture, ExportSink, HandlerError, PostRemoved, ReportDecided, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -19,22 +21,45 @@ fn handler_error(failure: &Failure) -> HandlerError {
     loggable(failure).into()
 }
 
-/// `moderation.post_removed` as the outbox stores it. The handler decodes
-/// it into [`PostRemoved`] itself, so that a payload that does not parse
-/// ends its delivery at once instead of failing every attempt.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(transparent)]
-struct StoredRemoval(Value);
+/// An event that makes one notification: the account it is for and what
+/// it points to, or `None` if the payload does not hold them.
+pub(crate) trait Notice: Event {
+    fn notice(&self) -> Option<(AccountId, Subject)>;
+}
 
-impl StoredRemoval {
-    fn parse(&self) -> Option<(AccountId, [u8; 16])> {
-        let event = PostRemoved::deserialize(&self.0).ok()?;
-        Some((event.accounts().into_iter().next()?, event.case()?))
+impl Notice for PostRemoved {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::PostRemoved(self.case()?)))
     }
 }
 
-impl Event for StoredRemoval {
-    const TOPIC: &'static str = PostRemoved::TOPIC;
+impl Notice for ReportDecided {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::ReportDecided(self.report()?)))
+    }
+}
+
+/// An event of `E` as the outbox stores it. The handler decodes it into
+/// `E` itself, so that a payload that does not parse ends its delivery at
+/// once instead of failing every attempt.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(transparent, bound = "")]
+pub(crate) struct Raw<E> {
+    payload: Value,
+    #[serde(skip)]
+    of: PhantomData<fn() -> E>,
+}
+
+impl<E: Notice> Raw<E> {
+    fn parse(&self) -> Option<(AccountId, Subject)> {
+        E::deserialize(&self.payload).ok()?.notice()
+    }
+}
+
+impl<E: Notice> Event for Raw<E> {
+    const TOPIC: &'static str = E::TOPIC;
 
     fn accounts(&self) -> Vec<AccountId> {
         self.parse()
@@ -44,34 +69,31 @@ impl Event for StoredRemoval {
     }
 }
 
-/// The handler of `moderation.post_removed`: the notification for the
-/// post's account, pointing to the case. The event exists if and only if
-/// a decision withheld a post, so a removal of a post its author had
-/// deleted makes none. A redelivery finds the row and adds nothing, an
-/// account that is deleted or unknown gets nothing, and a payload that
-/// does not parse is logged and dropped.
-pub(crate) fn notify_on_removal() -> Subscription {
+/// The handler `name` of `E`: the notification for the account the event
+/// names, pointing to what it names. A redelivery finds the row and adds
+/// nothing, an account that is deleted or unknown gets nothing, and a
+/// payload that does not parse is logged and dropped.
+///
+/// `moderation.post_removed` exists if and only if a decision withheld a
+/// post, so a removal of a post its author had deleted makes none.
+/// `moderation.report_decided` comes once for each report of a decided
+/// case that still names its reporter.
+pub(crate) fn notify<E: Notice>(name: &'static str) -> Subscription {
     Subscription::new(
-        "notify_post_removed",
-        |state: AppState, delivery: Delivery<StoredRemoval>| async move {
-            let Some((account, case)) = delivery.event.parse() else {
-                warn!(event = %delivery.event_id, "notifications: a removal event does not parse");
+        name,
+        |state: AppState, delivery: Delivery<Raw<E>>| async move {
+            let Some((account, subject)) = delivery.event.parse() else {
+                warn!(event = %delivery.event_id, topic = E::TOPIC, "notifications: an event does not parse");
                 return Ok(());
             };
             let standing = state
                 .account_standing()
                 .ok_or("the handler state has no account standing")?;
             let made_at = delivery.occurred_at.unix_timestamp();
-            store::add(
-                state.pool(),
-                standing,
-                &account,
-                Subject::PostRemoved(case),
-                made_at,
-            )
-            .await
-            .map(drop)
-            .map_err(|failure| handler_error(&failure))
+            store::add(state.pool(), standing, &account, subject, made_at)
+                .await
+                .map(drop)
+                .map_err(|failure| handler_error(&failure))
         },
     )
 }
