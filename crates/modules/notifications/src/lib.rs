@@ -19,7 +19,7 @@
 //!
 //! The module asks [`ws_core::AccountStanding`] whether the account
 //! exists before it writes. It depends on no other module crate and reads
-//! no other module's tables. The README holds the route, the kind, the
+//! no other module's tables. The README holds the route, the kinds, the
 //! bound and the decisions.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
