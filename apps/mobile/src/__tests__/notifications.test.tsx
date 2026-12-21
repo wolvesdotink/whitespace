@@ -1,6 +1,6 @@
-// The account's notifications: what an entry says for each kind, the page
-// with its link to the statements, and the account page's mark for
-// something new, which the remembered id takes away.
+// The account's notifications: what an entry says for each kind and where
+// it links, the page with its link to the statements, and the account
+// page's mark for something new, which the remembered id takes away.
 
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { fireEvent, screen, within } from "expo-router/testing-library";
@@ -13,6 +13,7 @@ import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
 const CASE = "9".repeat(32);
+const REPORT = "7".repeat(32);
 
 function notification(id: number, about: Record<string, unknown> | null): Notification {
   const base: Notification = {
@@ -26,20 +27,34 @@ function notification(id: number, about: Record<string, unknown> | null): Notifi
 
 const removal = (id: number) => notification(id, { kind: "post_removed", case_id: CASE });
 
-it.each<[string, Record<string, unknown> | null, MessageId]>([
+it.each<[string, Record<string, unknown> | null, MessageId, string | null]>([
+  [
+    "a decided report",
+    { kind: "report_decided", report_id: REPORT },
+    "notifications.reportDecided",
+    "/reports",
+  ],
+  [
+    "a decided report with a member it does not know",
+    { kind: "report_decided", report_id: REPORT, outcome: "removed" },
+    "notifications.unknown",
+    null,
+  ],
   [
     "a removal with a member it does not know",
     { kind: "post_removed", case_id: CASE, post_id: "p" },
     "notifications.unknown",
+    null,
   ],
-  ["a notification that says nothing of what it is about", null, "notifications.unknown"],
-])("an entry for %s says that the app cannot show it", (_, about, id) => {
-  expect(notificationSentence(notification(1, about)).id).toBe(id);
+  ["a notification that says nothing of what it is about", null, "notifications.unknown", null],
+])("an entry for %s says what its kind and members allow", (_, about, sentence, href) => {
+  const words = notificationSentence(notification(1, about));
+  expect([words.sentence, words.link?.href ?? null]).toEqual([sentence, href]);
 });
 
 it("shows each notification under its time, and links a removal to the statements", async () => {
   const memory = memoryApi({
-    notifications: [notification(2, { kind: "report_decided" }), removal(1)],
+    notifications: [notification(2, { kind: "comment_liked" }), removal(1)],
   });
   await renderScreens(memory.api, {
     index: () => <NotificationsScreen api={memory.api} />,
