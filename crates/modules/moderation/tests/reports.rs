@@ -1708,6 +1708,12 @@ async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_acco
                 "decided_at": null}}),
         ]
     );
+    // Ada and Bob report another post, whose case is decided after the
+    // deletion.
+    let later = post("later");
+    site.publish(later, account(1)).await;
+    site.report(ada, &guideline(later)).await;
+    let (_, bobs_later) = site.report(bob, &guideline(later)).await;
 
     let mut tx = site
         .pool
@@ -1740,7 +1746,16 @@ async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_acco
             .fetch_all(&site.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(linked.iter().filter(|r| r.is_none()).count(), 1);
+    assert_eq!(linked.iter().filter(|r| r.is_none()).count(), 2);
+    // A decision after the deletion tells only the reporter who is left.
+    let told = site.notices().await.len();
+    site.decide(&site.first_case().await, "staff moderate", &no_action)
+        .await;
+    let later_report = bobs_later["report_id"].as_str().unwrap_or_default();
+    assert_eq!(
+        site.notices().await.split_off(told),
+        [(later_report.to_owned(), bob)]
+    );
     let complainants: Vec<Option<Vec<u8>>> =
         sqlx::query_scalar("SELECT complainant FROM moderation.complaints")
             .fetch_all(&site.pool)
