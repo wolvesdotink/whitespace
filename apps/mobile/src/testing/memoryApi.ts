@@ -19,6 +19,7 @@ import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
   type AccountApi,
   type CommentsPage,
+  type ComplaintReceived,
   constructText,
   isPostId,
   type Outcome,
@@ -239,6 +240,8 @@ export function memoryApi(
   const released: string[] = [];
   /** Every request, as `METHOD /path`, in order. */
   const requests: string[] = [];
+  /** The body of every complaint the hub received, retries included, in order. */
+  const complaints: { caseId: string; explanation: string }[] = [];
   /** The post ids of every publication the hub received, retries included. */
   const publications: string[] = [];
   const queue: Partial<Record<Method, Queued[]>> = {};
@@ -315,6 +318,13 @@ export function memoryApi(
       if (answer !== undefined) return answer;
       const { items, nextCursor } = page(state.statements, cursor);
       return { ok: true, value: { statements: items, nextCursor } };
+    },
+    lodgeComplaint: async (caseId, explanation) => {
+      requests.push("POST /moderation/complaints");
+      complaints.push({ caseId, explanation });
+      const answer = queued<ComplaintReceived>("lodgeComplaint");
+      if (answer !== undefined) return answer;
+      return { ok: true, value: { complaint_id: "c".repeat(32), received_at: state.time } };
     },
     readWithheldPost: async (postId) => {
       requests.push(`GET /posts/withheld/${postId}`);
@@ -800,6 +810,7 @@ export function memoryApi(
     commentSignals,
     storySignals,
     sentComments,
+    complaints,
     publications,
     released,
     uploaded,

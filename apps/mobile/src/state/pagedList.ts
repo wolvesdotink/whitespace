@@ -59,11 +59,11 @@ export class PagedList<T extends { readonly id: string }> {
   /** Counts the walks: a new first page starts one, and drops answers of the last. */
   #walk = 0;
   /**
-   * The filters given while reads ran, in order, so an answer that was in
-   * flight when an item was filtered out does not bring it back. Emptied
-   * when no read runs.
+   * The filters and updates given while reads ran, in order, so an answer
+   * that was in flight when an item was filtered out or changed does not
+   * bring back the old one. Emptied when no read runs.
    */
-  #filters: ((item: T) => boolean)[] = [];
+  #edits: ((items: readonly T[]) => readonly T[])[] = [];
   #reading = 0;
 
   constructor(read: PageReader<T>) {
@@ -82,7 +82,7 @@ export class PagedList<T extends { readonly id: string }> {
    * read, gives a problem like any other, so the list never stays loading.
    */
   async #page(cursor: string | null): Promise<Outcome<Page<T>>> {
-    const from = this.#filters.length;
+    const from = this.#edits.length;
     this.#reading += 1;
     let answer: Outcome<Page<T>>;
     try {
@@ -90,11 +90,11 @@ export class PagedList<T extends { readonly id: string }> {
     } catch {
       answer = { ok: false, problem: { kind: "unexpected" } };
     }
-    const filters = this.#filters.slice(from);
+    const edits = this.#edits.slice(from);
     this.#reading -= 1;
-    if (this.#reading === 0) this.#filters = [];
-    if (!answer.ok || filters.length === 0) return answer;
-    const items = answer.value.items.filter((item) => filters.every((keep) => keep(item)));
+    if (this.#reading === 0) this.#edits = [];
+    if (!answer.ok || edits.length === 0) return answer;
+    const items = edits.reduce((list, edit) => edit(list), answer.value.items);
     return { ok: true, value: { ...answer.value, items } };
   }
 
@@ -191,10 +191,27 @@ export class PagedList<T extends { readonly id: string }> {
    * the answers of reads that run now.
    */
   filter(keep: (item: T) => boolean): void {
-    if (this.#reading > 0) this.#filters.push(keep);
+    this.#edit((items) => items.filter(keep));
+  }
+
+  /**
+   * Replaces the item `id` names with what `change` makes of it, without
+   * asking the hub, also in the answers of reads that run now. `change`
+   * keeps the id.
+   */
+  update(id: string, change: (item: T) => T): void {
+    this.#edit((items) => items.map((item) => (item.id === id ? change(item) : item)));
+  }
+
+  #edit(edit: (items: readonly T[]) => readonly T[]): void {
+    if (this.#reading > 0) this.#edits.push(edit);
     const current = this.#snapshot;
-    const items = current.items.filter(keep);
-    if (items.length !== current.items.length) this.#set({ ...current, items });
+    const items = edit(current.items);
+    if (
+      items.some((item, index) => item !== current.items[index]) ||
+      items.length !== current.items.length
+    )
+      this.#set({ ...current, items });
   }
 
   /** Says that the list may have changed: the next `load` reads it again. */

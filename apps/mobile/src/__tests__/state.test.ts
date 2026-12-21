@@ -202,6 +202,19 @@ describe("PagedList", () => {
     expect(ids(list)).toEqual(["b"]);
   });
 
+  it("keeps an item changed while the first page was read again", async () => {
+    const fresh = deferred<Outcome<{ items: Item[]; nextCursor: string | null }>>();
+    const { list } = scripted(page(["a", "b"], null), fresh.promise);
+    await list.load();
+    const refresh = list.refresh();
+    const changed = { id: "b" };
+    list.update("b", () => changed);
+    expect(list.getSnapshot().items[1]).toBe(changed);
+    fresh.resolve(page(["b", "a"], null));
+    await refresh;
+    expect(list.getSnapshot().items[0]).toBe(changed);
+  });
+
   it("filters without asking the hub", async () => {
     const { list, cursors } = scripted(page(["a", "b"], null));
     await list.load();
