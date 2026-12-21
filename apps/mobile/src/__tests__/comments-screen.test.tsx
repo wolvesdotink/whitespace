@@ -498,6 +498,7 @@ it("says that the earlier comment can no longer be replaced and reads the own co
   memory.queue("sendComment", refused({ kind: "not_replaceable" }));
   await renderComments(memory);
   await screen.findByText("Words of o1.");
+  const readsBefore = memory.count("GET /comments/mine");
   await fireEvent.press(screen.getByTestId("replace-comment"));
   await fireEvent.press(screen.getByRole("button", { name: en["comments.send"] }));
   expect(await screen.findByTestId("comment-problem")).toHaveTextContent(
@@ -506,6 +507,7 @@ it("says that the earlier comment can no longer be replaced and reads the own co
   expect(screen.queryByTestId("replacing-notice")).toBeNull();
   expect(screen.getByLabelText(en["comments.label"])).toHaveProp("value", "Words of o1.");
   expect(screen.getByRole("button", { name: en["comments.send"] })).toBeEnabled();
+  expect(memory.count("GET /comments/mine")).toBeGreaterThan(readsBefore);
 });
 
 it("leaves replacing mode on cancel, drops the signed comment, and keeps the text", async () => {

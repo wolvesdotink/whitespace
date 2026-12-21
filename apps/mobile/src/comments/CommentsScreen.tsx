@@ -197,10 +197,16 @@ export function CommentsScreen({
     }, [list]),
   );
 
-  const mode = useCommentMode(api, post, stop.signal, (state) => {
-    void own.reload();
-    if (state === "published") void list.refresh();
-  });
+  const mode = useCommentMode(
+    api,
+    post,
+    stop.signal,
+    (state) => {
+      void own.reload();
+      if (state === "published") void list.refresh();
+    },
+    () => void own.reload(),
+  );
 
   const { remove } = own;
   const deleteComment = useCallback(

@@ -58,6 +58,7 @@ export function useCommentMode(
   post: string,
   signal: AbortSignal,
   onSent: (state: CommentState) => void,
+  onNotReplaceable: () => void,
 ) {
   const locales = useLocales();
   const { announcer } = storesFor(api);
@@ -86,9 +87,12 @@ export function useCommentMode(
       setSending({ kind: "open", problem, kept });
       const { id, values } = messageOf(problem);
       announcer.say(id, values);
-      if (problem.kind === "not_replaceable") setReplacing(null);
+      if (problem.kind === "not_replaceable") {
+        setReplacing(null);
+        onNotReplaceable();
+      }
     },
-    [announcer],
+    [announcer, onNotReplaceable],
   );
 
   const send = useCallback(async () => {
