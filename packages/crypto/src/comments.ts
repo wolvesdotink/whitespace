@@ -1,6 +1,7 @@
 // Comments over the hub's API (crates/modules/comments/README.md): send a
-// signed comment, read one's own, delete one, and read a post's published
-// comments. Every comment this returns passed its checks first; one that
+// signed comment, read one's own, delete one, read a post's published
+// comments, and, as the post's author, hide one, show it again and read
+// the hidden ones. Every comment this returns passed its checks first; one that
 // fails is left out and counted, so a page never fails as a whole.
 
 import type { ApiClient, ApiError, components } from "@whitespace/api-client";
@@ -176,13 +177,63 @@ export async function readOwnComments(
  * call can advance its floor and add keys, pins and evidence.
  */
 export async function readPostComments(
-  options: PageOptions & { readonly viewer: ViewerState; readonly postId: string },
+  options: PostPageOptions,
 ): Promise<CommentPage<PublishedComment>> {
-  const { viewer } = options;
   const answer = await options.client.get("/comments/by-post/{post_id}", {
     path: { post_id: options.postId },
     ...pageRequest(options),
   });
+  return verifyPostPage(answer, options);
+}
+
+/**
+ * Reads a page of the comments the caller hid under its post `postId`
+ * (hex), oldest first, in a signed request, and verifies them as
+ * `readPostComments` does. The hub answers 404 `post_not_found` for a post
+ * of another account.
+ */
+export async function readHiddenComments(
+  options: PostPageOptions,
+): Promise<CommentPage<PublishedComment>> {
+  const answer = await options.client.get("/comments/by-post/{post_id}/hidden", {
+    path: { post_id: options.postId },
+    ...pageRequest(options),
+  });
+  return verifyPostPage(answer, options);
+}
+
+/**
+ * Hides a published comment under one of the caller's posts, or with
+ * `hidden: false` shows a hidden one again. Doing it twice converges: the
+ * hub answers 204 also when the comment is already in that state.
+ */
+export async function setCommentHidden(options: {
+  readonly client: ApiClient;
+  /** Hex. */
+  readonly commentId: string;
+  readonly hidden: boolean;
+  readonly signal?: AbortSignal;
+}): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ApiError }> {
+  const request = {
+    path: { comment_id: options.commentId },
+    ...(options.signal !== undefined && { signal: options.signal }),
+  };
+  const answer = options.hidden
+    ? await options.client.put("/comments/{comment_id}/hidden", request)
+    : await options.client.delete("/comments/{comment_id}/hidden", request);
+  return answer.ok ? { ok: true } : { ok: false, error: answer.error };
+}
+
+type PostPageOptions = PageOptions & { readonly viewer: ViewerState; readonly postId: string };
+
+/** Verifies a page of a post's comments, public or hidden, as `readPostComments` says. */
+async function verifyPostPage(
+  answer:
+    | { readonly ok: true; readonly data: Schemas["CommentPage"] }
+    | { readonly ok: false; readonly error: ApiError },
+  options: PostPageOptions,
+): Promise<CommentPage<PublishedComment>> {
+  const { viewer } = options;
   if (!answer.ok) return { ok: false, error: answer.error };
   const page = answer.data;
   for (const certificate of page.directory.hub_key_certificates) {

@@ -27,9 +27,11 @@ export {
   type OwnComment,
   type PageOptions,
   type PublishedComment,
+  readHiddenComments,
   readOwnComments,
   readPostComments,
   sendComment,
+  setCommentHidden,
 } from "./comments.ts";
 export {
   type AspectRatioCode,
