@@ -6,7 +6,7 @@
 // member revoked from that section, a reported post's case
 // read from the moderation queue, its photo shown and covered again, the
 // case decided, its author's complaint found, read and decided, the staff
-// log read, the servers read from the operations service, and a device
+// log read, a reporter's complaint against no action reversed with a removal, the servers read from the operations service, and a device
 // forgotten again, leaving
 // nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
@@ -701,6 +701,47 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   if (!afterLog.ok) throw new Error(afterLog.error.message);
   expect(afterLog.data.head).toBe(hubLog.data.head);
 
+  // A reporter complains about a decision of no action on a second post,
+  // and the member reverses it with a removal against the guideline.
+  const noAction = await admin.report("A second post to report.", notice);
+  const keptPost = await admin.owner.decide(noAction.caseId, {
+    outcome: "no_action",
+    explanation: "The post breaks no law.",
+  });
+  if (!keptPost.ok) throw new Error(keptPost.error.message);
+  const reporterComplaint = await noAction.reporterComplains("The post is spam.");
+  await page.getByRole("navigation").getByRole("link", { name: en["moderation.title"] }).click();
+  await page.getByTestId(`complaint-${reporterComplaint}`).click();
+  await expect(heading(page, en["case.title"])).toBeVisible();
+  // The post loads above the complaint's form and moves it: a press before that can miss.
+  await expect(page.getByTestId("post-text")).toHaveText("A second post to report.");
+  await ofComplaint(en["complaint.reversed"]).click();
+  await ofComplaint(en["decide.ground_guideline"]).click();
+  await ofComplaint(en["category.spam"]).click();
+  const forAuthor = "The post repeats the same advertisement.";
+  await page.getByRole("textbox", { name: en["complaint.explanation"] }).fill(forAuthor);
+  await page.getByRole("textbox", { name: en["complaint.reasons"] }).fill("You were right.");
+  await checkStep(page, "reporter's complaint form", shoot);
+  await ofComplaint(en["decide.submit"]).click();
+  await expect(page.getByText(en["complaint.question_once"], { exact: false })).toContainText(
+    "the post is removed for everyone at once",
+  );
+  await ofComplaint(en["complaint.confirm"]).click();
+  await expectAnnounced(page, "announcement", en["complaint.done"]);
+  await expect(page.getByText("Reversed: the case's decision no longer applies.")).toBeVisible();
+  await expect(page.getByText(en["case.reversed_no_action"])).toBeVisible();
+  // The screen reads the post again, which the hub no longer serves.
+  await expect(page.getByText(en["case.post_removed"])).toBeVisible();
+  const noActionCase = await admin.owner.readCase(noAction.caseId);
+  if (!noActionCase.ok) throw new Error(noActionCase.error.message);
+  const removalCase = noActionCase.data.complaints[0]?.decision?.removal_case_id;
+  await expect(page.getByRole("link", { name: en["complaint.removal_case"] })).toHaveAttribute(
+    "href",
+    `/moderation/${removalCase}`,
+  );
+  const removedRead = await fetch(`${admin.stack.hubUrl}/posts/${noAction.postId}`);
+  expect(removedRead.status).toBe(404);
+
   // The member, an owner, reads the servers from the operations service,
   // whose stand-in for the provider lists one server that the declared
   // infrastructure made and one it did not.
@@ -752,7 +793,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
 
   // The only unsigned requests are the public reads of the reported post,
   // once for each time the case opened, without the author's key while the
-  // hub withholds it, and once after the reversal, and of the photo shown once.
+  // hub withholds it, and once after the reversal, and of the photo shown once;
+  // then of the second post, once when its case opened and once after the
+  // reversal that removed it.
   const postReads = [`GET /posts/${postId}`, `GET /directory/accounts/${author}/root-key`];
   const unsigned = sent.filter((request) => !request.signed).map(({ line }) => line);
   expect(unsigned).toEqual([
@@ -762,6 +805,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     ...postReads,
     `GET /posts/${postId}`,
     ...postReads,
+    `GET /posts/${noAction.postId}`,
+    `GET /directory/accounts/${noAction.author}/root-key`,
+    `GET /posts/${noAction.postId}`,
   ]);
   // Nothing went to the service after the two reads of the list.
   expect(opsSent).toHaveLength(2);

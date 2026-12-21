@@ -46,22 +46,30 @@ function isMessageId(id: string): id is AdminMessageId {
 /**
  * The sentence that stands in place of the post, or `null` when the post
  * verified and shows. The hub answers a deleted and a withheld post alike;
- * only a removal decided in this case tells them apart.
+ * only a removal decided in this case, or the removal a complaint's
+ * reversal of no action made (`reversed`), tells them apart.
  */
 export function postNotice(
   read: PostRead,
   decision: Decision | null,
+  reversed: boolean,
 ): AdminMessageId | Refusal | null {
   switch (read.kind) {
     case "verified":
       return null;
     case "not_found":
-      return outcomeOf(decision) === "removed" ? "case.post_withheld" : "case.post_not_found";
+      return notServed(outcomeOf(decision), reversed);
     case "unverified":
       return "case.post_unverified";
     case "failed":
       return refusalOf(read.error);
   }
+}
+
+function notServed(outcome: string | null, reversed: boolean): AdminMessageId {
+  if (outcome === "removed" && !reversed) return "case.post_withheld";
+  if (outcome === "no_action" && reversed) return "case.post_removed";
+  return "case.post_not_found";
 }
 
 /** Whether a complaint reversed the case's decision. */
@@ -70,17 +78,20 @@ export function reversedOf(view: CaseView): boolean {
 }
 
 /**
- * What a decision did beyond what the moderator gave, for a removal: that
- * it withholds the post, or that a complaint reversed it (`reversed`), and
- * that it orders its media delisted, which a reversal leaves; or, for a
- * removal of a post already gone (`withheld` false), that it withheld and
- * delisted nothing, whatever it chose.
+ * What a decision did beyond what the moderator gave: for no action, that
+ * a complaint reversed it with a removal (`reversed`); for a removal, that
+ * it withholds the post, or that a complaint reversed it, and that it
+ * orders its media delisted, which a reversal leaves; or, for a removal of
+ * a post already gone (`withheld` false), that it withheld and delisted
+ * nothing, whatever it chose.
  */
 export function decisionNotes(
   decision: Decision,
   reversed: boolean,
 ): readonly (readonly [AdminMessageId, Record<string, string>?])[] {
-  if (outcomeOf(decision) !== "removed") return [];
+  const outcome = outcomeOf(decision);
+  if (outcome === "no_action") return reversed ? [["case.reversed_no_action"]] : [];
+  if (outcome !== "removed") return [];
   if (!decision.withheld) {
     return [["case.not_withheld", { delist: decision.delist_media ? "yes" : "no" }]];
   }
