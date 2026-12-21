@@ -9,8 +9,8 @@ import { storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
 import { Complaint } from "./Complaint";
 import { DecisionsPage, type DecisionsWords, say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
-import type { PostOfStatement, StatementEntry } from "./read";
-import { statementText } from "./sentences";
+import type { ContentOfStatement, StatementEntry } from "./read";
+import { removedContent, statementText } from "./sentences";
 
 function languageOf(language: string | null): Record<string, unknown> {
   return language === null ? UNKNOWN_LANGUAGE : { lang: language };
@@ -25,7 +25,7 @@ const WORDS: DecisionsWords = {
   loadingMore: "statements.loadingMore",
 };
 
-/** The statements of reasons about the account's posts, each with its post and the redress. */
+/** The statements of reasons about the account's posts and comments, each with its content and the redress. */
 export function StatementsScreen({ api }: { api: AccountApi }) {
   const list = storesFor(api).statements;
   return (
@@ -47,6 +47,7 @@ function StatementPanel({
   const intl = useIntl();
   const text = statementText(entry.statement);
   const date = new Date(entry.statement.decided_at * 1000);
+  const ofComment = removedContent(entry.statement) === "comment";
   return (
     <Panel gap="md" testID="statement">
       <Text variant="title" level={2}>
@@ -63,12 +64,18 @@ function StatementPanel({
       {text.facts.map((line) => (
         <Text key={line.id}>{say(intl, line)}</Text>
       ))}
-      {entry.post.kind !== "none" && (
+      {entry.content.kind !== "none" && (
         <>
           <Text variant="label" level={3}>
-            {intl.formatMessage({ id: "statements.postTitle" })}
+            {intl.formatMessage({
+              id: ofComment ? "statements.commentTitle" : "statements.postTitle",
+            })}
           </Text>
-          <RemovedPost post={entry.post} retry={() => void list.refresh()} />
+          <RemovedContent
+            content={entry.content}
+            ofComment={ofComment}
+            retry={() => void list.refresh()}
+          />
         </>
       )}
       <Text variant="label" level={3}>
@@ -97,25 +104,48 @@ function StatementPanel({
   );
 }
 
-/** The post a statement is about: its text and the alt texts of its images, never the images. */
-function RemovedPost({ post, retry }: { post: PostOfStatement; retry: () => void }) {
+/**
+ * The content a statement is about: a comment's text, or a post's text and
+ * the alt texts of its images, never the images.
+ */
+function RemovedContent({
+  content,
+  ofComment,
+  retry,
+}: {
+  content: ContentOfStatement;
+  ofComment: boolean;
+  retry: () => void;
+}) {
   const intl = useIntl();
-  switch (post.kind) {
+  switch (content.kind) {
     case "none":
       return null;
     case "gone":
-      return <Text>{intl.formatMessage({ id: "statements.postGone" })}</Text>;
+      return (
+        <Text>
+          {intl.formatMessage({ id: ofComment ? "statements.commentGone" : "statements.postGone" })}
+        </Text>
+      );
     case "failed":
       return (
         <ProblemNotice
-          problem={post.problem}
+          problem={content.problem}
           action={{ label: intl.formatMessage({ id: "common.tryAgain" }), onPress: retry }}
         />
       );
-    case "read":
+    case "comment":
+      return content.comment.kind === "text" ? (
+        <Text {...languageOf(content.comment.language)} testID="statement-comment-text">
+          {content.comment.text}
+        </Text>
+      ) : (
+        <Text>{intl.formatMessage({ id: "statements.commentUnverified" })}</Text>
+      );
+    case "post":
       break;
   }
-  const shown = post.post;
+  const shown = content.post;
   switch (shown.kind) {
     case "unverified":
       return <Text>{intl.formatMessage({ id: "timeline.unverified" })}</Text>;
@@ -147,7 +177,9 @@ function RemovedPost({ post, retry }: { post: PostOfStatement; retry: () => void
         ),
       )}
       {images && <Text>{intl.formatMessage({ id: "statements.imagesNotShown" })}</Text>}
-      {post.delisted.length > 0 && <Text>{intl.formatMessage({ id: "statements.delisted" })}</Text>}
+      {content.delisted.length > 0 && (
+        <Text>{intl.formatMessage({ id: "statements.delisted" })}</Text>
+      )}
       <Text tone="muted">
         {shown.language === null
           ? intl.formatMessage({ id: "statements.published" }, { date })

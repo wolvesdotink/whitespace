@@ -62,6 +62,7 @@ function said(text: ReturnType<typeof reportText>): string[] {
 }
 
 const REDRESS = [en["statements.disputeBody"], en["statements.courts"]];
+const ILLEGAL = "The decision says the post breaks the law.";
 const LODGED = { state: "lodged", complaint_id: "c".repeat(32), lodged_at: DECIDED + 86_400 };
 const LODGED_SENTENCE = intl.formatMessage(
   { id: "statements.complaintLodged" },
@@ -99,6 +100,18 @@ describe("the sentences of a report", () => {
       COMMENT,
     ],
     [
+      "of a comment, removed as illegal",
+      decided({ outcome: "removed", ground: "illegal" }),
+      [
+        "Whitespace removed the comment on January 15, 2027.",
+        "The decision says the comment breaks the law.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+      COMMENT,
+    ],
+    [
       "decided with no action",
       decided(),
       [
@@ -113,7 +126,7 @@ describe("the sentences of a report", () => {
       decided({ outcome: "removed", ground: "illegal" }),
       [
         "Whitespace removed the post on January 15, 2027.",
-        en["reports.illegal"],
+        ILLEGAL,
         en["reports.byPerson"],
         en["statements.complaintPossible"],
         ...REDRESS,
@@ -124,7 +137,7 @@ describe("the sentences of a report", () => {
       decided({ outcome: "removed", ground: "guideline", automated: true, complaint: LODGED }),
       [
         "Whitespace removed the post on January 15, 2027.",
-        en["reports.guideline"],
+        "The decision says the post breaks the platform's guidelines.",
         en["reports.automated"],
         LODGED_SENTENCE,
         ...REDRESS,
@@ -136,7 +149,7 @@ describe("the sentences of a report", () => {
       [
         "On January 16, 2027, Whitespace reversed this decision. It no longer applies.",
         "Whitespace removed the post on January 15, 2027.",
-        en["reports.illegal"],
+        ILLEGAL,
         en["reports.byPerson"],
         en["statements.complaintPossible"],
         ...REDRESS,
@@ -222,12 +235,6 @@ describe("the sentences of a report", () => {
   });
 
   it.each<[string, Record<string, unknown>, string[], string?]>([
-    [
-      "removal of a comment, which this version cannot say",
-      { outcome: "removed", ground: "illegal" },
-      [en["reports.byPerson"], en["statements.complaintPossible"]],
-      COMMENT,
-    ],
     [
       "removal in place of a decision on a comment",
       replaced(),
