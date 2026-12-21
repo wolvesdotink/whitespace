@@ -5,8 +5,8 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
-import { reportText } from "../reports/reports";
 import { ReportsScreen } from "../reports/ReportsScreen";
+import { reportText } from "../reports/reports";
 import type { OwnReport } from "../session/controller";
 import { memoryApi } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";

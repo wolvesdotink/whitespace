@@ -7,7 +7,7 @@ import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
 import { Complaint } from "./Complaint";
-import { type DecisionsWords, DecisionsPage, say } from "./DecisionsPage";
+import { DecisionsPage, type DecisionsWords, say } from "./DecisionsPage";
 import type { PostOfStatement, StatementEntry } from "./read";
 import { statementText } from "./sentences";
 

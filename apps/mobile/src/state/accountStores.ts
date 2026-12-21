@@ -3,8 +3,8 @@
 // a reload starts from nothing.
 
 import { useSyncExternalStore } from "react";
-import type { AccountApi, Outcome, Post, PublicProfile } from "../session/controller";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
+import type { AccountApi, Outcome, Post, PublicProfile } from "../session/controller";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
 import { OpenedStories } from "../stories/opened";
 import { Announcer } from "./announcer";

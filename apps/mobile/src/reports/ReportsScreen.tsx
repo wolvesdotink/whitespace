@@ -4,7 +4,7 @@ import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
 import { Complaint } from "../statements/Complaint";
-import { type DecisionsWords, DecisionsPage, say } from "../statements/DecisionsPage";
+import { DecisionsPage, type DecisionsWords, say } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
 import { type ReportEntry, reportText } from "./reports";
 

@@ -14,13 +14,8 @@
 // hub there too and the guard lets exactly those two origins through.
 
 import type { Locator, Page, Request } from "@playwright/test";
-import {
-  loadCrypto,
-  loadSession,
-  MemorySecretStore,
-  type WhitespaceCrypto,
-} from "@whitespace/crypto";
-import { type Author, authorOf, imageAuthor } from "@whitespace/crypto/test-author";
+import { loadCrypto } from "@whitespace/crypto";
+import { imageAuthor } from "@whitespace/crypto/test-author";
 import { scene } from "@whitespace/crypto/test-png";
 import { expect, test } from "../fixtures";
 import {
@@ -36,6 +31,7 @@ import {
   signedInAccount,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
+import { ownAuthor } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
@@ -80,40 +76,6 @@ function cardOf(list: Locator, body: string, control: Locator): Locator {
     .filter({ has: list.page().getByText(body, { exact: true }) })
     .filter({ has: control })
     .last();
-}
-
-/**
- * The account this page's app signed in, as an author in the test's
- * process: the test reads the account record the app stored in IndexedDB,
- * so it can publish a post with images that the app shows as its own.
- */
-async function ownAuthor(
-  page: Page,
-  crypto: WhitespaceCrypto,
-  hub: { readonly hubUrl: string; readonly hubRootKey: string },
-): Promise<Author> {
-  const record = await page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("whitespace");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    const value = await new Promise<unknown>((resolve, reject) => {
-      const request = db.transaction("secrets").objectStore("secrets").get("account");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    db.close();
-    if (value instanceof Uint8Array) return [...value];
-    if (value instanceof ArrayBuffer) return [...new Uint8Array(value)];
-    return null;
-  });
-  if (record === null) throw new Error("the app stored no account record");
-  const store = new MemorySecretStore();
-  await store.set("account", new Uint8Array(record));
-  const session = await loadSession(crypto, store, Buffer.from(hub.hubRootKey, "base64url"));
-  if (session === null) throw new Error("the app's account record holds no session");
-  return authorOf(crypto, hub.hubUrl, session);
 }
 
 test("another account's posts show their images on its page and in the feed, each fetched once @desktop", async ({

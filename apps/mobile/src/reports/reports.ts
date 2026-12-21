@@ -2,7 +2,7 @@
 // section 7), in the sentences article 16(5) and (6) of the Digital
 // Services Act ask the platform to tell a reporter, with the redress.
 
-import type { AccountApi, OwnReport, Outcome } from "../session/controller";
+import type { AccountApi, Outcome, OwnReport } from "../session/controller";
 import type { Page } from "../state/pagedList";
 import { complaintLine, dateOf, type Line, REDRESS } from "../statements/sentences";
 
