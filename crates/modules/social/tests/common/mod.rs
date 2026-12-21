@@ -477,13 +477,11 @@ impl Site {
     /// The rows of `social.blocks` that name `account`.
     pub async fn block_rows_naming(&self, account: AccountId) -> i64 {
         let id = account.as_bytes().to_vec();
-        sqlx::query_scalar(
-            "SELECT count(*) FROM social.blocks WHERE blocker = $1 OR blocked = $1",
-        )
-        .bind(&id)
-        .fetch_one(&self.pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"))
+        sqlx::query_scalar("SELECT count(*) FROM social.blocks WHERE blocker = $1 OR blocked = $1")
+            .bind(&id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
     }
 
     /// `PUT /social/post-likes/{post}` as `liker`.

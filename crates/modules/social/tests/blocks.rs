@@ -214,10 +214,7 @@ async fn the_export_holds_the_blocks_the_account_made(pool: PgPool) {
         .assert_status(StatusCode::CREATED);
 
     let records = site.export(quill).await;
-    let block_records: Vec<_> = records
-        .iter()
-        .filter(|r| r["kind"] == "block")
-        .collect();
+    let block_records: Vec<_> = records.iter().filter(|r| r["kind"] == "block").collect();
     assert_eq!(block_records.len(), 2);
     assert_eq!(block_records[0]["data"]["account"], id(fern));
     assert_eq!(block_records[1]["data"]["account"], id(moss));

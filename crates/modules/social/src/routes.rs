@@ -24,7 +24,7 @@ use ws_protocol::{AccountId, ContentId};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
-use crate::store::{self, FOLLOWING_LIMIT, Block, Follow, List, Page};
+use crate::store::{self, Block, FOLLOWING_LIMIT, Follow, List, Page};
 use crate::text;
 
 /// The largest body the module reads: none. No route takes a body, and a
@@ -1091,14 +1091,7 @@ async fn list_blocks(
     let limit = page_limit(limit)?;
     let before = decode_cursor(Cursor::Blocks, cursor)?;
     let account = signed.caller().account();
-    let page = store::blocks_page(
-        state.pool(),
-        standing(&state)?,
-        &account,
-        before,
-        limit,
-    )
-    .await?;
+    let page = store::blocks_page(state.pool(), standing(&state)?, &account, before, limit).await?;
     Ok(Json(AccountPage {
         accounts: entries(&page),
         next_cursor: page

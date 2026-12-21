@@ -845,12 +845,10 @@ pub(crate) async fn block(
         return Ok(Block::Already);
     }
     // The block count is on the blocker's locked row.
-    let bc: i32 = sqlx::query_scalar(
-        "SELECT block_count FROM social.accounts WHERE account = $1",
-    )
-    .bind(id(blocker))
-    .fetch_one(&mut *tx)
-    .await?;
+    let bc: i32 = sqlx::query_scalar("SELECT block_count FROM social.accounts WHERE account = $1")
+        .bind(id(blocker))
+        .fetch_one(&mut *tx)
+        .await?;
     let block_count = u32::try_from(bc)
         .map_err(|_| Failure::Internal("a negative block count in the database"))?;
     if block_count >= BLOCK_LIMIT {
@@ -895,14 +893,12 @@ pub(crate) async fn block(
     .bind(id(blocker))
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO social.blocks (blocker, blocked, position) VALUES ($1, $2, $3)",
-    )
-    .bind(id(blocker))
-    .bind(id(blocked))
-    .bind(position)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("INSERT INTO social.blocks (blocker, blocked, position) VALUES ($1, $2, $3)")
+        .bind(id(blocker))
+        .bind(id(blocked))
+        .bind(position)
+        .execute(&mut *tx)
+        .await?;
     publish(
         &mut tx,
         &Blocked {
@@ -944,12 +940,10 @@ pub(crate) async fn unblock(
         .bind(id(blocked))
         .execute(&mut *tx)
         .await?;
-    sqlx::query(
-        "UPDATE social.accounts SET block_count = block_count - 1 WHERE account = $1",
-    )
-    .bind(id(blocker))
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("UPDATE social.accounts SET block_count = block_count - 1 WHERE account = $1")
+        .bind(id(blocker))
+        .execute(&mut *tx)
+        .await?;
     publish(
         &mut tx,
         &Unblocked {
@@ -997,7 +991,12 @@ pub(crate) async fn blocks_page(
     for (other, position) in rows {
         visible.push((text::account_from_db(&other)?, position_from_db(position)?));
     }
-    let gone = deleted_among(&mut tx, standing, &visible.iter().map(|(a, _)| *a).collect::<Vec<_>>()).await?;
+    let gone = deleted_among(
+        &mut tx,
+        standing,
+        &visible.iter().map(|(a, _)| *a).collect::<Vec<_>>(),
+    )
+    .await?;
     visible.retain(|(a, _)| !gone.contains(a));
     tx.commit().await?;
     let more = visible.len() > take;
