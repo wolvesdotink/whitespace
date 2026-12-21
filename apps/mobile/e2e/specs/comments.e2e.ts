@@ -81,7 +81,7 @@ test("a reader opens a post's comments from the post, reads the comment that ver
   const timeline = page.getByTestId("account-timeline");
   await expect(timeline.getByText(BODY, { exact: true })).toBeVisible();
   const link = timeline.getByRole("link", { name: text("comments.open"), exact: true });
-  await expect(link).toHaveAttribute("href", `/post-comments/${postId}`);
+  await expect(link).toHaveAttribute("href", new RegExp(`/post-comments/${postId}\\?author=[0-9a-f]{32}$`));
   await shoot(page, "account page with the way to comments");
   await walkScreen(page, "account page with the way to comments");
   await axe(page, "account page with the way to comments");
