@@ -126,7 +126,8 @@ test("a comment is published and another account reads it back verified, and not
   }
 
   // The same comment served again on one page, under its own id and under
-  // another, shows once; both repeats fail.
+  // another, shows once; both repeats fail, under the ids the hub gave them.
+  const relabelledId = comment.commentIdText.replace(/.$/, (last) => (last === "0" ? "1" : "0"));
   const twice = reader(hub, (page) => {
     const relabelled = page.comments.map((entry) => ({
       ...entry,
@@ -135,10 +136,9 @@ test("a comment is published and another account reads it back verified, and not
     page.comments.push(...page.comments, ...relabelled);
   });
   const once = await readPostComments({ client: twice, viewer, postId });
-  expect(once.ok && [once.comments.map((c) => c.comment.commentIdText), once.failed]).toEqual([
-    [comment.commentIdText],
-    2,
-  ]);
+  expect(
+    once.ok && [once.comments.map((c) => c.comment.commentIdText), once.failed, once.failedIds],
+  ).toEqual([[comment.commentIdText], 2, [relabelledId, comment.commentIdText]]);
 
   // Aborted while the writer's root key is fetched, the read answers the abort.
   const stop = new AbortController();
@@ -168,7 +168,12 @@ test("a comment is published and another account reads it back verified, and not
     }
   });
   const refused = await readPostComments({ client: tampered, viewer, postId });
-  expect(refused).toMatchObject({ ok: true, comments: [], failed: 1 });
+  expect(refused).toMatchObject({
+    ok: true,
+    comments: [],
+    failed: 1,
+    failedIds: [comment.commentIdText],
+  });
 
   // Deleted, the comment leaves the list.
   const id = comment.commentIdText;

@@ -424,7 +424,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     "data-testid",
     `case-${caseId}`,
   );
-  await expect(row).toHaveAccessibleName(/^Opened .+\. 1 report, which says illegal\.$/);
+  await expect(row).toHaveAccessibleName(/^Post\. Opened .+\. 1 report, which says illegal\.$/);
   await checkStep(page, "moderation queue", shoot);
   const rootKeyRead = page.waitForRequest((request) =>
     new URL(request.url()).pathname.endsWith("/root-key"),
@@ -748,6 +748,41 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const removedRead = await fetch(`${admin.stack.hubUrl}/posts/${noAction.postId}`);
   expect(removedRead.status).toBe(404);
 
+  // A comment reported against the guideline opens a case of its own: the
+  // queue names it as a comment, and its page shows the comment, then the
+  // post it stands under as context, and offers no action alone.
+  const reply = "You should be ashamed of this.";
+  const commented = await admin.reportComment("A post with a reply.", reply);
+  await page.getByRole("navigation").getByRole("link", { name: en["moderation.title"] }).click();
+  // The queue keeps the pages it read while the section is open.
+  await page.getByRole("button", { name: en["moderation.reload"] }).click();
+  const commentRow = page.getByTestId(`case-${commented.caseId}`);
+  await expect(commentRow).toHaveAccessibleName(/^Comment\. Opened .+\. 1 report\.$/);
+  await commentRow.click();
+  await expect(heading(page, en["case.title"])).toBeVisible();
+  await expect(page.getByText(`Writer's account: ${commented.writer}`)).toBeVisible();
+  await expect(page.getByText(reply, { exact: true })).toBeVisible();
+  // The post loads above the form and moves it: a press before that can miss.
+  await expect(page.getByTestId("post-text")).toHaveText("A post with a reply.");
+  await expect(page.getByText(`Author's account: ${commented.author}`)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+    en["case.reports"],
+    en["case.comment"],
+    en["case.comment_post"],
+    en["decide.title"],
+  ]);
+  await expect(page.getByRole("button", { name: en["decide.outcome_removed"] })).toHaveCount(0);
+  await expect(page.getByText(en["decide.comment_only"])).toBeVisible();
+  await checkStep(page, "comment case", shoot);
+  await page.getByRole("button", { name: en["decide.outcome_no_action"] }).click();
+  await page
+    .getByRole("textbox", { name: en["decide.explanation"] })
+    .fill("The comment is sharp, and no insult.");
+  await page.getByRole("button", { name: en["decide.submit"] }).click();
+  await page.getByRole("button", { name: en["decide.confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expect(page.getByText(en["case.outcome"].replace("{outcome}", "no action"))).toBeVisible();
+
   // The member, an owner, reads the servers from the operations service,
   // whose stand-in for the provider lists one server that the declared
   // infrastructure made and one it did not.
@@ -801,10 +836,19 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   // once for each time the case opened, without the author's key while the
   // hub withholds it, and once after the reversal, and of the photo shown once;
   // then of the second post, once when its case opened and once after the
-  // reversal that removed it.
+  // reversal that removed it; then of the reported comment's list and the
+  // post it stands under, which the comment case reads at once, so their
+  // order varies.
   const postReads = [`GET /posts/${postId}`, `GET /directory/accounts/${author}/root-key`];
   const unsigned = sent.filter((request) => !request.signed).map(({ line }) => line);
-  expect(unsigned).toEqual([
+  const commentReads = [
+    `GET /comments/by-post/${commented.postId}`,
+    `GET /directory/accounts/${commented.writer}/root-key`,
+    `GET /posts/${commented.postId}`,
+    `GET /directory/accounts/${commented.author}/root-key`,
+  ];
+  expect(unsigned.slice(-commentReads.length).sort()).toEqual(commentReads.sort());
+  expect(unsigned.slice(0, -commentReads.length)).toEqual([
     ...postReads,
     expect.stringMatching(/^GET \/directory\/providers\/[0-9a-f]{64}$/),
     expect.stringMatching(/^GET \/hosted-storage\/v1\/objects\/[0-9a-f]{66}$/),
