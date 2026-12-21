@@ -78,6 +78,12 @@ test.each([
     `Eine Entscheidung des Hubs hat die Medien des Falls ${R} delistet.`,
   ],
   [
+    "complaint_decide",
+    A,
+    `Member ${A} decided a complaint about case ${R}.`,
+    `Mitglied ${A} hat eine Beschwerde zum Fall ${R} entschieden.`,
+  ],
+  [
     "from_a_newer_hub\u202E",
     A,
     `Member ${A}: “from_a_newer_hub[U+202E]” on ${R}. This version of the admin app does not know this action.`,
