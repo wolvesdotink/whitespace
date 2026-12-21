@@ -376,7 +376,9 @@ test("the writer of a removed comment reads the statement with the comment and c
   await openAccount(page);
   await page.getByRole("link", { name: text("notifications.linkNew"), exact: true }).click();
   const notice = page.getByTestId("notification");
-  await expect(notice.getByText(text("notifications.commentRemoved"), { exact: true })).toBeVisible();
+  await expect(
+    notice.getByText(text("notifications.commentRemoved"), { exact: true }),
+  ).toBeVisible();
   const sent = recordHubRequests(page);
   await notice.getByRole("link", { name: text("statements.link") }).click();
   const statement = page.getByTestId("statement");
