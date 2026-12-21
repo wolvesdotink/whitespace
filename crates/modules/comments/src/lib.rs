@@ -40,7 +40,7 @@ use std::sync::Arc;
 use sqlx::PgConnection;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CommentOf, LookupError, LookupFuture, Migration, Module,
+    AccountExport, AppState, CommentOf, HeldComment, LookupError, LookupFuture, Migration, Module,
     PublishedComments, Subscription, Task,
 };
 use ws_protocol::ContentId;
@@ -129,6 +129,14 @@ impl PublishedComments for CommentRecords {
                 .map(|found| found.map(|(writer, post_id)| CommentOf { writer, post_id }))
                 .map_err(lookup_error)
         })
+    }
+
+    fn held_comment<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<HeldComment>> {
+        Box::pin(async move { store::held(conn, comment_id).await.map_err(lookup_error) })
     }
 
     fn withhold<'a>(

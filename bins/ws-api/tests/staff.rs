@@ -13,6 +13,7 @@ mod common;
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::comments::{comment, comment_id, publish, review, send};
 use common::devices::{Device, Setup, hex, now, request};
 use common::storage::{grant, start_hosted, upload_and_register};
 use serde_json::{Value, json};
@@ -339,4 +340,100 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
         other => panic!("{other:?}"),
     };
     assert_eq!(log["head"], head);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_moderator_reads_the_comment_of_a_case_in_each_state_with_the_bytes_the_list_served(
+    pool: PgPool,
+) {
+    let owner = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+    let setup = Setup::start_with_owner(pool, owner.verifying_key()).await;
+    let owner_id =
+        match ws_staff::enrol_first_owner(setup.state.pool(), owner.verifying_key()).await {
+            Ok(FirstOwner::Recorded(staff)) => hex(staff.as_bytes()),
+            other => panic!("{other:?}"),
+        };
+    let by_owner = (&owner, owner_id.as_str());
+    let (author, writer, reporter) = (
+        setup.device().await,
+        setup.device().await,
+        setup.device().await,
+    );
+    let post = publish(&setup, &author, "A walk by the sea.").await;
+    let envelope = comment(&writer, &post, "You took the long way round again.");
+    let id = comment_id(&envelope);
+    assert_eq!(
+        send(&setup, &writer, &envelope).await.status,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(review(&setup).await.decided, 1);
+    let list = setup
+        .send(common::get(&format!("/comments/by-post/{post}")))
+        .await
+        .json();
+    let served = &list["comments"][0];
+    assert_eq!(served["comment_id"], json!(id));
+    let report = json!({"post_id": post, "comment_id": id, "category": "harassment",
+                        "ground": "guideline", "explanation": "Follows me under every post."})
+    .to_string();
+    let reported = setup
+        .send(setup.signed(&reporter, "POST", "/moderation/reports", &report))
+        .await;
+    assert_eq!(reported.status, StatusCode::CREATED);
+    let (_, queue) = staff_call(&setup, by_owner, "GET", "/moderation/cases", None).await;
+    let case_id = queue["cases"][0]["case_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let mut expected = json!({"writer": hex(writer.account.as_bytes()), "state": "published",
+                              "comment": served["comment"], "record": served["record"],
+                              "published_at": served["published_at"],
+                              "directory": list["directory"]});
+    for state in ["published", "hidden", "withheld", "gone"] {
+        match state {
+            "hidden" => {
+                let hiding = format!("/comments/{id}/hidden");
+                let hid = setup.send(setup.signed(&author, "PUT", &hiding, "")).await;
+                assert_eq!(hid.status, StatusCode::NO_CONTENT);
+            }
+            "withheld" => {
+                let removal = json!({"outcome": "removed", "ground": "guideline",
+                                     "rule": "harassment", "explanation": "Harassment."});
+                let decide = format!("/moderation/cases/{case_id}/decision");
+                let (status, body) =
+                    staff_call(&setup, by_owner, "POST", &decide, Some(removal)).await;
+                assert_eq!(status, StatusCode::CREATED, "{body}");
+            }
+            "gone" => {
+                let deleted = setup
+                    .call(&writer, "DELETE", &format!("/comments/{id}"))
+                    .await;
+                assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+                expected = json!({"writer": expected["writer"], "comment": null, "record": null,
+                                  "published_at": null,
+                                  "directory": {"key_standings": [], "hub_key_certificates": []}});
+            }
+            _ => {}
+        }
+        expected["state"] = json!(state);
+        let path = format!("/moderation/cases/{case_id}/comment");
+        let (status, answer) = staff_call(&setup, by_owner, "GET", &path, None).await;
+        assert_eq!((status, &answer), (StatusCode::OK, &expected), "{state}");
+    }
+    // Each read wrote `case_read` for the case, after the decision's
+    // `case_decide`, and nothing more.
+    let (_, log) = staff_call(&setup, by_owner, "GET", "/staff/log", None).await;
+    let actions: Vec<(Value, Value)> = log["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["resource"] == json!(case_id))
+        .map(|entry| (entry["actor"].clone(), entry["action"].clone()))
+        .collect();
+    let read = (json!(owner_id), json!("case_read"));
+    let decided = (json!(owner_id), json!("case_decide"));
+    assert_eq!(
+        actions,
+        [read.clone(), read.clone(), decided, read.clone(), read]
+    );
 }

@@ -87,11 +87,11 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use routes::{
-    CaseList, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
-    ComplaintSummary, ComplaintView, Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS,
-    NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport, OwnReport,
-    OwnReportDecision, OwnReportList, ReplacingRemoval, ReportReceived, ReportView, Statement,
-    StatementList,
+    CaseComment, CaseCommentDirectory, CaseCommentState, CaseList, CaseSummary, CaseView,
+    ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
+    Contact, ContentRef, DecisionView, EXPLANATION_MAX_CHARS, NewComplaint, NewComplaintDecision,
+    NewDecision, NewRemoval, NewReport, OwnReport, OwnReportDecision, OwnReportList,
+    ReplacingRemoval, ReportReceived, ReportView, Statement, StatementList,
 };
 
 /// Declares a closed set stored and sent as snake case text.
