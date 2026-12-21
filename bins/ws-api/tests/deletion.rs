@@ -463,6 +463,19 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(metered.served_bytes, photo_bytes().len() as u128);
+    // A moderator's removal of a post, which notifies its author. The post
+    // id names no post, so no other module changes.
+    let removal = ws_core::PostRemoved {
+        case_id: "0c".repeat(16),
+        post_id: ContentId::of(b"no post").to_text(),
+        account: hex(gone.account.as_bytes()),
+        delist_media: false,
+    };
+    let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    ws_core::publish(&mut tx, &removal)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
     run_outbox(&pool).await;
     assert_eq!(costs_rows(&pool).await, (1, 1));
     // The cost ledger and a closed month hold rows, so the scan below
@@ -493,8 +506,9 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         "{before:#?}"
     );
     // The likes the account gave and the likes of its post, its comments
-    // and the comments on its post.
+    // and the comments on its post, and its notification.
     for place in [
+        "notifications.notifications.account",
         "social.post_likes.liker",
         "social.post_likes.post_id",
         "social.liked_posts.post_id",
@@ -711,7 +725,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     // id names no post, so no other module changes.
     let removal = ws_core::PostRemoved {
         case_id: "0c".repeat(16),
-        post_id: "00".repeat(33),
+        post_id: ContentId::of(b"no post").to_text(),
         account: hex(gone.account.as_bytes()),
         delist_media: false,
     };
