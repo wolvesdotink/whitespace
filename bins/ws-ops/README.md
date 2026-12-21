@@ -27,7 +27,7 @@ A refused staff request gets what the hub answers: 401 `not_staff`, `not_yet_val
 
 The service links the staff module and checks each request with its verifier, against the hub's database and for the hub's audience, the key id of the hub root key. So the members, roles, keys, replay records and replay clock are the hub's: a role taken or a member revoked at the hub holds for the next request here, and there is no second copy of staff to drift. The service runs no migrations. At start it checks that the staff schema is at the version this binary knows, and stops with a sentence that says to start the hub of the same version first if it is not. It checks only at start, so a hub that migrates the staff schema under a running service can break it. The two are therefore deployed together: a deployment that changes the staff schema stops `ws-ops`, starts the new hub, which migrates, and then starts the `ws-ops` of the same version, which checks the schema again.
 
-The service's clock matters. The verifier checks a request's time against the clock of the host the service runs on, five minutes either way, and accepting the request then raises the hub's staff clock to that host's time if it is later. The staff clock never goes back. So a service host whose clock runs some seconds ahead moves the hub's staff clock as far ahead, and until real time catches up, the hub refuses a staff request as `expired` once its time is more than five minutes, less those seconds, behind. A host ahead by five minutes or more refuses, itself, every request whose signer's clock is right, and moves the hub's clock only for a signer whose clock is as far ahead. Both hosts keep their clocks synchronised.
+The service's clock matters. The verifier checks a request's time against the clock of the host the service runs on, five minutes either way, and accepting the request then raises the hub's staff clock to that host's time if it is later. The staff clock never goes back. So a service host whose clock runs some seconds ahead moves the hub's staff clock as far ahead, and until real time catches up, the hub refuses a staff request as `expired` once its time is more than five minutes, less those seconds, behind. A host ahead by more than five minutes refuses, itself, every request whose signer's clock is right, and moves the hub's clock only for a signer whose clock is as far ahead. Both hosts keep their clocks synchronised.
 
 A staff request signs the audience, the method, the path, the query and the body, but not the service. The prefix `/ops/` is reserved for this service: the hub has no route under it and the service no route outside it, and a test of this crate fails if `api/openapi.json` gains a path there. A request signed for one of the two names a path the other does not serve, and both accept a request only once, in the same replay records, so a request is accepted at most once, at one of them.
 
@@ -38,7 +38,9 @@ Reading the list writes no staff log entry. The log records changes, and reads o
 Never give the service the hub's login. That login owns the staff schema, so a taken-over service that held it could enrol staff, give roles and write the staff log. Give the service a login of its own with these rights and no other. A run of the check against the staff schema showed that it needs each of them:
 
 ```sql
-CREATE ROLE ws_ops LOGIN;
+-- The limit is the service's pool size (`WS_DATABASE_POOL_SIZE`, 10 by default)
+-- and a margin. The server enforces it, also against a taken-over service.
+CREATE ROLE ws_ops LOGIN CONNECTION LIMIT 12;
 GRANT USAGE ON SCHEMA staff, ws_core TO ws_ops;
 GRANT SELECT ON ws_core.schema_migrations TO ws_ops;
 GRANT SELECT ON staff.members, staff.keys, staff.roles, staff.clock, staff.replay_records TO ws_ops;
@@ -51,20 +53,21 @@ GRANT UPDATE (enrolled_at) ON staff.keys, staff.members TO ws_ops;
 
 With these rights a taken-over service cannot enrol a member, add or revoke a key, change a role, read or write the staff log, or read anything outside the staff schema but the table of applied migrations and what the database grants every login. It reads who is staff, their roles and their public keys. It can still:
 
-- push the staff clock ahead. The clock never goes back, so every staff request at the hub, the owners' too, is then refused as `expired` until someone with a login that may write the clock sets it back.
+- push the staff clock ahead. The clock never goes back, so every staff request at the hub, the owners' too, is then refused as `expired` until someone with a login that may write the clock sets it back. Pushed ahead by less than five minutes, requests are still accepted, and staff log entries, enrolments and revocations carry times in the future.
 - delete replay records, so that a staff request someone captured can be accepted again at the hub within five minutes of its time.
-- write replay records: these refuse the requests whose nonces it knows, and records that never expire only fill the table.
-- hold the clock's row, a key's row or the table of replay records in a transaction it does not end, so that staff requests at the hub wait until that transaction ends or someone ends its connection.
-- change when a key or a member was enrolled, which `GET /staff/members` shows.
+- write replay records: these refuse the requests whose nonces it knows. Records it writes with an expiry far ahead are never deleted, so it can fill the disk of the database the whole hub runs on, and so stop every route of the hub, not only staff requests. Temporary tables, which Postgres lets every login make unless that right is taken from `PUBLIC`, fill the same disk.
+- hold every connection its login may open. Without the `CONNECTION LIMIT` above that is every connection of the server, and the hub then cannot open one for any route. The limit binds a taken-over service; a setting of the role, such as a statement timeout, does not, because the service can set it back.
+- hold the clock's row, a key's row, a member's row or the table of replay records in a transaction it does not end, so that staff requests at the hub, and an owner's revocation of that key or member, wait until that transaction ends or someone ends its connection.
+- change when a key or a member was enrolled, which `GET /staff/members` shows. The admin app shows that time beside a key's short id when an owner picks a key to revoke, so a changed time can mislead about which key is which; the short id still tells them apart.
 
 ## Two designs for the staff check
 
-This branch checks each staff request against the hub's database, because that is the smaller change and keeps one staff state. The plan named another design: the hub signs a short-lived grant of a staff member's roles, and the service verifies the grant and the request and needs no database. The choice is the owner's and still open, as open question 9 in [docs/PLAN.md](../../docs/PLAN.md).
+The service checks each staff request against the hub's database, because that is the smaller change and keeps one staff state. The plan named another design: the hub signs a short-lived grant of a staff member's roles, and the service verifies the grant and the request and needs no database. The choice is the owner's and still open, as open question 9 in [docs/PLAN.md](../../docs/PLAN.md).
 
 | | Check against the hub's database (built) | Grant the hub signs |
 | --- | --- | --- |
 | A taken-over hub | Can enrol a member with a key it holds, and list the servers as an operator | Can sign a grant for a key it holds, and list the servers as an operator |
-| A taken-over service | Holds the token. With the login above, it can make the hub refuse or hold every staff request, and let captured ones be accepted again there | Holds the token. It can do nothing to the hub's staff state |
+| A taken-over service | Holds the token. With the login above, it can make the hub refuse or hold every staff request, let captured ones be accepted again there, and fill the disk of the hub's database, which stops the whole hub | Holds the token. It holds no login to the hub's database, so it can do nothing to the hub |
 | The hub down, its database up | Works | Works until the grants already issued end, then refuses |
 | The hub's database down | Refuses every request | Works until the grants already issued end; the hub issues none |
 | A role taken or a member revoked | Holds for the next request | Holds here once the grant ends |
