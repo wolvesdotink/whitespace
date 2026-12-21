@@ -2690,6 +2690,13 @@ async fn a_comment_case_closes_on_no_action_and_refuses_a_removal(pool: PgPool) 
     let (status, _) = site.decide(&case_id, "staff moderate", &no_action).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(site.queue().await, Vec::<Value>::new());
+    // Closed, the case answers a removal as any closed case does.
+    let (status, closed) = site.decide(&case_id, "staff moderate", &removal()).await;
+    assert_eq!(
+        (status, closed["code"].as_str()),
+        (StatusCode::CONFLICT, Some("case_closed")),
+        "{closed}"
+    );
     let decision = &own_reports(&site, ada).await["comment_reports"][0]["decision"];
     assert_eq!(
         (&decision["outcome"], &decision["complaint"]),

@@ -19,7 +19,7 @@ What a client sends to report content, what staff who moderate read and decide, 
 - `good_faith` is sent with the ground `illegal` only, and is then true: the reporter believes the report accurate and complete, in good faith.
 - `name`, 1 to 200 characters on one line, not only white space, with no control character and no line or paragraph separator (U+2028, U+2029), and `email`, at most 254 characters with one `@` and text on both sides, are sent with the ground `illegal` outside the category `child_sexual_abuse` only, and are then required.
 
-The hub takes a report of a comment that anyone can see under the post: a published comment, not hidden by the post's author, under a published post, of a writer and a post's author whose accounts the hub has not deleted. Every member and rule above holds for it as for a post.
+The hub takes a report of a comment that anyone can see under the post: a published comment, not hidden by the post's author, under a published post, of a writer and a post's author whose accounts the hub has not deleted. One exception: the hub does not check the comment's signing key here, as it does not check a reported post's. It takes a published comment that the post's list leaves out because of its key: a key revoked at or before the comment's receipt, a key of another account, or a hub key. Every member and rule above holds for a report of a comment as for a post.
 
 The answer, 201 for a new report and 200 when the account reported this post or comment in its open case before (the first report, unchanged):
 
@@ -33,7 +33,7 @@ Section 7 gives what became of the report.
 |---|---|---|
 | `malformed` | 400 | The body is not JSON of this shape, has another member, names an unknown category or ground, or the post id or comment id does not parse |
 | `post_not_found` | 404 | No published post has this id |
-| `comment_not_found` | 404 | For a report of a comment: no comment that anyone can see has this id under this post. A comment the hub never received, one that waits for review, was sent back or held, one the post's author hid, one its writer deleted, one under another post, under a post the hub does not serve, or of a deleted account all get this same answer |
+| `comment_not_found` | 404 | For a report of a comment: no comment that the hub takes a report of (see above) has this id under this post. A comment the hub never received, one that waits for review, was sent back or held, one the post's author hid, one its writer deleted, one under another post, under a post the hub does not serve, or of a deleted account all get this same answer |
 | `account_deleted` | 410 | The hub deleted the reporter's account |
 | `invalid_report` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/good_faith`, `/name` or `/email` |
 
@@ -104,7 +104,7 @@ The hub adds what it knows without being told: `withheld`, whether the decision 
 | `case_not_found` | 404 | No case has this id |
 | `case_closed` | 409 | A moderator decided this case before, and this is not the same decision of the same moderator; a decision that differs only in `delist_media` is another decision |
 | `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/ground`, `/law`, `/rule` or `/delist_media` |
-| `removal_not_built` | 422 | `removed` on a case of a comment: this version cannot remove a comment. Nothing changes and the case stays open |
+| `removal_not_built` | 422 | `removed` on an open case of a comment: this version cannot remove a comment. Nothing changes and the case stays open. A closed case of a comment answers `case_closed` |
 
 Each decision writes an entry `case_decide` to the staff log, and one with `delist_media` that withheld the post a second entry, `media_delist`, both naming the case; a repeated decision writes none. The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.
 

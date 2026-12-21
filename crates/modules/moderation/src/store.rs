@@ -769,12 +769,17 @@ pub(crate) async fn decide(
     let content = content(&kind, author, &content_id, post_id)?;
     // The post id before the case row, as a report takes them. A decision
     // that does not commit withholds nothing.
+    let removes_comment = matches!(
+        (&decision.ruling, content.kind()),
+        (Ruling::Removed(_), ContentKind::Comment)
+    );
     let withheld = match (&decision.ruling, content.kind()) {
-        (Ruling::NoAction, _) => false,
         (Ruling::Removed(_), ContentKind::Post) => {
             posts.withhold(&mut tx, &content.post_id, case_id).await?
         }
-        (Ruling::Removed(_), ContentKind::Comment) => return Err(removal_not_built()),
+        // The removal of a comment is refused below, once the case is
+        // known to be open.
+        (Ruling::NoAction, _) | (Ruling::Removed(_), ContentKind::Comment) => false,
     };
     // The delist list's rows after the post id and before the case row,
     // so the list holds the media if and only if the decision commits.
@@ -795,6 +800,9 @@ pub(crate) async fn decide(
             Code::CaseClosed,
             "A moderator decided this case before, and it is closed.",
         ));
+    }
+    if removes_comment {
+        return Err(removal_not_built());
     }
     let decided_at =
         record_decision(&mut tx, caller, case_id, &content, decision, withheld).await?;
