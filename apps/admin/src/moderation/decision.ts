@@ -14,8 +14,7 @@ import {
 import type { PostRead } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { refusalOf } from "../staff/refusal";
-import type { Found } from "./comment";
-import { type Kind, postParts } from "./words";
+import { type CommentShown, type Kind, postParts } from "./words";
 
 export type NewDecision = components["schemas"]["NewDecision"];
 export type NewRemoval = components["schemas"]["NewRemoval"];
@@ -232,11 +231,12 @@ export function unseenOf(t: Format, post: PostRead, seen: number): string | null
 
 /**
  * What the moderator decides without having read here on a comment's
- * case, or `null` when the search found the comment and it verified, and
- * while it runs. A removal may still be sent, as for a post the page could
- * not show: the reports may suffice, and a comment the post's author hid
- * is withheld by a removal too, although the public list never shows it.
+ * case, and why, or `null` when the comment shows, and while the read
+ * runs. A removal may still be sent, as for a post the page could not
+ * show: the reports may suffice.
  */
-export function commentUnseenOf(t: Format, found: Found | null): string | null {
-  return found === null || found.kind === "found" ? null : t("decide.unseen_comment");
+export function commentUnseenOf(t: Format, shown: CommentShown | null): string | null {
+  return shown === null || shown.kind === "text"
+    ? null
+    : t("decide.unseen_comment", { reason: shown.kind });
 }
