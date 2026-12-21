@@ -118,9 +118,8 @@ it("replaces a comment the reviewer sent back, and the retry of a lost answer en
     replacement.comment.commentIdText,
   ]);
   // A lost answer: the same signed comment with the same replaces.
-  // The hub finds the comment it already holds and answers with it.
-  // store.rs lines 515-528: `earlier` finds the row, its state is not
-  // deleted or withheld, so it answers Sent::Existing with the own view.
+  // The hub finds the comment it already holds (the `earlier` check in
+  // the store's send path) and answers with it.
   const retry = await api.sendComment(replacement.comment, signal, comment.commentIdText);
   expect(retry).toMatchObject({ ok: true });
 });

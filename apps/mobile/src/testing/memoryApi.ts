@@ -649,25 +649,28 @@ export function memoryApi(
       requests.push(`PUT /comments/${id}`);
       sentComments.push(id);
       sentReplaces.push(replaces);
-      // A queued yes is the hub's answer once it holds the comment.
+      // A queued refusal comes before the hub holds the comment.
       const answer = await queued<"waiting">("sendComment");
       if (answer?.ok === false) return answer;
       if (authorOfPost(postId) === undefined) return refused({ kind: "post_gone" });
+      // As the hub: a comment it already holds is answered before replaces.
+      const own = state.ownComments.get(postId) ?? [];
+      if (own.some((comment) => comment.id === id)) {
+        return answer ?? { ok: true, value: "waiting" };
+      }
       if (replaces !== undefined) {
-        const found = (state.ownComments.get(postId) ?? []).find((c) => c.id === replaces);
+        const found = own.find((c) => c.id === replaces);
         if (found === undefined) return refused({ kind: "not_replaceable" });
         if (found.state !== "rephrase" && found.state !== "unreviewable") {
           return refused({ kind: "not_replaceable" });
         }
         state.ownComments.set(
           postId,
-          (state.ownComments.get(postId) ?? []).filter((c) => c.id !== replaces),
+          own.filter((c) => c.id !== replaces),
         );
       }
-      const own = state.ownComments.get(postId) ?? [];
-      if (!own.some((comment) => comment.id === id)) {
-        state.ownComments.set(postId, [{ id, text, state: "waiting", reason: null }, ...own]);
-      }
+      const after = state.ownComments.get(postId) ?? [];
+      state.ownComments.set(postId, [{ id, text, state: "waiting", reason: null }, ...after]);
       return answer ?? { ok: true, value: "waiting" };
     },
     deleteComment: async (commentId) => {

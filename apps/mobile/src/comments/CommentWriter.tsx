@@ -1,13 +1,13 @@
 import type { CommentState, SignedComment } from "@whitespace/crypto";
 import { PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
-import { type FocusTarget, refocus } from "../components/focus";
+import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { commentRoomOf, deviceLanguages } from "../compose/rules";
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, OwnComment } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 
@@ -48,41 +48,27 @@ function keepsComment(problem: Problem): boolean {
 export type Replacing = { readonly id: string; readonly text: string } | null;
 
 /**
- * The field and the send control of the comments screen. The text lives
- * here, in memory, for as long as the screen is open. Sending signs the
- * comment on this device and sends it; while it runs, the field and the
- * control are off and the control says so. Afterwards focus goes back to
- * the field, or to the control after a failure, if it fell to the page,
- * and the announcements say what happened.
- *
- * With `replacing`, the next send names that comment in `replaces`, and a
- * sentence at the field says so. `onReplacingChange` ends the mode.
+ * The text, the sending state and the comment being replaced, owned
+ * together so that no effect copies one into the other. The screen calls
+ * this hook and hands its return value to `CommentWriter` and to
+ * `OwnComments`.
  */
-export function CommentWriter({
-  api,
-  post,
-  signal,
-  replacing,
-  onReplacingChange,
-  onSent,
-}: {
-  api: AccountApi;
-  post: string;
-  signal: AbortSignal;
-  replacing: Replacing;
-  onReplacingChange: (replacing: Replacing) => void;
-  onSent: (state: CommentState, replaced: boolean) => void;
-}) {
-  const intl = useIntl();
-  const theme = useTheme();
+export function useCommentMode(
+  api: AccountApi,
+  post: string,
+  signal: AbortSignal,
+  onSent: (state: CommentState) => void,
+) {
   const locales = useLocales();
   const { announcer } = storesFor(api);
   const [text, setText] = useState("");
   const [sending, setSending] = useState<Sending>({ kind: "open", problem: null, kept: null });
+  const [replacing, setReplacing] = useState<Replacing>(null);
   const field = useRef<FocusTarget>(null);
-  const fieldRef = (view: FocusTarget | null) => {
+  // A callback, which takes the input as the view focus moves to.
+  const fieldRef = useCallback((view: FocusTarget | null) => {
     field.current = view;
-  };
+  }, []);
   const button = useRef<FocusTarget>(null);
   const landing = useRef<FocusTarget | null>(null);
   useEffect(() => {
@@ -91,25 +77,24 @@ export function CommentWriter({
     landing.current = null;
   }, [sending]);
 
-  useEffect(() => {
-    if (replacing === null) return;
-    setText(replacing.text);
-    setSending({ kind: "open", problem: null, kept: null });
-    refocus(field.current);
-  }, [replacing]);
-
-  const room = commentRoomOf(text);
+  // The comment carries the device's first language, as a new post does.
   const language = deviceLanguages(locales.map((locale) => locale.languageTag))[0] ?? null;
 
-  const fail = (problem: Problem, kept: SignedComment | null) => {
-    landing.current = button.current;
-    setSending({ kind: "open", problem, kept });
-    const { id, values } = messageOf(problem);
-    announcer.say(id, values);
-    if (problem.kind === "not_replaceable") onReplacingChange(null);
-  };
-  const send = async () => {
+  const fail = useCallback(
+    (problem: Problem, kept: SignedComment | null) => {
+      landing.current = button.current;
+      setSending({ kind: "open", problem, kept });
+      const { id, values } = messageOf(problem);
+      announcer.say(id, values);
+      if (problem.kind === "not_replaceable") setReplacing(null);
+    },
+    [announcer],
+  );
+
+  const send = useCallback(async () => {
     if (sending.kind !== "open") return;
+    const room = commentRoomOf(text);
+    if (room.kind === "empty" || room.kind === "over") return;
     let comment = sending.kept;
     if (comment === null) {
       const signed = api.signComment(post, text, language);
@@ -124,17 +109,87 @@ export function CommentWriter({
     landing.current = field.current;
     setText("");
     setSending({ kind: "open", problem: null, kept: null });
-    onReplacingChange(null);
+    setReplacing(null);
     announcer.say(
       wasReplacing
-        ? "comments.replaced"
+        ? answer.value === "published"
+          ? "comments.published"
+          : "comments.replaced"
         : answer.value === "published"
           ? "comments.published"
           : "comments.sent",
     );
-    onSent(answer.value, wasReplacing);
-  };
+    onSent(answer.value);
+  }, [sending, text, api, post, language, signal, replacing, fail, announcer, onSent]);
 
+  const replace = useCallback(
+    (comment: OwnComment) => {
+      if (sending.kind === "sending") return;
+      if (text === "") setText(comment.text);
+      setReplacing({ id: comment.id, text: comment.text });
+      setSending({ kind: "open", problem: null, kept: null });
+      focus(field.current);
+      announcer.say("comments.replacingAnnounce");
+    },
+    [sending, text, announcer],
+  );
+
+  const cancelReplace = useCallback(() => {
+    setReplacing(null);
+    setSending((s) => (s.kind === "open" ? { kind: "open", problem: null, kept: null } : s));
+    focus(field.current);
+  }, []);
+
+  const endReplace = useCallback(() => {
+    setReplacing(null);
+    setSending((s) => (s.kind === "open" ? { kind: "open", problem: null, kept: null } : s));
+  }, []);
+
+  const changeText = useCallback(
+    (next: string) => {
+      setText(next);
+      if (sending.kind === "open") setSending({ kind: "open", problem: null, kept: null });
+    },
+    [sending],
+  );
+
+  return {
+    text,
+    changeText,
+    sending,
+    replacing,
+    replace,
+    cancelReplace,
+    endReplace,
+    send,
+    field,
+    fieldRef,
+    button,
+  };
+}
+
+/** What `useCommentMode` returns, passed to the writer and the own comments. */
+export type CommentMode = ReturnType<typeof useCommentMode>;
+
+/**
+ * The field and the send control of the comments screen. The text lives
+ * in `useCommentMode`, which the screen owns, for as long as the screen
+ * is open. Sending signs the comment on this device and sends it; while
+ * it runs, the field and the control are off and the control says so.
+ * Afterwards focus goes back to the field, or to the control after a
+ * failure, if it fell to the page, and the announcements say what
+ * happened.
+ *
+ * With `replacing`, the next send names that comment in `replaces`, and a
+ * sentence at the field says so. "Cancel" leaves the mode and puts focus
+ * in the field.
+ */
+export function CommentWriter({ mode }: { mode: CommentMode }) {
+  const intl = useIntl();
+  const theme = useTheme();
+  const { text, changeText, sending, replacing, cancelReplace, send, fieldRef, button } = mode;
+
+  const room = commentRoomOf(text);
   const problem = sending.kind === "open" ? sending.problem : null;
   const textProblem = problem?.kind === "comment_text" ? problem : null;
   const otherProblem = problem !== null && problem.kind !== "comment_text" ? problem : null;
@@ -156,10 +211,7 @@ export function CommentWriter({
         testID="comment-text"
         label={intl.formatMessage({ id: "comments.label" })}
         value={text}
-        onChangeText={(next) => {
-          setText(next);
-          if (sending.kind === "open") setSending({ kind: "open", problem: null, kept: null });
-        }}
+        onChangeText={changeText}
         multiline
         disabled={sending.kind === "sending"}
         {...(hint !== undefined && { hint })}
@@ -177,9 +229,9 @@ export function CommentWriter({
           </View>
           <PillButton
             testID="cancel-replace"
-            label={intl.formatMessage({ id: "comments.cancelReplace" })}
+            label={intl.formatMessage({ id: "common.cancel" })}
             disabled={sending.kind === "sending"}
-            onPress={() => onReplacingChange(null)}
+            onPress={cancelReplace}
           />
         </View>
       )}

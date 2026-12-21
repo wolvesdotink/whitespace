@@ -14,17 +14,11 @@ import { hiddenCommentsHref, pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { PostMenu } from "../profile/PostMenu";
 import { ReportLink } from "../report/ReportLink";
-import type {
-  AccountApi,
-  CommentsPage,
-  Outcome,
-  OwnComment,
-  PostComment,
-} from "../session/controller";
+import type { AccountApi, CommentsPage, Outcome, PostComment } from "../session/controller";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { CommentAction } from "./CommentAction";
-import { CommentWriter, type Replacing } from "./CommentWriter";
+import { CommentWriter, useCommentMode } from "./CommentWriter";
 import { OwnComments, type OwnCommentsState, useOwnComments } from "./OwnComments";
 
 /**
@@ -202,7 +196,11 @@ export function CommentsScreen({
       void list.load();
     }, [list]),
   );
-  const [replacing, setReplacing] = useState<Replacing>(null);
+
+  const mode = useCommentMode(api, post, stop.signal, (state) => {
+    void own.reload();
+    if (state === "published") void list.refresh();
+  });
 
   const { remove } = own;
   const deleteComment = useCallback(
@@ -211,11 +209,13 @@ export function CommentsScreen({
       if (!answer.ok) return answer;
       remove(id);
       list.filter((entry) => entry.id !== id);
+      if (mode.replacing?.id === id) mode.endReplace();
+      // The focused menu left with its comment.
       focus(start.current);
       announcer.say("commentMenu.deleted");
       return { ok: true } as const;
     },
-    [api, remove, list, announcer],
+    [api, remove, list, announcer, mode],
   );
   const authored = author === api.account;
   const hideComment = useCallback(
@@ -229,10 +229,6 @@ export function CommentsScreen({
     },
     [api, list, announcer],
   );
-
-  const handleReplace = useCallback((comment: OwnComment) => {
-    setReplacing({ id: comment.id, text: comment.text });
-  }, []);
 
   const items = useCommentRows(
     snapshot.items,
@@ -257,10 +253,13 @@ export function CommentsScreen({
     ),
   );
   const first = snapshot.first;
+  // Reading again cannot bring a post back, so its notice offers no retry.
   const gone = first.kind === "error" && first.problem.kind === "post_gone";
   const status: TimelineStatus = gone
     ? { kind: "error", message: intl.formatMessage({ id: "problem.postGone" }) }
     : listStatus(snapshot, list, intl, LABELS);
+  // The two lists are read apart, so the hub can publish a comment between
+  // the two answers: one the published list shows is left out here.
   const ownShown: OwnCommentsState =
     own.state.kind === "ready"
       ? {
@@ -289,24 +288,12 @@ export function CommentsScreen({
                 />
               </View>
             )}
-            {!gone && (
-              <CommentWriter
-                api={api}
-                post={post}
-                signal={stop.signal}
-                replacing={replacing}
-                onReplacingChange={setReplacing}
-                onSent={(state) => {
-                  void own.reload();
-                  if (state === "published") void list.refresh();
-                }}
-              />
-            )}
+            {!gone && <CommentWriter mode={mode} />}
             <OwnComments
               state={ownShown}
               retry={() => void own.reload()}
               onDelete={deleteComment}
-              onReplace={handleReplace}
+              mode={mode}
             />
           </View>
         }
