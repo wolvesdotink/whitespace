@@ -1685,8 +1685,19 @@ async fn decide_complaint_once(
             ));
         }
     };
-    let earlier: ComplaintDecidedRow = sqlx::query_as(
-        "SELECT k.outcome, k.reasons, k.staff, k.same_moderator, k.decided_at, r.case_id
+    // The complainant, then the decision columns: the complainant is
+    // needed to publish the event, and NULL when the account was deleted.
+    type LockedRow = (
+        Option<Vec<u8>>,
+        Option<String>,
+        Option<String>,
+        Option<Vec<u8>>,
+        Option<bool>,
+        Option<i64>,
+        Option<Vec<u8>>,
+    );
+    let locked: LockedRow = sqlx::query_as(
+        "SELECT k.complainant, k.outcome, k.reasons, k.staff, k.same_moderator, k.decided_at, r.case_id
          FROM moderation.complaints k
               LEFT JOIN moderation.cases r ON r.complaint_id = k.complaint_id
          WHERE k.complaint_id = $1 FOR UPDATE OF k",
@@ -1694,6 +1705,8 @@ async fn decide_complaint_once(
     .bind(&complaint_id[..])
     .fetch_one(&mut *tx)
     .await?;
+    let complainant = locked.0.clone();
+    let earlier: ComplaintDecidedRow = (locked.1, locked.2, locked.3, locked.4, locked.5, locked.6);
     if let Some(earlier) = complaint_decided(earlier)? {
         let same_removal = match (earlier.removal_case, &ruling.removal) {
             (Some(case), Some(removal)) => decision_of(&mut tx, case)
@@ -1729,6 +1742,15 @@ async fn decide_complaint_once(
     .bind(same_moderator)
     .fetch_one(&mut *tx)
     .await?;
+    if let Some(complainant) = &complainant {
+        let event = ws_core::ComplaintDecided {
+            complaint_id: hex(&complaint_id),
+            complainant: hex(complainant),
+        };
+        ws_core::publish(&mut tx, &event)
+            .await
+            .map_err(|_| Failure::Internal("publishing an event failed"))?;
+    }
     if let Some(made) = &removal {
         log_decision(&mut tx, log, caller, made.case_id, made.delisted).await?;
     }
