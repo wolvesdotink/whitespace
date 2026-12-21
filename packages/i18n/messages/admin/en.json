@@ -259,7 +259,7 @@
   "complaint.same_moderator": "The moderator who made the case's decision decided this complaint too, and the hub records that.",
   "complaint.upheld": "The decision stands",
   "complaint.reversed": "Reverse the decision",
-  "complaint.reporter_only": "A reporter's complaint can only be upheld here: reversing it needs a new decision on the post, which this version does not build. If you find the reporter right, nothing on this page acts on that, and the complaint stays open.",
+  "complaint.reporter_only": "A reporter's complaint can only be upheld here: reversing it needs a new decision on the post, which this page cannot send yet. If you find the reporter right, nothing on this page acts on that, and the complaint stays open.",
   "complaint.error.reasons": "Write reasons of at most 2000 characters, with no control characters but line breaks and tabs.",
   "complaint.question_upheld": "The case's decision stands, and {party, select, author {the post's author} other {the person who reported the post}} reads your reasons.",
   "complaint.question_reversed": "The case's decision no longer applies: the hub serves the post to everyone again at once, with its likes and comments, if it still exists. Images the removal took off the platform stay off. The author reads your reasons.",

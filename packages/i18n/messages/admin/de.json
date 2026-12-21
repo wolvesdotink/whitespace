@@ -259,7 +259,7 @@
   "complaint.same_moderator": "Die Person, die den Fall entschieden hat, hat auch diese Beschwerde entschieden, und der Hub hält das fest.",
   "complaint.upheld": "Die Entscheidung bleibt",
   "complaint.reversed": "Die Entscheidung aufheben",
-  "complaint.reporter_only": "Die Beschwerde einer meldenden Person kann hier nur zurückgewiesen werden: Sie aufzuheben braucht eine neue Entscheidung über den Beitrag, die diese Version nicht kann. Wenn du der meldenden Person recht gibst, kann diese Seite nichts dafür tun, und die Beschwerde bleibt offen.",
+  "complaint.reporter_only": "Die Beschwerde einer meldenden Person kann hier nur zurückgewiesen werden: Sie aufzuheben braucht eine neue Entscheidung über den Beitrag, die diese Seite noch nicht senden kann. Wenn du der meldenden Person recht gibst, kann diese Seite nichts dafür tun, und die Beschwerde bleibt offen.",
   "complaint.error.reasons": "Schreibe eine Begründung mit höchstens 2000 Zeichen, ohne Steuerzeichen außer Zeilenumbrüchen und Tabulatoren.",
   "complaint.question_upheld": "Die Entscheidung des Falls bleibt bestehen, und {party, select, author {die Person, die den Beitrag verfasst hat,} other {die Person, die den Beitrag gemeldet hat,}} liest deine Begründung.",
   "complaint.question_reversed": "Die Entscheidung des Falls gilt nicht mehr: Der Hub liefert den Beitrag sofort wieder an alle aus, mit seinen Likes und Kommentaren, wenn es ihn noch gibt. Bilder, die die Entfernung von der Plattform genommen hat, bleiben weg. Die Person, die den Beitrag verfasst hat, liest deine Begründung.",
