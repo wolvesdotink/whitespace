@@ -475,7 +475,7 @@
   "notifications.link": "Notifications",
   "notifications.linkNew": "Notifications: new",
   "notifications.title": "Notifications",
-  "notifications.intro": "What Whitespace decided about you, newest first, each with where to read it. Only you can read this page.",
+  "notifications.intro": "What Whitespace decided about you, newest first. Only you can read this page.",
   "notifications.loading": "Loading the notifications…",
   "notifications.loadingMore": "Loading older notifications…",
   "notifications.more": "Show older notifications",

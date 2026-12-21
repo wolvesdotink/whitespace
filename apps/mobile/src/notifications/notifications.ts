@@ -45,9 +45,13 @@ export function notificationSentence(notification: Notification): {
   /** Whether the entry links to the statements of reasons. */
   readonly decisions: boolean;
 } {
-  // Read as a string: a newer hub may send what the generated types do not name.
-  const kind: string = notification.about.kind;
-  return kind === "post_removed" && onlyKnownMembers(notification.about, REMOVAL_MEMBERS)
+  // Read as unknown: a newer hub may send what the generated types do not name.
+  const about: unknown = notification.about;
+  return typeof about === "object" &&
+    about !== null &&
+    "kind" in about &&
+    about.kind === "post_removed" &&
+    onlyKnownMembers(about, REMOVAL_MEMBERS)
     ? { id: "notifications.postRemoved", decisions: true }
     : { id: "notifications.unknown", decisions: false };
 }

@@ -475,7 +475,7 @@
   "notifications.link": "Benachrichtigungen",
   "notifications.linkNew": "Benachrichtigungen: neu",
   "notifications.title": "Benachrichtigungen",
-  "notifications.intro": "Was Whitespace über dich entschieden hat, das Neueste zuerst, jeweils mit dem Ort, wo du es liest. Nur du kannst diese Seite lesen.",
+  "notifications.intro": "Was Whitespace über dich entschieden hat, das Neueste zuerst. Nur du kannst diese Seite lesen.",
   "notifications.loading": "Die Benachrichtigungen werden geladen …",
   "notifications.loadingMore": "Ältere Benachrichtigungen werden geladen …",
   "notifications.more": "Ältere Benachrichtigungen zeigen",

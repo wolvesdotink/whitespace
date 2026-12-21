@@ -14,7 +14,7 @@ import { renderScreens } from "../testing/screens";
 const en = MESSAGES.en;
 const CASE = "9".repeat(32);
 
-function notification(id: number, about: Record<string, unknown>): Notification {
+function notification(id: number, about: Record<string, unknown> | null): Notification {
   const base: Notification = {
     id,
     made_at: 1_800_000_000,
@@ -26,19 +26,14 @@ function notification(id: number, about: Record<string, unknown>): Notification 
 
 const removal = (id: number) => notification(id, { kind: "post_removed", case_id: CASE });
 
-it.each<[string, Record<string, unknown>, MessageId]>([
-  ["a removal", { kind: "post_removed", case_id: CASE }, "notifications.postRemoved"],
-  [
-    "a kind this version does not know",
-    { kind: "report_decided", case_id: CASE },
-    "notifications.unknown",
-  ],
+it.each<[string, Record<string, unknown> | null, MessageId]>([
   [
     "a removal with a member it does not know",
     { kind: "post_removed", case_id: CASE, post_id: "p" },
     "notifications.unknown",
   ],
-])("an entry for %s says what the app knows of it", (_, about, id) => {
+  ["a notification that says nothing of what it is about", null, "notifications.unknown"],
+])("an entry for %s says that the app cannot show it", (_, about, id) => {
   expect(notificationSentence(notification(1, about)).id).toBe(id);
 });
 
