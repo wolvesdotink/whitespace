@@ -102,11 +102,12 @@ async function check(
 ): Promise<Step> {
   // Read before the answer: forgetting the device meanwhile disposes the key.
   const keyId = toHex(key.keyId);
+  const keyText = key.verifyingKeyText;
   const me = await client.me();
   if (me.ok) return { kind: "signed_in", me: me.data, client, keyId, hub };
   return {
     kind: "staff_id",
-    keyText: key.verifyingKeyText,
+    keyText,
     tried: staffId,
     refusal: refusalOf(me.error),
   };
