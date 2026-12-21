@@ -483,7 +483,7 @@
   "statements.heading": "Decision of {date, date, long}, {date, time, short}",
   "statements.incomplete": "This version of the app cannot show the whole decision. It shows what it can; a newer version shows the rest.",
   "statements.reversed": "On {date, date, long}, Whitespace reversed this removal. It no longer applies.",
-  "statements.reversedPost": "Your post is on Whitespace again, unless you deleted it while it was removed.",
+  "statements.reversedPost": "The reversal put your post back on Whitespace, unless you had deleted it while it was removed.",
   "statements.removed": "Whitespace removed your post on {date, date, long}.",
   "statements.reachPlatform": "The removal holds everywhere on Whitespace, in every country.",
   "statements.reachPlatformWas": "The removal held everywhere on Whitespace, in every country.",

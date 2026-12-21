@@ -483,7 +483,7 @@
   "statements.heading": "Entscheidung vom {date, date, long}, {date, time, short}",
   "statements.incomplete": "Diese Version der App kann die Entscheidung nicht ganz zeigen. Sie zeigt, was sie kann; eine neuere Version zeigt den Rest.",
   "statements.reversed": "Am {date, date, long} hat Whitespace diese Entfernung aufgehoben. Sie gilt nicht mehr.",
-  "statements.reversedPost": "Dein Beitrag ist wieder auf Whitespace, außer du hast ihn gelöscht, während er entfernt war.",
+  "statements.reversedPost": "Mit der Aufhebung kam dein Beitrag wieder auf Whitespace, außer du hattest ihn gelöscht, während er entfernt war.",
   "statements.removed": "Whitespace hat deinen Beitrag am {date, date, long} entfernt.",
   "statements.reachPlatform": "Die Entfernung gilt überall auf Whitespace, in jedem Land.",
   "statements.reachPlatformWas": "Die Entfernung galt überall auf Whitespace, in jedem Land.",
