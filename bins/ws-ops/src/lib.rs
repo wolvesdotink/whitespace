@@ -1,8 +1,9 @@
 //! The operations service `ws-ops`: it holds the API token of the
 //! provider's project, which the hub never holds, and answers operators.
 //!
-//! [`app`] builds the router: `GET /ops/servers` and
-//! `POST /ops/servers/{id}/reboot`, each for a staff request whose signer
+//! [`app`] builds the router: `GET /ops/servers`,
+//! `POST /ops/servers/{id}/reboot` and
+//! `GET /ops/servers/{id}/reboot/{action_id}`, each for a staff request whose signer
 //! holds `operate_infrastructure`. [`state`] puts the staff module's
 //! verifier and staff log into the state, so the service checks each request
 //! against the hub's database itself: the members, roles, keys, replay
@@ -259,19 +260,38 @@ pub enum ActionStatus {
     Unrecognised,
 }
 
-impl From<ws_hetzner::Action> for RebootAccepted {
-    fn from(action: ws_hetzner::Action) -> Self {
-        let status = match action.status {
+impl From<ws_hetzner::ActionStatus> for ActionStatus {
+    fn from(status: ws_hetzner::ActionStatus) -> Self {
+        match status {
             ws_hetzner::ActionStatus::Running => ActionStatus::Running,
             ws_hetzner::ActionStatus::Success => ActionStatus::Success,
             ws_hetzner::ActionStatus::Error => ActionStatus::Error,
             ws_hetzner::ActionStatus::Unrecognised => ActionStatus::Unrecognised,
-        };
-        Self {
-            action_id: action.id.get(),
-            status,
         }
     }
+}
+
+impl From<ws_hetzner::Action> for RebootAccepted {
+    fn from(action: ws_hetzner::Action) -> Self {
+        Self {
+            action_id: action.id.get(),
+            status: action.status.into(),
+        }
+    }
+}
+
+/// The answer of `GET /ops/servers/{id}/reboot/{action_id}`: how a reboot
+/// stands at the provider now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct RebootRead {
+    /// The provider's id of the action.
+    pub action_id: u64,
+    /// How far it got: `running` until it ends in `success` or `error`.
+    pub status: ActionStatus,
+    /// For `error`, the provider's fixed code for machines, such as
+    /// `action_failed`, if it is 1 to 64 of `a` to `z`, `0` to `9` and
+    /// `_`; null otherwise.
+    pub error_code: Option<String>,
 }
 
 /// Why the service has no list, as the `code` of its 502 problem. An
@@ -407,6 +427,52 @@ impl ActionCode {
     }
 }
 
+/// Why the service answers no reboot it was asked to read, as the `code` of
+/// its problem, beside a read's codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadCode {
+    /// The provider has no such action, or it is not a reboot of this
+    /// server, or the server is not one the service reboots.
+    ActionNotFound,
+    /// The service read another action of this server within the last
+    /// minute, and asks the provider again after `Retry-After`.
+    ReadTooSoon,
+}
+
+impl ReadCode {
+    /// The code as the problem names it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ReadCode::ActionNotFound => "action_not_found",
+            ReadCode::ReadTooSoon => "read_too_soon",
+        }
+    }
+
+    const fn detail(self) -> &'static str {
+        match self {
+            ReadCode::ActionNotFound => {
+                "The service knows no reboot with this id of a declared server with this id."
+            }
+            ReadCode::ReadTooSoon => {
+                "The service asked the provider about another action of this server less than \
+                 a minute ago. Try again after Retry-After."
+            }
+        }
+    }
+
+    const fn status(self) -> StatusCode {
+        match self {
+            ReadCode::ActionNotFound => StatusCode::NOT_FOUND,
+            ReadCode::ReadTooSoon => StatusCode::TOO_MANY_REQUESTS,
+        }
+    }
+
+    /// The problem with this code.
+    fn problem(self) -> Response {
+        problem(self.status(), self.as_str(), self.detail())
+    }
+}
+
 fn problem(status: StatusCode, code: &'static str, detail: &'static str) -> Response {
     Problem::new(status)
         .with_code(code)
@@ -425,18 +491,14 @@ fn failure(error: ProviderError, action: bool, next_call: Option<Instant>) -> Re
         ProviderError::Forbidden if action => Some(ActionCode::TokenReadOnly),
         _ => None,
     };
-    let mut response = match own {
+    let response = match own {
         Some(code) => code.problem(),
         None => {
             let code = Code::of(error);
             problem(StatusCode::BAD_GATEWAY, code.as_str(), code.detail())
         }
     };
-    let mut wait = next_call.map_or(0, |at| {
-        at.saturating_duration_since(Instant::now())
-            .as_secs()
-            .saturating_add(1)
-    });
+    let mut wait = seconds_until(next_call);
     if let ProviderError::RateLimited { reset: Some(reset) } = error {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -444,9 +506,22 @@ fn failure(error: ProviderError, action: bool, next_call: Option<Instant>) -> Re
         let until = u64::try_from(reset.unix_timestamp()).map_or(0, |at| at.saturating_sub(now));
         wait = wait.max(until);
     }
+    retry_after(response, wait)
+}
+
+/// The whole seconds until `next_call`, rounded up, or 0 for none.
+fn seconds_until(next_call: Option<Instant>) -> u64 {
+    next_call.map_or(0, |at| {
+        at.saturating_duration_since(Instant::now())
+            .as_secs()
+            .saturating_add(1)
+    })
+}
+
+fn retry_after(mut response: Response, seconds: u64) -> Response {
     response
         .headers_mut()
-        .insert(header::RETRY_AFTER, HeaderValue::from(wait));
+        .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
     response
 }
 
@@ -516,18 +591,32 @@ async fn servers(
     State(state): State<AppState>,
     _staff: StaffRequest<require::OperateInfrastructure>,
 ) -> Response {
+    match list(&state).await {
+        Ok(list) => Json(&*list).into_response(),
+        Err(refused) => refused,
+    }
+}
+
+/// The kept list, or the answer when there is none.
+async fn list(state: &AppState) -> Result<Arc<ServerList>, Response> {
     let Some(reader) = state.extension::<Reader>() else {
         error!("the state has no reader of servers");
-        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response();
+        return Err(Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response());
     };
     match reader.read().await {
-        Ok((Ok(list), _)) => Json(&*list).into_response(),
-        Ok((Err(error), next_read)) => failure(error, false, next_read),
+        Ok((Ok(list), _)) => Ok(list),
+        Ok((Err(error), next_read)) => Err(failure(error, false, next_read)),
         Err(err) => {
             error!(error = %err, "the read of servers failed");
-            Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response()
+            Err(Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response())
         }
     }
+}
+
+/// Whether the list shows `server` with a label `service`: a server the
+/// service acts on.
+fn declared(server: &OpsServer) -> bool {
+    server.service.as_deref().is_some_and(|s| !s.is_empty())
 }
 
 /// What the provider answered to a reboot of one server.
@@ -644,27 +733,21 @@ async fn reboot(
     id: Result<Path<String>, PathRejection>,
     staff: StaffRequest<require::OperateInfrastructure>,
 ) -> Response {
-    let (Some(reader), Some(rebooter)) =
-        (state.extension::<Reader>(), state.extension::<Rebooter>())
-    else {
-        error!("the state has no reader or rebooter of servers");
+    let Some(rebooter) = state.extension::<Rebooter>() else {
+        error!("the state has no rebooter of servers");
         return Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response();
     };
     let Some(server) = id.ok().and_then(|Path(id)| id.parse::<NonZeroU64>().ok()) else {
         return ActionCode::ServerNotFound.problem();
     };
-    let list = match reader.read().await {
-        Ok((Ok(list), _)) => list,
-        Ok((Err(error), next_read)) => return failure(error, false, next_read),
-        Err(err) => {
-            error!(error = %err, "the read of servers failed");
-            return Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response();
-        }
+    let list = match list(&state).await {
+        Ok(list) => list,
+        Err(refused) => return refused,
     };
     let Some(found) = list.servers.iter().find(|s| s.id == server.get()) else {
         return ActionCode::ServerNotFound.problem();
     };
-    if found.service.as_deref().is_none_or(str::is_empty) {
+    if !declared(found) {
         return ActionCode::ServerNotDeclared.problem();
     }
     match rebooter.reboot(state.clone(), staff.caller(), server).await {
@@ -678,11 +761,145 @@ async fn reboot(
     }
 }
 
+/// What a read of a reboot of one server gave: the reboot, or why not, with
+/// [`ProviderError::NotFound`] also for an action that is not a reboot of
+/// that server.
+type ReadOutcome = Result<RebootRead, ProviderError>;
+
+/// What [`RebootReader::read`] answers, each with when the service asks the
+/// provider for this server again.
+enum Kept {
+    /// The outcome of a read of the action asked for.
+    Outcome(ReadOutcome, Option<Instant>),
+    /// The service read another action of this server too recently.
+    TooSoon(Option<Instant>),
+}
+
+/// Reads reboots, one read at a time, and keeps each server's last read,
+/// with its action id, for [`FRESH_FOR`]. It sits in the state as an
+/// extension. Only a declared server of the list gets an entry, so the
+/// entries are at most the list's servers, each some hundred bytes.
+struct RebootReader {
+    hetzner: Arc<Hetzner>,
+    kept: Arc<Mutex<HashMap<NonZeroU64, KeptRead>>>,
+}
+
+/// When a read was made, of which action, and what it gave.
+type KeptRead = (Instant, NonZeroU64, ReadOutcome);
+
+impl RebootReader {
+    /// How the reboot `action` of `server` stands: the kept read of the
+    /// server if it is younger than [`FRESH_FOR`] and of this action,
+    /// [`Kept::TooSoon`] if it is of another action, else the provider's answer, which is kept. So the provider
+    /// sees at most one read per server a minute, whichever ids a caller
+    /// names.
+    ///
+    /// As [`Reader::read`], the read runs in a task of its own that holds
+    /// the lock, so a caller who goes away cancels nothing.
+    async fn read(
+        &self,
+        server: NonZeroU64,
+        action: NonZeroU64,
+    ) -> Result<Kept, tokio::task::JoinError> {
+        let mut kept = Arc::clone(&self.kept).lock_owned().await;
+        let hetzner = Arc::clone(&self.hetzner);
+        tokio::spawn(async move {
+            kept.retain(|_, (at, _, _)| at.elapsed() < FRESH_FOR);
+            if let Some((at, id, outcome)) = kept.get(&server) {
+                let next = at.checked_add(FRESH_FOR);
+                return if *id == action {
+                    Kept::Outcome(outcome.clone(), next)
+                } else {
+                    Kept::TooSoon(next)
+                };
+            }
+            let outcome = match hetzner.read_reboot(action).await {
+                Ok(reboot) if reboot.server == server => Ok(RebootRead {
+                    action_id: action.get(),
+                    status: reboot.status.into(),
+                    error_code: reboot.error_code,
+                }),
+                Ok(_) => Err(ProviderError::NotFound),
+                Err(error) => Err(error),
+            };
+            if let Err(err) = &outcome
+                && *err != ProviderError::NotFound
+            {
+                warn!(error = %err, "no read of a reboot");
+            }
+            let at = Instant::now();
+            kept.insert(server, (at, action, outcome.clone()));
+            Kept::Outcome(outcome, at.checked_add(FRESH_FOR))
+        })
+        .await
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/ops/servers/{id}/reboot/{action_id}",
+    tag = "ops",
+    params(
+        ("id" = String, Path, description = "The provider's id of the server, as the list gives it."),
+        ("action_id" = String, Path, description = "The provider's id of the action, as `POST /ops/servers/{id}/reboot` answered it."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "How the reboot stands at the provider, as it answered at most 60 seconds ago: `running`, or how it ended, `success` or `error` with the provider's code if it has the form of one. Reads nothing but the action and changes nothing; writes no staff log entry.", body = RebootRead),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 403, description = "`missing_permission`: the signer does not hold `operate_infrastructure`.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 404, description = "`action_not_found`: the list shows no server with this id and a label `service`, or the provider has no action with this id that is a reboot of that server alone.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 429, description = "`read_too_soon`: the service read another action of this server less than 60 seconds ago; `Retry-After` says when it asks the provider again.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 502, description = "The provider gave no list, or no answer to the read, with the codes of `GET /ops/servers` but `servers_changed` for the read. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later.", body = Problem, content_type = PROBLEM_JSON),
+    ),
+)]
+async fn reboot_read(
+    State(state): State<AppState>,
+    ids: Result<Path<(String, String)>, PathRejection>,
+    _staff: StaffRequest<require::OperateInfrastructure>,
+) -> Response {
+    let Some(reader) = state.extension::<RebootReader>() else {
+        error!("the state has no reader of reboots");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response();
+    };
+    let parse = |id: String| id.parse::<NonZeroU64>().ok();
+    let Some((server, action)) = ids
+        .ok()
+        .and_then(|Path((server, action))| Some((parse(server)?, parse(action)?)))
+    else {
+        return ReadCode::ActionNotFound.problem();
+    };
+    let list = match list(&state).await {
+        Ok(list) => list,
+        Err(refused) => return refused,
+    };
+    if !list
+        .servers
+        .iter()
+        .any(|s| s.id == server.get() && declared(s))
+    {
+        return ReadCode::ActionNotFound.problem();
+    }
+    match reader.read(server, action).await {
+        Ok(Kept::Outcome(Ok(read), _)) => Json(read).into_response(),
+        Ok(Kept::Outcome(Err(ProviderError::NotFound), _)) => ReadCode::ActionNotFound.problem(),
+        Ok(Kept::Outcome(Err(error), next_call)) => failure(error, false, next_call),
+        Ok(Kept::TooSoon(next_call)) => {
+            retry_after(ReadCode::ReadTooSoon.problem(), seconds_until(next_call))
+        }
+        Err(err) => {
+            error!(error = %err, "the read of a reboot failed");
+            Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response()
+        }
+    }
+}
+
 /// The documented routes.
 fn documented() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(servers))
         .routes(routes!(reboot))
+        .routes(routes!(reboot_read))
 }
 
 /// The API document as pretty-printed JSON with a final newline, the exact
@@ -698,8 +915,8 @@ pub fn openapi_json() -> Result<String, serde_json::Error> {
 }
 
 /// The state: `pool`, the staff module's verifier for `audience`, the
-/// hub's, its staff log, and the reader and the rebooter of servers
-/// through `hetzner`.
+/// hub's, its staff log, and the reader and the rebooter of servers and the
+/// reader of reboots through `hetzner`.
 pub fn state(pool: PgPool, audience: Audience, hetzner: Hetzner) -> AppState {
     let hetzner = Arc::new(hetzner);
     AppState::new(pool)
@@ -710,6 +927,10 @@ pub fn state(pool: PgPool, audience: Audience, hetzner: Hetzner) -> AppState {
             last: Arc::default(),
         })
         .with_extension(Rebooter {
+            hetzner: Arc::clone(&hetzner),
+            kept: Arc::default(),
+        })
+        .with_extension(RebootReader {
             hetzner,
             kept: Arc::default(),
         })

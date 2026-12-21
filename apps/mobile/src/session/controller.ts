@@ -127,7 +127,10 @@ export type ReportReceipt = components["schemas"]["ReportReceived"] & { readonly
 export type ComplaintReceived = components["schemas"]["ComplaintReceived"];
 
 export type StatementsPage = {
+  /** The statements about posts, newest first. */
   readonly statements: readonly Statement[];
+  /** The statements about comments on the same page, newest first. */
+  readonly commentStatements: readonly Statement[];
   readonly nextCursor: string | null;
 };
 
@@ -169,6 +172,15 @@ export type WithheldPost = {
    */
   readonly delisted: readonly string[];
 };
+
+/**
+ * One of this account's comments that a moderation decision withheld,
+ * opened with this device's key as the own comments are.
+ */
+export type WithheldComment =
+  | { readonly kind: "text"; readonly text: string; readonly language: string | null }
+  /** It did not open with this device's key: another device signed it, or it is not the one asked for. */
+  | { readonly kind: "unverified" };
 
 /** The two lists of the follow graph, which only their own account may read. */
 export type PeopleList = "followers" | "following";
@@ -355,6 +367,13 @@ export interface AccountApi {
    * id that is not a post id gets `null` without a request. Signed.
    */
   readWithheldPost(postId: string): Promise<Outcome<WithheldPost | null>>;
+  /**
+   * One of this account's comments that a moderation decision withheld, or
+   * `null` when the hub serves none: the writer deleted it, or, as an
+   * older hub, the hub has no such route. An id that is not a comment id
+   * gets `null` without a request. Signed.
+   */
+  readWithheldComment(commentId: string): Promise<Outcome<WithheldComment | null>>;
   /** One page of this account's reports with their decisions, newest first. Signed. */
   readReports(cursor: string | null): Promise<Outcome<ReportsPage>>;
   /**
@@ -1651,8 +1670,15 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const { statements, next_cursor } = answer.data;
-        return { ok: true, value: { statements, nextCursor: next_cursor ?? null } };
+        const { statements, comment_statements, next_cursor } = answer.data;
+        return {
+          ok: true,
+          value: {
+            statements,
+            commentStatements: comment_statements,
+            nextCursor: next_cursor ?? null,
+          },
+        };
       },
       readReports: async (cursor) => {
         const answer = await hub.get("/moderation/reports", {
@@ -1727,6 +1753,37 @@ export class SessionController {
           kind: "unverified",
         };
         return { ok: true, value: { post, delisted: answer.data.delisted } };
+      },
+      readWithheldComment: async (commentId) => {
+        // A comment id has the form of a post id (moderation protocol section 1).
+        if (!isPostId(commentId)) return { ok: true, value: null };
+        const session = this.#session;
+        if (!live() || session === undefined || session.accountText !== account) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        const answer = await hub.get("/comments/withheld/{comment_id}", {
+          path: { comment_id: commentId },
+        });
+        if (!answer.ok) {
+          const { error } = answer;
+          const absent =
+            (error.kind === "problem" || error.kind === "response") && error.status === 404;
+          return absent
+            ? { ok: true, value: null }
+            : { ok: false, problem: problemOf(error, "signed") };
+        }
+        try {
+          const comment = session.openOwnComment(
+            env.core.fromBase64(answer.data.comment),
+            this.#clock(env)(),
+          );
+          // Only the comment asked for stands for it.
+          if (comment.commentIdText !== commentId) throw new Error("another comment");
+          const { text, language } = comment;
+          return { ok: true, value: { kind: "text", text, language } };
+        } catch {
+          return { ok: true, value: { kind: "unverified" } };
+        }
       },
       readPostsOf: async (other, cursor) => {
         if (other === account) return api.readPosts(cursor);

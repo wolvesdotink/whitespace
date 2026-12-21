@@ -552,6 +552,16 @@ export const opsActionProblemCodes = [
 export type OpsActionProblemCode = (typeof opsActionProblemCodes)[number];
 
 /**
+ * Every `code` a read of a reboot of the operations service answers beyond
+ * `opsProblemCodes`, in the order of `ReadCode` in `bins/ws-ops/src/lib.rs`,
+ * checked against it by a test.
+ */
+export const opsReadProblemCodes = ["action_not_found", "read_too_soon"] as const;
+
+/** A `code` of a read of a reboot of the operations service. */
+export type OpsReadProblemCode = (typeof opsReadProblemCodes)[number];
+
+/**
  * Every `code` the hub's stories module sends, in the order of
  * `crates/modules/stories/src/error.rs`, checked against it by a test.
  */

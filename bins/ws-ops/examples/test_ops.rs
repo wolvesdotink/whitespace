@@ -9,7 +9,9 @@
 //! app's origin, as for `ws-ops`. The provider is a stand-in on another
 //! port of 127.0.0.1, as in `tests/servers.rs`, that answers every read
 //! with the same list of two servers, one with the labels `infra/` sets
-//! and one without, and every reboot with an accepted action of the first.
+//! and one without, every reboot with an accepted action of the first that
+//! is `running`, and every read of an action with that action ended in
+//! `success`: it ends by the time anyone reads it, so a test needs no clock.
 //! No token reaches it but a made-up one, and nothing is sent to the
 //! provider's real address.
 //!
@@ -59,16 +61,14 @@ fn servers_page() -> String {
     )
 }
 
-/// The provider's answer to a reboot of the declared server.
-fn reboot_action() -> String {
-    respond(
-        "201 Created",
-        &json!({"action": {
-            "id": 13, "command": "reboot_server", "status": "running", "progress": 0,
-            "started": "2026-12-21T09:30:00+00:00", "finished": null,
-            "resources": [{"id": 4711, "type": "server"}], "error": null,
-        }}),
-    )
+/// The provider's answer to a reboot of the declared server, with `status`
+/// and `finished`.
+fn reboot_action(status: &str, finished: Option<&str>) -> serde_json::Value {
+    json!({"action": {
+        "id": 13, "command": "reboot_server", "status": status, "progress": 0,
+        "started": "2026-12-21T09:30:00+00:00", "finished": finished,
+        "resources": [{"id": 4711, "type": "server"}], "error": null,
+    }})
 }
 
 fn respond(status: &str, body: &serde_json::Value) -> String {
@@ -84,7 +84,12 @@ fn respond(status: &str, body: &serde_json::Value) -> String {
 async fn provider() -> Result<String, Error> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}/v1", listener.local_addr()?);
-    let (page, action) = (servers_page(), reboot_action());
+    let page = servers_page();
+    let accepted = respond("201 Created", &reboot_action("running", None));
+    let ended = respond(
+        "200 OK",
+        &reboot_action("success", Some("2026-12-21T09:30:40+00:00")),
+    );
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let mut head = Vec::new();
@@ -93,7 +98,9 @@ async fn provider() -> Result<String, Error> {
                 head.extend_from_slice(&byte);
             }
             let answer = if head.starts_with(b"POST ") {
-                &action
+                &accepted
+            } else if head.starts_with(b"GET /v1/actions/") {
+                &ended
             } else {
                 &page
             };

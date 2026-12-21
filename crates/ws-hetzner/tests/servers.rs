@@ -1,6 +1,6 @@
 //! The client against a stub API on 127.0.0.1, over real TCP: what a list
-//! of servers holds, what a reboot answers, what each failure gives, and
-//! where the token goes.
+//! of servers holds, what a reboot answers, what a read of a reboot
+//! answers, what each failure gives, and where the token goes.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -10,8 +10,8 @@ use time::macros::datetime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use ws_hetzner::{
-    Action, ActionStatus, Error, Hetzner, Location, MAX_ACTION_LEN, MAX_PAGE_LEN, MAX_PAGES,
-    Server, ServerType, Status, Token,
+    Action, ActionStatus, Error, Hetzner, Location, MAX_ACTION_LEN, MAX_CODE_LEN, MAX_PAGE_LEN,
+    MAX_PAGES, Reboot, Server, ServerType, Status, Token,
 };
 
 const SECRET: &str = "made-up-token-0123456789";
@@ -411,6 +411,99 @@ async fn a_reboot_answers_the_accepted_action_or_why_not() {
         let head = served.await.unwrap().join("").to_lowercase();
         assert!(
             head.starts_with("post /v1/servers/4711/actions/reboot http/1.1\r\n")
+                && head.contains(&format!("authorization: bearer {SECRET}\r\n")),
+            "{label}: {head}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_read_of_a_reboot_answers_how_it_stands_or_that_there_is_none() {
+    fn action(change: impl FnOnce(&mut Value)) -> Vec<u8> {
+        let mut action = json!({
+            "id": 13, "command": "reboot_server", "status": "running", "progress": 40,
+            "started": "2026-12-21T09:30:00+00:00", "finished": null,
+            "resources": [{"id": 4711, "type": "server"}], "error": null,
+        });
+        change(&mut action);
+        answer(200, "", json!({"action": action}).to_string().as_bytes())
+    }
+    let failed = |code: String| {
+        action(move |a| {
+            a["status"] = json!("error");
+            a["error"] = json!({"code": code, "message": "text from strangers"});
+        })
+    };
+    let reboot = |status, error_code: Option<&str>| {
+        Ok(Reboot {
+            server: std::num::NonZeroU64::new(4711).unwrap(),
+            status,
+            error_code: error_code.map(str::to_owned),
+        })
+    };
+    let cases = [
+        (
+            "running",
+            action(|_| {}),
+            reboot(ActionStatus::Running, None),
+        ),
+        (
+            "success",
+            action(|a| a["status"] = json!("success")),
+            reboot(ActionStatus::Success, None),
+        ),
+        (
+            "error",
+            failed("action_failed".into()),
+            reboot(ActionStatus::Error, Some("action_failed")),
+        ),
+        (
+            "error with a code of no form",
+            failed("Action failed!".into()),
+            reboot(ActionStatus::Error, None),
+        ),
+        (
+            "error with a code too long",
+            failed("a".repeat(MAX_CODE_LEN + 1)),
+            reboot(ActionStatus::Error, None),
+        ),
+        (
+            "another command",
+            action(|a| a["command"] = json!("reset_server")),
+            Err(Error::NotFound),
+        ),
+        (
+            "another resource",
+            action(|a| a["resources"][0]["type"] = json!("volume")),
+            Err(Error::NotFound),
+        ),
+        (
+            "two servers",
+            action(|a| {
+                a["resources"] = json!([{"id": 1, "type": "server"}, {"id": 2, "type": "server"}])
+            }),
+            Err(Error::NotFound),
+        ),
+        (
+            "another action",
+            action(|a| a["id"] = json!(14)),
+            Err(Error::Malformed),
+        ),
+        (
+            "too large",
+            answer(200, "", &vec![b' '; MAX_ACTION_LEN + 1]),
+            Err(Error::TooLarge),
+        ),
+        ("not found", answer(404, "", b"{}"), Err(Error::NotFound)),
+        ("down", answer(503, "", b"{}"), Err(Error::Unavailable)),
+    ];
+    for (label, reply, expected) in cases {
+        let (base, served) = stub(vec![reply]).await;
+        let id = std::num::NonZeroU64::new(13).unwrap();
+        assert_eq!(client(&base).read_reboot(id).await, expected, "{label}");
+        let head = served.await.unwrap().join("").to_lowercase();
+        assert!(
+            head.starts_with("get /v1/actions/13 http/1.1\r\n")
                 && head.contains(&format!("authorization: bearer {SECRET}\r\n")),
             "{label}: {head}"
         );

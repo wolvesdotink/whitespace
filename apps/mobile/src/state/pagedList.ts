@@ -8,6 +8,21 @@ import type { Problem } from "../session/problems";
 /** One page as the list's reader returns it. */
 export type Page<T> = { readonly items: readonly T[]; readonly nextCursor: string | null };
 
+/**
+ * The two lists of one page of the hub, such as reports of posts and of
+ * comments, as one list in the hub's order: newest first by `at`, and by
+ * `id` descending within a second. The hub cuts one page from both lists
+ * and its cursor follows the last of both, so the page merged is in order
+ * with the pages before and after.
+ */
+export function newestFirst<T>(
+  lists: readonly (readonly T[])[],
+  at: (item: T) => number,
+  id: (item: T) => string,
+): T[] {
+  return lists.flat().sort((a, b) => at(b) - at(a) || (id(a) < id(b) ? 1 : id(a) > id(b) ? -1 : 0));
+}
+
 /** Reads one page. `null` asks for the first. */
 export type PageReader<T> = (cursor: string | null) => Promise<Outcome<Page<T>>>;
 
