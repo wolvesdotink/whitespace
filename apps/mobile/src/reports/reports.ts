@@ -50,14 +50,35 @@ const KNOWN_MEMBERS: ReadonlySet<string> = new Set([
   "automated",
   "complaint",
   "reversed_at",
+  "replaced_by",
 ]);
+
+/** The members of the removal that replaced a decision (section 7, `replaced_by`). */
+const REPLACING_MEMBERS: ReadonlySet<string> = new Set([
+  "outcome",
+  "ground",
+  "decided_at",
+  "reversed_at",
+]);
+
+/** Adds the sentence for the ground of a removal; false for a ground without words. */
+function sayGround(lines: Line[], ground: string | null): boolean {
+  if (ground === "illegal") lines.push({ id: "reports.illegal" });
+  else if (ground === "guideline") lines.push({ id: "reports.guideline" });
+  else return false;
+  return true;
+}
 
 /**
  * The sentences of `report`. A value without words leaves its sentence out
  * and marks the text incomplete; it never stands for another value. The
  * hub sends no reasons to a reporter, so no sentence says why. A reversed
  * decision says first that it was reversed and no longer applies, and
- * nothing of who complained or why (section 7); then what it was.
+ * nothing of who complained or why (section 7); then the removal that
+ * holds in its place, if any, and whether that was reversed too; then
+ * what it was. A complaint of the reader's that upheld a decision someone
+ * reversed all the same ends with the reversal, so the entry does not
+ * leave "the decision stands" as its last word.
  */
 export function reportText(report: OwnReport): ReportText {
   const decision = report.decision ?? null;
@@ -74,18 +95,47 @@ export function reportText(report: OwnReport): ReportText {
   if (reversedAt !== null) {
     status.push({ id: "reports.reversed", values: { date: dateOf(reversedAt) } });
   }
+  const replacing = decision.replaced_by ?? null;
+  if (replacing !== null) {
+    known.push(onlyKnownMembers(replacing, REPLACING_MEMBERS));
+    const replacingOutcome: string = replacing.outcome;
+    if (replacingOutcome === "removed") {
+      status.push({ id: "reports.replaced", values: { date: dateOf(replacing.decided_at) } });
+      known.push(sayGround(status, replacing.ground ?? null));
+      const replacingReversedAt = replacing.reversed_at ?? null;
+      if (replacingReversedAt !== null) {
+        status.push({
+          id: "reports.replacedReversed",
+          values: { date: dateOf(replacingReversedAt) },
+        });
+      }
+    } else {
+      known.push(false);
+    }
+  }
   if (outcome === "no_action") {
     status.push({ id: "reports.noAction", values: { date } });
   } else if (outcome === "removed") {
     status.push({ id: "reports.removed", values: { date } });
-    if (ground === "illegal") status.push({ id: "reports.illegal" });
-    else if (ground === "guideline") status.push({ id: "reports.guideline" });
-    else known.push(false);
+    known.push(sayGround(status, ground));
   } else {
     known.push(false);
   }
   status.push({ id: decision.automated ? "reports.automated" : "reports.byPerson" });
-  const complaint = complaintText(decision.complaint);
-  known.push(complaint !== null);
+  const said = complaintText(decision.complaint);
+  known.push(said !== null);
+  const own = decision.complaint;
+  const upheldThenReversed =
+    reversedAt !== null && own.state === "decided" && own.outcome === "upheld";
+  const complaint: ComplaintText | null =
+    said !== null && upheldThenReversed
+      ? {
+          ...said,
+          after: [
+            ...said.after,
+            { id: "reports.reversedDespiteAnswer", values: { date: dateOf(reversedAt) } },
+          ],
+        }
+      : said;
   return { status, complaint, redress: REDRESS, complete: known.every(Boolean) };
 }

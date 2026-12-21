@@ -59,6 +59,20 @@ const LODGED_SENTENCE = intl.formatMessage(
 );
 const REASONS = "The post does not break the law.";
 const UPHELD = { ...LODGED, state: "decided", outcome: "upheld", decided_at: DECIDED + 2 * 86_400 };
+const REVERSED_AT = DECIDED + 3 * 86_400;
+/** A decision of no action that a complaint reversed, with a removal in its place. */
+const replaced = (replacing: object = {}, complaint: object = { state: "possible" }) =>
+  decided({
+    reversed_at: REVERSED_AT,
+    replaced_by: { outcome: "removed", ground: "illegal", decided_at: REVERSED_AT, ...replacing },
+    complaint,
+  });
+const REVERSED = "On January 18, 2027, Whitespace reversed this decision. It no longer applies.";
+const REPLACED = [REVERSED, "In its place, Whitespace removed the post on January 18, 2027."];
+const NO_ACTION = [
+  "On January 15, 2027, Whitespace decided to take no action on the post.",
+  en["reports.byPerson"],
+];
 
 describe("the sentences of a report", () => {
   it.each<[string, Record<string, unknown> | null, string[]]>([
@@ -120,6 +134,56 @@ describe("the sentences of a report", () => {
       ],
     ],
     [
+      "of no action, replaced by a removal",
+      replaced(),
+      [
+        ...REPLACED,
+        en["reports.illegal"],
+        ...NO_ACTION,
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+    ],
+    [
+      "of no action, replaced by a removal that was reversed too",
+      replaced({ ground: "guideline", reversed_at: REVERSED_AT + 86_400 }),
+      [
+        ...REPLACED,
+        en["reports.guideline"],
+        "On January 19, 2027, Whitespace reversed this removal too. It no longer applies.",
+        ...NO_ACTION,
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+    ],
+    [
+      "of no action, replaced on the reader's own complaint",
+      replaced({}, { ...UPHELD, outcome: "reversed", decided_at: REVERSED_AT, reasons: REASONS }),
+      [
+        ...REPLACED,
+        en["reports.illegal"],
+        ...NO_ACTION,
+        "On January 18, 2027, Whitespace looked at your complaint and decided that the decision no longer applies.",
+        REASONS,
+        en["statements.complaintFinal"],
+        ...REDRESS,
+      ],
+    ],
+    [
+      "of no action, replaced although the reader's own complaint was upheld",
+      replaced({}, { ...UPHELD, reasons: REASONS }),
+      [
+        ...REPLACED,
+        en["reports.illegal"],
+        ...NO_ACTION,
+        "On January 17, 2027, Whitespace looked at your complaint and decided that the decision stands.",
+        REASONS,
+        en["statements.complaintFinal"],
+        "Despite this answer, Whitespace reversed the decision on January 18, 2027. It no longer applies.",
+        ...REDRESS,
+      ],
+    ],
+    [
       "decided, with a newer member that says nothing",
       decided({ withdrawn_at: null }),
       [
@@ -157,6 +221,16 @@ describe("the sentences of a report", () => {
         "On January 15, 2027, Whitespace decided to take no action on the post.",
         en["reports.byPerson"],
       ],
+    ],
+    [
+      "outcome of the removal in place",
+      replaced({ outcome: "no_action" }),
+      [REVERSED, ...NO_ACTION, en["statements.complaintPossible"]],
+    ],
+    [
+      "member of the removal in place",
+      replaced({ law: "Section 130" }),
+      [...REPLACED, en["reports.illegal"], ...NO_ACTION, en["statements.complaintPossible"]],
     ],
     [
       "member",
