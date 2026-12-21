@@ -1519,7 +1519,7 @@ pub(crate) async fn lift(
         "UPDATE comments.comments
          SET state = CASE WHEN withheld_hidden THEN 'hidden' ELSE 'published' END,
              withheld_by = NULL, withheld_hidden = NULL
-         WHERE comment_id = $1 AND state = 'withheld' AND withheld_by = $2",
+         WHERE comment_id = $1 AND withheld_by = $2",
     )
     .bind(&id.to_bytes()[..])
     .bind(&case_id[..])

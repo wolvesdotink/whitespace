@@ -811,6 +811,7 @@ async fn a_withheld_comment_answers_as_deleted_but_to_its_writer_until_its_case_
     }
     site.review().await;
     let [published, hidden, kept, deleted] = envelopes.each_ref().map(|e| comment_id(e));
+    let places = site.all_published(post, 50).await;
     let path = |id: &str| format!("/comments/{id}/hidden");
     site.call("PUT", &path(&hidden), Some(author))
         .await
@@ -932,10 +933,11 @@ async fn a_withheld_comment_answers_as_deleted_but_to_its_writer_until_its_case_
     site.call("DELETE", &path(&hidden), Some(author))
         .await
         .assert_status(StatusCode::NO_CONTENT);
-    assert_eq!(
-        site.all_published(post, 50).await,
-        [hidden.clone(), kept.clone()]
-    );
+    let back: Vec<String> = places
+        .into_iter()
+        .filter(|id| *id == hidden || *id == kept)
+        .collect();
+    assert_eq!(site.all_published(post, 50).await, back);
     for id in [&hidden, &kept] {
         site.call("GET", &withheld(id), Some(ada.account))
             .await
