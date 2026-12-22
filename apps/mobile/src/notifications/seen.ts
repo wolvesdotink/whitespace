@@ -23,7 +23,7 @@ export type AskNewest = (newerThan: number | null) => Promise<Outcome<number | n
 
 /**
  * Whether the hub holds a notification newer than the highest this device
- * showed: the account page's mark. The snapshot is worked out from the two
+ * showed: the mark on the profile tab, its gear and the account page. The snapshot is worked out from the two
  * ids each time, so showing the list takes the mark away at once.
  */
 export class NewNotifications {

@@ -1,20 +1,32 @@
 // The account's notifications: what an entry says for each kind and where
-// it links, the page with its link to the statements, and the account
-// page's mark for something new, which the remembered id takes away.
+// it links, the page with its link to the statements and the names of
+// followers, and the mark for something new: when it asks, where it shows,
+// and that the remembered id takes it away.
 
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
-import { fireEvent, screen, within } from "expo-router/testing-library";
+import { Link, router } from "expo-router";
+import { act, fireEvent, screen, within } from "expo-router/testing-library";
+import { AppState, Platform } from "react-native";
+import TabsLayout from "../app/(tabs)/_layout";
+import { isolate } from "../i18n/isolate";
 import { NotificationsScreen } from "../notifications/NotificationsScreen";
 import { notificationSentence } from "../notifications/notifications";
-import type { Notification } from "../session/controller";
+import { OwnProfileScreen } from "../profile/OwnProfileScreen";
+import type { AccountApi, Notification } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import { memoryApi } from "../testing/memoryApi";
+import { memoryApi, OWN, profileOf } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
 const CASE = "9".repeat(32);
 const REPORT = "7".repeat(32);
 const COMPLAINT = "5".repeat(32);
+const POST = "01".repeat(33);
+const ADA = "b".repeat(32);
+const HIDDEN = { includeHiddenElements: true };
+
+let mockApi: AccountApi | null = null;
+jest.mock("../session/SessionProvider", () => ({ useAccountApi: () => mockApi }));
 
 function notification(id: number, about: Record<string, unknown> | null): Notification {
   const base: Notification = {
@@ -95,10 +107,26 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     "notifications.unknown",
     [],
   ],
+  [
+    "comments on a post",
+    { kind: "post_commented", post_id: POST },
+    "notifications.postCommented",
+    [`/post-comments/${POST}?author=${OWN}`],
+  ],
+  ["a follower", { kind: "followed", account: ADA }, "notifications.followed", []],
+  [
+    "an invitation",
+    { kind: "organisation_invited", invitation_id: CASE },
+    "notifications.organisationInvited",
+    ["/your-organisations"],
+  ],
   ["a notification that says nothing of what it is about", null, "notifications.unknown", []],
 ])("an entry for %s says what its kind and members allow", (_, about, sentence, hrefs) => {
-  const words = notificationSentence(notification(1, about));
-  expect([words.sentence, words.links.map((l) => String(l.href))]).toEqual([sentence, hrefs]);
+  const words = notificationSentence(notification(1, about), OWN);
+  expect([words.sentence, words.links.map((l) => Link.resolveHref(l.href))]).toEqual([
+    sentence,
+    hrefs,
+  ]);
 });
 
 it("shows each notification under its time, and links a removal to the statements", async () => {
@@ -121,6 +149,56 @@ it("shows each notification under its time, and links a removal to the statement
   expect(within(removed).getByText(en["notifications.postRemoved"])).toBeOnTheScreen();
   await fireEvent.press(within(removed).getByRole("link", { name: en["statements.link"] }));
   expect(screen).toHavePathname("/decisions");
+});
+
+it("names a follower and leads to their page, until the reader blocks them", async () => {
+  const memory = memoryApi({
+    notifications: [notification(2, { kind: "followed", account: ADA }), removal(1)],
+    profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]),
+  });
+  await renderScreens(memory.api, { index: () => <NotificationsScreen api={memory.api} /> });
+  const name = `${isolate("Ada")}, @${isolate("ada")}, open their page`;
+  await fireEvent.press(await screen.findByRole("link", { name }));
+  expect(screen).toHavePathname("/u/ada");
+  await act(async () => router.back());
+  await act(async () => void (await storesFor(memory.api).blockStore.change(ADA, true)));
+  expect(screen.queryByText("Ada")).toBeNull();
+  expect(screen.getByText(en["notifications.postRemoved"])).toBeOnTheScreen();
+});
+
+it("marks the profile tab and the gear, and asks at the start, on another tab and at the front, but not beside Explore's unsigned reads", async () => {
+  const android = jest.replaceProperty(Platform, "OS", "android");
+  const memory = memoryApi({ notifications: [] });
+  mockApi = memory.api;
+  const none = () => null;
+  await renderScreens(memory.api, {
+    "(tabs)/_layout": TabsLayout,
+    "(tabs)/index": none,
+    "(tabs)/explore": none,
+    "(tabs)/create": none,
+    "(tabs)/messages": none,
+    "(tabs)/profile": () => <OwnProfileScreen api={memory.api} />,
+  });
+  const asked = () => memory.requests.filter((r) => r.startsWith("GET /notifications")).length;
+  const open = (name: string) => fireEvent.press(screen.getByRole("tab", { name }));
+  expect(asked()).toBe(1);
+  await open(en["tabs.explore"]);
+  expect(asked()).toBe(1);
+  memory.world.notifications.unshift(removal(1));
+  await open(en["tabs.profile"]);
+  expect(asked()).toBe(2);
+  expect(screen.getByRole("tab", { name: en["tabs.profileNew"] })).toBeOnTheScreen();
+  expect(screen.getByTestId(/^tab-profile.*-mark$/, HIDDEN)).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: en["ownProfile.accountNew"] })).toBeOnTheScreen();
+  const [, changed] = jest.mocked(AppState.addEventListener).mock.calls.at(-1) ?? [];
+  await act(async () => changed?.("active"));
+  expect(asked()).toBe(3);
+  await act(() => storesFor(memory.api).notifications.refresh());
+  expect(screen.getByRole("tab", { name: en["tabs.profile"] })).toBeOnTheScreen();
+  expect(screen.queryByTestId(/^tab-profile.*-mark$/, HIDDEN)).toBeNull();
+  expect(screen.getByRole("button", { name: en["ownProfile.account"] })).toBeOnTheScreen();
+  mockApi = null;
+  android.restore();
 });
 
 it("marks something new until the list showed it, and asks with the highest id shown", async () => {

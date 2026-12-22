@@ -37,7 +37,8 @@ export function OwnProfileScreen({
   const theme = useTheme();
   const own = useOwnProfile(api);
   const { loadHeader } = own;
-  const { ownPosts, announcer, images } = storesFor(api);
+  const { ownPosts, announcer, images, newNotifications } = storesFor(api);
+  const fresh = useSnapshot(newNotifications);
   const focused = useIsFocused();
   const posts = useSnapshot(ownPosts);
   const start = useRef<FocusTarget>(null);
@@ -124,7 +125,8 @@ export function OwnProfileScreen({
         />
         <IconButton
           icon="settings"
-          label={intl.formatMessage({ id: "ownProfile.account" })}
+          label={intl.formatMessage({ id: fresh ? "ownProfile.accountNew" : "ownProfile.account" })}
+          mark={fresh}
           onPress={() => router.push("/account")}
         />
       </View>
