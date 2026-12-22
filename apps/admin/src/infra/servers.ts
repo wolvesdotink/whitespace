@@ -36,7 +36,7 @@ const STATUSES: Record<ServerStatus, AdminMessageId> = {
  * status this version has no word for, which reads as `unrecognised`.
  */
 export function statusWord(status: string): AdminMessageId {
-  return statusWordIn(status, STATUSES, STATUSES.unrecognised);
+  return statusWordIn(status, STATUSES);
 }
 
 /**

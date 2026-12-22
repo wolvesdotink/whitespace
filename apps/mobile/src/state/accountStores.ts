@@ -203,17 +203,15 @@ export function entryList(
     if (cursor !== null) {
       for (const { post, byline } of list.getSnapshot().items) {
         const author = authorOf(post);
-        if (author !== null && byline.kind !== "unknown") known.set(author, byline);
+        if (author !== null) known.set(author, byline);
       }
     }
     const { posts, nextCursor } = answer.value;
-    const missing = posts
-      .map(authorOf)
-      .filter((author): author is string => author !== null && !known.has(author));
-    for (const [author, byline] of await bylinesOf(api, missing)) known.set(author, byline);
+    const authors = posts.map(authorOf).filter((author) => author !== null);
+    const bylines = await bylinesOf(api, authors, known);
     const items = posts.map((post): FeedEntry => {
       const author = authorOf(post);
-      const byline = author === null ? undefined : known.get(author);
+      const byline = author === null ? undefined : bylines.get(author);
       return { id: post.id, post, byline: byline ?? { kind: "unknown" } };
     });
     return { ok: true, value: { items, nextCursor } };
@@ -221,13 +219,18 @@ export function entryList(
   return list;
 }
 
-/** Reads the profile of each of `accounts`, a few at once, for the line that names it. */
+/**
+ * The line that names each of `accounts`: as `known` has it, unless that
+ * is `unknown`, or from its profile, a few read at once.
+ */
 export async function bylinesOf(
   api: AccountApi,
   accounts: readonly string[],
+  known: ReadonlyMap<string, Byline> = new Map(),
 ): Promise<Map<string, Byline>> {
-  const bylines = new Map<string, Byline>();
-  await inBatches([...new Set(accounts)], LOOKUPS_AT_ONCE, async (account) => {
+  const bylines = new Map([...known].filter(([, byline]) => byline.kind !== "unknown"));
+  const missing = new Set(accounts.filter((account) => !bylines.has(account)));
+  await inBatches([...missing], LOOKUPS_AT_ONCE, async (account) => {
     const read = await api.readProfileOf(account);
     bylines.set(
       account,
