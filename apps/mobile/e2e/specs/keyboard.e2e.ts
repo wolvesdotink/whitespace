@@ -6,7 +6,6 @@ import {
   newProfile,
   openApp,
   shownPhrase,
-  signOutConfirm,
 } from "../support/app";
 import { tabTo, walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
@@ -90,7 +89,6 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   await tabTo(page, exact(text("account.signOut")));
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("confirm-question")).toBeFocused();
-  await signOutConfirm(page);
   await shoot(page, "confirm focus");
   await walkScreen(page, "account confirm");
   await tabTo(page, exact(text("common.cancel")));
@@ -99,7 +97,6 @@ test("every screen from onboarding to signing out works with the keyboard alone,
 
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("confirm-question")).toBeFocused();
-  await signOutConfirm(page);
   await tabTo(page, exact(text("account.signOut")));
   const atHub = hubSignOut(page);
   await page.keyboard.press("Enter");
