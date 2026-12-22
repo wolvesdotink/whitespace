@@ -748,11 +748,18 @@ pub(crate) struct InvitationPage {
     pub(crate) next: Option<String>,
 }
 
+/// The most rows one batch of [`my_invitations`] reads.
+const MAX_BATCH: i64 = 1024;
+
 /// The caller's open invitations, in pages, newest first.
 ///
 /// An invitation whose inviter blocks the caller or is blocked by the
-/// caller is left out of the list (finding 6). The row stays in the
-/// database and counts against the limit.
+/// caller is left out before the page is chosen: the read goes on in
+/// batches, each twice the one before, until it holds `limit + 1`
+/// invitations it may show or the rows end. So a page is short only at
+/// the end of the list, and neither its length nor its cursor tells that
+/// a row was left out. The row stays in the database and counts against
+/// the organisation's limit.
 pub(crate) async fn my_invitations(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -764,8 +771,6 @@ pub(crate) async fn my_invitations(
     let mut tx = begin_read(pool).await?;
     refuse_deleted_caller(&mut tx, standing, caller).await?;
 
-    // Fetch more than the limit to account for rows filtered by blocks.
-    let fetch = i64::from(limit).saturating_add(1).saturating_mul(2);
     type InvRow = (
         Vec<u8>,
         Vec<u8>,
@@ -774,108 +779,79 @@ pub(crate) async fn my_invitations(
         Option<Vec<u8>>,
         time::OffsetDateTime,
     );
-    let rows: Vec<InvRow> = if let Some((ts, inv_id)) = before {
-        sqlx::query_as(
-            "SELECT i.id, i.organisation, o.name, i.role, i.invited_by, i.created_at
-             FROM organisations.invitations i
-             JOIN organisations.organisations o ON o.id = i.organisation
-             WHERE i.account = $1 AND (i.created_at, i.id) < ($2, $3)
-             ORDER BY i.created_at DESC, i.id DESC
-             LIMIT $4",
-        )
-        .bind(id(caller))
-        .bind(ts)
-        .bind(&inv_id[..])
-        .bind(fetch)
-        .fetch_all(&mut *tx)
-        .await?
-    } else {
-        sqlx::query_as(
+    let take = usize::try_from(limit).unwrap_or(usize::MAX);
+    let mut batch = i64::from(limit).saturating_add(1);
+    let mut before = before;
+    let mut shown: Vec<(time::OffsetDateTime, InvitationView)> = Vec::new();
+    loop {
+        let rows: Vec<InvRow> = sqlx::query_as(
             "SELECT i.id, i.organisation, o.name, i.role, i.invited_by, i.created_at
              FROM organisations.invitations i
              JOIN organisations.organisations o ON o.id = i.organisation
              WHERE i.account = $1
+                 AND (i.created_at, i.id) < (COALESCE($2, 'infinity'), COALESCE($3, ''::bytea))
              ORDER BY i.created_at DESC, i.id DESC
-             LIMIT $2",
+             LIMIT $4",
         )
         .bind(id(caller))
-        .bind(fetch)
+        .bind(before.map(|(at, _)| at))
+        .bind(before.map(|(_, id)| id.to_vec()))
+        .bind(batch)
         .fetch_all(&mut *tx)
-        .await?
-    };
-
-    let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
-    let fetch_usize = usize::try_from(fetch).unwrap_or(usize::MAX);
-    let batch_full = rows.len() >= fetch_usize;
-    let mut items = Vec::with_capacity(limit_usize);
-    // The last row this request looked at. The next page starts after it,
-    // so a row is never skipped: the loop stops at the first row it does
-    // not look at.
-    let mut last_seen: Option<(time::OffsetDateTime, [u8; 16])> = None;
-    let mut more = false;
-
-    for (inv_id_bytes, org_id_bytes, org_name, role, invited_by_bytes, created_at) in rows {
-        if items.len() >= limit_usize {
-            more = true;
-            break;
-        }
-        let inv_id = text::org_from_db(&inv_id_bytes)?;
-        last_seen = Some((created_at, inv_id));
-
-        if let Some(ref by_bytes) = invited_by_bytes
-            && let Ok(inviter_id) = text::org_from_db(by_bytes)
-        {
-            let inviter = AccountId::from_bytes(inviter_id);
-            let is_blocked = block_check
-                .blocked_between(&mut tx, caller, &inviter)
-                .await
-                .map_err(lookup_failure)?;
-            if is_blocked {
+        .await?;
+        let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
+        for (inv_id, org_id, org_name, role, invited_by, created_at) in rows {
+            let inv_id = text::org_from_db(&inv_id)?;
+            before = Some((created_at, inv_id));
+            let invited_by = invited_by.as_deref().map(text::org_from_db).transpose()?;
+            if let Some(inviter) = invited_by
+                && block_check
+                    .blocked_between(&mut tx, caller, &AccountId::from_bytes(inviter))
+                    .await
+                    .map_err(lookup_failure)?
+            {
                 continue;
             }
+            shown.push((
+                created_at,
+                InvitationView {
+                    id: inv_id,
+                    org_id: text::org_from_db(&org_id)?,
+                    org_name,
+                    role,
+                    invited_by,
+                    created_at: created_at.unix_timestamp(),
+                },
+            ));
         }
-        items.push(InvitationView {
-            id: inv_id,
-            org_id: text::org_from_db(&org_id_bytes)?,
-            org_name,
-            role,
-            invited_by: invited_by_bytes
-                .as_deref()
-                .and_then(|b| text::org_from_db(b).ok()),
-            created_at: created_at.unix_timestamp(),
-        });
+        if shown.len() > take || ended {
+            break;
+        }
+        batch = batch.saturating_mul(2).min(MAX_BATCH);
     }
+    let more = shown.len() > take;
+    shown.truncate(take);
+    let next = shown
+        .last()
+        .filter(|_| more)
+        .map(|(at, item)| encode_cursor(CURSOR_MY_INV, *at, &item.id));
+    let mut items: Vec<InvitationView> = shown.into_iter().map(|(_, item)| item).collect();
 
-    // Finding 5: a deleted inviter answers null.
+    // A deleted inviter answers null.
     let inviters: Vec<AccountId> = items
         .iter()
         .filter_map(|v| v.invited_by.map(AccountId::from_bytes))
         .collect();
-    if !inviters.is_empty() {
-        let gone = standing
-            .deleted(&mut tx, &inviters)
-            .await
-            .map_err(lookup_failure)?;
-        if !gone.is_empty() {
-            for item in &mut items {
-                if let Some(by) = item.invited_by
-                    && gone.contains(&AccountId::from_bytes(by))
-                {
-                    item.invited_by = None;
-                }
-            }
-        }
+    let gone = standing
+        .deleted(&mut tx, &inviters)
+        .await
+        .map_err(lookup_failure)?;
+    for item in &mut items {
+        item.invited_by = item
+            .invited_by
+            .filter(|by| !gone.contains(&AccountId::from_bytes(*by)));
     }
     tx.commit().await?;
-
-    // A cursor when a row of the batch was not looked at, or when the
-    // batch was full and later rows may exist. A page may then be short or
-    // empty and still have a next one.
-    let next = if more || batch_full {
-        last_seen.map(|(ts, inv_id)| encode_cursor(CURSOR_MY_INV, ts, &inv_id))
-    } else {
-        None
-    };
 
     Ok(InvitationPage { items, next })
 }

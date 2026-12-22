@@ -1234,6 +1234,7 @@ async fn list_account_posts(
 )]
 async fn get_explore(
     State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
     query: RawQuery,
 ) -> Result<Json<PostPage>, Failure> {
     let query = unsigned_query(&query)?;
@@ -1243,7 +1244,13 @@ async fn get_explore(
 
     // Draw the sample for the current period if it has not been drawn
     // yet, and get the period number.
-    let period = store::draw_explore(state.pool(), directory(&state)?, standing(&state)?).await?;
+    let period = store::draw_explore(
+        state.pool(),
+        directory(&state)?,
+        standing(&state)?,
+        &shared.env,
+    )
+    .await?;
 
     let offset = match &explore_cursor {
         Some(ec) if ec.period == period => ec.offset,

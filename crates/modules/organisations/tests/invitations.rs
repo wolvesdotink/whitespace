@@ -723,7 +723,7 @@ async fn follow_pages(
 /// Finding 4: the newest four of five invitations from blocked inviters,
 /// limit=1: following the cursors reaches the fifth.
 #[sqlx::test]
-async fn blocked_invitations_do_not_end_the_list_early(pool: sqlx::PgPool) {
+async fn a_page_of_invitations_does_not_tell_of_a_block(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
     let reader = account(40);
     TestStanding::add(&site.pool, reader).await;
@@ -745,14 +745,21 @@ async fn blocked_invitations_do_not_end_the_list_early(pool: sqlx::PgPool) {
         .await
         .unwrap();
     }
-    for i in 31u8..35 {
+    // Two inviters the reader blocks, and two that block the reader.
+    for i in 31u8..33 {
         TestBlockCheck::block(&site.pool, reader, account(i)).await;
     }
-    let n = follow_pages(&site, "", reader, "my_inv").await;
-    assert_eq!(
-        n, 1,
-        "the unblocked invitation must be reachable through cursors"
-    );
+    for i in 33u8..35 {
+        TestBlockCheck::block(&site.pool, account(i), reader).await;
+    }
+    // The first page holds the one invitation that is left and ends the
+    // list. A short page or a cursor would tell that something is hidden.
+    let page = site.my_invitations(reader, "limit=1").await;
+    page.assert_status(StatusCode::OK);
+    let found = page.body["invitations"].as_array().unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["invited_by"], hex(account(30).as_bytes()));
+    assert!(page.body["next_cursor"].is_null());
 }
 
 /// Finding 5: delete the inviter without running the outbox; all four

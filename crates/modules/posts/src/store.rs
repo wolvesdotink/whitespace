@@ -1551,6 +1551,7 @@ pub(crate) async fn draw_explore(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     standing: &dyn AccountStanding,
+    env: &Env,
 ) -> Result<u64, Failure> {
     use crate::ordering::{
         EXPLORE_MAX_SAMPLE, EXPLORE_POSTS_PER_ACCOUNT, EXPLORE_WINDOW_SECS, OrderingInput,
@@ -1652,13 +1653,17 @@ pub(crate) async fn draw_explore(
     });
     ordered.truncate(usize::try_from(EXPLORE_MAX_SAMPLE).unwrap_or(usize::MAX));
 
+    hook!(env, ExploreChosen);
     // Mark the period as drawn.
     sqlx::query("INSERT INTO posts.explore_draws (period) VALUES ($1)")
         .bind(period_i64)
         .execute(&mut *tx)
         .await?;
 
-    // Store the sample in one statement.
+    // An erasure may have removed a chosen post since, or hold its row
+    // now. Such a post is left out: the lock keeps the others until the
+    // commit, and skipping a held row never waits for the erasure, which
+    // locks its rows in another order.
     if !ordered.is_empty() {
         let positions: Vec<i32> = (0..ordered.len())
             .map(|i| i32::try_from(i).unwrap_or(i32::MAX))
@@ -1669,7 +1674,10 @@ pub(crate) async fn draw_explore(
             .collect();
         sqlx::query(
             "INSERT INTO posts.explore_sample (period, position, post_id)
-             SELECT $1, unnest($2::integer[]), unnest($3::bytea[])",
+             SELECT $1, c.position, c.post_id
+             FROM unnest($2::integer[], $3::bytea[]) AS c (position, post_id)
+             JOIN (SELECT post_id FROM posts.posts WHERE post_id = ANY($3)
+                   FOR KEY SHARE SKIP LOCKED) AS kept USING (post_id)",
         )
         .bind(period_i64)
         .bind(&positions)

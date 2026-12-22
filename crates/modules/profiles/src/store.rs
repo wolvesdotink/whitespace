@@ -971,6 +971,20 @@ pub(crate) enum SearchCursor {
 }
 
 impl SearchCursor {
+    /// The place after `profile` in the order `sort`.
+    fn of(profile: &Profile, sort: SearchSort) -> Result<Self, Failure> {
+        Ok(match sort {
+            SearchSort::Newest => Self::Newest {
+                created_at: profile.created_at,
+                account: profile.account,
+            },
+            SearchSort::HandleAsc => Self::HandleAsc {
+                handle: Handle::parse(&profile.handle)
+                    .map_err(|_| Failure::Internal("a stored handle does not parse"))?,
+            },
+        })
+    }
+
     /// Encodes the cursor as lowercase hex.
     pub(crate) fn encode(&self) -> String {
         let mut bytes = Vec::with_capacity(48);
@@ -1046,11 +1060,8 @@ pub(crate) const MIN_QUERY_LEN: usize = 2;
 /// The longest query the search accepts, in characters.
 pub(crate) const MAX_QUERY_LEN: usize = 100;
 
-/// How many fetch rounds the search runs before it stops. Each round
-/// reads at most `limit + 1` rows and one batch standing call. With the
-/// maximum limit of 50 and 10 rounds the bound is 510 rows and 10
-/// batch calls per request.
-const MAX_SEARCH_ROUNDS: usize = 10;
+/// The most rows one batch of [`search`] reads.
+const MAX_SEARCH_BATCH: i64 = 1024;
 
 /// Whether `query` can start a handle: ASCII only, starts with a
 /// letter or digit, and every character is in the handle alphabet.
@@ -1064,8 +1075,14 @@ fn can_be_handle_prefix(query: &str) -> bool {
 
 /// Searches profiles whose handle starts with `query` or whose display
 /// name contains every word of `query` as a word prefix, without regard
-/// to case. Deleted accounts are excluded in a bounded loop of at most
-/// [`MAX_SEARCH_ROUNDS`] fetches.
+/// to case.
+///
+/// Leaves out deleted accounts before it chooses the page: it reads the
+/// matches in batches, each twice the one before, until it holds
+/// `limit + 1` live profiles or the matches end. So a page is short only
+/// at the end of the matches, and its cursor names a profile the page
+/// shows, never a deleted account. The profile of a deleted account stays
+/// only until [`erase`] has run, which bounds the batches.
 pub(crate) async fn search(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -1086,75 +1103,49 @@ pub(crate) async fn search(
         ));
     }
 
-    let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
-    let target = limit_usize.saturating_add(1);
-    let min_fetch = i64::try_from(target).unwrap_or(i64::MAX);
+    let take = usize::try_from(limit).unwrap_or(usize::MAX);
+    let mut batch = i64::from(limit) + 1;
+    let mut after = after;
     let mut live: Vec<Profile> = Vec::new();
-    let mut cursor = after;
-    let mut exhausted = false;
-
-    for _ in 0..MAX_SEARCH_ROUNDS {
-        let need = i64::try_from(target.saturating_sub(live.len())).unwrap_or(i64::MAX);
-        if need <= 0 {
-            break;
-        }
-        let fetch = need.max(min_fetch);
-
-        let rows: Vec<ProfileRow> = fetch_search_page(
+    loop {
+        let rows: Vec<Profile> = fetch_search_page(
             &mut conn,
             if run_handle { &handle_prefix } else { "" },
             &name_tsquery,
             sort,
-            cursor.as_ref(),
-            fetch,
+            after.as_ref(),
+            batch,
         )
-        .await?;
-
-        let fetched = rows.len();
-
+        .await?
+        .into_iter()
+        .map(profile_from_row)
+        .collect::<Result<_, _>>()?;
+        let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
         if let Some(last) = rows.last() {
-            cursor = Some(cursor_of_row(last, sort)?);
+            after = Some(SearchCursor::of(last, sort)?);
         }
-
-        let accounts: Vec<AccountId> = rows
-            .iter()
-            .map(|r| text::account_from_db(&r.0))
-            .collect::<Result<_, _>>()?;
+        let accounts: Vec<AccountId> = rows.iter().map(|profile| profile.account).collect();
         let deleted = standing
             .deleted(&mut conn, &accounts)
             .await
             .map_err(lookup_failure)?;
-
-        for row in rows {
-            let profile = profile_from_row(row)?;
-            if !deleted.contains(&profile.account) {
-                live.push(profile);
-            }
-        }
-
-        if i64::try_from(fetched).unwrap_or(0) < fetch {
-            exhausted = true;
+        live.extend(
+            rows.into_iter()
+                .filter(|profile| !deleted.contains(&profile.account)),
+        );
+        if live.len() > take || ended {
             break;
         }
+        batch = (batch * 2).min(MAX_SEARCH_BATCH);
     }
 
-    let has_more = live.len() > limit_usize;
-    if has_more {
-        live.truncate(limit_usize);
-    }
-
-    // A full page comes first: the rows cut off above must be read
-    // again, also when the last fetch reached the end of the matches.
-    let next = if has_more {
-        live.last()
-            .map(|p| cursor_of_row_from_profile(p, sort))
-            .transpose()?
-    } else if exhausted {
-        None
-    } else {
-        cursor
-    };
-
+    let more = live.len() > take;
+    live.truncate(take);
+    let next = live
+        .last()
+        .filter(|_| more)
+        .map(|last| SearchCursor::of(last, sort))
+        .transpose()?;
     Ok(SearchPage {
         profiles: live,
         next,
@@ -1247,36 +1238,6 @@ async fn fetch_search_page(
             .await?)
         }
     }
-}
-
-/// Builds the cursor from a live profile, for the answer's next cursor.
-fn cursor_of_row_from_profile(p: &Profile, sort: SearchSort) -> Result<SearchCursor, Failure> {
-    Ok(match sort {
-        SearchSort::Newest => SearchCursor::Newest {
-            created_at: p.created_at,
-            account: p.account,
-        },
-        SearchSort::HandleAsc => SearchCursor::HandleAsc {
-            handle: Handle::parse(&p.handle)
-                .map_err(|_| Failure::Internal("a stored handle does not parse"))?,
-        },
-    })
-}
-
-/// Builds the cursor from a raw database row, for advancing through
-/// pages in the deletion-filtering loop.
-fn cursor_of_row(row: &ProfileRow, sort: SearchSort) -> Result<SearchCursor, Failure> {
-    let (account_bytes, handle, _, _, created_at, _) = row;
-    Ok(match sort {
-        SearchSort::Newest => SearchCursor::Newest {
-            created_at: from_db(*created_at)?,
-            account: text::account_from_db(account_bytes)?,
-        },
-        SearchSort::HandleAsc => SearchCursor::HandleAsc {
-            handle: Handle::parse(handle)
-                .map_err(|_| Failure::Internal("a stored handle does not parse"))?,
-        },
-    })
 }
 
 /// The most lexemes the search accepts. A single word without spaces

@@ -219,20 +219,22 @@ async fn search_deleted_inside_a_page(pool: PgPool) {
     let found = walk(&site, "/profiles/search?q=Searchable&sort=newest&limit=1").await;
     assert_eq!(found.len(), 5, "must find all 5 live profiles: {found:?}");
 
-    // With the 44 newest deleted, the ten rounds of a request with
-    // limit=1 read 20 rows and find nobody: the first page is empty and
-    // its cursor goes on to the one live profile.
+    // With the 44 newest deleted, the first page holds the one live
+    // profile and no cursor: an empty page with a cursor would tell that
+    // accounts were deleted, and which one it stopped at.
     for i in 42u8..=45 {
         TestStanding::delete(&site.pool, account(i)).await;
     }
-    let reply = site
-        .get("/profiles/search?q=Searchable&sort=newest&limit=1")
-        .await;
-    let body = reply.assert_status(StatusCode::OK);
-    assert!(body["profiles"].as_array().unwrap().is_empty());
-    assert!(body["next_cursor"].is_string());
-    let found = walk(&site, "/profiles/search?q=Searchable&sort=newest&limit=1").await;
-    assert_eq!(found, ["srch001"]);
+    for sort in ["newest", "handle"] {
+        let reply = site
+            .get(&format!(
+                "/profiles/search?q=Searchable&sort={sort}&limit=1"
+            ))
+            .await;
+        let body = reply.assert_status(StatusCode::OK);
+        assert_eq!(body["profiles"][0]["handle"], "srch001", "sort={sort}");
+        assert!(body["next_cursor"].is_null(), "sort={sort}");
+    }
 
     // A deleted account with live ones after it, where the last fetch
     // reaches the end of the matches and holds more than the page: the
