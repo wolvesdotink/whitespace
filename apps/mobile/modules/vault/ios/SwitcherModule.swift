@@ -21,7 +21,7 @@ public class SwitcherModule: Module {
       self.cover = cover
     }
 
-    OnAppEntersForeground {
+    OnAppBecomesActive {
       self.cover?.removeFromSuperview()
       self.cover = nil
     }
