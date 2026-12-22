@@ -16,7 +16,7 @@ use tower::ServiceExt;
 use ws_core::{
     AccountDeleted, AccountStanding, AppState, Caller, CommentRemoved, ComplaintDecided,
     Dispatcher, DispatcherConfig, Event, LookupFuture, ModuleRegistry, PostRemoved, Problem,
-    ReportDecided, RequestVerifier, Standing, UnverifiedRequest, VerifyFuture,
+    ReportDecided, RequestVerifier, Standing, StoryRemoved, UnverifiedRequest, VerifyFuture,
 };
 use ws_notifications::Notifications;
 use ws_protocol::{AccountId, KeyId};
@@ -130,6 +130,17 @@ fn comment_removal(seed: u8, n: u32) -> CommentRemoved {
     CommentRemoved {
         case_id: removal.case_id,
         writer: hex(account(seed).as_bytes()),
+    }
+}
+
+/// The removal of a story of the account `seed` in the case that
+/// `removal` builds for `n`.
+fn story_removal(seed: u8, n: u32) -> StoryRemoved {
+    let removal = removal(seed, n);
+    StoryRemoved {
+        case_id: removal.case_id,
+        account: removal.account,
+        delist_media: false,
     }
 }
 
@@ -257,9 +268,11 @@ async fn a_removal_and_a_decided_report_notify_their_account_once_and_nobody_els
     let site = Site::start(pool).await;
     // The removal of a post of account 1, and the decision of its case with
     // the reports of accounts 4 and 5; the removal of a comment of account 6;
-    // decided complaints of accounts 1 (author), 4 (reporter) and 6 (writer).
+    // the removal of a story of account 7; decided complaints of accounts 1
+    // (author), 4 (reporter) and 6 (writer).
     site.publish([removal(1, 7)]).await;
     site.publish([comment_removal(6, 10)]).await;
+    site.publish([story_removal(7, 11)]).await;
     site.deliver([decided(4, 8), decided(5, 9)]).await;
     site.deliver([complaint(1, 20), complaint(4, 21), complaint(6, 22)])
         .await;
@@ -288,7 +301,7 @@ async fn a_removal_and_a_decided_report_notify_their_account_once_and_nobody_els
         .fetch_all(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(ran, [1; 7], "the events were delivered again");
+    assert_eq!(ran, [1; 8], "the events were delivered again");
     let (_, page) = site.read(1, "").await;
     let after = page["notifications"].as_array().expect("after redelivery");
     assert_eq!(after.len(), 2, "redelivery adds no duplicate");
@@ -319,6 +332,11 @@ async fn a_removal_and_a_decided_report_notify_their_account_once_and_nobody_els
                 {"kind": "complaint_decided", "complaint_id": complaint(6, 22).complaint_id},
                 {"kind": "comment_removed", "case_id": removal(6, 10).case_id},
             ]),
+        ),
+        (
+            "author 7: story_removed",
+            7,
+            json!([{"kind": "story_removed", "case_id": removal(7, 11).case_id}]),
         ),
     ] {
         let (_, page) = site.read(seed, "").await;
