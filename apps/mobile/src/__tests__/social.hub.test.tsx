@@ -7,7 +7,7 @@
 import * as core from "@whitespace/crypto";
 import { startHub, stopAllHubs, type TestHub } from "@whitespace/crypto/test-hub";
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, renderRouter, screen } from "expo-router/testing-library";
+import { fireEvent, renderRouter, screen, within } from "expo-router/testing-library";
 import { IDBFactory } from "fake-indexeddb";
 import type { ReactNode } from "react";
 import { SessionController } from "../session/controller";
@@ -99,10 +99,12 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   await fireEvent.press(screen.getByRole("button", { name: en["profileSetup.save"] }));
   expect(await heading(en["feed.emptyTitle"])).toBeOnTheScreen();
 
-  // Explore opens the author's page by handle; the reader follows.
+  // Explore searches for the author's handle; the reader follows.
   await fireEvent.press(await button("Explore, tab, 2 of 5"));
-  await fireEvent.changeText(screen.getByLabelText(en["find.label"]), "@poster.one");
-  await fireEvent.press(screen.getByRole("button", { name: en["find.open"] }));
+  await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "@poster.one");
+  await fireEvent.press(screen.getByRole("button", { name: en["search.go"] }));
+  expect(await screen.findByTestId("search-results")).toBeOnTheScreen();
+  await fireEvent.press(within(screen.getByTestId("search-results")).getByText("@poster.one"));
   expect(await heading("Poster One")).toBeOnTheScreen();
   await fireEvent.press(await button(en["follow.follow"]));
   expect(await text(`You follow ${inSentence("Poster One")}.`)).toBeOnTheScreen();

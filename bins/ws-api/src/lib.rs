@@ -242,7 +242,8 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
         ),
         (
             name = "stories",
-            description = "Text stories: publishing, an account's live stories and deleting. \
+            description = "Text and image stories: publishing, an account's live stories, \
+                           followed accounts with a live story and deleting. \
                            See docs/protocol/stories.md. A story is served until 86400 seconds \
                            after the publication time in its record, and never after. How this \
                            is sorted: newest first by the hub's publication time, and among \
@@ -382,7 +383,10 @@ pub fn state(
         .with_hub_directory(directory)
         .with_export_signer(export_signer)
         .with_manifest_records(MediaRecords)
-        .with_manifest_users(ws_posts::PostsManifests)
+        .with_manifest_users(ws_stories::ChainedManifestUsers::new(
+            ws_posts::PostsManifests,
+            ws_stories::StoriesManifests::new(IdentityDirectory::new()),
+        ))
         .with_published_posts(ws_posts::PostsRecords)
         .with_published_comments(ws_comments::CommentRecords)
         .with_media_delisting(Delister(ws_posts::PostsManifests))
