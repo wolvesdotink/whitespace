@@ -318,7 +318,7 @@ fn range_table() {
         (
             "just above dummy",
             IpAddr::V6(Ipv6Addr::new(0x0100, 0, 0, 2, 0, 0, 0, 0)),
-            true,
+            false,
         ),
         // IPv6 IETF protocol 2001::/23
         (
@@ -371,9 +371,9 @@ fn range_table() {
             false,
         ),
         (
-            "just above seg routing",
+            "unassigned",
             IpAddr::V6(Ipv6Addr::new(0x6000, 0, 0, 0, 0, 0, 0, 0)),
-            true,
+            false,
         ),
         // IPv6 unique local fc00::/7
         (
@@ -389,7 +389,7 @@ fn range_table() {
         (
             "just above unique local",
             IpAddr::V6(Ipv6Addr::new(0xfe00, 0, 0, 0, 0, 0, 0, 0)),
-            true,
+            false,
         ),
         // IPv6 link-local fe80::/10
         (

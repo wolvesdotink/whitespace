@@ -324,42 +324,14 @@ fn in_v6_prefix(addr: Ipv6Addr, prefix: Ipv6Addr, len: u8) -> bool {
     (u128::from(addr) & mask) == (u128::from(prefix) & mask)
 }
 
-/// Refused IPv6 ranges.
+/// The only block IANA assigns global unicast addresses from. Everything
+/// outside it is refused: loopback, unique local, link-local, multicast,
+/// NAT64, the forms that embed an IPv4 address, and what is unassigned.
+const GLOBAL_V6: (Ipv6Addr, u8) = (Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 0), 3);
+
+/// Refused ranges inside [`GLOBAL_V6`], with their IANA names.
 const REFUSED_V6: &[(&str, Ipv6Addr, u8)] = &[
-    ("unspecified", Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 0), 128),
-    ("loopback", Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 1), 128),
-    ("IPv4-compatible", Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 0), 96),
-    (
-        "IPv4-mapped",
-        Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0, 0),
-        96,
-    ),
-    (
-        "IPv4-translated",
-        Ipv6Addr::new(0, 0, 0, 0, 0xffff, 0, 0, 0),
-        96,
-    ),
-    (
-        "NAT64 well-known",
-        Ipv6Addr::new(0x0064, 0xff9b, 0, 0, 0, 0, 0, 0),
-        96,
-    ),
-    (
-        "NAT64 local",
-        Ipv6Addr::new(0x0064, 0xff9b, 1, 0, 0, 0, 0, 0),
-        48,
-    ),
-    (
-        "discard-only",
-        Ipv6Addr::new(0x0100, 0, 0, 0, 0, 0, 0, 0),
-        64,
-    ),
-    (
-        // RFC 9780: dummy IPv6 prefix, Globally Reachable = False.
-        "dummy",
-        Ipv6Addr::new(0x0100, 0, 0, 1, 0, 0, 0, 0),
-        64,
-    ),
+    // Holds Teredo, 2001::/32.
     (
         "IETF protocol",
         Ipv6Addr::new(0x2001, 0, 0, 0, 0, 0, 0, 0),
@@ -367,7 +339,7 @@ const REFUSED_V6: &[(&str, Ipv6Addr, u8)] = &[
     ),
     (
         "documentation",
-        Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0),
+        Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0),
         32,
     ),
     ("6to4", Ipv6Addr::new(0x2002, 0, 0, 0, 0, 0, 0, 0), 16),
@@ -376,29 +348,13 @@ const REFUSED_V6: &[(&str, Ipv6Addr, u8)] = &[
         Ipv6Addr::new(0x3fff, 0, 0, 0, 0, 0, 0, 0),
         20,
     ),
-    (
-        "segment routing",
-        Ipv6Addr::new(0x5f00, 0, 0, 0, 0, 0, 0, 0),
-        16,
-    ),
-    (
-        "unique local",
-        Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0),
-        7,
-    ),
-    ("link-local", Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), 10),
-    (
-        "site-local deprecated",
-        Ipv6Addr::new(0xfec0, 0, 0, 0, 0, 0, 0, 0),
-        10,
-    ),
-    ("multicast", Ipv6Addr::new(0xff00, 0, 0, 0, 0, 0, 0, 0), 8),
 ];
 
 fn is_global_v6(addr: Ipv6Addr) -> bool {
-    !REFUSED_V6
-        .iter()
-        .any(|&(_, prefix, len)| in_v6_prefix(addr, prefix, len))
+    in_v6_prefix(addr, GLOBAL_V6.0, GLOBAL_V6.1)
+        && !REFUSED_V6
+            .iter()
+            .any(|&(_, prefix, len)| in_v6_prefix(addr, prefix, len))
 }
 
 // ---- resolver trait (rule 2) ----
@@ -421,7 +377,10 @@ impl Resolver for SystemResolver {
         &self,
         name: &str,
     ) -> Pin<Box<dyn Future<Output = std::io::Result<Vec<IpAddr>>> + Send + '_>> {
-        let addr = format!("{name}:443");
+        // The final dot makes the name absolute. Without it the system also
+        // tries the name under its own search domains, so an address a
+        // stranger chose could name a host of the hub's network.
+        let addr = format!("{name}.:443");
         Box::pin(async move {
             let addrs: Vec<IpAddr> = tokio::net::lookup_host(addr)
                 .await?
@@ -716,12 +675,14 @@ pub struct Answer {
 /// Decision 0005 worked example: 64 MiB at 1 Mbit/s =
 /// 64 * 1024 * 1024 * 8 / 1_000_000 = 537.0 seconds, plus 20 = 557 s.
 pub fn deadline_for_size(size_bytes: u64) -> Option<Duration> {
+    transfer_time(size_bytes)?.checked_add(Duration::from_secs(CONNECT_HEAD_BASE_SECS))
+}
+
+/// How long `size_bytes` take at the minimum rate, in whole seconds,
+/// rounded up.
+fn transfer_time(size_bytes: u64) -> Option<Duration> {
     let bits = size_bytes.checked_mul(8)?;
-    let seconds = bits
-        .checked_add(MIN_RATE_BITS.saturating_sub(1))?
-        .checked_div(MIN_RATE_BITS)?;
-    let total = seconds.checked_add(CONNECT_HEAD_BASE_SECS)?;
-    Some(Duration::from_secs(total))
+    Some(Duration::from_secs(bits.div_ceil(MIN_RATE_BITS)))
 }
 
 // ---- the fetcher ----
@@ -916,12 +877,18 @@ impl Fetcher {
         total_deadline: Instant,
     ) -> Result<TcpStream, FetchError> {
         let mut last_err = FetchError::ConnectTimeout;
-        for target in targets {
+        for (target, left) in targets.iter().zip((1..=targets.len()).rev()) {
             let remaining = connect_deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(deadline_or_connect(total_deadline));
             }
-            match timeout(remaining, self.connector.connect(*target)).await {
+            // An equal share for each address left, so one that never
+            // answers leaves time for the next.
+            let share = u32::try_from(left)
+                .ok()
+                .and_then(|left| remaining.checked_div(left))
+                .unwrap_or(remaining);
+            match timeout(share, self.connector.connect(*target)).await {
                 Ok(Ok(stream)) => return Ok(stream),
                 Ok(Err(_)) => last_err = FetchError::Unavailable,
                 Err(_) => last_err = deadline_or_connect(total_deadline),
@@ -986,8 +953,9 @@ where
     for (name, value) in headers {
         builder = builder.header(name.as_str(), value.as_str());
     }
-    if !body.is_empty() {
-        builder = builder.header(header::CONTENT_LENGTH, body.len().to_string());
+    let body_len = body.len() as u64;
+    if body_len > 0 {
+        builder = builder.header(header::CONTENT_LENGTH, body_len);
     }
     let request = builder
         .body(http_body_util::Full::new(body).map_err(|never| match never {}))
@@ -997,7 +965,11 @@ where
     if remaining.is_zero() {
         return Err(FetchError::Deadline);
     }
-    let head_limit = remaining.min(HEAD_TIMEOUT);
+    // The answer starts after the node read the request, so the head's time
+    // starts after the time the body takes at the minimum rate.
+    let head_limit = transfer_time(body_len)
+        .and_then(|sending| sending.checked_add(HEAD_TIMEOUT))
+        .map_or(remaining, |limit| remaining.min(limit));
     let response = timeout(head_limit, sender.send_request(request))
         .await
         .map_err(|_| {
@@ -1543,6 +1515,33 @@ mod tests {
         assert_eq!(result.unwrap_err(), FetchError::HeadTimeout);
     }
 
+    /// The largest lease batch at 1 Mbit/s takes 70 seconds to send. The
+    /// head's 10 seconds do not run meanwhile.
+    #[tokio::test(start_paused = true)]
+    async fn a_large_body_at_the_minimum_rate_gets_its_answer() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const PER_SECOND: usize = 125_000;
+        let (client, mut server) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move {
+            let mut read = 0;
+            while read < MAX_REQUEST_BODY {
+                let mut second = vec![0u8; PER_SECOND.min(MAX_REQUEST_BODY - read)];
+                // check-allow(test-clock): paused clock simulates a slow link
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                read += server.read_exact(&mut second).await.unwrap();
+            }
+            server
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+            let _ = server.read_to_end(&mut Vec::new()).await;
+        });
+        let mut args = get_args("/v1/leases", 0, Instant::now() + Duration::from_secs(120));
+        args.method = Method::POST;
+        args.body = Bytes::from(vec![0u8; MAX_REQUEST_BODY]);
+        assert_eq!(send_over(client, args).await.unwrap().status, 200);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn idle_timeout_fires_during_body() {
         let (client, server) = tokio::io::duplex(1 << 16);
@@ -1641,6 +1640,42 @@ mod tests {
         let a = test_address();
         let _ = f.fetch(&test_req(&a)).await;
         assert_eq!(c.count(), 2, "did not try the second address");
+    }
+
+    /// Hangs on the first address and refuses every other.
+    struct FirstHangs(Arc<CountingConnector>);
+
+    impl Connector for FirstHangs {
+        fn connect(
+            &self,
+            addr: SocketAddr,
+        ) -> Pin<Box<dyn Future<Output = std::io::Result<TcpStream>> + Send + '_>> {
+            let refused = self.0.connect(addr);
+            if self.0.count() == 1 {
+                Box::pin(std::future::pending())
+            } else {
+                refused
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_address_that_never_answers_leaves_time_for_the_next() {
+        let count = Arc::new(CountingConnector::new());
+        let f = Fetcher::with_resolver_and_connector(
+            Box::new(FakeResolver {
+                addrs: vec![global_ip(), global_ip()],
+            }),
+            Box::new(FirstHangs(Arc::clone(&count))),
+            Slots::new(4, 2).unwrap(),
+        )
+        .unwrap();
+        let a = test_address();
+        assert_eq!(
+            f.fetch(&test_req(&a)).await.unwrap_err(),
+            FetchError::Unavailable
+        );
+        assert_eq!(count.count(), 2, "did not try the second address");
     }
 
     struct HangConnector;

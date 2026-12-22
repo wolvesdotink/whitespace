@@ -370,11 +370,10 @@ pub(crate) async fn run_all(c: &Client, keys: &SuiteKeys<'_>, now: UnixTime) -> 
             let p = opath(cid);
             let g = c.get(&p).await?;
             let h = c.head(&p).await?;
-            if h.status != g.status {
-                return Err(e(
-                    &format!("status {}", g.status),
-                    &format!("status {}", h.status),
-                ));
+            for (method, status) in [("GET", g.status), ("HEAD", h.status)] {
+                if status != hyper::StatusCode::OK {
+                    return Err(e("200", &format!("{status} on {method}")));
+                }
             }
             if !h.body.is_empty() {
                 return Err(e("empty body on HEAD", "body present"));

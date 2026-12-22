@@ -70,7 +70,7 @@ Each check is a small function. Its name and the binding section it holds to app
 ## A failure line
 
 ```
-upload refused: wrong signer (5.3, 9): FAILED -- expected 403, got 200
+upload refused: wrong signer (5.3, 9): FAILED -- expected 403, got 204 No Content
 ```
 
 ## Later checks

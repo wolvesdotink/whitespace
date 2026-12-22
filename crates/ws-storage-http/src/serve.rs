@@ -63,6 +63,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 use tower::ServiceExt;
 
 use crate::Limits;
@@ -90,6 +92,11 @@ const MAX_REFUSALS: usize = 64;
 /// answer, before it closes the connection itself. Closing at once could
 /// reset the connection and lose the answer at the client.
 const REFUSAL_LINGER: Duration = Duration::from_secs(5);
+
+/// How long the accept loop waits after a failed accept: long enough that
+/// the loop costs no measurable processor time, and short enough that a
+/// client does not notice it. The hub's loop waits as long.
+const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 
 /// What a connection's transport, its owner and the requests on it share.
 ///
@@ -709,28 +716,14 @@ pub async fn serve(
     limits: Limits,
     shutdown: impl Future<Output = ()> + Send,
 ) {
-    let header_read_timeout = limits.header_read_timeout;
-    let admission = ConnectionAdmission::new(&limits);
-    let mut shutdown = std::pin::pin!(shutdown);
-    loop {
-        let (stream, _) = tokio::select! {
-            accepted = listener.accept() => match accepted {
-                Ok(accepted) => accepted,
-                Err(error) => {
-                    tracing::warn!(%error, "accept failed");
-                    continue;
-                }
-            },
-            () = &mut shutdown => return,
-        };
-        if let Some((stream, permit)) = admission.admit(stream) {
-            let router = router.clone();
-            tokio::spawn(async move {
-                serve_connection(stream, router, header_read_timeout).await;
-                drop(permit);
-            });
-        }
-    }
+    accept_until(
+        listener,
+        router,
+        limits,
+        shutdown,
+        &CancellationToken::new(),
+    )
+    .await;
 }
 
 /// Like [`serve`], and once `shutdown` ends, closes the listener, shuts
@@ -745,32 +738,8 @@ pub async fn serve_draining(
     shutdown: impl Future<Output = ()> + Send,
     drain_timeout: Duration,
 ) {
-    let header_read_timeout = limits.header_read_timeout;
-    let admission = ConnectionAdmission::new(&limits);
-    let connections = tokio_util::task::TaskTracker::new();
-    let draining = tokio_util::sync::CancellationToken::new();
-    let mut shutdown = std::pin::pin!(shutdown);
-    loop {
-        let (stream, _) = tokio::select! {
-            accepted = listener.accept() => match accepted {
-                Ok(accepted) => accepted,
-                Err(error) => {
-                    tracing::warn!(%error, "accept failed");
-                    continue;
-                }
-            },
-            () = &mut shutdown => break,
-        };
-        if let Some((stream, permit)) = admission.admit(stream) {
-            let router = router.clone();
-            let draining = draining.clone().cancelled_owned();
-            connections.spawn(async move {
-                serve_connection_until(stream, router, header_read_timeout, draining).await;
-                drop(permit);
-            });
-        }
-    }
-    drop(listener);
+    let draining = CancellationToken::new();
+    let connections = accept_until(listener, router, limits, shutdown, &draining).await;
     draining.cancel();
     connections.close();
     if tokio::time::timeout(drain_timeout, connections.wait())
@@ -781,6 +750,53 @@ pub async fn serve_draining(
             timeout_secs = drain_timeout.as_secs(),
             "drain deadline elapsed with connections still in flight",
         );
+    }
+}
+
+/// The accept loop of [`serve`] and [`serve_draining`]: admits connections
+/// until `shutdown` ends and closes the listener. Returns the connections
+/// that still run; each shuts down gracefully once `draining` is cancelled.
+async fn accept_until(
+    listener: TcpListener,
+    router: Router,
+    limits: Limits,
+    shutdown: impl Future<Output = ()> + Send,
+    draining: &CancellationToken,
+) -> TaskTracker {
+    let admission = ConnectionAdmission::new(&limits);
+    let connections = TaskTracker::new();
+    let mut shutdown = std::pin::pin!(shutdown);
+    loop {
+        let (stream, _) = tokio::select! {
+            accepted = accept(|| listener.accept()) => accepted,
+            () = &mut shutdown => return connections,
+        };
+        if let Some((stream, permit)) = admission.admit(stream) {
+            let router = router.clone();
+            let draining = draining.clone().cancelled_owned();
+            connections.spawn(async move {
+                serve_connection_until(stream, router, limits.header_read_timeout, draining).await;
+                drop(permit);
+            });
+        }
+    }
+}
+
+/// The next connection `next` accepts. A listener stays ready while the
+/// process is out of file descriptors, so a failed accept waits
+/// [`ACCEPT_ERROR_PAUSE`] before the next try.
+async fn accept<T, F>(mut next: impl FnMut() -> F) -> T
+where
+    F: Future<Output = std::io::Result<T>>,
+{
+    loop {
+        match next().await {
+            Ok(accepted) => return accepted,
+            Err(error) => {
+                tracing::warn!(%error, "accept failed");
+                tokio::time::sleep(ACCEPT_ERROR_PAUSE).await;
+            }
+        }
     }
 }
 
@@ -962,6 +978,24 @@ mod tests {
         assert!(text.starts_with("HTTP/1.1 200 OK"), "{text}");
         assert!(text.ends_with("done"), "{text}");
         server.await.unwrap();
+    }
+
+    /// While the process is out of file descriptors every accept fails at
+    /// once. The loop tries ten times a second then, not as fast as it can.
+    #[tokio::test(start_paused = true)]
+    async fn a_failing_accept_does_not_spin() {
+        let start = Instant::now();
+        let mut failures = 10;
+        accept(|| {
+            failures -= 1;
+            std::future::ready(if failures >= 0 {
+                Err(std::io::Error::other("too many open files"))
+            } else {
+                Ok(())
+            })
+        })
+        .await;
+        assert_eq!(start.elapsed(), 10 * ACCEPT_ERROR_PAUSE);
     }
 
     /// A drain closes a connection that waits for its next request, so the

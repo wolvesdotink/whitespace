@@ -93,4 +93,4 @@ Rejected: an embedded store in this change. It needs a second `StateStore` imple
 
 ## Not here yet
 
-Each is a later change: `ws-conformance`; the connect flow by which an account names its node, and any hub change (the hub still answers `unsupported_location` for another location); reading hub key certificates in place of configured keys; an embedded state store; S3; HTTP/2; TLS; limits per address; a container image or a systemd unit; the app's footprint screen; encrypting the identity key at rest.
+Each is a later change: the connect flow by which an account names its node, and any hub change (the hub still answers `unsupported_location` for another location); reading hub key certificates in place of configured keys; an embedded state store; S3; HTTP/2; TLS; limits per address; a container image or a systemd unit; the app's footprint screen; encrypting the identity key at rest.
