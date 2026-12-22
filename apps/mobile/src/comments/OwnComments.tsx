@@ -41,6 +41,11 @@ function commentLabel(text: string): string {
   return excerptOf(text.replace(/\s+/g, " "), 40);
 }
 
+/** Whether an own comment offers the appeal: held or sent back, and never appealed. */
+export function canAppeal(comment: OwnComment): boolean {
+  return comment.appeal === null && (comment.state === "held" || comment.state === "rephrase");
+}
+
 /** Whether a refusal allows another try (a transient failure, not a permanent one). */
 function canRetry(problem: Problem): boolean {
   return (
@@ -58,7 +63,9 @@ function canRetry(problem: Problem): boolean {
  * back. An answer to a read that a newer read replaced is dropped.
  * `mark` sets a field on one comment without a read, so the screen can
  * show an accepted appeal before the read returns. `tryReload` reads
- * again but keeps the list as it was if the read fails.
+ * again but keeps the list as it was if the read fails; it resolves with
+ * the comments it read, or `null` when the read failed or a newer read
+ * replaced it.
  */
 export function useOwnComments(api: AccountApi, post: string, signal: AbortSignal) {
   const [state, setState] = useState<OwnCommentsState>({ kind: "loading" });
@@ -69,16 +76,16 @@ export function useOwnComments(api: AccountApi, post: string, signal: AbortSigna
       reads.current += 1;
       const read = reads.current;
       const answer = await api.readOwnComments(post, signal);
-      if (read !== reads.current || signal.aborted) return;
+      if (read !== reads.current || signal.aborted) return null;
       if (answer.ok) {
-        setState({
-          kind: "ready",
-          comments: answer.value.comments.filter((comment) => !deleted.current.has(comment.id)),
-          failed: answer.value.failed,
-        });
-      } else if (!quiet) {
-        setState({ kind: "error", problem: answer.problem });
+        const comments = answer.value.comments.filter(
+          (comment) => !deleted.current.has(comment.id),
+        );
+        setState({ kind: "ready", comments, failed: answer.value.failed });
+        return comments;
       }
+      if (!quiet) setState({ kind: "error", problem: answer.problem });
+      return null;
     },
     [api, post, signal],
   );
@@ -213,6 +220,7 @@ export function OwnComments({
   onAppeal,
   mode,
   closed = false,
+  gone = false,
 }: {
   state: OwnCommentsState;
   retry: () => void;
@@ -220,8 +228,11 @@ export function OwnComments({
   onAppeal: (id: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
   mode: CommentMode;
   closed?: boolean;
+  /** The post is gone: nothing can be written under it, whatever `closed` says. */
+  gone?: boolean;
 }) {
   const intl = useIntl();
+  const canWrite = !closed && !gone;
   const theme = useTheme();
   const linkTo = useLinkTo();
   const isSending = mode.sending.kind === "sending";
@@ -252,11 +263,9 @@ export function OwnComments({
           {state.comments.map((comment) => {
             const isReplacing = mode.replacing?.id === comment.id;
             const canReplace =
-              !closed &&
+              canWrite &&
               !isReplacing &&
               (comment.state === "rephrase" || comment.state === "unreviewable");
-            const canAppeal =
-              comment.appeal === null && (comment.state === "held" || comment.state === "rephrase");
             return (
               <Panel key={comment.id} gap="sm" testID="own-comment">
                 <View
@@ -300,11 +309,11 @@ export function OwnComments({
                       onPress={() => mode.replace(comment)}
                     />
                   )}
-                  {canAppeal && (
+                  {canAppeal(comment) && (
                     <AppealControl
                       commentId={comment.id}
                       label={commentLabel(comment.text)}
-                      canReplace={comment.state === "rephrase" && !closed}
+                      canReplace={comment.state === "rephrase" && canWrite}
                       onAppeal={onAppeal}
                     />
                   )}

@@ -812,24 +812,18 @@ it("clears replacing state on comments_closed", async () => {
 // -- Appeal --
 
 it.each([
-  ["held without an appeal", "held", "threat", null, true],
-  ["rephrase without an appeal", "rephrase", "mockery", null, true],
-  ["held with an open appeal", "held", "threat", "open", false],
-  ["held with a rejected appeal", "held", "threat", "rejected", false],
-  ["held with an unknown appeal", "held", "threat", "unknown" as const, false],
-] as const)("shows the appeal control for %s: %s", async (_, state, reason, appeal, shows) => {
+  ["an open appeal", "open"],
+  ["a rejected appeal", "rejected"],
+  ["an appeal value the app does not know", "unknown"],
+] as const)("shows no appeal control for a held comment with %s", async (_, appeal) => {
   const memory = memoryApi(world());
   memory.queue("readOwnComments", {
     ok: true,
-    value: { comments: [own("o1", state, reason, appeal)], failed: false },
+    value: { comments: [own("o1", "held", "threat", appeal)], failed: false },
   });
   await renderComments(memory);
   await screen.findByText("Words of o1.");
-  if (shows) {
-    expect(screen.getByTestId("appeal-comment")).toBeOnTheScreen();
-  } else {
-    expect(screen.queryByTestId("appeal-comment")).toBeNull();
-  }
+  expect(screen.queryByTestId("appeal-comment")).toBeNull();
 });
 
 it("sends one appeal when confirmed, announces it and shows the open sentence", async () => {
@@ -863,6 +857,19 @@ it("shows the confirmation that says rephrase is still possible for a sent-back 
   await screen.findByText("Words of o1.");
   await fireEvent.press(screen.getByTestId("appeal-comment"));
   expect(screen.getByText(en["comments.appealConfirmReplace"])).toBeOnTheScreen();
+});
+
+it("promises no rephrase in the confirmation under a post that is gone", async () => {
+  const memory = memoryApi(world());
+  memory.queue("readOwnComments", {
+    ok: true,
+    value: { comments: [own("o1", "rephrase", "mockery")], failed: false },
+  });
+  await renderComments(memory, `01${"f".repeat(64)}`);
+  await screen.findByText("Words of o1.");
+  expect(screen.queryByTestId("replace-comment")).toBeNull();
+  await fireEvent.press(screen.getByTestId("appeal-comment"));
+  expect(screen.getByText(en["comments.appealConfirmDelete"])).toBeOnTheScreen();
 });
 
 it("sends nothing when the appeal confirmation is cancelled", async () => {
@@ -914,24 +921,45 @@ it("sends no second appeal while the first is in flight", async () => {
   expect(memory.requests.filter((r) => r.includes("appeals"))).toHaveLength(1);
 });
 
-it("rereads the list and shows the sentence without retry when the comment is gone", async () => {
-  const memory = memoryApi({
-    ...world(),
-    ownComments: new Map([[P, [own("o1", "held", "threat")]]]),
-  });
-  memory.queue("appealComment", refused({ kind: "appeal_gone" }));
-  await renderComments(memory);
-  await screen.findByText("Words of o1.");
-  await fireEvent.press(screen.getByTestId("appeal-comment"));
-  await fireEvent.press(
-    within(screen.getByTestId("confirm")).getByRole("button", {
-      name: en["comments.appeal"],
-    }),
-  );
-  expect(await screen.findByText(en["comments.appealGone"])).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
-  expect(screen.getByText("Words of o1.")).toBeOnTheScreen();
-});
+it.each([
+  ["no longer lists the comment", { ok: true, value: { comments: [], failed: false } }, true],
+  ["still lists it", null, false],
+  ["fails", refused({ kind: "unreachable" }), false],
+] as const)(
+  "rereads the list when the comment can no longer be appealed, and the read %s",
+  async (_, reread, left) => {
+    const memory = memoryApi({
+      ...world(),
+      ownComments: new Map([[P, [own("o1", "held", "threat")]]]),
+    });
+    memory.queue("appealComment", refused({ kind: "appeal_gone" }));
+    await renderComments(memory);
+    await screen.findByText("Words of o1.");
+    const reads = memory.count("GET /comments/mine");
+    if (reread !== null) memory.queue("readOwnComments", reread);
+    await fireEvent.press(screen.getByTestId("appeal-comment"));
+    await fireEvent.press(
+      within(screen.getByTestId("confirm")).getByRole("button", {
+        name: en["comments.appeal"],
+      }),
+    );
+    if (left) {
+      // The control left with its comment: the sentence is announced.
+      await waitFor(() => {
+        expect(screen.queryByText("Words of o1.")).toBeNull();
+      });
+      expect(screen.getByTestId("announcements")).toHaveTextContent(en["comments.appealGone"]);
+      expect(screen.queryByTestId("appeal-problem")).toBeNull();
+    } else {
+      expect(await screen.findByTestId("appeal-problem")).toHaveTextContent(
+        en["comments.appealGone"],
+      );
+      expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+      expect(screen.getByText("Words of o1.")).toBeOnTheScreen();
+    }
+    expect(memory.count("GET /comments/mine")).toBe(reads + 1);
+  },
+);
 
 it.each([
   ["no connection", { kind: "unreachable" } as Problem, en["problem.unreachable"], true],

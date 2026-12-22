@@ -21,7 +21,7 @@ import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/account
 import { PagedList } from "../state/pagedList";
 import { CommentAction } from "./CommentAction";
 import { CommentWriter, useCommentMode } from "./CommentWriter";
-import { OwnComments, type OwnCommentsState, useOwnComments } from "./OwnComments";
+import { canAppeal, OwnComments, type OwnCommentsState, useOwnComments } from "./OwnComments";
 
 /**
  * An entry of the list: a comment that verified, with its writer's line, or
@@ -253,8 +253,16 @@ export function CommentsScreen({
         void tryReload();
         return { ok: true } as const;
       }
-      if (answer.problem.kind === "appeal_gone") void tryReload();
-      return answer;
+      if (answer.problem.kind !== "appeal_gone") return answer;
+      // The list was stale. When the read shows the comment gone or past an
+      // appeal, its control leaves with it: say why, and move focus first.
+      const now = await tryReload();
+      if (now === null || now.some((comment) => comment.id === id && canAppeal(comment))) {
+        return answer;
+      }
+      focus(start.current);
+      announcer.say("comments.appealGone");
+      return { ok: true } as const;
     },
     [api, mark, tryReload, announcer],
   );
@@ -414,6 +422,7 @@ export function CommentsScreen({
               onAppeal={appealComment}
               mode={mode}
               closed={closed}
+              gone={gone}
             />
           </View>
         }
