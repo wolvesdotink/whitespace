@@ -41,6 +41,7 @@ test("the words written down in one browser open the same account in another @de
   await page.getByTestId("phrase").fill("not the words");
   await page.getByRole("button", { name: text("recovery.finish") }).click();
   await expect(page.getByText(text("recovery.checkWrong", { number: 1 }))).toBeVisible();
+  await expect(page.getByTestId("phrase")).toBeFocused();
   await shoot(page, "recovery check");
   await page.getByRole("button", { name: text("recovery.again") }).click();
   await page.getByRole("button", { name: text("recovery.hide") }).click();
@@ -81,4 +82,10 @@ test("the words written down in one browser open the same account in another @de
     .click();
   await expect(other.getByTestId("phrase")).toBeVisible();
   await check(other, "delete asks for the phrase");
+  await other.getByTestId("phrase").fill("not the words");
+  await other.getByRole("button", { name: text("deleteAccount.confirmDelete") }).click();
+  await expect(other.getByTestId("confirm")).toContainText(
+    text("signIn.error.wrong_word", { number: 1 }),
+  );
+  await expect(other.getByTestId("phrase")).toBeFocused();
 });

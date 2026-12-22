@@ -52,20 +52,31 @@ export function KeepPhrase({
   const [shown, setShown] = useState(false);
   const [checking, setChecking] = useState(false);
   const [typed, setTyped] = useState("");
-  const [wrong, setWrong] = useState<number | null>(null);
+  const [wrong, setWrong] = useState<{ readonly at: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const { confirming, ask, cancel, trigger } = useConfirmation();
   const heading = useRef<FocusTarget>(null);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
 
-  // The button that was pressed is gone in the other half of the screen.
+  const turned = useRef(false);
+  const running = useRef(false);
+
+  // The button that was pressed is gone in the other half of the screen:
+  // focus goes to the new heading once it shows.
+  useEffect(() => {
+    if (turned.current) focus(heading.current);
+    turned.current = false;
+  });
+  useEffect(() => {
+    if (wrong !== null) field.current?.focus();
+  }, [wrong]);
   const go = (check: boolean) => {
+    turned.current = true;
     setChecking(check);
     setShown(!check);
     setProblem(null);
     setWrong(null);
-    focus(heading.current);
   };
   const show = async () => {
     setProblem(null);
@@ -80,16 +91,15 @@ export function KeepPhrase({
     setShown(!shown);
   };
   const check = async () => {
-    if (words === null) return;
+    if (words === null || running.current) return;
     const at = wrongWord(words, typed);
-    setWrong(at);
-    if (at !== null) {
-      field.current?.focus();
-      return;
-    }
+    setWrong(at === null ? null : { at });
+    if (at !== null) return;
+    running.current = true;
     setBusy(true);
     setProblem(await onKept());
     setBusy(false);
+    running.current = false;
   };
 
   return (
@@ -146,7 +156,7 @@ export function KeepPhrase({
               value={typed}
               onChangeText={setTyped}
               {...(wrong !== null && {
-                error: intl.formatMessage({ id: "recovery.checkWrong" }, { number: wrong }),
+                error: intl.formatMessage({ id: "recovery.checkWrong" }, { number: wrong.at }),
               })}
               disabled={busy}
             />

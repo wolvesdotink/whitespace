@@ -27,6 +27,7 @@ export function SignIn({
   const [problem, setProblem] = useState<Problem | null>(null);
   const handleField = useRef<ComponentRef<typeof TextInput>>(null);
   const phraseField = useRef<ComponentRef<typeof TextInput>>(null);
+  const running = useRef(false);
   const why = problem?.kind === "sign_in" ? problem.why : problem?.kind;
   const at =
     why === "no_account"
@@ -44,10 +45,14 @@ export function SignIn({
       ? {}
       : { error: intl.formatMessage({ id: messageOf(problem).id }, messageOf(problem).values) };
   const submit = async () => {
+    // A second press can come before the button is disabled.
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setProblem(null);
     setProblem(await onSignIn(handle, phrase));
     setBusy(false);
+    running.current = false;
   };
   return (
     <ActionScreen
