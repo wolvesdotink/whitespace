@@ -26,6 +26,7 @@
 //! | `GET /posts/{post_id}` | no | Reads a post and its record |
 //! | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller |
 //! | `GET /posts/by-account/{account}` | no | A creator's posts, in pages |
+//! | `GET /posts/explore` | no | A random sample of recent posts, in pages |
 //! | `GET /posts/feed` | yes | The caller's following feed, in pages |
 //! | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed |
 //!
@@ -90,12 +91,13 @@
 //!
 //! # Order
 //!
-//! Both lists use one rule, [`ordering::Rule::NewestFirst`]: newest first
-//! by publication time, and within a second the post the hub published
-//! later first. That is the order of the hub's publication sequence
-//! numbers, highest first, and every page is read in it. Every page names
-//! the rule in `rule`. The [`ordering`] module docs give the rule and what
-//! it may use. The following feed inserts nothing. Collapsing a run of
+//! A creator's posts and the following feed use
+//! [`ordering::Rule::NewestFirst`]: newest first by publication time, and
+//! within a second the post the hub published later first. The explore
+//! sample uses [`ordering::Rule::ExploreSample`]: a deterministic shuffle
+//! the hub draws once per period with a random seed. Every page names the
+//! rule in `rule`. The [`ordering`] module docs give the rules and what
+//! they may use. The following feed inserts nothing. Collapsing a run of
 //! posts of one account is left to the app.
 //!
 //! A cursor is the sequence number of the last post a page served. So a
@@ -282,6 +284,11 @@ impl Module for Posts {
                 5,
                 "lifting a withholding",
                 include_str!("../migrations/0005_lifted.sql"),
+            ),
+            Migration::new(
+                6,
+                "the explore sample",
+                include_str!("../migrations/0006_explore.sql"),
             ),
         ]
     }
