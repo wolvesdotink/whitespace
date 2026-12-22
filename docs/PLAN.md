@@ -489,7 +489,7 @@ Rejected: an admin app that creates and deletes any resource directly. It bypass
 - Integration tests against a real Postgres.
 - `ws-conformance` against `ws-node` and the hosted backend.
 - Architecture tests: module boundaries, the `OrderingInput` rule, and no counts in any response to a non-owner, except raised totals their recipient made public and a project's split and fund record when the split is public.
-- A labelled comment corpus in several languages, with friendly, critical, sarcastic and hostile examples. CI runs the reviewer against it and fails if criticism gets blocked more often than the agreed limit.
+- A labelled comment corpus in several languages, with friendly, critical, sarcastic and hostile examples. A benchmark (`crates/ws-reviewer-http`) runs each candidate model against it and fails if criticism gets blocked more often than the agreed limit. CI has no model, so it checks the labels and the benchmark's arithmetic.
 - App: component tests with React Native Testing Library, Maestro end-to-end flows on an Android emulator and an iOS simulator, visual regression with the worst-case fixtures at phone sizes.
 - CI fails on OpenAPI drift, `cargo deny` findings, clippy warnings, or coverage below the agreed floor on `ws-crypto` and `ws-protocol`.
 - External review of the crypto and messaging design before launch.
