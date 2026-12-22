@@ -92,19 +92,16 @@ async fn hide_deleted_inviters(
     Ok(())
 }
 
-/// Whether a block stands between `caller` and the inviter, in either
-/// direction.
+/// The inviters with whom a block stands, in either direction.
 async fn blocked(
     conn: &mut PgConnection,
     blocks: &dyn BlockCheck,
     caller: &AccountId,
-    invited_by: Option<[u8; 16]>,
-) -> Result<bool, Failure> {
-    let Some(by) = invited_by else {
-        return Ok(false);
-    };
+    inviters: impl Iterator<Item = [u8; 16]>,
+) -> Result<Vec<AccountId>, Failure> {
+    let inviters: Vec<AccountId> = inviters.map(AccountId::from_bytes).collect();
     blocks
-        .blocked_between(conn, caller, &AccountId::from_bytes(by))
+        .blocked_among(conn, caller, &inviters)
         .await
         .map_err(lookup_failure)
 }
@@ -326,13 +323,14 @@ pub(crate) async fn accept(
         "SELECT p.name FROM projects.projects p
          WHERE p.id = $1 AND (
              EXISTS (SELECT 1 FROM projects.invitations i
-                     WHERE i.project = p.id AND i.account = $2)
+                     WHERE i.id = $3 AND i.project = p.id AND i.account = $2)
              OR EXISTS (SELECT 1 FROM projects.members m
                         WHERE m.project = p.id AND m.member_kind = 0 AND m.member = $2))
          FOR SHARE OF p",
     )
     .bind(&project[..])
     .bind(id(caller))
+    .bind(&inv_id[..])
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(invitation_not_found)?;
@@ -349,7 +347,8 @@ pub(crate) async fn accept(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some((role, invited_by)) = offer {
-        if blocked(&mut tx, blocks, caller, invited_by).await? {
+        let hidden = blocked(&mut tx, blocks, caller, invited_by.into_iter()).await?;
+        if !hidden.is_empty() {
             return Err(invitation_not_found());
         }
         sqlx::query("DELETE FROM projects.invitations WHERE id = $1")
@@ -480,12 +479,16 @@ pub(crate) async fn mine(
         .fetch_all(&mut *tx)
         .await?;
         ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
-        for invitation in rows.into_iter().map(from_row) {
-            after = Some((invitation.created_at, invitation.id));
-            if !blocked(&mut tx, blocks, caller, invitation.invited_by).await? {
-                shown.push(invitation);
-            }
+        let rows: Vec<Invitation> = rows.into_iter().map(from_row).collect();
+        if let Some(last) = rows.last() {
+            after = Some((last.created_at, last.id));
         }
+        let inviters = rows.iter().filter_map(|inv| inv.invited_by);
+        let hidden = blocked(&mut tx, blocks, caller, inviters).await?;
+        shown.extend(rows.into_iter().filter(|inv| {
+            !inv.invited_by
+                .is_some_and(|by| hidden.contains(&AccountId::from_bytes(by)))
+        }));
         batch = batch.saturating_mul(2).min(MAX_BATCH);
     }
     hide_deleted_inviters(&mut tx, standing, &mut shown).await?;
