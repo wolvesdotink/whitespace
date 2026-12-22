@@ -308,7 +308,7 @@ export function memoryApi(
   const sentReplaces: (string | undefined)[] = [];
   /** What each signed comment says, by its id. */
   const signedComments = new Map<string, { postId: string; text: string }>();
-  /** The signal of each read of comments, in order. */
+  /** The signal of each read of comments and of the post above them, in order. */
   const commentSignals: AbortSignal[] = [];
   /** What each signed story says, by its id. */
   const signedStories = new Map<string, Pick<Story, "content" | "language" | "paidPartnership">>();
@@ -501,7 +501,8 @@ export function memoryApi(
       const { items, nextCursor } = page(state.posts.get(account) ?? [], cursor);
       return { ok: true, value: { posts: items, nextCursor } };
     },
-    readPost: async (postId) => {
+    readPost: async (postId, signal) => {
+      commentSignals.push(signal);
       const post = [...state.posts.values()].flat().find((one) => one.id === postId);
       if (post === undefined) return { ok: false, problem: { kind: "post_gone" } };
       requests.push(`GET /posts/${postId}`);

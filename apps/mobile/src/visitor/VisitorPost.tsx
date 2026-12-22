@@ -24,7 +24,10 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
   const [stop] = useState(() => new AbortController());
   useEffect(() => () => stop.abort(), [stop]);
   const [list] = useState(() =>
-    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal), post),
+    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal), {
+      id: post,
+      signal: stop.signal,
+    }),
   );
   useEffect(() => void list.load(), [list]);
   const snapshot = useSnapshot(list);

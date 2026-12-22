@@ -497,7 +497,7 @@ export interface AccountApi {
    * One post, verified as the feed's posts are. An id that is not a post id
    * gets the answer of a post that is gone without a request. Unsigned.
    */
-  readPost(postId: string): Promise<Outcome<Post>>;
+  readPost(postId: string, signal: AbortSignal): Promise<Outcome<Post>>;
   /** One page of the explore sample, the same for everyone. Unsigned. */
   readExplore(cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
@@ -2192,9 +2192,9 @@ export class SessionController {
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
         return verifyOthers(answer.data, other);
       },
-      readPost: async (postId) => {
+      readPost: async (postId, signal) => {
         if (!isPostId(postId)) return { ok: false, problem: { kind: "post_gone" } };
-        const answer = await hub.get("/posts/{post_id}", { path: { post_id: postId } });
+        const answer = await hub.get("/posts/{post_id}", { path: { post_id: postId }, signal });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
         const { directory } = answer.data;
         const page = await verifyOthers({ posts: [answer.data], directory }, null);

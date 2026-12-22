@@ -134,10 +134,11 @@ it("stops its read when the person leaves", async () => {
   memory.queue("readComments", deferred<Outcome<CommentsPage>>().promise);
   await renderComments(memory);
   await screen.findByText(en["comments.loading"]);
-  expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([false]);
+  // The post and its comments.
+  expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([false, false]);
   await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
   expect(await screen.findByText(HOME)).toBeOnTheScreen();
-  expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([true]);
+  expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([true, true]);
 });
 
 it("shows an own comment once when the list already shows it published", async () => {

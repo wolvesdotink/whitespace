@@ -71,11 +71,11 @@ type CommentsMeta = { readonly closed: boolean; readonly above?: FeedEntry };
 export function commentList(
   api: Pick<AccountApi, "readPost" | "readProfileOf">,
   read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
-  post?: string,
+  post?: { readonly id: string; readonly signal: AbortSignal },
 ) {
   const list: PagedList<Entry, CommentsMeta> = new PagedList(async (cursor) => {
     const [above, answer] = await Promise.all([
-      cursor === null && post !== undefined ? api.readPost(post) : null,
+      cursor === null && post !== undefined ? api.readPost(post.id, post.signal) : null,
       read(cursor),
     ]);
     if (above?.ok === false) return above;
@@ -219,7 +219,10 @@ export function CommentsScreen({
   const own = useOwnComments(api, post, stop.signal);
   const start = useRef<FocusTarget>(null);
   const [list] = useState(() =>
-    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal), post),
+    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal), {
+      id: post,
+      signal: stop.signal,
+    }),
   );
   const snapshot = useSnapshot(list);
   const closed = snapshot.meta?.closed ?? false;
