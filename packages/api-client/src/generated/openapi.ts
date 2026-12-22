@@ -1279,6 +1279,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/posts/explore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Explore: a random sample of recent posts.
+         * @description A random sample of posts published in the last 24 hours, the same for
+         *     everyone who asks in the same hour. Each account contributes at most
+         *     three posts, its newest. The hub draws the sample once per period at
+         *     random, and nobody can know the order before the period is drawn. The
+         *     answer names the rule in `rule`. Nothing about the caller decides the
+         *     order: the request is not signed and the hub learns nothing about who
+         *     looked.
+         *
+         *     A cursor from the current period continues where it left off. A
+         *     cursor from an earlier period starts the new period from the
+         *     beginning.
+         */
+        get: operations["get_explore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/feed": {
         parameters: {
             query?: never;
@@ -4181,7 +4211,7 @@ export interface components {
          *     "How this is sorted" text.
          * @enum {string}
          */
-        Rule: "newest_first";
+        Rule: "newest_first" | "explore_sample";
         /**
          * Format: binary
          * @description The body of a sealed export in the API description: bytes, not text.
@@ -8093,6 +8123,69 @@ export interface operations {
                 };
             };
             /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. A post read returns 503 `hub_key_unusable` if a publication record's media key is missing, revoked or outside its certificate window. The hub stops serving with that key at the latest certificate's `valid_until`. Verifiers allow a further 300 seconds of clock skew. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_explore: {
+        parameters: {
+            query?: {
+                /** @description A place in the sample, as the `next_cursor` of the page before gives it. Without it, the first page. A cursor from an earlier period starts the new period from the beginning. */
+                cursor?: string;
+                /** @description How many posts a page holds at most: 1 to 50, by default 20. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the explore sample. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostPage"];
+                };
+            };
+            /** @description `malformed`: the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`. */
             503: {
                 headers: {
                     /** @description Seconds to wait before asking again. Sent with `busy` only. */
