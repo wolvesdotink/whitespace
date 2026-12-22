@@ -29,6 +29,7 @@ export type CryptoCore = Pick<
   | "loadRootKey"
   | "loadRootPublicKey"
   | "forgetRootKey"
+  | "openRootKey"
   | "loadViewerState"
   | "saveViewerState"
   | "unixSecondsFromMillis"

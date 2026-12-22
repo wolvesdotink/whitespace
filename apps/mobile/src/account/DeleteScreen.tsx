@@ -6,7 +6,9 @@ import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
+import { PhraseField } from "../onboarding/PhraseField";
 import type { SessionState } from "../session/controller";
+import { messageOf } from "../session/problems";
 
 type SignedIn = Extract<SessionState, { status: "signed_in" }>;
 
@@ -31,22 +33,30 @@ const STAYS = [
  * profile did not load or there is none, the word the question names.
  * `null` while the profile loads.
  */
-type Phrase = { readonly kind: "handle"; readonly handle: string } | { readonly kind: "word" };
+type Expected = { readonly kind: "handle"; readonly handle: string } | { readonly kind: "word" };
 
 /**
  * Deletes the account, after a question that says it cannot be undone and
  * asks the person to type their handle. The screen says what goes, what
- * stays and for how long, and offers the export first.
+ * stays and for how long, and offers the export first. A device that no
+ * longer has the recovery phrase asks for it instead of the handle: only
+ * the key it holds can sign the deletion.
  *
  * It shows the session's problem only after it sent a deletion itself:
  * the session keeps the problem of its last action, which can be a
  * sign-out.
  */
-export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: () => void }) {
+export function DeleteScreen({
+  state,
+  onDelete,
+}: {
+  state: SignedIn;
+  onDelete: (phrase: string | null) => void;
+}) {
   const intl = useIntl();
   const router = useRouter();
   const api = state.api;
-  const [phrase, setPhrase] = useState<Phrase | null>(null);
+  const [expected, setExpected] = useState<Expected | null>(null);
   const [typed, setTyped] = useState("");
   const [sent, setSent] = useState(false);
   const { confirming, ask, cancel, trigger } = useConfirmation();
@@ -54,11 +64,11 @@ export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: (
   useEffect(() => {
     let live = true;
     const word = () => {
-      if (live) setPhrase({ kind: "word" });
+      if (live) setExpected({ kind: "word" });
     };
     api.readProfile().then((read) => {
       if (!live) return;
-      setPhrase(
+      setExpected(
         read.ok && read.value !== null
           ? { kind: "handle", handle: read.value.handle }
           : { kind: "word" },
@@ -70,11 +80,17 @@ export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: (
   }, [api]);
 
   const word = intl.formatMessage({ id: "deleteAccount.word" });
-  const ready =
-    phrase !== null &&
-    typedMatches(typed, phrase.kind === "handle" ? phrase.handle : word, phrase.kind === "handle");
+  const ready = !state.phraseDue
+    ? typed.trim() !== ""
+    : expected !== null &&
+      typedMatches(
+        typed,
+        expected.kind === "handle" ? expected.handle : word,
+        expected.kind === "handle",
+      );
   const busy = state.busy !== null;
   const problem = sent ? state.problem : null;
+  const phraseProblem = problem?.kind === "phrase" || problem?.kind === "sign_in" ? problem : null;
 
   return (
     <ActionScreen
@@ -88,10 +104,10 @@ export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: (
                 state.busy === "delete" ? "deleteAccount.deleting" : "deleteAccount.confirmDelete",
             })}
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
-            // The gate disables the action until the phrase matches.
+            // The gate disables the action until the text matches.
             onConfirm={() => {
               setSent(true);
-              onDelete();
+              onDelete(state.phraseDue ? null : typed);
             }}
             onCancel={() => {
               setTyped("");
@@ -100,14 +116,26 @@ export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: (
             busy={busy}
             gate={{
               ready,
-              field: (
+              field: !state.phraseDue ? (
+                <PhraseField
+                  value={typed}
+                  onChangeText={setTyped}
+                  {...(phraseProblem !== null && {
+                    error: intl.formatMessage(
+                      { id: messageOf(phraseProblem).id },
+                      messageOf(phraseProblem).values,
+                    ),
+                  })}
+                  disabled={busy}
+                />
+              ) : (
                 <TextField
                   testID="delete-confirm-field"
                   label={
-                    phrase?.kind === "handle"
+                    expected?.kind === "handle"
                       ? intl.formatMessage(
                           { id: "deleteAccount.typeHandle" },
-                          { handle: isolate(`@${phrase.handle}`) },
+                          { handle: isolate(`@${expected.handle}`) },
                         )
                       : intl.formatMessage({ id: "deleteAccount.typeWord" }, { word })
                   }
@@ -120,7 +148,7 @@ export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: (
                   // Enter deletes nothing: only the button, which says
                   // "for good", does. The field keeps the focus.
                   blurOnSubmit={false}
-                  disabled={busy || phrase === null}
+                  disabled={busy || expected === null}
                 />
               ),
             }}
@@ -153,8 +181,12 @@ export function DeleteScreen({ state, onDelete }: { state: SignedIn; onDelete: (
           {intl.formatMessage({ id: "deleteAccount.staysTitle" })}
         </Text>
         <List testID="delete-stays" items={STAYS.map((id) => intl.formatMessage({ id }))} />
-        <Text tone="muted">{intl.formatMessage({ id: "deleteAccount.key" })}</Text>
-        {problem !== null && <ProblemNotice problem={problem} />}
+        <Text tone="muted">
+          {intl.formatMessage({
+            id: state.phraseDue ? "deleteAccount.key" : "deleteAccount.phrase",
+          })}
+        </Text>
+        {problem !== null && phraseProblem === null && <ProblemNotice problem={problem} />}
         {problem !== null && (problem.kind === "unreachable" || problem.kind === "server") && (
           <Text role="alert">{intl.formatMessage({ id: "deleteAccount.unknown" })}</Text>
         )}

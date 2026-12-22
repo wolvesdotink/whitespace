@@ -209,7 +209,7 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   other.session.dispose();
 });
 
-it("signs in with the words on another device after a lost answer", async () => {
+it("signs in with the words on another device after a lost answer, and deletes the account with them", async () => {
   const first = await startedController(newBrowser());
   await first.create();
   const made = first.getState();
@@ -241,6 +241,19 @@ it("signs in with the words on another device after a lost answer", async () => 
 
   await fireEvent.press(await button(en["ownProfile.account"]));
   expect(await screen.findByText(en["account.phraseKept"], {}, WAIT)).toBeOnTheScreen();
+  await fireEvent.press(await button(en["account.delete"]));
+  await fireEvent.press(await button(en["deleteAccount.delete"]));
+  await fireEvent.changeText(await screen.findByTestId("phrase"), words.replace(/^\w+/, "wrongly"));
+  await fireEvent.press(await button(en["deleteAccount.confirmDelete"]));
+  const wrong = en["signIn.error.wrong_word"].replace("{number}", "1");
+  expect(await screen.findByText(wrong, {}, WAIT)).toBeOnTheScreen();
+  await fireEvent.changeText(screen.getByTestId("phrase"), words);
+  await fireEvent.press(await button(en["deleteAccount.confirmDelete"]));
+  expect(await screen.findByText(en["welcome.deleted"], {}, WAIT)).toBeOnTheScreen();
+  expect(await readAccountRecord(store)).toBeNull();
+  // The other device hears it from the hub.
+  await first.signOut();
+  expect(first.getState()).toMatchObject({ status: "signed_out", gone: "account_deleted" });
   first.dispose();
 });
 

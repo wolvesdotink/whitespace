@@ -1388,8 +1388,9 @@ export class SessionController {
 
   /**
    * Deletes the account at the hub, as identity protocol section 9.5 says:
-   * the root key this device holds signs a deletion that names the hub, and
-   * the hub records it at once and for good.
+   * the root key signs a deletion that names the hub, and the hub records
+   * it at once and for good. It comes from `phrase`, or from this device
+   * while that still has it, and then `phrase` is `null`.
    *
    * Once the hub took it (202, or 200 for an account it deleted before) or
    * answers 404 `unknown_account`, the record goes as after a sign-out. A
@@ -1404,7 +1405,7 @@ export class SessionController {
    * signed, so a retry signs a new one; if the first one arrived, the hub
    * answers the new one with the deletion it recorded.
    */
-  deleteAccount(): Promise<void> {
+  deleteAccount(phrase: string | null = null): Promise<void> {
     return this.#action("signed_in", async (env, crypto) => {
       const state = this.#state;
       if (state.status !== "signed_in") return;
@@ -1437,7 +1438,16 @@ export class SessionController {
       let gone: GoneReason;
       let rootKey: RootKey | null = null;
       try {
-        rootKey = await env.core.loadRootKey(crypto, env.store);
+        if (phrase === null) {
+          rootKey = await env.core.loadRootKey(crypto, env.store);
+        } else {
+          const opened = await env.core.openRootKey(crypto, env.store, phrase);
+          if (opened.ok) rootKey = opened.rootKey;
+          else if (opened.step !== "not_signed_in") {
+            stay(problemOfSignIn(opened));
+            return;
+          }
+        }
         if (rootKey === null) {
           await this.#settle({ resumePending: false });
           return;
