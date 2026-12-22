@@ -142,9 +142,6 @@ use crate::{
 /// - the revocation evidence of [`revocation_evidence`](Self::revocation_evidence),
 ///   which it restores with [`restore_revocation`](Self::restore_revocation).
 ///
-/// [`pin`](Self::pin) can change a pin and the evidence together, so the
-/// caller stores both in one write.
-///
 /// Evidence is kept per account and device key. A device key whose
 /// revocation the state knows for an account is never treated as active
 /// for that account again: not on the strength of a later answer that
@@ -582,8 +579,7 @@ impl DirectoryState {
         &self.pins
     }
 
-    /// Pins a root key the verifier knows from elsewhere, by
-    /// [`RootKeyPins::insert`].
+    /// Pins a root key the verifier knows from elsewhere.
     ///
     /// # Errors
     ///

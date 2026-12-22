@@ -447,9 +447,8 @@ pub(crate) fn check_embedded(
     let account = standing.account;
     let chain = pins.chain(&account).ok_or(Error::WrongSigner)?;
     let signer = standing.certificate.signer_key_id();
-    // With a signer outside the chain, the current root key refuses the
-    // certificate, with the error that section 6.2 of the storage protocol
-    // puts first.
+    // If the signer is not in the chain, the current root key refuses the
+    // certificate, with the error that comes first.
     let (certifier, changes) = chain.since_key(&signer).unwrap_or((chain.root_key(), &[]));
     let certificate = standing.certificate.verify(certifier, &account, now)?;
     let device = certificate.contents().device_key_id();

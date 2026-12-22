@@ -208,10 +208,8 @@ impl Signed<RootKeyStatement> {
 }
 
 /// The root keys an account had, in order, and the root key changes
-/// between them: the value of a pin. Section 8.6 of the specification.
-///
-/// Its last key is the current one. Each change is signed by the root key
-/// it replaces and by the new one, and names the change before it.
+/// between them: the value of a pin. Its last key is the current one.
+/// Section 8.6 of the specification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootKeyChain {
     root_key: VerifyingKey,
@@ -241,10 +239,6 @@ impl RootKeyChain {
     /// `audience` is that of the hub that recorded them. Steps 3 to 5 of
     /// section 8.6 of the specification.
     ///
-    /// The result is worth what `root_key` is worth: it shows that the
-    /// holders of the keys handed the account on, not that the last one is
-    /// the account's.
-    ///
     /// # Errors
     ///
     /// In this order: [`Error::OverLimit`] for more than
@@ -270,27 +264,25 @@ impl RootKeyChain {
             let change = signed.verify(unverified.old_root_key(), account, audience, now)?;
             chain.changes.push(change);
         }
-        let mut before: Option<&VerifiedRootKeyChange> = None;
-        for change in &chain.changes {
+        let changes = &chain.changes;
+        let starts = changes
+            .first()
+            .is_none_or(|c| c.contents().fields().previous_change.is_none());
+        let linked = changes.array_windows().all(|[before, change]| {
             let named = change.contents().fields().previous_change;
-            let follows = match before {
-                None => named.is_none(),
-                Some(before) => {
-                    change.contents().old_root_key() == before.contents().new_root_key()
-                        && named == Some(ContentHash::of(before.as_bytes()))
-                }
-            };
-            if !follows {
-                return Err(Error::BrokenChain);
-            }
-            before = Some(change);
-        }
-        let ends_here = before.is_none_or(|last| last.contents().new_root_key() == root_key);
+            change.contents().old_root_key() == before.contents().new_root_key()
+                && named == Some(ContentHash::of(before.as_bytes()))
+        });
+        let ends = changes
+            .last()
+            .is_none_or(|c| c.contents().new_root_key() == root_key);
         let mut seen = BTreeSet::new();
-        if !ends_here || !chain.keys().all(|key| seen.insert(KeyId::of(key))) {
-            return Err(Error::BrokenChain);
+        let distinct = chain.keys().all(|key| seen.insert(KeyId::of(key)));
+        if starts && linked && ends && distinct {
+            Ok(chain)
+        } else {
+            Err(Error::BrokenChain)
         }
-        Ok(chain)
     }
 
     /// The account's current root key.
@@ -359,10 +351,8 @@ pub(crate) fn follow_device<'a>(
 /// The root keys a verifier has pinned, one [`RootKeyChain`] per account.
 /// Sections 8.2 and 8.6 of the specification.
 ///
-/// Only root key changes that lead on from a pin replace it. A statement
-/// that names another root key without them is refused with
-/// [`Error::RootKeyChanged`], and the pin stays. The verifier stores its
-/// pins durably, each with its changes.
+/// Only root key changes that lead on from a pin replace it. The verifier
+/// stores its pins durably, each with its changes.
 #[derive(Debug, Clone, Default)]
 pub struct RootKeyPins {
     pins: BTreeMap<AccountId, RootKeyChain>,
@@ -448,13 +438,11 @@ impl RootKeyPins {
         let chain = match self.pins.get(account) {
             None => served()?,
             Some(pinned) if pinned.root_key == s.root_key => {
-                if !pinned.changes.is_empty() {
+                let taken = pinned.changes.is_empty().then(served);
+                let Some(Ok(chain)) = taken else {
                     return Ok(verified);
-                }
-                match served() {
-                    Ok(chain) => chain,
-                    Err(_) => return Ok(verified),
-                }
+                };
+                chain
             }
             Some(pinned) if pinned.keys().any(|key| *key == s.root_key) => {
                 return Err(Error::Expired);
