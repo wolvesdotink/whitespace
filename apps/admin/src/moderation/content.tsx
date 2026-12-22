@@ -24,6 +24,7 @@ import { openImage } from "./images";
 import { type ImageFrames, type Open, PostImages } from "./PostImages";
 import {
   appealCommentNotice,
+  authorOf,
   type CaseView,
   type CommentShown,
   closed,
@@ -122,7 +123,7 @@ export function ReportedPost({
   frames: ImageFrames;
   /** The reported post, or the post a reported comment stands under. */
   heading: "case.post" | "case.comment_post";
-  /** The author's account, or `null` while the post has not verified. */
+  /** The author's account as `authorOf` gives it, or `null` while the post has not verified. */
   author: string | null;
 }) {
   const t = useText();
@@ -199,7 +200,7 @@ export function useComment(
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reversed` and `attempt` start a new read.
   useEffect(() => {
-    if (caseId === null || postId === null || commentId == null || writer === null) return;
+    if (caseId === null || postId === null || commentId == null) return;
     const abort = new AbortController();
     let viewer: ViewerState | null = null;
     setShown(null);
@@ -245,7 +246,6 @@ export function ReportedComment({
 }) {
   const t = useText();
   const intl = useIntl();
-  const { author } = view.content;
   const { shown } = comment;
   const reasonText =
     shown?.kind === "text" && shown.reason !== null ? word(t, "reason", shown.reason) : null;
@@ -256,7 +256,7 @@ export function ReportedComment({
         {t(appeal ? "case.appeal_comment" : "case.comment")}
       </Text>
       <Panel>
-        <Text>{t("case.writer", { author })}</Text>
+        <Text>{t("case.writer", { author: authorOf(view.content) })}</Text>
         {shown === null && <Text>{t("loading")}</Text>}
         {shown?.kind === "text" && (
           <>

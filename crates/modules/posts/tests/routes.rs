@@ -167,7 +167,7 @@ async fn remove(site: &Site, case: [u8; 16], id: &str, creator: &Creator) {
     let event = PostRemoved {
         case_id: case.iter().map(|b| format!("{b:02x}")).collect(),
         post_id: id.to_owned(),
-        account: id_of(creator),
+        account: Some(id_of(creator)),
         delist_media: false,
     };
     let mut tx = site

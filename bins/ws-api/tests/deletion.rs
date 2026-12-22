@@ -187,6 +187,13 @@ async fn fill(setup: &Setup) -> Filled {
         .send(setup.signed(&gone, "POST", "/moderation/reports", &report.to_string()))
         .await;
     assert_status(&reply, StatusCode::CREATED);
+    // The other account reports the kept post, which opens a case.
+    let report = json!({"post_id": kept, "category": "spam", "ground": "guideline",
+                        "explanation": "Said before."});
+    let reply = setup
+        .send(setup.signed(&other, "POST", "/moderation/reports", &report.to_string()))
+        .await;
+    assert_status(&reply, StatusCode::CREATED);
     // A live story, and one the account deleted.
     let live_story = story(setup, &gone, "Out today.").await;
     let deleted_story = story(setup, &gone, "Taken down.").await;
@@ -480,7 +487,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     let removal = ws_core::PostRemoved {
         case_id: "0c".repeat(16),
         post_id: ContentId::of(b"no post").to_text(),
-        account: hex(gone.account.as_bytes()),
+        account: Some(hex(gone.account.as_bytes())),
         delist_media: false,
     };
     let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
@@ -532,6 +539,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         "comments.comments.signer_key_id",
         "comments.commented_posts.post_id",
         "comments.commented_posts.post_account",
+        "moderation.cases.author",
     ] {
         assert!(before.contains_key(place), "{place}: {before:#?}");
     }
@@ -655,6 +663,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
             "identity.retired_keys.key_id",
             &["first device key id", "second device key id"],
         ),
+        ("moderation.cases.content_id", &["kept post id"]),
         ("profiles.handles.handle", &["handle"]),
         ("storage.ended_accounts.account", &["account id"]),
         ("storage.grant_records.grant_id", &["used grant id"]),
@@ -683,6 +692,25 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
             .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(account, None, "the held handle names no account");
 
+    // A case as an earlier version left it: the operator's statement of
+    // docs/data-export-and-deletion.md takes the account off it.
+    sqlx::query("UPDATE moderation.cases SET author = $1 WHERE author IS NULL")
+        .bind(&gone.account.as_bytes()[..])
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let statement = include_str!("../../../docs/data-export-and-deletion.md")
+        .split("```sql\n")
+        .filter_map(|block| block.split("```").next())
+        .find(|block| block.starts_with("-- Take accounts deleted earlier off their cases"))
+        .unwrap_or_else(|| panic!("the page holds no such statement"));
+    let changed = sqlx::query(statement)
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+        .rows_affected();
+    assert_eq!(changed, 1);
+
     // At the end of the hold, the next profile change removes the handle.
     // The profiles module's clock never goes back, so moving its stored
     // value forward is what a later system time would do.
@@ -706,6 +734,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
             "identity.retired_keys.key_id",
             &["first device key id", "second device key id"],
         ),
+        ("moderation.cases.content_id", &["kept post id"]),
         ("storage.ended_accounts.account", &["account id"]),
         ("storage.grant_records.grant_id", &["used grant id"]),
         ("storage.revoked_grants.grant_id", grants),
@@ -739,7 +768,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     let removal = ws_core::PostRemoved {
         case_id: "0c".repeat(16),
         post_id: ContentId::of(b"no post").to_text(),
-        account: hex(gone.account.as_bytes()),
+        account: Some(hex(gone.account.as_bytes())),
         delist_media: false,
     };
     let decided = ws_core::ReportDecided {
