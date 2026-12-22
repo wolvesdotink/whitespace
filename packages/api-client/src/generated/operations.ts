@@ -264,6 +264,22 @@ export const operationTable = {
       }
     }
   },
+  "/messaging/groups": {
+    "post": {
+      "signed": true,
+      "success": {
+        "201": "json"
+      }
+    }
+  },
+  "/messaging/groups/{group}/commits": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/messaging/key-packages": {
     "get": {
       "signed": true,
@@ -289,6 +305,22 @@ export const operationTable = {
       "signed": true,
       "success": {
         "200": "json"
+      }
+    }
+  },
+  "/messaging/queue": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/messaging/queue/{number}": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
       }
     }
   },

@@ -156,6 +156,12 @@ classes! {
     KeyPackagePublish = "key_package_publish",
     /// Fetching another account's MLS key packages.
     KeyPackageFetch = "key_package_fetch",
+    /// Creating MLS groups.
+    GroupCreate = "group_create",
+    /// Commits to an MLS group.
+    GroupCommit = "group_commit",
+    /// Reading and acknowledging a device's queue.
+    MessageQueue = "message_queue",
 }
 
 impl LimitClass {
@@ -193,7 +199,10 @@ impl LimitClass {
             | LimitClass::ProjectWrite
             | LimitClass::InvitationWrite
             | LimitClass::KeyPackagePublish
-            | LimitClass::KeyPackageFetch => true,
+            | LimitClass::KeyPackageFetch
+            | LimitClass::GroupCreate
+            | LimitClass::GroupCommit
+            | LimitClass::MessageQueue => true,
             LimitClass::Health
             | LimitClass::Other
             | LimitClass::Preflight

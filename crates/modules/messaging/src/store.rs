@@ -1,9 +1,10 @@
-//! The module's records: the key packages of each device.
+//! The key packages of each device, and how a transaction of this module
+//! begins.
 //!
 //! Each route is one call into this store, and each call is one
 //! transaction at `READ COMMITTED`.
 //!
-//! # Lock order
+//! # Lock order of the key packages
 //!
 //! 1. Account standing, shared, through `AccountStanding::lock_standing`:
 //!    the caller's, and on a fetch the target's in the same call.
@@ -14,7 +15,7 @@
 //!    A fetch skips locked rows, so it never waits here.
 
 use sqlx::{PgConnection, Postgres, Transaction};
-use ws_core::{AppState, KeyDirectory, Standing};
+use ws_core::{AccountStanding, AppState, KeyDirectory, Standing};
 use ws_protocol::{AccountId, KeyId, UnixTime, post::KeyStatus};
 
 use crate::error::{Code, Failure};
@@ -46,22 +47,20 @@ macro_rules! usable {
     };
 }
 
-type Tx = Transaction<'static, Postgres>;
+/// A transaction of this module.
+pub type Tx = Transaction<'static, Postgres>;
 
 /// The hub's id of a key package: the first 16 bytes of its BLAKE3 hash.
 pub type PackageId = [u8; 16];
 
 /// Begins a transaction and locks the standing of `accounts`, the caller
 /// first. Refuses a deleted caller. Returns the standings.
-async fn begin(state: &AppState, accounts: &[AccountId]) -> Result<(Tx, Vec<Standing>), Failure> {
-    let standing = state
-        .account_standing()
-        .ok_or(Failure::Internal("the app has no account standing"))?;
-    let mut tx = state.pool().begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
-    let standings = standing.lock_standing(&mut tx, accounts).await?;
+pub async fn begin(
+    state: &AppState,
+    accounts: &[AccountId],
+) -> Result<(Tx, Vec<Standing>), Failure> {
+    let mut tx = ws_core::begin_write(state.pool()).await?;
+    let standings = standing(state)?.lock_standing(&mut tx, accounts).await?;
     if standings.first() == Some(&Standing::Deleted) {
         return Err(Failure::refuse(
             Code::AccountDeleted,
@@ -71,7 +70,15 @@ async fn begin(state: &AppState, accounts: &[AccountId]) -> Result<(Tx, Vec<Stan
     Ok((tx, standings))
 }
 
-fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
+/// The app's account standing.
+fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
+    state
+        .account_standing()
+        .ok_or(Failure::Internal("the app has no account standing"))
+}
+
+/// The app's key directory.
+pub fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
     state
         .key_directory()
         .ok_or(Failure::Internal("the app has no key directory"))

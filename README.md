@@ -47,7 +47,7 @@ crates/       Rust library crates
     stories   Text stories: publishing, an account's live stories until each ends, the followed accounts with one, deleting
     moderation Reports of posts and comments, the cases moderators work on and their decisions
     notifications Each account's list of what was done to it or decided about it
-    messaging MLS key packages: publishing, handing one out per device, counting, deleting
+    messaging MLS key packages, the commits of encrypted groups, the queue of each device
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
@@ -354,6 +354,9 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `invitation_write` | `POST /organisations/{id}/invitations`, `DELETE /organisations/{id}/invitations/{invitation_id}`, `POST /organisations/{id}/invitations/{invitation_id}/accept`, `PUT /organisations/{id}/members/{account}`, `DELETE /organisations/{id}/members/{account}`, `POST /organisations/{id}/leave`, `POST /projects/{id}/invitations`, `DELETE /projects/{id}/invitations/{invitation_id}`, `POST /projects/{id}/invitations/{invitation_id}/accept` | 6000/60 | 60/600 | Inviting, accepting, declining or withdrawing invitations and changing, removing or leaving memberships insert or delete rows and lock the caller's standing. 60, then one every 10 seconds per account, is enough for an admin who invites a team at once. A class of its own so the team invite does not compete with the 10 of organisation creation |
 | `key_package_publish` | `POST /messaging/key-packages`, `DELETE /messaging/key-packages` | 6000/60 | 100/3600 | Publishing and deleting MLS key packages. Each publish verifies the key package's MLS signature and certificate. 100 requests an hour for all devices of an account together, where the protocol asks for 100 per device (messaging section 13.1) |
 | `key_package_fetch` | `GET /messaging/key-packages/{account}` | 6000/60 | 50/3600 | Fetching another account's key packages to start a conversation. Each fetch consumes one regular package per device. 50 per hour per account is the protocol's limit (messaging section 13.1) |
+| `group_create` | `POST /messaging/groups` | 6000/60 | 10/3600 | Creating an encrypted group. The hub parses the group and verifies each added device. 10 per hour per account is the protocol's limit (messaging section 13.1) |
+| `group_commit` | `POST /messaging/groups/{group}/commits` | 6000/60 | 10/60 | Changing an encrypted group. Each commit makes every member process it, and the hub parses up to 1.5 MB. 10 a minute for all groups of an account together, where the protocol asks for 10 per group (messaging section 13.1) |
+| `message_queue` | `GET /messaging/queue`, `DELETE /messaging/queue/{number}` | 6000/60 | 240/60 | A device reading its queue and acknowledging what it read. 120 fetches a minute, each with an acknowledgement, for all devices of an account together, where the protocol asks for 120 per device (messaging section 13.1) |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
 
@@ -666,7 +669,7 @@ A member sees the projects it belongs to. For anyone else, and for an id that do
 
 ## Messaging
 
-The messaging module in `crates/modules/messaging` keeps MLS key packages, in the Postgres schema `messaging`. A device fetches one to add another account's device to an encrypted conversation. The hub does not deliver messages yet.
+The messaging module in `crates/modules/messaging` keeps MLS key packages, the encrypted groups and a queue for each device, in the Postgres schema `messaging`. A device fetches a key package to add another account's device to a group. The hub takes one commit per epoch of a group and puts it into the queue of each member device. It does not carry messages yet, and the deletion of an account does not reach groups and queues yet.
 
 | Route | Signed | Does |
 |---|---|---|
@@ -674,6 +677,10 @@ The messaging module in `crates/modules/messaging` keeps MLS key packages, in th
 | `GET /messaging/key-packages/{account}` | yes | One key package per device of an account; a regular one is handed out once |
 | `GET /messaging/key-packages` | yes | How many key packages each of the caller's devices has left |
 | `DELETE /messaging/key-packages` | yes | The calling device deletes its key packages, all or by id |
+| `POST /messaging/groups` | yes | Creates a group from its epoch 0, its first commit and the welcome |
+| `POST /messaging/groups/{group}/commits` | yes | A member device changes the group, with a welcome for each device it adds |
+| `GET /messaging/queue` | yes | The oldest entries of the calling device's queue |
+| `DELETE /messaging/queue/{number}` | yes | The calling device acknowledges its entries up to this number, and the hub deletes them |
 
 A fetch answers the same when either side blocks the other and when the account is deleted, does not exist or has no key packages. The hub does not store who fetched whose. `crates/modules/messaging/README.md` lists the limits, the codes and the decisions.
 

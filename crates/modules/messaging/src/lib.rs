@@ -1,8 +1,11 @@
-//! The messaging module: MLS key packages on the hub.
+//! The messaging module: MLS key packages, the order of what each group
+//! receives, and the queue of each device.
 //!
-//! A device publishes key packages, the hub hands one per device of an
-//! account to a fetcher, and deletes them when the device or its account
-//! asks. This is build step 3 of the messaging protocol (section 19 of
+//! A device publishes key packages, and the hub hands one per device of an
+//! account to a fetcher. A device creates a group and changes it by commits.
+//! The hub checks each, orders them, and puts them into the queues of the
+//! devices, which read and acknowledge them. These are build step 3 and a
+//! part of build step 5 of the messaging protocol (section 19 of
 //! `docs/protocol/messaging.md`). The README lists the routes, the codes,
 //! the lock order and the decisions.
 
@@ -29,6 +32,9 @@
 )]
 
 mod error;
+mod group_routes;
+mod groups;
+mod queues;
 mod routes;
 mod store;
 
@@ -58,11 +64,18 @@ impl Module for Messaging {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "key packages",
-            include_str!("../migrations/0001_key_packages.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "key packages",
+                include_str!("../migrations/0001_key_packages.sql"),
+            ),
+            Migration::new(
+                2,
+                "groups and queues",
+                include_str!("../migrations/0002_groups_and_queues.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {

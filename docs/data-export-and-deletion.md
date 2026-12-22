@@ -148,7 +148,7 @@ These are not covered yet:
 
 - **Backups.** A backup taken before a deletion still holds the account's data. How long backups are kept, and what happens to deleted accounts in them, is not decided.
 - **Log retention.** Request tracing records route templates, such as `/identity/accounts/{account}/export`, not concrete paths. API route failures, account-erasure handler failures, failed dispatcher rounds and failed writes of delivery results sanitize database messages to the error kind, SQLSTATE and constraint where available. When the lease of a final attempt expires, the dispatcher logs the event, the handler and the attempt count, not the stored `last_error`. Messages from other event handlers, startup failures such as a failed migration, and readiness check failures can include raw database messages. The logs of the hosting provider are not covered here. How long logs are kept is not decided.
-- **Messaging.** There is no messaging yet. When it comes, it must decide what a deletion does to messages the person sent to others.
+- **Messaging.** The hub carries no messages yet, but it already keeps encrypted groups and a queue for each device. A deletion removes the account's key packages and does not reach the rest: which groups the account's devices are in, and what waits in their queues. The export does not list the groups. The hub cannot read what waits, so an export could not show it. Both must be built before accounts use messaging, and with them what a deletion does to messages the person sent to others.
 - **Media.** The export names the objects of each manifest but does not carry their bytes. A storage provider the hub does not run is not told of a deletion, see "What deletion removes".
 
 ## Decisions to confirm

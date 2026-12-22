@@ -297,6 +297,9 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::InvitationWrite => "WS_API_RATE_LIMIT_INVITATION_WRITE",
         LimitClass::KeyPackagePublish => "WS_API_RATE_LIMIT_KEY_PACKAGE_PUBLISH",
         LimitClass::KeyPackageFetch => "WS_API_RATE_LIMIT_KEY_PACKAGE_FETCH",
+        LimitClass::GroupCreate => "WS_API_RATE_LIMIT_GROUP_CREATE",
+        LimitClass::GroupCommit => "WS_API_RATE_LIMIT_GROUP_COMMIT",
+        LimitClass::MessageQueue => "WS_API_RATE_LIMIT_MESSAGE_QUEUE",
     }
 }
 
@@ -336,6 +339,9 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::InvitationWrite => (SIGNED, Some(Quota::of(60, 600))),
         LimitClass::KeyPackagePublish => (SIGNED, Some(Quota::of(100, 3600))),
         LimitClass::KeyPackageFetch => (SIGNED, Some(Quota::of(50, 3600))),
+        LimitClass::GroupCreate => (SIGNED, Some(Quota::of(10, 3600))),
+        LimitClass::GroupCommit => (SIGNED, Some(Quota::of(10, 60))),
+        LimitClass::MessageQueue => (SIGNED, Some(Quota::of(240, 60))),
     };
     ClassLimits { client, account }
 }

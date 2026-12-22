@@ -3349,6 +3349,253 @@
         "x-whitespace-limit-class": "media_manifest"
       }
     },
+    "/messaging/groups": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Create a group.",
+        "description": "Takes epoch 0 of a new MLS group with its first commit and welcome, all\nor nothing (messaging section 7.3). A group created with two accounts is\na direct chat. The commit goes into the queue of the calling device, the\nwelcome into that of each added one. A creation sent twice is refused\nwith `epoch_conflict`, and the commit in the queue shows that the first\none counted.",
+        "operationId": "create_group",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroupInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupEpoch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed` or `over_limit`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_reachable`, naming an account, or `not_a_member` for a revoked device.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`epoch_conflict`: the hub knows the group id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A leaf, a certificate or a proposal is refused; the code says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `group_create`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "group_create"
+      }
+    },
+    "/messaging/groups/{group}/commits": {
+      "post": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Commit to a group.",
+        "description": "Takes a commit with its welcome as the transition of the group to its\nnext epoch (messaging section 8.2). The hub takes one commit per epoch.\nThe commit goes into the queue of every member device, the calling one\nincluded, and the welcome into that of each added one. After\n`epoch_conflict`, or without an answer, the queue shows which commit\ncounted.",
+        "operationId": "commit_to_group",
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "description": "The group id, 64 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupEpoch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed` or `over_limit`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_a_member`, also when there is no such group, or `not_reachable`, naming an account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`epoch_conflict`, `future_epoch`, `group_full` or `direct_chat_full`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A leaf, a certificate or a proposal is refused; the code says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `group_commit`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "group_commit"
+      }
+    },
     "/messaging/key-packages": {
       "get": {
         "tags": [
@@ -3705,6 +3952,167 @@
           }
         ],
         "x-whitespace-limit-class": "key_package_fetch"
+      }
+    },
+    "/messaging/queue": {
+      "get": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Read your queue.",
+        "description": "Returns the oldest entries of the calling device's queue, at most 100 and\nabout 2 MiB. They stay until the device acknowledges them. The hub does not record that the device asked.",
+        "operationId": "read_queue",
+        "responses": {
+          "200": {
+            "description": "The oldest entries, possibly none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "message_queue"
+      }
+    },
+    "/messaging/queue/{number}": {
+      "delete": {
+        "tags": [
+          "messaging"
+        ],
+        "summary": "Acknowledge entries.",
+        "description": "Deletes the entries of the calling device's queue up to and including\n`number`. The device stores what it made of them first, because a message\ncannot be decrypted twice (messaging section 8.3). Asking again changes\nnothing.",
+        "operationId": "acknowledge",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "description": "The number of the last entry the device processed.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "message_queue"
       }
     },
     "/moderation/appeals": {
@@ -11734,6 +12142,26 @@
           "hidden"
         ]
       },
+      "CommitInput": {
+        "type": "object",
+        "description": "A commit with its welcome.",
+        "required": [
+          "commit"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "The commit, an MLS `PublicMessage` in base64url without padding."
+          },
+          "welcome": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The welcome for every device the commit adds, without the ratchet\ntree. Absent if it adds none."
+          }
+        }
+      },
       "Complaint": {
         "oneOf": [
           {
@@ -12246,6 +12674,32 @@
             "minimum": 0
           }
         }
+      },
+      "CreateGroupInput": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CommitInput",
+            "description": "The first commit and its welcome."
+          },
+          {
+            "type": "object",
+            "required": [
+              "group_info",
+              "tree"
+            ],
+            "properties": {
+              "group_info": {
+                "type": "string",
+                "description": "The signed `GroupInfo` of epoch 0 as an `MLSMessage`, without the\n`external_pub` extension, in base64url without padding."
+              },
+              "tree": {
+                "type": "string",
+                "description": "The ratchet tree of epoch 0, in base64url without padding."
+              }
+            }
+          }
+        ],
+        "description": "The body of `POST /messaging/groups`."
       },
       "CreateInput": {
         "type": "object",
@@ -12820,6 +13274,25 @@
           "illegal",
           "guideline"
         ]
+      },
+      "GroupEpoch": {
+        "type": "object",
+        "description": "A group after a commit.",
+        "required": [
+          "group_id",
+          "epoch"
+        ],
+        "properties": {
+          "epoch": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The epoch the commit led to."
+          },
+          "group_id": {
+            "type": "string",
+            "description": "The group id, 64 hex digits."
+          }
+        }
       },
       "Health": {
         "type": "object",
@@ -15039,6 +15512,57 @@
           "publication": {
             "type": "string",
             "description": "The publication record the hub media key signed, structure type 33,\nin base64url without padding. It states when the hub received and\npublished the post. A successful retry of the same post gets the\noriginal record."
+          }
+        }
+      },
+      "QueueEntry": {
+        "type": "object",
+        "description": "One entry of the calling device's queue.",
+        "required": [
+          "number",
+          "kind",
+          "group_id",
+          "received_at",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "string",
+            "description": "The MLS message in base64url without padding."
+          },
+          "group_id": {
+            "type": "string",
+            "description": "The group it belongs to, 64 hex digits."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EntryKind",
+            "description": "What the entry holds."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of the entry. It rises along the queue."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received it, in seconds since the Unix epoch by the hub\nclock."
+          }
+        }
+      },
+      "QueuePage": {
+        "type": "object",
+        "description": "The response of `GET /messaging/queue`.",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueueEntry"
+            },
+            "description": "The oldest entries, in order. Empty when nothing waits."
           }
         }
       },

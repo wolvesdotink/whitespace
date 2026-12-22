@@ -1,0 +1,292 @@
+//! The routes of groups and of the queue, mounted under `/messaging`.
+//!
+//! Every MLS message travels in JSON as base64url without padding.
+
+use axum::Json;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::StatusCode;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_core::{AppState, LimitClass, Problem, SignedRequest, hex, limited, parse_hex};
+use ws_protocol::UnixTime;
+
+use crate::error::Failure;
+use crate::groups::{self, Commit, GroupId};
+use crate::queues::{self, EntryKind};
+use crate::routes::{READ_BODY_LIMIT, malformed, no_query, now};
+
+/// The largest body of a route that takes MLS messages: a commit and a
+/// welcome at their limits (messaging section 13.2) in base64url, and 128
+/// KiB for the rest, an epoch 0 or the JSON.
+const GROUP_BODY_LIMIT: usize = (1024 + 256) * 1024 / 3 * 4 + 128 * 1024;
+
+/// The routes.
+pub(crate) fn router() -> OpenApiRouter<AppState> {
+    let writes = OpenApiRouter::default()
+        .routes(limited(LimitClass::GroupCreate, routes!(create_group)))
+        .routes(limited(LimitClass::GroupCommit, routes!(commit_to_group)))
+        .layer(DefaultBodyLimit::max(GROUP_BODY_LIMIT));
+    let queue = OpenApiRouter::default()
+        .routes(limited(LimitClass::MessageQueue, routes!(read_queue)))
+        .routes(limited(LimitClass::MessageQueue, routes!(acknowledge)))
+        .layer(DefaultBodyLimit::max(READ_BODY_LIMIT));
+    writes.merge(queue)
+}
+
+type PathText = Result<Path<String>, PathRejection>;
+
+fn group_id(path: PathText) -> Result<GroupId, Failure> {
+    path.ok()
+        .and_then(|Path(text)| parse_hex(text.as_bytes()))
+        .ok_or_else(|| malformed("A group id is 64 lowercase hex digits."))
+}
+
+fn entry_number(path: PathText) -> Result<i64, Failure> {
+    path.ok()
+        .and_then(|Path(text)| text.parse().ok())
+        .filter(|number| *number > 0)
+        .ok_or_else(|| malformed("The number of an entry is a whole number above 0."))
+}
+
+fn body<T: DeserializeOwned>(signed: &SignedRequest) -> Result<T, Failure> {
+    no_query(signed)?;
+    serde_json::from_slice(signed.body())
+        .map_err(|_| malformed("The body is not JSON of the shape this endpoint takes."))
+}
+
+fn decode(text: &str) -> Result<Vec<u8>, Failure> {
+    URL_SAFE_NO_PAD
+        .decode(text)
+        .map_err(|_| malformed("A value is not base64url without padding."))
+}
+
+fn time() -> UnixTime {
+    UnixTime::from_secs(u64::try_from(now()).unwrap_or(0))
+}
+
+/// A commit with its welcome.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CommitInput {
+    /// The commit, an MLS `PublicMessage` in base64url without padding.
+    pub commit: String,
+    /// The welcome for every device the commit adds, without the ratchet
+    /// tree. Absent if it adds none.
+    pub welcome: Option<String>,
+}
+
+impl CommitInput {
+    fn decode(&self) -> Result<Commit, Failure> {
+        Ok(Commit {
+            commit: decode(&self.commit)?,
+            welcome: self.welcome.as_deref().map(decode).transpose()?,
+        })
+    }
+}
+
+/// The body of `POST /messaging/groups`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CreateGroupInput {
+    /// The signed `GroupInfo` of epoch 0 as an `MLSMessage`, without the
+    /// `external_pub` extension, in base64url without padding.
+    pub group_info: String,
+    /// The ratchet tree of epoch 0, in base64url without padding.
+    pub tree: String,
+    /// The first commit and its welcome.
+    #[serde(flatten)]
+    pub first: CommitInput,
+}
+
+/// A group after a commit.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct GroupEpoch {
+    /// The group id, 64 hex digits.
+    pub group_id: String,
+    /// The epoch the commit led to.
+    pub epoch: i64,
+}
+
+/// One entry of the calling device's queue.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct QueueEntry {
+    /// The number of the entry. It rises along the queue.
+    pub number: i64,
+    /// What the entry holds.
+    pub kind: EntryKind,
+    /// The group it belongs to, 64 hex digits.
+    pub group_id: String,
+    /// When the hub received it, in seconds since the Unix epoch by the hub
+    /// clock.
+    pub received_at: i64,
+    /// The MLS message in base64url without padding.
+    pub data: String,
+}
+
+/// The response of `GET /messaging/queue`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct QueuePage {
+    /// The oldest entries, in order. Empty when nothing waits.
+    pub entries: Vec<QueueEntry>,
+}
+
+/// Create a group.
+///
+/// Takes epoch 0 of a new MLS group with its first commit and welcome, all
+/// or nothing (messaging section 7.3). A group created with two accounts is
+/// a direct chat. The commit goes into the queue of the calling device, the
+/// welcome into that of each added one. A creation sent twice is refused
+/// with `epoch_conflict`, and the commit in the queue shows that the first
+/// one counted.
+#[utoipa::path(
+    post, path = "/groups", tag = "messaging",
+    request_body = CreateGroupInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "Created.", body = GroupEpoch),
+        (status = 400, description = "`malformed` or `over_limit`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`not_reachable`, naming an account, or `not_a_member` for a revoked device.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`epoch_conflict`: the hub knows the group id.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A leaf, a certificate or a proposal is refused; the code says why.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn create_group(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<(StatusCode, Json<GroupEpoch>), Failure> {
+    let input: CreateGroupInput = body(&signed)?;
+    let (info, tree) = (decode(&input.group_info)?, decode(&input.tree)?);
+    let first = input.first.decode()?;
+    let (group, epoch) = groups::create(&state, signed.caller(), info, tree, first, time()).await?;
+    let group_id = hex(&group);
+    Ok((StatusCode::CREATED, Json(GroupEpoch { group_id, epoch })))
+}
+
+/// Commit to a group.
+///
+/// Takes a commit with its welcome as the transition of the group to its
+/// next epoch (messaging section 8.2). The hub takes one commit per epoch.
+/// The commit goes into the queue of every member device, the calling one
+/// included, and the welcome into that of each added one. After
+/// `epoch_conflict`, or without an answer, the queue shows which commit
+/// counted.
+#[utoipa::path(
+    post, path = "/groups/{group}/commits", tag = "messaging",
+    params(("group" = String, Path, description = "The group id, 64 hex digits.")),
+    request_body = CommitInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "Accepted.", body = GroupEpoch),
+        (status = 400, description = "`malformed` or `over_limit`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`not_a_member`, also when there is no such group, or `not_reachable`, naming an account.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`epoch_conflict`, `future_epoch`, `group_full` or `direct_chat_full`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A leaf, a certificate or a proposal is refused; the code says why.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn commit_to_group(
+    State(state): State<AppState>,
+    path: PathText,
+    signed: SignedRequest,
+) -> Result<Json<GroupEpoch>, Failure> {
+    let group = group_id(path)?;
+    let commit = body::<CommitInput>(&signed)?.decode()?;
+    let epoch = groups::commit(&state, signed.caller(), group, commit, time()).await?;
+    let group_id = hex(&group);
+    Ok(Json(GroupEpoch { group_id, epoch }))
+}
+
+/// Read your queue.
+///
+/// Returns the oldest entries of the calling device's queue, at most 100 and
+/// about 2 MiB. They stay until the device acknowledges them. The hub does not record that the device asked.
+#[utoipa::path(
+    get, path = "/queue", tag = "messaging",
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The oldest entries, possibly none.", body = QueuePage),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn read_queue(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<QueuePage>, Failure> {
+    no_query(&signed)?;
+    let caller = signed.caller();
+    let entries = queues::read(&state, caller.account(), caller.key_id()).await?;
+    let entries = entries.into_iter().map(|entry| QueueEntry {
+        number: entry.number,
+        kind: entry.kind,
+        group_id: hex(&entry.group_id),
+        received_at: entry.received_at,
+        data: URL_SAFE_NO_PAD.encode(&entry.data),
+    });
+    Ok(Json(QueuePage {
+        entries: entries.collect(),
+    }))
+}
+
+/// Acknowledge entries.
+///
+/// Deletes the entries of the calling device's queue up to and including
+/// `number`. The device stores what it made of them first, because a message
+/// cannot be decrypted twice (messaging section 8.3). Asking again changes
+/// nothing.
+#[utoipa::path(
+    delete, path = "/queue/{number}", tag = "messaging",
+    params(("number" = i64, Path, description = "The number of the last entry the device processed.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "Deleted."),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn acknowledge(
+    State(state): State<AppState>,
+    path: PathText,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let number = entry_number(path)?;
+    no_query(&signed)?;
+    let caller = signed.caller();
+    queues::acknowledge(&state, caller.account(), caller.key_id(), number).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

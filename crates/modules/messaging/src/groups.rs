@@ -1,0 +1,360 @@
+//! The groups and the commits that change them.
+//!
+//! A change loads the state and checks it without a lock, which takes tens
+//! of milliseconds for a large group. Then it takes its locks, and stores
+//! the result only if the group is still at the epoch it loaded. The
+//! README lists the lock order and why each pair of requests ends in one of
+//! its two orders.
+
+use std::collections::BTreeSet;
+
+use sqlx::PgConnection;
+use ws_core::{AppState, Caller, Standing, hex};
+use ws_mls::{CheckedCommit, CommitChange, DeviceKeyAnswer, HubError, HubGroup};
+use ws_protocol::{AccountId, KeyId, UnixTime, post::KeyStatus};
+
+use crate::error::{Code, Failure};
+use crate::queues::{self, EntryKind};
+use crate::store::{self, Tx};
+
+/// Largest `GroupInfo` and tree of epoch 0. Each holds one leaf at most, so
+/// it is smaller than a key package.
+const MAX_SINGLE_LEAF_SIZE: usize = store::MAX_KEY_PACKAGE_SIZE;
+
+/// A group id, 32 bytes that the creating device chose.
+pub type GroupId = [u8; 32];
+
+/// A commit and its welcome, serialized.
+pub struct Commit {
+    pub commit: Vec<u8>,
+    pub welcome: Option<Vec<u8>>,
+}
+
+/// A device key the directory knows and has not revoked.
+struct ActiveKey {
+    id: KeyId,
+    key: ws_crypto::VerifyingKey,
+    account: AccountId,
+}
+
+impl ActiveKey {
+    fn answer(&self) -> DeviceKeyAnswer<'_> {
+        DeviceKeyAnswer {
+            key: &self.key,
+            account: self.account,
+            status: KeyStatus::Active,
+        }
+    }
+}
+
+fn not_reachable(account: &AccountId) -> Failure {
+    let account = hex(account.as_bytes());
+    Failure::refuse(
+        Code::NotReachable,
+        format!("The account {account} cannot be reached."),
+    )
+}
+
+/// The keys in `ids` that are active now. Locks nothing: the transaction
+/// that acts on them locks them in [`begin`].
+async fn active_keys(state: &AppState, ids: &[KeyId]) -> Result<Vec<ActiveKey>, Failure> {
+    let mut conn = state.pool().acquire().await?;
+    let records = store::directory(state)?.device_keys(&mut conn, ids).await?;
+    let active = records.into_iter().filter(|(_, r)| r.revoked_at.is_none());
+    active
+        .map(|(id, record)| {
+            let key = ws_crypto::VerifyingKey::from_bytes(&record.key)
+                .map_err(|_| Failure::Internal("the directory holds an unusable device key"))?;
+            let account = record.account;
+            Ok(ActiveKey { id, key, account })
+        })
+        .collect()
+}
+
+/// Runs `work`, which reads or checks a group, off the threads that answer
+/// requests.
+async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, HubError> + Send + 'static,
+) -> Result<T, Failure> {
+    let done = tokio::task::spawn_blocking(work).await;
+    let done = done.map_err(|_| Failure::Internal("the check of a group stopped"))?;
+    Ok(done?)
+}
+
+/// The epoch and the state of a group that `device` is in.
+async fn load(state: &AppState, group: &GroupId, device: KeyId) -> Result<(i64, Vec<u8>), Failure> {
+    sqlx::query_as(
+        "SELECT epoch, state FROM messaging.groups g WHERE group_id = $1 AND EXISTS \
+         (SELECT 1 FROM messaging.members m WHERE m.group_id = g.group_id AND device_key_id = $2)",
+    )
+    .bind(&group[..])
+    .bind(&device.as_bytes()[..])
+    .fetch_optional(state.pool())
+    .await?
+    .ok_or_else(|| HubError::NotAMember.into())
+}
+
+/// A commit that passed the checks of `ws-mls`, and what to store for it.
+struct Checked {
+    group: GroupId,
+    epoch: i64,
+    state: Vec<u8>,
+    /// The accounts with a leaf after the commit.
+    accounts: Vec<AccountId>,
+    /// The devices without a leaf after it.
+    gone: Vec<Vec<u8>>,
+    change: CommitChange,
+    sent: Commit,
+}
+
+/// Checks `sent` on the group that `base` gives.
+async fn check(
+    state: &AppState,
+    caller: Caller,
+    base: impl FnOnce(&DeviceKeyAnswer<'_>) -> Result<HubGroup, HubError> + Send + 'static,
+    sent: Commit,
+    now: UnixTime,
+) -> Result<Checked, Failure> {
+    let sender = active_keys(state, &[caller.key_id()]).await?.pop();
+    let sender = sender.ok_or(HubError::NotAMember)?;
+    let (commit, sent) = off_thread(move || {
+        let answer = sender.answer();
+        let welcome = sent.welcome.as_deref();
+        let commit = base(&answer)?.check_commit(&answer, &sent.commit, welcome, now)?;
+        Ok((commit, sent))
+    })
+    .await?;
+    let signers = active_keys(state, &commit.signers().collect::<Vec<_>>()).await?;
+    off_thread(move || {
+        let CheckedCommit { next, change } = commit.certify(&|id| {
+            let signer = signers.iter().find(|signer| signer.id == *id);
+            signer.map(ActiveKey::answer)
+        })?;
+        let devices = next.devices()?;
+        let kept = |id| devices.iter().any(|device| device.key_id == id);
+        let removed = change.removed.iter().map(|device| device.key_id);
+        let accounts: BTreeSet<_> = devices.iter().map(|device| device.account).collect();
+        Ok(Checked {
+            group: next
+                .group_id()
+                .try_into()
+                .map_err(|_| HubError::BrokenState)?,
+            epoch: i64::try_from(next.epoch()).map_err(|_| HubError::BrokenState)?,
+            state: next.to_bytes()?,
+            accounts: accounts.into_iter().collect(),
+            gone: removed
+                .filter(|id| !kept(*id))
+                .map(|id| id.as_bytes().to_vec())
+                .collect(),
+            change,
+            sent,
+        })
+    })
+    .await
+}
+
+/// Begins the transaction of a request of `caller` that adds devices, with
+/// the accounts locked against a deletion and the device keys against a
+/// revocation.
+async fn begin(
+    state: &AppState,
+    caller: Caller,
+    added: &[ws_mls::GroupDevice],
+) -> Result<Tx, Failure> {
+    let mut accounts = vec![caller.account()];
+    accounts.extend(added.iter().map(|device| device.account));
+    let (mut tx, standings) = store::begin(state, &accounts).await?;
+    for (account, standing) in accounts.iter().zip(standings) {
+        if standing != Standing::Active {
+            return Err(not_reachable(account));
+        }
+    }
+    let directory = store::directory(state)?;
+    let mut active = async |id: KeyId| -> Result<bool, Failure> {
+        let record = directory.lock_device_key(&mut tx, &id).await?;
+        Ok(record.is_some_and(|record| record.revoked_at.is_none()))
+    };
+    if !active(caller.key_id()).await? {
+        return Err(HubError::NotAMember.into());
+    }
+    for device in added {
+        if !active(device.key_id).await? {
+            return Err(HubError::Protocol(ws_protocol::Error::WrongSigner).into());
+        }
+    }
+    Ok(tx)
+}
+
+/// Locks `group`, which must still be at `epoch`, until the transaction ends,
+/// so that its commits go one after the other. Returns the two accounts of a
+/// direct chat.
+async fn lock_at(
+    conn: &mut PgConnection,
+    group: &GroupId,
+    epoch: i64,
+) -> Result<Option<Vec<Vec<u8>>>, Failure> {
+    let (now_at, direct): (i64, _) =
+        sqlx::query_as("SELECT epoch, direct FROM messaging.groups WHERE group_id = $1 FOR UPDATE")
+            .bind(&group[..])
+            .fetch_optional(conn)
+            .await?
+            .ok_or(HubError::NotAMember)?;
+    if epoch != now_at {
+        return Err(HubError::EpochConflict.into());
+    }
+    Ok(direct)
+}
+
+/// Creates a group from its epoch 0 and its first commit (messaging section
+/// 7.3). Returns its id and its epoch.
+pub async fn create(
+    state: &AppState,
+    caller: Caller,
+    group_info: Vec<u8>,
+    tree: Vec<u8>,
+    sent: Commit,
+    now: UnixTime,
+) -> Result<(GroupId, i64), Failure> {
+    if group_info.len().max(tree.len()) > MAX_SINGLE_LEAF_SIZE {
+        return Err(HubError::OverLimit.into());
+    }
+    let base =
+        move |sender: &DeviceKeyAnswer<'_>| HubGroup::create(sender, &group_info, &tree, now);
+    let checked = check(state, caller, base, sent, now).await?;
+    let mut tx = begin(state, caller, &checked.change.added).await?;
+    let direct = match checked.accounts[..] {
+        [a, b] => Some(vec![a.as_bytes().to_vec(), b.as_bytes().to_vec()]),
+        _ => None,
+    };
+    let created = sqlx::query(
+        "INSERT INTO messaging.groups (group_id, epoch, direct, state) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(&checked.group[..])
+    .bind(checked.epoch)
+    .bind(&direct)
+    .bind(&checked.state)
+    .execute(&mut *tx)
+    .await?;
+    if created.rows_affected() == 0 {
+        return Err(HubError::EpochConflict.into());
+    }
+    let creator = [(caller.key_id(), caller.account())];
+    add_members(&mut tx, &checked.group, &creator).await?;
+    deliver_commit(state, tx, caller, &checked, direct).await?;
+    Ok((checked.group, checked.epoch))
+}
+
+/// Takes a commit with its welcome as the transition of `group` to its next
+/// epoch, which it returns (messaging section 8.2).
+pub async fn commit(
+    state: &AppState,
+    caller: Caller,
+    group: GroupId,
+    sent: Commit,
+    now: UnixTime,
+) -> Result<i64, Failure> {
+    let (epoch, stored) = load(state, &group, caller.key_id()).await?;
+    let base = move |_: &DeviceKeyAnswer<'_>| HubGroup::from_bytes(&stored);
+    let checked = check(state, caller, base, sent, now).await?;
+    let mut tx = begin(state, caller, &checked.change.added).await?;
+    let direct = lock_at(&mut tx, &group, epoch).await?;
+    sqlx::query("UPDATE messaging.groups SET epoch = $2, state = $3 WHERE group_id = $1")
+        .bind(&group[..])
+        .bind(checked.epoch)
+        .bind(&checked.state)
+        .execute(&mut *tx)
+        .await?;
+    deliver_commit(state, tx, caller, &checked, direct).await?;
+    Ok(checked.epoch)
+}
+
+/// Makes `devices` members of `group`, also those that were and come back.
+async fn add_members(
+    conn: &mut PgConnection,
+    group: &GroupId,
+    devices: &[(KeyId, AccountId)],
+) -> Result<(), sqlx::Error> {
+    let (keys, accounts) = columns(devices);
+    sqlx::query(
+        "INSERT INTO messaging.members (group_id, device_key_id, account) \
+         SELECT DISTINCT $1::bytea, d.* FROM unnest($2::bytea[], $3::bytea[]) AS d \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(&group[..])
+    .bind(&keys)
+    .bind(&accounts)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The keys and the accounts of `devices`, as two arrays.
+pub fn columns(devices: &[(KeyId, AccountId)]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let bytes = |(key, account): &(KeyId, AccountId)| {
+        (key.as_bytes().to_vec(), account.as_bytes().to_vec())
+    };
+    devices.iter().map(bytes).unzip()
+}
+
+/// Applies the rules for the accounts a commit brings in (messaging sections
+/// 7.2 and 7.5), moves the members along, and puts the commit and its
+/// welcome into the queues. The caller stored the state. Commits `tx`.
+async fn deliver_commit(
+    state: &AppState,
+    mut tx: Tx,
+    caller: Caller,
+    checked: &Checked,
+    direct: Option<Vec<Vec<u8>>>,
+) -> Result<(), Failure> {
+    let blocks = state
+        .block_check()
+        .ok_or(Failure::Internal("the app has no block check"))?;
+    for account in &checked.change.new_accounts {
+        let is_new = |two: &Vec<Vec<u8>>| two.iter().all(|id| id != account.as_bytes());
+        if direct.as_ref().is_some_and(is_new) {
+            return Err(Failure::refuse(
+                Code::DirectChatFull,
+                "Nobody joins the two accounts of a direct chat.",
+            ));
+        }
+        // Nobody blocks themselves, so the account may stand among the others.
+        let blocked = blocks.blocked_among(&mut tx, account, &checked.accounts);
+        if !blocked.await?.is_empty() {
+            return Err(not_reachable(account));
+        }
+    }
+
+    let group = &checked.group;
+    let added = checked.change.added.iter();
+    let added: Vec<_> = added.map(|d| (d.key_id, d.account)).collect();
+    let (added_keys, _) = columns(&added);
+    let caller = [(caller.key_id(), caller.account())];
+    queues::lock_all(&mut tx, group, &[&added[..], &caller].concat()).await?;
+    // A device that comes back starts from its welcome.
+    let to: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT device_key_id FROM messaging.members \
+         WHERE group_id = $1 AND NOT device_key_id = ANY($2)",
+    )
+    .bind(&group[..])
+    .bind(&added_keys)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM messaging.members WHERE group_id = $1 AND device_key_id = ANY($2)")
+        .bind(&group[..])
+        .bind(&checked.gone)
+        .execute(&mut *tx)
+        .await?;
+    add_members(&mut tx, group, &added).await?;
+
+    // An older welcome is of no use to a device that is gone or gets a new one.
+    let overtaken = [&checked.gone[..], &added_keys[..]].concat();
+    queues::remove(&mut tx, &overtaken, i64::MAX, Some(&group[..])).await?;
+    let commit = &checked.sent.commit;
+    let mut ids = vec![queues::put(&mut tx, group, EntryKind::Commit, commit, &to).await?];
+    if let Some(welcome) = &checked.sent.welcome {
+        ids.push(queues::put(&mut tx, group, EntryKind::Welcome, welcome, &added_keys).await?);
+    }
+    queues::stamp(&mut tx, store::directory(state)?, &ids).await?;
+    Ok(tx.commit().await?)
+}

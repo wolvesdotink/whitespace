@@ -1,6 +1,6 @@
 # Whitespace messaging protocol, version 1
 
-Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, and verifies credentials. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group; no route calls it yet. There is no delivery and no persistent MLS state.
+Status: draft, 2026-12-22. `crates/ws-mls` generates MLS keys, certifies them with device keys, carries the certificate in the leaf extension, and verifies credentials. `crates/modules/messaging` stores key packages on the hub, with publishing, fetching, deletion, the last-resort package and the seven checks of section 6.1. `ws_mls::HubGroup` decides what the hub accepts for a group, and the module takes new groups and commits and puts them into the queue of each device. It carries no application messages and serves no tree yet, and there is no persistent MLS state.
 
 This document defines how devices exchange end-to-end encrypted messages through the hub: the MLS groups that carry conversations, the keys and credentials that bind MLS to the identity protocol, the delivery of ciphertext, the plaintext format inside application messages, encrypted attachments, backups and reporting abuse. It is written so that anyone can build a client or a hub from this text alone, under any licence, without our code.
 
@@ -399,7 +399,7 @@ Decision: the hub is the arbiter of commit ordering. Rejected alternative: a con
 
 The hub keeps one queue per device. It puts a copy of each accepted application message, commit, leave proposal, welcome and notice into the queue of each recipient device, the sender's other devices included, in the order in which it accepted them, and numbers the entries of each queue. Beside a commit or an application message it delivers when it received it.
 
-A device fetches its queue with a signed request and acknowledges entries by number. It MUST store the new MLS state and the decrypted message in one durable step before it acknowledges: the message key is gone after use, so a copy delivered again cannot be decrypted. It drops an entry whose number it already processed. The hub deletes acknowledged entries. It logs no time of a fetch or an acknowledgement.
+A device fetches its queue with a signed request and acknowledges entries by number: the number of an entry stands for it and every one before it. It MUST store the new MLS state and the decrypted message in one durable step before it acknowledges: the message key is gone after use, so a copy delivered again cannot be decrypted. It drops an entry whose number it already processed. The hub deletes acknowledged entries. It logs no time of a fetch or an acknowledgement.
 
 A sender that gets no answer encrypts the message again with the same message id (section 9.1) and sends it again. The receivers show it once.
 
@@ -848,7 +848,7 @@ Each step is small enough for one change and states what it needs from the ones 
 5. **Delivery, commit ordering and the hub-served tree.** Needs: step 3. In two halves:
 
    1. **The group as the hub sees it.** Done. `ws_mls::HubGroup` holds the public state of one group and makes the checks of sections 7.8, 8.6 and 8.7 that need no database, on epoch 0, a commit with its welcome, a leave and an application message. It gives the ratchet tree with its hash, the devices of the group, and what a commit adds and removes. It is one value to store for each group. Not done: the hub does not look again at leaves that are already in the tree.
-   2. **The routes and the queues.** Per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, blocks and direct chats on an Add, the check that the sender of an application message has a leaf and has not left, the tree's per-epoch retention for welcomes, the limits in section 13.
+   2. **The routes and the queues.** Done: per-device queues in the hub, acknowledgement, the one-commit-per-epoch rule, blocks and direct chats on an Add. Not built: the 30-day retention, leaving, what a revocation and a deletion do to groups and queues (section 5.5), the check that the sender of an application message has a leaf and has not left, the tree's per-epoch retention for welcomes, the limits in section 13.
 
 6. **A conversation of two.** Create a group, add one other account's devices, send and receive one application message. The plaintext format, the franking commitment and the hub's tag. Add keyed BLAKE3 to `crates/ws-crypto` for the commitment. No attachments, no groups larger than two. Needs: steps 4 and 5.
 
