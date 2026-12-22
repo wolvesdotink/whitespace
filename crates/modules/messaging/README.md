@@ -106,9 +106,11 @@ Revoking a device deletes nothing here. From then on its packages are not handed
 
 When an account is deleted, the handler of the deletion event removes its key packages, its memberships and its queues, takes it out of the two of a direct chat, and puts a notice into the queues of the other members. What still names the account then is the stored state of each group, until a member commits its removal, and what waits in other devices' queues: the notice, commits that add it or that it sent, and the trees of welcomes.
 
-A group in which no device is left that can commit, because each is revoked or its account left, goes with its state. Entries of it that wait in the queue of a former member stay their 30 days.
+A group in which no device is left that can commit, because each is revoked or its account left, goes with its state. Entries of it that wait in the queue of a former member stay their 30 days. A device that fell behind still counts, so a group of such devices stays with every name in its state (section 17, question 11).
 
-The account export leaves key packages out: they are public keys for others to fetch and say nothing about the person beyond the account id.
+## Export
+
+The `messaging` section of the account export lists each group that has a device of the account, revoked ones included: the group id, the key ids of these devices and the other accounts, without deleted ones. It leaves out key packages, which are public keys for others to fetch, the state of the groups, and the queues, whose entries are encrypted for the device that fetches them.
 
 ## Decisions
 
@@ -138,7 +140,6 @@ The account export leaves key packages out: they are public keys for others to f
 
 - The limit of 2 fetches per source account per target device per day (section 6.4). It needs a design that works across hub processes and does not record who asks for whom. Until then one account can fetch 50 times at once and then once every 72 seconds, and each fetch takes one regular package of every device of the target. It empties a device with 10 packages in 10 requests and one with 100 in about an hour. Every add after that uses the last-resort package, whose key does not change between uses, until the device publishes again.
 - The setting of who may start a conversation (section 7.2).
-- The groups in the account export.
 - Application messages (sections 8.3 and 8.4). Until then a device that left still gets everything the group receives, until the commit that removes it.
 - A way to leave for an account whose only device in the group fell behind: its proposals name an epoch that has passed. It leaves after somebody added it again (section 7.7).
 - The limit of 10,000 entries or 100 MiB for one queue (section 13.2). Until then the rate limits and the 30 days bound it.

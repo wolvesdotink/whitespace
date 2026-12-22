@@ -868,7 +868,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "moderation",
             "notifications",
             "organisations",
-            "projects"
+            "projects",
+            "messaging"
         ])
     );
     let end = &lines[lines.len() - 1];
@@ -904,6 +905,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("stories", "deleted_story"),
         ("moderation", "report"),
         ("notifications", "notification"),
+        ("messaging", "group"),
     ]
     .into_iter()
     .map(|(section, kind)| (section.to_owned(), kind.to_owned()))
@@ -920,6 +922,14 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         json!({"kind": "report_decided", "report_id": "0d".repeat(16)}),
     ];
     assert_eq!(notifications, about.iter().map(Value::to_string).collect());
+    // The direct chat, with whom, and both devices that have a leaf in it.
+    let group = records.iter().find(|r| r["section"] == "messaging");
+    let group = &group.unwrap_or(&Value::Null)["data"];
+    assert_eq!(
+        group["other_accounts"],
+        json!([hex(filled.other.account.as_bytes())])
+    );
+    assert_eq!(group["device_key_ids"].as_array().map(Vec::len), Some(2));
     // The sections come in the header's order.
     let order: Vec<&str> = records
         .iter()
@@ -938,6 +948,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "stories",
             "moderation",
             "notifications",
+            "messaging",
         ]
         .iter()
         .position(|s| *s == section)
@@ -945,11 +956,12 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     sorted.sort_by_key(|section| rank(section));
     assert_eq!(order, sorted);
     // Another account appears only as the other end of a follow or of a
-    // like of the account's post.
+    // like of the account's post, and beside the account in a group.
     let other = hex(filled.other.account.as_bytes());
     for record in records {
         if record["data"].to_string().contains(&other) {
-            assert_eq!(record["section"], "social", "{record}");
+            let section = record["section"].as_str().unwrap_or_default();
+            assert!(["social", "messaging"].contains(&section), "{record}");
         }
     }
 }

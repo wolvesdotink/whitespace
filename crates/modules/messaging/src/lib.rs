@@ -32,18 +32,20 @@
 )]
 
 mod error;
+mod export;
 mod group_routes;
 mod groups;
 mod queues;
 mod routes;
 mod store;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountDeleted, AppState, CancellationToken, Delivery, DeviceRevoked, Migration, Module,
-    Subscription, Task, TaskExit,
+    AccountDeleted, AccountExport, AppState, CancellationToken, Delivery, DeviceRevoked, Migration,
+    Module, Subscription, Task, TaskExit,
 };
 
 pub use error::Code;
@@ -96,6 +98,10 @@ impl Module for Messaging {
 
     fn subscriptions(&self) -> Vec<Subscription> {
         vec![erase_on_deletion(), end_on_revocation()]
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(export::MessagingExport))
     }
 
     fn tasks(&self) -> Vec<Task> {
