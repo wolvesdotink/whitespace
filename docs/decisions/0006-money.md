@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, of step 9 the requests that open a payment to a person and read its state, step 10, the webhooks, of step 11 the transfer worker, and step 15 but for what the questions leave open. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, steps 6 and 7, the totals of the ledger and the commission rate, of step 9 the requests that open a payment to a person and read its state, step 10, the webhooks, of step 11 the transfer worker, and step 15 but for what the questions leave open. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -41,7 +41,7 @@ One new module, `crates/modules/payments`, schema `payments`. It owns the ledger
 |---|---|---|
 | Who the recipient is: account or project, members and shares | `PaymentRecipient` (new) | The organisations or projects module; in version 1 the payments module answers for an individual |
 | Revenue and costs for the cost page | `PaymentCosts` (built) | The payments module |
-| The commission rate | `CommissionRate` (built, with a fixed rate) | The costs module, which the plan says sets it once a quarter |
+| The commission rate | `CommissionRate` (built) | The costs module, which the plan says sets it once a quarter |
 | Account standing | `AccountStanding` | The identity module |
 | Staff actions in the log | `StaffLog` | The staff module |
 
@@ -242,10 +242,10 @@ Rejected: an authorisation captured later. Card networks hold one for about 5 to
 
 ## 6. The commission
 
-The costs module sets the rate once a quarter (docs/PLAN.md, "Commission at cost"): last quarter's costs plus any reserve top-up, less support to the platform, divided by last quarter's volume, at most 10 percent.
+The costs module sets the rate once a quarter (docs/PLAN.md, "Commission at cost"): last quarter's costs plus a fourth of what the reserve lacks, less support to the platform, divided by last quarter's volume, at most 10 percent.
 
 - The costs module stores each quarter's rate with the inputs that produced it, and exposes the current one through `CommissionRate`.
-- It reads volume, commission, support to the platform and the costs the platform bore through `PaymentCosts`. The cost page shows them and the difference.
+- It reads volume, commission, support to the platform and the costs the platform bore through `PaymentCosts`. The cost page shows them and the difference. A refund, a dispute or a late win counts in the month it is entered, and a total from which a reader could work out one person's part waits for a later month (`crates/modules/payments/README.md`).
 - A payment stores the rate that applied when its charge was entered. A later change does not touch it.
 - The commission is taken from the gross amount, and the provider's fee passes through at cost.
 - The first quarters sit at the ceiling, with the gap shown as founder funding.
@@ -325,8 +325,8 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 3 | `PaymentCosts` trait (built) | Nothing | Nothing |
 | 4 | The `payments` module: ledger, transfer intents, their rules and tests, with every order of events of section 2 (built) | Steps 1, 2 | Nothing |
 | 5 | Onboarding: create an account, read its state, the adult statement and the legal-notice prompt (built for people, without a screen; organisations come with step 22) | Steps 1, 4 | Nothing |
-| 6 | The `PaymentCosts` implementation | Steps 3, 4 | Nothing |
-| 7 | The commission rate computed and stored in the costs module | Step 6 | Nothing |
+| 6 | The `PaymentCosts` implementation (built) | Steps 3, 4 | Nothing |
+| 7 | The commission rate computed and stored in the costs module (built) | Step 6 | Nothing |
 | 8 | The revenue, support, platform-borne costs and difference lines on the cost page | Steps 6, 7 | Nothing |
 | 9 | The support page on the web build and the signed-request flow for the phone (built: the requests that open a payment and read its state; missing: every screen) | Steps 4, 5 | The owner's answer on the amount (section 3) |
 | 10 | Webhooks: signature, repeats, the charge into the ledger (built) | Step 4 | Nothing |
@@ -378,7 +378,7 @@ All before step 18.
 2. Confirm the store rules on linking out for payment, including where the amount may be chosen.
 3. Set the currency for the first opening (the plan and the costs module use EUR).
 4. Set the countries of the first opening.
-5. Confirm the ceiling of 10 percent, the reserve of six months and the starting rate at the ceiling.
+5. **The limits.** Answered: the ceiling of 10 percent and the reserve of six months are fixed in the code, and the rate starts at the ceiling. Each rate asks for a fourth of what the reserve lacks. Rejected: asking for all of it at once, which keeps the rate higher for longer.
 6. Confirm that an unaccepted share of a project's money goes to the project's fund.
 7. Confirm that giving and receiving money needs an adult of 18.
 8. Decide the seven-day delay, and whether recipients with a history get a shorter one or none.

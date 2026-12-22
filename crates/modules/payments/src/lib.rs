@@ -7,7 +7,7 @@
 //! `POST /payments/support` is how a person gives money to another,
 //! `POST /payments/webhook` hears from the provider what changed, and a task
 //! of the worker sends the transfers and closes what a deletion left open.
-//! See the README.
+//! [`LedgerTotals`] answers what the cost page may show. See the README.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -38,6 +38,7 @@ mod onboarding;
 mod payees;
 mod store;
 mod support;
+mod totals;
 mod transfers;
 mod webhook;
 mod words;
@@ -56,6 +57,7 @@ pub use store::{
     Error, Outcome, Recipient, Seen, apply, apply_balance_transaction, apply_platform_payout,
     needs_staff, open_payment,
 };
+pub use totals::LedgerTotals;
 pub use transfers::transfer_step;
 
 /// What a hub needs to take payments. The binary puts it into the
@@ -67,7 +69,8 @@ pub use transfers::transfer_step;
 pub struct PaymentService {
     /// The payment provider.
     pub provider: Arc<dyn PaymentProvider>,
-    /// What says which commission a charge carries.
+    /// What says which commission a charge carries: the costs module's
+    /// `StoredRate`.
     pub rates: Arc<dyn CommissionRate>,
     /// Where the provider sends the browser back from setting up to receive
     /// money, the same for everybody.
@@ -104,7 +107,8 @@ impl Module for Payments {
             Migration::new(1, "ledger", include_str!("../migrations/0001_ledger.sql")),
             Migration::new(2, "transfers", transfers),
             Migration::new(3, "onboarding", onboarding),
-            Migration::new(4, "support", include_str!("../migrations/0004_support.sql")),
+            Migration::new(4, "totals", include_str!("../migrations/0004_totals.sql")),
+            Migration::new(5, "support", include_str!("../migrations/0005_support.sql")),
         ]
     }
 

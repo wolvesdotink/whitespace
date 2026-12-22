@@ -262,12 +262,12 @@ What users see:
 The commission exists to cover what the platform costs to run, salaries included. It is calculated, not chosen. The same rate applies to collaborations, partnerships and support to people, organisations and projects. Support given to the platform carries no commission.
 
 - Payment processing fees pass through to each payout at cost.
-- Once per quarter the `costs` module sets the rate: the last quarter's costs plus any reserve top-up, less the support given to the platform, divided by the last quarter's volume of collaborations, partnerships and support to people, organisations and projects. The rate never goes below zero.
+- Once per quarter the `costs` module sets the rate: the last quarter's costs plus a fourth of what the reserve lacks, less the support given to the platform, divided by the last quarter's volume of collaborations, partnerships and support to people, organisations and projects. The rate never goes below zero.
 - A surplus goes into a reserve until it holds a set number of months of costs. Beyond that, a surplus lowers the next quarter's rate. Support to the platform beyond costs and the reserve is shown on the cost page and carried into the next quarter.
 - The rate has a ceiling. In the early months volume will be small and costs will not, so the formula would produce an absurd rate. During that time the rate sits at the ceiling, the founders cover the gap, and the cost page shows that gap as founder funding.
 - The cost page shows the current rate and the numbers that produced it.
 
-The numbers: the ceiling is 10 percent, the rate starts at the ceiling, and the reserve holds six months of costs. All three are config values and appear on the cost page.
+The numbers: the ceiling is 10 percent, the rate starts at the ceiling, and the reserve holds six months of costs. All three are fixed in the code, so that every server uses the same ones, and appear on the cost page.
 
 ## Messaging
 

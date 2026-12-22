@@ -14,6 +14,7 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+time.workspace = true
 tokio = { workspace = true, features = ["macros", "time"] }
 tracing.workspace = true
 utoipa.workspace = true
