@@ -9,7 +9,7 @@ use ws_core::{
 };
 use ws_protocol::ContentId;
 
-use super::{Content, Written, begin, content, id16, started_by};
+use super::{Content, Written, author, begin, content, id16, started_by};
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Ground, Outcome, Reach, StartedBy, hex};
 
@@ -288,13 +288,13 @@ async fn publish_appealed(
     comment_id: &ContentId,
 ) -> Result<(), Failure> {
     let post_author = with.posts.lock_post(conn, &content.post_id).await?;
-    let held = match post_author {
-        None => false,
-        Some(post_author) => !with
+    let held = match (content.author, post_author) {
+        (Some(writer), Some(post_author)) => !with
             .standing
-            .lock_standing(conn, &[content.author, post_author])
+            .lock_standing(conn, &[writer, post_author])
             .await?
             .contains(&Standing::Deleted),
+        (None, _) | (_, None) => false,
     };
     if !held {
         return Err(Failure::refuse(
@@ -377,7 +377,8 @@ fn decided_now(
 
 /// Stores `decision` of the case `case_id`, whose row the caller locked,
 /// closes the case, publishes [`PostRemoved`] for a removal that
-/// withheld a post, [`CommentRemoved`] for one that withheld a comment,
+/// withheld a post, [`CommentRemoved`] for one that withheld a comment
+/// whose writer the case still names,
 /// and [`ReportDecided`] for each report that still names its reporter.
 /// Returns when the hub recorded it. A decision of a case and a removal
 /// on a complaint's reversal share it.
@@ -416,26 +417,31 @@ pub(super) async fn record_decision(
     .bind(withheld)
     .fetch_one(&mut **tx)
     .await?;
-    sqlx::query("UPDATE moderation.cases SET state = $2 WHERE case_id = $1")
-        .bind(&case_id[..])
-        .bind(CaseState::Closed.as_str())
-        .execute(&mut **tx)
-        .await?;
-    let published = match (withheld, content.comment_id) {
-        (false, _) => Ok(()),
-        (true, None) => {
+    // The author as the locked row names them: an account deletion may have
+    // taken them off since `content` was read.
+    let stored: Option<Vec<u8>> = sqlx::query_scalar(
+        "UPDATE moderation.cases SET state = $2 WHERE case_id = $1 RETURNING author",
+    )
+    .bind(&case_id[..])
+    .bind(CaseState::Closed.as_str())
+    .fetch_one(&mut **tx)
+    .await?;
+    let account = author(stored)?.map(|author| hex(author.as_bytes()));
+    let published = match (withheld, content.comment_id, account) {
+        (false, _, _) | (true, Some(_), None) => Ok(()),
+        (true, None, account) => {
             let event = PostRemoved {
                 case_id: hex(&case_id),
                 post_id: content.post_id.to_text(),
-                account: Some(hex(content.author.as_bytes())),
+                account,
                 delist_media: decision.ruling.delists_media(),
             };
             ws_core::publish(tx, &event).await.map(drop)
         }
-        (true, Some(_)) => {
+        (true, Some(_), Some(writer)) => {
             let event = CommentRemoved {
                 case_id: hex(&case_id),
-                writer: hex(content.author.as_bytes()),
+                writer,
             };
             ws_core::publish(tx, &event).await.map(drop)
         }

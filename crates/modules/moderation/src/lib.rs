@@ -364,6 +364,11 @@ impl Module for Moderation {
                 "comment appeals against the reviewer",
                 include_str!("../migrations/0010_appeals.sql"),
             ),
+            Migration::new(
+                11,
+                "cases of deleted accounts",
+                include_str!("../migrations/0011_deleted_author.sql"),
+            ),
         ]
     }
 

@@ -12,21 +12,30 @@
 //! 3. the comment's row, through [`ws_core::PublishedComments`];
 //! 4. the post's rows of the media module's delist list, through
 //!    [`ws_core::MediaDelisting::delist_post_media`];
-//! 5. the case row;
+//! 5. the case row, and of several the one that opened first;
 //! 6. the case's report rows, by report id;
 //! 7. the complaint row;
 //! 8. the staff log, last, held until the commit.
 //!
 //! | Transaction | Locks |
 //! |---|---|
-//! | [`report`] | 1; 2 the reporter, and for a comment its writer and the post's author; 5 the open case, by opening or finding it |
+//! | [`report`] | 1; 2 the reporter and the post's author, and for a comment its writer; 5 the open case, by opening or finding it |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
 //! | [`decide`] a report's case | for a removal 1 or 3, and 4 when it delists; 5; 6; 8 |
 //! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 8 |
 //! | [`complain`] | 2 the complainant; 7, by inserting it |
-//! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 or 3, for a comment 5 the contested case, 4, 5 the removal's case, 6; 7; 8 |
+//! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer and 3, for a comment 5 the contested case, 4, 5 the removal's case, 6; 7; 8 |
 //! | [`read_case`], [`read_case_comment`] | 8 |
-//! | [`unlink`], one batch | 6, or 7 |
+//! | [`unlink`], one batch | 5, or 6, or 7 |
+//!
+//! # The author of a case after an account deletion
+//!
+//! [`unlink`] takes a deleted account off its cases, and no case gets the id
+//! back: every insert of a case locks the author's standing first, so it
+//! commits before the deletion does, and [`unlink`] finds its row, or it sees
+//! the deletion and names nobody. A decision reads the author it tells from
+//! the case row it has locked, so [`unlink`] came first and nobody is told,
+//! or it waits for the decision and the erasure for the event's delivery.
 //!
 //! The decision of an appeal alone takes its case row before the others, so
 //! that a closed case answers before anything is published. That closes no
@@ -123,6 +132,20 @@ async fn lock_active(
     }
 }
 
+/// `author` with their standing locked shared until the commit, or `None`
+/// once their account is deleted: what an insert of a case may name.
+async fn lock_author(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    author: Option<AccountId>,
+) -> Result<Option<AccountId>, Failure> {
+    let Some(author) = author else {
+        return Ok(None);
+    };
+    let standings = standing.lock_standing(conn, &[author]).await?;
+    Ok((standings == [Standing::Active]).then_some(author))
+}
+
 fn received((report_id, received_at): (Vec<u8>, i64)) -> Result<Received, Failure> {
     Ok(Received {
         report_id: id16(report_id)?,
@@ -137,8 +160,9 @@ pub(crate) fn id16(bytes: Vec<u8>) -> Result<[u8; 16], Failure> {
 /// What a case names: a post, or a comment under a post.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Content {
-    /// The post's author, or the comment's writer.
-    pub(crate) author: AccountId,
+    /// The post's author, or the comment's writer, `None` once their
+    /// account was deleted.
+    pub(crate) author: Option<AccountId>,
     /// The post, or the post the comment stands under.
     pub(crate) post_id: ContentId,
     /// For a comment, its id.
@@ -176,10 +200,15 @@ fn content(row: &PgRow) -> Result<Content, Failure> {
         _ => return Err(Failure::Internal("a stored case names its content wrongly")),
     };
     Ok(Content {
-        author: AccountId::from_bytes(id16(row.try_get("author")?)?),
+        author: author(row.try_get("author")?)?,
         post_id,
         comment_id,
     })
+}
+
+/// The account a stored `author` names, `None` once it was deleted.
+fn author(stored: Option<Vec<u8>>) -> Result<Option<AccountId>, Failure> {
+    Ok(stored.map(id16).transpose()?.map(AccountId::from_bytes))
 }
 
 /// What started a case, from the column `started_by` of a row.

@@ -6,7 +6,8 @@ mod common;
 use axum::http::StatusCode;
 use common::{
     MODERATOR, Site, account, decide_complaint, delisting, export, guideline, hex, illegal,
-    lock_waiters, of_comment, own_list, possible, post, removal, statements,
+    lock_waiters, of_comment, own_list, possible, post, removal, reversal_removing,
+    send_complaint_decision, statements,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -440,6 +441,190 @@ async fn the_export_holds_own_appeals_with_their_decisions(pool: PgPool) {
 
     records.sort_by_key(|record| record["data"]["case_id"].to_string());
     assert_eq!(export(&site, writer).await, records);
+}
+
+/// How many rows of the module's tables, whatever the column, and how many
+/// events hold the id of `account`.
+async fn naming(site: &Site, account: AccountId) -> (i64, i64) {
+    let id = hex(account.as_bytes());
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name::text FROM information_schema.tables WHERE table_schema = 'moderation'",
+    )
+    .fetch_all(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let mut rows = 0;
+    for table in tables {
+        let sql =
+            format!("SELECT count(*) FROM moderation.{table} t WHERE position($1 IN t::text) > 0");
+        rows += sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
+            .bind(&id)
+            .fetch_one(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    let events = sqlx::query_scalar(
+        "SELECT count(*) FROM ws_core.events WHERE position($1 IN payload::text) > 0",
+    )
+    .bind(&id)
+    .fetch_one(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    (rows, events)
+}
+
+/// Sends `report` as `reporter`, decides no action and complains: the
+/// complaint id.
+async fn contested(site: &Site, reporter: AccountId, report: &Value) -> String {
+    let (_, received) = site.report(reporter, report).await;
+    let no_action = json!({"outcome": "no_action", "explanation": "Satire."});
+    site.decide(&site.first_case().await, "staff moderate", &no_action)
+        .await;
+    let body = json!({"report_id": received["report_id"], "explanation": "It is not."});
+    let (_, lodged) = site.complain(reporter, &body).await;
+    lodged["complaint_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The stand-in posts and comments outlive the deletion here, as the real
+/// ones do until their modules' handlers ran.
+#[sqlx::test(migrations = false)]
+async fn a_deletion_takes_the_author_off_their_cases_which_staff_still_decide(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (author, ada) = (account(1), account(10));
+    let (removed, satire, open) = (post("removed"), post("satire"), post("open"));
+    for post_id in [removed, satire, open] {
+        site.publish(post_id, author).await;
+    }
+    site.report(ada, &illegal(removed)).await;
+    let removed_case = site.first_case().await;
+    site.decide(&removed_case, "staff moderate", &removal())
+        .await;
+    let body = json!({"case_id": removed_case, "explanation": "It quotes a book."});
+    site.complain(author, &body).await;
+    let complaint = contested(&site, ada, &guideline(satire)).await;
+    site.report(ada, &guideline(open)).await;
+    let comment = site.comment("reply", satire, author).await;
+    site.report(ada, &of_comment(guideline(satire), comment))
+        .await;
+    let appealed = site.comment("held", open, author).await;
+    let (_, appeal) = site.appeal(author, &appealed).await;
+    // Five cases and a complaint, and the event of the removal.
+    assert_eq!(naming(&site, author).await, (6, 1));
+
+    delete_account(&site, author).await;
+
+    assert_eq!(naming(&site, author).await, (0, 0));
+    let queue = site.queue().await;
+    let ids: Vec<&str> = queue
+        .iter()
+        .filter_map(|case| {
+            assert_eq!(case["content"]["author"], Value::Null);
+            case["case_id"].as_str()
+        })
+        .collect();
+    let [post_case, comment_case, appeal_case] = ids[..] else {
+        panic!("{ids:?}");
+    };
+    assert_eq!(appeal["case_id"], appeal_case);
+    let path = format!("/moderation/cases/{comment_case}");
+    let (_, case) = site.staff_get(&path, "staff moderate").await;
+    let named = json!({"kind": "comment", "author": null, "post_id": satire.to_text(),
+                       "comment_id": comment.to_text()});
+    assert_eq!(case["content"], named);
+    let (_, read) = site
+        .staff_get(&format!("{path}/comment"), "staff moderate")
+        .await;
+    assert_eq!(
+        (&read["writer"], &read["state"]),
+        (&Value::Null, &json!("gone"))
+    );
+    let decide =
+        async |case_id: &str, body: Value| site.decide(case_id, "staff moderate", &body).await.0;
+    let decision = |outcome: &str| json!({"outcome": outcome, "explanation": "Seen."});
+    assert_eq!(
+        [
+            decide(post_case, delisting()).await,
+            decide(comment_case, removal()).await,
+            decide(appeal_case, decision("appeal_upheld")).await,
+            decide(appeal_case, decision("appeal_rejected")).await,
+            send_complaint_decision(&site, &complaint, "staff second", &reversal_removing())
+                .await
+                .0,
+        ],
+        [
+            StatusCode::CREATED,
+            StatusCode::CREATED,
+            StatusCode::CONFLICT,
+            StatusCode::CREATED,
+            StatusCode::CREATED,
+        ]
+    );
+    // The removals of the posts still reach the media module, and name
+    // nobody, and the comment's tells nobody.
+    let told: Vec<(Value, Value)> = site
+        .events()
+        .await
+        .into_iter()
+        .map(|event| (event["account"].clone(), event["delist_media"].clone()))
+        .collect();
+    assert_eq!(
+        told,
+        [(Value::Null, json!(true)), (Value::Null, json!(true))]
+    );
+    assert_eq!(site.comment_removals().await, []);
+    assert_eq!(naming(&site, author).await, (0, 0));
+}
+
+/// Each write has read what it needs of the author, or is about to, and
+/// waits for the post while the deletion and its handler run to the end.
+#[sqlx::test(migrations = false)]
+async fn a_write_that_a_deletion_overtakes_names_nobody(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let ada = account(10);
+    for (seed, write, expected) in [
+        (1, "a report", StatusCode::NOT_FOUND),
+        (2, "a decision", StatusCode::CREATED),
+        (3, "a reversal", StatusCode::CREATED),
+    ] {
+        let (author, reported) = (account(seed), post(write));
+        site.publish(reported, author).await;
+        let mut subject = String::new();
+        match write {
+            "a decision" => {
+                site.report(ada, &guideline(reported)).await;
+                subject = site.first_case().await;
+            }
+            "a reversal" => subject = contested(&site, ada, &guideline(reported)).await,
+            _ => {}
+        }
+        let mut holder = site.pool.begin().await.unwrap_or_else(|e| panic!("{e}"));
+        sqlx::query("SELECT FROM test_posts.posts WHERE post_id = $1 FOR UPDATE")
+            .bind(&reported.to_bytes()[..])
+            .execute(&mut *holder)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let overtaken = async {
+            match write {
+                "a report" => site.report(ada, &guideline(reported)).await,
+                "a decision" => site.decide(&subject, "staff moderate", &removal()).await,
+                _ => {
+                    send_complaint_decision(&site, &subject, "staff second", &reversal_removing())
+                        .await
+                }
+            }
+        };
+        let deletion = async {
+            lock_waiters(&site.pool, 1).await;
+            delete_account(&site, author).await;
+            holder.commit().await.unwrap_or_else(|e| panic!("{e}"));
+        };
+        let ((status, answer), ()) = tokio::join!(overtaken, deletion);
+        assert_eq!(status, expected, "{write}: {answer}");
+        assert_eq!(naming(&site, author).await, (0, 0), "{write}");
+    }
 }
 
 /// Deletes `account` as the hub does, and runs what the deletion published.

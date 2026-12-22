@@ -1,9 +1,10 @@
 import { ApiNetworkError } from "@whitespace/api-client";
 import type { PostBlock, PostRead, VerifiedPost } from "@whitespace/crypto";
-import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
+import { ADMIN_MESSAGES, type AdminMessageId } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
 import {
   appealCommentNotice,
+  authorOf,
   type CaseSummary,
   type CommentShown,
   type ContentRef,
@@ -82,6 +83,17 @@ test.each([
   ],
 ])("the queue's row of a case with %s says what the queue knows", (_, row, expected) => {
   expect(caseRow(intl, row)).toBe(expected);
+});
+
+test("a case whose author's account was deleted says so instead of an id", () => {
+  const { content } = summary(1, false, "comment");
+  const says = (id: AdminMessageId, author: string | null) =>
+    intl.formatMessage({ id }, { author: authorOf({ ...content, author }) });
+  expect(says("case.author", "5f0c")).toBe("Author's account: 5f0c");
+  expect(says("case.author", null)).toBe("The author's account was deleted.");
+  expect(says("case.writer", null)).toBe("The writer's account was deleted.");
+  expect(says("case.about_comment", null)).toMatch(/^This case is about a comment whose writer's /);
+  expect(says("case.about_appeal", null)).toMatch(/Their account was deleted since\. The post /);
 });
 
 // The hub sends the closed sets in lowercase, whatever api/openapi.json says.
