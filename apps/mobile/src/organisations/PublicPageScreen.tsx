@@ -1,0 +1,67 @@
+import { IconButton, Panel, Text } from "@whitespace/ui";
+import { useCallback, useEffect, useState } from "react";
+import { useIntl } from "react-intl";
+import { ActionScreen } from "../components/ActionScreen";
+import { ProblemNotice } from "../components/ProblemNotice";
+import { PageHeader } from "../page/PageHeader";
+import { useLeave } from "../people/useLeave";
+import type { AccountApi, Outcome } from "../session/controller";
+import { pageRefusal } from "../session/problems";
+import type { PublicPage } from "./api";
+import { NoticeText, WebsiteMark } from "./WebsiteMark";
+
+/**
+ * The public page of an organisation, the same for a member and for anyone
+ * else who is signed in. One that is not verified and one that does not
+ * exist read the same.
+ */
+export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
+  const intl = useIntl();
+  const leave = useLeave();
+  const [answer, setAnswer] = useState<Outcome<PublicPage> | null>(null);
+  const read = useCallback(async () => {
+    setAnswer(null);
+    setAnswer(await api.organisations.readPublicPage(id));
+  }, [api, id]);
+  useEffect(() => void read(), [read]);
+  return (
+    <ActionScreen testID="organisation-page">
+      <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+      {answer === null ? (
+        <Text tone="muted" aria-live="polite">
+          {intl.formatMessage({ id: "organisation.loading" })}
+        </Text>
+      ) : answer.ok ? (
+        <Found page={answer.value} />
+      ) : pageRefusal(answer.problem) === "not_found" ? (
+        <Panel testID="organisation-page-missing">
+          <Text aria-live="polite">{intl.formatMessage({ id: "organisationPage.missing" })}</Text>
+        </Panel>
+      ) : (
+        <ProblemNotice
+          problem={answer.problem}
+          action={{
+            label: intl.formatMessage({ id: "common.tryAgain" }),
+            onPress: () => void read(),
+          }}
+        />
+      )}
+    </ActionScreen>
+  );
+}
+
+function Found({ page }: { page: PublicPage }) {
+  const intl = useIntl();
+  return (
+    <>
+      <PageHeader name={page.name} description={page.description} />
+      <WebsiteMark website={page.website} verifiedAt={page.verifiedAt} />
+      <Panel testID="organisation-notice">
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "organisation.notice" })}
+        </Text>
+        <NoticeText notice={page.legalNotice} />
+      </Panel>
+    </>
+  );
+}
