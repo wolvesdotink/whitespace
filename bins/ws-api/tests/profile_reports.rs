@@ -245,8 +245,10 @@ async fn a_case_is_about_the_words_of_its_first_report(pool: PgPool) {
     site.reverse(&site.owner, json!({"case_id": changed}), None)
         .await;
     assert_eq!(site.shown(&first).await, vec![first.clone(); 4]);
-    // The export names what a removal withheld, here nothing.
-    assert!(!site.export(&site.owner).await.contains("removed_profile"));
+    // The export holds it too, with nothing in what it withheld.
+    let bundle = site.export(&site.owner).await;
+    assert!(bundle.contains("removed_profile"), "{bundle}");
+    assert!(bundle.contains(r#""removed_fields":[]"#), "{bundle}");
 
     // It withholds what is still said, and each of two removals of one
     // handle stands on its own.

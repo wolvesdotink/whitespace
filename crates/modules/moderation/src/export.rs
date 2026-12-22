@@ -15,7 +15,7 @@ use crate::store::{self, Named};
 /// Writes the account's own reports, by report id, then its own
 /// complaints, by complaint id, each with what the account wrote, then
 /// its appeals, by case id, each with its decision, then the words of its
-/// profile in each case that removed some, by case id. The format is in the
+/// profile in each case decided with a removal, by case id. The format is in the
 /// crate README.
 pub(crate) struct ReportsExport;
 
