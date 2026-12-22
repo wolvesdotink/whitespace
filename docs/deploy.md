@@ -109,7 +109,7 @@ cp -r ~/whitespace-keys/{hub,database} /media/stick/
 
 ### Pushes and the comment reviewer
 
-The hub opens without these, and you can add each one later. What is no secret goes into the site file. A secret is a file in `~/whitespace-keys/secrets` on the offline machine, under the name below, and `pack` refuses a site file that holds one.
+The hub opens without these, and you can add each one later. What is no secret goes into the site file. A secret is a file in `~/whitespace-keys/secrets` on the offline machine, under the name below, and `pack` refuses a site file that holds one. The franking keys of an earlier time, which the README's "Changing the franking key" keeps in `WS_HUB_RETIRED_FRANKING_KEYS`, go into `franking.retired`.
 
 | Part | File in `secrets` | In the site file | Without it |
 | --- | --- | --- | --- |
@@ -171,7 +171,7 @@ Type the `staff` of that line into the admin app. You are signed in as the owner
 ssh root@<hub> 'NOW=$(($(date +%s) + 25 * 86400)) /opt/whitespace/check.sh'
 ```
 
-This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. To see the alert of a waiting case, report a post of your own in the app: it arrives within five minutes. A server that is switched off sends nothing, so look at the hub from outside now and then, or let an uptime service do it. Nothing outside notices when `check.sh` on the database server falls silent: run this drill there once a month.
+This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. To see the alert of a waiting case, make a second account in a private window, report a post of your first one there and wait five minutes. Decide the case in the admin app afterwards, and delete the account. A server that is switched off sends nothing, so look at the hub from outside now and then, or let an uptime service do it. Nothing outside notices when `check.sh` on the database server falls silent: run this drill there once a month.
 
 ## What runs by itself
 
@@ -182,7 +182,7 @@ This asks what will be overdue in 25 days: the three key certificates and the ba
 | Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, and whether one was reported as against the law. Again when a waiting case is first reported so, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
 | Every hour | New files go to the backups |
 | Every night | A full backup of the database |
-| Every day | `check.sh` posts what is overdue: a service that failed or keeps restarting, a failed background step, a volume more than 80 percent full, a backup older than a day, a key or TLS certificate with less than ten days left |
+| Every day | `check.sh` posts what is overdue: a service that failed or keeps restarting, a failed background step, a disk or volume more than 80 percent full, a volume that is not mounted, a backup older than a day, a key or TLS certificate with less than ten days left |
 | Every day | Ubuntu's `unattended-upgrades` installs security updates, those of Postgres and Caddy too |
 
 Caddy renews the TLS certificates itself.
@@ -206,9 +206,9 @@ ssh root@<hub> /opt/whitespace/current/deploy/setup.sh hub worker
 
 The hub is away for a few seconds, and Caddy holds requests that long.
 
-## When a volume is 80 percent full
+## When a disk is 80 percent full
 
-Raise its size in `~/whitespace.tfvars`, `storage_volume_size_gb` for the hub's and `database = { volume_size_gb = ... }` for the database's, and let the file system grow into it while everything runs:
+`check.sh` names the disk. `/` holds the releases, the caches and the journals: delete old folders in `/opt/whitespace/releases`, except the current one and the one before. `/srv/whitespace` is the volume. Raise its size in `~/whitespace.tfvars`, `storage_volume_size_gb` for the hub's and `database = { volume_size_gb = ... }` for the database's, and let the file system grow into it while everything runs:
 
 ```sh
 # build machine
