@@ -1,5 +1,5 @@
 import { Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useFocusEffect } from "expo-router";
+import { useIsFocused } from "expo-router";
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -227,11 +227,12 @@ export function CommentsScreen({
   const snapshot = useSnapshot(list);
   const closed = snapshot.meta?.closed ?? false;
   const above = snapshot.meta?.above;
-  useFocusEffect(
-    useCallback(() => {
-      void list.load();
-    }, [list]),
-  );
+  // Not `useFocusEffect`: after a sign-in this screen takes the visitor's
+  // place in the moment it comes into view, and would miss that event.
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (focused) void list.load();
+  }, [focused, list]);
 
   const mode = useCommentMode(
     api,
