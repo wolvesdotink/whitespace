@@ -2,6 +2,7 @@ import { MemberScreen } from "../members/MemberScreen";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { Organisation, OrganisationEntry, Role } from "./api";
+import { PublicPart } from "./PublicPart";
 import { invites, offers, ROLE_WORDS } from "./roles";
 
 const WORDS = {
@@ -23,7 +24,10 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
       roles={ROLE_WORDS}
       invites={invites}
       offers={offers}
-      note={({ verified }) => (verified ? null : "organisation.private")}
+      note={({ verifiedAt }) => (verifiedAt !== null ? null : "organisation.private")}
+      part={(page, change, edit) => (
+        <PublicPart api={api} page={page} change={change} edit={edit} />
+      )}
       actions={(_, { leave }) => [
         { label: "organisation.leave", question: "organisation.leaveConfirm", act: leave },
       ]}

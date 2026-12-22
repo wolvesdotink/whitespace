@@ -24,6 +24,7 @@ import LikersScreen from "../app/likes/[post]";
 import NewOrganisationScreen from "../app/new-organisation";
 import NewProjectScreen from "../app/new-project";
 import OrganisationScreen from "../app/organisation/[organisation]";
+import OrganisationPageScreen from "../app/organisation-page/[organisation]";
 import CostsScreen from "../app/platform-costs";
 import CommentsScreen from "../app/post-comments/[post]";
 import ProjectScreen from "../app/project/[project]";
@@ -55,6 +56,7 @@ export const ROUTES = {
   "your-organisations": OrganisationsScreen,
   "new-organisation": NewOrganisationScreen,
   "organisation/[organisation]": OrganisationScreen,
+  "organisation-page/[organisation]": OrganisationPageScreen,
   "your-projects": ProjectsScreen,
   "new-project": NewProjectScreen,
   "project/[project]": ProjectScreen,
