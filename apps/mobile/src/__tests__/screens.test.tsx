@@ -17,8 +17,8 @@ async function renderAt(languageTags: string[], initialUrl = "/") {
 // The tests run without the native core, as a phone build does today, so
 // every tab that needs an account says that this build has none.
 const NO_ACCOUNTS = {
-  en: "Accounts are not in this build yet",
-  de: "Konten gibt es in dieser Version noch nicht",
+  en: "This build is not connected to Whitespace",
+  de: "Diese Version ist nicht mit Whitespace verbunden",
 } as const;
 
 /**

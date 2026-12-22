@@ -52,9 +52,20 @@ export interface SecretStore {
    * none exists.
    */
   replace(name: StoreName, expected: Uint8Array | null, next: Uint8Array | null): Promise<boolean>;
+  /**
+   * Only a store that seals a root key under a key of its own has this: it
+   * makes every copy of a root key it ever stored unreadable, for good. Like
+   * `replace` it acts in one step and only if the value under `account` is
+   * still `expected`, which the caller knows to hold no root key. It does
+   * nothing if no record was written since it last succeeded, so a caller
+   * repeats it freely. Resolves `false`, with nothing done, only if the value
+   * is no longer `expected`.
+   */
+  forgetRootKey?(expected: Uint8Array | null): Promise<boolean>;
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+/** @internal */
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   let difference = 0;
   for (let i = 0; i < a.length; i++) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);

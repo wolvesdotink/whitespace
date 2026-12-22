@@ -57,19 +57,19 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     await renderRouter(routes, { initialUrl: "/" });
     expect(screen.queryByRole("img", { name: "Whitespace" })).toBeNull();
     expect(screen.queryByText(/^home$/i)).toBeNull();
-    const panel = surfaceOf("Accounts are not in this build yet");
+    const panel = surfaceOf("This build is not connected to Whitespace");
     expect(panel.backgroundColor).toBe(colors.panel);
     expect(panel.borderRadius).toBeGreaterThanOrEqual(28);
     expect(panel.borderRadius).toBeLessThanOrEqual(36);
-    expect(colorOf("Accounts are not in this build yet")).toBe(colors.onPanel);
+    expect(colorOf("This build is not connected to Whitespace")).toBe(colors.onPanel);
     expect(screen.getByTestId("home")).toHaveStyle({ backgroundColor: colors.frame });
   });
 
   it.each([
-    ["/explore", "Accounts are not in this build yet"],
-    ["/create", "Accounts are not in this build yet"],
+    ["/explore", "This build is not connected to Whitespace"],
+    ["/create", "This build is not connected to Whitespace"],
     ["/messages", "Messages are not built yet"],
-    ["/profile", "Accounts are not in this build yet"],
+    ["/profile", "This build is not connected to Whitespace"],
   ])("shows %s as a panel on the frame", async (url, title) => {
     await renderRouter(routes, { initialUrl: url });
     expect(surfaceOf(title)).toMatchObject({
