@@ -66,6 +66,30 @@ test("the device store keeps a value for the next start and replaces only the on
   expect(values.getItem("whitespace.name")).toBeNull();
 });
 
+test("the vault forgets a root key once, and not one a newer record holds", async () => {
+  let calls = 0;
+  let fails = false;
+  const forget = () => {
+    calls++;
+    if (fails) throw new Error("the Keystore failed");
+  };
+  const { secrets } = deviceStore({ unlock: () => {}, forgetRootKey: forget });
+  await secrets.forgetRootKey?.(null);
+  calls = 0;
+  const [held, bare] = [new Uint8Array([1]), new Uint8Array([2])];
+  await secrets.set("account", held);
+  await secrets.forgetRootKey?.(null);
+  expect(calls).toBe(0);
+  await secrets.replace("account", held, bare);
+  fails = true;
+  await expect(secrets.forgetRootKey?.(bare)).rejects.toThrow("the Keystore failed");
+  fails = false;
+  await secrets.forgetRootKey?.(bare);
+  await secrets.forgetRootKey?.(bare);
+  expect(calls).toBe(2);
+  await secrets.delete("account");
+});
+
 test("a store that could not unlock rejects, and tries again on the next call", async () => {
   let locked = true;
   let unlocks = 0;

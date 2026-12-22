@@ -25,6 +25,13 @@ export interface Vault {
 }
 
 /**
+ * This file is there while the vault may have sealed a root key since its
+ * last `forgetRootKey`: from before each write of the account record on. It
+ * says when to call the vault again, which can take long to make a key.
+ */
+const ROOT_KEY_MARK = "root-key-sealed";
+
+/**
  * The device's store. The vault unlocks before the first access, and again
  * after a failure, such as on a locked phone. The app has one JavaScript realm and one process, and each file call
  * is synchronous, so nothing comes between the read and the write of
@@ -45,7 +52,17 @@ export function deviceStore(vault: Vault): {
   };
   const write = (name: string, value: Uint8Array | null) => {
     open();
+    if (name === "account" && value !== null && readFile(ROOT_KEY_MARK) === undefined) {
+      writeFile(ROOT_KEY_MARK, new Uint8Array());
+    }
     writeFile(name, value ?? undefined);
+  };
+  const isStill = (name: string, expected: Uint8Array | null): boolean => {
+    const current = read(name);
+    const same =
+      current === null || expected === null ? current === expected : sameBytes(current, expected);
+    current?.fill(0);
+    return same;
   };
   return {
     secrets: {
@@ -53,14 +70,14 @@ export function deviceStore(vault: Vault): {
       set: async (name, value) => write(name, value),
       delete: async (name) => write(name, null),
       replace: async (name, expected, next) => {
-        const current = read(name);
-        const same =
-          current === null || expected === null
-            ? current === expected
-            : sameBytes(current, expected);
-        current?.fill(0);
+        const same = isStill(name, expected);
         if (same) write(name, next);
         return same;
+      },
+      forgetRootKey: async (expected) => {
+        if (!isStill("account", expected) || read(ROOT_KEY_MARK) === null) return;
+        vault.forgetRootKey();
+        write(ROOT_KEY_MARK, null);
       },
     },
     values: {

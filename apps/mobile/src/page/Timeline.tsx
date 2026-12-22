@@ -63,8 +63,8 @@ export type TimelineItem =
       readonly menu?: ReactElement;
     }
   /**
-   * A post with images: its text and image blocks in order, where the
-   * images that follow each other form one run.
+   * A post of more than text: its blocks in order, where the images that
+   * follow each other form one run.
    */
   | {
       readonly id: string;
@@ -79,10 +79,12 @@ export type TimelineItem =
   /** An entry that is not a post, such as an account in a list, drawn by the caller. */
   | { readonly id: string; readonly kind: "row"; readonly row: ReactElement };
 
-/** One block of a post with images, as the timeline lays it out. */
+/** One block of a post of more than text, as the timeline lays it out. */
 export type TimelineBlock =
   | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "images"; readonly images: readonly PostImage[] };
+  | { readonly kind: "images"; readonly images: readonly PostImage[] }
+  /** A part this version cannot show, with the sentence that says so. */
+  | { readonly kind: "unsupported"; readonly text: string };
 
 /** Where loading the list stands. */
 export type TimelineStatus =
@@ -190,13 +192,20 @@ const NearContext = createContext<Nearness>(new Nearness());
  */
 const NAME_LENGTH = 80;
 
-/** An entry's name for screen readers: its author and the start of its text, as far as it shows them. */
+/**
+ * An entry's name for screen readers: its author and the start of its text,
+ * as far as it shows them, and that a part of it cannot be shown.
+ */
 function nameOf(item: TimelineItem): string | undefined {
   switch (item.kind) {
     case "text":
       return named(item.byline?.name, item.text);
     case "post":
-      return named(item.byline?.name, item.blocks.find((block) => block.kind === "text")?.text);
+      return named(
+        item.byline?.name,
+        item.blocks.find((block) => block.kind === "text")?.text,
+        item.blocks.find((block) => block.kind === "unsupported")?.text,
+      );
     case "notice":
       return item.text;
     case "row":
@@ -204,8 +213,12 @@ function nameOf(item: TimelineItem): string | undefined {
   }
 }
 
-function named(author: string | undefined, text: string | undefined): string | undefined {
-  const parts = [author, text === undefined ? undefined : excerptOf(text, NAME_LENGTH)];
+function named(
+  author: string | undefined,
+  text: string | undefined,
+  missing?: string,
+): string | undefined {
+  const parts = [author, text === undefined ? undefined : excerptOf(text, NAME_LENGTH), missing];
   const name = parts.filter((part) => part !== undefined && part !== "").join(", ");
   return name === "" ? undefined : name;
 }
@@ -559,10 +572,10 @@ function PostHeader({
 }
 
 /**
- * A post with images, on one panel: the header and the text set in from
- * the panel's edge as on a text post, the images inset by `space.sm` with
- * corners that run parallel to the panel's. Its text is shown whole, in
- * body type.
+ * A post of more than text, on one panel: the header and the text set in
+ * from the panel's edge as on a text post, the images and the cards of
+ * parts this version cannot show inset by `space.sm` with corners that run
+ * parallel to the panel's. Its text is shown whole, in body type.
  */
 function PostEntry({
   item,
@@ -587,6 +600,22 @@ function PostEntry({
           return (
             <View key={key} style={{ paddingHorizontal: inner }}>
               <Text variant="body">{block.text}</Text>
+            </View>
+          );
+        }
+        if (block.kind === "unsupported") {
+          return (
+            <View
+              key={key}
+              style={{
+                paddingHorizontal: inner,
+                paddingVertical: theme.space.lg,
+                borderRadius: theme.radius.card,
+                borderWidth: theme.borderWidth.thin,
+                borderColor: theme.colors.panelHairline,
+              }}
+            >
+              <Text tone="muted">{block.text}</Text>
             </View>
           );
         }

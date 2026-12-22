@@ -230,20 +230,21 @@ export function photo(original: string, ratio = 4 / 5, altText = "A photo."): Po
   };
 }
 
-/** A post with text and images in this order. */
+/** A post with text, images and parts this version cannot show, in this order. */
 export function imagePost(
   id: string,
   author: string,
-  parts: readonly (string | PostImage)[],
+  parts: readonly (string | PostImage | { readonly kind: "unsupported" })[],
   publishedAt: number,
 ): Post {
   return {
     id,
     kind: "text",
     author,
-    parts: parts.map((part) =>
-      typeof part === "string" ? { kind: "text", text: part } : { kind: "image", image: part },
-    ),
+    parts: parts.map((part) => {
+      if (typeof part === "string") return { kind: "text", text: part };
+      return "kind" in part ? part : { kind: "image", image: part };
+    }),
     language: "en",
     publishedAt,
   };

@@ -15,11 +15,12 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 base64.workspace = true
+sha2 = { workspace = true, features = ["zeroize"] }
 ws-crypto.workspace = true
 ws-protocol.workspace = true
 ws-video.workspace = true
 zeroize.workspace = true
-# The native binding, for crates/ws-native alone (see its README).
+# The native binding, for crates/ws-native alone (see its lib.rs).
 uniffi = { workspace = true, optional = true }
 
 # The adapter for packages/crypto. Both crates are in the tree already,

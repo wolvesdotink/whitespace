@@ -86,7 +86,9 @@ export type PublicProfile = components["schemas"]["ProfileView"];
 export type PostPart =
   | { readonly kind: "text"; readonly text: string }
   /** An image, with what the signed manifest says of it and the hub's hints apart. */
-  | { readonly kind: "image"; readonly image: PostImage };
+  | { readonly kind: "image"; readonly image: PostImage }
+  /** One block, or several in a row, that this version cannot show (posts protocol section 8.2). */
+  | { readonly kind: "unsupported" };
 
 /** A post, after the client core verified it. `author` is the account id that signed it. */
 export type Post =
@@ -94,16 +96,14 @@ export type Post =
       readonly id: string;
       readonly kind: "text";
       readonly author: string;
-      /** Its text and image blocks, in order. */
+      /** All of its blocks, in order. */
       readonly parts: readonly PostPart[];
       readonly language: string | null;
       /** When the hub published it, in seconds since the Unix epoch. */
       readonly publishedAt: number;
     }
   /** A post that did not verify. The app shows that, and none of its content. */
-  | { readonly id: string; readonly kind: "unverified" }
-  /** A post that verified but has no text or image block, which the app cannot show yet. */
-  | { readonly id: string; readonly kind: "unsupported"; readonly author: string };
+  | { readonly id: string; readonly kind: "unverified" };
 
 export type PostsPage = {
   readonly posts: readonly Post[];
@@ -1118,7 +1118,8 @@ export class SessionController {
   /**
    * Signs this device out, as identity protocol section 9.2 says: the device
    * key signs a sign-out, the hub records it, and then the device deletes
-   * its key. The root key stays on the device.
+   * its key. If only the recovery phrase has the root key, the record goes
+   * with it and the welcome screen shows. Otherwise the root key stays.
    *
    * If the hub does not take the sign-out, the device stays signed in and
    * the screen shows why. A hub that answers 404 `unknown_account` or 410
@@ -1201,9 +1202,13 @@ export class SessionController {
         await this.#settle({ problem, resumePending: false });
         return;
       }
-      let marked: AccountRecord | null;
+      let marked: AccountRecord | "removed" | null;
       try {
         marked = await env.core.markSignedOut(env.store, record);
+        if (marked === "removed") {
+          env.progress.clear(state.account);
+          await forgetViewerState(env.store);
+        }
       } catch (error: unknown) {
         await this.#settle({ problem: problemOfThrown(error), resumePending: false });
         return;
@@ -1212,7 +1217,7 @@ export class SessionController {
       // another tab can have signed this account out, removed it and made
       // another one, whose onboarding step must stay. `markSignedOut` then
       // finds another record and returns `null`.
-      if (marked === null || marked.id !== state.record) {
+      if (marked === null || marked === "removed") {
         await this.#settle({ resumePending: false });
         return;
       }
@@ -1351,14 +1356,18 @@ export class SessionController {
       } finally {
         rootKey?.dispose();
       }
-      let marked: AccountRecord | null;
+      let marked: AccountRecord | "removed" | null;
       try {
         marked = await env.core.markSignedOut(env.store, record);
+        if (marked === "removed") {
+          env.progress.clear(state.account);
+          await forgetViewerState(env.store);
+        }
       } catch (error: unknown) {
         await this.#settle({ problem: problemOfThrown(error), resumePending: false });
         return;
       }
-      if (marked === null || marked.id !== state.record) {
+      if (marked === null || marked === "removed") {
         await this.#settle({ resumePending: false });
         return;
       }
@@ -1468,7 +1477,6 @@ export class SessionController {
       await this.#settle({ problem, resumePending: false });
       return;
     }
-    result.rootKey.dispose();
     result.session.dispose();
     // The step is stored before the record is finalized, so a restart
     // between the two still shows the recovery screen.
@@ -2694,15 +2702,12 @@ export class SessionController {
   ): Promise<ViewerState | null> {
     if (!(await stored())) return null;
     const made = crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
-    let rootKey: RootKey | null = null;
     try {
-      rootKey = await env.core.loadRootKey(crypto, env.store);
-      if (rootKey !== null) made.pinOwnRootKey(env.core.fromHex(account), rootKey.verifyingKey);
+      const rootKey = await env.core.loadRootPublicKey(crypto, env.store);
+      if (rootKey !== null) made.pinOwnRootKey(env.core.fromHex(account), rootKey);
     } catch (error: unknown) {
       made.dispose();
       throw error;
-    } finally {
-      rootKey?.dispose();
     }
     if (!live()) {
       made.dispose();
@@ -2819,13 +2824,8 @@ export class SessionController {
     viewer ??= crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
     const accountBytes = env.core.fromHex(account);
     if (viewer.pinnedRootKey(accountBytes) === null) {
-      let rootKey: RootKey | null = null;
-      try {
-        rootKey = await env.core.loadRootKey(crypto, env.store);
-        if (rootKey !== null) viewer.pinOwnRootKey(accountBytes, rootKey.verifyingKey);
-      } finally {
-        rootKey?.dispose();
-      }
+      const rootKey = await env.core.loadRootPublicKey(crypto, env.store);
+      if (rootKey !== null) viewer.pinOwnRootKey(accountBytes, rootKey);
     }
     this.#viewer = viewer;
     return viewer;
@@ -3037,35 +3037,35 @@ function verifyPage(
         ...(accountBytes !== undefined && { requestedAccount: accountBytes }),
       });
       const images = core.imagesOf(post, view.display_hints);
-      const parts = post.blocks.flatMap((block, index): PostPart[] => {
-        if (block.kind === "text" && block.text) return [{ kind: "text", text: block.text }];
-        if (block.kind !== "image") return [];
+      const parts = post.blocks.map((block, index): PostPart => {
+        if (block.kind === "text" && block.text !== null) return { kind: "text", text: block.text };
+        if (block.kind !== "image") return { kind: "unsupported" };
         const image = images.find((shown) => shown.block === index);
         // An image block of a verified post names its original and ratio.
         if (image === undefined) throw new Error("an image block without its manifest entry");
-        return [
-          {
-            kind: "image",
-            image: {
-              original: image.original,
-              size: image.size,
-              mediaType: image.mediaType,
-              locations: image.locations,
-              ratio: ratioOf(image.aspectRatio),
-              altText: image.altText ?? "",
-              hints: image.hub,
-              addresses,
-            },
+        // Section 10.2: an image of a type this version does not know.
+        if (image.mediaType === null) return { kind: "unsupported" };
+        return {
+          kind: "image",
+          image: {
+            original: image.original,
+            size: image.size,
+            mediaType: image.mediaType,
+            locations: image.locations,
+            ratio: ratioOf(image.aspectRatio),
+            altText: image.altText ?? "",
+            hints: image.hub,
+            addresses,
           },
-        ];
+        };
       });
-      const author = post.accountText;
-      if (parts.length === 0) return { id: post.postIdText, kind: "unsupported", author };
       return {
         id: post.postIdText,
         kind: "text",
-        author,
-        parts,
+        author: post.accountText,
+        parts: parts.filter(
+          (part, i) => part.kind !== "unsupported" || parts[i - 1]?.kind !== "unsupported",
+        ),
         language: post.language,
         publishedAt: post.publishedAt,
       };

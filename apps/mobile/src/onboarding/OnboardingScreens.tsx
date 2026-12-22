@@ -278,10 +278,10 @@ export function StoreFailed({
 }
 
 /**
- * What the person must know to keep the account. The identity protocol
- * leaves the recovery phrase open (section 18, question 3), so today the
- * account key lives only in this browser, and this screen says that once,
- * plainly, and asks the person to confirm it.
+ * What the person must know to keep the account. The app does not show the
+ * recovery phrase (identity protocol section 6.1) yet, so today the account
+ * key lives only in this browser, and this screen says that once, plainly,
+ * and asks the person to confirm it.
  */
 export function Recovery({
   storageKept,

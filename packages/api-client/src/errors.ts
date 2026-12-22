@@ -762,9 +762,15 @@ export const paymentProblemCodes = [
   "country_fixed",
   "not_started",
   "provider_unavailable",
+  "amount_too_small",
+  "cannot_receive",
+  "support_limit_reached",
+  "payment_id_taken",
+  "support_closed",
+  "payment_not_found",
 ] as const;
 
-/** A `code` of the payments module, for `/payments/onboarding...`. */
+/** A `code` of the payments module, for `/payments/onboarding...` and `/payments/support...`. */
 export type PaymentProblemCode = (typeof paymentProblemCodes)[number];
 
 /** Codes the messaging module returns: its own, those of `ws-mls`, those of a certificate. */

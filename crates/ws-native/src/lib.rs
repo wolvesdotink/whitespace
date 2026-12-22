@@ -34,8 +34,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use ws_crypto::SymmetricKey;
-use ws_ffi::{ClientError, ErrorCode, ExportRequest, PostDraft, RootKey, Session, SignedPost};
-use zeroize::Zeroizing;
+use ws_ffi::{
+    ClientError, ErrorCode, ExportRequest, PhraseFault, PostDraft, RootKey, Session, SignedPost,
+};
+use zeroize::{Zeroize, Zeroizing};
 
 uniffi::setup_scaffolding!();
 
@@ -171,6 +173,34 @@ pub fn seal_root_key(key: &RootKey) -> Result<Vec<u8>> {
 pub fn open_root_key(sealed: &[u8]) -> Result<Arc<RootKey>> {
     let stored = with_vault(|vault| open(&vault.root, ROOT_KEY, sealed))?;
     Ok(Arc::new(RootKey::restore(&stored)?))
+}
+
+/// What a text is as a recovery phrase: exactly one of the two is set. Not a
+/// `Result`, for the reason [`Failure`] gives.
+#[derive(uniffi::Record)]
+pub struct PhraseReading {
+    /// The root key of the phrase.
+    pub key: Option<Arc<RootKey>>,
+    /// Why the text is no phrase.
+    pub fault: Option<PhraseFault>,
+}
+
+/// [`RootKey::from_phrase`]. The buffer that held the phrase is wiped.
+#[uniffi::export]
+pub fn read_phrase(mut phrase: String) -> PhraseReading {
+    let reading = RootKey::from_phrase(&phrase);
+    phrase.zeroize();
+    PhraseReading {
+        fault: reading.as_ref().err().copied(),
+        key: reading.ok().map(Arc::new),
+    }
+}
+
+/// [`RootKey::phrase`] in ASCII. Bytes, so that JavaScript can wipe its copy;
+/// UniFFI frees the buffer they cross in without a wipe.
+#[uniffi::export]
+pub fn write_phrase(key: &RootKey) -> Vec<u8> {
+    key.phrase().as_bytes().to_vec()
 }
 
 /// The stored form of a session, sealed for this device.

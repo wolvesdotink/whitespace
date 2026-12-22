@@ -1968,6 +1968,182 @@ const FfiConverterTypeVerifiedStory = (() => {
     return new FFIConverter();
 })();
 
+
+// Enum: PhraseFault
+export enum PhraseFault_Tags {
+    WrongWord = "WrongWord",
+    WrongCount = "WrongCount",
+    WrongChecksum = "WrongChecksum"
+}
+/**
+ * Why a text is not a recovery phrase. It says where a wrong word stands
+ * and never what it was.
+ */
+export const PhraseFault = (() => {
+
+    type WrongWord__interface = {
+        tag: PhraseFault_Tags.WrongWord;
+        inner: 
+Readonly<{position: number}>
+    };
+    /**
+     * A word is not in the word list.
+     */
+    class WrongWord_ extends UniffiEnum implements WrongWord__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "PhraseFault";
+        readonly tag = PhraseFault_Tags.WrongWord;
+        readonly inner: 
+Readonly<{position: number}>;
+        constructor(
+inner: {position: number }) {
+            super("PhraseFault", "WrongWord");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {position: number }): WrongWord_ {
+            return new WrongWord_(inner);
+        }
+
+        static instanceOf(obj: any): obj is WrongWord_ {
+            return obj.tag === PhraseFault_Tags.WrongWord;
+        }
+
+    }
+
+    type WrongCount__interface = {
+        tag: PhraseFault_Tags.WrongCount
+    };
+    /**
+     * There are not 24 words. Those before the 25th are all in the list.
+     */
+    class WrongCount_ extends UniffiEnum implements WrongCount__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "PhraseFault";
+        readonly tag = PhraseFault_Tags.WrongCount;
+        constructor() {
+            super("PhraseFault", "WrongCount");
+        }
+
+        static new(): WrongCount_ {
+            return new WrongCount_();
+        }
+
+        static instanceOf(obj: any): obj is WrongCount_ {
+            return obj.tag === PhraseFault_Tags.WrongCount;
+        }
+
+    }
+
+    type WrongChecksum__interface = {
+        tag: PhraseFault_Tags.WrongChecksum
+    };
+    /**
+     * 24 words of the list whose checksum does not fit, so at least one
+     * is another word than the phrase has, or two are swapped.
+     */
+    class WrongChecksum_ extends UniffiEnum implements WrongChecksum__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "PhraseFault";
+        readonly tag = PhraseFault_Tags.WrongChecksum;
+        constructor() {
+            super("PhraseFault", "WrongChecksum");
+        }
+
+        static new(): WrongChecksum_ {
+            return new WrongChecksum_();
+        }
+
+        static instanceOf(obj: any): obj is WrongChecksum_ {
+            return obj.tag === PhraseFault_Tags.WrongChecksum;
+        }
+
+    }
+
+    function instanceOf(obj: any): obj is PhraseFault {
+        return obj[uniffiTypeNameSymbol] === "PhraseFault";
+    }
+
+    return Object.freeze({
+        instanceOf,
+  WrongWord: WrongWord_, 
+  WrongCount: WrongCount_, 
+  WrongChecksum: WrongChecksum_
+    });
+
+})();
+/**
+ * Why a text is not a recovery phrase. It says where a wrong word stands
+ * and never what it was.
+ */
+export type PhraseFault = InstanceType<
+    typeof PhraseFault['WrongWord' | 'WrongCount' | 'WrongChecksum']
+>;
+
+// FfiConverter for enum PhraseFault
+const FfiConverterTypePhraseFault = (() => {
+    type TypeName = PhraseFault;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            switch (c.readI32()) {
+                case 1: return new PhraseFault.WrongWord({position: FfiConverterUInt32.readFromCursor(c) });
+                case 2: return new PhraseFault.WrongCount();
+                case 3: return new PhraseFault.WrongChecksum();
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            switch (value.tag) {
+                case PhraseFault_Tags.WrongWord: {
+                    c.writeI32(1);
+                    const inner = value.inner;
+                    FfiConverterUInt32.writeIntoCursor(inner.position, c);
+                    return;
+                }
+                case PhraseFault_Tags.WrongCount: {
+                    c.writeI32(2);
+                    return;
+                }
+                case PhraseFault_Tags.WrongChecksum: {
+                    c.writeI32(3);
+                    return;
+                }
+                default:
+                    // Throwing from here means that PhraseFault_Tags hasn't matched an ordinal.
+                    throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        allocationSize(value: TypeName): number {
+            switch (value.tag) {
+                case PhraseFault_Tags.WrongWord: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterUInt32.allocationSize(inner.position);
+                    return size;
+                }
+                case PhraseFault_Tags.WrongCount: {
+                    return 4;
+                }
+                case PhraseFault_Tags.WrongChecksum: {
+                    return 4;
+                }
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+    }
+    return new FFIConverter();
+})();
+
 export type ClientErrorLike = ClientError;
 
 
@@ -2445,12 +2621,12 @@ export type RootKeyLike = RootKey;
  * no method that signs a request,
  * a post or a sign-out, so it cannot be used for one by mistake.
  *
- * The secret stays inside this handle. Only
- * [`export_for_device_storage`](Self::export_for_device_storage) gives
- * it out, in the stored form of this crate, for the platform's protected
- * storage. Where the root key should live, and how it reaches a second
- * device, is open (identity section 18, question 3); the
- * package README says what each platform can protect.
+ * The secret stays inside this handle. Two methods give it out:
+ * [`export_for_device_storage`](Self::export_for_device_storage), in the
+ * stored form of this crate, for the platform's protected storage, and
+ * [`phrase`](Self::phrase), for the person to write down. A device
+ * stores it only until the person confirmed the phrase (identity section
+ * 6.2); the package README says what each platform can protect.
  */
 export class RootKey extends UniffiAbstractObject {
 
@@ -4196,6 +4372,7 @@ export default Object.freeze({
     FfiConverterTypeErrorCode,
     FfiConverterTypeExportRequest,
     FfiConverterTypeObjectCheck,
+    FfiConverterTypePhraseFault,
     FfiConverterTypePostBlock,
     FfiConverterTypePostDraft,
     FfiConverterTypeRootKey,

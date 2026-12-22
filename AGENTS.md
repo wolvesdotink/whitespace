@@ -23,7 +23,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | `api/openapi.json` matches the code | test `bins/ws-api/tests/openapi.rs` |
 | The generated client matches `api/openapi.json` | test `packages/api-client/test/generated.test.ts` |
 | Every route has a rate limit class, or the hub does not start | `route_classes` in `bins/ws-api/src/rate_limit.rs`, test `a_route_without_a_class_stops_the_start` in `bins/ws-api/tests/rate_limit.rs` |
-| No `unsafe`, except the entry of `crates/ws-native` that Swift and Kotlin call | `unsafe_code = "forbid"` in `Cargo.toml`, `"deny"` in `crates/ws-native/Cargo.toml` |
+| No hand-written `unsafe`, except in `crates/ws-native`: the entry that Swift and Kotlin call, and the example that the tests load | `unsafe_code = "forbid"` in `Cargo.toml`, `"deny"` in `crates/ws-native/Cargo.toml` |
 | The native client core behaves as the WebAssembly one, and the generated bindings fit the library | CI job `client-e2e`: `pnpm --filter @whitespace/crypto test:native` |
 | Licences, advisories, sources of dependencies | `deny.toml`, CI job `deny` |
 | No secrets in the history | CI job `secrets` (trufflehog) |

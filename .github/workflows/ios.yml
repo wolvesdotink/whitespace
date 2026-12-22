@@ -26,8 +26,8 @@ on:
       - "!packages/*/src/**"
       - "!packages/*/test/**"
       - "!packages/i18n/messages/**"
-      - "!**/*.md"
       - crates/**
+      - "!**/*.md"
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
@@ -45,8 +45,8 @@ on:
       - "!packages/*/src/**"
       - "!packages/*/test/**"
       - "!packages/i18n/messages/**"
-      - "!**/*.md"
       - crates/**
+      - "!**/*.md"
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml

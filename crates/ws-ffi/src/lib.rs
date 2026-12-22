@@ -29,7 +29,8 @@
 //! The binding interface uses byte slices, strings, integers, options,
 //! booleans, collections, handles and plain records. Errors are a [`ClientError`] that carries one [`ErrorCode`] out
 //! of a closed set and nothing else, but for a clean copy, which has a set of
-//! its own, [`CopyRefusal`]. There is no async code, no I/O and no
+//! its own, [`CopyRefusal`], and a recovery phrase, whose [`PhraseFault`]
+//! also says where a wrong word stands. There is no async code, no I/O and no
 //! global state: the caller passes the time and stores the bytes, and holds
 //! the files of a clean copy as a [`CopyHost`]. The only
 //! outside resource is the platform's secure random source, which
@@ -41,7 +42,8 @@
 //! A private key never leaves its handle except through an
 //! `export_for_device_storage` method, which returns it in a stored form
 //! with a kind tag (see `stored.rs`), so a root key, a session and a staff
-//! key cannot be loaded as one another. Handles print only public data through `Debug`,
+//! key cannot be loaded as one another, and through [`RootKey::phrase`],
+//! the root key as the words a person writes down. Handles print only public data through `Debug`,
 //! and no error carries an argument. Dropping a signing key wipes its
 //! owned seed and expanded key; temporary copies can remain. The package README of `packages/crypto` says what
 //! each platform can and cannot protect.
@@ -74,6 +76,7 @@ mod encoding;
 mod error;
 mod export;
 mod media;
+mod phrase;
 mod root;
 mod session;
 mod staff;
@@ -90,6 +93,7 @@ pub use media::{
     ObjectCheck, PostDraft, check_post_draft, hub_accepts_media_type, media_type_code,
     media_type_mime,
 };
+pub use phrase::PhraseFault;
 pub use root::RootKey;
 pub use session::Session;
 pub use staff::StaffKey;
