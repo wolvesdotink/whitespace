@@ -4,51 +4,13 @@
 mod common;
 
 use axum::http::StatusCode;
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::Reply;
-use common::devices::{Device, Setup, hex, request};
-use common::staff::{enrolled_owner, staff_call};
+use common::devices::Device;
+use common::reports::{Site, id, removal, reversed, text};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use ws_api::config::{Limits, RateLimits};
-use ws_core::{Dispatcher, DispatcherConfig};
-use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::identity::AccountDeletion;
-
-/// A hub with a moderator, the owner of a profile and a reporter.
-struct Site {
-    setup: Setup,
-    moderator: SigningKey,
-    moderator_id: String,
-    owner: Device,
-    reporter: Device,
-}
-
 impl Site {
-    async fn start(pool: PgPool) -> Self {
-        let limits = Limits {
-            rate: RateLimits::off(),
-            ..Limits::default()
-        };
-        let setup = Setup::start_with(pool, limits).await;
-        let moderator =
-            SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
-        Self {
-            moderator_id: enrolled_owner(&setup, &moderator).await,
-            owner: setup.device().await,
-            reporter: setup.device().await,
-            setup,
-            moderator,
-        }
-    }
-
-    async fn send(&self, device: &Device, method: &str, path: &str, body: &Value) -> Reply {
-        let request = self.setup.signed(device, method, path, &body.to_string());
-        self.setup.send(request).await
-    }
-
     async fn save(&self, device: &Device, words: &Value) -> Reply {
         self.send(device, "PUT", "/profiles/me", words).await
     }
@@ -60,67 +22,21 @@ impl Site {
     }
 
     async fn report(&self, by: &Device, account: &str) -> Reply {
-        let body = json!({"account": account, "category": "harassment", "ground": "guideline",
-                          "explanation": "The name mocks my brother."});
-        self.send(by, "POST", "/moderation/reports", &body).await
+        self.report_of(by, json!({"account": account})).await
     }
 
     /// Reports the owner's profile. Returns the id of the newest open case.
     async fn case(&self) -> String {
-        let reply = self.report(&self.reporter, &id(&self.owner)).await;
-        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
-        let cases = self.staff("GET", "/moderation/cases", None).await["cases"].clone();
-        let last = cases.as_array().and_then(|cases| cases.last());
-        let case = last.unwrap_or_else(|| panic!("no open case"));
-        assert_eq!(
-            case["content"],
-            json!({"kind": "profile", "author": id(&self.owner)})
-        );
-        text(&case["case_id"])
+        let reported = json!({"account": id(&self.owner)});
+        let content = json!({"kind": "profile", "author": id(&self.owner)});
+        self.case_of(reported, content).await
     }
 
-    async fn try_staff(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<Value>,
-    ) -> (StatusCode, Value) {
-        let by = (&self.moderator, self.moderator_id.as_str());
-        staff_call(&self.setup, by, method, path, body).await
-    }
-
-    async fn staff(&self, method: &str, path: &str, body: Option<Value>) -> Value {
-        let (status, answer) = self.try_staff(method, path, body).await;
-        assert!(status.is_success(), "{path}: {status} {answer}");
-        answer
-    }
-
-    async fn decide(&self, case_id: &str, decision: Value) -> Value {
-        let path = format!("/moderation/cases/{case_id}/decision");
-        let decided = self.staff("POST", &path, Some(decision)).await;
+    /// Decides the case. Returns the fields that the decision withheld.
+    async fn withholds(&self, case_id: &str, decision: Value) -> Value {
+        let decided = self.decide(case_id, decision).await;
         assert_eq!(decided["withheld"], !decided["withheld_fields"].is_null());
         decided["withheld_fields"].clone()
-    }
-
-    /// Contests the decision `of` names as `device`, and lets the moderator
-    /// reverse it with `removal`.
-    async fn reverse(&self, device: &Device, mut of: Value, removal: Option<Value>) -> Value {
-        of["explanation"] = json!("It is my brother's name.");
-        let lodged = self
-            .send(device, "POST", "/moderation/complaints", &of)
-            .await;
-        assert_eq!(lodged.status, StatusCode::CREATED, "{:?}", lodged.body);
-        let complaint = text(&lodged.json()["complaint_id"]);
-        let path = format!("/moderation/complaints/{complaint}/decision");
-        let mut answer = json!({"outcome": "reversed", "reasons": "The complaint is right."});
-        if let Some(removal) = removal {
-            answer["removal"] = removal;
-            answer["removal"]["fields"] = json!([]);
-            let (_, refused) = self.try_staff("POST", &path, Some(answer.clone())).await;
-            assert_eq!(refused["pointer"], "/removal/fields", "{refused}");
-            answer["removal"]["fields"] = json!(["handle"]);
-        }
-        self.staff("POST", &path, Some(answer)).await
     }
 
     /// What the case serves its moderator: the state, the reported words
@@ -156,56 +72,14 @@ impl Site {
         }
         found
     }
-
-    async fn own(&self, device: &Device, path: &str) -> Value {
-        self.setup.call(device, "GET", path).await.json()
-    }
-
-    async fn export(&self, device: &Device) -> String {
-        let (_, bundle) = self.setup.export(device).await;
-        String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned()
-    }
-
-    async fn run_outbox(&self) {
-        let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
-        let state = ws_app::handler_state(self.setup.state.pool().clone());
-        Dispatcher::new(state, &registry, DispatcherConfig::default())
-            .unwrap_or_else(|err| panic!("{err}"))
-            .run_until_idle()
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-    }
-
-    async fn delete_account(&self, device: &Device) {
-        let deletion = AccountDeletion::new(device.account, self.setup.audience, self.setup.now())
-            .sign(&device.root)
-            .unwrap_or_else(|err| panic!("{err}"));
-        let body = json!({ "deletion": URL_SAFE_NO_PAD.encode(deletion.as_bytes()) }).to_string();
-        let path = format!("/identity/accounts/{}/deletion", id(device));
-        let reply = self.setup.send(request("POST", &path, body, None)).await;
-        assert!(reply.status.is_success(), "{:?}", reply.body);
-    }
-}
-
-fn id(device: &Device) -> String {
-    hex(device.account.as_bytes())
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_owned()
 }
 
 fn words(handle: &str, bio: Option<&str>) -> Value {
     json!({"handle": handle, "display_name": "Moss Eater", "bio": bio})
 }
 
-fn removal() -> Value {
-    json!({"ground": "guideline", "rule": "harassment", "explanation": "The name mocks a person."})
-}
-
 fn removed(fields: &[&str]) -> Value {
-    let mut decision = removal();
-    decision["outcome"] = json!("removed");
+    let mut decision = common::reports::removed();
     decision["fields"] = json!(fields);
     decision
 }
@@ -236,7 +110,10 @@ async fn a_case_is_about_the_words_of_its_first_report(pool: PgPool) {
 
     // A removal of words the profile no longer has withholds nothing. Its
     // owner reads that, and can complain.
-    assert_eq!(site.decide(&changed, removed(&["bio"])).await, Value::Null);
+    assert_eq!(
+        site.withholds(&changed, removed(&["bio"])).await,
+        Value::Null
+    );
     assert_eq!(site.shown(&first).await, vec![first.clone(); 4]);
     let statements = site.own(&site.owner, "/moderation/statements").await;
     let statement = &statements["profile_statements"][0];
@@ -256,9 +133,9 @@ async fn a_case_is_about_the_words_of_its_first_report(pool: PgPool) {
     let again = site.case().await;
     site.owner_says(&first).await;
     let both = removed(&["bio", "handle"]);
-    assert_eq!(site.decide(&again, both).await, json!(["handle"]));
+    assert_eq!(site.withholds(&again, both).await, json!(["handle"]));
     let handle = removed(&["handle"]);
-    assert_eq!(site.decide(&case_id, handle).await, json!(["handle"]));
+    assert_eq!(site.withholds(&case_id, handle).await, json!(["handle"]));
     site.reverse(&site.owner, json!({"case_id": again}), None)
         .await;
     assert_eq!(site.shown(&first).await, Vec::<Value>::new());
@@ -287,7 +164,7 @@ async fn a_removed_profile_is_shown_to_its_owner_alone_until_they_take_another_h
     let (status, refused) = site.try_staff("POST", &path, Some(delisting)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     let handle = removed(&["handle"]);
-    assert_eq!(site.decide(&case_id, handle).await, json!(["handle"]));
+    assert_eq!(site.withholds(&case_id, handle).await, json!(["handle"]));
 
     assert_eq!(site.shown(&reported).await, Vec::<Value>::new());
     assert_eq!(
@@ -391,7 +268,14 @@ async fn a_reversal_shows_the_removed_words_only_while_the_owner_saved_no_others
     let of = json!({"report_id": report["report_id"]});
     let name = site.case().await;
     site.decide(&name, removed(&["display_name"])).await;
-    let reversed = site.reverse(&site.reporter, of, Some(removal())).await;
+    let path = site.contest(&site.reporter, of).await;
+    let mut with = removal();
+    with["fields"] = json!([]);
+    let without_field = Some(reversed(Some(with.clone())));
+    let (_, refused) = site.try_staff("POST", &path, without_field).await;
+    assert_eq!(refused["pointer"], "/removal/fields", "{refused}");
+    with["fields"] = json!(["handle"]);
+    let reversed = site.staff("POST", &path, Some(reversed(Some(with)))).await;
     assert_eq!(site.shown(&first).await, Vec::<Value>::new());
     let of = json!({"case_id": reversed["removal_case_id"]});
     site.reverse(&site.owner, of, None).await;
@@ -401,7 +285,7 @@ async fn a_reversal_shows_the_removed_words_only_while_the_owner_saved_no_others
 
     let case_id = site.case().await;
     let handle = removed(&["handle"]);
-    assert_eq!(site.decide(&case_id, handle).await, json!(["handle"]));
+    assert_eq!(site.withholds(&case_id, handle).await, json!(["handle"]));
     let other = words("fern.eater", None);
     site.owner_says(&other).await;
     site.reverse(&site.owner, json!({"case_id": case_id}), None)
@@ -423,7 +307,7 @@ async fn a_reversal_shows_the_removed_words_only_while_the_owner_saved_no_others
     let case_id = site.case().await;
     let both = removed(&["bio", "display_name", "bio"]);
     let withheld = json!(["display_name", "bio"]);
-    assert_eq!(site.decide(&case_id, both).await, withheld);
+    assert_eq!(site.withholds(&case_id, both).await, withheld);
     let bare = json!({"handle": "fern.eater", "display_name": "fern.eater", "bio": null});
     assert_eq!(site.shown(&other).await, vec![bare; 3]);
     let log = site.staff("GET", "/staff/log", None).await;
