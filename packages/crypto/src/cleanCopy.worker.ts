@@ -62,18 +62,18 @@ function write(job: CopyJob, copy: FileSystemSyncAccessHandle): CopyFacts | Vide
   const { source, maxDurationSecs } = job;
   const reader = new FileReaderSync();
   let written = 0;
+  let share = 0;
   const host: glue.CopyHost = {
     sourceLength: source.size,
     readSource(offset, length) {
-      // The first half of the work is the walk over the source.
-      if (written === 0) answer({ kind: "progress", share: offset / source.size / 2 });
+      // The parser goes through the source twice and writes the second time.
+      share = Math.max(share, (written === 0 ? 0 : 0.5) + offset / source.size / 2);
+      answer({ kind: "progress", share });
       return new Uint8Array(reader.readAsArrayBuffer(source.slice(offset, offset + length)));
     },
     writeCopy(piece) {
       if (copy.write(piece, { at: written }) !== piece.length) throw new Error("not written");
       written += piece.length;
-      // A copy is hardly ever larger than its source.
-      answer({ kind: "progress", share: Math.min(1, 0.5 + written / source.size / 2) });
     },
   };
   if (maxDurationSecs === null) return factsOf(glue.cleanSound(host));

@@ -83,6 +83,7 @@ async function run<Facts extends CopyFacts>(
           onProgress?.(data.share);
           break;
         case "copied":
+          onProgress?.(1);
           resolve({ kind: "copied", copy: { ...data.facts, file: data.file, release } });
           break;
         case "refused":

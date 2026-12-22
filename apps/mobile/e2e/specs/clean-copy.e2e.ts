@@ -71,7 +71,7 @@ function copy(page: Page, way: Way) {
       facts,
       right: crypto.contentIdText(bytes) === facts.contentId && bytes.length === facts.size,
       named: new TextDecoder("latin1").decode(bytes).includes("udta"),
-      progress: shares.every((share, i) => share >= (shares[i - 1] ?? 0)) && shares.at(-1),
+      progress: shares.every((share, i) => share >= (shares[i - 1] ?? 0)) && (shares.at(-1) ?? 0),
       during,
       left: await copies(),
     };
@@ -86,7 +86,7 @@ test("a picked video becomes a clean copy on the disk, or says why not", async (
   const pick = (path: string) => page.setInputFiles("input", path);
 
   await pick(join(FIXTURES, "with_udta.mp4"));
-  const done = { right: true, named: false, progress: expect.any(Number), during: 1, left: [] };
+  const done = { right: true, named: false, progress: 1, during: 1, left: [] };
   const picture = { width: 320, height: 240, hasSound: true };
   expect(await copy(page, "video")).toMatchObject({ ...done, facts: picture });
   const sound = await copy(page, "sound");
@@ -103,6 +103,8 @@ test("a picked video becomes a clean copy on the disk, or says why not", async (
     const recording = join(folder, "recording.mp4");
     copyFileSync(join(FIXTURES, "good.mp4"), recording);
     await pick(recording);
+    // Chromium looks at a picked file when the page first asks for its size.
+    await page.locator("input").evaluate((input: HTMLInputElement) => input.files?.[0]?.size);
     writeFileSync(recording, "another recording");
     expect(await copy(page, "video")).toEqual(refused("unreadable"));
   } finally {
