@@ -8,6 +8,7 @@ import { type TextInput, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { AdvertisingChoice } from "../compose/AdvertisingChoice";
 import { refusalText, WaitingStatus } from "../compose/ComposeScreen";
 import { LanguageChoice } from "../compose/LanguageChoice";
 import { altRoomOf, deviceLanguages, roomOf } from "../compose/rules";
@@ -232,6 +233,12 @@ export function StoryWriter({
           why={intl.formatMessage({ id: "storyWriter.languageWhy" })}
           onChoose={(choice) => storyDraft.setLanguage(choice)}
         />
+        <AdvertisingChoice
+          words="storyWriter"
+          checked={draft.paidPartnership}
+          editable={!sending}
+          onChange={(paid) => storyDraft.setPaidPartnership(paid)}
+        />
         {(photo !== null || kit !== undefined) && (
           <View style={{ gap: theme.space.sm }}>
             <View style={{ flexDirection: "row" }}>
@@ -267,6 +274,7 @@ export function StoryWriter({
                   image: { ...preview.image, altText: constructText(draft.altText) },
                 }
           }
+          paidPartnership={draft.paidPartnership}
           caption={intl.formatMessage({ id: "storyWriter.previewCaption" })}
           label={intl.formatMessage({ id: "storyWriter.preview" })}
           testID="story-preview"
