@@ -57,7 +57,6 @@ impl CheckResult {
 fn e(exp: &str, got: &str) -> String {
     format!("expected {exp}, got {got}")
 }
-
 fn grant(
     key: &SigningKey,
     prov: ProviderId,
@@ -110,7 +109,6 @@ async fn upload(c: &Client, g: &[u8], bytes: &[u8]) -> Result<Response, String> 
     )
     .await
 }
-
 fn problem(r: &Response, status: u16, code: &str, obj: bool, head: bool) -> Result<(), String> {
     if r.status.as_u16() != status {
         return Err(e(&status.to_string(), &r.status.to_string()));
@@ -157,8 +155,6 @@ fn problem(r: &Response, status: u16, code: &str, obj: bool, head: bool) -> Resu
     Ok(())
 }
 
-/// The media type of `Content-Type`, compared without case and without its
-/// parameters, which RFC 9110 section 8.3.1 allows on any media type.
 fn media_type(r: &Response, exp: &str) -> Result<(), String> {
     let want = format!("content-type: {exp}");
     match r.header("content-type") {
@@ -175,7 +171,6 @@ fn media_type(r: &Response, exp: &str) -> Result<(), String> {
         None => Err(e(&want, "content-type: missing")),
     }
 }
-
 fn hdr_ci(r: &Response, n: &str, exp: &str) -> Result<(), String> {
     match r.header(n) {
         Some(v) if v.eq_ignore_ascii_case(exp) => Ok(()),
@@ -183,7 +178,6 @@ fn hdr_ci(r: &Response, n: &str, exp: &str) -> Result<(), String> {
         None => Err(e(&format!("{n}: {exp}"), &format!("{n}: missing"))),
     }
 }
-
 fn hdr(r: &Response, n: &str, exp: &str) -> Result<(), String> {
     match r.header(n) {
         Some(v) if v == exp => Ok(()),
@@ -192,18 +186,12 @@ fn hdr(r: &Response, n: &str, exp: &str) -> Result<(), String> {
     }
 }
 
-fn has_token(header: &str, token: &str) -> bool {
-    header
-        .split(',')
-        .any(|t| t.trim().eq_ignore_ascii_case(token))
-}
-
 fn need_tokens(r: &Response, h: &str, tokens: &[&str]) -> Result<(), String> {
     let v = r
         .header(h)
         .ok_or_else(|| e(&format!("{h} present"), "missing"))?;
     for t in tokens {
-        if !has_token(v, t) {
+        if !v.split(',').any(|p| p.trim().eq_ignore_ascii_case(t)) {
             return Err(e(&format!("{h} includes {t}"), &format!("{h}: {v}")));
         }
     }
@@ -223,7 +211,6 @@ fn obj_headers(r: &Response, len: usize, id: ContentId) -> Result<(), String> {
     hdr(r, "cross-origin-resource-policy", "cross-origin")
 }
 
-/// The headers of section 3.4 on every answer of the object endpoint.
 fn obj_cors(r: &Response) -> Result<(), String> {
     hdr(r, "access-control-allow-origin", "*")?;
     need_tokens(
@@ -233,13 +220,11 @@ fn obj_cors(r: &Response) -> Result<(), String> {
     )
 }
 
-/// The headers of section 3.4 on every answer of the upload endpoint.
 fn upload_cors(r: &Response) -> Result<(), String> {
     hdr(r, "access-control-allow-origin", "*")?;
     need_tokens(r, "access-control-expose-headers", &["Retry-After"])
 }
 
-/// A 206 answer that holds `range` of the object, with the headers of section 8.3.
 fn part(
     r: &Response,
     bytes: &[u8],
@@ -266,8 +251,6 @@ fn part(
     obj_headers(r, want.len(), id)
 }
 
-/// The methods of `Access-Control-Allow-Methods`. A method is case-sensitive
-/// (RFC 9110 section 9.1).
 fn need_methods(r: &Response, methods: &[&str]) -> Result<(), String> {
     let h = "access-control-allow-methods";
     let v = r
@@ -298,7 +281,6 @@ fn rpt(out: &mut Vec<CheckResult>, n: &str, s: &str, r: Result<(), String>) {
     });
 }
 
-/// Runs every check.
 pub(crate) async fn run_all(c: &Client, keys: &SuiteKeys<'_>, now: UnixTime) -> Vec<CheckResult> {
     let mut out = Vec::new();
     rpt(

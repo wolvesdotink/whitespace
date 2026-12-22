@@ -106,7 +106,14 @@ async fn main() -> ExitCode {
         i = i.saturating_add(1);
     }
 
-    let seed_env = std::env::var("WS_CONFORMANCE_SEED").ok();
+    let seed_env = match std::env::var("WS_CONFORMANCE_SEED") {
+        Ok(v) => Some(v),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            eprintln!("WS_CONFORMANCE_SEED is not valid Unicode");
+            return ExitCode::from(2);
+        }
+    };
     let key = match signing_key(seed_env.as_deref()) {
         Ok(k) => k,
         Err(e) => {
@@ -127,19 +134,6 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-
-    if let Err(e) = ws_protocol::check_base_url(base_url.as_bytes()) {
-        eprintln!("bad base URL: {e}");
-        return ExitCode::from(2);
-    }
-
-    if base_url.starts_with("https://") {
-        eprintln!(
-            "the suite speaks plain HTTP only, for a provider under test \
-             on a local address or behind a tunnel"
-        );
-        return ExitCode::from(2);
-    }
 
     if seed_env.is_none() {
         println!(

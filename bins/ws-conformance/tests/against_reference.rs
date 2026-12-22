@@ -38,13 +38,7 @@ impl Drop for TempDir {
     }
 }
 
-fn now_secs() -> u64 {
-    // check-allow(test-clock): the provider's ManualClock must start near the system time
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-}
+const NOW: UnixTime = UnixTime::from_secs(1_700_000_000);
 
 async fn start_provider(
     pool: PgPool,
@@ -52,7 +46,7 @@ async fn start_provider(
 ) -> (String, TempDir, tokio::sync::oneshot::Sender<()>) {
     let dir = TempDir::new();
     let pid = ProviderId::from_bytes([7; 32]);
-    let clock = ManualClock::new(UnixTime::from_secs(now_secs()));
+    let clock = ManualClock::new(NOW);
     PgStateStore::new(pool.clone()).migrate().await.unwrap();
     let backend = FsBackend::open(&dir.0).await.unwrap();
     let prov = Provider::with_options(
@@ -101,8 +95,7 @@ async fn start_provider(
 async fn the_reference_provider_passes(pool: PgPool) {
     let key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
     let (url, _d, _s) = start_provider(pool, &key).await;
-    let now = UnixTime::from_secs(now_secs());
-    let results = ws_conformance::run(&url, &key, now).await.unwrap();
+    let results = ws_conformance::run(&url, &key, NOW).await.unwrap();
     let failed: Vec<_> = results
         .iter()
         .filter_map(|r| match &r.outcome {
@@ -127,7 +120,7 @@ type Alter = Box<
             StatusCode,
             &hyper::HeaderMap,
             Vec<u8>,
-        ) -> Option<(StatusCode, hyper::HeaderMap, Vec<u8>)>
+        ) -> Option<(StatusCode, hyper::HeaderMap, Option<Vec<u8>>)>
         + Send
         + Sync,
 >;
@@ -143,30 +136,33 @@ fn proxy_alter(fault: &str) -> Alter {
             {
                 *b = 2;
             }
-            Some((st, hdrs.clone(), body))
+            Some((st, hdrs.clone(), Some(body)))
         }),
         "lease-wrong-id" => Box::new(|_, path, st, hdrs, mut body| {
             if path != "/v1/leases" || st != StatusCode::OK {
                 return None;
             }
-            if let Some(b) = body.get_mut(7) {
+            if let Some(b) = body.get_mut(8) {
                 *b ^= 0xff;
             }
-            Some((st, hdrs.clone(), body))
+            Some((st, hdrs.clone(), Some(body)))
         }),
         "no-ct-download" => Box::new(|method, path, st, hdrs, body| {
-            if !path.starts_with("/v1/objects/") || st != StatusCode::OK || *method != Method::GET {
+            if !path.starts_with("/v1/objects/")
+                || st != StatusCode::OK
+                || (*method != Method::GET && *method != Method::HEAD)
+            {
                 return None;
             }
             let mut h = hdrs.clone();
             h.remove(hyper::header::CONTENT_TYPE);
-            Some((st, h, body))
+            Some((st, h, Some(body)))
         }),
         "preflight-200" => Box::new(|method, path, _, hdrs, _| {
             if *method != Method::OPTIONS || path != "/v1/uploads" {
                 return None;
             }
-            Some((StatusCode::OK, hdrs.clone(), vec![]))
+            Some((StatusCode::OK, hdrs.clone(), Some(vec![])))
         }),
         "refusal-text" => {
             let done = std::sync::atomic::AtomicBool::new(false);
@@ -179,7 +175,7 @@ fn proxy_alter(fault: &str) -> Alter {
                 }
                 let mut h = hdrs.clone();
                 h.insert(hyper::header::CONTENT_TYPE, "text/plain".parse().unwrap());
-                Some((st, h, body))
+                Some((st, h, Some(body)))
             })
         }
         "no-cc-404" => Box::new(|_, _, st, hdrs, body| {
@@ -188,20 +184,24 @@ fn proxy_alter(fault: &str) -> Alter {
             }
             let mut h = hdrs.clone();
             h.remove(hyper::header::CACHE_CONTROL);
-            Some((st, h, body))
+            Some((st, h, Some(body)))
         }),
-        "expired-ok" => Box::new(|_, path, st, hdrs, body| {
+        "expired-ok" => Box::new(|_, path, st, _, body| {
             if path != "/v1/uploads" || st != StatusCode::FORBIDDEN {
                 return None;
             }
-            let code = serde_json::from_slice::<serde_json::Value>(&body)
+            let is_expired = serde_json::from_slice::<serde_json::Value>(&body)
                 .ok()
                 .and_then(|v| v.get("code")?.as_str().map(|s| s == "expired"))
                 .unwrap_or(false);
-            if !code {
+            if !is_expired {
                 return None;
             }
-            Some((StatusCode::NO_CONTENT, hdrs.clone(), vec![]))
+            Some((
+                StatusCode::NO_CONTENT,
+                hyper::HeaderMap::new(),
+                Some(vec![]),
+            ))
         }),
         "pass-repeated" => Box::new(|method, path, st, hdrs, _| {
             if !path.starts_with("/v1/objects/")
@@ -211,11 +211,16 @@ fn proxy_alter(fault: &str) -> Alter {
                 return None;
             }
             let mut h = hdrs.clone();
+            h.remove("access-control-expose-headers");
             h.append(
                 "access-control-expose-headers",
-                "Retry-After".parse().unwrap(),
+                "Content-Range, Accept-Ranges".parse().unwrap(),
             );
-            Some((st, h, vec![]))
+            h.append(
+                "access-control-expose-headers",
+                "ETag, Retry-After".parse().unwrap(),
+            );
+            Some((st, h, None))
         }),
         "pass-upper" => Box::new(|method, path, st, hdrs, _| {
             if !path.starts_with("/v1/objects/")
@@ -229,7 +234,54 @@ fn proxy_alter(fault: &str) -> Alter {
             h.insert("accept-ranges", "BYTES".parse().unwrap());
             h.insert("x-content-type-options", "NOSNIFF".parse().unwrap());
             h.insert(hyper::header::CONTENT_TYPE, "IMAGE/JPEG".parse().unwrap());
-            Some((st, h, vec![]))
+            Some((st, h, None))
+        }),
+        "pass-problem-charset" => Box::new(|_, path, st, hdrs, body| {
+            if st.as_u16() < 400 || path == "/provider" || path == "/v1/leases" {
+                return None;
+            }
+            let ct = hdrs.get(hyper::header::CONTENT_TYPE)?;
+            if !ct.to_str().ok()?.starts_with("application/problem+json") {
+                return None;
+            }
+            let mut h = hdrs.clone();
+            h.insert(
+                hyper::header::CONTENT_TYPE,
+                "application/problem+json; charset=utf-8".parse().unwrap(),
+            );
+            Some((st, h, Some(body)))
+        }),
+        "no-cc-206" => Box::new(|_, path, st, hdrs, body| {
+            if !path.starts_with("/v1/objects/") || st != StatusCode::PARTIAL_CONTENT {
+                return None;
+            }
+            let mut h = hdrs.clone();
+            h.remove(hyper::header::CACHE_CONTROL);
+            Some((st, h, Some(body)))
+        }),
+        "no-cors-upload-2nd" => {
+            let count = std::sync::atomic::AtomicU32::new(0);
+            Box::new(move |method, path, st, hdrs, body| {
+                if path != "/v1/uploads" || st != StatusCode::NO_CONTENT || *method != Method::POST
+                {
+                    return None;
+                }
+                let n = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if n < 1 {
+                    return None;
+                }
+                let mut h = hdrs.clone();
+                h.remove(hyper::header::ACCESS_CONTROL_ALLOW_ORIGIN);
+                Some((st, h, Some(body)))
+            })
+        }
+        "no-cc-304" => Box::new(|_, path, st, hdrs, body| {
+            if !path.starts_with("/v1/objects/") || st != StatusCode::NOT_MODIFIED {
+                return None;
+            }
+            let mut h = hdrs.clone();
+            h.remove(hyper::header::CACHE_CONTROL);
+            Some((st, h, Some(body)))
         }),
         _ => Box::new(|_, _, _, _, _| None),
     }
@@ -297,11 +349,7 @@ async fn forward(
     if let Some((new_st, new_hdrs, new_body)) =
         alter(&parts.method, parts.uri.path(), st, &hdrs, rbody.clone())
     {
-        let use_body = if new_body.is_empty() && !rbody.is_empty() {
-            rbody
-        } else {
-            new_body
-        };
+        let use_body = new_body.unwrap_or(rbody);
         let mut resp = Response::new(Full::new(Bytes::from(use_body)));
         *resp.status_mut() = new_st;
         *resp.headers_mut() = new_hdrs;
@@ -320,49 +368,51 @@ async fn forward(
 async fn faults_fail_the_right_checks(pool: PgPool) {
     let key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
     let (url, _d, _s) = start_provider(pool, &key).await;
-    let now = UnixTime::from_secs(now_secs());
-    let cases: &[(&str, &str)] = &[
-        ("lease-absent", "lease batch for uploaded object"),
-        ("lease-wrong-id", "lease batch for uploaded object"),
-        ("no-ct-download", "download headers"),
-        ("preflight-200", "CORS preflight on upload"),
-        ("refusal-text", "upload refused: wrong signer"),
-        ("no-cc-404", "not found: never uploaded"),
-        ("expired-ok", "upload refused: expired grant"),
-        ("pass-repeated", ""),
-        ("pass-upper", ""),
-    ];
-    let cascades: &[(&str, &str)] = &[
-        ("no-ct-download", "HEAD gives the headers of the GET"),
-        ("no-cc-404", "malformed content id in path"),
+    let cases: &[(&str, &[&str])] = &[
+        ("lease-absent", &["lease batch for uploaded object"]),
+        (
+            "lease-wrong-id",
+            &[
+                "lease batch for uploaded object",
+                "lease batch for absent object",
+            ],
+        ),
+        ("no-ct-download", &["download headers"]),
+        ("preflight-200", &["CORS preflight on upload"]),
+        ("refusal-text", &["upload refused: wrong signer"]),
+        ("no-cc-404", &["not found: never uploaded"]),
+        ("expired-ok", &["upload refused: expired grant"]),
+        ("pass-problem-charset", &[]),
+        (
+            "no-cc-206",
+            &[
+                "range: bytes=first-last",
+                "range: bytes=first-",
+                "range: suffix bytes=-N",
+            ],
+        ),
+        (
+            "no-cors-upload-2nd",
+            &["second upload of the same bytes converges"],
+        ),
+        ("no-cc-304", &["conditional: If-None-Match"]),
+        ("pass-repeated", &[]),
+        ("pass-upper", &[]),
     ];
     for &(fault, expected) in cases {
         let (proxy_url, _ps) = start_proxy(&url, proxy_alter(fault)).await;
-        let results = ws_conformance::run(&proxy_url, &key, now).await.unwrap();
-        let failed: Vec<&str> = results
+        let results = ws_conformance::run(&proxy_url, &key, NOW).await.unwrap();
+        let mut failed: Vec<&str> = results
             .iter()
             .filter(|r| matches!(r.outcome, ws_conformance::Outcome::Failed { .. }))
             .map(|r| r.name.as_str())
             .collect();
-        let pass = expected.is_empty();
-        if pass {
-            assert!(
-                failed.is_empty(),
-                "fault {fault} (should pass) had failures: {failed:?}"
-            );
-        } else {
-            assert!(
-                failed.contains(&expected),
-                "fault {fault} did not fail '{expected}'; failures: {failed:?}"
-            );
-            for &f in &failed {
-                if f == expected {
-                    continue;
-                }
-                let ok = (fault.starts_with("lease") && f.starts_with("lease batch"))
-                    || cascades.contains(&(fault, f));
-                assert!(ok, "fault {fault} also failed '{f}'");
-            }
-        }
+        failed.sort_unstable();
+        let mut want: Vec<&str> = expected.to_vec();
+        want.sort_unstable();
+        assert_eq!(
+            failed, want,
+            "fault {fault}: expected failures {want:?}, got {failed:?}"
+        );
     }
 }

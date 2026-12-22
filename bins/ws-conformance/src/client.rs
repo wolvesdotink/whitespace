@@ -11,6 +11,14 @@ use hyper::{Method, Request, StatusCode, Uri, header};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
 
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// One answer, read whole.
 #[derive(Debug, Clone)]
 pub(crate) struct Response {
@@ -39,6 +47,15 @@ const BODY_LIMIT: usize = 1024 * 1024;
 
 impl Client {
     pub(crate) fn new(base_url: &str) -> Result<Self, String> {
+        ws_protocol::check_base_url(base_url.as_bytes())
+            .map_err(|e| format!("bad base URL: {e}"))?;
+        if base_url.starts_with("https://") {
+            return Err(
+                "the suite speaks plain HTTP only, for a provider under test \
+                 on a local address or behind a tunnel"
+                    .into(),
+            );
+        }
         let uri: Uri = base_url.parse().map_err(|e| format!("{e}"))?;
         let authority = uri.authority().ok_or("no authority in URL")?;
         let authority = if authority.port().is_some() {
@@ -98,7 +115,7 @@ impl Client {
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|e| format!("handshake failed: {e}"))?;
-        let driver = tokio::spawn(connection);
+        let _driver = AbortOnDrop(tokio::spawn(async { drop(connection.await) }));
 
         let mut builder = Request::builder()
             .method(&method)
@@ -143,8 +160,6 @@ impl Client {
         .map_err(|e| format!("body read failed: {e}"))?
         .to_bytes()
         .to_vec();
-
-        driver.abort();
 
         Ok(Response {
             status,

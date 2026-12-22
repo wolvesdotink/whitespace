@@ -23,7 +23,7 @@ A provider under test must not be one that serves real accounts while it trusts 
 
 ## What a run leaves behind
 
-A run leaves at the provider: one object of 5,000 bytes under the upload hold, the grant records of each upload, and a lease on an absent content id. The upload hold keeps the object until it expires, by default one hour (storage protocol section 10.3). Grant records persist until the provider's sweep removes them.
+A run leaves at the provider: one object of 5,000 bytes under the upload hold, the grant records of each upload, and a lease on an absent content id. The upload hold is 21,600 seconds, six hours (storage protocol sections 10.3 and 10.4); the object stops being served 300 seconds of clock skew after that. The lease on the absent content id keeps a retain until for one hour (3,600 seconds, the suite's lease lifetime) plus 300 seconds of clock skew. A grant record stays until the provider clock reaches the grant's expires at plus 300 seconds; the suite's grants last 900 seconds, so a record persists for about 20 minutes after a run. The provider's sweep then removes it.
 
 ## Exit codes
 
@@ -51,11 +51,11 @@ Each check is a small function. Its name and the binding section it holds to app
 | download returns the uploaded bytes | 8 |
 | download headers | 8.3 |
 | HEAD gives the headers of the GET | 8.1 |
-| range: bytes=first-last | 8.2 |
-| range: bytes=first- | 8.2 |
-| range: suffix bytes=-N | 8.2 |
+| range: bytes=first-last | 8.2, 8.3 |
+| range: bytes=first- | 8.2, 8.3 |
+| range: suffix bytes=-N | 8.2, 8.3 |
 | range: unsatisfiable | 8.2 |
-| conditional: If-None-Match | 8 |
+| conditional: If-None-Match | 8, 8.1, 3.4 |
 | conditional: If-Match | 8, 9 |
 | not found: never uploaded | 8.4 |
 | malformed content id in path | 8.1, 9 |
