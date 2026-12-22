@@ -1,8 +1,10 @@
-// Whether this account blocks the accounts whose pages are open. Pages
-// read it and ask it to change; nothing else calls the hub for it.
+// Whether this account blocks the accounts whose pages are open, and which
+// accounts it blocks, so lists the hub answers the same to everybody leave
+// them out. Pages ask it for a change, and nothing else sends one.
 
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, AccountsPage, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
+import type { PageReader } from "./pagedList";
 
 export type BlockState =
   | { readonly kind: "loading" }
@@ -19,7 +21,8 @@ const LOADING: BlockState = { kind: "loading" };
 /**
  * Whether this account blocks the accounts whose pages are open, by
  * account id. An entry lives only while a page watches it: the store
- * keeps no list of the pages a person opened.
+ * keeps no list of the pages a person opened. Beside them it holds every
+ * account this one blocks (`readAll`).
  *
  * `onChange` tells of each change the hub took, so the follow store and
  * the account page can follow it.
@@ -34,6 +37,11 @@ export class BlockStore {
   readonly #busy = new Set<string>();
   /** Per account, how many changes the hub took: a read that began before one must not undo it. */
   readonly #taken = new Map<string, number>();
+  /** Every account this one blocks, or `null` until the hub told them all. */
+  #blocked: Set<string> | null = null;
+  #reading: Promise<Problem | null> | null = null;
+  /** The changes the hub took since the last read of all began: its pages may be older. */
+  readonly #since = new Map<string, boolean>();
 
   constructor(api: AccountApi) {
     this.#api = api;
@@ -92,6 +100,58 @@ export class BlockStore {
   }
 
   /**
+   * Reads every account this one blocks, and answers why it could not. A
+   * failed read keeps what an earlier one found.
+   */
+  readAll(): Promise<Problem | null> {
+    this.#reading ??= this.#readPages().finally(() => {
+      this.#reading = null;
+    });
+    return this.#reading;
+  }
+
+  async #readPages(): Promise<Problem | null> {
+    this.#since.clear();
+    const found = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      const answer: Outcome<AccountsPage> = await this.#api.readBlocks(cursor);
+      if (!answer.ok) return answer.problem;
+      for (const account of answer.value.accounts) found.add(account);
+      cursor = answer.value.nextCursor;
+    } while (cursor !== null);
+    for (const [account, on] of this.#since) mark(found, account, on);
+    this.#blocked = found;
+    return null;
+  }
+
+  /**
+   * `read` without the items of the accounts this one blocks. While those
+   * are not known it answers the problem instead, so none shows by mistake.
+   * A page that held nothing else reads on, so it never looks like the end.
+   */
+  leaveOut<T, M>(authorOf: (item: T) => string | null, read: PageReader<T, M>): PageReader<T, M> {
+    return async (cursor) => {
+      const known = this.#blocked === null ? this.readAll() : null;
+      let page = await read(cursor);
+      const problem = await known;
+      if (problem !== null) return { ok: false, problem };
+      while (page.ok) {
+        const { nextCursor } = page.value;
+        const items = page.value.items.filter((item) => {
+          const author = authorOf(item);
+          return author === null || this.#blocked?.has(author) !== true;
+        });
+        if (items.length > 0 || nextCursor === null) {
+          return { ok: true, value: { ...page.value, items } };
+        }
+        page = await read(nextCursor);
+      }
+      return page;
+    };
+  }
+
+  /**
    * Blocks `account` or lifts the block, for a watched account or one no
    * page watches, whatever its read says so far. While a change of the
    * same account runs it sends nothing and answers with no problem: the
@@ -109,6 +169,8 @@ export class BlockStore {
     this.#busy.delete(account);
     if (answer.ok) {
       this.#taken.set(account, (this.#taken.get(account) ?? 0) + 1);
+      this.#since.set(account, on);
+      if (this.#blocked !== null) mark(this.#blocked, account, on);
       // The page may have opened or closed while the change was out.
       if (this.#watchers.has(account)) {
         this.#set(account, { kind: "ready", on, busy: false, problem: null });
@@ -129,4 +191,9 @@ export class BlockStore {
       for (const listener of this.#listeners) listener();
     }
   }
+}
+
+function mark(accounts: Set<string>, account: string, on: boolean): void {
+  if (on) accounts.add(account);
+  else accounts.delete(account);
 }

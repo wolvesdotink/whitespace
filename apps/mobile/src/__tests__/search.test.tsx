@@ -1,6 +1,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { ExploreScreen } from "../explore/ExploreScreen";
+import { storesFor } from "../state/accountStores";
 import { deferred, memoryApi, profileOf, type World } from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
 
@@ -85,6 +86,20 @@ describe("search results", () => {
     expect(within(results).queryByText("Bob Test")).toBeNull();
     expect(screen.getByTestId("announcements")).toHaveTextContent(en["search.resultsAnnounce"]);
     expect(within(results).getAllByRole("link")[0]).toBeDefined();
+  });
+
+  it("leaves out blocked accounts, and one blocked while it shows", async () => {
+    const memory = await renderSearch({ ...world(), blocked: [B] });
+    await search("ada");
+    const results = await screen.findByTestId("search-results");
+    expect(within(results).queryByText("Ada Example")).toBeNull();
+    expect(within(results).getByText("Ada Other")).toBeOnTheScreen();
+    await act(async () => {
+      await storesFor(memory.api).blockStore.change(D, true);
+    });
+    // The page held only blocked accounts, so the search reads on.
+    expect(await screen.findByText("Ada Third")).toBeOnTheScreen();
+    expect(screen.queryByText("Ada Other")).toBeNull();
   });
 
   it("says when nothing matched", async () => {

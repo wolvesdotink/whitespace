@@ -7,11 +7,12 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { Stack } from "expo-router";
-import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AccessibilityInfo, Text } from "react-native";
 import { FeedScreen } from "../feed/FeedScreen";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { CommentsPage, Outcome } from "../session/controller";
+import { storesFor } from "../state/accountStores";
 import {
   B,
   C,
@@ -75,6 +76,18 @@ it("shows each comment with its writer and its text, oldest first, and pages on 
     }),
   );
   expect(screen).toHavePathname("/u/noa");
+});
+
+it("leaves out the comments of blocked accounts, and of one blocked while they show", async () => {
+  const memory = memoryApi({ ...world(), blocked: [C] });
+  await renderComments(memory);
+  expect(await screen.findByText("No profile here.")).toBeOnTheScreen();
+  expect(screen.queryByText("The light is lovely.")).toBeNull();
+  await act(async () => {
+    await storesFor(memory.api).blockStore.change(B, true);
+  });
+  expect(screen.queryByText(/A word without end/)).toBeNull();
+  expect(screen.getByText("No profile here.")).toBeOnTheScreen();
 });
 
 it("says that some comments could not be checked, without a number, and pages on past them", async () => {
@@ -206,7 +219,7 @@ it.each<[string, Outcome<"done" | "gone"> | null, boolean]>([
 });
 
 it("lists the hidden comments, shows one again, and says when none is hidden", async () => {
-  const memory = memoryApi({ ...authorWorld(), hiddenComments: new Set(["k1"]) });
+  const memory = memoryApi({ ...authorWorld(), hiddenComments: new Set(["k1"]), blocked: [C] });
   await renderComments(memory, OWN_POST, OWN);
   await screen.findByText("Mine.");
   expect(screen.queryByText("Not nice.")).toBeNull();

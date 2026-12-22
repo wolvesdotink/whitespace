@@ -341,6 +341,25 @@ describe("the block store", () => {
     unwatch();
   });
 
+  it("reads the blocked accounts with the feed, and a block made meanwhile counts", async () => {
+    const memory = memoryApi(world());
+    const { blockStore, feed } = storesFor(memory.api);
+    const list = deferred<{ ok: true; value: { accounts: string[]; nextCursor: null } }>();
+    memory.queue("readBlocks", list.promise);
+    await feed.load();
+    const read = blockStore.leaveOut(
+      (account: string) => account,
+      async () => ({ ok: true, value: { items: [B, C], nextCursor: null } }),
+    );
+    const page = read(null);
+    await blockStore.change(C, true);
+    list.resolve({ ok: true, value: { accounts: [], nextCursor: null } });
+    expect(await page).toMatchObject({ value: { items: [B] } });
+    // Reading beside an unsigned list would tell the hub who reads it.
+    await read(null);
+    expect(memory.count("GET /social/blocks")).toBe(1);
+  });
+
   it("takes a change while the account's read is still out", async () => {
     const memory = memoryApi(world());
     const { blockStore } = storesFor(memory.api);
