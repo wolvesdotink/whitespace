@@ -696,6 +696,12 @@ export const organisationProblemCodes = [
   "organisation_limit_reached",
   "not_found",
   "account_deleted",
+  "forbidden",
+  "cannot_invite_account",
+  "already_a_member",
+  "invitation_limit_reached",
+  "invitation_not_found",
+  "invalid_role",
 ] as const;
 
 /** A `code` of the organisations module, for `/organisations/...`. */

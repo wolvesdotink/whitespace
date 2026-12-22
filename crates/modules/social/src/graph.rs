@@ -1,12 +1,21 @@
-//! The follow graph for other modules: the social module's implementation
-//! of [`ws_core::FollowGraph`].
+//! The follow graph and the block check for other modules: the social
+//! module's implementations of [`ws_core::FollowGraph`] and
+//! [`ws_core::BlockCheck`].
 
 use sqlx::PgConnection;
-use ws_core::{FollowGraph, LookupError, LookupFuture};
+use ws_core::{BlockCheck, FollowGraph, LookupError, LookupFuture};
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
 use crate::store;
+
+fn lookup_error(failure: Failure) -> LookupError {
+    match failure {
+        Failure::Database(err) => LookupError::Database(err),
+        Failure::Internal(what) => LookupError::Internal(what),
+        Failure::Refused { .. } => LookupError::Internal("a lookup was refused"),
+    }
+}
 
 /// The social module's [`FollowGraph`]. Put it into the app state with
 /// [`AppState::with_follow_graph`](ws_core::AppState::with_follow_graph).
@@ -35,11 +44,38 @@ impl FollowGraph for SocialGraph {
         Box::pin(async move {
             store::following_all(conn, account)
                 .await
-                .map_err(|failure| match failure {
-                    Failure::Database(err) => LookupError::Database(err),
-                    Failure::Internal(what) => LookupError::Internal(what),
-                    Failure::Refused { .. } => LookupError::Internal("a lookup was refused"),
-                })
+                .map_err(lookup_error)
+        })
+    }
+}
+
+/// The social module's [`BlockCheck`]. Put it into the app state with
+/// [`AppState::with_block_check`](ws_core::AppState::with_block_check).
+///
+/// It reads the blocks table in the caller's transaction and locks
+/// nothing, so a concurrent block can commit between the check and the
+/// caller's own write. The caller accepts this narrow window.
+#[derive(Debug, Default)]
+pub struct SocialBlockCheck;
+
+impl SocialBlockCheck {
+    /// The block check.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl BlockCheck for SocialBlockCheck {
+    fn blocked_between<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        a: &'a AccountId,
+        b: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            store::blocked_between(conn, a, b)
+                .await
+                .map_err(lookup_error)
         })
     }
 }
