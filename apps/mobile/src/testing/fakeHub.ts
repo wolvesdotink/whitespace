@@ -342,6 +342,8 @@ export function fakeHub(
       case "GET /identity/accounts/{account}/keys":
         return answer(200, {
           devices: [
+            // Another device of the account, signed in earlier and new.
+            { key_id: "0".repeat(64), recorded_at: now - 1, new_until: now, revoked_at: null },
             { key_id: signer.key, recorded_at: now, new_until: newUntil, revoked_at: null },
           ],
           next_cursor: null,

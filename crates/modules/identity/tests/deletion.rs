@@ -256,6 +256,13 @@ async fn only_a_valid_deletion_by_the_root_key_for_this_hub_is_recorded(pool: Pg
     hub.send(hub.deletion_request(&account, &valid, &new))
         .await
         .assert_refused(StatusCode::FORBIDDEN, "device_too_new");
+    // The device that sends it is not new, and of another account.
+    let other = hub.create_account().await;
+    let path = format!("/identity/accounts/{}/deletion", account.hex());
+    let body = json!({"deletion": b64(&valid)});
+    hub.send(hub.signed_post(&path, &body, &other.device, other.id))
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "wrong_account");
     let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.deleted_accounts")
         .fetch_one(&pool)
         .await
