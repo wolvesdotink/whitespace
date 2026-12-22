@@ -18,13 +18,13 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use ws_core::{AppState, ExportHeaderSigner, ModuleRegistry};
-use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
+use ws_crypto::{ContentHash, DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
 use ws_identity::{Identity, IdentityDirectory, IdentityVerifier, ManualClock};
 use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring};
 use ws_protocol::identity::{
-    AccountDeletion, Audience, DeviceCertificate, DeviceRevocation, ExpectedExport, ExportHeader,
-    ExportOpenError, HttpRequest, RequestNonce, RequestSignature, SignOut, SignedExportHeader,
-    open_sealed_export, request_id,
+    AccountDeletion, Audience, DeviceCertificate, DeviceRevocation, DeviceState, ExpectedExport,
+    ExportHeader, ExportOpenError, HttpRequest, RequestNonce, RequestSignature, RootKeyChange,
+    RootKeyChangeFields, SignOut, SignedExportHeader, open_sealed_export, request_id,
 };
 use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
 
@@ -607,6 +607,48 @@ impl Hub {
         .await
     }
 
+    /// A change of the account's root key to `new_root`, signed now, after
+    /// the change `previous`.
+    pub fn root_key_change(
+        &self,
+        account: &Account,
+        new_root: &SigningKey,
+        previous: Option<&[u8]>,
+        kept: &[&SigningKey],
+        ended: &[&SigningKey],
+    ) -> Vec<u8> {
+        let kept = kept.iter().map(|key| (key_id(key), DeviceState::GoesOn));
+        let ended = ended.iter().map(|key| (key_id(key), DeviceState::Ended));
+        let fields = RootKeyChangeFields {
+            account: account.id,
+            audience: self.audience,
+            previous_change: previous.map(ContentHash::of),
+            signed_at: UnixTime::from_secs(self.now()),
+            devices: kept.chain(ended).collect(),
+            extensions: Vec::new(),
+        };
+        RootKeyChange::sign(fields, &account.root, new_root)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .as_bytes()
+            .to_vec()
+    }
+
+    /// Sends the root key change `envelope` in a request signed by `signer`.
+    pub async fn change_root_key(
+        &self,
+        account: &Account,
+        envelope: &[u8],
+        signer: &SigningKey,
+    ) -> Reply {
+        let request = self.signed_post(
+            &format!("/identity/accounts/{}/root-key-changes", account.hex()),
+            &json!({"change": b64(envelope)}),
+            signer,
+            account.id,
+        );
+        self.send(request).await
+    }
+
     pub async fn sign_out(&self, account: &Account, envelope: &[u8]) -> Reply {
         self.post(
             &format!("/identity/accounts/{}/sign-outs", account.hex()),
@@ -652,54 +694,6 @@ impl Hub {
     pub async fn wait_for_lock_waiters(&self, n: i64) {
         lock_waiters(&self.pool, n).await;
     }
-}
-
-/// Records a change of the account's root key to `root`, as the change
-/// number `number`, with the locks the hub takes for one: the account, then
-/// its device keys. `ended` are the keys it revokes at `at`. Returns the
-/// envelope, which only stands for one: the records do not read it. No
-/// route records a change yet.
-pub async fn change_root_key(
-    tx: &mut sqlx::PgConnection,
-    account: AccountId,
-    number: u8,
-    root: &SigningKey,
-    ended: &[KeyId],
-    at: u64,
-) -> Vec<u8> {
-    let id = &account.as_bytes()[..];
-    let at = i64::try_from(at).unwrap_or_else(|err| panic!("{err}"));
-    let envelope = vec![number; 40];
-    let ended: Vec<Vec<u8>> = ended.iter().map(|key| key.as_bytes().to_vec()).collect();
-    for query in [
-        sqlx::query("SELECT 1 FROM identity.accounts WHERE account = $1 FOR UPDATE").bind(id),
-        sqlx::query("SELECT 1 FROM identity.device_keys WHERE account = $1 FOR UPDATE").bind(id),
-        sqlx::query("INSERT INTO identity.root_key_changes VALUES ($1, $2, $3, $4, $5)")
-            .bind(id)
-            .bind(i32::from(number))
-            .bind(&envelope)
-            .bind(vec![number; 32])
-            .bind(at),
-        sqlx::query(
-            "UPDATE identity.accounts SET root_key = $2, recorded_at = $3 WHERE account = $1",
-        )
-        .bind(id)
-        .bind(root.verifying_key().as_bytes())
-        .bind(at),
-        sqlx::query(
-            "INSERT INTO identity.revocations (key_id, kind, change_number, recorded_at)
-             SELECT unnest($1::bytea[]), 'root_key_change', $2, $3",
-        )
-        .bind(&ended)
-        .bind(i32::from(number))
-        .bind(at),
-    ] {
-        query
-            .execute(&mut *tx)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-    }
-    envelope
 }
 
 /// The `Whitespace-Signature` value for a request.

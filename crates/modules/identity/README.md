@@ -13,9 +13,9 @@ The crate docs (`cargo doc -p ws-identity --open`) hold the full rules, the erro
 | `GET /identity/accounts/{account}/deletion` | no | 200 deleted, 400, 404 `not_deleted` |
 | `POST /identity/accounts/{account}/export` | yes, by a device key of this account | 200 sealed export, 400, 401, 403, 409, 410, 429, 503 |
 
-Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. Certificates, revocations and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and revocations, which the root key signs in the body, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. Both deletion routes are `account_deletion`, limited per client only, so no budget can delay a deletion; the export is `account_export`, and `GET /identity/accounts/{account}/keys` is `own_keys`, which counts each device key for itself, so a stranger who signed in with the recovery phrase cannot use up what the owner needs. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. Certificates, revocations and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and revocations, which the root key signs in the body, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. Both deletion routes are `account_deletion`, limited per client only, so no budget can delay a deletion; the export is `account_export`, and `GET /identity/accounts/{account}/keys` and `POST /identity/accounts/{account}/root-key-changes` are `own_keys`, which counts each device key for itself, so a stranger who signed in with the recovery phrase cannot use up what the owner needs. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
-The routes for an account's keys, certificates, revocations and sign-outs answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
+The routes for an account's keys, certificates, revocations, sign-outs and root key changes answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
 
 ## The list of an account's device keys
 
@@ -24,9 +24,18 @@ The routes for an account's keys, certificates, revocations and sign-outs answer
 - **`new_until` is null once the key is not new.** The hub decides that with its own clock. Rejected: the end of the 14 days for every key, which the app would compare with a clock that can be wrong.
 - **No certificate, revocation or root key.** They would take 30 MB for the most devices a thief can add. The key directory answers with them, signed, for one key or account at a time.
 
+## A root key change
+
+`POST /identity/accounts/{account}/root-key-changes` replaces the account's root key and ends every device key that the change does not keep (section 9.6 of the identity protocol). The body is `{"change": "<base64url>"}`, the answer `{"recorded_at": C}`: 201 when this request recorded the change, 200 when the hub had recorded it before. A device key of the account signs the request.
+
+- **A repeat gets the first answer, also after a later change.** The hub looks for the envelope among all changes of the account before it checks anything else about it. Only the time is in the answer: the app reads the new root key from the key directory, signed.
+- **An ended key has the change as its revocation.** `POST .../revocations` for such a key, signed by the new root key, and its sign-out answer 200 with kind `root_key_change` and C. A revocation that the old root key signed gets 403 `wrong_signer`, also a repeat of one that was recorded before the change; the list above no longer shows its key.
+- **The locks.** The step holds the account row and every device key row of it, so each other step of the account comes before the change or after it. An export does not hold it up: it reads one snapshot, and its lock on the account row stops only a deletion. Rejected: a lock that stops both, with 409 `account_busy` for the change. Somebody who signed in with the recovery phrase could then hold up the owner with a slow export.
+- **Events.** One `identity.device_revoked` for each key that the change revokes, which gets a last push, and one `identity.account_keys_changed` that names the device that asked, which gets none. A repeat publishes nothing.
+
 ## A new device
 
-When the hub adds a device to an account that exists, it publishes `identity.account_keys_changed` (`ws_core::AccountKeysChanged`) in the same transaction, with the account and the new key id. The [notifications module](../notifications/README.md) wakes the account's other devices by it. The first device of an account publishes nothing, nor does an enrolment that is repeated. The event does not say what changed, so that a later change of the keys can use it. Rejected: an event per change, which every handler would treat alike.
+When the hub adds a device to an account that exists, it publishes `identity.account_keys_changed` (`ws_core::AccountKeysChanged`) in the same transaction, with the account and the new key id. The [notifications module](../notifications/README.md) wakes the account's other devices by it. The first device of an account publishes nothing, nor does an enrolment that is repeated. The event does not say what changed, so a root key change uses it too. Rejected: an event per change, which every handler would treat alike.
 
 ## Account deletion
 
@@ -145,7 +154,7 @@ The last line is the end line. A bundle without it is incomplete:
 | Kind | Data |
 |---|---|
 | `account` (one) | `account`, `root_key`, `root_key_id`, `recorded_at` (when the hub recorded the root key), `id_issued_at` (when the hub handed out the id) |
-| `device` (one per device key, by key id) | `key_id`, `certificate` (the envelope as received), `recorded_at`, `revocation`: `null` or `kind` (`device_revocation` or `sign_out`), `envelope`, `recorded_at` (R) |
+| `device` (one per device key, by key id) | `key_id`, `certificate` (the envelope as received), `recorded_at`, `revocation`: `null` or `kind` (`device_revocation`, `sign_out` or `root_key_change`), `envelope` (`null` for a root key change), `change` (the number of the root key change, else `null`), `recorded_at` (R) |
 | `suspension` (one per suspension that no complaint ended) | `case_id`, `ends_at` |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |
 

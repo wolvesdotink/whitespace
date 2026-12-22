@@ -226,6 +226,15 @@ export const operationTable = {
       }
     }
   },
+  "/identity/accounts/{account}/root-key-changes": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/identity/accounts/{account}/sign-outs": {
     "post": {
       "signed": false,

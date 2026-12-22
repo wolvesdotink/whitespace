@@ -7,7 +7,7 @@ use ws_crypto::VerifyingKey;
 use ws_protocol::{AccountId, KeyId};
 
 use crate::error::Failure;
-use crate::store::{self, Device, RevocationKind};
+use crate::store::{self, Device};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
@@ -32,11 +32,9 @@ fn device_record(device: &Device) -> serde_json::Value {
         "certificate": text::base64(&device.certificate),
         "recorded_at": device.recorded_at,
         "revocation": device.revocation.as_ref().map(|r| json!({
-            "kind": match r.kind {
-                RevocationKind::DeviceRevocation => "device_revocation",
-                RevocationKind::SignOut => "sign_out",
-            },
-            "envelope": text::base64(&r.envelope),
+            "kind": r.kind.as_str(),
+            "envelope": r.envelope.as_deref().map(text::base64),
+            "change": r.change_number,
             "recorded_at": r.recorded_at,
         })),
     })

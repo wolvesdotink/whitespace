@@ -6,7 +6,7 @@ use ws_protocol::{AccountId, KeyId};
 use crate::{Event, hex, parse_hex};
 
 /// `identity.device_revoked`: the hub recorded the revocation or sign-out of
-/// a device key. The key never acts again.
+/// a device key, or a root key change that ends it. The key never acts again.
 ///
 /// The identity module publishes it once per key, in the transaction that
 /// records the revocation and that holds the row of the key. A deletion of
@@ -29,16 +29,17 @@ pub struct DeviceRevoked {
 /// account that its holder must be able to notice on every other device.
 ///
 /// The identity module publishes it when it adds a device to an account
-/// that exists, in the same transaction, which holds the account's standing
-/// lock. The device that creates an account publishes nothing. It does not
-/// say what happened: a device asks the hub, as it does when its app opens.
-/// So a later change of the keys can publish it too.
+/// that exists and when it records a root key change, in the same
+/// transaction, which holds a lock on the account that a deletion waits for.
+/// The device that creates an account publishes nothing. It does not say what
+/// happened: a device asks the hub, as it does when its app opens. So a later
+/// change of the keys can publish it too.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountKeysChanged {
     /// The account, as 32 lowercase hex digits.
     pub account: String,
-    /// The id of the device key the change is about, as 64 lowercase hex
-    /// digits. That device is not told.
+    /// The id of the device key that was added or asked for the change, as 64
+    /// lowercase hex digits. That device is not told.
     pub device_key_id: String,
 }
 

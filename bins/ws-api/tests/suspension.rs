@@ -222,13 +222,19 @@ async fn a_suspended_account_publishes_nothing_and_keeps_its_reads_and_its_right
         assert_eq!(reply.json()["code"], "account_suspended");
         assert_eq!(reply.json()["until"], json!(until));
     }
-    // A report without a body gets past the check: the 400 is its route's.
+    let author = id(&site.author);
+    // A request without a body gets past the check: the 400 is its route's.
     for (method, path, status) in [
         ("GET", "/posts/feed".to_owned(), 200),
         ("GET", format!("/posts/{kept}"), 200),
         ("PUT", format!("/social/blocks/{reporter}"), 201),
         ("DELETE", format!("/social/following/{reporter}"), 204),
         ("POST", "/moderation/reports".to_owned(), 400),
+        (
+            "POST",
+            format!("/identity/accounts/{author}/root-key-changes"),
+            400,
+        ),
     ] {
         let reply = site.setup.call(&site.author, method, &path).await;
         assert_eq!(reply.status, status, "{method} {path}: {:?}", reply.body);

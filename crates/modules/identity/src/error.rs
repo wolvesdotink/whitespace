@@ -35,6 +35,12 @@ pub enum Code {
     WrongAccount,
     /// `wrong_audience`
     WrongAudience,
+    /// `broken_chain`: a root key change does not follow the account's
+    /// recorded ones.
+    BrokenChain,
+    /// `device_too_new`: the device key that signed the request is new, and
+    /// what it asks for needs one that is not.
+    DeviceTooNew,
     /// `missing_signature`
     MissingSignature,
     /// `replayed`
@@ -70,7 +76,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -83,6 +89,8 @@ impl Code {
         Self::Expired,
         Self::WrongAccount,
         Self::WrongAudience,
+        Self::BrokenChain,
+        Self::DeviceTooNew,
         Self::MissingSignature,
         Self::Replayed,
         Self::KeyInUse,
@@ -112,6 +120,8 @@ impl Code {
             Self::Expired => "expired",
             Self::WrongAccount => "wrong_account",
             Self::WrongAudience => "wrong_audience",
+            Self::BrokenChain => "broken_chain",
+            Self::DeviceTooNew => "device_too_new",
             Self::MissingSignature => "missing_signature",
             Self::Replayed => "replayed",
             Self::KeyInUse => "key_in_use",
@@ -196,10 +206,12 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
         (
             Code::WrongSigner | Code::BadSignature | Code::WrongAccount | Code::WrongAudience,
             Place::Content,
-        ) => StatusCode::FORBIDDEN,
+        )
+        | (Code::DeviceTooNew, _) => StatusCode::FORBIDDEN,
         (Code::NotYetValid | Code::Expired, Place::Content) => StatusCode::UNPROCESSABLE_ENTITY,
         (
-            Code::KeyInUse
+            Code::BrokenChain
+            | Code::KeyInUse
             | Code::Revoked
             | Code::AccountExists
             | Code::AccountBusy

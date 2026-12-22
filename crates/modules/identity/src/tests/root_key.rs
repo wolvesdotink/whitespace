@@ -1,14 +1,33 @@
-//! The records of root key changes: what the old root key signed against a
-//! change that commits first, what the directory module reads, and the
-//! migration that adds them.
+//! The records of root key changes: the races of a change with every other
+//! step of the account, what the directory module reads, and the migration
+//! that adds them.
 
 use axum::http::StatusCode;
+use serde_json::json;
 use sqlx::PgPool;
 use ws_core::{KeyDirectory, KeyRecords, Module, RecordedRevocation, RecordedRootKey};
 use ws_protocol::UnixTime;
 
 use super::common::*;
+use super::gated_hub;
+use crate::hooks::Point;
 use crate::{Identity, IdentityDirectory};
+
+async fn joined<T>(handle: tokio::task::JoinHandle<T>) -> T {
+    handle.await.unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// Sends `envelope` as a root key change in a task of its own.
+fn spawn_change(hub: &Hub, account: &Account, envelope: &[u8]) -> tokio::task::JoinHandle<Reply> {
+    let request = hub.signed_post(
+        &format!("/identity/accounts/{}/root-key-changes", account.hex()),
+        &json!({"change": b64(envelope)}),
+        &account.device,
+        account.id,
+    );
+    let hub = hub.clone();
+    tokio::spawn(async move { hub.send(request).await })
+}
 
 /// An enrolment, a revocation and a deletion that the old root key signed
 /// pass their verification, then wait for a change, which holds the
@@ -16,27 +35,28 @@ use crate::{Identity, IdentityDirectory};
 /// key with the change that made it.
 #[sqlx::test(migrations = false)]
 async fn a_change_that_commits_first_refuses_what_the_old_root_key_signed(pool: PgPool) {
-    let hub = Hub::start(pool.clone()).await;
+    let (hub, gates) = gated_hub(pool.clone()).await;
     let account = hub.create_account().await;
     let kept = device_key();
     hub.add_device(&account, &kept).await;
     let (id, path) = (account.id, format!("/identity/accounts/{}", account.hex()));
     let new_root = root_key();
-
-    let mut change = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
-    let envelope = change_root_key(&mut change, id, 1, &new_root, &[], T0).await;
+    let envelope = hub.root_key_change(&account, &new_root, None, &[&account.device, &kept], &[]);
+    let recorded = gates.arm(Point::ChangeRecorded);
+    let change = spawn_change(&hub, &account, &envelope);
+    recorded.reached().await;
 
     let new_device = device_key();
     let enrolment = hub.signed_post(
         &format!("{path}/certificates"),
-        &serde_json::json!({"certificate": b64(&certificate(&account.root, id, &new_device, T0))}),
+        &json!({"certificate": b64(&certificate(&account.root, id, &new_device, T0))}),
         &new_device,
         id,
     );
     let revoked = revocation(&account.root, id, key_id(&kept), T0);
-    let revoked = serde_json::json!({"revocation": b64(&revoked)}).to_string();
+    let revoked = json!({"revocation": b64(&revoked)}).to_string();
     let deleted = deletion(&account.root, id, &hub.audience, T0);
-    let deleted = serde_json::json!({"deletion": b64(&deleted)}).to_string();
+    let deleted = json!({"deletion": b64(&deleted)}).to_string();
     let refused: Vec<_> = [
         enrolment,
         post_request(&format!("{path}/revocations"), &revoked),
@@ -49,7 +69,7 @@ async fn a_change_that_commits_first_refuses_what_the_old_root_key_signed(pool: 
     })
     .collect();
     let lookup = tokio::spawn({
-        let (pool, clock) = (pool.clone(), hub.clock.clone());
+        let clock = hub.clock.clone();
         async move {
             let mut tx = pool.begin().await?;
             let directory = IdentityDirectory::with_clock(clock);
@@ -57,16 +77,15 @@ async fn a_change_that_commits_first_refuses_what_the_old_root_key_signed(pool: 
         }
     });
     hub.wait_for_lock_waiters(4).await;
-    change.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    recorded.release();
 
+    joined(change).await.assert_status(StatusCode::CREATED);
     for reply in refused {
-        reply
+        joined(reply)
             .await
-            .unwrap_or_else(|err| panic!("{err}"))
             .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
     }
-    let read = lookup.await.unwrap_or_else(|err| panic!("{err}"));
-    let read = read.unwrap_or_else(|err| panic!("{err}"));
+    let read = joined(lookup).await.unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
         read.unwrap_or_else(|err| panic!("{err}")),
         Some(RecordedRootKey {
@@ -81,35 +100,181 @@ async fn a_change_that_commits_first_refuses_what_the_old_root_key_signed(pool: 
     assert_eq!(devices.as_array().map(Vec::len), Some(2));
 }
 
+/// A copy of a change and another change of the same root key pass their
+/// verification, then wait for the change.
+#[sqlx::test(migrations = false)]
+async fn a_copy_of_a_change_gets_its_receipt_and_another_change_is_refused(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool).await;
+    let account = hub.create_account().await;
+    let change = hub.root_key_change(&account, &root_key(), None, &[&account.device], &[]);
+    let other = hub.root_key_change(&account, &root_key(), None, &[&account.device], &[]);
+    let mut waiting = Vec::new();
+    for envelope in [&change, &other] {
+        let verified = gates.arm(Point::ChangeVerified);
+        let reply = spawn_change(&hub, &account, envelope);
+        verified.reached().await;
+        waiting.push((verified, reply));
+    }
+    let recorded = gates.arm(Point::ChangeRecorded);
+    let first = spawn_change(&hub, &account, &change);
+    recorded.reached().await;
+    hub.clock.advance(10);
+    let mut replies = Vec::new();
+    for (verified, reply) in waiting {
+        verified.release();
+        replies.push(reply);
+    }
+    hub.wait_for_lock_waiters(2).await;
+    recorded.release();
+
+    let first = joined(first).await;
+    let receipt = first.assert_status(StatusCode::CREATED);
+    assert_eq!(receipt, &json!({"recorded_at": T0}));
+    let refused = replies.pop().unwrap_or_else(|| panic!("no reply"));
+    joined(refused)
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
+    for copy in replies {
+        assert_eq!(joined(copy).await.assert_status(StatusCode::OK), receipt);
+    }
+}
+
+/// A change passed its verification when something else about the account
+/// commits first.
+#[sqlx::test(migrations = false)]
+async fn a_change_sees_what_committed_before_its_step(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool).await;
+    for (first, status, code) in [
+        ("enrolment", StatusCode::CREATED, ""),
+        ("revocation", StatusCode::CONFLICT, "revoked"),
+        ("sign-out", StatusCode::UNAUTHORIZED, "wrong_signer"),
+        ("deletion", StatusCode::GONE, "account_deleted"),
+    ] {
+        let account = hub.create_account().await;
+        let (kept, new) = (device_key(), device_key());
+        hub.add_device(&account, &kept).await;
+        let kept_ones = [&account.device, &kept];
+        let envelope = hub.root_key_change(&account, &root_key(), None, &kept_ones, &[]);
+        let verified = gates.arm(Point::ChangeVerified);
+        let change = spawn_change(&hub, &account, &envelope);
+        verified.reached().await;
+        match first {
+            "enrolment" => hub.add_device(&account, &new).await,
+            "revocation" => {
+                let revoked = revocation(&account.root, account.id, key_id(&kept), T0);
+                let reply = hub.revoke(&account, &revoked).await;
+                reply.assert_status(StatusCode::CREATED);
+            }
+            "sign-out" => {
+                let ended = sign_out(&account.device, account.id, T0);
+                let reply = hub.sign_out(&account, &ended).await;
+                reply.assert_status(StatusCode::CREATED);
+            }
+            _ => {
+                let reply = hub.delete_account(&account).await;
+                reply.assert_status(StatusCode::ACCEPTED);
+            }
+        }
+        verified.release();
+        let reply = joined(change).await;
+        if status == StatusCode::CREATED {
+            reply.assert_status(status);
+            hub.read_keys(&account, &new)
+                .await
+                .assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
+        } else {
+            reply.assert_refused(status, code);
+        }
+    }
+}
+
+/// Another module dates something by the hub clock while it holds a key, also
+/// one that was revoked before. C is not before that.
+#[sqlx::test(migrations = false)]
+async fn a_change_is_dated_after_a_lookup_that_holds_any_key_of_the_account(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let account = hub.create_account().await;
+    let revoked = device_key();
+    hub.add_device(&account, &revoked).await;
+    let ended = sign_out(&revoked, account.id, T0);
+    let ended = hub.sign_out(&account, &ended).await;
+    ended.assert_status(StatusCode::CREATED);
+    let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    let directory = IdentityDirectory::with_clock(hub.clock.clone());
+    let locked = directory.lock_device_key(&mut tx, &key_id(&revoked)).await;
+    assert!(locked.is_ok_and(|key| key.is_some()));
+
+    let change = hub.root_key_change(&account, &root_key(), None, &[&account.device], &[]);
+    let change = spawn_change(&hub, &account, &change);
+    hub.wait_for_lock_waiters(1).await;
+    hub.clock.advance(10);
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    let change = joined(change).await;
+    let receipt = change.assert_status(StatusCode::CREATED);
+    assert_eq!(receipt["recorded_at"], T0 + 10);
+}
+
+/// The owner replaces the root key while a thief downloads the export.
+#[sqlx::test(migrations = false)]
+async fn a_change_does_not_wait_for_an_export(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool).await;
+    let account = hub.create_account().await;
+    let locked = gates.arm(Point::ExportLocked);
+    let (request, _) = hub.begin_export(account.id, &account.device, account.id);
+    let export = tokio::spawn({
+        let hub = hub.clone();
+        async move { hub.send_stream(request).await }
+    });
+    locked.reached().await;
+    let change = hub.root_key_change(&account, &root_key(), None, &[&account.device], &[]);
+    let reply = spawn_change(&hub, &account, &change);
+    let reply = tokio::time::timeout(WAIT_LIMIT, reply).await;
+    locked.release();
+    let reply = reply.unwrap_or_else(|err| panic!("{err}"));
+    let reply = reply.unwrap_or_else(|err| panic!("{err}"));
+    reply.assert_status(StatusCode::CREATED);
+    assert_eq!(joined(export).await.0, StatusCode::OK);
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_change_is_the_revocation_of_the_keys_it_ends_and_hides_those_it_leaves_out(
     pool: PgPool,
 ) {
     let hub = Hub::start(pool.clone()).await;
     let directory = IdentityDirectory::with_clock(hub.clock.clone());
-    let account = hub.create_account().await;
-    let (revoked, ended, left_out) = (device_key(), device_key(), device_key());
-    hub.add_device(&account, &revoked).await;
-    hub.add_device(&account, &ended).await;
-    hub.add_device(&account, &left_out).await;
-    let revocation = revocation(&account.root, account.id, key_id(&revoked), T0);
-    hub.revoke(&account, &revocation)
-        .await
-        .assert_status(StatusCode::CREATED);
+    let mut account = hub.create_account().await;
+    let [revoked, ended, left_out, revoked_and_left_out] = [(); 4].map(|()| device_key());
+    for device in [&revoked, &ended, &left_out, &revoked_and_left_out] {
+        hub.add_device(&account, device).await;
+    }
+    let [revocation, other] = [&revoked, &revoked_and_left_out]
+        .map(|key| revocation(&account.root, account.id, key_id(key), T0));
+    for envelope in [&revocation, &other] {
+        let reply = hub.revoke(&account, envelope).await;
+        reply.assert_status(StatusCode::CREATED);
+    }
+
+    // The second change lists none of the keys that the first one ended.
+    let mut changes: Vec<Vec<u8>> = Vec::new();
+    for listed in [&[&revoked, &ended][..], &[]] {
+        hub.clock.advance(5);
+        let (new_root, kept) = (root_key(), [&account.device]);
+        let previous = changes.last().map(Vec::as_slice);
+        let change = hub.root_key_change(&account, &new_root, previous, &kept, listed);
+        let reply = hub.change_root_key(&account, &change, &account.device);
+        reply.await.assert_status(StatusCode::CREATED);
+        account.root = new_root;
+        changes.push(change);
+    }
 
     let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
-    // Stored in the other order, so only their numbers say which is older.
-    let (id, root) = (account.id, root_key());
-    let second = change_root_key(&mut tx, id, 2, &root, &[], T0 + 7).await;
-    let first = change_root_key(&mut tx, id, 1, &root, &[key_id(&ended)], T0 + 5).await;
-    let read = directory.root_key(&mut tx, &id).await;
+    let read = directory.root_key(&mut tx, &account.id).await;
     let read = read.unwrap_or_else(|err| panic!("{err}"));
-    let changes = read.map(|r| r.changes);
-    assert_eq!(changes, Some(vec![first.clone(), second]));
+    assert_eq!(read.map(|r| r.changes), Some(changes.clone()));
     for (key, expected) in [
         (&account.device, None),
         (&revoked, Some((revocation, T0))),
-        (&ended, Some((first, T0 + 5))),
+        (&ended, Some((changes.swap_remove(0), T0 + 5))),
     ] {
         let device = directory
             .lock_recorded_device(&mut tx, &key_id(key))
@@ -123,15 +288,12 @@ async fn a_change_is_the_revocation_of_the_keys_it_ends_and_hides_those_it_leave
             })
         );
     }
-    // The mark is what a lookup goes by. No route writes it yet.
-    let hidden = key_id(&left_out);
-    sqlx::query("UPDATE identity.device_keys SET left_out = (key_id = $2) WHERE key_id = ANY($1)")
-        .bind([key_id(&ended), hidden].map(|key| key.as_bytes().to_vec()))
-        .bind(&hidden.as_bytes()[..])
-        .execute(&mut *tx)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    for (key, shown) in [(key_id(&ended), true), (hidden, false)] {
+    for (key, shown) in [
+        (&ended, true),
+        (&left_out, false),
+        (&revoked_and_left_out, false),
+    ] {
+        let key = key_id(key);
         let recorded = directory.lock_recorded_device(&mut tx, &key).await;
         assert_eq!(recorded.map(|d| d.is_some()).ok(), Some(shown));
         let locked = directory.lock_device_key(&mut tx, &key).await;
@@ -139,10 +301,6 @@ async fn a_change_is_the_revocation_of_the_keys_it_ends_and_hides_those_it_leave
         let listed = directory.device_keys(&mut tx, &[key]).await;
         assert_eq!(listed.map(|l| l.len()).ok(), Some(usize::from(shown)));
     }
-    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
-    hub.read_keys(&account, &ended)
-        .await
-        .assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
 }
 
 #[sqlx::test(migrations = false)]

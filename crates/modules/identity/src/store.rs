@@ -57,6 +57,7 @@
 //! | [`add_device`] | | `FOR SHARE` first | inserts one, or one `FOR NO KEY UPDATE` | last | |
 //! | [`accept_request`], [`record_revocation`] of a sign-out | | | one `FOR NO KEY UPDATE` | last | |
 //! | [`record_revocation`] of a device revocation | | `FOR SHARE` first | one `FOR NO KEY UPDATE` | last | |
+//! | [`record_root_key_change`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order | last | |
 //! | [`lock_key_standing`], [`lock_recorded_device`], for another module | | | one `FOR SHARE` | the caller's, last | |
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
 //! | [`suspend`], for another module | | `FOR KEY SHARE`, after the caller's locks | every one `FOR NO KEY UPDATE`, in key id order | the caller's, last | |
@@ -121,10 +122,18 @@
 //! [`hub_clock_at_least`]. The deletion peeks to verify before it locks,
 //! and the export peeks for the time of its header.
 
+use std::collections::HashMap;
+
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{ExportHeaderSigner, LookupError, RecordedRootKey};
-use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, NEW_DEVICE_SECS};
-use ws_protocol::{AccountId, KeyId, UnixTime, identity::VerifiedRequest};
+use ws_crypto::ContentHash;
+use ws_protocol::identity::{
+    DeviceState, RootKeyChange, SignedRootKeyChange, VerifiedRequest, VerifiedRootKeyChange,
+};
+use ws_protocol::limits::{
+    MAX_CLOCK_SKEW_SECS, MAX_ROOT_KEY_CHANGE_AGE_SECS, MAX_ROOT_KEY_CHANGES, NEW_DEVICE_SECS,
+};
+use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
@@ -143,6 +152,8 @@ pub(crate) enum RevocationKind {
     DeviceRevocation,
     /// A sign-out, signed by the device key itself.
     SignOut,
+    /// A root key change that did not keep the key.
+    RootKeyChange,
 }
 
 impl RevocationKind {
@@ -150,6 +161,7 @@ impl RevocationKind {
         match self {
             Self::DeviceRevocation => "device_revocation",
             Self::SignOut => "sign_out",
+            Self::RootKeyChange => "root_key_change",
         }
     }
 
@@ -158,6 +170,7 @@ impl RevocationKind {
         match self {
             Self::DeviceRevocation => "revocation",
             Self::SignOut => "sign-out",
+            Self::RootKeyChange => "root key change",
         }
     }
 
@@ -165,16 +178,20 @@ impl RevocationKind {
         match text {
             "device_revocation" => Ok(Self::DeviceRevocation),
             "sign_out" => Ok(Self::SignOut),
+            "root_key_change" => Ok(Self::RootKeyChange),
             _ => Err(Failure::Internal("unknown revocation kind in the database")),
         }
     }
 }
 
-/// A recorded revocation or sign-out.
+/// What revoked a device key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Revocation {
     pub(crate) kind: RevocationKind,
-    pub(crate) envelope: Vec<u8>,
+    /// The revocation or sign-out, or `None` for a root key change.
+    pub(crate) envelope: Option<Vec<u8>>,
+    /// The number of the root key change, if one revoked the key.
+    pub(crate) change_number: Option<i32>,
     pub(crate) recorded_at: u64,
 }
 
@@ -1043,13 +1060,29 @@ async fn lock_current_root_key(
     match current {
         Some(current) if current == root_key => Ok(()),
         Some(_) => Err(root_key_replaced()),
-        None if deleted_at(conn, account).await?.is_some() => Err(account_deleted()),
-        None => Err(Failure::refuse(
-            Code::UnknownAccount,
-            Place::Content,
-            "No account has this id.",
-        )),
+        None => Err(missing_account(conn, account).await?),
     }
+}
+
+/// The refusal for an account the hub has no row for: `account_deleted`
+/// if the hub deleted it, `unknown_account` otherwise.
+pub(crate) async fn missing_account(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Failure, Failure> {
+    Ok(match deleted_at(conn, account).await? {
+        Some(_) => account_deleted(),
+        None => unknown_account(),
+    })
+}
+
+/// The refusal for an account id that no account has.
+pub(crate) fn unknown_account() -> Failure {
+    Failure::refuse(
+        Code::UnknownAccount,
+        Place::Content,
+        "No account has this id.",
+    )
 }
 
 fn root_key_replaced() -> Failure {
@@ -1162,6 +1195,259 @@ pub(crate) async fn record_revocation(
     Ok((device, inserted == 1))
 }
 
+fn signer_ended() -> Failure {
+    Failure::refuse(
+        Code::WrongSigner,
+        Place::Signature,
+        "The signing key no longer acts for the account.",
+    )
+}
+
+/// When the hub recorded the root key change of `account` whose envelope has
+/// the hash `hash`, if it did.
+pub(crate) async fn recorded_change<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    account: &AccountId,
+    hash: &ContentHash,
+) -> Result<Option<u64>, Failure> {
+    let at: Option<i64> = sqlx::query_scalar(
+        "SELECT recorded_at FROM identity.root_key_changes WHERE account = $1 AND hash = $2",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(&hash.as_bytes()[..])
+    .fetch_optional(executor)
+    .await?;
+    at.map(from_db).transpose()
+}
+
+/// Records `change`, which arrived in a request signed by the device key
+/// `signer` of `account` (section 9.6). Returns C and whether this call
+/// recorded the change: a copy of it may have come first.
+///
+/// Locks the account and every device key of it, also those the change does
+/// not end: a lookup that holds the key of one that was revoked before must
+/// not go on to answer for it once the change left it out. So the enrolments,
+/// revocations, deletions, requests and changes of the account each come
+/// before all of this or after it. Then reads the hub clock for C. A refusal
+/// commits that reading.
+///
+/// Publishes [`ws_core::DeviceRevoked`] for each key that the change revokes,
+/// and [`ws_core::AccountKeysChanged`] once.
+pub(crate) async fn record_root_key_change(
+    pool: &PgPool,
+    account: &AccountId,
+    change: &VerifiedRootKeyChange,
+    signer: &KeyId,
+    env: &Env,
+) -> Result<(u64, bool), Failure> {
+    let bytes = &account.as_bytes()[..];
+    let hash = ContentHash::of(change.as_bytes());
+    hook!(env, ChangeVerified);
+    let mut tx = begin(pool).await?;
+    let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT root_key, creation_key_id FROM identity.accounts WHERE account = $1
+         FOR NO KEY UPDATE",
+    )
+    .bind(bytes)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((root_key, creation_key)) = row else {
+        return Err(missing_account(&mut tx, account).await?);
+    };
+    lock_keys(&mut tx, account).await?;
+    let clock = hub_clock(&mut tx, env).await?;
+    if let Some(at) = recorded_change(&mut *tx, account, &hash).await? {
+        tx.commit().await?;
+        return Ok((at, false));
+    }
+    let contents = change.contents();
+    let checked = if root_key == contents.old_root_key().as_bytes() {
+        let creation_key = key_id(&creation_key)?;
+        check_change(&mut tx, account, contents, (signer, &creation_key), clock).await?
+    } else {
+        Err(root_key_replaced())
+    };
+    let number = match checked {
+        Ok(number) => number,
+        Err(refusal) => {
+            tx.commit().await?;
+            return Err(refusal);
+        }
+    };
+
+    let at = to_db(clock.as_secs())?;
+    let listed = |state: DeviceState| -> Vec<Vec<u8>> {
+        let devices = contents.fields().devices.iter();
+        let listed = devices.filter(|device| device.1 == state);
+        listed.map(|(key, _)| key.as_bytes().to_vec()).collect()
+    };
+    let kept = listed(DeviceState::GoesOn);
+    sqlx::query(
+        "INSERT INTO identity.root_key_changes (account, number, envelope, hash, recorded_at)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(bytes)
+    .bind(number)
+    .bind(change.as_bytes())
+    .bind(&hash.as_bytes()[..])
+    .bind(at)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE identity.accounts SET root_key = $2, recorded_at = $3 WHERE account = $1")
+        .bind(bytes)
+        .bind(contents.new_root_key().as_bytes())
+        .bind(at)
+        .execute(&mut *tx)
+        .await?;
+    // A key that an earlier change ended keeps its mark.
+    sqlx::query(
+        "UPDATE identity.device_keys SET left_out = (key_id <> ALL($3))
+         WHERE account = $1 AND left_out IS NULL AND key_id <> ALL($2)",
+    )
+    .bind(bytes)
+    .bind(&kept)
+    .bind(listed(DeviceState::Ended))
+    .execute(&mut *tx)
+    .await?;
+    // A key revoked before keeps its first revocation.
+    let revoked: Vec<Vec<u8>> = sqlx::query_scalar(
+        "INSERT INTO identity.revocations (key_id, kind, change_number, recorded_at)
+         SELECT key_id, $3, $4, $5 FROM identity.device_keys
+         WHERE account = $1 AND key_id <> ALL($2)
+         ON CONFLICT (key_id) DO NOTHING
+         RETURNING key_id",
+    )
+    .bind(bytes)
+    .bind(&kept)
+    .bind(RevocationKind::RootKeyChange.as_str())
+    .bind(number)
+    .bind(at)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM identity.replay_records WHERE key_id = ANY($1)")
+        .bind(&revoked)
+        .execute(&mut *tx)
+        .await?;
+    let ended = revoked
+        .iter()
+        .map(|id| Ok(ws_core::DeviceRevoked::new(account, &key_id(id)?)))
+        .collect::<Result<Vec<_>, Failure>>()?;
+    ws_core::publish_all(&mut tx, &ended)
+        .await
+        .map_err(unpublished)?;
+    let changed = ws_core::AccountKeysChanged::new(account, signer);
+    ws_core::publish(&mut tx, &changed)
+        .await
+        .map_err(unpublished)?;
+    hook!(env, ChangeRecorded);
+    tx.commit().await?;
+    Ok((clock.as_secs(), true))
+}
+
+/// Steps 2 to 5 of section 9.6, for a change that replaces the account's root
+/// key, with the locks of [`record_root_key_change`] held. Returns the number
+/// the change gets, or the refusal. `signer` signed the request, and
+/// `creation_key` created the account.
+async fn check_change(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    change: &RootKeyChange,
+    (signer, creation_key): (&KeyId, &KeyId),
+    clock: UnixTime,
+) -> Result<Result<i32, Failure>, Failure> {
+    let refuse = |code, detail: &str| Ok(Err(Failure::refuse(code, Place::Content, detail)));
+    let fields = change.fields();
+    let before: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT envelope, hash FROM identity.root_key_changes WHERE account = $1 ORDER BY number",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_all(&mut *conn)
+    .await?;
+    let previous = fields.previous_change.as_ref().map(|h| &h.as_bytes()[..]);
+    if previous != before.last().map(|(_, hash)| hash.as_slice()) {
+        return refuse(
+            Code::BrokenChain,
+            "The change does not name the account's last root key change.",
+        );
+    }
+    let new_root_key = KeyId::of(change.new_root_key());
+    for (envelope, _) in &before {
+        let earlier = SignedRootKeyChange::from_bytes(envelope)
+            .map_err(|_| Failure::Internal("a stored root key change does not parse"))?;
+        if earlier.signer_key_id() == new_root_key {
+            return refuse(
+                Code::BrokenChain,
+                "The new root key was the account's root key before.",
+            );
+        }
+    }
+    if before.len() >= MAX_ROOT_KEY_CHANGES {
+        return refuse(
+            Code::OverLimit,
+            "The account has as many root key changes as it can have.",
+        );
+    }
+
+    let rows: Vec<(Vec<u8>, i64, bool)> = sqlx::query_as(
+        "SELECT d.key_id, d.recorded_at, r.key_id IS NOT NULL
+         FROM identity.device_keys d LEFT JOIN identity.revocations r ON r.key_id = d.key_id
+         WHERE d.account = $1",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_all(&mut *conn)
+    .await?;
+    // When the hub recorded each device key, and whether it is revoked.
+    let keys: HashMap<KeyId, (u64, bool)> = rows
+        .into_iter()
+        .map(|(id, at, revoked)| Ok((key_id(&id)?, (from_db(at)?, revoked))))
+        .collect::<Result<_, Failure>>()?;
+    let recorded_at = match keys.get(signer) {
+        Some((recorded_at, false)) => *recorded_at,
+        _ => return Ok(Err(signer_ended())),
+    };
+    if !fields.devices.contains(&(*signer, DeviceState::GoesOn)) {
+        return refuse(
+            Code::WrongSigner,
+            "The change does not keep the device key that signed the request.",
+        );
+    }
+    if new_until(recorded_at, signer == creation_key, clock).is_some() {
+        return refuse(
+            Code::DeviceTooNew,
+            "The device key that signed the request is new. A new device cannot replace the \
+             root key.",
+        );
+    }
+    let mut devices = fields.devices.iter();
+    if !devices.all(|(key, _)| keys.contains_key(key)) {
+        return refuse(
+            Code::WrongAccount,
+            "The change lists a key id that is not a device key of this account.",
+        );
+    }
+    let revoked = |key: &KeyId| keys.get(key).is_some_and(|(_, revoked)| *revoked);
+    let mut devices = fields.devices.iter();
+    if devices.any(|(key, state)| *state == DeviceState::GoesOn && revoked(key)) {
+        return refuse(
+            Code::Revoked,
+            "The change keeps a device key that was revoked. A revoked key never acts again.",
+        );
+    }
+    let latest = fields
+        .signed_at
+        .saturating_add(MAX_ROOT_KEY_CHANGE_AGE_SECS + MAX_CLOCK_SKEW_SECS);
+    if clock > latest {
+        return refuse(
+            Code::Expired,
+            "The root key change was signed more than a day ago.",
+        );
+    }
+    let number = i32::try_from(before.len() + 1);
+    Ok(Ok(number.map_err(|_| {
+        Failure::Internal("a change number beyond the database")
+    })?))
+}
+
 /// The atomic acceptance step of section 11 for a request that passed
 /// steps 1 to 7 of section 10.6.
 ///
@@ -1190,11 +1476,7 @@ pub(crate) async fn accept_request(
     let outcome = if let Err(refusal) = check_fresh(request, clock) {
         Err(refusal)
     } else if !still_acts(&mut tx, owner.as_deref(), request).await? {
-        Err(Failure::refuse(
-            Code::WrongSigner,
-            Place::Signature,
-            "The signing key no longer acts for the account.",
-        ))
+        Err(signer_ended())
     } else {
         record_nonce(&mut tx, request, clock).await?
     };
@@ -1248,6 +1530,12 @@ pub(crate) async fn suspend(
     .bind(to_db(ends_at.as_secs())?)
     .execute(&mut *conn)
     .await?;
+    lock_keys(conn, account).await?;
+    Ok(suspended.rows_affected() == 1)
+}
+
+/// Locks every device key of `account`, in key id order.
+async fn lock_keys(conn: &mut PgConnection, account: &AccountId) -> Result<(), Failure> {
     sqlx::query(
         "SELECT 1 FROM identity.device_keys WHERE account = $1
          ORDER BY key_id FOR NO KEY UPDATE",
@@ -1255,7 +1543,7 @@ pub(crate) async fn suspend(
     .bind(&account.as_bytes()[..])
     .execute(&mut *conn)
     .await?;
-    Ok(suspended.rows_affected() == 1)
+    Ok(())
 }
 
 /// Ends the suspension for the case `case_id`, if there is one.
@@ -1304,6 +1592,7 @@ type DeviceRow = (
     i64,
     Option<String>,
     Option<Vec<u8>>,
+    Option<i32>,
     Option<i64>,
 );
 
@@ -1311,7 +1600,8 @@ type DeviceRow = (
 macro_rules! select_devices {
     ($where:literal) => {
         concat!(
-            "SELECT d.key_id, d.certificate, d.recorded_at, r.kind, r.envelope, r.recorded_at
+            "SELECT d.key_id, d.certificate, d.recorded_at,
+                    r.kind, r.envelope, r.change_number, r.recorded_at
              FROM identity.device_keys d LEFT JOIN identity.revocations r ON r.key_id = d.key_id ",
             $where
         )
@@ -1319,13 +1609,12 @@ macro_rules! select_devices {
 }
 
 fn device_from_row(row: DeviceRow) -> Result<Device, Failure> {
-    let (id, certificate, recorded_at, kind, envelope, revoked_at) = row;
+    let (id, certificate, recorded_at, kind, envelope, change_number, revoked_at) = row;
     let revocation = match (kind, revoked_at) {
         (Some(kind), Some(recorded_at)) => Some(Revocation {
-            // Fails for a root key change: no answer that shows the device
-            // has a kind for it, and no route records one.
             kind: RevocationKind::parse(&kind)?,
-            envelope: envelope.ok_or(Failure::Internal("a revocation without its envelope"))?,
+            envelope,
+            change_number,
             recorded_at: from_db(recorded_at)?,
         }),
         _ => None,

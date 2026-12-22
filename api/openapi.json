@@ -2746,6 +2746,135 @@
         "x-whitespace-limit-class": "device_keys"
       }
     },
+    "/identity/accounts/{account}/root-key-changes": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Replace the root key of an account.",
+        "description": "The hub verifies the change with the account's root key, as section 9.6 of\nthe identity protocol says, and records it in one step: from then on only\nthe new root key counts, and every device key that the change does not keep\nis revoked. The answer names only the time. The app reads the new root key\nwith its changes from the key directory, signed, whatever this route\nanswered.\n\nSigned by a device key of the account that the change keeps and that is\nnot new. After a lost answer the app sends the same change in a new\nrequest. If the hub recorded it, it answers 200 with the time it did, also\nif a later change was recorded since.\n\nA device key that a change ended gets `wrong_signer` with 401 for every\nrequest, also for one it signed before the change. A change that the\naccount's root key did not sign any more, because another one was recorded\nfirst, gets `wrong_signer` with 403.",
+        "operationId": "change_root_key",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRootKeyChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The hub recorded this change before.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RootKeyChangeReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The change was recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RootKeyChangeReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The account id, the body, the change or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. `over_limit` also if the account has 32 changes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request signature was refused: `missing_signature`, `wrong_signer` (also for a device key that was revoked), `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`wrong_signer`: the change is not signed by the account's root key, or does not keep the device key that signed the request. `bad_signature`: a signature of the change does not verify. `wrong_account`: the request acts for another account, or the change names another account or a key id that is not a device key of this one. `wrong_audience`: the change names another hub. `device_too_new`: the device key that signed the request is new.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`broken_chain`: the change does not name the account's last change, or the account had the new root key before. `revoked`: a device key that the change keeps was revoked.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_yet_valid`: the change is dated more than 300 seconds ahead. `expired`: it was signed more than a day and 300 seconds ago.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
+      }
+    },
     "/identity/accounts/{account}/sign-outs": {
       "post": {
         "tags": [
@@ -17907,6 +18036,19 @@
           }
         }
       },
+      "NewRootKeyChange": {
+        "type": "object",
+        "description": "A root key change.",
+        "required": [
+          "change"
+        ],
+        "properties": {
+          "change": {
+            "type": "string",
+            "description": "The root key change envelope, structure type 20, signed by the\naccount's root key and accepted by the new one, in base64url without\npadding."
+          }
+        }
+      },
       "NewSignOut": {
         "type": "object",
         "description": "A sign-out.",
@@ -19773,7 +19915,8 @@
         "description": "Which statement revoked a device key.",
         "enum": [
           "device_revocation",
-          "sign_out"
+          "sign_out",
+          "root_key_change"
         ]
       },
       "RevocationReceipt": {
@@ -19828,6 +19971,21 @@
           }
         },
         "additionalProperties": false
+      },
+      "RootKeyChangeReceipt": {
+        "type": "object",
+        "description": "The answer to a root key change.",
+        "required": [
+          "recorded_at"
+        ],
+        "properties": {
+          "recorded_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "C: when the hub recorded this change, by the hub clock, in seconds\nsince the Unix epoch.",
+            "minimum": 0
+          }
+        }
       },
       "RootKeyView": {
         "type": "object",

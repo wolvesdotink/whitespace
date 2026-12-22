@@ -17,6 +17,7 @@
 //! | `POST /identity/accounts/{account}/revocations` | nobody, the revocation in the body is signed by the root key | A user who lost every device still holds the root key. |
 //! | `POST /identity/accounts/{account}/sign-outs` | nobody, the sign-out in the body is signed by the device key | A request signature would come from the same key and add nothing. |
 //! | `GET /identity/accounts/{account}/keys` | any device key that acts for any account | The app signs every request to the hub. |
+//! | `POST /identity/accounts/{account}/root-key-changes` | a device key of this account that is not new, the change in the body is signed by the old and the new root key | Somebody who only has the recovery phrase cannot replace it at once. |
 //! | `POST /identity/accounts/{account}/deletion` | nobody, the deletion in the body is signed by the root key | A stolen device must not end the account, and a user who lost every device can still delete it. |
 //! | `GET /identity/accounts/{account}/deletion` | nobody | It says only whether and when the account was deleted. |
 //! | `POST /identity/accounts/{account}/export` | a device key of this account | Only the account exports its own data, sealed for the device that asks. |
@@ -61,10 +62,10 @@
 //! | `unknown_critical_extension`, `wrong_structure_type` | | 400 |
 //! | `missing_signature`, `replayed` | 401 | |
 //! | `wrong_signer`, `wrong_account`, `bad_signature` | 401 | 403 |
-//! | `wrong_audience` | | 403 |
+//! | `wrong_audience`, `device_too_new` | | 403 |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `key_in_use`, `revoked`, `account_exists`, `account_busy`, `export_in_progress` | | 409 |
+//! | `broken_chain`, `key_in_use`, `revoked`, `account_exists`, `account_busy`, `export_in_progress` | | 409 |
 //! | `unknown_account`, `not_deleted` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
@@ -180,8 +181,8 @@ pub use error::{Code, Place, Refusal, status};
 pub use export_route::{NewExport, SealedExportBytes};
 pub use routes::{
     AccountCreated, AccountKeysView, DeletionView, DeviceView, ListedDevice, NewAccount,
-    NewAccountDeletion, NewCertificate, NewRevocation, NewSignOut, Reservation, ReservationRequest,
-    RevocationKindView, RevocationReceipt,
+    NewAccountDeletion, NewCertificate, NewRevocation, NewRootKeyChange, NewSignOut, Reservation,
+    ReservationRequest, RevocationKindView, RevocationReceipt, RootKeyChangeReceipt,
 };
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use text::parse_key_id;

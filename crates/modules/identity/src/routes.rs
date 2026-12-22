@@ -14,10 +14,10 @@ use utoipa_axum::routes;
 use ws_core::{
     AppState, LimitClass, Problem, SignableRequest, SignedRequest, limited, signature_rejection,
 };
-use ws_crypto::VerifyingKey;
+use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::identity::{
     ROOT_KEY_ALGORITHM, SignedAccountDeletion, SignedDeviceCertificate, SignedDeviceRevocation,
-    SignedSignOut, VerifiedDeviceCertificate, VerifiedRequest,
+    SignedRootKeyChange, SignedSignOut, VerifiedDeviceCertificate, VerifiedRequest,
 };
 use ws_protocol::{AccountId, KeyId, StructureType};
 
@@ -45,6 +45,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             routes!(create_account),
         ))
         .routes(limited(LimitClass::OwnKeys, routes!(account_keys)))
+        .routes(limited(LimitClass::OwnKeys, routes!(change_root_key)))
         .routes(limited(LimitClass::DeviceKeys, routes!(add_certificate)))
         .routes(limited(LimitClass::DeviceKeys, routes!(revoke)))
         .routes(limited(LimitClass::DeviceKeys, routes!(sign_out)))
@@ -119,6 +120,23 @@ pub struct NewSignOut {
     /// The sign-out envelope, signed by the device key it revokes, in
     /// base64url without padding.
     pub sign_out: String,
+}
+
+/// A root key change.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewRootKeyChange {
+    /// The root key change envelope, structure type 20, signed by the
+    /// account's root key and accepted by the new one, in base64url without
+    /// padding.
+    pub change: String,
+}
+
+/// The answer to a root key change.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RootKeyChangeReceipt {
+    /// C: when the hub recorded this change, by the hub clock, in seconds
+    /// since the Unix epoch.
+    pub recorded_at: u64,
 }
 
 /// An account deletion.
@@ -206,6 +224,8 @@ pub enum RevocationKindView {
     DeviceRevocation,
     /// A sign-out, structure type 18, signed by the device key itself.
     SignOut,
+    /// A root key change, structure type 20, that did not keep the key.
+    RootKeyChange,
 }
 
 /// A device key that the hub recorded for an account.
@@ -261,6 +281,7 @@ fn receipt(device: &Device) -> Result<RevocationReceipt, Failure> {
         kind: match revocation.kind {
             RevocationKind::DeviceRevocation => RevocationKindView::DeviceRevocation,
             RevocationKind::SignOut => RevocationKindView::SignOut,
+            RevocationKind::RootKeyChange => RevocationKindView::RootKeyChange,
         },
         recorded_at: revocation.recorded_at,
     })
@@ -296,25 +317,14 @@ fn envelope(text: &str, what: &str) -> Result<Vec<u8>, Failure> {
         .ok_or_else(|| malformed(format!("The {what} is not base64url without padding.")))
 }
 
-fn unknown_account() -> Failure {
-    Failure::refuse(
-        Code::UnknownAccount,
-        Place::Content,
-        "No account has this id.",
-    )
-}
-
-/// The refusal for an account the hub has no row for: `account_deleted`
-/// if the hub deleted it, `unknown_account` otherwise.
+/// [`store::missing_account`], on a connection of its own.
 pub(crate) async fn missing_account(state: &AppState, account: &AccountId) -> Failure {
     let mut conn = match state.pool().acquire().await {
         Ok(conn) => conn,
         Err(err) => return Failure::Database(err),
     };
-    match store::deleted_at(&mut conn, account).await {
-        Ok(Some(_)) => store::account_deleted(),
-        Ok(None) => unknown_account(),
-        Err(failure) => failure,
+    match store::missing_account(&mut conn, account).await {
+        Ok(refusal) | Err(refusal) => refusal,
     }
 }
 
@@ -1062,6 +1072,142 @@ async fn sign_out(
     Ok((created_or_ok(created), Json(receipt(&device)?)))
 }
 
+/// Replace the root key of an account.
+///
+/// The hub verifies the change with the account's root key, as section 9.6 of
+/// the identity protocol says, and records it in one step: from then on only
+/// the new root key counts, and every device key that the change does not keep
+/// is revoked. The answer names only the time. The app reads the new root key
+/// with its changes from the key directory, signed, whatever this route
+/// answered.
+///
+/// Signed by a device key of the account that the change keeps and that is
+/// not new. After a lost answer the app sends the same change in a new
+/// request. If the hub recorded it, it answers 200 with the time it did, also
+/// if a later change was recorded since.
+///
+/// A device key that a change ended gets `wrong_signer` with 401 for every
+/// request, also for one it signed before the change. A change that the
+/// account's root key did not sign any more, because another one was recorded
+/// first, gets `wrong_signer` with 403.
+#[utoipa::path(
+    post,
+    path = "/accounts/{account}/root-key-changes",
+    tag = "identity",
+    params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    request_body = NewRootKeyChange,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "The change was recorded.", body = RootKeyChangeReceipt),
+        (
+            status = 200,
+            description = "The hub recorded this change before.",
+            body = RootKeyChangeReceipt,
+        ),
+        (
+            status = 400,
+            description = "The account id, the body, the change or the signature header does not \
+                           parse: `malformed`, `over_limit`, `unknown_version`, \
+                           `unknown_critical_extension`, `unsupported_algorithm`, \
+                           `wrong_structure_type`. `over_limit` also if the account has 32 \
+                           changes.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request signature was refused: `missing_signature`, \
+                           `wrong_signer` (also for a device key that was revoked), \
+                           `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or \
+                           `replayed`.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 403,
+            description = "`wrong_signer`: the change is not signed by the account's root key, or \
+                           does not keep the device key that signed the request. \
+                           `bad_signature`: a signature of the change does not verify. \
+                           `wrong_account`: the request acts for another account, or the change \
+                           names another account or a key id that is not a device key of this \
+                           one. `wrong_audience`: the change names another hub. \
+                           `device_too_new`: the device key that signed the request is new.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 409,
+            description = "`broken_chain`: the change does not name the account's last change, or \
+                           the account had the new root key before. `revoked`: a device key that \
+                           the change keeps was revoked.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 422,
+            description = "`not_yet_valid`: the change is dated more than 300 seconds ahead. \
+                           `expired`: it was signed more than a day and 300 seconds ago.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn change_root_key(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    Path(account): Path<String>,
+    signed: SignedRequest,
+) -> Result<(StatusCode, Json<RootKeyChangeReceipt>), Response> {
+    replace_root_key(&state, &shared, &account, &signed)
+        .await
+        .map_err(refused)
+}
+
+async fn replace_root_key(
+    state: &AppState,
+    shared: &Shared,
+    account: &str,
+    signed: &SignedRequest,
+) -> Result<(StatusCode, Json<RootKeyChangeReceipt>), Failure> {
+    let account = account_id(account)?;
+    if signed.caller().account() != account {
+        return Err(Failure::refuse(
+            Code::WrongAccount,
+            Place::Content,
+            "Only a device of the account can replace its root key.",
+        ));
+    }
+    let request: NewRootKeyChange = json(signed.body())?;
+    let bytes = envelope(&request.change, "root key change")?;
+    // The root key first: a copy of this change that is recorded between the
+    // two reads is then found by the second.
+    let root_key = root_key_of(state, &account).await?;
+    let hash = ContentHash::of(&bytes);
+    let (recorded_at, created) = match store::recorded_change(state.pool(), &account, &hash).await?
+    {
+        Some(at) => (at, false),
+        None => {
+            let audience = IdentityVerifier::of(state)?.audience();
+            let change = SignedRootKeyChange::from_bytes(&bytes)
+                .and_then(|c| c.verify(&root_key, &account, &audience, shared.env.now()))
+                .map_err(|err| Failure::protocol(err, Place::Content, "root key change"))?;
+            let signer = signed.caller().key_id();
+            store::record_root_key_change(state.pool(), &account, &change, &signer, &shared.env)
+                .await?
+        }
+    };
+    Ok((
+        created_or_ok(created),
+        Json(RootKeyChangeReceipt { recorded_at }),
+    ))
+}
+
 /// Delete an account with its root key.
 ///
 /// The hub verifies the deletion with the account's root key, as section
@@ -1164,7 +1310,7 @@ async fn delete_account(
     let (status, deleted_at) = match outcome {
         Deletion::Recorded(at) => (StatusCode::ACCEPTED, at),
         Deletion::Before(at) => (StatusCode::OK, at),
-        Deletion::Unknown => return Err(unknown_account().into()),
+        Deletion::Unknown => return Err(store::unknown_account().into()),
     };
     let complete = !erasure_pending(&state, &account).await?;
     Ok((

@@ -54,10 +54,11 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
         .await
         .assert_status(StatusCode::OK);
     let other = hub.create_account().await;
-    let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
-    account.root = root_key();
-    change_root_key(&mut conn, account.id, 1, &account.root, &[], hub.now()).await;
-    drop(conn);
+    let new_root = root_key();
+    let change = hub.root_key_change(&account, &new_root, None, &[&account.device], &[]);
+    let changed = hub.change_root_key(&account, &change, &account.device);
+    changed.await.assert_status(StatusCode::CREATED);
+    account.root = new_root;
 
     let reply = hub.delete_account(&account).await;
     let body = reply.assert_status(StatusCode::ACCEPTED);

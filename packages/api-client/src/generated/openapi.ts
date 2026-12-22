@@ -749,6 +749,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/accounts/{account}/root-key-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the root key of an account.
+         * @description The hub verifies the change with the account's root key, as section 9.6 of
+         *     the identity protocol says, and records it in one step: from then on only
+         *     the new root key counts, and every device key that the change does not keep
+         *     is revoked. The answer names only the time. The app reads the new root key
+         *     with its changes from the key directory, signed, whatever this route
+         *     answered.
+         *
+         *     Signed by a device key of the account that the change keeps and that is
+         *     not new. After a lost answer the app sends the same change in a new
+         *     request. If the hub recorded it, it answers 200 with the time it did, also
+         *     if a later change was recorded since.
+         *
+         *     A device key that a change ended gets `wrong_signer` with 401 for every
+         *     request, also for one it signed before the change. A change that the
+         *     account's root key did not sign any more, because another one was recorded
+         *     first, gets `wrong_signer` with 403.
+         */
+        post: operations["change_root_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identity/accounts/{account}/sign-outs": {
         parameters: {
             query?: never;
@@ -5145,6 +5180,15 @@ export interface components {
              */
             revocation: string;
         };
+        /** @description A root key change. */
+        NewRootKeyChange: {
+            /**
+             * @description The root key change envelope, structure type 20, signed by the
+             *     account's root key and accepted by the new one, in base64url without
+             *     padding.
+             */
+            change: string;
+        };
         /** @description A sign-out. */
         NewSignOut: {
             /**
@@ -6198,7 +6242,7 @@ export interface components {
          * @description Which statement revoked a device key.
          * @enum {string}
          */
-        RevocationKindView: "device_revocation" | "sign_out";
+        RevocationKindView: "device_revocation" | "sign_out" | "root_key_change";
         /**
          * @description The answer to a revocation or a sign-out: which key is revoked, by which
          *     kind of statement, and since when.
@@ -6228,6 +6272,15 @@ export interface components {
         Roles: {
             /** @description Every role the member holds from now on. */
             roles: components["schemas"]["Role"][];
+        };
+        /** @description The answer to a root key change. */
+        RootKeyChangeReceipt: {
+            /**
+             * Format: int64
+             * @description C: when the hub recorded this change, by the hub clock, in seconds
+             *     since the Unix epoch.
+             */
+            recorded_at: number;
         };
         /** @description The root key statement of an account. */
         RootKeyView: {
@@ -8773,6 +8826,105 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `device_keys`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    change_root_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRootKeyChange"];
+            };
+        };
+        responses: {
+            /** @description The hub recorded this change before. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RootKeyChangeReceipt"];
+                };
+            };
+            /** @description The change was recorded. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RootKeyChangeReceipt"];
+                };
+            };
+            /** @description The account id, the body, the change or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. `over_limit` also if the account has 32 changes. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request signature was refused: `missing_signature`, `wrong_signer` (also for a device key that was revoked), `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_signer`: the change is not signed by the account's root key, or does not keep the device key that signed the request. `bad_signature`: a signature of the change does not verify. `wrong_account`: the request acts for another account, or the change names another account or a key id that is not a device key of this one. `wrong_audience`: the change names another hub. `device_too_new`: the device key that signed the request is new. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `broken_chain`: the change does not name the account's last change, or the account had the new root key before. `revoked`: a device key that the change keeps was revoked. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_yet_valid`: the change is dated more than 300 seconds ahead. `expired`: it was signed more than a day and 300 seconds ago. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
