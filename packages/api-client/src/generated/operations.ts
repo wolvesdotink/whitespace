@@ -334,6 +334,14 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/cases/{case_id}/profile": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/moderation/cases/{case_id}/story": {
     "get": {
       "signed": true,

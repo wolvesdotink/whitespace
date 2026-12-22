@@ -313,6 +313,7 @@ impl Setup {
                 ws_identity::IdentityDirectory::with_clock(clock.clone()),
                 ws_media::MediaRecords,
             ))
+            .with_published_profiles(ws_profiles::ProfileRecords::new())
             .with_story_cases(ws_moderation::Cases)
             .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
             .with_staff_log(ws_staff::Log)

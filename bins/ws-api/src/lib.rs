@@ -394,6 +394,7 @@ pub fn state(
             IdentityDirectory::new(),
             MediaRecords,
         ))
+        .with_published_profiles(ws_profiles::ProfileRecords::new())
         .with_media_delisting(Delister(ws_stories::ChainedManifestUsers::new(
             ws_posts::PostsManifests,
             IdentityDirectory::new(),
