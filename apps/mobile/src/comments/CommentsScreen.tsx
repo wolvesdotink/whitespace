@@ -42,16 +42,12 @@ import {
  * comments. The list owns both, so a refresh that replaces the comments
  * replaces the marks too.
  */
-type Entry =
-  | {
-      readonly id: string;
-      readonly kind: "comment";
-      readonly comment: PostComment;
-      readonly byline: Byline;
-    }
-  | { readonly id: string; readonly kind: "failed" };
+type Entry = (CommentRow & { readonly byline: Byline }) | FailedRow;
+type CommentRow = { readonly id: string; readonly kind: "comment"; readonly comment: PostComment };
+type FailedRow = { readonly id: string; readonly kind: "failed" };
 
-const writerOf = (entry: Entry) => (entry.kind === "comment" ? entry.comment.writer : null);
+const writerOf = (entry: CommentRow | FailedRow) =>
+  entry.kind === "comment" ? entry.comment.writer : null;
 
 export const LABELS = {
   loading: "comments.loading",
@@ -74,11 +70,25 @@ export function commentList(
   read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
   blocks?: BlockStore,
 ) {
-  const readEntries: PageReader<Entry, CommentsMeta> = async (cursor) => {
+  const readRows: PageReader<CommentRow | FailedRow, CommentsMeta> = async (cursor) => {
     const answer = await read(cursor);
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
     const { comments, failed, nextCursor, closed } = answer.value;
+    const rows = comments.map((comment) => ({ id: comment.id, kind: "comment", comment }) as const);
+    return {
+      ok: true,
+      value: {
+        items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...rows] : rows,
+        nextCursor,
+        meta: { closed: closed === true },
+      },
+    };
+  };
+  const readShown = blocks?.leaveOut(writerOf, readRows) ?? readRows;
+  const list = new PagedList<Entry, CommentsMeta>(async (cursor) => {
+    const answer = await readShown(cursor);
+    if (!answer.ok) return answer;
     // A next page names a writer the list already shows without a request.
     const known = new Map<string, Byline>();
     if (cursor !== null) {
@@ -88,27 +98,17 @@ export function commentList(
     }
     const bylines = await bylinesOf(
       api,
-      comments.map((comment) => comment.writer),
+      answer.value.items.map(writerOf).filter((writer) => writer !== null),
       known,
     );
-    const items = comments.map(
-      (comment): Entry => ({
-        id: comment.id,
-        kind: "comment",
-        comment,
-        byline: bylines.get(comment.writer) ?? { kind: "unknown" },
-      }),
+    const items = answer.value.items.map(
+      (row): Entry =>
+        row.kind === "failed"
+          ? row
+          : { ...row, byline: bylines.get(row.comment.writer) ?? { kind: "unknown" } },
     );
-    return {
-      ok: true,
-      value: {
-        items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...items] : items,
-        nextCursor,
-        meta: { closed: closed === true },
-      },
-    };
-  };
-  const list = new PagedList(blocks?.leaveOut(writerOf, readEntries) ?? readEntries);
+    return { ok: true, value: { ...answer.value, items } };
+  });
   return list;
 }
 

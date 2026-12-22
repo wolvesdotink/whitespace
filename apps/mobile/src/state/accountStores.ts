@@ -214,8 +214,16 @@ export function entryList(
   read: (cursor: string | null) => Promise<Outcome<PostsPage>>,
   blocks?: BlockStore,
 ): PagedList<FeedEntry> {
-  const readEntries: PageReader<FeedEntry> = async (cursor) => {
+  const readPosts: PageReader<Post> = async (cursor) => {
     const answer = await read(cursor);
+    if (!answer.ok) return answer;
+    const { posts, nextCursor } = answer.value;
+    return { ok: true, value: { items: posts, nextCursor } };
+  };
+  // Left out before their names are read, so none is read for nothing.
+  const readShown = blocks?.leaveOut(authorOf, readPosts) ?? readPosts;
+  const list = new PagedList<FeedEntry>(async (cursor) => {
+    const answer = await readShown(cursor);
     if (!answer.ok) return answer;
     const known = new Map<string, Byline>();
     if (cursor !== null) {
@@ -224,7 +232,7 @@ export function entryList(
         if (author !== null) known.set(author, byline);
       }
     }
-    const { posts, nextCursor } = answer.value;
+    const { items: posts, nextCursor } = answer.value;
     const authors = posts.map(authorOf).filter((author) => author !== null);
     const bylines = await bylinesOf(api, authors, known);
     const items = posts.map((post): FeedEntry => {
@@ -233,8 +241,7 @@ export function entryList(
       return { id: post.id, post, byline: byline ?? { kind: "unknown" } };
     });
     return { ok: true, value: { items, nextCursor } };
-  };
-  const list = new PagedList(blocks?.leaveOut(entryAuthor, readEntries) ?? readEntries);
+  });
   return list;
 }
 

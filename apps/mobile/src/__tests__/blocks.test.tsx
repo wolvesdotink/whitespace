@@ -8,6 +8,7 @@ import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { BlockedList } from "../people/BlockedList";
 import { PeopleList } from "../people/PeopleList";
 import { storesFor } from "../state/accountStores";
+import { BlockStore } from "../state/blocks";
 import { inSentence, LONG_HANDLE, LONG_NAME, RTL_NAME } from "../testing/fixtures";
 import { deferred, memoryApi, OWN, profileOf, refused, type World } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
@@ -341,23 +342,49 @@ describe("the block store", () => {
     unwatch();
   });
 
-  it("reads the blocked accounts with the feed, and a block made meanwhile counts", async () => {
+  it("reads the blocked accounts with the feed, no unsigned list beside them, and a block made meanwhile counts", async () => {
     const memory = memoryApi(world());
     const { blockStore, feed } = storesFor(memory.api);
     const list = deferred<{ ok: true; value: { accounts: string[]; nextCursor: null } }>();
     memory.queue("readBlocks", list.promise);
     await feed.load();
-    const read = blockStore.leaveOut(
-      (account: string) => account,
-      async () => ({ ok: true, value: { items: [B, C], nextCursor: null } }),
+    const unsigned = jest.fn(
+      async () => ({ ok: true, value: { items: [B, C], nextCursor: null } }) as const,
     );
+    const read = blockStore.leaveOut((account: string) => account, unsigned);
     const page = read(null);
     await blockStore.change(C, true);
+    expect(unsigned).not.toHaveBeenCalled();
     list.resolve({ ok: true, value: { accounts: [], nextCursor: null } });
     expect(await page).toMatchObject({ value: { items: [B] } });
     // Reading beside an unsigned list would tell the hub who reads it.
     await read(null);
     expect(memory.count("GET /social/blocks")).toBe(1);
+  });
+
+  it("leaves out an account whose page says it is blocked, as another device did", async () => {
+    const memory = memoryApi(world());
+    const { blockStore } = storesFor(memory.api);
+    await blockStore.readAll();
+    const told: unknown[] = [];
+    blockStore.onChange((account, on) => told.push([account, on]));
+    memory.world.blocked = [C];
+    blockStore.watch(C);
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(told).toEqual([[C, true]]);
+    const read = blockStore.leaveOut(
+      (account: string) => account,
+      async () => ({ ok: true, value: { items: [B, C], nextCursor: null } }),
+    );
+    expect(await read(null)).toMatchObject({ value: { items: [B] } });
+  });
+
+  it("gives up on a hub whose pages never end", async () => {
+    const api = {
+      ...memoryApi(world()).api,
+      readBlocks: async () => ({ ok: true, value: { accounts: [], nextCursor: "1" } }) as const,
+    };
+    expect(await new BlockStore(api).readAll()).toEqual({ kind: "server" });
   });
 
   it("takes a change while the account's read is still out", async () => {
