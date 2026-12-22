@@ -36,6 +36,9 @@ pub enum MediaType {
     Mp2t,
     /// `application/vnd.apple.mpegurl`, code 19, for HLS playlists.
     HlsPlaylist,
+    /// `audio/mp4`, code 20: a file of sound alone. Also used for the
+    /// fragmented MP4 HLS segments of one.
+    AudioMp4,
     /// A code this version does not know. Never 0 and never a known code.
     Unknown(u16),
 }
@@ -53,6 +56,7 @@ impl MediaType {
             Self::QuickTime => 17,
             Self::Mp2t => 18,
             Self::HlsPlaylist => 19,
+            Self::AudioMp4 => 20,
             Self::Unknown(code) => code,
         }
     }
@@ -74,6 +78,7 @@ impl MediaType {
             17 => Self::QuickTime,
             18 => Self::Mp2t,
             19 => Self::HlsPlaylist,
+            20 => Self::AudioMp4,
             other => Self::Unknown(other),
         })
     }
@@ -90,6 +95,7 @@ impl MediaType {
             Self::QuickTime => "video/quicktime",
             Self::Mp2t => "video/mp2t",
             Self::HlsPlaylist => "application/vnd.apple.mpegurl",
+            Self::AudioMp4 => "audio/mp4",
             Self::Unknown(_) => return None,
         })
     }
@@ -512,6 +518,7 @@ mod tests {
         }
         assert_eq!(MediaType::from_code(0), Err(Error::Malformed));
         assert_eq!(MediaType::Avif.mime(), Some("image/avif"));
+        assert_eq!(MediaType::AudioMp4.mime(), Some("audio/mp4"));
         assert_eq!(MediaType::from_code(6), Ok(MediaType::Unknown(6)));
     }
 
