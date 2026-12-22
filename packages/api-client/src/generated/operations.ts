@@ -243,6 +243,14 @@ export const operationTable = {
       }
     }
   },
+  "/legal/{document}/{language}": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/media/grants": {
     "post": {
       "signed": true,
