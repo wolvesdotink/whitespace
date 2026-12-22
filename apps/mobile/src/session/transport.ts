@@ -10,7 +10,9 @@ export const REQUEST_TIMEOUT_MS = 20_000;
  * request reaches it, has then answered before the app takes the answer for
  * lost, and stores the post later only if it was already committing it. So the
  * check that "Edit the post" makes cannot read 404 while the hub still works
- * on the post.
+ * on the post. The check of an organisation's website, `POST
+ * /organisations/{id}/website/check`, gets the same: the hub waits up to 21
+ * seconds for the website.
  */
 export const PUBLISH_TIMEOUT_MS = 35_000;
 
@@ -43,11 +45,12 @@ function bodySize(body: RequestInit["body"]): number {
   return 0;
 }
 
-/** The time limit of one request: longer for the publication of a post, an upload and the account export. */
+/** The time limit of one request: longer for the publication of a post, the check of a website, an upload and the account export. */
 export function timeoutOf(input: string, init: RequestInit): number {
   const path = input.split(/[?#]/, 1)[0] ?? "";
   const method = init.method?.toUpperCase();
   if (method === "PUT" && /\/posts\/[^/]+$/.test(path)) return PUBLISH_TIMEOUT_MS;
+  if (method === "POST" && /\/website\/check$/.test(path)) return PUBLISH_TIMEOUT_MS;
   if (method === "POST" && /\/v1\/uploads$/.test(path)) return uploadTimeout(bodySize(init.body));
   if (method === "POST" && /\/identity\/accounts\/[^/]+\/export$/.test(path)) {
     return EXPORT_TIMEOUT_MS;

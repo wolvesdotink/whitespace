@@ -329,7 +329,7 @@ pub async fn leave(
         for proposal in &proposals {
             ids.push(queues::put(&mut tx, &group, kind, proposal, None, None, &to).await?);
         }
-        queues::stamp(&mut tx, store::directory(state)?, &ids).await?;
+        queues::stamp(&mut tx, store::directory(state)?, &ids, None).await?;
     }
     Ok(tx.commit().await?)
 }
@@ -416,7 +416,7 @@ async fn deliver_commit(
         let (kind, tree) = (EntryKind::Welcome, checked.tree.as_deref());
         ids.push(queues::put(&mut tx, group, kind, welcome, tree, None, &added_keys).await?);
     }
-    queues::stamp(&mut tx, store::directory(state)?, &ids).await?;
+    queues::stamp(&mut tx, store::directory(state)?, &ids, None).await?;
     Ok(tx.commit().await?)
 }
 
@@ -480,7 +480,7 @@ pub async fn end_delivery(
         if ended.await?.rows_affected() > 0 && !drop_abandoned(&mut tx, &group).await? {
             let to = queues::recipients(&mut tx, &group, kind, &[]).await?;
             let notice = queues::put(&mut tx, &group, kind, named, None, None, &to).await?;
-            queues::stamp(&mut tx, store::directory(state)?, &[notice]).await?;
+            queues::stamp(&mut tx, store::directory(state)?, &[notice], None).await?;
         }
         tx.commit().await?;
     }

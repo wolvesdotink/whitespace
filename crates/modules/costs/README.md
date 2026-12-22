@@ -65,8 +65,17 @@ Body of `GET /costs/months?limit=1` on a hub with two months of entries, whose o
       {"category": "infrastructure", "kind": "correction", "entered_on": "2026-12-03", "amount_minor": "-2000", "entries": 1}],
     "last_entered_on": "2026-12-03",
     "accounts_at_close": 1200, "accounts_counted_on": "2026-12-01",
-    "cost_per_account_minor": "449"}],
- "next_before": "2026-11"}
+    "cost_per_account_minor": "449", "payments": null}],
+ "next_before": "2026-11", "commission": null}
+```
+
+On a hub that takes payments, `payments` and `commission` hold objects instead. Here the support waits, and no rate was calculated yet:
+
+```json
+{"payments": {"volume_minor": "1200000", "commission_minor": "120000", "support_minor": null,
+              "borne_minor": "2300", "difference_minor": "-420540"},
+ "commission": {"rate_basis_points": 1000, "ceiling_basis_points": 1000, "reserve_months": 6,
+                "next": null, "calculation": null}}
 ```
 
 Where each number comes from:
@@ -81,6 +90,11 @@ Where each number comes from:
 | `last_entered_on` | The latest `entered_on` of the month's entries: the day of the last row of `entered`. Like `entered_on`, the UTC day of the take-in by the database's clock, and never a day before an earlier take-in, so it never goes back |
 | `accounts_at_close`, `accounts_counted_on` | `month_accounts`: the accounts the hub held when it closed the month, and the day it counted them. Null if it did not close the month |
 | `cost_per_account_minor` | `total_cost_minor` divided by `accounts_at_close`, rounded to the nearest minor unit, a half up. Null without accounts |
+| `payments` | The month's row of `month_payments`, see "The commission rate". Null without one: on a hub that took no payments by then, and on the first day after the month. An amount in it is null while it waits; zero means that nothing moved |
+| `difference_minor` in `payments` | `commission_minor` plus `support_minor`, less `borne_minor` and `total_cost_minor`. An amount that waits is left out, so the difference gives none away. It follows a late cost, as the total does |
+| `commission` | The rate in force, the same on every page. Null on a hub that never took payments |
+| `calculation` in `commission` | The last row of `rates` that applies, with the day it was calculated and the day since when it applies. Null before the first applies, while the rate is the ceiling |
+| `next` in `commission` | The rate after this one: the quarter it comes from, the first of the month from which it applies, and the rate once it is calculated. Until then the day is the earliest possible, and it moves on while a month of that quarter has no cost. Null before the first calculation, since no quarter is sure to be the first |
 
 Every amount is a whole number of minor units, as decimal digits in a string with a `-` for a fall; divide by 10^`currency_digits` for units. A sum can pass 2^53, which a JavaScript `Number` rounds, so a client parses the strings as big integers (`BigInt`). The sums are exact. The one division, the cost per account, is rounded once, from the exact total; nothing is rounded twice. `src/ledger/totals.rs` tests the rounding.
 
@@ -88,7 +102,6 @@ The ledger's rules keep every cost with its corrections at zero or more, so no c
 
 What it does not serve, and why:
 
-- **Revenue from commissions, support given to the platform, and the difference.** The hub stores them (see "The commission rate"), and build step 8 of [decision 0006](../../../docs/decisions/0006-money.md) serves them. Until then the fields are left out, not served as null or zero, so no client can show "we earned nothing". Adding a field breaks no client.
 - **The share of media served from self-hosted nodes.** No node reports to the hub, and a viewer's app fetches from a node directly, so the hub has no number for it, and a share of 0 would claim a measurement. The bytes the hub's own storage served per month, which metering totals (`ws_costs::platform_totals`), are not served either: on a small hub they come close to one creator's reads in a month, which the rule "Counts only for their owner" keeps with that creator.
 - **Single entries and their notes.** See "Decisions".
 
@@ -334,7 +347,9 @@ These are the rules and defaults of the first version. The project owner may cha
 | An amount that is held back | Left out of the rate, and the rate is higher until it shows | Counted at once: a reader could work it out from the rate |
 | Missing reserve (owner decision) | Each rate asks for a fourth of what is missing | All of it at once: the first years' rate would be higher. Equal parts by a fixed plan: a second piece of state, which a late cost or a bad quarter would upset |
 | Ceiling and months of reserve (owner decision) | Constants of this module, stored with each rate | Settings, as the plan says: two processes with different ones would answer two rates before the first is stored |
-| Revenue, support and the difference | Left out of the read until build step 8 | Null or zero: a client that shows null as zero would claim the platform earned nothing |
+| Payments on a hub that takes none | `payments` and `commission` are null | Zeros: a client would claim that the platform earned nothing |
+| An amount that waits | Null in its month, and left out of the difference | Leaving the field out: a client could not tell it from an older hub. A difference that counts it: it would give the amount away |
+| When the next rate applies | The hub serves the quarter and the day | A client that works out the day: the rule would stand in two places. The day of the calculation alone: a reader would take it for the day of the change |
 | The share of media from self-hosted nodes | Left out | 0 percent: not measured is not zero. The hub's served bytes per month: on a small hub, about one creator's reads, which stay with that creator |
 | A month without entries | Left out of the read | Served with zero: nobody entered its costs, which is not a cost of zero |
 | Paging | By month, with `before`, 12 a page by default, 120 at most, newest first. The database sums the entries of at most 120 months and hands the hub one row per month, category, day and kind, so the memory of a read does not grow with the number of entries or their notes | An opaque cursor: a month is a stable, public position. Reading the entries and summing them in the hub: a read of a large ledger held every entry, notes included, in memory |
@@ -404,10 +419,9 @@ Every test runs on a manual or a fixed clock, or on Tokio's paused clock, with t
 
 ## Not here yet
 
-- The public read of the commission rate with its numbers, and of each month's commission, support, borne costs and difference (build step 8).
 - The share of media served from self-hosted nodes: no node reports to the hub.
 - On the app's footprint screen (`apps/mobile`, `/footprint`): an estimated cost per account, a chart, what connecting a storage node would save, and usage on a node. The screen shows each day's storage and served bytes; the estimated cost needs a price per unit.
-- On the app's cost page (`apps/mobile`, `/platform-costs`): the commission rate, revenue and support, a chart over time and a download of the numbers.
+- On the app's cost page (`apps/mobile`, `/platform-costs`): a chart over time and a download of the numbers.
 - Adapters of `CostSource` other than manual entries: cloud invoices, Stripe fees, app store fees.
 - Changing the ledger's currency, and currencies with other than two minor digits.
 - A check of the system clock before a month is closed. A system clock far ahead closes a month that has not ended, with the accounts of that moment, and the count stays: the triggers keep it, and the closing in the real month after finds it. A fix: skip the closing while the system clock and the database's `now()` differ by more than an hour.

@@ -6,8 +6,9 @@
 //! does not know. An entry of type JPEG, PNG or WebP is fetched from the
 //! hosted provider, verified against its content id and size, and inspected
 //! with `ws-imaging` as the type the entry declares, which is the type a
-//! viewer decodes it as (section 7.1). Every other type, AVIF and HEIC
-//! included, which `ws-imaging` cannot decode yet, is refused with
+//! viewer decodes it as (section 7.1). A video or a file of sound has a scan
+//! of its own, `crate::video`. Every other type, AVIF and HEIC included,
+//! which `ws-imaging` cannot decode yet, is refused with
 //! `media_type_not_supported` before anything is fetched.
 //!
 //! The verdict. A scan's verdict depends only on the bytes, the declared
@@ -226,11 +227,14 @@ impl Verdict {
     }
 }
 
-/// The detail of a refusal with `code`, one of [`Code::IMAGE`]: what the
-/// composer fixes. It names no byte of the file.
+/// The detail of a refusal with `code` about an object a manifest lists: what
+/// the composer fixes. It names no byte of the file.
 pub(crate) const fn detail(code: Code) -> &'static str {
     match code {
-        Code::MediaTypeNotSupported => "The hub accepts only JPEG, PNG and WebP images for now.",
+        Code::MediaTypeNotSupported => {
+            "The hub accepts only JPEG, PNG and WebP images, and MP4 videos and files of sound, \
+             for now."
+        }
         Code::ImageTypeMismatch => {
             "These objects are not images of the media type their entries declare."
         }
@@ -253,6 +257,30 @@ pub(crate) const fn detail(code: Code) -> &'static str {
         Code::ImagePersonalMetadata => {
             "These images carry metadata that can identify a person or a device, \
              or that the hub does not read. Remove it."
+        }
+        Code::ScanPending => {
+            "The hub has not finished these files. Wait and ask again; upload nothing again."
+        }
+        Code::ScanFailed => "The hub could not check these files. Send this once more.",
+        Code::VideoTooLong => {
+            "These files are too long: a video for a post has at most 10 minutes, one for a \
+             story 60 seconds."
+        }
+        Code::VideoTooLarge => "These files are larger than 1 GiB.",
+        Code::VideoQualityTooHigh => {
+            "These videos are above 1920 by 1080 pixels or 25 Mbit/s. Export them smaller."
+        }
+        Code::VideoUnsupportedFormat => {
+            "These files are in a format the hub does not take. Export them as MP4 with H.264 \
+             in standard dynamic range and AAC sound."
+        }
+        Code::VideoTypeMismatch => {
+            "These files have no picture, or no sound, as their media type says they do."
+        }
+        Code::VideoMalformed => "These files are damaged or not whole. Export them again.",
+        Code::VideoNotCleanCopy => {
+            "These files hold data that the clean copy leaves out, such as a place or a name. \
+             Write the clean copy and upload that."
         }
         _ => "The hub refused these objects.",
     }

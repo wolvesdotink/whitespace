@@ -240,7 +240,7 @@ pub(super) async fn refuse_delisted(
     if delisted {
         return Err(Failure::refuse(
             Code::Delisted,
-            "The hub delisted this object and issues no grant for it.",
+            "The hub delisted this object and does not take it.",
         ));
     }
     Ok(())

@@ -4,13 +4,13 @@ mod common;
 
 use axum::http::StatusCode;
 use common::mls::hub;
-use common::{Device, Reply, Site, account, base64, hex};
+use common::{Device, Reply, Site, account, base64, franking_key, hex};
 use openmls::prelude::{Extensions, GroupId, LeafNodeIndex, MlsGroup};
 use openmls_traits::OpenMlsProvider as _;
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction};
 use ws_core::{AccountDeleted, DeviceRevoked};
-use ws_protocol::UnixTime;
+use ws_protocol::{TaggedFields, UnixTime};
 
 /// The hub clock of the tests, and the 30 days an entry waits.
 const START: u64 = 1_800_000_000;
@@ -243,6 +243,7 @@ async fn a_commit_and_its_welcome_wait_until_each_device_acknowledged_them(pool:
     let page = queue(&site, &alice).await;
     assert_eq!(page["entries"][0]["data"], body["commit"]);
     assert_eq!(page["entries"][0]["received_at"], START);
+    assert_eq!(page["entries"][0]["tag"], Value::Null);
     merge(&mut alice);
     // The tree is for the device whose welcome waits.
     let refused = tree(&site, &alice, 1).await;
@@ -648,7 +649,7 @@ async fn an_account_leaves_with_all_its_devices(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_message_reaches_every_other_device_with_its_sender(pool: PgPool) {
+async fn a_message_reaches_every_other_device_with_its_sender_and_the_hubs_tag(pool: PgPool) {
     let site = site(pool).await;
     let [mut alice, mut tablet, mut bob, carol] = [1, 1, 2, 3].map(|n| site.device(account(n)));
     group(&site, &mut alice, 7, &mut [&mut tablet, &mut bob]).await;
@@ -656,12 +657,22 @@ async fn a_message_reaches_every_other_device_with_its_sender(pool: PgPool) {
     let message = hello(&mut alice);
     let sent = send(&site, &alice, 7, &message).await;
     sent.assert(StatusCode::NO_CONTENT);
+    // The tag covers the fields as the device gets them, and the epoch and
+    // the commitment of the message.
+    let tagged = TaggedFields {
+        sender: account(1),
+        sender_device: alice.id,
+        group_id: [7; 32],
+        epoch: 1,
+        received_at: UnixTime::from_secs(START + 60),
+    };
     let entry = json!({
         "number": 2,
         "kind": "message",
         "group_id": hex(&[7; 32]),
         "received_at": START + 60,
         "sender": {"account": hex(&[1; 16]), "device_key_id": hex(alice.id.as_bytes())},
+        "tag": hex(&tagged.tag(&franking_key(), &[5; 32])),
         "data": base64(&message),
     });
     let page = json!({"entries": [entry], "fell_behind": []});

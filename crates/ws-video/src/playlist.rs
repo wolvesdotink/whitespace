@@ -3,8 +3,7 @@
 //! No playlist comes near its limit of 1 MiB: a segment takes at most 100
 //! bytes, and there are at most 2,045.
 
-use crate::Rotation;
-use crate::moov::track_size;
+use crate::moov::shown_size;
 use crate::parse::{Codec, Movie};
 use crate::segments::{Cut, Segment};
 
@@ -40,12 +39,7 @@ pub(crate) fn multivariant(movie: &Movie, cut: &Cut, media: &[u8; 33]) -> String
         Codec::Picture(picture) => {
             let [profile, flags, level] = picture.format.stated;
             let sound = movie.sound.as_ref().map_or("", |_| ",mp4a.40.2");
-            // As it is shown: stretched, then turned.
-            let [width, height] = track_size(&picture.format).map(|side| (side >> 16).max(1));
-            let (width, height) = match picture.rotation {
-                Rotation::None | Rotation::Cw180 => (width, height),
-                Rotation::Cw90 | Rotation::Cw270 => (height, width),
-            };
+            let (width, height) = shown_size(picture);
             format!(
                 "CODECS=\"avc1.{profile:02x}{flags:02x}{level:02x}{sound}\",\
                  RESOLUTION={width}x{height},CLOSED-CAPTIONS=NONE"

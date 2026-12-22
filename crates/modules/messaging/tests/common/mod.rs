@@ -22,10 +22,11 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt as _;
 use ws_core::{
     AccountStanding, AppState, BlockCheck, Caller, DeviceKeyRecord, KeyDirectory, LookupError,
-    LookupFuture, ModuleRegistry, Problem, RequestVerifier, Standing, UnverifiedRequest,
-    VerifyFuture,
+    LookupFuture, MessageTagger, ModuleRegistry, Problem, RequestVerifier, Standing,
+    UnverifiedRequest, VerifyFuture,
 };
-use ws_protocol::{AccountId, KeyId, UnixTime};
+use ws_crypto::SymmetricKey;
+use ws_protocol::{AccountId, KeyId, TaggedFields, UnixTime};
 
 pub use mls::account;
 use mls::{CertifiedClient, hub, serialize_key_package};
@@ -51,6 +52,17 @@ pub struct World {
 impl Others {
     pub fn world(&self) -> MutexGuard<'_, World> {
         self.0.lock().expect("the world")
+    }
+}
+
+/// The franking key of the test hub.
+pub fn franking_key() -> SymmetricKey {
+    SymmetricKey::from_random_bytes(&[0xf4; 32])
+}
+
+impl MessageTagger for Others {
+    fn tag(&self, fields: &TaggedFields, commitment: &[u8; 32]) -> [u8; 32] {
+        fields.tag(&franking_key(), commitment)
     }
 }
 
@@ -235,6 +247,7 @@ impl Site {
             .with_request_verifier(others.clone())
             .with_account_standing(others.clone())
             .with_block_check(others.clone())
+            .with_message_tagger(others.clone())
             .with_key_directory(others.clone());
         let (router, _) = registry.router().split_for_parts();
         Self {

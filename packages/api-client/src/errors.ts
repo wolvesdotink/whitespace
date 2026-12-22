@@ -419,6 +419,7 @@ export const mediaProblemCodes = [
   "image_location_metadata",
   "image_personal_metadata",
   "scan_not_found",
+  "scan_pending",
   "scan_failed",
   "video_too_long",
   "video_too_large",
