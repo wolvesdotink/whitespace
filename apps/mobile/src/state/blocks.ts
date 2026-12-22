@@ -18,8 +18,8 @@ const LOADING: BlockState = { kind: "loading" };
 
 /**
  * Whether this account blocks the accounts whose pages are open, by
- * account id. An entry lives while a page watches it and while a change
- * of it runs: the store keeps no list of the pages a person opened.
+ * account id. An entry lives only while a page watches it: the store
+ * keeps no list of the pages a person opened.
  *
  * `onChange` tells of each change the hub took, so the follow store and
  * the account page can follow it.
@@ -93,14 +93,15 @@ export class BlockStore {
 
   /**
    * Blocks `account` or lifts the block, for a watched account or one no
-   * page watches, whatever its read says so far. Refused while a change
-   * of the same account runs.
+   * page watches, whatever its read says so far. While a change of the
+   * same account runs it sends nothing and answers with no problem: the
+   * hub refused nothing.
    */
   async change(
     account: string,
     on: boolean,
-  ): Promise<{ ok: true } | { ok: false; problem: Problem }> {
-    if (this.#busy.has(account)) return { ok: false, problem: { kind: "refused" } };
+  ): Promise<{ ok: true } | { ok: false; problem: Problem | null }> {
+    if (this.#busy.has(account)) return { ok: false, problem: null };
     this.#busy.add(account);
     const before = this.#entries.get(account);
     if (before?.kind === "ready") this.#set(account, { ...before, busy: true, problem: null });

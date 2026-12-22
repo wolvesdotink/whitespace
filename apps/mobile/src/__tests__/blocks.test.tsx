@@ -206,6 +206,26 @@ describe("the blocked accounts list", () => {
     unwatch();
   });
 
+  it("shows no failure on a row while a page's unblock of the same account is out", async () => {
+    const memory = memoryApi(blockedWorld());
+    await openList(memory);
+    await screen.findByText(LONG_NAME);
+    const sent = deferred<{ ok: true; value: null }>();
+    memory.queue("setBlock", sent.promise);
+    const fromPage = storesFor(memory.api).blockStore.change(C, false);
+    const rowOfC = () => screen.getAllByRole("button", { name: en["block.unblock"] }).at(-1);
+    await fireEvent.press(rowOfC() as never);
+    // The row sent nothing, so it shows no refusal and can be pressed again.
+    expect(screen.queryByText(en["problem.refused"])).toBeNull();
+    expect(rowOfC()).toBeEnabled();
+    expect(memory.count("DELETE /social/blocks/")).toBe(1);
+    await act(async () => {
+      sent.resolve({ ok: true, value: null });
+      await fromPage;
+    });
+    expect(screen.queryByText(RTL_NAME)).toBeNull();
+  });
+
   it("pages through the list", async () => {
     const E = "e".repeat(32);
     const F = "f".repeat(32);
@@ -333,10 +353,7 @@ describe("the block store", () => {
     const sent = deferred<{ ok: true; value: null }>();
     memory.queue("setBlock", sent.promise);
     const first = blockStore.change(C, false);
-    expect(await blockStore.change(C, false)).toEqual({
-      ok: false,
-      problem: { kind: "refused" },
-    });
+    expect(await blockStore.change(C, false)).toEqual({ ok: false, problem: null });
     // A page of the account opens while the change is out; its read is older than the change.
     const read = deferred<{ ok: true; value: boolean }>();
     memory.queue("readBlock", read.promise);

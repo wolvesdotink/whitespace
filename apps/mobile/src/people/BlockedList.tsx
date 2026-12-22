@@ -140,7 +140,7 @@ function BlockedRow({
   unblock,
 }: {
   byline: TimelineByline;
-  unblock: (name: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
+  unblock: (name: string) => Promise<{ ok: true } | { ok: false; problem: Problem | null }>;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -150,10 +150,19 @@ function BlockedRow({
   useEffect(() => {
     if (failed) refocus(retry.current);
   }, [failed]);
+  // A second press can arrive before the button shows as disabled.
+  const running = useRef(false);
   const run = async () => {
+    if (running.current) return;
+    running.current = true;
     setState({ kind: "unblocking" });
     const answer = await unblock(byline.name);
-    if (!answer.ok) setState({ kind: "failed", problem: answer.problem });
+    running.current = false;
+    if (answer.ok) return;
+    // No problem: an open page of the account has its own unblock out, and nothing was sent.
+    setState(
+      answer.problem === null ? { kind: "idle" } : { kind: "failed", problem: answer.problem },
+    );
   };
 
   return (
