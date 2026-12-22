@@ -30,7 +30,7 @@ The container parser is one crate, used twice: in the client core (`crates/ws-ff
 - Creation and modification times of `mvhd`, `tkhd` and `mdhd`: zeroed.
 - Names in `hdlr` description fields.
 
-A container-level copy does not touch SEI user data inside the stream: `ffmpeg -map_metadata -1 -c copy` leaves the `mdat` byte-for-byte identical, so the encoder's user-data SEI stays (M, tested with ffmpeg n9.1-7; the `mdat` of the original and the copy are the same bytes). The parser also drops SEI user-data NAL units from the video samples: it reads NAL unit headers, identifies SEI payload types 5 and 6 (H.264 annex D), removes user-data units and rewrites the sample sizes in `stsz`. No pixel decoding is needed.
+A container-level copy does not touch SEI user data inside the stream: `ffmpeg -map_metadata -1 -c copy` leaves the `mdat` byte-for-byte identical, so the encoder's user-data SEI stays (M, tested with ffmpeg n9.1-7; the `mdat` of the original and the copy are the same bytes). The parser also drops user data from the SEI NAL units (NAL unit type 6) of the video samples: it reads NAL unit headers and the SEI payload headers, removes the payloads of type 4 (user data registered by ITU-T T.35) and type 5 (unregistered user data, where encoders write their name and settings; H.264 annex D), keeps the other payloads, and rewrites the sample sizes in `stsz`. Captions carried in type 4 go with them. No pixel decoding is needed.
 
 What no step removes: anything in the picture or the sound itself.
 
@@ -181,7 +181,7 @@ These are for the owner:
 2. **Patent licences for serving H.264 and AAC** need legal review.
 3. **Maximum video duration for posts and stories.** The 2,048-object limit allows over three hours; a lower limit is a proposal.
 4. **When the second step is needed.** If stories at one rendition are enough for launch, the transcoding service follows.
-5. **AV1 as a future rendition codec.** Royalty-free, supported on iOS 16+ (software; hardware on iPhone 15 Pro+), Android 10+ and all current browsers (R). The trade-off is encoding cost against bandwidth.
+5. **AV1 as a future rendition codec.** Royalty-free. iPhones play it only with a hardware decoder (iPhone 15 Pro and later); Android and the desktop browsers also decode it in software (R; read, not verified on devices). The trade-off is encoding cost against bandwidth.
 
 Rule out, with the reason:
 
