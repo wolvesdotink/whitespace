@@ -44,6 +44,7 @@ import {
   questionOf,
   type Sent,
   sentOf,
+  suspensionEnd,
   unseenOf,
 } from "../moderation/decision";
 import type { Stage } from "../moderation/form";
@@ -63,12 +64,16 @@ import {
   storyShown,
 } from "../moderation/words";
 
-const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
+const intl = createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en });
 const t: Format = (id, values) => intl.formatMessage({ id }, values);
 
 const why = "The post calls for violence.";
 const draft = (fields: Partial<Draft>): Draft => ({ ...EMPTY_DRAFT, explanation: why, ...fields });
 const illegal = { outcome: "removed", ground: "illegal", law: "Section 130" } as const;
+
+/** 1 January 2026, 00:00 UTC, when the forms of these tests are decided. */
+const NOW = 1767225600;
+const DAY = 86_400;
 
 const readStory = (state: string, kind: "text" | "image" | null, withoutManifest = false) =>
   ({
@@ -102,6 +107,32 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     "a removal against the law, with delisting",
     draft({ ...illegal, delist: true }),
     { ok: true, body: { ...illegal, delist_media: true, explanation: why } },
+  ],
+  [
+    "a removal against the law that suspends the author",
+    draft({ ...illegal, suspend: true, days: "9" }),
+    {
+      ok: true,
+      body: {
+        ...illegal,
+        delist_media: false,
+        suspend_until: NOW + 9 * DAY,
+        explanation: why,
+      },
+    },
+  ],
+  [
+    "a suspension chosen without its days",
+    draft({ ...illegal, suspend: true }),
+    { ok: false, fields: ["suspend_until"] },
+  ],
+  [
+    "a removal against the guideline, with a suspension left over",
+    draft({ outcome: "removed", ground: "guideline", rule: "spam", suspend: true, days: "9" }),
+    {
+      ok: true,
+      body: { outcome: "removed", ground: "guideline", rule: "spam", explanation: why },
+    },
   ],
   [
     "a comment's removal against the law, which holds no delisting",
@@ -203,7 +234,21 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     { ok: true, body: { outcome: "no_action", explanation: "a\n\tb" } },
   ],
 ])("the form's body for %s", (_, given, expected, content = aPost) => {
-  expect(bodyOf(given, content)).toEqual(expected);
+  expect(bodyOf(given, content, NOW)).toEqual(expected);
+});
+
+test.each<[string, number | null]>([
+  [" 9 ", 9 * DAY],
+  // The hub measures the shortest and the longest when the decision arrives.
+  ["1", DAY + 900],
+  ["184", 184 * DAY - 900],
+  ["185", null],
+  ["0", null],
+  ["-9", null],
+  ["9.0", null],
+  ["", null],
+])("%j days, decided now, end this many seconds later: %s", (days, seconds) => {
+  expect(suspensionEnd(days, NOW)).toBe(seconds === null ? null : NOW + seconds);
 });
 
 test.each<[string, NewDecision, string, Kind?]>([
@@ -254,6 +299,11 @@ test.each<[string, NewDecision, string, Kind?]>([
     "Decide: remove the post as against the law, and take its media off the platform for good.",
   ],
   [
+    "a removal against the law that suspends the author",
+    { ...illegal, delist_media: false, suspend_until: NOW + 9 * DAY, explanation: why },
+    "Decide: remove the post as against the law. Its media stays at the provider. Also suspend the author's account for 9 days, until Saturday, January 10, 2026, 12:00 AM.",
+  ],
+  [
     "a profile's removal against the guideline",
     { outcome: "removed", ground: "guideline", rule: "spam", explanation: why },
     "Decide: remove the profile as against the guideline, rule: spam. This removes neither the account nor its posts.",
@@ -266,7 +316,7 @@ test.each<[string, NewDecision, string, Kind?]>([
     "story",
   ],
 ])("the question before %s repeats it and says it is final", (_, body, decision, kind = "post") => {
-  expect(questionOf(t, body, kind)).toBe(
+  expect(questionOf(t, body, kind, "9")).toBe(
     `${decision} A case is decided once: this version of the admin app cannot change or lift a decision.`,
   );
 });
@@ -290,7 +340,12 @@ test.each<[string, ApiError, Sent<Field>]>([
     problem(409, "cannot_publish"),
     { kind: "refused", refusal: "decide.cannot_publish", certain: true },
   ],
-  ...(["explanation", "ground", "law", "rule", "delist_media"] as const).map(
+  [
+    "no_prior_warning, which proves the case is still open",
+    problem(409, "no_prior_warning"),
+    { kind: "refused", refusal: "decide.no_prior_warning", certain: true },
+  ],
+  ...(["explanation", "ground", "law", "rule", "delist_media", "suspend_until"] as const).map(
     (field): [string, ApiError, Sent<Field>] => [
       `invalid_decision at /${field}`,
       problem(422, "invalid_decision", `/${field}`),
@@ -470,7 +525,7 @@ test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean
     readStory("ended", "image"),
     0,
     /the story had ended/,
-    /^The story has ended .+ Its author gets no statement\./,
+    /^The story has ended .+ Its author gets no statement, unless you also suspend them\./,
     unseenPicture,
     false,
   ],
@@ -497,7 +552,7 @@ test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean
     readStory("ended", null, true),
     0,
     /without the signed record of its picture/,
-    /^The story has ended .+ Its author gets no statement\./,
+    /^The story has ended .+ Its author gets no statement, unless you also suspend them\./,
     unseenStory,
     false,
   ],
@@ -681,6 +736,24 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     [
       "A complaint reversed this decision: it no longer applies, and the hub serves the post again if it still exists.",
       "The decision orders the post's media taken off the platform (delisted). This cannot be undone.",
+    ],
+  ],
+  [
+    "a removal of a post already gone that suspended the author",
+    decision({ outcome: "removed", withheld: false, suspended_until: NOW }),
+    false,
+    [
+      "Nothing was withheld: the post was already gone when the case was decided.",
+      "With this decision the hub suspended the author's account until Thursday, January 1, 2026, 12:00 AM.",
+    ],
+  ],
+  [
+    "a removal that suspended the author, reversed by a complaint",
+    decision({ outcome: "removed", withheld: true, suspended_until: NOW }),
+    true,
+    [
+      "A complaint reversed this decision: it no longer applies, and the hub serves the post again if it still exists.",
+      "With this decision the hub had suspended the author's account until Thursday, January 1, 2026, 12:00 AM. The reversal ended that suspension.",
     ],
   ],
   [

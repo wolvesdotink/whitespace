@@ -47,20 +47,11 @@ export interface Admin {
   /**
    * A new account publishes a post of `text` and `pictures`, and another
    * reports it with the ground illegal, through the hub's routes. Answers
-   * the case it opened, and how its author and its reporter complain once
-   * it is decided, which answers the complaint's id.
+   * the case it opened, how its author and its reporter complain once it is
+   * decided, which answers the complaint's id, and how the same author
+   * publishes another post that is reported alike.
    */
-  report(
-    text: string,
-    notice: Notice,
-    pictures?: readonly Picture[],
-  ): Promise<{
-    readonly caseId: string;
-    readonly author: string;
-    readonly postId: string;
-    complain(explanation: string): Promise<string>;
-    reporterComplains(explanation: string): Promise<string>;
-  }>;
+  report(text: string, notice: Notice, pictures?: readonly Picture[]): Promise<Reported>;
   /**
    * A new account publishes a post of `text`, a second one writes a comment
    * of `comment` under it, which the stand-in reviewer publishes, and a
@@ -102,6 +93,16 @@ export interface Admin {
     save(words: ProfileWords): Promise<void>;
     complain(explanation: string): Promise<string>;
   }>;
+}
+
+/** A post reported with the ground illegal, see `Admin.report`. */
+export interface Reported {
+  readonly caseId: string;
+  readonly author: string;
+  readonly postId: string;
+  complain(explanation: string): Promise<string>;
+  reporterComplains(explanation: string): Promise<string>;
+  again(text: string): Promise<Reported>;
 }
 
 /** What an illegal report says, besides its category. */
@@ -261,9 +262,12 @@ export const test = base.extend<object, { admin: Admin }>({
             if (!lodged.ok) throw new Error(lodged.error.message);
             return lodged.data.complaint_id;
           };
-          const report: Admin["report"] = async (text, notice, pictures = []) => {
-            const handle = `author${randomBytes(4).toString("hex")}`;
-            const author = await imageAuthor(crypto, hub, { handle, name: "Case author" });
+          const reportOf = async (
+            author: Awaited<ReturnType<typeof imageAuthor>>,
+            text: string,
+            notice: Notice,
+            pictures: readonly Picture[] = [],
+          ): Promise<Reported> => {
             const published = await author.publish(text, pictures);
             if (published.kind !== "published") throw new Error(`publish: ${published.kind}`);
             const post = { postIdText: published.postId };
@@ -287,7 +291,13 @@ export const test = base.extend<object, { admin: Admin }>({
               complain: (explanation) => lodge(author.client, { case_id: caseId }, explanation),
               reporterComplains: (explanation) =>
                 lodge(reporter.client, { report_id: reportId }, explanation),
+              again: (next) => reportOf(author, next, notice),
             };
+          };
+          const report: Admin["report"] = async (text, notice, pictures) => {
+            const handle = `author${randomBytes(4).toString("hex")}`;
+            const author = await imageAuthor(crypto, hub, { handle, name: "Case author" });
+            return reportOf(author, text, notice, pictures);
           };
           const reportComment: Admin["reportComment"] = async (text, words) => {
             const handle = `author${randomBytes(4).toString("hex")}`;

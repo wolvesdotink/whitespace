@@ -5,7 +5,7 @@
 
 import type { ApiError, ApiFailure } from "@whitespace/api-client";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
-import { Notice, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
+import { Notice, type NoticeProps, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { type Pressable, View } from "react-native";
 import { useDevice } from "../device/DeviceProvider";
@@ -133,13 +133,14 @@ export interface SendWords {
  * The end of a form: the lost answer and a refusal, then either the button
  * that checks the form and asks, or the question with its two buttons.
  * `name` gives each button the name screen readers hear, and a refusal's
- * sentence is formatted with `values`.
+ * sentence is formatted with `values` and followed by its `wayOut`, if any.
  */
 export function SendControls<B>({
   sending,
   question,
   words,
   values,
+  wayOut,
   name = (label) => label,
   onSubmit,
 }: {
@@ -147,6 +148,7 @@ export function SendControls<B>({
   question: (body: B) => string;
   words: SendWords;
   values: Record<string, string>;
+  wayOut?: (refusal: AdminMessageId) => Pick<NoticeProps, "action">;
   name?: (label: string) => string;
   /** Checks the form and calls `sending.ask` with its body. */
   onSubmit: () => void;
@@ -160,7 +162,7 @@ export function SendControls<B>({
     <>
       {kept && <Notice text={t(words.lost)} />}
       {(stage.kind === "editing" || stage.kind === "lost") && stage.refusal !== null && (
-        <Notice text={t(stage.refusal, values)} />
+        <Notice text={t(stage.refusal, values)} {...wayOut?.(stage.refusal)} />
       )}
       {stage.kind === "asking" || (stage.kind === "sending" && stage.asked) ? (
         <View style={{ gap: theme.space.md }}>
