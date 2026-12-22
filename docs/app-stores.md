@@ -11,7 +11,7 @@ Steps 1 to 4 give the values that a build needs.
 3. At Apple, make a second key, in [App Store Connect](https://appstoreconnect.apple.com/access/integrations/api) under "Users and Access", "Integrations": a team key with the role Admin, since the release makes a certificate with it. Download the `.p8` file; Apple gives it out once.
 4. For Android, make the upload key with the command that `release.sh android` prints when the key is missing. Keep the file and its password in two places.
 5. Fill in the settings below, in a file outside the repository, and set `WS_RELEASE_SETTINGS` to its path.
-6. Run `apps/mobile/scripts/release.sh android <out-dir>` and, on a Mac, `apps/mobile/scripts/release.sh ios <out-dir>`.
+6. Run `apps/mobile/scripts/release.sh android <out-dir>` and, on a Mac, `apps/mobile/scripts/release.sh ios <out-dir>`. If Apple answers that the team has no devices, register one iPhone under [Devices](https://developer.apple.com/account/resources/devices/list) and run it again.
 7. In [App Store Connect](https://appstoreconnect.apple.com/apps), make the app with the bundle id `ink.wolves.whitespace`. Upload the `.ipa` with Apple's app Transporter. It appears under TestFlight.
 8. In the [Play Console](https://play.google.com/console), make the app and accept Play App Signing. Upload the `.aab` under "Internal testing".
 9. Copy Google's fingerprint from the Play Console, "App signing", and serve the two files of "Links that open the app". Do this before testers install: a phone reads the files at the installation.
@@ -29,13 +29,13 @@ The script names each one that is missing and stops. The file holds `NAME=value`
 | `WS_WEB_APP_URL` | both | The web app's address. Its links open the app |
 | `WS_APP_VERSION` | both | What people see, such as `1.0.0` |
 | `WS_APP_BUILD` | both | A whole number, higher with each upload |
-| `WS_FIREBASE_CONFIG` | Android | `google-services.json` in base64 on one line |
+| `WS_FIREBASE_CONFIG` | Android | What `base64 -w0 google-services.json` prints, on macOS `base64 -i google-services.json` |
 | `WS_ANDROID_KEYSTORE`, `WS_ANDROID_KEYSTORE_PASSWORD`, `WS_ANDROID_KEY_ALIAS` | Android | The full path of the upload key's file, its password, and `upload` |
 | `ANDROID_HOME`, `ANDROID_NDK_HOME` | Android | The Android SDK and the NDK that `.github/workflows/android.yml` names |
 | `WS_APPLE_TEAM_ID` | iPhone | From "Membership details" |
 | `WS_APPLE_API_KEY`, `WS_APPLE_API_KEY_ID`, `WS_APPLE_API_ISSUER` | iPhone | The full path of the `.p8` file of step 3, its id, and the issuer id above the list of keys |
 
-An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only the first five and no account: it proves that the archive builds. `release.sh ios` asks Apple for the certificate and the profile; neither script uploads anything.
+An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only the first five and no account: it proves that the archive builds. `release.sh ios` asks Apple for the certificate and the profile. Nothing is uploaded.
 
 ## Links that open the app
 
