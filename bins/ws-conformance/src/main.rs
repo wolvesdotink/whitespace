@@ -7,9 +7,15 @@
 //! is generated for the run. `--print-key` prints the verification key in
 //! the hex form a provider's settings take, then exits.
 
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "a command-line program: its output goes to stdout, its errors to stderr"
+)]
+
 use std::process::ExitCode;
 
-use ws_crypto::{SignatureAlgorithm, SigningKey, SIGNING_SEED_LEN};
+use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey};
 use ws_protocol::ProviderId;
 
 fn parse_seed(hex: &str) -> Option<[u8; SIGNING_SEED_LEN]> {
@@ -29,8 +35,7 @@ fn signing_key(seed: Option<&str>) -> SigningKey {
             let seed = parse_seed(hex).expect("seed must be 64 lowercase hex digits");
             SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &seed)
         }
-        None => SigningKey::generate(SignatureAlgorithm::MlDsa65)
-            .expect("random source failed"),
+        None => SigningKey::generate(SignatureAlgorithm::MlDsa65).expect("random source failed"),
     }
 }
 
@@ -123,9 +128,7 @@ async fn main() -> ExitCode {
 async fn fetch_provider_id(base_url: &str) -> Result<ProviderId, String> {
     use ws_protocol::http::ProviderDescription;
     let uri: hyper::Uri = base_url.parse().map_err(|e| format!("{e}"))?;
-    let authority = uri
-        .authority()
-        .ok_or("no authority in URL")?;
+    let authority = uri.authority().ok_or("no authority in URL")?;
     let authority = if authority.port().is_some() {
         authority.as_str().to_owned()
     } else {
@@ -160,8 +163,7 @@ async fn fetch_provider_id(base_url: &str) -> Result<ProviderId, String> {
         .await
         .map_err(|e| format!("{e}"))?
         .to_bytes();
-    let desc =
-        ProviderDescription::from_bytes(&body).map_err(|e| format!("{e}"))?;
+    let desc = ProviderDescription::from_bytes(&body).map_err(|e| format!("{e}"))?;
     driver.abort();
     Ok(desc.provider())
 }

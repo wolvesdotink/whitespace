@@ -101,10 +101,9 @@ impl Client {
             .await
             .expect("connect timed out")
             .expect("connect failed");
-        let (mut sender, connection) =
-            hyper::client::conn::http1::handshake(TokioIo::new(stream))
-                .await
-                .expect("handshake failed");
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            .await
+            .expect("handshake failed");
         let driver = tokio::spawn(connection);
 
         let mut builder = Request::builder()
@@ -135,15 +134,12 @@ impl Client {
                 .entry(name.as_str().to_ascii_lowercase())
                 .or_insert_with(|| value.to_str().unwrap_or("").to_owned());
         }
-        let body_bytes = tokio::time::timeout(
-            TIMEOUT,
-            response.into_body().collect(),
-        )
-        .await
-        .expect("body timed out")
-        .expect("body read failed")
-        .to_bytes()
-        .to_vec();
+        let body_bytes = tokio::time::timeout(TIMEOUT, response.into_body().collect())
+            .await
+            .expect("body timed out")
+            .expect("body read failed")
+            .to_bytes()
+            .to_vec();
 
         driver.abort();
 

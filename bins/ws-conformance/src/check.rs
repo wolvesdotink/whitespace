@@ -10,8 +10,8 @@ use ws_protocol::{
     UploadGrantFields,
 };
 
-use crate::client::{Client, Response};
 use crate::SuiteKeys;
+use crate::client::{Client, Response};
 
 /// The result of one check.
 #[derive(Debug, Clone)]
@@ -189,7 +189,7 @@ async fn check_description(client: &Client, keys: &SuiteKeys) -> CheckResult {
                 return CheckResult::fail(
                     name,
                     section,
-                    &format!("provider id matches configured id"),
+                    "provider id matches configured id",
                     "provider id mismatch",
                 );
             }
@@ -246,11 +246,7 @@ async fn check_description_versions(client: &Client) -> CheckResult {
     }
 }
 
-async fn check_upload_accepted(
-    client: &Client,
-    keys: &SuiteKeys,
-    bytes: &[u8],
-) -> CheckResult {
+async fn check_upload_accepted(client: &Client, keys: &SuiteKeys, bytes: &[u8]) -> CheckResult {
     let name = "upload under a valid grant";
     let section = "5";
     let grant = grant_for(keys, bytes);
@@ -258,15 +254,16 @@ async fn check_upload_accepted(
     if resp.status == hyper::StatusCode::NO_CONTENT {
         CheckResult::pass(name, section)
     } else {
-        CheckResult::fail(name, section, "204", &format!("{} {:?}", resp.status, resp.code()))
+        CheckResult::fail(
+            name,
+            section,
+            "204",
+            &format!("{} {:?}", resp.status, resp.code()),
+        )
     }
 }
 
-async fn check_upload_convergence(
-    client: &Client,
-    keys: &SuiteKeys,
-    bytes: &[u8],
-) -> CheckResult {
+async fn check_upload_convergence(client: &Client, keys: &SuiteKeys, bytes: &[u8]) -> CheckResult {
     let name = "second upload of the same bytes converges";
     let section = "5";
     let grant = grant_for(keys, bytes);
@@ -274,15 +271,16 @@ async fn check_upload_convergence(
     if resp.status == hyper::StatusCode::NO_CONTENT {
         CheckResult::pass(name, section)
     } else {
-        CheckResult::fail(name, section, "204", &format!("{} {:?}", resp.status, resp.code()))
+        CheckResult::fail(
+            name,
+            section,
+            "204",
+            &format!("{} {:?}", resp.status, resp.code()),
+        )
     }
 }
 
-async fn check_upload_wrong_signer(
-    client: &Client,
-    keys: &SuiteKeys,
-    bytes: &[u8],
-) -> CheckResult {
+async fn check_upload_wrong_signer(client: &Client, keys: &SuiteKeys, bytes: &[u8]) -> CheckResult {
     let name = "upload refused: wrong signer";
     let section = "5.3, 9";
     let other_key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
@@ -410,11 +408,7 @@ async fn check_upload_wrong_content_id(client: &Client, keys: &SuiteKeys) -> Che
     expect_problem(&resp, 403, "wrong_provider", name, section)
 }
 
-async fn check_download_full(
-    client: &Client,
-    bytes: &[u8],
-    id: ContentId,
-) -> CheckResult {
+async fn check_download_full(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
     let name = "download returns the uploaded bytes";
     let section = "8";
     let resp = client.get(&format!("/v1/objects/{}", id.to_text())).await;
@@ -432,11 +426,7 @@ async fn check_download_full(
     CheckResult::pass(name, section)
 }
 
-async fn check_download_headers(
-    client: &Client,
-    bytes: &[u8],
-    id: ContentId,
-) -> CheckResult {
+async fn check_download_headers(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
     let name = "download headers";
     let section = "8.3";
     let resp = client.get(&format!("/v1/objects/{}", id.to_text())).await;
@@ -504,11 +494,7 @@ async fn check_download_headers(
     CheckResult::pass(name, section)
 }
 
-async fn check_head_matches_get(
-    client: &Client,
-    _bytes: &[u8],
-    id: ContentId,
-) -> CheckResult {
+async fn check_head_matches_get(client: &Client, _bytes: &[u8], id: ContentId) -> CheckResult {
     let name = "HEAD gives the headers of the GET";
     let section = "8.1";
     let path = format!("/v1/objects/{}", id.to_text());
@@ -545,17 +531,11 @@ async fn check_head_matches_get(
     CheckResult::pass(name, section)
 }
 
-async fn check_range_first_last(
-    client: &Client,
-    bytes: &[u8],
-    id: ContentId,
-) -> CheckResult {
+async fn check_range_first_last(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
     let name = "range: bytes=first-last";
     let section = "8.2";
     let path = format!("/v1/objects/{}", id.to_text());
-    let resp = client
-        .get_with(&path, &[("Range", "bytes=0-9")])
-        .await;
+    let resp = client.get_with(&path, &[("Range", "bytes=0-9")]).await;
     if resp.status != hyper::StatusCode::PARTIAL_CONTENT {
         return CheckResult::fail(name, section, "206", &resp.status.to_string());
     }
@@ -578,11 +558,7 @@ async fn check_range_first_last(
     CheckResult::pass(name, section)
 }
 
-async fn check_range_open_ended(
-    client: &Client,
-    bytes: &[u8],
-    id: ContentId,
-) -> CheckResult {
+async fn check_range_open_ended(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
     let name = "range: bytes=first-";
     let section = "8.2";
     let path = format!("/v1/objects/{}", id.to_text());
@@ -597,24 +573,18 @@ async fn check_range_open_ended(
         return CheckResult::fail(
             name,
             section,
-            &format!("last 10 bytes"),
+            "last 10 bytes",
             &format!("{} bytes", resp.body.len()),
         );
     }
     CheckResult::pass(name, section)
 }
 
-async fn check_range_suffix(
-    client: &Client,
-    bytes: &[u8],
-    id: ContentId,
-) -> CheckResult {
+async fn check_range_suffix(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
     let name = "range: suffix bytes=-N";
     let section = "8.2";
     let path = format!("/v1/objects/{}", id.to_text());
-    let resp = client
-        .get_with(&path, &[("Range", "bytes=-5")])
-        .await;
+    let resp = client.get_with(&path, &[("Range", "bytes=-5")]).await;
     // A provider MAY support suffix ranges. If it does not, it ignores
     // them and returns the whole object (200).
     if resp.status == hyper::StatusCode::OK && resp.body == bytes {
@@ -641,19 +611,12 @@ async fn check_range_suffix(
     )
 }
 
-async fn check_range_unsatisfiable(
-    client: &Client,
-    bytes: &[u8],
-    id: ContentId,
-) -> CheckResult {
+async fn check_range_unsatisfiable(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
     let name = "range: unsatisfiable";
     let section = "8.2";
     let path = format!("/v1/objects/{}", id.to_text());
     let resp = client
-        .get_with(
-            &path,
-            &[("Range", &format!("bytes={}-", bytes.len()))],
-        )
+        .get_with(&path, &[("Range", &format!("bytes={}-", bytes.len()))])
         .await;
     if resp.status.as_u16() != 416 {
         return CheckResult::fail(name, section, "416", &resp.status.to_string());
@@ -678,10 +641,7 @@ async fn check_range_unsatisfiable(
     }
 }
 
-async fn check_conditional_if_none_match(
-    client: &Client,
-    id: ContentId,
-) -> CheckResult {
+async fn check_conditional_if_none_match(client: &Client, id: ContentId) -> CheckResult {
     let name = "conditional: If-None-Match";
     let section = "8";
     let path = format!("/v1/objects/{}", id.to_text());
@@ -705,19 +665,13 @@ async fn check_conditional_if_none_match(
     CheckResult::pass(name, section)
 }
 
-async fn check_conditional_if_match(
-    client: &Client,
-    bytes: &[u8],
-    id: ContentId,
-) -> CheckResult {
+async fn check_conditional_if_match(client: &Client, bytes: &[u8], id: ContentId) -> CheckResult {
     let name = "conditional: If-Match";
     let section = "8, 9";
     let path = format!("/v1/objects/{}", id.to_text());
     let etag = format!("\"{}\"", id.to_text());
     // Matching tag: the object.
-    let resp = client
-        .get_with(&path, &[("If-Match", &etag)])
-        .await;
+    let resp = client.get_with(&path, &[("If-Match", &etag)]).await;
     if resp.status != hyper::StatusCode::OK {
         return CheckResult::fail(name, section, "200", &resp.status.to_string());
     }
@@ -725,9 +679,7 @@ async fn check_conditional_if_match(
         return CheckResult::fail(name, section, "object bytes", "different bytes");
     }
     // Non-matching tag: 412 precondition_failed.
-    let resp = client
-        .get_with(&path, &[("If-Match", "\"other\"")])
-        .await;
+    let resp = client.get_with(&path, &[("If-Match", "\"other\"")]).await;
     if resp.status.as_u16() != 412 {
         return CheckResult::fail(name, section, "412", &resp.status.to_string());
     }
@@ -817,11 +769,7 @@ async fn check_not_found_malformed_id(client: &Client) -> CheckResult {
     }
 }
 
-async fn check_lease_batch(
-    client: &Client,
-    keys: &SuiteKeys,
-    uploaded: ContentId,
-) -> CheckResult {
+async fn check_lease_batch(client: &Client, keys: &SuiteKeys, uploaded: ContentId) -> CheckResult {
     let name = "lease batch for uploaded object";
     let section = "6";
     let lease = lease_for(keys, &[uploaded]);
@@ -835,7 +783,12 @@ async fn check_lease_batch(
         )
         .await;
     if resp.status != hyper::StatusCode::OK {
-        return CheckResult::fail(name, section, "200", &format!("{} {:?}", resp.status, resp.code()));
+        return CheckResult::fail(
+            name,
+            section,
+            "200",
+            &format!("{} {:?}", resp.status, resp.code()),
+        );
     }
     match LeaseBatchAnswer::from_bytes(&resp.body) {
         Ok(answer) => {
@@ -877,7 +830,12 @@ async fn check_lease_batch_absent(client: &Client, keys: &SuiteKeys) -> CheckRes
         )
         .await;
     if resp.status != hyper::StatusCode::OK {
-        return CheckResult::fail(name, section, "200", &format!("{} {:?}", resp.status, resp.code()));
+        return CheckResult::fail(
+            name,
+            section,
+            "200",
+            &format!("{} {:?}", resp.status, resp.code()),
+        );
     }
     match LeaseBatchAnswer::from_bytes(&resp.body) {
         Ok(answer) => {
@@ -895,9 +853,11 @@ async fn check_lease_batch_absent(client: &Client, keys: &SuiteKeys) -> CheckRes
             match &results[0] {
                 LeaseResult::Acknowledged(ack) => {
                     // The lease names one object; check it is reported absent.
-                    if ack.states().iter().all(|s| {
-                        matches!(s, ws_protocol::ObjectState::Absent)
-                    }) {
+                    if ack
+                        .states()
+                        .iter()
+                        .all(|s| matches!(s, ws_protocol::ObjectState::Absent))
+                    {
                         CheckResult::pass(name, section)
                     } else {
                         CheckResult::fail(
@@ -1003,10 +963,7 @@ async fn check_cors_preflight_object(client: &Client) -> CheckResult {
             name,
             section,
             "access-control-allow-origin: *",
-            &format!(
-                "{:?}",
-                resp.header("access-control-allow-origin")
-            ),
+            &format!("{:?}", resp.header("access-control-allow-origin")),
         );
     }
     match resp.header("access-control-allow-headers") {
@@ -1033,10 +990,7 @@ async fn check_cors_on_read(client: &Client, id: ContentId) -> CheckResult {
             name,
             section,
             "access-control-allow-origin: *",
-            &format!(
-                "{:?}",
-                resp.header("access-control-allow-origin")
-            ),
+            &format!("{:?}", resp.header("access-control-allow-origin")),
         );
     }
     CheckResult::pass(name, section)

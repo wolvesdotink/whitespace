@@ -15,7 +15,10 @@ use tokio::net::TcpListener;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::ProviderId;
 use ws_protocol::UnixTime;
-use ws_storage::{FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderOptions, UploadPolicy, WatchTimings};
+use ws_storage::{
+    FsBackend, HubKeys, ManualClock, PgStateStore, Provider, ProviderOptions, UploadPolicy,
+    WatchTimings,
+};
 use ws_storage_http::{Config, Limits, StorageHttp};
 
 fn t(secs: u64) -> UnixTime {
@@ -48,12 +51,10 @@ async fn start_provider(
 ) -> (String, TempDir, tokio::sync::oneshot::Sender<()>) {
     let dir = TempDir::new();
     let provider_id = ProviderId::from_bytes([7; 32]);
-    let clock = ManualClock::new(t(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs(),
-    ));
+    let clock = ManualClock::new(t(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()));
     let keys = HubKeys::new(hub_key.verifying_key().clone());
 
     PgStateStore::new(pool.clone()).migrate().await.unwrap();
@@ -77,7 +78,14 @@ async fn start_provider(
     provider.recover().await.unwrap();
 
     let limits = Limits::default();
-    let api = StorageHttp::new(provider, Config { limits, ..Config::new() }).unwrap();
+    let api = StorageHttp::new(
+        provider,
+        Config {
+            limits,
+            ..Config::new()
+        },
+    )
+    .unwrap();
     let _bg = api.start();
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
