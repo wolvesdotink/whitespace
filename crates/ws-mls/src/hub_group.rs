@@ -15,20 +15,23 @@ use openmls::prelude::{
     tls_codec::{Deserialize as _, Serialize as _},
 };
 use openmls_traits::OpenMlsProvider as _;
+use ws_protocol::post::KeyStatus;
 use ws_protocol::{AccountId, Error as Invalid, KeyId, UnixTime};
 
-use crate::verify::{claims, verify_parents};
+use crate::verify::{claims, first_key, verify_parents};
 use crate::{
     CIPHERSUITE, DeviceKeyAnswer, Error, KeyPackageCheckError, Provider, capabilities, provider,
     verify_key_package, verify_leaf,
 };
 
-/// The limits of messaging sections 7.5, 8.7 and 13.2. The last one is for a
-/// welcome and for an application message.
+/// The limits of messaging sections 7.5, 8.7 and 13.2. `MAX_OTHER_LEN` is for
+/// a welcome, an application message, and the group info and the tree of
+/// epoch 0.
 const MAX_LEAVES: usize = 100;
 const MAX_ADDS: usize = 32;
 const MAX_COMMIT_LEN: usize = 1024 * 1024;
 const MAX_OTHER_LEN: usize = 256 * 1024;
+const MAX_PROPOSAL_LEN: usize = 32 * 1024;
 
 /// The public state of one group, and the proposals that wait in it.
 ///
@@ -85,7 +88,8 @@ pub struct CheckedCommit {
 impl HubGroup {
     /// Starts a group from its epoch 0: the serialized `GroupInfo` message
     /// and the serialized tree, which is the creator's one leaf. `creator` is
-    /// the directory's answer for the device that signed the request.
+    /// the directory's answer for the device that signed the request. The
+    /// caller refuses a group id that is taken.
     ///
     /// # Errors
     ///
@@ -96,10 +100,19 @@ impl HubGroup {
         tree: &[u8],
         now: UnixTime,
     ) -> Result<Self, HubError> {
+        if group_info.len() > MAX_OTHER_LEN || tree.len() > MAX_OTHER_LEN {
+            return Err(HubError::OverLimit);
+        }
         let MlsMessageBodyIn::GroupInfo(info) = message(group_info)? else {
             return Err(HubError::Malformed);
         };
         let tree = RatchetTreeIn::tls_deserialize_exact(tree).map_err(|_| HubError::Malformed)?;
+        // The one leaf is the first. Blanks before it would make the tree as
+        // wide as they are many, for as long as the creator stays.
+        let first = tree.full_leaves().next().map(|(index, _)| index.u32());
+        if first != Some(0) || tree.nodes().count() != 1 {
+            return Err(HubError::Malformed);
+        }
         let extensions = info.group_context().extensions();
         if info.ciphersuite() != CIPHERSUITE || extensions.external_senders().is_some() {
             return Err(HubError::PostQuantumGuard);
@@ -126,11 +139,8 @@ impl HubGroup {
             BadEpoch::InvalidGroupInfoSignature => HubError::Protocol(Invalid::BadSignature),
             _ => HubError::Malformed,
         })?;
-        let leaves: Vec<_> = group.treesync().full_leaves().collect();
-        let [(_, leaf)] = leaves[..] else {
-            return Err(HubError::Malformed);
-        };
-        verify_own_leaf(leaf, creator, now)?;
+        let leaf = group.leaf(LeafNodeIndex::new(0));
+        verify_own_leaf(leaf.ok_or(HubError::Malformed)?, creator, now)?;
         Ok(Self { group, provider })
     }
 
@@ -207,6 +217,11 @@ impl HubGroup {
         if commit.len() > MAX_COMMIT_LEN || welcome.is_some_and(|w| w.len() > MAX_OTHER_LEN) {
             return Err(HubError::OverLimit);
         }
+        // A commit that only adds devices has no path, whose leaf would show
+        // this.
+        if sender.status != KeyStatus::Active {
+            return Err(HubError::NotAMember);
+        }
         let before = self.devices()?;
         let (content, committer) = self.handshake(&KeyId::of(sender.key), &before, commit)?;
         let ProcessedMessageContent::StagedCommitMessage(staged) = content else {
@@ -234,6 +249,9 @@ impl HubGroup {
             .merge_commit(self.provider.storage(), *staged)
             .map_err(broken)?;
         verify_parents(&self.group)?;
+        if !has_distinct_keys(&self.group) {
+            return Err(HubError::Malformed);
+        }
         let mut added = self.devices()?;
         if added.len() > MAX_LEAVES {
             return Err(HubError::GroupFull);
@@ -260,7 +278,8 @@ impl HubGroup {
     /// 7.8): one Remove for each leaf of the account, all or none. From then
     /// on the group refuses what the account sends, a second leave too, and
     /// every commit that does not remove these leaves. `sender` is the device
-    /// that signed the request.
+    /// that signed the request, whose key the caller found not revoked. The
+    /// caller deletes the group if every account in it is leaving.
     ///
     /// # Errors
     ///
@@ -268,7 +287,11 @@ impl HubGroup {
     pub fn leave(&mut self, sender: &KeyId, messages: &[&[u8]]) -> Result<(), HubError> {
         let devices = self.devices()?;
         let device = devices.iter().find(|device| device.key_id == *sender);
+        let device = device.filter(|device| !device.leaving);
         let account = device.ok_or(HubError::NotAMember)?.account;
+        if messages.iter().any(|bytes| bytes.len() > MAX_PROPOSAL_LEN) {
+            return Err(HubError::OverLimit);
+        }
         let own = devices.iter().filter(|device| device.account == account);
         let mut own: BTreeSet<_> = own.map(|device| device.leaf).collect();
         if messages.len() != own.len() {
@@ -355,7 +378,8 @@ impl HubGroup {
             .map_err(|error| refusal(&error))
     }
 
-    /// Checks that the welcome names the key packages in `added` and no other.
+    /// Checks that a welcome comes with a commit that adds devices and with no
+    /// other, and that it names their key packages and no more.
     fn check_welcome(&self, welcome: Option<&[u8]>, added: &[KeyPackage]) -> Result<(), HubError> {
         let mut expected = added
             .iter()
@@ -364,11 +388,13 @@ impl HubGroup {
             .map_err(broken)?;
         let mut named = match welcome.map(message).transpose()? {
             None => Vec::new(),
-            Some(MlsMessageBodyIn::Welcome(welcome)) => welcome
-                .secrets()
-                .iter()
-                .map(|secrets| secrets.new_member())
-                .collect(),
+            Some(MlsMessageBodyIn::Welcome(welcome)) if !added.is_empty() => {
+                if welcome.ciphersuite() != CIPHERSUITE {
+                    return Err(HubError::PostQuantumGuard);
+                }
+                let secrets = welcome.secrets().iter();
+                secrets.map(|secrets| secrets.new_member()).collect()
+            }
             Some(_) => return Err(HubError::Malformed),
         };
         expected.sort_unstable();
@@ -407,6 +433,19 @@ impl UncertifiedCommit {
         }
         Ok(self.commit)
     }
+}
+
+/// Whether no two nodes of the tree have the same encryption key. OpenMLS
+/// compares the keys of the leaves when it applies a commit, and those of the
+/// parent nodes too when a device joins, so without this a member could make
+/// every later join fail.
+fn has_distinct_keys(group: &PublicGroup) -> bool {
+    let tree = group.treesync();
+    let leaves = tree.full_leaves().map(|(_, leaf)| first_key(leaf));
+    let parents = tree.full_parents().map(|(_, parent)| first_key(parent));
+    let mut seen = BTreeSet::new();
+    let mut keys = leaves.chain(parents);
+    keys.all(|key| key.is_some_and(|key| seen.insert(key.as_slice().to_vec())))
 }
 
 /// Hides why something failed that no request can cause.

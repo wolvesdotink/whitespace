@@ -417,7 +417,7 @@ Decision: the hub keeps undelivered entries for 30 days and then drops them, and
 
 Decision: the hub serves the ratchet tree instead of putting it in the welcome (decision 0002, item 5). Rejected alternative: the tree in the welcome. It is about 1.5 MB at 100 leaves, once per welcome, which is too much on mobile networks.
 
-The device that creates a group uploads the tree of epoch 0, which is its own leaf, and the signed `GroupInfo` of epoch 0, without the `external_pub` extension. The group context has no extensions: section 8.7 lets no commit change them, and every member would have to live with what the creator put there. The hub needs the `GroupInfo` and not the leaf alone: the signature of a handshake message covers the group context, whose transcript hash runs over the confirmation tag of every epoch from 0 (RFC 9420, sections 6.1, 8.2 and 11), and the hub cannot compute that first tag. From there it advances the public group state with each commit it accepts. OpenMLS does this with `PublicGroup`.
+The device that creates a group uploads the tree of epoch 0, which is its own leaf as the first and only node, and the signed `GroupInfo` of epoch 0, without the `external_pub` extension. The group context has no extensions: section 8.7 lets no commit change them, and every member would have to live with what the creator put there. The hub needs the `GroupInfo` and not the leaf alone: the signature of a handshake message covers the group context, whose transcript hash runs over the confirmation tag of every epoch from 0 (RFC 9420, sections 6.1, 8.2 and 11), and the hub cannot compute that first tag. From there it advances the public group state with each commit it accepts. OpenMLS does this with `PublicGroup`.
 
 The hub keeps the tree of an epoch while a welcome of that epoch waits: not acknowledged, not expired (section 8.5), and not overtaken. A later commit that removes the welcomed device, or a later welcome for it into the same group, ends the wait, and the hub drops the old welcome. So a group never keeps more trees than it has leaves, however often a member adds and removes the same device.
 
@@ -432,8 +432,8 @@ The hub checks, before it accepts anything:
 3. The epoch in the message is the group's current one. An earlier one gives `stale_epoch` for an application message and `epoch_conflict` for a commit or proposal, a later one `future_epoch`.
 4. For a `PublicMessage`: the sender leaf is the leaf of the device that signed the request, the signature verifies with that leaf's key, and the message applies to the hub's tree by RFC 9420, section 12.2.
 5. For a commit: the sender is a member, not an external joiner, and the proposals are Adds, by value and at most 32, and Removes. Anything else gives `forbidden_proposal`: an Update, a pre-shared key, a ReInit, an external init or a change of the group context extensions. One hostile member could otherwise commit an external sender, on which every honest member's guard fails. An empty commit, which updates the committer's leaf, is allowed.
-6. Every new leaf, in an Add or in the commit's path, passes sections 5.3 and 6.1, so that no hostile member can commit a leaf that the others refuse. The path keeps the account of the committer's leaf, and every key in it is an ML-KEM-1024 key (section 5.3).
-7. The commit respects blocks, message requests (section 7.2), waiting leaves (section 7.8) and the size of the group (section 7.5), and brings one welcome that covers every added device.
+6. Every new leaf, in an Add or in the commit's path, passes sections 5.3 and 6.1, so that no hostile member can commit a leaf that the others refuse. The path keeps the account of the committer's leaf, and every key in it is an ML-KEM-1024 key (section 5.3). No two nodes of the tree the commit leads to have the same encryption key: OpenMLS refuses to join a group with such a tree.
+7. The commit respects blocks, message requests (section 7.2), waiting leaves (section 7.8) and the size of the group (section 7.5), and brings one welcome of our cipher suite that covers every added device, or none if it adds no device.
 8. For an application message: the `authenticated_data` field is exactly 32 bytes (the franking commitment, section 12.2). Otherwise: `malformed`.
 
 A message that fails is refused and the epoch does not advance. The members make checks 5 and 6 as well, against a hostile hub.
@@ -711,6 +711,8 @@ The statement of reasons of moderation section 6, which never says who reported.
 | MLS application message ciphertext | 256 KiB |
 | MLS commit | 1 MiB, at most 32 Adds (section 7.5) |
 | MLS welcome | 256 KiB, without the tree (section 8.6) |
+| MLS proposal to leave (section 7.8) | 32 KiB |
+| Group info and tree of epoch 0 (section 8.6) | 256 KiB each |
 | Ratchet tree fetch | 2 MiB (section 8.6) |
 | Plaintext text message | 10000 bytes of UTF-8, 2000 grapheme clusters |
 | Attachment blob (encrypted) | 100 MiB |
