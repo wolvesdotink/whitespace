@@ -45,6 +45,21 @@ pub struct TermsAcceptance {
     pub minimum_age: u8,
 }
 
+/// Refuses a creation request that the hub cannot keep as the proof of what
+/// it accepts: it stores the body and the signature, so nothing else that
+/// the signature covers may vary.
+pub(crate) fn check_keepable(request: &SignableRequest) -> Result<(), Failure> {
+    let refuse = |code, detail: String| Err(Failure::refuse(code, Place::Content, detail));
+    if !request.unverified().query.is_empty() {
+        return refuse(Code::Malformed, "This route takes no query.".to_owned());
+    }
+    if request.body().len() > MAX_REQUEST_BODY {
+        let detail = format!("The body is longer than {MAX_REQUEST_BODY} bytes.");
+        return refuse(Code::OverLimit, detail);
+    }
+    Ok(())
+}
+
 /// An accepted text, with the request that said so.
 pub(crate) struct Accepted<'a> {
     pub(crate) text: &'a str,
@@ -64,18 +79,14 @@ pub(crate) fn check<'a>(
     if current.is_none() && acceptance.is_none() {
         return Ok(None);
     }
-    let refuse = |code, detail: String| Failure::refuse(code, Place::Content, detail);
     let text = acceptance
         .filter(|acceptance| acceptance.minimum_age == MINIMUM_AGE)
         .and_then(|acceptance| current?.0.get(&acceptance.version))
         .ok_or_else(|| {
             let needed = "An account takes the terms this hub serves now and the age of";
-            refuse(Code::TermsNotCurrent, format!("{needed} {MINIMUM_AGE}."))
+            let detail = format!("{needed} {MINIMUM_AGE}.");
+            Failure::refuse(Code::TermsNotCurrent, Place::Content, detail)
         })?;
-    if request.body().len() > MAX_REQUEST_BODY {
-        let detail = format!("The body is longer than {MAX_REQUEST_BODY} bytes.");
-        return Err(refuse(Code::OverLimit, detail));
-    }
     let signature = request.headers().get(SIGNATURE_HEADER);
     Ok(Some(Accepted {
         text,

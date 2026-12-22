@@ -606,7 +606,9 @@ pub(crate) enum Creation {
 /// enrolment request of section 10.8 signed by that device key, all in one
 /// transaction. A refusal leaves no account, device key or replay record of
 /// the request. A refusal after the hub clock reading commits that reading,
-/// as section 11 asks.
+/// as section 11 asks. If `accepted` is the refusal of the terms, that
+/// closes the reservation too: an earlier copy of the request has finished
+/// by then, and a later one creates nothing.
 ///
 /// Locks the reservation, then inserts the account and the device key,
 /// then reads the hub clock and checks the reservation's expiry and the
@@ -616,7 +618,7 @@ pub(crate) async fn create_account(
     account: &AccountId,
     root_key: &[u8],
     device: &NewDevice<'_>,
-    accepted: Option<&Accepted<'_>>,
+    accepted: Result<Option<Accepted<'_>>, Failure>,
     request: &VerifiedRequest,
     env: &Env,
 ) -> Result<Creation, Failure> {
@@ -660,15 +662,28 @@ pub(crate) async fn create_account(
             .err()
             .map(Err)
     };
-    if let Some(answer) = refusal {
+    if refusal.is_some() || accepted.is_err() {
         unstage_device(&mut tx, &device.key_id).await?;
         sqlx::query("DELETE FROM identity.accounts WHERE account = $1")
             .bind(&account.as_bytes()[..])
             .execute(&mut *tx)
             .await?;
+    }
+    if let Some(answer) = refusal {
         tx.commit().await?;
         return answer;
     }
+    sqlx::query("DELETE FROM identity.reservations WHERE account = $1")
+        .bind(&account.as_bytes()[..])
+        .execute(&mut *tx)
+        .await?;
+    let accepted = match accepted {
+        Ok(accepted) => accepted,
+        Err(refusal) => {
+            tx.commit().await?;
+            return Err(refusal);
+        }
+    };
 
     sqlx::query("UPDATE identity.accounts SET recorded_at = $2 WHERE account = $1")
         .bind(&account.as_bytes()[..])
@@ -676,14 +691,10 @@ pub(crate) async fn create_account(
         .execute(&mut *tx)
         .await?;
     stamp_device(&mut tx, &device.key_id, clock).await?;
-    sqlx::query("DELETE FROM identity.reservations WHERE account = $1")
-        .bind(&account.as_bytes()[..])
-        .execute(&mut *tx)
-        .await?;
     // The key is new, so its first nonce cannot be a replay.
     record_nonce(&mut tx, request, clock).await??;
     if let Some(accepted) = accepted {
-        record_acceptance(&mut tx, account, accepted, clock).await?;
+        record_acceptance(&mut tx, account, &accepted, clock).await?;
     }
     tx.commit().await?;
     Ok(Creation::Created)

@@ -21,7 +21,8 @@ The routes for an account's keys, certificates, revocations and sign-outs answer
 
 When the operator publishes terms, the hub binary installs their texts as `CurrentTerms`. `POST /identity/accounts` then takes `terms`, `{"version": "<64 hex digits>", "minimum_age": 16}`, and refuses a new account without it, with a version it does not serve now or with another age: 409 `terms_not_current`. [What the operator must write](../../../docs/legal-texts.md#which-terms-a-person-accepted) defines the version. Without `CurrentTerms` the hub records nothing, and an acceptance is refused with the same code.
 
-- **The check comes only while the reservation is open.** A retry after a lost answer finds its account and gets 200, also when the terms changed in between. Rejected: checking every copy, which locks out a person whose account exists.
+- **The first copy of a creation decides, and its answer is final.** The hub checks the terms while it holds the reservation, after every other check, and a refusal closes the reservation. So a copy that comes after an account was made gets 200, also when the terms changed in between, and a copy that comes after a refusal gets 404 `unknown_account`. The client can then drop the keys. Rejected: leaving the reservation open, where an old copy on its way could still make an account whose keys are gone.
+- **A creation takes no query and a body of at most 32 KiB.** The hub keeps the body and the signature as its proof, and the signature covers the query too. Rejected: a column for a query that no client sends.
 - **One code for every mismatch.** The client does the same each time: it reads the terms again. Rejected: a code for each, with no reader.
 - **The age is a constant, 16, here and in the app.** Rejected: a setting of the operator, for a number the plan fixes.
 - **A table of its own, `identity.terms_acceptances`.** Rejected: columns on `identity.accounts`, which every lookup of a root key reads.

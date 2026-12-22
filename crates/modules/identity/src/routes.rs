@@ -498,7 +498,8 @@ async fn reserve(
 ///
 /// A hub that publishes terms creates an account only for a person who
 /// accepted a text of them that it serves now, and records that text, the
-/// age and this signed request with the account.
+/// age and this signed request with the account. Its refusal is final: it
+/// closes the reservation, so no copy of the request creates the account.
 ///
 /// Signed by the device key that the certificate certifies, with the
 /// reserved account id in the signature, as section 10.8 of the identity
@@ -562,8 +563,8 @@ async fn reserve(
             description = "`key_in_use`: the device key is certified for another account. \
                            `revoked`: the device key was revoked. `account_exists`: the account \
                            was created with another certificate. `terms_not_current`: the \
-                           request accepts no text of the terms that the hub serves now, and no \
-                           account was created.",
+                           request accepts no text of the terms that the hub serves now, and the \
+                           reservation is closed.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -590,6 +591,7 @@ async fn create(
 ) -> Result<(StatusCode, Json<AccountCreated>), Failure> {
     let verifier = IdentityVerifier::of(state)?;
     let signature = parse_signature(&signable.unverified())?;
+    terms::check_keepable(signable)?;
     let request: NewAccount = json(signable.body())?;
     let account = account_id(&request.account)?;
     let certificate = envelope(&request.certificate, "certificate")?;
@@ -619,13 +621,12 @@ async fn create(
     };
 
     if reserved.is_some() {
-        let accepted = terms::check(state, request.terms.as_ref(), signable)?;
         let creation = store::create_account(
             state.pool(),
             &account,
             &root_bytes,
             &device,
-            accepted.as_ref(),
+            terms::check(state, request.terms.as_ref(), signable),
             &enrolment,
             verifier.env(),
         )

@@ -4,7 +4,7 @@
 mod common;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{Request, StatusCode, Uri};
 use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -219,49 +219,55 @@ const VERSION_1: &str = "d24a52646caca68ff74fe2234eb81cea6588e7166fc195d54961ec7
 async fn a_hub_with_terms_records_which_ones_a_new_account_accepted(pool: PgPool) {
     let first = Hub::start(pool.clone()).await;
     let hub = first.publishing(&["terms v1", "Bedingungen v1"]);
+    let changed = hub.publishing(&["terms v2"]);
     let (root, device) = (root_key(), device_key());
-    let id = hub.reserve(&root).await;
-    let envelope = certificate(&root, id, &device, T0);
-    let creation = |terms: Value| {
+    let body = |id: AccountId, terms: &Value| {
+        let envelope = certificate(&root, id, &device, T0);
         let mut body = json!({"account": hex(id.as_bytes()), "certificate": b64(&envelope)});
         if !terms.is_null() {
-            body["terms"] = terms;
+            body["terms"] = terms.clone();
         }
-        (
-            body.to_string(),
-            hub.signed_post("/identity/accounts", &body, &device, id),
-        )
+        body
     };
+    let creation =
+        |id: AccountId, body: &Value| hub.signed_post("/identity/accounts", body, &device, id);
     let accepted = json!({"version": VERSION_1, "minimum_age": 16});
 
-    let changed = hub.publishing(&["terms v2"]);
     for (case, server, terms) in [
-        ("no acceptance", &hub, Value::Null),
-        ("a text that changed since", &changed, accepted.clone()),
-        ("a hub without terms", &first, accepted.clone()),
+        ("no acceptance", &hub, &Value::Null),
+        ("a text that changed since", &changed, &accepted),
+        ("a hub without terms", &first, &accepted),
         (
             "another age",
             &hub,
-            json!({"version": VERSION_1, "minimum_age": 15}),
+            &json!({"version": VERSION_1, "minimum_age": 15}),
         ),
     ] {
-        let reply = server.send(creation(terms).1).await;
+        let id = hub.reserve(&root).await;
+        let reply = server.send(creation(id, &body(id, terms))).await;
+        assert_eq!(reply.status, CONFLICT, "{case}: {reply:?}");
         assert_eq!(reply.body["code"], "terms_not_current", "{case}");
-        reply.assert_refused(CONFLICT, "terms_not_current");
     }
-    let mut padded = json!({"account": hex(id.as_bytes()), "certificate": b64(&envelope), "terms": accepted.clone()});
+
+    // The hub keeps the body and the signature, so nothing else may vary.
+    let id = hub.reserve(&root).await;
+    let original = body(id, &accepted);
+    let mut padded = original.clone();
     padded["padding"] = json!("x".repeat(32 * 1024));
-    hub.send(hub.signed_post("/identity/accounts", &padded, &device, id))
+    hub.send(creation(id, &padded))
         .await
         .assert_refused(BAD, "over_limit");
+    let mut asked = creation(id, &original);
+    *asked.uri_mut() = Uri::from_static("/identity/accounts?a=b");
+    hub.send(asked).await.assert_refused(BAD, "malformed");
 
-    let (body, request) = creation(accepted.clone());
+    let request = creation(id, &original);
     let signature = request.headers()["whitespace-signature"].clone();
     hub.send(request).await.assert_status(StatusCode::CREATED);
     // The answer was lost and the terms changed: the retry finds the account.
     hub.clock.advance(5);
     changed
-        .send(creation(accepted).1)
+        .send(creation(id, &original))
         .await
         .assert_status(StatusCode::OK);
 
@@ -277,7 +283,7 @@ async fn a_hub_with_terms_records_which_ones_a_new_account_accepted(pool: PgPool
             "minimum_age": 16,
             "accepted_at": T0,
             "request": {
-                "body": b64(body.as_bytes()),
+                "body": b64(original.to_string().as_bytes()),
                 "signature": signature.to_str().unwrap_or_default(),
             },
         })

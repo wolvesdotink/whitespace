@@ -621,7 +621,7 @@ The hub checks an enrolment request in this order:
 3. Perform steps 1 to 7 of section 10.6, with the device key from the certificate in place of a key the hub looked up. A block that names another key fails with `wrong_signer` at step 2 of section 10.6, a block that names another account with `wrong_account` at step 3.
 4. Perform the atomic step below.
 
-A hub may ask for more in the body of the request that creates an account, such as the acceptance of its terms, and refuse the request without it. It asks only while no account was created from the reservation, so a retry passes whatever the hub asks for by then.
+A hub may ask for more in the body of the request that creates an account, such as the acceptance of its terms, and refuse the request without it. It asks in the atomic step below, only while no account was created from the reservation, and after the checks of that step, so a retry passes whatever the hub asks for by then. If it refuses, it MUST close the reservation in the same step, so that no other copy of the request creates the account and the client can drop the keys.
 
 The atomic step depends on whether the hub has a record of the device key:
 
