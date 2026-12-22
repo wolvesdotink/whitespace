@@ -15,6 +15,7 @@ tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["ansi", "env-filter", "fmt", "json", "std"] }
 ws-core.workspace = true
+ws-process.workspace = true
 ws-identity.workspace = true
 ws-profiles.workspace = true
 ws-social.workspace = true

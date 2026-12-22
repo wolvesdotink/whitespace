@@ -733,6 +733,52 @@ pub async fn serve(
     }
 }
 
+/// Like [`serve`], and once `shutdown` ends, waits at most `drain_timeout`
+/// for the connections in progress. Connections that finish within the
+/// timeout end normally; those still running when the deadline passes are
+/// abandoned.
+pub async fn serve_draining(
+    listener: TcpListener,
+    router: Router,
+    limits: Limits,
+    shutdown: impl Future<Output = ()> + Send,
+    drain_timeout: Duration,
+) {
+    let header_read_timeout = limits.header_read_timeout;
+    let admission = ConnectionAdmission::new(&limits);
+    let connections = tokio_util::task::TaskTracker::new();
+    let mut shutdown = std::pin::pin!(shutdown);
+    loop {
+        let (stream, _) = tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    tracing::warn!(%error, "accept failed");
+                    continue;
+                }
+            },
+            () = &mut shutdown => break,
+        };
+        if let Some((stream, permit)) = admission.admit(stream) {
+            let router = router.clone();
+            connections.spawn(async move {
+                serve_connection(stream, router, header_read_timeout).await;
+                drop(permit);
+            });
+        }
+    }
+    connections.close();
+    if tokio::time::timeout(drain_timeout, connections.wait())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            timeout_secs = drain_timeout.as_secs(),
+            "drain deadline elapsed with connections still in flight",
+        );
+    }
+}
+
 /// Serves `router` on one connection over HTTP/1.1, until the connection
 /// ends or a request aborts it.
 ///

@@ -9,26 +9,21 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-base64.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+tokio-util.workspace = true
 tracing.workspace = true
-ws-app.workspace = true
 ws-crypto.workspace = true
+ws-process.workspace = true
 ws-protocol.workspace = true
 ws-storage.workspace = true
 ws-storage-http.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+base64.workspace = true
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["io-util"] }
-ws-app.workspace = true
-ws-crypto.workspace = true
-ws-protocol.workspace = true
-ws-storage.workspace = true
-ws-storage-http.workspace = true
 
 [lints]
 workspace = true

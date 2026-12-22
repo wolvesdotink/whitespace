@@ -1,4 +1,4 @@
-//! Tests of the `ws-node` binary through its `run_on` function: a real
+//! Tests of the `ws-node` binary through its `run` function: a real
 //! provider on a temporary directory and the test database, served over
 //! TCP on port 0.
 
@@ -8,17 +8,19 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use base64::engine::{Engine, general_purpose::URL_SAFE_NO_PAD};
 use sqlx::PgPool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_node::config::Config;
+use ws_process::config::{CommonConfig, Vars};
 use ws_protocol::http::{ProviderDescription, encode_grant_header};
 use ws_protocol::{
     AccountId, ContentId, GrantId, KeyId, MediaType, ProviderId, UnixTime, UploadGrant,
     UploadGrantFields,
 };
-use ws_storage::HubKeys;
+use ws_storage::{DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, HubKeys};
 use ws_storage_http::{Limits, PollTimings};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -57,12 +59,10 @@ fn now() -> UnixTime {
 
 fn test_config(dir: &Path, hub_key: &SigningKey) -> Config {
     Config {
-        common: ws_app::config::CommonConfig::from_vars(&ws_app::config::Vars::from_process())
-            .unwrap(),
+        common: CommonConfig::from_vars(&Vars::from_process()).unwrap(),
         addr: SocketAddr::from(([127, 0, 0, 1], 0)),
         dir: dir.to_owned(),
         provider_id: provider_id(),
-        base_url: "http://127.0.0.1:8070".to_owned(),
         hub_keys: HubKeys::new(hub_key.verifying_key().clone()),
         hub: ws_storage_http::HubConfig {
             base: "http://127.0.0.1:1".to_owned(),
@@ -72,10 +72,9 @@ fn test_config(dir: &Path, hub_key: &SigningKey) -> Config {
             },
         },
         sweep_interval: Duration::from_secs(300),
-        max_account_bytes: 10_737_418_240,
-        max_uploads: 8,
+        max_account_bytes: DEFAULT_MAX_STORED_BYTES,
+        max_uploads: DEFAULT_MAX_UPLOADS,
         limits: Limits::default(),
-        poll_interval: Duration::from_secs(300),
     }
 }
 
@@ -142,74 +141,12 @@ fn parse_status(response: &[u8]) -> u16 {
 
 fn parse_response(response: &[u8]) -> (u16, Vec<u8>) {
     let status = parse_status(response);
-    let text = String::from_utf8_lossy(response);
-    // Find the body after \r\n\r\n, handling chunked transfer encoding
-    if let Some(pos) = text.find("\r\n\r\n") {
+    if let Some(pos) = response.windows(4).position(|w| w == b"\r\n\r\n") {
         let body_start = pos + 4;
-        let raw_body = &response[body_start..];
-        // Check for chunked transfer encoding
-        let headers = &text[..pos];
-        if headers
-            .to_lowercase()
-            .contains("transfer-encoding: chunked")
-        {
-            let body = decode_chunked(raw_body);
-            (status, body)
-        } else {
-            (status, raw_body.to_vec())
-        }
+        (status, response[body_start..].to_vec())
     } else {
         (status, Vec::new())
     }
-}
-
-fn base64url_encode(data: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(ALPHABET[(n >> 18 & 63) as usize] as char);
-        out.push(ALPHABET[(n >> 12 & 63) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(ALPHABET[(n >> 6 & 63) as usize] as char);
-        }
-        if chunk.len() > 2 {
-            out.push(ALPHABET[(n & 63) as usize] as char);
-        }
-    }
-    out
-}
-
-fn decode_chunked(data: &[u8]) -> Vec<u8> {
-    let mut result = Vec::new();
-    let mut pos = 0;
-    loop {
-        // Find the end of the chunk size line
-        let mut end = pos;
-        while end + 1 < data.len() && !(data[end] == b'\r' && data[end + 1] == b'\n') {
-            end += 1;
-        }
-        if end + 1 >= data.len() {
-            break;
-        }
-        let size_str = String::from_utf8_lossy(&data[pos..end]);
-        let size = usize::from_str_radix(size_str.trim(), 16).unwrap_or(0);
-        if size == 0 {
-            break;
-        }
-        let chunk_start = end + 2;
-        let chunk_end = chunk_start + size;
-        if chunk_end > data.len() {
-            result.extend_from_slice(&data[chunk_start..]);
-            break;
-        }
-        result.extend_from_slice(&data[chunk_start..chunk_end]);
-        pos = chunk_end + 2; // skip \r\n after chunk
-    }
-    result
 }
 
 // --- (a) Start, description, upload, read back, wrong key refused ---
@@ -219,7 +156,7 @@ async fn the_node_serves_uploads_and_downloads(pool: PgPool) {
     let dir = TempDir::new();
     let hub = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
     let config = test_config(dir.path(), &hub);
-    let mut handle = ws_node::run_on(&config, pool).await.unwrap();
+    let mut handle = ws_node::start(config, pool).await.unwrap();
     let addr = handle.addr;
 
     // The description answers with the provider id.
@@ -264,17 +201,17 @@ async fn the_object_survives_a_restart(pool: PgPool) {
     let path = format!("/v1/objects/{}", content_id.to_text());
 
     // First start: upload.
-    let mut h1 = ws_node::run_on(&config, pool).await.unwrap();
+    let mut h1 = ws_node::start(config.clone(), pool).await.unwrap();
     let g = grant(&hub, data);
     let status = http_upload(h1.addr, &g, data).await;
     assert_eq!(status, 204);
     h1.stop().await;
 
-    // A fresh pool for the second start: run_on closes its pool.
+    // A fresh pool for the second start: run closes its pool.
     let pool2 = sqlx::PgPool::connect_with((*connect_opts).clone())
         .await
         .unwrap();
-    let mut h2 = ws_node::run_on(&config, pool2).await.unwrap();
+    let mut h2 = ws_node::start(config, pool2).await.unwrap();
     let (status, body) = http_get(h2.addr, &path).await;
     assert_eq!(status, 200, "after restart");
     assert_eq!(body, data);
@@ -287,7 +224,7 @@ async fn the_object_survives_a_restart(pool: PgPool) {
 fn missing_or_malformed_settings_stop_the_start() {
     let id = "0f".repeat(32);
     let key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
-    let valid_key = base64url_encode(key.verifying_key().as_bytes());
+    let valid_key = URL_SAFE_NO_PAD.encode(key.verifying_key().as_bytes());
     // CommonConfig reads DATABASE_URL first, so every case needs it.
     let db = "postgres://whitespace:whitespace@127.0.0.1:15440/ws_node"; // check-allow(credential-url): local dev credentials
     let base = [("DATABASE_URL", db.to_owned())];
@@ -315,25 +252,16 @@ fn missing_or_malformed_settings_stop_the_start() {
             "WS_NODE_PROVIDER_ID",
         ),
         (
-            "WS_NODE_BASE_URL missing",
-            with(&[("WS_NODE_DIR", "/tmp/x"), ("WS_NODE_PROVIDER_ID", &id)]),
-            "WS_NODE_BASE_URL",
-        ),
-        (
-            "WS_NODE_BASE_URL malformed",
-            with(&[
-                ("WS_NODE_DIR", "/tmp/x"),
-                ("WS_NODE_PROVIDER_ID", &id),
-                ("WS_NODE_BASE_URL", "not a url"),
-            ]),
-            "WS_NODE_BASE_URL",
-        ),
-        (
             "WS_NODE_HUB_BASE missing",
+            with(&[("WS_NODE_DIR", "/tmp/x"), ("WS_NODE_PROVIDER_ID", &id)]),
+            "WS_NODE_HUB_BASE",
+        ),
+        (
+            "WS_NODE_HUB_BASE https refused",
             with(&[
                 ("WS_NODE_DIR", "/tmp/x"),
                 ("WS_NODE_PROVIDER_ID", &id),
-                ("WS_NODE_BASE_URL", "http://127.0.0.1:8070"),
+                ("WS_NODE_HUB_BASE", "https://hub.example.org"),
             ]),
             "WS_NODE_HUB_BASE",
         ),
@@ -342,7 +270,6 @@ fn missing_or_malformed_settings_stop_the_start() {
             with(&[
                 ("WS_NODE_DIR", "/tmp/x"),
                 ("WS_NODE_PROVIDER_ID", &id),
-                ("WS_NODE_BASE_URL", "http://127.0.0.1:8070"),
                 ("WS_NODE_HUB_BASE", "http://127.0.0.1:8080"),
             ]),
             "WS_NODE_HUB_GRANT_KEY",
@@ -352,7 +279,6 @@ fn missing_or_malformed_settings_stop_the_start() {
             with(&[
                 ("WS_NODE_DIR", "/tmp/x"),
                 ("WS_NODE_PROVIDER_ID", &id),
-                ("WS_NODE_BASE_URL", "http://127.0.0.1:8070"),
                 ("WS_NODE_HUB_BASE", "http://127.0.0.1:8080"),
                 ("WS_NODE_HUB_GRANT_KEY", "not-a-key"),
             ]),
@@ -363,7 +289,6 @@ fn missing_or_malformed_settings_stop_the_start() {
             with(&[
                 ("WS_NODE_DIR", "/tmp/x"),
                 ("WS_NODE_PROVIDER_ID", &id),
-                ("WS_NODE_BASE_URL", "http://127.0.0.1:8070"),
                 ("WS_NODE_HUB_BASE", "http://127.0.0.1:8080"),
                 ("WS_NODE_HUB_GRANT_KEY", &valid_key),
                 ("WS_NODE_RETIRED_GRANT_KEY", "BBBB"),
@@ -375,19 +300,36 @@ fn missing_or_malformed_settings_stop_the_start() {
             with(&[
                 ("WS_NODE_DIR", "/tmp/x"),
                 ("WS_NODE_PROVIDER_ID", &id),
-                ("WS_NODE_BASE_URL", "http://127.0.0.1:8070"),
                 ("WS_NODE_HUB_BASE", "http://127.0.0.1:8080"),
                 ("WS_NODE_HUB_GRANT_KEY", &valid_key),
                 ("WS_NODE_GRANT_KEY_ROTATED_AT", "1000"),
             ]),
             "WS_NODE_RETIRED_GRANT_KEY",
         ),
+        (
+            "WS_NODE_GRANT_KEY_ROTATED_AT in the future",
+            with(&[
+                ("WS_NODE_DIR", "/tmp/x"),
+                ("WS_NODE_PROVIDER_ID", &id),
+                ("WS_NODE_HUB_BASE", "http://127.0.0.1:8080"),
+                ("WS_NODE_HUB_GRANT_KEY", &valid_key),
+                (
+                    "WS_NODE_RETIRED_GRANT_KEY",
+                    &URL_SAFE_NO_PAD.encode(
+                        SigningKey::generate(SignatureAlgorithm::MlDsa65)
+                            .unwrap()
+                            .verifying_key()
+                            .as_bytes(),
+                    ),
+                ),
+                ("WS_NODE_GRANT_KEY_ROTATED_AT", "9999999999"),
+            ]),
+            "WS_NODE_GRANT_KEY_ROTATED_AT",
+        ),
     ];
 
     for (label, env, expected_var) in &cases {
-        let vars = ws_app::config::Vars::new(|name| {
-            env.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
-        });
+        let vars = Vars::new(|name| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()));
         let err = Config::from_vars(&vars).unwrap_err();
         assert!(
             err.var == *expected_var,
@@ -405,30 +347,103 @@ fn the_readme_lists_every_setting_the_node_reads() {
     let readme =
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"))
             .unwrap();
-    // Find the settings table: lines that start with `|`.
-    let table_lines: Vec<&str> = readme
+    let table_rows: Vec<Vec<&str>> = readme
         .lines()
         .skip_while(|l| !l.starts_with("| Variable"))
         .take_while(|l| l.starts_with('|'))
+        .skip(2) // header + separator
+        .map(|line| {
+            line.trim()
+                .strip_prefix('|')
+                .unwrap_or(line)
+                .strip_suffix('|')
+                .unwrap_or(line)
+                .split('|')
+                .map(str::trim)
+                .collect()
+        })
         .collect();
-    let defaults = Config::setting_defaults();
-    for (name, default) in &defaults {
-        let row = table_lines.iter().find(|l| l.contains(name));
-        assert!(
-            row.is_some(),
-            "the README settings table does not list {name}"
+    let documented: std::collections::BTreeSet<String> = table_rows
+        .iter()
+        .filter_map(|row| {
+            let cell = row.first()?;
+            cell.split('`').nth(1).map(str::to_owned)
+        })
+        .collect();
+
+    // Parse a minimal valid configuration and record which vars it reads.
+    let id = "0f".repeat(32);
+    let key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
+    let valid_key = URL_SAFE_NO_PAD.encode(key.verifying_key().as_bytes());
+    let db = "postgres://whitespace:whitespace@127.0.0.1:15440/ws_node"; // check-allow(credential-url): local dev credentials
+    let pairs: Vec<(&str, String)> = vec![
+        ("DATABASE_URL", db.to_owned()),
+        ("WS_NODE_DIR", "/tmp/x".to_owned()),
+        ("WS_NODE_PROVIDER_ID", id),
+        ("WS_NODE_HUB_BASE", "http://127.0.0.1:8080".to_owned()),
+        ("WS_NODE_HUB_GRANT_KEY", valid_key),
+    ];
+    let asked = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let config = Config::from_vars(&Vars::new(|name| {
+        asked.borrow_mut().insert(name.to_owned());
+        pairs
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| v.clone())
+    }));
+    config.unwrap_or_else(|err| panic!("{err}"));
+    let asked = asked.into_inner();
+
+    let unlisted: Vec<_> = asked.difference(&documented).collect();
+    let unread: Vec<_> = documented.difference(&asked).collect();
+    assert!(
+        unlisted.is_empty() && unread.is_empty(),
+        "the node reads {unlisted:?}, which the settings table of README.md does not list, \
+         and README.md lists {unread:?}, which the node does not read"
+    );
+
+    // Check each default.
+    let mut checked = 0;
+    for row in &table_rows {
+        let var = match row.first().and_then(|c| c.split('`').nth(1)) {
+            Some(v) => v,
+            None => continue,
+        };
+        let default_cell = match row.get(1) {
+            Some(c) => *c,
+            None => continue,
+        };
+        let default = match default_cell.split('`').nth(1) {
+            Some(d) => d,
+            None => continue, // "required" or similar
+        };
+        let without = {
+            let vars = Vars::new(|name| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| v.clone())
+            });
+            format!("{:?}", Config::from_vars(&vars))
+        };
+        let with = {
+            let vars = Vars::new(|name| {
+                if name == var {
+                    return Some(default.to_owned());
+                }
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| v.clone())
+            });
+            format!("{:?}", Config::from_vars(&vars))
+        };
+        assert_eq!(
+            with, without,
+            "{var}: the README gives the default {default}"
         );
-        let row = row.unwrap();
-        if let Some(d) = default {
-            assert!(
-                row.contains(d),
-                "the README does not show the default {d} of {name}: {row}"
-            );
-        } else {
-            assert!(
-                row.contains("required"),
-                "{name} is required but the README does not say so: {row}"
-            );
-        }
+        checked += 1;
     }
+    // Every optional setting has a default in the table.
+    assert!(checked > 0, "no defaults checked");
 }

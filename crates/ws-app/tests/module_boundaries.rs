@@ -242,6 +242,49 @@ fn only_the_modules_that_sign_records_ask_for_the_signer() {
     assert_eq!(found, RECORD_SIGNERS);
 }
 
+/// The storage node depends on no module crate: it only serves the storage
+/// binding.
+#[test]
+fn the_storage_node_depends_on_no_module_crate() {
+    let metadata = metadata(&workspace_manifest());
+    let root = metadata["workspace_root"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no workspace_root"));
+    let modules_dir = Path::new(root).join("crates").join("modules");
+    let packages = metadata["packages"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no packages"));
+    let modules: Vec<&str> = packages
+        .iter()
+        .filter(|p| {
+            p["manifest_path"]
+                .as_str()
+                .is_some_and(|path| Path::new(path).starts_with(&modules_dir))
+        })
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    let node = packages
+        .iter()
+        .find(|p| p["name"] == "ws-node")
+        .unwrap_or_else(|| panic!("ws-node not found"));
+    let violations: Vec<String> = node["dependencies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|dep| {
+            let to = dep["name"].as_str()?;
+            modules
+                .contains(&to)
+                .then(|| format!("ws-node depends on {to}"))
+        })
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "the storage node must not depend on any module crate:\n{}",
+        violations.join("\n")
+    );
+}
+
 /// A staff caller is what the installed verifier answered, and the staff
 /// log takes it as the actor. So only the staff module may answer, and only
 /// the two binaries that serve staff, the hub and ws-ops, may install a

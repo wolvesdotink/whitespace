@@ -11,8 +11,8 @@
 
 use std::process::ExitCode;
 
-use ws_app::config::Vars;
 use ws_node::config::Config;
+use ws_process::config::Vars;
 
 const USAGE: &str = "usage: ws-node [--adopt-storage]";
 
@@ -45,7 +45,8 @@ fn serve() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Err(err) = ws_app::init_logging(config.common.log_format, &config.common.log_filter) {
+    if let Err(err) = ws_process::init_logging(config.common.log_format, &config.common.log_filter)
+    {
         eprintln!("ws-node: cannot set up logging: {err}");
         return ExitCode::FAILURE;
     }
@@ -56,7 +57,19 @@ fn serve() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(ws_node::run(config)) {
+    match runtime.block_on(async {
+        let shutdown = ws_process::listen_for_shutdown().map_err(ws_node::NodeError::Signal)?;
+        let pool = ws_process::connect(&config.common, "ws-node")
+            .await
+            .map_err(ws_node::NodeError::Database)?;
+        let listener = tokio::net::TcpListener::bind(config.addr)
+            .await
+            .map_err(|source| ws_node::NodeError::Listen {
+                addr: config.addr,
+                source,
+            })?;
+        ws_node::run(&config, pool, listener, shutdown).await
+    }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "ws-node failed");
@@ -73,7 +86,8 @@ fn adopt_storage() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Err(err) = ws_app::init_logging(config.common.log_format, &config.common.log_filter) {
+    if let Err(err) = ws_process::init_logging(config.common.log_format, &config.common.log_filter)
+    {
         eprintln!("ws-node: cannot set up logging: {err}");
         return ExitCode::FAILURE;
     }
@@ -85,7 +99,7 @@ fn adopt_storage() -> ExitCode {
         }
     };
     let adopted = runtime.block_on(async {
-        let pool = ws_app::connect(&config.common, "ws-node-adopt")
+        let pool = ws_process::connect(&config.common, "ws-node-adopt")
             .await
             .map_err(ws_node::NodeError::Database)?;
         ws_node::adopt(&config, pool).await

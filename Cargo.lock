@@ -4337,6 +4337,7 @@ dependencies = [
  "ws-moderation",
  "ws-notifications",
  "ws-posts",
+ "ws-process",
  "ws-profiles",
  "ws-reviewer-http",
  "ws-social",
@@ -4567,13 +4568,13 @@ name = "ws-node"
 version = "0.1.0"
 dependencies = [
  "base64",
- "serde_json",
  "sqlx",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tracing",
- "ws-app",
  "ws-crypto",
+ "ws-process",
  "ws-protocol",
  "ws-storage",
  "ws-storage-http",
@@ -4641,6 +4642,18 @@ dependencies = [
  "ws-core",
  "ws-crypto",
  "ws-protocol",
+]
+
+[[package]]
+name = "ws-process"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -4744,6 +4757,7 @@ dependencies = [
 name = "ws-storage"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "proptest",
  "rustix",
  "sqlx",
@@ -4770,6 +4784,7 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tower",
  "tracing",
  "ws-core",

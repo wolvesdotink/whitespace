@@ -10,8 +10,7 @@ The node needs a Postgres database for its state and a directory for the bytes. 
 export DATABASE_URL=postgres://${USER}:${PASSWORD}@localhost:5432/ws_node
 export WS_NODE_DIR=/var/lib/ws-node/storage
 export WS_NODE_PROVIDER_ID=<64 lowercase hex digits>
-export WS_NODE_BASE_URL=https://media.example.org
-export WS_NODE_HUB_BASE=https://hub.example.org
+export WS_NODE_HUB_BASE=http://hub.internal:8080
 export WS_NODE_HUB_GRANT_KEY=<base64url ML-DSA-65 verifying key>
 cargo run -p ws-node
 ```
@@ -22,11 +21,12 @@ Against a local hub for development:
 export DATABASE_URL=postgres://whitespace:whitespace@localhost:54320/ws_node
 export WS_NODE_DIR=.node/storage
 export WS_NODE_PROVIDER_ID=0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
-export WS_NODE_BASE_URL=http://127.0.0.1:8070
 export WS_NODE_HUB_BASE=http://127.0.0.1:8080
 export WS_NODE_HUB_GRANT_KEY=<the hub's grant key, as ws-api --print-grant-key prints it>
 cargo run -p ws-node
 ```
+
+`WS_NODE_HUB_BASE` is a plain `http://` URL. The delist poll uses plain HTTP because delist pages are signed: a local proxy in front of the node reaches a hub behind TLS, and no security property depends on it ([section 13](../../docs/protocol/storage-http.md#13-the-reference-provider)).
 
 ## Adoption
 
@@ -40,7 +40,7 @@ It checks that every attached generation in the state has a file of the right si
 
 ## What a stranger can reach
 
-Only the binding's endpoints: the provider description, uploads under a hub-signed grant, leases from the hub, and object reads. No route reads settings, no health route tells more than "up", and there are no metrics. What the operator sees of the people who load media is what [section 11 of the binding](../../docs/protocol/storage-http.md#11-what-a-provider-operator-sees) lists. A proxy in front terminates TLS; no security property depends on it ([section 13](../../docs/protocol/storage-http.md#13-the-reference-provider)).
+Only the binding's endpoints: the provider description, uploads under a hub-signed grant, leases from the hub, and object reads. No route reads settings, there is no health route, and there are no metrics. What the operator sees of the people who load media is what [section 11 of the binding](../../docs/protocol/storage-http.md#11-what-a-provider-operator-sees) lists. A proxy in front terminates TLS; no security property depends on it ([section 13](../../docs/protocol/storage-http.md#13-the-reference-provider)).
 
 ## Settings
 
@@ -49,21 +49,20 @@ Read once at start. `ws-node` stops with a sentence that names the setting if on
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DATABASE_URL` | required | Postgres URL for the provider's state |
-| `WS_DATABASE_POOL_SIZE` | 10 | Maximum pool connections, 1 to 1000 |
-| `WS_LOG_FORMAT` | text | `text` or `json` |
-| `RUST_LOG` | info | Log filter in `tracing-subscriber` syntax |
-| `WS_NODE_ADDR` | 127.0.0.1:8070 | The address to listen on |
+| `WS_DATABASE_POOL_SIZE` | `10` | Maximum pool connections, 1 to 1000 |
+| `WS_LOG_FORMAT` | `text` | `text` or `json` |
+| `RUST_LOG` | `info` | Log filter in `tracing-subscriber` syntax |
+| `WS_NODE_ADDR` | `127.0.0.1:8070` | The address to listen on |
 | `WS_NODE_DIR` | required | The directory of the filesystem backend |
 | `WS_NODE_PROVIDER_ID` | required | This provider's id, 64 lowercase hex digits |
-| `WS_NODE_BASE_URL` | required | The provider's public base URL for the description |
-| `WS_NODE_HUB_BASE` | required | The hub's API base URL for the delist poll |
+| `WS_NODE_HUB_BASE` | required | The hub's base URL for the delist poll, a plain `http://` URL |
 | `WS_NODE_HUB_GRANT_KEY` | required | The hub grant key: an ML-DSA-65 verifying key in base64url without padding |
 | `WS_NODE_RETIRED_GRANT_KEY` | none | The retired hub grant key, same encoding as above. With `WS_NODE_GRANT_KEY_ROTATED_AT`, or neither |
-| `WS_NODE_GRANT_KEY_ROTATED_AT` | none | When the retired key stopped signing, seconds since the Unix epoch |
-| `WS_NODE_SWEEP_INTERVAL_SECS` | 300 | How often the provider sweeps, 1 to 600 |
-| `WS_NODE_MAX_ACCOUNT_BYTES` | 10737418240 | The most bytes one account may store, 1 to 2^50 |
-| `WS_NODE_MAX_UPLOADS` | 8 | The most uploads one account may run at once, 1 to 1024 |
-| `WS_NODE_POLL_INTERVAL_SECS` | 60 | How often the provider polls for delistings, 1 to 300 |
+| `WS_NODE_GRANT_KEY_ROTATED_AT` | none | When the retired key stopped signing, seconds since the Unix epoch. Must be in the past |
+| `WS_NODE_SWEEP_INTERVAL_SECS` | `300` | How often the provider sweeps, 1 to 600 |
+| `WS_NODE_MAX_ACCOUNT_BYTES` | `10737418240` | The most bytes one account may store, 1 to 2^50 |
+| `WS_NODE_MAX_UPLOADS` | `8` | The most uploads one account may run at once, 1 to 1024 |
+| `WS_NODE_POLL_INTERVAL_SECS` | `60` | How often the provider polls for delistings, 1 to 300 |
 
 ## The state store
 
