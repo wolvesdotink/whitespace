@@ -2067,7 +2067,7 @@
           "identity"
         ],
         "summary": "Create an account with its first device certificate.",
-        "description": "The second step after `POST /identity/reservations`. The hub verifies\nthe certificate with the reserved root key, as section 8 of the identity\nprotocol says, and refuses it if the device key is certified for another\naccount or revoked. Then it records the account, its root key and the\ncertificate in one transaction, and closes the reservation.\n\nSigned by the device key that the certificate certifies, with the\nreserved account id in the signature, as section 10.8 of the identity\nprotocol says. The certificate proves that the caller holds the root\nkey, and the request signature that it holds the device key. So no one\ncan certify a device key they saw in flight for their own account.\n\nA retry signs again with a new nonce and sends the same certificate. If\nthe account was created with exactly that certificate, the hub accepts\nthe request like any other request of the device key and answers 200.\nBoth answers acknowledge the creation and name nothing the request did\nnot carry. The account's keys come from\n`GET /identity/accounts/{account}/keys`.",
+        "description": "The second step after `POST /identity/reservations`. The hub verifies\nthe certificate with the reserved root key, as section 8 of the identity\nprotocol says, and refuses it if the device key is certified for another\naccount or revoked. Then it records the account, its root key and the\ncertificate in one transaction, and closes the reservation.\n\nA hub that publishes terms creates an account only for a person who\naccepted a text of them that it serves now, and records that text, the\nage and this signed request with the account. Its refusal is final: it\ncloses the reservation, so no copy of the request creates the account.\n\nSigned by the device key that the certificate certifies, with the\nreserved account id in the signature, as section 10.8 of the identity\nprotocol says. The certificate proves that the caller holds the root\nkey, and the request signature that it holds the device key. So no one\ncan certify a device key they saw in flight for their own account.\n\nA retry signs again with a new nonce and sends the same certificate. If\nthe account was created with exactly that certificate, the hub accepts\nthe request like any other request of the device key and answers 200,\nalso when the terms changed since. Both answers acknowledge the creation\nand name nothing the request did not carry. The account's keys come from\n`GET /identity/accounts/{account}/keys`.",
         "operationId": "create_account",
         "requestBody": {
           "content": {
@@ -2141,7 +2141,7 @@
             }
           },
           "409": {
-            "description": "`key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account.",
+            "description": "`key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account. `terms_not_current`: the request accepts no text of the terms that the hub serves now, and the reservation is closed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3194,7 +3194,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The text. `Cache-Control: public, max-age=300`.",
+            "description": "The text. `Cache-Control: public, max-age=300`, and `no-cache` for the terms.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5544,7 +5544,7 @@
           "moderation"
         ],
         "summary": "One case with its reports. Requires `moderate`.",
-        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave. No report names the reporter's account. The case\nnames the content; the routes below this one read it. Every read\nwrites an entry `case_read` to the staff log, and the answer says who\nelse read the case lately.",
+        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave, until the hub clears them some time after the last\ndecision. No report names the reporter's account. The case names the\ncontent; the routes below this one read it. Every read writes an entry\n`case_read` to the staff log, and the answer says who else read the\ncase lately.",
         "operationId": "get_case",
         "parameters": [
           {
@@ -18312,6 +18312,17 @@
           "certificate": {
             "type": "string",
             "description": "The device certificate envelope, signed by the root key given in\nthe reservation, in base64url without padding."
+          },
+          "terms": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TermsAcceptance",
+                "description": "What the person agreed to. Required by a hub that publishes terms,\nand left out for one that publishes none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -20767,7 +20778,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Contact",
-                "description": "For an `illegal` report outside `child_sexual_abuse`, the name and\nemail address the reporter gave; otherwise null."
+                "description": "For an `illegal` report outside `child_sexual_abuse`, the name and\nemail address the reporter gave, until the hub clears them some time\nafter the last decision; otherwise null."
               },
               {
                 "type": "null"
@@ -21489,6 +21500,27 @@
           },
           "state": {
             "$ref": "#/components/schemas/SupportState"
+          }
+        }
+      },
+      "TermsAcceptance": {
+        "type": "object",
+        "description": "What the person who creates an account agreed to.",
+        "required": [
+          "version",
+          "minimum_age"
+        ],
+        "properties": {
+          "minimum_age": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The age, in years, that the person confirmed to have reached.",
+            "example": 16,
+            "minimum": 0
+          },
+          "version": {
+            "type": "string",
+            "description": "The SHA-256 of the whole body of the hub's answer to\n`GET /legal/terms/{language}` that the person was shown, 64 lowercase\nhex digits. The app computes it from that answer."
           }
         }
       },

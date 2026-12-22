@@ -4,7 +4,7 @@ Whoever runs a hub owes its readers five texts. This page says where they go, wh
 
 ## The files
 
-`WS_API_LEGAL_TEXTS_DIR` names a folder that holds, for each document, a file in English, in German or in both:
+`WS_API_LEGAL_TEXTS_DIR` is required: `ws-api` does not start without it. It names a folder that holds, for each document, a file in English, in German or in both:
 
 | Document | English | German |
 |---|---|---|
@@ -33,14 +33,30 @@ in it stays, so a postal address keeps its lines.
 - A link goes to an `https://`, `mailto:` or `tel:` address in ASCII, without spaces, backslashes or a user name before the host. A `)` in it is written `%29`.
 - Everything else, HTML included, shows as it is written.
 - The app puts the document's name above the text, so a file needs no heading with it.
-- The hub reads the folder once, at start. A changed text needs a restart, and readers can see the old one for five more minutes.
+- The hub reads the folder once, at start. A changed text needs a restart. Readers can see the old one for five more minutes, except the terms, which the app reads past every cache.
 - The hub does not start when a document has no file, when the name of a `.md` file is none of the ten, or when a file has no date, no text or a link to another kind of address. Its message names the file and the reason.
 - When a document exists in one language only, readers of the other get it with a sentence that says so. The welcome screen says the same about the terms.
-- With the setting unset, the hub logs one warning at start, and the app says that this server publishes none of the five.
+- The word `none` in place of the folder is for development and tests: the hub publishes no texts, takes new accounts without an acceptance and records none. It logs one warning at start, and the app says that this server publishes none of the five.
 
 The app shows the texts at `/legal-texts/legal-notice`, `/legal-texts/privacy`, `/legal-texts/terms`, `/legal-texts/guidelines` and `/legal-texts/contact`, to anyone, without an account.
 
-**Keep every earlier version with its dates.** The hub holds only the current one and does not record who accepted which (see "Questions for the lawyer").
+**Keep every earlier version with its dates.** The hub keeps the terms somebody accepted, see the next section, and of every other text only the current one.
+
+## Which terms a person accepted
+
+An account is created only with the acceptance of the terms, in the language the person was shown. The hub writes it down in the same transaction as the account: the version of the text, the age the person confirmed, the time by the hub's clock, and the request that said so, with its signature.
+
+**The version is the SHA-256 of the hub's whole answer to `GET /legal/terms/{language}`,** so each language and each change of a word or of the date has its own. The app computes it from the text it shows. The operator gets the same number with:
+
+```sh
+curl -s "$HUB/legal/terms/de" | sha256sum
+```
+
+**Which text a version stands for** is in the table `identity.terms_texts`: the hub keeps the answer itself, once, when the first person accepts it. The table names no account and keeps its texts for good.
+
+**When the terms change,** the hub takes the new ones from its restart on. Whoever still reads the old ones and presses the button gets no account, now or later from that request: the app reads the terms again, says that they changed, and offers the button under the new ones.
+
+**Nobody is asked twice.** Signing in with the 24 words accepts nothing and asks nothing, and the app has no step that shows new terms to a person who has an account. The record names the terms the account was made under, and no later ones.
 
 ## Legal notice
 
@@ -52,12 +68,14 @@ The app shows the texts at `/legal-texts/legal-notice`, `/legal-texts/privacy`, 
 
 - The controller, the data protection officer where there is one, the purposes, the legal basis of each, the rights of the person and the supervisory authority.
 - **What the hub stores and for how long.** [Data export and account deletion](data-export-and-deletion.md) lists it, with what stays after a deletion. The statement has to name at least these:
+  - Which terms the person accepted and when, with the signed request that says so, until the account is deleted.
   - The account id with the time of its deletion, and the ids of its device keys, stay for good.
   - A handle stays reserved for 30 days after a deletion.
   - Encrypted messages wait for a device for at most 30 days. The hub cannot read them, but it knows which accounts are in a group.
   - A story ends after 24 hours. One that somebody reported stays while its case is open, for 184 days after the decision, and while a complaint is open.
   - A post that a moderator removed stays while the removal stands, also after its author deleted it, and moderators can read it. It goes with the account.
-  - Reports, complaints and decisions stay without a limit today, with the name and email address in a report of illegal content, whether it came with an account or without. So do the record about an account at the payment provider and the records of payments. The operator has to decide a limit.
+  - Reports, complaints and decisions stay without a limit today. So do the record about an account at the payment provider and the records of payments. The operator has to decide a limit.
+  - The name and email address in a report of illegal content, whether it came with an account or without, go `WS_REPORTER_CONTACT_DAYS` days after the last decision about it, 184 by default, once no complaint in Whitespace is open. A complaint that somebody without an account sends to your contact address does not stop that: keep what you need to answer it with your correspondence. The form says "at the earliest 184 days" and points here for the exact time.
 - **Reports without an account.** Anyone can send one. The hub stores the report, the digest of the code that reads it, and for illegal content the name and email address; it stores no network address and sends no email. The statement says who reads them, why, and for how long, to people who never made an account.
 - **Network addresses.** The hub counts requests per address in memory and writes no address to its logs. What a proxy in front of it logs is the operator's to state.
 - **The comment review.** The text and the language of every comment go to a model, without the writer's name. The statement says who runs the model's server. This platform's promise is that the operator does, on their own servers: check that `WS_REVIEWER_URL` points there.
@@ -78,7 +96,7 @@ The app shows the texts at `/legal-texts/legal-notice`, `/legal-texts/privacy`, 
 - What happens to an account that breaks the terms. The code cannot suspend or close an account yet, so the terms have to say how the operator does it.
 - An account's keys live on the person's device. Whoever loses them loses the account, and the operator cannot restore it.
 - What creators and supporters agree to where payments are on. [Decision 0006](decisions/0006-money.md) holds the open questions.
-- How the terms change. The app has no step for a new consent yet.
+- How the terms change. The app has no step for a new consent yet, and the hub records only the acceptance an account was made with.
 
 ## Community guidelines
 
@@ -96,13 +114,13 @@ The app shows the texts at `/legal-texts/legal-notice`, `/legal-texts/privacy`, 
 
 ## Questions for the lawyer
 
-1. **Must the operator be able to prove that a person accepted the terms, and which version?** The hub records neither. It knows when each account was made, until the account is deleted, and the app makes one only by the button beside the sentence that accepts the terms. With the operator's own archive of dated texts, that shows which version applied. Another client of the hub can make an account without that sentence. Is this enough?
+1. **Is the record of the accepted terms enough, and may it go with the account?** The hub records what "Which terms a person accepted" says, and deletes it with the account. It shows that the key of that account signed the acceptance of that text. It does not show who held the device, or that another client of the hub showed the text.
 2. Is the sentence "you must be at least 16" enough, or does the law ask for a check of age?
 3. Is it enough to show a person the terms in a language other than the app's, with a sentence that says so?
 4. How long may or must reports, complaints and decisions be kept?
 5. Does the sentence beside the button point to the privacy statement clearly enough, given that the person does not accept it but is told of it?
 6. The hub sends no email. Somebody who reports illegal content without an account gets the confirmation and later the decision on a page, with a code shown once. Is that enough for article 16, paragraphs 4 and 5, given that they left an email address?
-7. How long may or must the name and address in such a report be kept, given that its sender cannot delete an account to end it?
+7. The name and address in a report of illegal content go 184 days after the last decision about it, once no complaint is open (`WS_REPORTER_CONTACT_DAYS`, which can be longer and not shorter). The reason is that a decision can be contested for six months. Is that long enough for a dispute in court or before a settlement body, and may it be that long, given that somebody without an account cannot end it sooner?
 8. **Is the reservation of text and data mining valid?** The hub and the app say it in `robots.txt`, in a header and in the page ([what the hub and the app ask of crawlers](../README.md#what-the-hub-and-the-app-ask-of-crawlers)). Article 4(3) of Directive (EU) 2019/790 asks for a reservation by the rightholders, who are the people who publish, not the operator. Do the terms have to let the operator reserve it for them, are these forms "appropriate" and machine-readable in the sense of the article, and does a photo that a storage node serves without the header need its own?
 
 ## Decisions
@@ -112,4 +130,7 @@ The app shows the texts at `/legal-texts/legal-notice`, `/legal-texts/privacy`, 
 - **The hub reads the files into headings, paragraphs, lists and links.** No text can bring markup or code into a page, and an error shows at start. Rejected: HTML; and reading the format in the app, where the first reader would find the error.
 - **The reader's language is part of the address, `GET /legal/{document}/{language}`,** so any cache can hold the answer. Rejected: choosing by `Accept-Language`, which is the browser's language and not the one the person chose in the app.
 - **A missing language is answered with the other one, and the answer names it.** Rejected: a 404, which leaves the reader with nothing to read.
-- **The hub does not record which terms a person accepted.** Rejected until a lawyer says it is needed: a version and a time for each account.
+- **The app computes the version from the text it shows.** The hub cannot give a text another text's version, and a person's request names what was on their screen. Rejected: a version the hub or the operator names, which the app would pass on unchecked; and a hash of the operator's file, which no reader sees.
+- **The hub keeps each accepted text.** Rejected: only the operator's archive, where a lost file leaves a number that says nothing.
+- **The device signs the acceptance, and the hub keeps that request.** It is part of the request that creates the account, which the device key signs anyway, so the hub cannot claim later that somebody accepted another text. Rejected: a row the hub writes on its own word; and a statement by the root key, a new signed structure that proves no more.
+- **A hub without texts needs the word `none`.** Rejected: a warning alone, which an operator who opens the hub to people can miss; and refusing accounts on such a hub, which stops development and tests.

@@ -113,3 +113,18 @@ export function uncached(base: FetchFunction): FetchFunction {
   if (Platform.OS !== "web") return base;
   return (input, init) => base(input, { ...init, cache: "no-store" });
 }
+
+/**
+ * A request that the cache on the way to the hub must not answer from its
+ * copy. A browser revalidates with `cache: "no-cache"` and sends
+ * `Cache-Control: max-age=0` by itself, which needs no preflight. React
+ * Native's fetch turns that option into a `_=<time>` query parameter, which
+ * the hub refuses, so iOS and Android send `Cache-Control: no-cache`, which
+ * their HTTP caches honour, and no `cache` option.
+ */
+export function pastCache(init: RequestInit): RequestInit {
+  if (Platform.OS === "web") return { ...init, cache: "no-cache" };
+  const headers = new Headers(init.headers);
+  headers.set("Cache-Control", "no-cache");
+  return { ...init, headers };
+}
