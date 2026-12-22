@@ -1,0 +1,22 @@
+[package]
+name = "ws-web-push"
+description = "Wakes a browser through its push service (RFC 8030), signed with the hub's application server key (RFC 8292)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# ES256 for RFC 8292. Already in the tree: ws-fetch runs rustls on it.
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+base64.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+ws-core.workspace = true
+ws-fetch.workspace = true
+
+[lints]
+workspace = true
