@@ -1,0 +1,252 @@
+# From an empty account to a running hub
+
+This page takes one person from an empty Hetzner Cloud project to an owner signed in to the admin app. Every step is a command. [infra/README.md](../infra/README.md) says why the servers look as they do, and the files in [deploy](../deploy) do the work: the same scripts install, update and restore. `deploy/prove/run.sh` runs them against containers, on your machine and in CI.
+
+## What you get
+
+| Server | Runs | Holds |
+| --- | --- | --- |
+| hub | Caddy on port 443, `ws-api` on 127.0.0.1, `ws-worker` | The photos, on a volume. The hub's working keys |
+| database | Postgres 19 on its private address | Everything else, on a volume |
+| Storage Box, in another location | Nothing of ours | The backups, encrypted before they arrive |
+
+You need:
+
+- a Hetzner Cloud project with an API token that may read and write, and a domain whose DNS you control. This page uses `example.org`;
+- an **offline machine** with Linux on x86-64 and an encrypted disk. It holds every secret, and it never goes online;
+- a **build machine** with Linux on x86-64, a checkout of this repository, Rust, Node 24, pnpm and OpenTofu (versions in [CONTRIBUTING.md](../CONTRIBUTING.md) and `infra/versions.tf`). Its C library must be no newer than the servers': Ubuntu 26.04 or 24.04 will do;
+- an address that takes a `POST` with a line of text and shows it to you, such as a webhook of your chat. The servers send it what is overdue: the host's name and one sentence, never a person's data.
+
+Commands start with the machine they run on in a comment.
+
+## 1. Make the keys, offline
+
+```sh
+# build machine
+cargo build --release --locked -p ws-rootkey
+cp -r deploy target/release/ws-rootkey /media/stick/
+```
+
+```sh
+# offline machine
+cd /media/stick && export WS_ROOTKEY=$PWD/ws-rootkey
+deploy/keys.sh new ~/whitespace-keys
+deploy/keys.sh certify ~/whitespace-keys
+cp ~/whitespace-keys/root/root.public ~/whitespace-keys/secrets/*.ssh.pub /media/stick/
+```
+
+`~/whitespace-keys` now holds the root key, the seeds of the working keys, the franking key and the passwords of the database and of the backups. Copy the folder to a second encrypted disk and keep that one in another place. Without the two backup passwords in it, nobody can read a backup.
+
+## 2. Make the servers
+
+Decide first where OpenTofu's state lives ([infra/README.md](../infra/README.md), "Where the state lives"). It holds the Storage Box's password, so keep it as you keep a secret.
+
+```sh
+# build machine
+umask 077
+cat > ~/whitespace.tfvars <<EOF
+ssh_public_keys = ["$(cat ~/.ssh/id_ed25519.pub)"]
+ssh_allowed_ips = ["192.0.2.10/32"]
+backup = { ssh_public_keys = ["$(cat /media/stick/hub.ssh.pub)", "$(cat /media/stick/database.ssh.pub)"] }
+EOF
+read -rs HCLOUD_TOKEN && export HCLOUD_TOKEN
+TF_VAR_backup_password="$(openssl rand -base64 30)Aa1!" && export TF_VAR_backup_password
+tofu -chdir=infra init
+tofu -chdir=infra apply -var-file="$HOME/whitespace.tfvars"
+tofu -chdir=infra output
+```
+
+`192.0.2.10` stands for the address you work from. Keep the password beside the state: every later `apply` asks for it.
+
+## 3. Point the names at the hub
+
+In your DNS, give `hub.example.org`, `app.example.org` and `admin.example.org` an A record with the hub's `ipv4` of the output and an AAAA record with its `ipv6`. Caddy asks Let's Encrypt for the certificates over port 443 at its first start, so wait until this answers with that address:
+
+```sh
+# build machine
+dig +short hub.example.org app.example.org admin.example.org
+```
+
+## 4. Pack the release
+
+```sh
+# build machine, in a clean checkout of the commit you want to run
+pnpm install --frozen-lockfile
+mkdir -p ~/releases
+deploy/release.sh https://hub.example.org /media/stick/root.public ~/releases
+```
+
+The web apps carry the hub's address and root key, so an archive serves this hub alone.
+
+## 5. Fill in the site file
+
+```sh
+# build machine
+cp deploy/site.example.env /media/stick/site.env
+"${EDITOR:-nano}" /media/stick/site.env
+ssh-keyscan -p 23 "$(tofu -chdir=infra output -json backup | jq -r .host)" > /media/stick/backup.known_hosts
+ssh-keygen -lf /media/stick/backup.known_hosts
+```
+
+The comments of the file say what each line takes. Compare the fingerprints with the ones Hetzner publishes for Storage Boxes. Then carry the stick to the offline machine:
+
+```sh
+# offline machine
+cp /media/stick/{site.env,backup.known_hosts} ~/whitespace-keys/
+deploy/keys.sh pack ~/whitespace-keys ~/whitespace-keys/site.env
+cp -r ~/whitespace-keys/{hub,database} /media/stick/
+```
+
+`hub` and `database` on the stick hold secrets. Delete them from it once both servers are set up.
+
+## 6. Set up both servers
+
+```sh
+# build machine
+for server in database hub; do
+  read -rp "address of the $server server: " address
+  rsync -a "/media/stick/$server/" "root@$address:/etc/whitespace/"
+  rsync ~/releases/whitespace-*.tar.gz "root@$address:"
+done
+ssh root@<database> 'tar xzf whitespace-*.tar.gz && whitespace-*/deploy/setup.sh database'
+ssh root@<hub> 'tar xzf whitespace-*.tar.gz && whitespace-*/deploy/setup.sh hub worker'
+curl -s https://hub.example.org/openapi.json | head -c 100
+```
+
+`setup.sh database` ends with a first backup. `setup.sh hub worker` ends once the hub answers and its files are backed up. Both can run again at any time and change only what differs.
+
+## 7. Enrol the first owner
+
+Open `https://admin.example.org` in the browser you will work in, press "Make a staff key" and copy the public key it shows. It is no secret. Add it to the site file and set the hub up again:
+
+```sh
+# offline machine
+echo 'WS_STAFF_FIRST_OWNER_KEY=<the public key>' >> ~/whitespace-keys/site.env
+deploy/keys.sh pack ~/whitespace-keys ~/whitespace-keys/site.env
+cp -r ~/whitespace-keys/hub /media/stick/
+```
+
+```sh
+# build machine
+rsync -a /media/stick/hub/ root@<hub>:/etc/whitespace/
+ssh root@<hub> '/opt/whitespace/current/deploy/setup.sh hub worker && journalctl -u ws@api -o cat | grep "first owner is enrolled"'
+```
+
+Type the `staff` of that line into the admin app. You are signed in as the owner. Enrol a second owner, or a second key of your own, the same day: an owner who loses the only key needs the database to come back.
+
+## 8. See that you would hear of trouble
+
+```sh
+# build machine
+ssh root@<hub> 'NOW=$(($(date +%s) + 25 * 86400)) /opt/whitespace/check.sh'
+```
+
+This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. A server that is switched off sends nothing, so look at the hub from outside now and then, or let an uptime service do it.
+
+## What runs by itself
+
+| When | What |
+| --- | --- |
+| At once | systemd starts a service again that failed |
+| Every minute at the latest | The database's log goes to the backups |
+| Every hour | New files go to the backups |
+| Every night | A full backup of the database |
+| Every day | `check.sh` posts what is overdue: a failed service or background step, a backup older than a day, a key or TLS certificate with less than ten days left |
+| Every day | Ubuntu's `unattended-upgrades` installs security updates, those of Postgres and Caddy too |
+
+Caddy renews the TLS certificates itself.
+
+## Every three weeks: renew the key certificates
+
+The certificates of the hub's keys hold for 30 days. When they end, the hub stops signing and refuses to start. Put a date into your calendar; `check.sh` asks from ten days before the end on.
+
+```sh
+# offline machine
+deploy/keys.sh certify ~/whitespace-keys
+deploy/keys.sh pack ~/whitespace-keys ~/whitespace-keys/site.env
+cp -r ~/whitespace-keys/hub /media/stick/
+```
+
+```sh
+# build machine
+rsync -a /media/stick/hub/ root@<hub>:/etc/whitespace/
+ssh root@<hub> /opt/whitespace/current/deploy/setup.sh hub worker
+```
+
+The hub is away for a few seconds, and Caddy holds requests that long.
+
+## Update
+
+```sh
+# build machine
+deploy/release.sh https://hub.example.org /media/stick/root.public ~/releases
+rsync ~/releases/whitespace-<version>.tar.gz root@<hub>:
+ssh root@<hub> 'tar xzf whitespace-<version>.tar.gz && whitespace-<version>/deploy/setup.sh hub worker'
+```
+
+`setup.sh` stops the worker, starts the new hub, which migrates the database, and then starts the new worker. With a worker on a server of its own, stop it there first and set it up last. Run `setup.sh database` from the new release too when `deploy` changed.
+
+### The way back
+
+```sh
+# hub server
+ls /opt/whitespace/releases
+/opt/whitespace/releases/<version before>/deploy/setup.sh hub worker
+```
+
+This works as long as the new release brought no migration. An older hub refuses a database that a newer one migrated, and says so. Then the way is forward: revert the change in a commit that keeps the migration, and release that. Do not go back to an older state of the database: accounts deleted since would return.
+
+## Restore
+
+The same command fills a new, empty server. After `tofu apply` has made it, copy its folder and the release as in step 6, then:
+
+```sh
+# database server, if it was lost
+RESTORE=1 whitespace-*/deploy/setup.sh database
+# hub server, if it or its volume was lost
+RESTORE=1 whitespace-*/deploy/setup.sh hub worker
+```
+
+If both were lost, start with the database. Switch the old database server off first if it still runs: two servers must not write to one backup.
+
+`infra/` refuses to replace the database server or a volume, on purpose. For a lost server that still exists there, rebuild it in the console and set it up; for a volume that is gone, `tofu state rm` it and apply.
+
+Be back within three days. The hub keeps a photo as long as a lease it renews in time, and at any moment at least three days of every lease are left (`WS_MEDIA_LEASE_DAYS`, 7). A hub that starts later removes, before it renews anything, the photos whose leases ran out while it was away. No setting changes that today.
+
+Rehearse this twice a year on two fresh servers with a Storage Box snapshot, and delete the servers afterwards. A backup nobody has restored is a guess.
+
+## What the backups hold, and for how long
+
+- **The database**: 14 nightly backups and the log from the oldest on, made by pgBackRest and encrypted with AES-256 on the database server.
+- **The files**: hourly snapshots of the last 14 days, made by restic and encrypted with AES-256 on the hub server.
+- **Snapshots of the Storage Box**: seven daily ones, which the servers' keys cannot delete.
+
+So what a person deletes is gone from the backups after at most 22 days: 14 until the last backup that holds it expires, and eight until the last snapshot of that backup does. If backups fail, the last good ones stay longer, and `check.sh` says so.
+
+**Deleted accounts do not come back.** A restore replays the database's log to its end, so every deletion the hub accepted is there again, and so is every deleted post, revoked device and block. `restore.sh` offers no earlier point. The files may be older or newer than the database: at its start the hub removes each file the database does not name. What a restore can lose is the last minute before the database server was lost, the time the log takes to leave it. An account deleted in that minute is back, and its owner has to delete it again. A photo uploaded since the last hourly backup is lost if the hub's volume is lost; its post says that the photo is missing.
+
+## What only a real server shows
+
+`deploy/prove/run.sh` shows sign-ups, posts with photos, a restart, an update and its way back, and the loss of both servers, on containers. It cannot show:
+
+- certificates from Let's Encrypt over port 443, and their renewal;
+- the provider's firewall, network and volumes, and mounting them after a reboot;
+- a Storage Box's SFTP server and its snapshots;
+- how much two cores and four GB carry.
+
+So reboot both servers once after step 6, and read `systemctl --failed` and the app afterwards.
+
+## Decisions
+
+- **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env` and `site.env` to it.
+- **systemd units, not containers.** Four programs on two servers need restart, limits, a user and a sandbox, which systemd gives, and Ubuntu updates the libraries under them. Rejected: containers, which add a registry, a daemon that runs as root and images to rebuild for each security update.
+- **Postgres 19 from the Postgres project's repository**, the version CI tests against. Rejected: Ubuntu's 18, which no test of ours runs on.
+- **Caddy from its own repository.** It renews certificates over port 443 alone, prefers ML-KEM and is one file to configure. The plan says rustls; Caddy uses Go's TLS, which has the same key exchange. Rejected: Ubuntu's Caddy, too old for ML-KEM; nginx, which needs a second program for certificates and port 80 open.
+- **Postgres traffic crosses the provider's private network without TLS.** The hub's database driver is built without it. The private network is separate from other customers', not encrypted. Rejected for now: TLS in the driver, which adds dependencies to every binary; WireGuard between the servers, which is one more key to keep.
+- **The log of the database goes to the backups all the time**, through pgBackRest. Rejected: a nightly dump with a list of the accounts deleted since. It loses a day, and it brings back deleted posts and revoked devices.
+- **The servers can read their own backups.** Both tools encrypt with a password the server holds. Rejected: encrypting to a public key, which stores every photo anew each time, and a server that is taken over already gives up what the backups hold.
+- **Secrets are files only root reads.** systemd passes each service its own. Rejected: a secret store, one more service to run and to unlock.
+- **`ws-ops` is in the archive but not set up.** Its token can delete every server, so it does not belong on the server the public reaches. Until it has one of its own, use the provider's console; the admin app says that infrastructure is not connected.
+- **An alert is one line to an address you name.** Rejected: mail from the servers, which providers block and nobody notices when it stops.
+
+Not here: a pipeline that applies `infra/`, a standby, monitoring beyond the alerts above, how long the servers keep their journals, and the reviewer's model server. Comments wait until there is one.

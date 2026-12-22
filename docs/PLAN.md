@@ -51,6 +51,7 @@ packages/
   crypto          JS binding to ws-ffi
 docs/
 infra/            the servers, declared with OpenTofu
+deploy/           the release and the setup of the servers
 ```
 
 | Part | Choice |

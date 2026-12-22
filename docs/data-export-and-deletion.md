@@ -133,6 +133,10 @@ WHERE kind <> 'profile'
 
 A second run changes nothing. No earlier version had a case of a profile, so the statement leaves those to the erasure handler, which also clears their words. A hub that starts on this version or a later one needs none.
 
+## Backups
+
+A backup taken before a deletion still holds the account's data, encrypted, for at most 22 days. A restore replays the database's log to its end, so the deletion is there again, and the hub removes the account's files at its start. Only a deletion of the last minute before a loss of the database server can be missing from the backups. [deploy.md](deploy.md), "What the backups hold, and for how long", gives the terms.
+
 ## Where it is implemented
 
 | Part | Where |
@@ -161,7 +165,6 @@ Register each new data-owning module, implement its export section, subscribe it
 
 These are not covered yet:
 
-- **Backups.** A backup taken before a deletion still holds the account's data. How long backups are kept, and what happens to deleted accounts in them, is not decided.
 - **Log retention.** Request tracing records route templates, such as `/identity/accounts/{account}/export`, not concrete paths. API route failures, account-erasure handler failures, failed dispatcher rounds and failed writes of delivery results sanitize database messages to the error kind, SQLSTATE and constraint where available. When the lease of a final attempt expires, the dispatcher logs the event, the handler and the attempt count, not the stored `last_error`. Messages from other event handlers, startup failures such as a failed migration, and readiness check failures can include raw database messages. The logs of the hosting provider are not covered here. How long logs are kept is not decided.
 - **Messaging.** Messages wait in the queues of other devices like everything else there, so a deletion leaves the ones the person sent for 30 days at most, and it never reaches copies on other people's devices. A group that nobody changes any more keeps the account id without a limit; [section 17, question 11, of the messaging protocol](protocol/messaging.md) holds what could end such a group.
 - **Media.** The export names the objects of each manifest but does not carry their bytes. A storage provider the hub does not run is not told of a deletion, see "What deletion removes".
