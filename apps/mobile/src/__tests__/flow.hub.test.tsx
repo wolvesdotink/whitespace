@@ -250,7 +250,7 @@ it("publishes the same signed post once, however often it is sent, and never aft
   if (state.status !== "signed_in") throw new Error(state.status);
   const store = state.api.pendingStore();
   const prepared = state.api.preparePost(
-    { text: "Sent twice, published once.", language: "en", photos: [] },
+    { text: "Sent twice, published once.", language: "en", paidPartnership: false, photos: [] },
     null,
   );
   if (!prepared.ok) throw new Error(prepared.fault.code);

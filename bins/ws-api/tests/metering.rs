@@ -423,6 +423,67 @@ async fn the_start_meters_the_downtime_before_recovery_changes_a_hold(pool: PgPo
     assert_eq!(served, 10_000);
 }
 
+/// Ten days pass while the hub is away, three more than the lease lasts:
+/// every stored time moves that far back.
+async fn stay_away(pool: &PgPool) {
+    for statement in [
+        "UPDATE storage.provider_clock SET value = value - $1",
+        "UPDATE storage.metering SET sampled_at = sampled_at - $1",
+        "UPDATE storage.objects SET retain_until = retain_until - $1",
+        "UPDATE storage.account_holds SET retain_until = retain_until - $1",
+        "UPDATE media.leases SET issued_at = issued_at - $1, retain_until = retain_until - $1, \
+         next_attempt_at = next_attempt_at - $1",
+    ] {
+        sqlx::query(statement)
+            .bind(10 * 86_400_i64)
+            .execute(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_photo_outlives_ten_days_without_the_hub_and_nobody_pays_twice(pool: PgPool) {
+    let Hub {
+        setup,
+        hosted,
+        clock,
+        _dir: dir,
+    } = start(&pool).await;
+    let owner = setup.device().await;
+    let bytes = common::images::png(10_000, 0x43);
+    let id = store(&setup, &owner, &bytes).await;
+    hosted.shut_down(WAIT_LIMIT).await;
+    drop(setup);
+    stay_away(&pool).await;
+
+    let hub = start_in(
+        &pool,
+        dir,
+        clock,
+        ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
+    )
+    .await;
+    run_outbox(&pool).await;
+    let (_, downtime, _) = usage(&hub.setup, &owner).await;
+    // The seven days of the lease, not the three after it.
+    assert_eq!(downtime / (10_000 * 86_400), 7, "{downtime}");
+
+    let report = ws_media::renew_leases(&hub.setup.state)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!((report.renewed, report.incomplete), (1, 0));
+    assert_eq!(download(&hub.setup, &owner, id).await, bytes);
+    hub.clock.advance(600);
+    hub.hosted
+        .meter_now()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    run_outbox(&pool).await;
+    let (_, stored, _) = usage(&hub.setup, &owner).await;
+    assert_eq!(stored, downtime + 10_000 * 600);
+}
+
 /// Log lines, as an operator reads them, while the guard lives.
 fn capture_logs() -> (
     std::sync::Arc<std::sync::Mutex<Vec<u8>>>,

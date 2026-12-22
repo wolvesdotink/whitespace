@@ -498,6 +498,25 @@ impl AccountStanding for Standings {
     }
 }
 
+/// Suspends nobody: `bins/ws-api/tests/suspension.rs` does, with the real modules.
+pub struct NoSuspensions;
+
+#[expect(clippy::unimplemented, reason = "no test of the module suspends")]
+impl ws_core::AccountSuspension for NoSuspensions {
+    fn suspend<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+        _: [u8; 16],
+        _: ws_protocol::UnixTime,
+    ) -> LookupFuture<'a, bool> {
+        unimplemented!()
+    }
+    fn lift<'a>(&'a self, _: &'a mut PgConnection, _: [u8; 16]) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// A stand-in key directory that is never called: the test's
 /// `publish_on_appeal` ignores it, and no other path needs it.
 pub struct KeyDir;
@@ -589,6 +608,7 @@ impl Site {
             .with_published_profiles(NoProfiles)
             .with_media_delisting(Delisting)
             .with_account_standing(Standings)
+            .with_account_suspension(NoSuspensions)
             .with_key_directory(KeyDir);
         let (router, _) = registry.router().split_for_parts();
         Self {

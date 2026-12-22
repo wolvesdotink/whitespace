@@ -219,6 +219,9 @@ pub enum StaffAction {
     /// of the removed post's media, which cannot be undone. The entry
     /// commits with the decision, before the hub delists.
     MediaDelist,
+    /// A moderator's decision of a moderation case suspended the author of
+    /// the removed content for a time.
+    AccountSuspend,
     /// A moderator decided a complaint against the decision of a
     /// moderation case: it stands, or it is reversed.
     ComplaintDecide,
@@ -244,6 +247,7 @@ impl StaffAction {
         StaffAction::CaseRead,
         StaffAction::CaseDecide,
         StaffAction::MediaDelist,
+        StaffAction::AccountSuspend,
         StaffAction::ComplaintDecide,
         StaffAction::ServerReboot,
         StaffAction::CostsEnter,
@@ -261,6 +265,7 @@ impl StaffAction {
             StaffAction::CaseRead => "case_read",
             StaffAction::CaseDecide => "case_decide",
             StaffAction::MediaDelist => "media_delist",
+            StaffAction::AccountSuspend => "account_suspend",
             StaffAction::ComplaintDecide => "complaint_decide",
             StaffAction::ServerReboot => "server_reboot",
             StaffAction::CostsEnter => "costs_enter",
@@ -313,6 +318,7 @@ impl StaffAction {
             StaffAction::CaseRead
             | StaffAction::CaseDecide
             | StaffAction::MediaDelist
+            | StaffAction::AccountSuspend
             | StaffAction::ComplaintDecide => Permission::Moderate,
             StaffAction::ServerReboot => Permission::OperateInfrastructure,
             StaffAction::CostsEnter => Permission::EnterCosts,

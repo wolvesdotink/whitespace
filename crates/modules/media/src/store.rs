@@ -2312,6 +2312,37 @@ pub(crate) async fn renew_due(
     }
 }
 
+/// Those of `ids` that a manifest names whose lease at `provider` the hub
+/// renews, for the hosted provider, which deletes no such object, however
+/// late the renewal comes ([`ws_storage::PgStateStore::renewed_by`]). The
+/// deletion of a manifest, the erasure of its account and a renewal that
+/// finds it no longer live end that, and a story never has it. A plain read
+/// on `conn`, the provider's own connection.
+pub fn renewed_objects<'c>(
+    conn: &'c mut PgConnection,
+    provider: ProviderId,
+    ids: &'c [ContentId],
+) -> ws_storage::RenewedFuture<'c> {
+    Box::pin(async move {
+        let keys: Vec<Vec<u8>> = ids.iter().map(|id| id.to_bytes().to_vec()).collect();
+        let renewed: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT DISTINCT o.content_id FROM media.manifest_objects o
+             JOIN media.leases l USING (manifest_id)
+             WHERE l.renew AND l.provider_id = $2 AND o.content_id = ANY($1)",
+        )
+        .bind(&keys)
+        .bind(&provider.as_bytes()[..])
+        .fetch_all(conn)
+        .await?;
+        Ok(ids
+            .iter()
+            .zip(&keys)
+            .filter(|(_, key)| renewed.contains(key))
+            .map(|(id, _)| *id)
+            .collect())
+    })
+}
+
 /// Gives the lease of `manifest_id` its next attempt a backoff after the
 /// hub clock, and counts the failure, if the lease's attempt counter is
 /// still `seen`: no other attempt recorded an outcome since the failed one

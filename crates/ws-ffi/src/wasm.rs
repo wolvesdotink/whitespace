@@ -199,12 +199,14 @@ pub struct PostDraft(crate::PostDraft);
 
 #[wasm_bindgen]
 impl PostDraft {
-    /// An empty draft with the language `language`.
+    /// An empty draft with the language `language`, and the
+    /// paid-partnership label if `paid_partnership`.
     #[wasm_bindgen(constructor)]
-    pub fn new(language: Option<String>) -> PostDraft {
+    pub fn new(language: Option<String>, paid_partnership: bool) -> PostDraft {
         Self(crate::PostDraft {
             blocks: Vec::new(),
             language,
+            paid_partnership,
         })
     }
 

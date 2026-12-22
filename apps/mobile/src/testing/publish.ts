@@ -35,7 +35,12 @@ export async function publishThrough(
 
 /** Publishes a text post and answers its id. */
 export async function publishText(api: AccountApi, text: string, language = "en"): Promise<string> {
-  const result = await publishThrough(api, { text, language, photos: [] });
+  const result = await publishThrough(api, {
+    text,
+    language,
+    paidPartnership: false,
+    photos: [],
+  });
   if (result.kind !== "published") throw new Error(`not published: ${result.kind}`);
   return result.postId;
 }
