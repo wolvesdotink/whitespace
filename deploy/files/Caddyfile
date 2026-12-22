@@ -46,7 +46,8 @@
 	header {
 		Referrer-Policy no-referrer
 		Cross-Origin-Opener-Policy same-origin
-		Cache-Control no-cache
+		# Unless @bundle set it.
+		?Cache-Control no-cache
 	}
 	encode zstd gzip
 	# A bundle's name carries its hash. One of an earlier release is gone and
