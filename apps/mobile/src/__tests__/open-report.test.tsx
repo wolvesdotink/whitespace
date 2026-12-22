@@ -74,6 +74,16 @@ it.each([
   expect(namedBy(address)).toEqual(named);
 });
 
+it("says how long the hub keeps a name and an email address where it asks for them", async () => {
+  hub({ status: 200, body: { account: "5".repeat(32) } });
+  await open();
+  await name(`${AT}/u/ada`);
+  await press(en["report.category.hate"]);
+  await press(en["report.ground.illegal"]);
+  expect(await screen.findByLabelText(en["report.email"])).toBeOnTheScreen();
+  expect(screen.getByText(en["report.identityHowLong"])).toBeOnTheScreen();
+});
+
 it("gives the code only from the hub's answer, and repeats a lost report as the same one", async () => {
   const sent = hub(
     { status: 200, body: { account: "5".repeat(32) } },
