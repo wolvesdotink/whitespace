@@ -7,7 +7,7 @@
 
 use crate::copy::Chunk;
 use crate::error::{Limit, Refusal};
-use crate::parse::{Codec, Format, Kind, Movie, Sample, Sound, Track};
+use crate::parse::{Codec, Format, Kind, Movie, Picture, Sample, Sound, Track};
 use crate::{H264Profile, Rotation};
 
 /// 1 as a 16.16 fixed-point number.
@@ -279,14 +279,23 @@ fn mp4a(sound: &Sound) -> Result<Vec<u8>, Refusal> {
 
 /// The size a player shows the track at before it turns it. Only `pasp`
 /// stretches it: the reader does not look at what `tkhd` states.
-pub(crate) fn track_size(format: &Format) -> [u32; 2] {
+fn track_size(format: &Format) -> [u32; 2] {
     let [width, height] = [format.width, format.height].map(|side| side << 16);
     let stretched = format.spacing.and_then(|[across, down]| {
         let width = u64::from(width).saturating_mul(across.into());
-        let width = u32::try_from(width.checked_div(down.into())?).ok();
-        width.filter(|width| *width > 0)
+        u32::try_from(width.checked_div(down.into())?).ok()
     });
     [stretched.unwrap_or(width), height]
+}
+
+/// The width and height in pixels a player shows the picture at: stretched,
+/// then turned.
+pub(crate) fn shown_size(picture: &Picture) -> (u32, u32) {
+    let [width, height] = track_size(&picture.format).map(|side| (side >> 16).max(1));
+    match picture.rotation {
+        Rotation::None | Rotation::Cw180 => (width, height),
+        Rotation::Cw90 | Rotation::Cw270 => (height, width),
+    }
 }
 
 /// Turns the picture, then moves it back to where both coordinates start.

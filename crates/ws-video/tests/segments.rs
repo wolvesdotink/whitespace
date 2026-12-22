@@ -302,6 +302,8 @@ fn the_segments_play_the_samples_of_the_source_at_their_times() {
 fn the_playlists_and_through_their_ids_every_byte_stay_the_same() {
     let copy = slow("rotated.mp4", 3, |f| f.at("pasp").data = words(&[3, 2]));
     let turned = Package::new(&copy);
+    let shown = describe(&copy).map(|desc| (desc.display_width, desc.display_height));
+    assert_eq!(shown, Ok((320, 360)));
     let expected = "\
 #EXTM3U
 #EXT-X-VERSION:6

@@ -26,7 +26,7 @@ use crate::derivation::hub;
 use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::hosted::HostedMedia;
-use crate::store::{self, GrantRequest, Outcome, Receipt};
+use crate::store::{self, GrantRequest, KeptScan, Outcome, Receipt};
 use crate::text;
 use crate::video::{ScanState, VIDEO_TYPES};
 
@@ -439,8 +439,8 @@ async fn post_grant(
 /// 6. Every entry lists no location or only the hosted provider:
 ///    `unsupported_location`.
 /// 7. The publish gate, gate steps 1 to 3. An entry of a type other than
-///    JPEG, PNG and WebP is refused with `media_type_not_supported`
-///    before anything is fetched. The hub then asks the provider, without
+///    JPEG, PNG, WebP and, for an original, MP4 and audio MP4 is refused
+///    with `media_type_not_supported` before anything is fetched. The hub then asks the provider, without
 ///    reading the bytes, whether it serves every object at its entry's
 ///    size. It refuses objects it does not serve with `objects_missing`,
 ///    then objects it serves with another size with `size_mismatch`. Only
@@ -452,7 +452,12 @@ async fn post_grant(
 ///    about 0.3 seconds, and other accounts' scans can make it wait for a
 ///    slot. A scan that has started goes on when the request ends, such
 ///    as at the request timeout, and keeps its verdict, so a retry goes
-///    on from there.
+///    on from there. An original that is a video or a file of sound is not
+///    scanned here: the account must hold it at the provider, else
+///    `objects_missing`, and its scan must have accepted it, see
+///    `PUT /media/scans/{media_type}/{content_id}`. While there is no
+///    verdict the hub scans it in the background and answers
+///    `scan_pending`; its refusals have a code that starts with `video_`.
 /// 8. Gate step 4. The hub sends one lease for the intended retention.
 ///    The in-process provider applies the lease only when every listed
 ///    object is present at the atomic lease decision. An
@@ -467,6 +472,11 @@ async fn post_grant(
 ///    `objects`.
 /// 9. The hub reads its clock for the receipt time and checks step 5 again
 ///    at it.
+/// 10. The hub signs and leases what it derived from each video. Only then
+///    it answers 201. If the provider no longer holds the segments, or if
+///    this step fails, the manifest stays accepted and the answer is the
+///    refusal, `scan_pending` for lost segments, which the hub makes again.
+///    Sending the same manifest again finishes the step and answers 200.
 ///
 /// See the module README for the scan, its bounds and its refusals.
 #[utoipa::path(
@@ -507,7 +517,8 @@ async fn post_grant(
                            the key acts for another account than the manifest names, or its \
                            revocation is recorded at or before the receipt time. \
                            `bad_signature`: the signature does not verify. `wrong_account`: the \
-                           manifest names another account than the request.",
+                           manifest names another account than the request. `delisted`: the hub \
+                           delisted a video or a file of sound in it.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -518,9 +529,12 @@ async fn post_grant(
                            hosted provider refused a lease because the account's holds would \
                            pass its byte limit; delete media to free space. \
                            `manifest_deleted`: the manifest id was deleted and is never \
-                           accepted again.",
+                           accepted again. `scan_pending`: the hub has not finished the videos \
+                           in `objects`; wait, upload nothing again and send the manifest \
+                           again.",
             body = Problem,
             content_type = "application/problem+json",
+            headers(("Retry-After" = String, description = "With `scan_pending`: seconds to wait before asking again.")),
         ),
         (
             status = 410,
@@ -544,7 +558,11 @@ async fn post_grant(
                            provider. `size_mismatch`, `hash_mismatch`: the hosted provider \
                            serves other bytes for the objects in `objects`. \
                            `media_type_not_supported`: the entries in `objects` have a type \
-                           the hub does not scan yet; it scans JPEG, PNG and WebP. The scan \
+                           the hub does not scan yet; it scans JPEG, PNG and WebP, and MP4 and \
+                           audio MP4 originals. `video_too_long`, `video_too_large`, \
+                           `video_quality_too_high`, `video_unsupported_format`, \
+                           `video_type_mismatch`, `video_malformed`, \
+                           `video_not_clean_copy`: the scan of a video or a file of sound. The scan \
                            refused the objects in `objects`: `image_type_mismatch`, they are \
                            not images of their declared type; `image_over_limit`, above a \
                            limit of the scanner or animated; `image_truncated`; \
@@ -557,7 +575,9 @@ async fn post_grant(
         (
             status = 503,
             description = "`hosted_storage_off`: the hub runs without hosted storage. \
-                           `unavailable`: the hosted provider is not ready, with `Retry-After`.",
+                           `unavailable`: the hosted provider is not ready, with `Retry-After`. \
+                           `scan_failed`: the hub gave up the scan of the videos in `objects`; \
+                           send the manifest again for a new one.",
             body = Problem,
             content_type = "application/problem+json",
             headers(("Retry-After" = String, description = "With `unavailable`: seconds to wait before asking again.")),
@@ -593,6 +613,15 @@ async fn put_manifest(
         &shared.env,
     )
     .await?;
+    let (Outcome::Registered(receipt) | Outcome::Existing(receipt)) = &outcome;
+    hub(&state)?
+        .attach_videos(
+            state.derivation_signer(),
+            signed.caller().account(),
+            &manifest_id,
+            receipt,
+        )
+        .await?;
     Ok(match outcome {
         Outcome::Registered(receipt) => {
             let location =
@@ -898,11 +927,7 @@ async fn scan_view(
     Ok(Json(view_of(id, media_type, kept.ok_or(not_found)?)))
 }
 
-fn view_of(
-    id: ContentId,
-    media_type: MediaType,
-    (state, code): (ScanState, Option<Code>),
-) -> ScanView {
+fn view_of(id: ContentId, media_type: MediaType, (state, code, _): KeptScan) -> ScanView {
     ScanView {
         content_id: id.to_text(),
         media_type: media_type.code(),
@@ -914,9 +939,10 @@ fn view_of(
 /// Report an uploaded video or file of sound.
 ///
 /// The app calls this once the original is at the hosted provider, and then
-/// reads the scan until it ends. The hub checks the file in the background as
+/// reads the scan until it ends. Only then it signs the manifest, so that a
+/// story's 300 seconds hold no slow work. The hub checks the file in the background as
 /// a clean copy, and stores what a player streams, which counts to the account
-/// for the six hours of an upload.
+/// for the six hours of an upload and then with the manifest.
 ///
 /// Reporting again changes nothing while a scan waits or has a verdict, and
 /// starts a stopped one again. Any account but one that holds the object at
@@ -952,7 +978,9 @@ async fn put_scan(
         Failure::about(Code::ObjectsMissing, detail, vec![id])
     })?;
     let account = signed.caller().account();
-    let kept = hub(&state)?.queue_scan(account, id, media_type).await?;
+    let kept = hub(&state)?
+        .queue_scan(account, id, media_type, false)
+        .await?;
     Ok(Json(view_of(id, media_type, kept)))
 }
 

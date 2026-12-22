@@ -206,9 +206,10 @@ pub struct VideoDesc {
     pub coded_width: u32,
     /// Coded height in pixels (from the SPS, after cropping).
     pub coded_height: u32,
-    /// Displayed width after rotation, in pixels.
+    /// Displayed width in pixels: with the shape of the pixels (`pasp`), after
+    /// rotation.
     pub display_width: u32,
-    /// Displayed height after rotation, in pixels.
+    /// Displayed height in pixels, as the width.
     pub display_height: u32,
     /// Rotation from the `tkhd` matrix.
     pub rotation: Rotation,

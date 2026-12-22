@@ -85,6 +85,19 @@ impl ScanState {
     }
 }
 
+/// What an accepted scan found.
+#[derive(Debug)]
+pub(crate) struct Facts {
+    /// Rounded up.
+    pub(crate) duration_ms: i64,
+    /// Width and height as shown, for a video.
+    pub(crate) width: Option<i32>,
+    pub(crate) height: Option<i32>,
+    pub(crate) sound: bool,
+    /// The objects the scan stored, in the order of the derivation.
+    pub(crate) objects: Vec<ObjectEntry>,
+}
+
 /// Why a scan did not accept its file.
 #[derive(Debug)]
 enum End {
@@ -134,7 +147,7 @@ pub async fn scan_next_video(state: &AppState) -> Result<bool, DerivationError> 
         }
     };
     let outcome = match ended.unwrap_or_else(|err| Err(End::Again(err.to_string()))) {
-        Ok(objects) => (ScanState::Accepted, None, Some(objects)),
+        Ok(facts) => (ScanState::Accepted, None, Some(facts)),
         Err(End::Not(state, code)) => (state, Some(code), None),
         Err(End::Again(why)) => {
             warn!(why, "media: a video scan failed and is tried again");
@@ -150,9 +163,8 @@ pub async fn scan_next_video(state: &AppState) -> Result<bool, DerivationError> 
     Ok(true)
 }
 
-/// The scan of `job`, on a thread that may block. Gives the objects it stored,
-/// in the order of the derivation.
-fn scan(state: &AppState, job: &Job, stop: &CancellationToken) -> Result<Vec<ObjectEntry>, End> {
+/// The scan of `job`, on a thread that may block.
+fn scan(state: &AppState, job: &Job, stop: &CancellationToken) -> Result<Facts, End> {
     let source = Source::open(state, job, stop)?;
     source.repackage(state).map_err(|refusal| match refusal {
         Refusal::Io(why) => source.failed.take().unwrap_or(End::Again(why)),
@@ -226,7 +238,7 @@ impl<'a> Source<'a> {
     }
 
     /// Judges the file and stores what a player streams.
-    fn repackage(&self, state: &AppState) -> Result<Vec<ObjectEntry>, Refusal> {
+    fn repackage(&self, state: &AppState) -> Result<Facts, Refusal> {
         let job = self.job;
         let mut objects = Vec::new();
         let store = |object: &Object<'_, Self>| {
@@ -243,12 +255,24 @@ impl<'a> Source<'a> {
             Ok(entry.id().to_bytes())
         };
         let id = job.id.to_bytes();
-        if job.media_type == MediaType::AudioMp4 {
-            ws_video::audio::repackage(self, &id, store)?;
+        let (ticks, timescale, size, sound) = if job.media_type == MediaType::AudioMp4 {
+            let file = ws_video::audio::repackage(self, &id, store)?;
+            (file.duration_ticks, file.timescale, None, true)
         } else {
-            ws_video::repackage(self, &id, POST_MAX_DURATION_SECS, store)?;
-        }
-        Ok(objects)
+            let file = ws_video::repackage(self, &id, POST_MAX_DURATION_SECS, store)?;
+            let size = Some((file.display_width, file.display_height));
+            let sound = file.audio.is_some();
+            (file.duration_ticks, file.timescale, size, sound)
+        };
+        let duration = ticks.saturating_mul(1000).div_ceil(timescale.max(1).into());
+        let side = |side: u32| i32::try_from(side).unwrap_or(i32::MAX);
+        Ok(Facts {
+            duration_ms: i64::try_from(duration).unwrap_or(i64::MAX),
+            width: size.map(|(width, _)| side(width)),
+            height: size.map(|(_, height)| side(height)),
+            sound,
+            objects,
+        })
     }
 }
 
