@@ -23,13 +23,14 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | `api/openapi.json` matches the code | test `bins/ws-api/tests/openapi.rs` |
 | The generated client matches `api/openapi.json` | test `packages/api-client/test/generated.test.ts` |
 | Every route has a rate limit class, or the hub does not start | `route_classes` in `bins/ws-api/src/rate_limit.rs`, test `a_route_without_a_class_stops_the_start` in `bins/ws-api/tests/rate_limit.rs` |
-| No `unsafe` | `unsafe_code = "forbid"` in `Cargo.toml` |
+| No `unsafe`, except the entry of `crates/ws-native` that Swift and Kotlin call | `unsafe_code = "forbid"` in `Cargo.toml`, `"deny"` in `crates/ws-native/Cargo.toml` |
+| The native client core behaves as the WebAssembly one, and the generated bindings fit the library | CI job `client-e2e`: `pnpm --filter @whitespace/crypto test:native` |
 | Licences, advisories, sources of dependencies | `deny.toml`, CI job `deny` |
 | No secrets in the history | CI job `secrets` (trufflehog) |
 | No URL with a user and password, no token literal of the services listed in `SECRET_PATTERNS`; trufflehog in CI is the gate | `scripts/rules.mjs`: `credential-url`, `secret-literal` |
 | The committed WebAssembly module is what the sources build | CI job `crypto-wasm-build` |
 | The crypto crates build for iOS, Android and the web, and pass there | CI jobs `crypto-targets`, `crypto-wasm` |
-| The native projects that `expo prebuild` makes for the app compile: Android for arm64, iOS for the arm64 simulator without signing | CI workflows `android.yml`, `ios.yml`, see "Native builds in CI" in `CONTRIBUTING.md` |
+| The native projects that `expo prebuild` makes for the app compile: Android for arm64, iOS for the arm64 simulator without signing, each with the native client core built from `crates/ws-native` | CI workflows `android.yml`, `ios.yml`, see "Native builds in CI" in `CONTRIBUTING.md` |
 | The screens the browser suite opens work in Chromium against a real hub: Tab reaches each enabled control, axe finds no serious or critical violation apart from the defects listed in `apps/mobile/e2e/README.md`, and the page sends no request beyond 127.0.0.1 | CI job `client-e2e`: `pnpm --filter @whitespace/mobile test:e2e` |
 | The admin app's export runs under its content security policy with no violation, sends only signed requests to the hub, except the public reads of a case's post, of the post a reported comment stands under, of the root key of a reported comment's writer or story's author, and of the images a moderator opens, and only signed `GET /ops/servers`, `GET /ops/volumes`, `POST /ops/servers/{id}/reboot` and `GET /ops/servers/{id}/reboot/{action_id}` to the operations service, and none beyond them, and its path from a new key to the sections its roles allow and back works in Chromium against a real hub: Tab reaches each enabled control, axe finds no serious or critical violation, in light and dark | CI job `client-e2e`: `pnpm --filter @whitespace/admin test:e2e` |
 | The declared infrastructure is formatted and valid, and its validations refuse a pool outside its limits and a location outside Germany and Finland | CI job `infra`: `tofu fmt -check`, `tofu validate`, `tofu test` in `infra/` |
