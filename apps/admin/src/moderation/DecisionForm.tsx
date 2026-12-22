@@ -2,7 +2,8 @@
 // lives in this component's state only, and goes with it: leaving the case
 // drops it, and nothing of it reaches storage, the address or a cache.
 
-import type { StaffClient } from "@whitespace/crypto";
+import { type StaffClient, systemClock } from "@whitespace/crypto";
+import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { Checkbox, Panel, Text, TextField, useTheme } from "@whitespace/ui";
 import { useState } from "react";
 import { View } from "react-native";
@@ -19,18 +20,21 @@ import {
   outcomeHintOf,
   questionOf,
   RULES,
+  SUSPENSION_DAYS,
   sentOf,
+  suspensionEnd,
   unseenImagesOf,
   unseenOf,
 } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
-import type { Decision, Shown } from "./words";
+import type { Decision, Kind, Shown } from "./words";
 
 export function DecisionForm({
   client,
   caseId,
   content,
   startedBy,
+  hasAuthor,
   onDecided,
   onClosedFirst,
 }: {
@@ -40,6 +44,8 @@ export function DecisionForm({
   content: Shown;
   /** What started the case: `report` or `appeal`. */
   startedBy: string;
+  /** Whether the author's account still exists: without it there is nobody to suspend. */
+  hasAuthor: boolean;
   onDecided: (decision: Decision) => void;
   /** Another moderator decided first (`case_closed`). */
   onClosedFirst: () => void;
@@ -60,8 +66,8 @@ export function DecisionForm({
     setErrors(errors.filter((error) => error !== field));
     sending.clear();
   };
-  const ask = () => {
-    const checked = bodyOf(draft, content);
+  const ask = (draft: Draft) => {
+    const checked = bodyOf(draft, content, systemClock());
     if (!checked.ok) return setErrors(checked.fields);
     setErrors([]);
     sending.ask(checked.body);
@@ -73,6 +79,16 @@ export function DecisionForm({
     errors.includes(field) ? t(FIELD_ERRORS[field], { kind }) : undefined;
   const unseen = unseenOf(t, content);
   const { outcome } = draft;
+  const suspends = outcome === "removed" && draft.ground === "illegal" && hasAuthor;
+  const wayOut = (refusal: AdminMessageId) => {
+    if (refusal !== "decide.no_prior_warning") return null;
+    const without = { ...draft, suspend: false };
+    const onPress = () => {
+      setDraft(without);
+      ask(without);
+    };
+    return { label: t("decide.without_suspension"), onPress };
+  };
   return (
     <>
       <Text variant="title" level={2}>
@@ -85,7 +101,7 @@ export function DecisionForm({
             options={outcomes.map((value) => ({
               value,
               label: t(`decide.outcome_${value}`, { kind }),
-              hint: outcomeHintOf(t, value, content),
+              hint: outcomeHintOf(t, value, content, suspends),
             }))}
             chosen={outcome}
             onChoose={(value) => change({ outcome: value }, "outcome")}
@@ -101,6 +117,15 @@ export function DecisionForm({
               locked={locked}
             />
           )}
+          {suspends && (
+            <Suspension
+              kind={kind}
+              draft={draft}
+              change={(next) => change(next, "suspend_until")}
+              error={errorOf("suspend_until")}
+              locked={locked}
+            />
+          )}
           <TextField
             label={t("decide.explanation")}
             hint={t("decide.explanation_hint")}
@@ -113,7 +138,7 @@ export function DecisionForm({
           {unseen !== null && <Text testID="unseen">{unseen}</Text>}
           <SendControls
             sending={sending}
-            question={(body) => questionOf(t, body, kind)}
+            question={(body) => questionOf(t, body, kind, draft.days)}
             words={{
               submit: "decide.submit",
               confirm: "decide.confirm",
@@ -121,11 +146,79 @@ export function DecisionForm({
               lost: "decide.lost",
             }}
             values={{ kind }}
-            onSubmit={ask}
+            wayOut={wayOut}
+            onSubmit={() => ask(draft)}
           />
         </View>
       </Panel>
     </>
+  );
+}
+
+/**
+ * Whether the author is suspended with the removal, off at the start, and
+ * for how many days: a few to press and a field that holds the number
+ * either way, empty at the start so no length is taken by accident. The end
+ * under it is counted from now, and the question counts it again.
+ */
+function Suspension({
+  kind,
+  draft,
+  change,
+  error,
+  locked,
+}: {
+  kind: Kind;
+  draft: Draft;
+  change: (next: Partial<Draft>) => void;
+  error: string | undefined;
+  locked: boolean;
+}) {
+  const t = useText();
+  const theme = useTheme();
+  const { days } = draft;
+  const until = suspensionEnd(days, systemClock());
+  return (
+    <View style={{ gap: theme.space.md }}>
+      <View style={{ gap: theme.space.xs }}>
+        <Checkbox
+          label={t("decide.suspend", { kind })}
+          checked={draft.suspend}
+          onChange={(suspend) => change({ suspend })}
+          disabled={locked}
+        />
+        <Text variant="caption">{t("decide.suspend_facts")}</Text>
+      </View>
+      {draft.suspend && (
+        <>
+          <Choice
+            label={t("decide.suspend_for")}
+            options={SUSPENSION_DAYS.map((value) => ({
+              value,
+              label: t("decide.suspend_days", { days: Number(value) }),
+            }))}
+            chosen={SUSPENSION_DAYS.find((value) => value === days.trim()) ?? null}
+            onChoose={(value) => change({ days: value })}
+            error={undefined}
+            disabled={locked}
+          />
+          <TextField
+            label={t("decide.suspend_number")}
+            hint={
+              until === null
+                ? t("decide.suspend_number_hint")
+                : t("decide.suspend_end", { until: until * 1000 })
+            }
+            {...(error !== undefined && { error })}
+            value={days}
+            onChangeText={(text) => change({ days: text })}
+            inputMode="numeric"
+            autoComplete="off"
+            disabled={locked}
+          />
+        </>
+      )}
+    </View>
   );
 }
 
