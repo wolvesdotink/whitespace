@@ -81,15 +81,15 @@ async fn a_post_has_one_entry_while_a_comment_the_author_may_read_stands(pool: P
     review(&setup).await;
     assert_eq!(told(&setup, &quill, shown[0].0).await, []);
 
-    // One that a block separates from the author, for the end.
     write(&setup, &finch, &post, "You again.").await;
-    ok(&setup, &finch, "PUT", &on("blocks", &quill)).await;
     let second = write(&setup, &wren, &post, "Not good.").await;
     review(&setup).await;
     let moved = told(&setup, &quill, shown[0].0).await;
     assert_eq!(moved.len(), 1);
     assert_eq!(told(&setup, &quill, 0).await, moved);
 
+    // The writer's own block leaves the comment public.
+    ok(&setup, &finch, "PUT", &on("blocks", &quill)).await;
     ok(&setup, &quill, "PUT", &format!("{second}/hidden")).await;
     assert_eq!(told(&setup, &quill, 0).await, moved);
     ok(&setup, &moss, "DELETE", &first).await;
