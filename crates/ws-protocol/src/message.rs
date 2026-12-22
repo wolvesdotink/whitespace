@@ -98,14 +98,9 @@ impl fmt::Debug for MessageContent {
     }
 }
 
-/// The plaintext of a text message, for [`frank`]: the composer's side, with
-/// the publish rule of posts section 9.1 and the limits of messaging section
-/// 13.2.
-///
-/// # Errors
-///
-/// The first rule the text breaks. An empty text gives
-/// [`PublishCode::InvalidFormat`].
+/// The plaintext of a text message, for [`frank`], or the first rule of a
+/// composer that the text breaks (posts section 9.1, messaging section 13.2).
+/// An empty text gives [`PublishCode::InvalidFormat`].
 pub fn encode_text(
     id: MessageId,
     text: &str,
@@ -148,7 +143,7 @@ fn write_text(id: MessageId, text: &str, reply_to: Option<MessageRef>) -> Result
 /// data to encrypt with it. Each sending takes a fresh key: under a key used
 /// twice the hub sees that two messages say the same.
 pub fn frank(plaintext: &[u8], opening_key: &SymmetricKey) -> ([u8; 32], Zeroizing<Vec<u8>>) {
-    let commitment = keyed_hash(opening_key, &[plaintext]);
+    let commitment = keyed_hash(opening_key, plaintext);
     let data = [plaintext, opening_key.export_bytes()].concat();
     (commitment, Zeroizing::new(data))
 }
@@ -168,7 +163,7 @@ pub fn open(application_data: &[u8], commitment: &[u8]) -> Result<Message, Error
         .filter(|(plaintext, _)| !plaintext.is_empty())
         .ok_or(Error::Malformed)?;
     // Both sides of the comparison are public to whoever can time it.
-    if keyed_hash(&SymmetricKey::from_random_bytes(key), &[plaintext]) != commitment {
+    if keyed_hash(&SymmetricKey::from_random_bytes(key), plaintext) != commitment {
         return Err(Error::CommitmentMismatch);
     }
     let mut r = Reader::new(plaintext);

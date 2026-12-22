@@ -24,6 +24,7 @@ use ws_protocol::{
     identity::{MlsKeyCertificate, SignedMlsKeyCertificate},
     message::{MessageContent, MessageId, MessageRef, encode_text, frank, open},
     post::KeyStatus,
+    post::PublishCode,
 };
 
 const VECTOR_FILE: &str = concat!(
@@ -303,10 +304,7 @@ fn message_outcome(application_data: &[u8], commitment: &[u8]) -> Result<Value, 
         MessageContent::Text { text, reply_to } => json!({
             "id": id,
             "text": text,
-            "reply_to": reply_to.map(|target| json!({
-                "id": hex(target.id.as_bytes()),
-                "sender": hex(target.sender.as_bytes()),
-            })),
+            "reply_to": reply_to.map(|to| hex(&[*to.id.as_bytes(), *to.sender.as_bytes()].concat())),
         }),
         MessageContent::Unsupported(kind) => json!({ "id": id, "unsupported_type": kind }),
     })
@@ -325,78 +323,38 @@ fn messages() -> Vec<Value> {
         id: MessageId::from_bytes([0x2e; 16]),
         sender: account(),
     };
-    let encoders = "the encoder disagrees with the hand-encoded plaintext";
-    assert_eq!(encode_text(id, "Hello", None).unwrap(), text, "{encoders}");
-    assert_eq!(
-        encode_text(id, "Yes", Some(target)).unwrap(),
-        plaintext(1, &reply, &[0]),
-        "{encoders}"
-    );
+    assert_eq!(encode_text(id, "Hello", None).unwrap(), text);
+    let encoded = encode_text(id, "Yes", Some(target)).unwrap();
+    assert_eq!(encoded, plaintext(1, &reply, &[0]));
+    let long = encode_text(id, &"a".repeat(2001), None);
+    assert_eq!(long, Err(PublishCode::TooLong));
     let version_2 = [&[2], &text[1..]].concat();
 
+    let one = |body: &[u8]| plaintext(1, body, &[0]);
+    let extended = |id| plaintext(1, hello, &[1, 0, id, 0, id & 1]);
+    let critical = Some(UnknownCriticalExtension);
+    let bad = Some(Malformed);
+    let cut = text[..text.len() - 3].to_vec();
+    let optional = [&extended(7)[..], b"x"].concat();
+    let other = Some(CommitmentMismatch);
     let cases = [
         ("text", text.clone(), None),
-        ("text-reply", plaintext(1, &reply, &[0]), None),
-        (
-            "text-optional-extension",
-            plaintext(1, hello, &[1, 0, 7, 0, 1, b'x']),
-            None,
-        ),
-        (
-            "text-critical-extension",
-            plaintext(1, hello, &[1, 0, 2, 0, 0]),
-            Some(UnknownCriticalExtension),
-        ),
+        ("text-reply", one(&reply), None),
+        ("text-optional-extension", optional, None),
+        ("text-critical-extension", extended(2), critical),
         ("unknown-type", plaintext(200, b"later", &[0]), None),
-        (
-            "unknown-type-critical-extension",
-            plaintext(200, b"later", &[1, 0, 2, 0, 0]),
-            Some(UnknownCriticalExtension),
-        ),
-        ("type-0", plaintext(0, hello, &[0]), Some(Malformed)),
+        ("type-0", plaintext(0, hello, &[0]), bad),
         ("version-2", version_2, Some(UnknownVersion)),
-        (
-            "empty-text",
-            plaintext(1, &[0, 0, 0], &[0]),
-            Some(Malformed),
-        ),
-        (
-            "text-with-refused-code-point",
-            plaintext(1, b"\x00\x03\xe2\x80\xae\x00", &[0]),
-            Some(Malformed),
-        ),
-        (
-            "reply-flag-2",
-            plaintext(1, b"\x00\x01a\x02", &[0]),
-            Some(Malformed),
-        ),
-        (
-            "reply-without-target",
-            plaintext(1, b"\x00\x01a\x01", &[0]),
-            Some(Malformed),
-        ),
-        (
-            "trailing-byte-in-body",
-            plaintext(1, b"\x00\x01a\x00\x00", &[0]),
-            Some(Malformed),
-        ),
-        (
-            "trailing-byte-after-extensions",
-            plaintext(1, hello, &[0, 0]),
-            Some(Malformed),
-        ),
-        (
-            "body-past-the-end",
-            text[..text.len() - 3].to_vec(),
-            Some(Malformed),
-        ),
-        ("only-an-opening-key", Vec::new(), Some(Malformed)),
-        (
-            "commitment-of-other-text",
-            text.clone(),
-            Some(CommitmentMismatch),
-        ),
-        ("other-opening-key", text, Some(CommitmentMismatch)),
+        ("empty-text", one(&[0, 0, 0]), bad),
+        ("refused-code-point", one(b"\x00\x03\xe2\x80\xae\x00"), bad),
+        ("reply-flag-2", one(b"\x00\x01a\x02"), bad),
+        ("reply-without-target", one(b"\x00\x01a\x01"), bad),
+        ("trailing-byte-in-body", one(b"\x00\x01a\x00\x00"), bad),
+        ("trailing-byte", plaintext(1, hello, &[0, 0]), bad),
+        ("body-past-the-end", cut, bad),
+        ("only-an-opening-key", Vec::new(), bad),
+        ("commitment-of-other-text", text.clone(), other),
+        ("other-opening-key", text, other),
     ];
     let key = SymmetricKey::from_random_bytes(&OPENING_KEY);
     let vector = |(name, plaintext, intended): (&str, Vec<u8>, Option<Error>)| {

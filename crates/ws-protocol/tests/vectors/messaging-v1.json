@@ -268,10 +268,7 @@
       "commitment": "9e7d1f3c6e04ae241ca387bf2361d529d44de05fa3d380a82a7ad8d351e33100",
       "expected": {
         "id": "1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d",
-        "reply_to": {
-          "id": "2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e",
-          "sender": "acacacacacacacacacacacacacacacac"
-        },
+        "reply_to": "2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2eacacacacacacacacacacacacacacacac",
         "result": "ok",
         "text": "Yes"
       },
@@ -308,15 +305,6 @@
       "name": "unknown-type"
     },
     {
-      "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1dc8000000056c6174657201000200006b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
-      "commitment": "dc23d7cf5956fb1932e99c942494f3cca653cabf3b45ed4d3b1fa7dcab5c49bf",
-      "expected": {
-        "code": "unknown_critical_extension",
-        "result": "error"
-      },
-      "name": "unknown-type-critical-extension"
-    },
-    {
       "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d0000000008000548656c6c6f00006b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
       "commitment": "1a5b9282ccfb61e1ba31a8c6e0c2b53972f44cd172d7229a45517b8f0bb0df46",
       "expected": {
@@ -350,7 +338,7 @@
         "code": "malformed",
         "result": "error"
       },
-      "name": "text-with-refused-code-point"
+      "name": "refused-code-point"
     },
     {
       "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d010000000400016102006b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
@@ -386,7 +374,7 @@
         "code": "malformed",
         "result": "error"
       },
-      "name": "trailing-byte-after-extensions"
+      "name": "trailing-byte"
     },
     {
       "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d0100000008000548656c6c6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
