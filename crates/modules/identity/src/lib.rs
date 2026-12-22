@@ -259,6 +259,11 @@ impl Module for Identity {
                 "root key changes",
                 include_str!("../migrations/0007_root_key_changes.sql"),
             ),
+            Migration::new(
+                8,
+                "device keys that a root key change leaves out",
+                include_str!("../migrations/0008_left_out_keys.sql"),
+            ),
         ]
     }
 

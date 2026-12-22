@@ -808,13 +808,16 @@ pub(crate) type KeyStanding = (AccountId, Vec<u8>, Option<UnixTime>);
 /// `FOR NO KEY UPDATE` that [`record_revocation`] takes, and not with
 /// another `FOR SHARE`. The statement that waits for the lock reads only
 /// the key's row, and the revocation is read in a second statement, after
-/// the lock is held, as the module docs explain.
+/// the lock is held, as the module docs explain. `None` also for a key that
+/// a root key change left out: after a wait Postgres checks the mark again
+/// on the newest version of the row.
 pub(crate) async fn lock_key_standing(
     conn: &mut PgConnection,
     key_id: &KeyId,
 ) -> Result<Option<KeyStanding>, Failure> {
     let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT account, device_key FROM identity.device_keys WHERE key_id = $1 FOR SHARE",
+        "SELECT account, device_key FROM identity.device_keys
+         WHERE key_id = $1 AND left_out IS NOT TRUE FOR SHARE",
     )
     .bind(&key_id.as_bytes()[..])
     .fetch_optional(&mut *conn)
@@ -837,8 +840,8 @@ pub(crate) async fn lock_key_standing(
     )))
 }
 
-/// The standing of each key of `key_ids` that the hub has a record of,
-/// without locking.
+/// The standing of each key of `key_ids` that the hub has a record of and
+/// that no root key change left out, without locking.
 pub(crate) async fn key_standings(
     conn: &mut PgConnection,
     key_ids: &[KeyId],
@@ -849,7 +852,7 @@ pub(crate) async fn key_standings(
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT d.key_id, d.account, d.device_key, r.recorded_at
          FROM identity.device_keys d LEFT JOIN identity.revocations r ON r.key_id = d.key_id
-         WHERE d.key_id = ANY($1)",
+         WHERE d.key_id = ANY($1) AND d.left_out IS NOT TRUE",
     )
     .bind(&ids)
     .fetch_all(&mut *conn)
@@ -886,13 +889,14 @@ pub(crate) struct RecordedDevice {
 /// recording of a revocation as [`lock_key_standing`] locks them: `FOR
 /// SHARE` on the key's row in the first statement, which reads only that
 /// row, and the revocation in a second statement, after the lock is held.
+/// `None` also for a key that a root key change left out.
 pub(crate) async fn lock_recorded_device(
     conn: &mut PgConnection,
     key_id: &KeyId,
 ) -> Result<Option<RecordedDevice>, Failure> {
     let row: Option<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
         "SELECT account, certificate, recorded_at FROM identity.device_keys
-         WHERE key_id = $1 FOR SHARE",
+         WHERE key_id = $1 AND left_out IS NOT TRUE FOR SHARE",
     )
     .bind(&key_id.as_bytes()[..])
     .fetch_optional(&mut *conn)

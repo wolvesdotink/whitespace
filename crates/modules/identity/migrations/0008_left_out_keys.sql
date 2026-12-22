@@ -1,0 +1,11 @@
+-- Which device keys the root key changes of an account leave out, section
+-- 9.6 of docs/protocol/identity.md. Nothing such a key signed verifies any
+-- more, so the hub answers for it as for a key it has no record of. Null: no
+-- change ended the key. False: a change listed it as ended. True: the first
+-- change that did not list it as going on did not list it at all. The first
+-- change that ends a key decides, and later ones do not change it.
+--
+-- A migration of its own, because it locks device_keys for a moment: in one
+-- transaction with the locks of the migration before, it could wait in a
+-- cycle with an account creation or a deletion that still runs.
+ALTER TABLE device_keys ADD COLUMN left_out boolean;
