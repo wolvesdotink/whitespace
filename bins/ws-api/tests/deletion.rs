@@ -964,6 +964,19 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             assert!(["social", "messaging"].contains(&section), "{record}");
         }
     }
+
+    // The other account's export names it no more once it is deleted, also
+    // before the event of the deletion arrives.
+    let body = deletion_body(&setup, gone);
+    let deletion = request("POST", &deletion_path(gone), body, None);
+    assert_status(&setup.send(deletion).await, StatusCode::ACCEPTED);
+    let (_, bundle) = setup.export(&filled.other).await;
+    let bundle = String::from_utf8(bundle.unwrap_or_default()).unwrap_or_default();
+    let group = bundle
+        .lines()
+        .find(|line| line.contains("\"section\":\"messaging\""));
+    let group = group.unwrap_or_default();
+    assert!(group.contains("\"other_accounts\":[]"), "{group}");
 }
 
 /// Another account's own text stays when it quotes the deleted account,

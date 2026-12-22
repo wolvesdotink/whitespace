@@ -422,7 +422,7 @@ pub async fn end_delivery(
     let key = device.map(|device| &device.as_bytes()[..]);
     let groups: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT group_id FROM messaging.members \
-         WHERE account = $1 AND ($2::bytea IS NULL OR (device_key_id = $2 AND NOT revoked)) \
+         WHERE account = $1 AND ($2::bytea IS NULL OR device_key_id = $2) \
          UNION SELECT group_id FROM messaging.groups WHERE $2 IS NULL AND direct @> ARRAY[$1]",
     )
     .bind(id)

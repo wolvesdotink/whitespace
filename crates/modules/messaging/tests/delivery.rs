@@ -159,6 +159,26 @@ async fn hold_groups(site: &Site) -> Transaction<'_, Postgres> {
     held
 }
 
+/// Two requests that both load the group before either changes it, and get
+/// its lock in this order.
+async fn in_turn(
+    site: &Site,
+    first: impl Future<Output = Reply>,
+    second: impl Future<Output = Reply>,
+) -> (Reply, Reply) {
+    let held = hold_groups(site).await;
+    let second = async {
+        site.lock_waiters(1).await;
+        second.await
+    };
+    let release = async {
+        site.lock_waiters(2).await;
+        held.rollback().await.expect("rollback");
+    };
+    let (first, second, ()) = tokio::join!(first, second, release);
+    (first, second)
+}
+
 fn revoke(site: &Site, device: &Device) {
     let mut world = site.others.world();
     let record = world.devices.get_mut(&device.id).expect("known");
@@ -534,37 +554,28 @@ async fn an_account_leaves_with_all_its_devices(pool: PgPool) {
     let [mut alice, mut bob, mut tablet] = [1, 2, 2].map(|n| site.device(account(n)));
     group(&site, &mut alice, 7, &mut [&mut bob, &mut tablet]).await;
 
-    // A leave and a commit that both loaded the group: one of them counts.
+    // A leave and a commit that both loaded the group: the first counts, or
+    // the commit would leave him in the group.
     let update = change(&mut alice, &[], &[]);
     let left = leaving(&mut bob, &[1, 2]);
-    let held = hold_groups(&site).await;
-    let release = async {
-        site.lock_waiters(2).await;
-        held.rollback().await.expect("rollback");
-    };
-    let (committed, first, ()) = tokio::join!(
-        commit(&site, &alice, 7, &update),
-        leave(&site, &bob, 7, &left),
-        release
-    );
-    if committed.status == StatusCode::OK {
-        first.assert_refused(409, "epoch_conflict");
-        merge(&mut alice);
-        hub::drop_pending(&mut bob.client);
-        for device in [&mut bob, &mut tablet] {
-            let page = queue(&site, device).await;
-            let update = bytes(&page["entries"][0]["data"]);
-            device.client.receive(&update).expect("a commit");
-        }
-        let left = leaving(&mut bob, &[1, 2]);
-        let second = leave(&site, &bob, 7, &left).await;
-        second.assert(StatusCode::NO_CONTENT);
-    } else {
-        first.assert(StatusCode::NO_CONTENT);
-        // It would leave him in the group.
-        committed.assert_refused(409, "epoch_conflict");
-        hub::drop_pending_commit(&mut alice.client);
+    let committing = commit(&site, &alice, 7, &update);
+    let (committed, late) = in_turn(&site, committing, leave(&site, &bob, 7, &left)).await;
+    committed.assert(StatusCode::OK);
+    late.assert_refused(409, "epoch_conflict");
+    merge(&mut alice);
+    hub::drop_pending(&mut bob.client);
+    for device in [&mut bob, &mut tablet] {
+        let page = queue(&site, device).await;
+        let update = bytes(&page["entries"][0]["data"]);
+        device.client.receive(&update).expect("a commit");
     }
+    let update = change(&mut alice, &[], &[]);
+    let left = leaving(&mut bob, &[1, 2]);
+    let committing = commit(&site, &alice, 7, &update);
+    let (first, late) = in_turn(&site, leave(&site, &bob, 7, &left), committing).await;
+    first.assert(StatusCode::NO_CONTENT);
+    late.assert_refused(409, "epoch_conflict");
+    hub::drop_pending_commit(&mut alice.client);
 
     // The others have the proposals, and nothing more of his counts.
     let leaves = async |device: &Device| {
