@@ -641,9 +641,7 @@ export function memoryApi(
       return { ok: true, value: "done" };
     },
     setCommentsClosed: async (postId, closed) => {
-      requests.push(
-        `${closed ? "PUT" : "DELETE"} /comments/by-post/${postId}/closed`,
-      );
+      requests.push(`${closed ? "PUT" : "DELETE"} /comments/by-post/${postId}/closed`);
       const answer = queued<"done" | "gone">("setCommentsClosed");
       if (answer !== undefined) return answer;
       if (authorOfPost(postId) !== OWN) return { ok: true, value: "gone" };
