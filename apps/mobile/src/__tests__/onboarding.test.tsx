@@ -444,7 +444,7 @@ it("keeps a link to a page while the session loads, and names no tab in the mean
   expect(screen.getByRole("heading", { name: en["loading.title"], ...hidden })).toBeTruthy();
   expect(screen.getByRole("button", { name: en["common.back"], ...hidden })).toBeTruthy();
   release();
-  expect(await heading(en["welcome.title"])).toBeOnTheScreen();
+  expect(await heading(en["accountPage.missingTitle"])).toBeOnTheScreen();
 });
 
 it("names no tab while the session loads", async () => {
