@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use ws_app::config::{ConfigError, Vars};
 use ws_core::{AppState, Problem};
+use ws_identity::CurrentTerms;
 
 /// The setting that names the folder.
 pub const LEGAL_TEXTS_DIR: &str = "WS_API_LEGAL_TEXTS_DIR";
@@ -28,6 +29,10 @@ pub(crate) const NO_TEXTS: &str = "none";
 /// minutes keep a page quick to open again, and a corrected text reaches
 /// readers soon.
 const CACHE: HeaderValue = HeaderValue::from_static("public, max-age=300");
+
+/// Never from a cache unasked: whoever accepts terms that changed gets no
+/// account, and has to see the new ones next.
+const TERMS_CACHE: HeaderValue = HeaderValue::from_static("no-cache");
 
 const APPLIES_FROM: &str = "Applies from: ";
 
@@ -101,7 +106,10 @@ pub(crate) struct LegalRun {
 /// The operator's texts, every document in at least one language, which the
 /// route finds as an extension of the [`AppState`].
 #[derive(Debug, Clone)]
-pub struct LegalTexts(BTreeMap<(LegalDocument, LegalLanguage), LegalText>);
+pub struct LegalTexts {
+    texts: BTreeMap<(LegalDocument, LegalLanguage), LegalText>,
+    terms: CurrentTerms,
+}
 
 impl LegalTexts {
     /// Reads the folder that `WS_API_LEGAL_TEXTS_DIR` names, or gives `None`
@@ -148,16 +156,34 @@ impl LegalTexts {
         // A misspelt name would leave its text out without a word.
         match names.iter().find(|name| name.ends_with(".md")) {
             Some(name) => Err(format!("{name} is not the name of a legal text")),
-            None => Ok(Self(texts)),
-        }
+            None => Ok(()),
+        }?;
+        let terms = texts
+            .iter()
+            .filter(|((document, _), _)| *document == LegalDocument::Terms)
+            // The body `legal_text` answers with, byte for byte.
+            .map(|(_, text)| serde_json::to_string(text).map_err(|err| err.to_string()))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            texts,
+            terms: CurrentTerms::new(terms),
+        })
+    }
+
+    /// `state` with these texts to serve, and with their terms as the ones a
+    /// new account accepts.
+    pub fn publish(self, state: AppState) -> AppState {
+        state
+            .with_extension(self.terms.clone())
+            .with_extension(self)
     }
 
     /// The document in `language`, or in the other one if only that exists.
     fn find(&self, document: LegalDocument, language: LegalLanguage) -> Option<&LegalText> {
-        self.0.get(&(document, language)).or_else(|| {
+        self.texts.get(&(document, language)).or_else(|| {
             LegalLanguage::ALL
                 .iter()
-                .find_map(|(other, _)| self.0.get(&(document, *other)))
+                .find_map(|(other, _)| self.texts.get(&(document, *other)))
         })
     }
 }
@@ -292,7 +318,7 @@ fn names_a_host(rest: &str) -> bool {
         ("language" = LegalLanguage, Path, description = "The reader's language."),
     ),
     responses(
-        (status = 200, description = "The text. `Cache-Control: public, max-age=300`.", body = LegalText),
+        (status = 200, description = "The text. `Cache-Control: public, max-age=300`, and `no-cache` for the terms.", body = LegalText),
         (
             status = 404,
             description = "`no_legal_texts`: the operator of this hub publishes none. Without a \
@@ -316,7 +342,12 @@ pub(crate) async fn legal_text(
                 .with_code("no_legal_texts")
                 .with_detail("The operator of this hub publishes no legal texts.")
         })?;
-    Ok(([(header::CACHE_CONTROL, CACHE)], Json(text.clone())))
+    let cache = if document == LegalDocument::Terms {
+        TERMS_CACHE
+    } else {
+        CACHE
+    };
+    Ok(([(header::CACHE_CONTROL, cache)], Json(text.clone())))
 }
 
 #[cfg(test)]

@@ -663,7 +663,8 @@ async fn the_hub_closes_the_cost_month_that_ended(pool: PgPool) {
     let mut server = Server::start(&database_url(&pool));
     // This hub has no legal texts, which the operator learns from the log.
     server.wait_for_log(
-        "this hub publishes no legal texts: set WS_API_LEGAL_TEXTS_DIR before it opens to people",
+        "this hub publishes no legal texts and records no acceptance: set WS_API_LEGAL_TEXTS_DIR \
+         before it opens to people",
     );
     let closed = server.wait_for_log("cost month closed");
     assert_eq!(closed["fields"]["accounts"], 0, "{closed}");

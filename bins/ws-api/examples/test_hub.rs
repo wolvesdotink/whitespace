@@ -456,7 +456,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     };
     let vars = ws_app::config::Vars::from_process();
     let state = match ws_api::legal::LegalTexts::from_vars(&vars)? {
-        Some(texts) => state.with_extension(texts),
+        Some(texts) => texts.publish(state),
         None => state,
     };
     let review_state = state.clone();

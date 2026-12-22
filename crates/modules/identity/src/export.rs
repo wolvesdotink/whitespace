@@ -11,8 +11,9 @@ use crate::store::{self, Device, RevocationKind};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
-/// its root key, each device key with its certificate and revocation, and
-/// the replay records of its keys. The format is in the crate README.
+/// its root key, each device key with its certificate and revocation, the
+/// replay records of its keys, and the terms the person accepted. The format
+/// is in the crate README.
 pub(crate) struct IdentityExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -66,6 +67,27 @@ async fn write(
         }),
     )
     .await?;
+
+    if let Some((version, body, minimum_age, accepted_at, request_body, signature)) =
+        store::exported_acceptance(conn, account)
+            .await
+            .map_err(export_error)?
+    {
+        sink.record(
+            "terms",
+            &json!({
+                "version": text::hex(&version),
+                "text": body,
+                "minimum_age": minimum_age,
+                "accepted_at": accepted_at,
+                "request": {
+                    "body": text::base64(&request_body),
+                    "signature": String::from_utf8_lossy(&signature),
+                },
+            }),
+        )
+        .await?;
+    }
 
     let mut after: Option<KeyId> = None;
     loop {

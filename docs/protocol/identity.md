@@ -621,6 +621,8 @@ The hub checks an enrolment request in this order:
 3. Perform steps 1 to 7 of section 10.6, with the device key from the certificate in place of a key the hub looked up. A block that names another key fails with `wrong_signer` at step 2 of section 10.6, a block that names another account with `wrong_account` at step 3.
 4. Perform the atomic step below.
 
+A hub may ask for more in the body of the request that creates an account, such as the acceptance of its terms, and refuse the request without it. It asks only while no account was created from the reservation, so a retry passes whatever the hub asks for by then.
+
 The atomic step depends on whether the hub has a record of the device key:
 
 - No record. In one atomic step, the hub records the device key and its certificate, reads the replay clock, refuses the request with `expired` if the replay clock is after the request's time plus 300 seconds, and creates the request's replay record. If it refuses the request, for this or any other reason, the request leaves nothing behind: no account, no certificate, no record of the device key and no replay record. The replay clock reading it used stays stored, as section 11 requires for every reading the server acts on. So a key has no replay records before the hub records it, and the request that enrols a key is the first request of that key the hub accepts.
@@ -734,6 +736,7 @@ A reference implementation of the per-request part is `VerifiedRequest::check_no
 The directory protocol, `docs/protocol/directory.md`, defines the signed answers built from these records, and its section 13 adds what the hub records for them. This section states what the hub must keep so that those answers can be built and so that sections 8 to 11 work:
 
 - For each account: its account id, its current root key, and when the hub recorded that root key.
+- For each account whose creation accepted the hub's terms: the text and its version, when the hub recorded the acceptance, and the body and the signature header of the request, exactly as received. The device certificate of that request verifies the signature (section 10.3).
 - For each device key: its certificate envelope, exactly as received, and when the hub recorded it. The hub records it only together with the enrolment request of section 10.8 that brought it.
 - For each revoked device key: the envelope of the revocation or sign-out that revoked it, exactly as received, and R, the time the hub recorded it. Later ones for the same key need not be kept (section 9.4).
 - For each deleted account: its account id and D, and the key ids of its device keys without the account. The hub removes every other record of a deleted account listed here (section 9.5).

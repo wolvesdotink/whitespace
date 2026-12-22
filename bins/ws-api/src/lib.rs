@@ -1037,9 +1037,10 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     }
     state = with_nodes(state, &config.root_key);
     match config.legal_texts {
-        Some(texts) => state = state.with_extension(texts),
+        Some(texts) => state = texts.publish(state),
         None => warn!(
-            "this hub publishes no legal texts: set {} before it opens to people",
+            "this hub publishes no legal texts and records no acceptance: set {} before it opens \
+             to people",
             legal::LEGAL_TEXTS_DIR
         ),
     }

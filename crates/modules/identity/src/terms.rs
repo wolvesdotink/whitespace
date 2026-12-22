@@ -1,0 +1,88 @@
+//! The operator's terms: which texts the hub serves now, and what the
+//! person who creates an account accepted.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use utoipa::ToSchema;
+use ws_core::{AppState, SignableRequest};
+use ws_protocol::identity::SIGNATURE_HEADER;
+
+use crate::error::{Code, Failure, Place};
+use crate::text;
+
+/// How old a person must be to have an account, as the app's sentence says.
+const MINIMUM_AGE: u8 = 16;
+
+/// The largest creation request the hub keeps. A certificate with eight
+/// full extensions takes about 20 KiB in it.
+const MAX_REQUEST_BODY: usize = 32 * 1024;
+
+/// The texts of the terms the hub serves now, by their version. With this
+/// extension in its [`AppState`] the hub creates an account only for a
+/// person who accepted one of them.
+#[derive(Debug, Clone)]
+pub struct CurrentTerms(BTreeMap<String, String>);
+
+impl CurrentTerms {
+    /// `bodies` are those of the answers to `GET /legal/terms/{language}`.
+    pub fn new(bodies: impl IntoIterator<Item = String>) -> Self {
+        let versioned = |body: String| (text::hex(&Sha256::digest(&body)), body);
+        Self(bodies.into_iter().map(versioned).collect())
+    }
+}
+
+/// What the person who creates an account agreed to.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TermsAcceptance {
+    /// The SHA-256 of the whole body of the hub's answer to
+    /// `GET /legal/terms/{language}` that the person was shown, 64 lowercase
+    /// hex digits. The app computes it from that answer.
+    pub version: String,
+    /// The age, in years, that the person confirmed to have reached.
+    #[schema(example = 16)]
+    pub minimum_age: u8,
+}
+
+/// An accepted text, with the request that said so.
+pub(crate) struct Accepted<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) minimum_age: u8,
+    pub(crate) request_body: &'a [u8],
+    pub(crate) request_signature: &'a [u8],
+}
+
+/// Checks `acceptance`, which `request` carried, against the terms the hub
+/// serves now. `None` if there are none on either side.
+pub(crate) fn check<'a>(
+    state: &'a AppState,
+    acceptance: Option<&TermsAcceptance>,
+    request: &'a SignableRequest,
+) -> Result<Option<Accepted<'a>>, Failure> {
+    let current = state.extension::<CurrentTerms>();
+    if current.is_none() && acceptance.is_none() {
+        return Ok(None);
+    }
+    let refuse = |code, detail: String| Failure::refuse(code, Place::Content, detail);
+    let text = acceptance
+        .filter(|acceptance| acceptance.minimum_age == MINIMUM_AGE)
+        .and_then(|acceptance| current?.0.get(&acceptance.version))
+        .ok_or_else(|| {
+            let needed = "An account takes the terms this hub serves now and the age of";
+            refuse(Code::TermsNotCurrent, format!("{needed} {MINIMUM_AGE}."))
+        })?;
+    if request.body().len() > MAX_REQUEST_BODY {
+        let detail = format!("The body is longer than {MAX_REQUEST_BODY} bytes.");
+        return Err(refuse(Code::OverLimit, detail));
+    }
+    let signature = request.headers().get(SIGNATURE_HEADER);
+    Ok(Some(Accepted {
+        text,
+        minimum_age: MINIMUM_AGE,
+        request_body: request.body(),
+        request_signature: signature
+            .ok_or(Failure::Internal("a verified request has no signature"))?
+            .as_bytes(),
+    }))
+}

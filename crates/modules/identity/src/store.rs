@@ -33,6 +33,8 @@
 //! create, change or delete rows. Locks are taken in one order:
 //! reservation rows, then account rows, then device key rows, then the
 //! clock row, which [`hub_clock`] locks when it moves the clock forward.
+//! A creation inserts the text of the accepted terms after all of them, and
+//! waits there at most for another creation that needs no further lock.
 //! Another module that reads a key's standing through [`lock_key_standing`]
 //! and then the hub clock, in its own transaction, takes the same two in
 //! the same order, and so does one that reads a key's envelopes through
@@ -114,6 +116,7 @@ use ws_protocol::{AccountId, KeyId, UnixTime, identity::VerifiedRequest};
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::hooks::hook;
+use crate::terms::Accepted;
 
 /// How long a reserved account id waits for its first device certificate.
 pub const RESERVATION_LIFETIME_SECS: u64 = 600;
@@ -598,12 +601,12 @@ pub(crate) enum Creation {
     NoReservation,
 }
 
-/// Creates `account` with `root_key` and its first device key, closes the
-/// reservation and accepts `request`, the enrolment request of section
-/// 10.8 signed by that device key, all in one transaction. A refusal
-/// leaves no account, device key or replay record of the request. A
-/// refusal after the hub clock reading commits that reading, as section
-/// 11 asks.
+/// Creates `account` with `root_key`, its first device key and the terms
+/// the person accepted, closes the reservation and accepts `request`, the
+/// enrolment request of section 10.8 signed by that device key, all in one
+/// transaction. A refusal leaves no account, device key or replay record of
+/// the request. A refusal after the hub clock reading commits that reading,
+/// as section 11 asks.
 ///
 /// Locks the reservation, then inserts the account and the device key,
 /// then reads the hub clock and checks the reservation's expiry and the
@@ -613,6 +616,7 @@ pub(crate) async fn create_account(
     account: &AccountId,
     root_key: &[u8],
     device: &NewDevice<'_>,
+    accepted: Option<&Accepted<'_>>,
     request: &VerifiedRequest,
     env: &Env,
 ) -> Result<Creation, Failure> {
@@ -678,8 +682,62 @@ pub(crate) async fn create_account(
         .await?;
     // The key is new, so its first nonce cannot be a replay.
     record_nonce(&mut tx, request, clock).await??;
+    if let Some(accepted) = accepted {
+        record_acceptance(&mut tx, account, accepted, clock).await?;
+    }
     tx.commit().await?;
     Ok(Creation::Created)
+}
+
+/// Records what the person behind `account` accepted, and keeps its text.
+async fn record_acceptance(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    accepted: &Accepted<'_>,
+    clock: UnixTime,
+) -> Result<(), Failure> {
+    let text = accepted.text.as_bytes();
+    sqlx::query(
+        "INSERT INTO identity.terms_texts (version, body) VALUES (sha256($1), $1)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(text)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "INSERT INTO identity.terms_acceptances
+             (account, version, minimum_age, accepted_at, request_body, request_signature)
+         VALUES ($1, sha256($2), $3, $4, $5, $6)",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(text)
+    .bind(i16::from(accepted.minimum_age))
+    .bind(to_db(clock.as_secs())?)
+    .bind(accepted.request_body)
+    .bind(accepted.request_signature)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Version, text, age and time of an acceptance, then the body and the
+/// signature header of its request.
+pub(crate) type ExportedAcceptance = (Vec<u8>, String, i16, i64, Vec<u8>, Vec<u8>);
+
+/// The terms `account` accepted, `None` if the hub published none then.
+pub(crate) async fn exported_acceptance(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<ExportedAcceptance>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT a.version, convert_from(t.body, 'UTF8'), a.minimum_age, a.accepted_at,
+                a.request_body, a.request_signature
+         FROM identity.terms_acceptances a JOIN identity.terms_texts t ON t.version = a.version
+         WHERE a.account = $1",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(conn)
+    .await?)
 }
 
 /// The account's creation: its root key, the certificate that created it,
@@ -1410,6 +1468,7 @@ async fn delete_locked(
     // checked at once, the account's to its creation key at commit.
     for statement in [
         "DELETE FROM identity.device_keys WHERE account = $1",
+        "DELETE FROM identity.terms_acceptances WHERE account = $1",
         "DELETE FROM identity.accounts WHERE account = $1",
         "UPDATE identity.account_ids SET issued_at = NULL WHERE account = $1",
     ] {

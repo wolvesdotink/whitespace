@@ -6,7 +6,7 @@ mod common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::*;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_crypto::VerifyingKey;
 use ws_protocol::identity::{DeviceCertificate, SignedDeviceCertificate, SignedDeviceRevocation};
@@ -210,6 +210,88 @@ async fn a_creation_retry_matches_only_the_creation_certificate(pool: PgPool) {
     hub.complete(account.id, &original, &account.device)
         .await
         .assert_refused(CONFLICT, "revoked");
+}
+
+/// The SHA-256 of `terms v1`, from `sha256sum`.
+const VERSION_1: &str = "d24a52646caca68ff74fe2234eb81cea6588e7166fc195d54961ec7c0a6a6535";
+
+#[sqlx::test(migrations = false)]
+async fn a_hub_with_terms_records_which_ones_a_new_account_accepted(pool: PgPool) {
+    let first = Hub::start(pool.clone()).await;
+    let hub = first.publishing(&["terms v1", "Bedingungen v1"]);
+    let (root, device) = (root_key(), device_key());
+    let id = hub.reserve(&root).await;
+    let envelope = certificate(&root, id, &device, T0);
+    let creation = |terms: Value| {
+        let mut body = json!({"account": hex(id.as_bytes()), "certificate": b64(&envelope)});
+        if !terms.is_null() {
+            body["terms"] = terms;
+        }
+        (
+            body.to_string(),
+            hub.signed_post("/identity/accounts", &body, &device, id),
+        )
+    };
+    let accepted = json!({"version": VERSION_1, "minimum_age": 16});
+
+    let changed = hub.publishing(&["terms v2"]);
+    for (case, server, terms) in [
+        ("no acceptance", &hub, Value::Null),
+        ("a text that changed since", &changed, accepted.clone()),
+        ("a hub without terms", &first, accepted.clone()),
+        (
+            "another age",
+            &hub,
+            json!({"version": VERSION_1, "minimum_age": 15}),
+        ),
+    ] {
+        let reply = server.send(creation(terms).1).await;
+        assert_eq!(reply.body["code"], "terms_not_current", "{case}");
+        reply.assert_refused(CONFLICT, "terms_not_current");
+    }
+    let mut padded = json!({"account": hex(id.as_bytes()), "certificate": b64(&envelope), "terms": accepted.clone()});
+    padded["padding"] = json!("x".repeat(32 * 1024));
+    hub.send(hub.signed_post("/identity/accounts", &padded, &device, id))
+        .await
+        .assert_refused(BAD, "over_limit");
+
+    let (body, request) = creation(accepted.clone());
+    let signature = request.headers()["whitespace-signature"].clone();
+    hub.send(request).await.assert_status(StatusCode::CREATED);
+    // The answer was lost and the terms changed: the retry finds the account.
+    hub.clock.advance(5);
+    changed
+        .send(creation(accepted).1)
+        .await
+        .assert_status(StatusCode::OK);
+
+    let account = Account { id, root, device };
+    let lines = changed.export_lines(&account).await;
+    let records: Vec<&Value> = lines.iter().filter(|r| r["kind"] == "terms").collect();
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0]["data"],
+        json!({
+            "version": VERSION_1,
+            "text": "terms v1",
+            "minimum_age": 16,
+            "accepted_at": T0,
+            "request": {
+                "body": b64(body.as_bytes()),
+                "signature": signature.to_str().unwrap_or_default(),
+            },
+        })
+    );
+
+    changed
+        .delete_account(&account)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.terms_acceptances")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(left, 0);
 }
 
 fn certificate_for(
