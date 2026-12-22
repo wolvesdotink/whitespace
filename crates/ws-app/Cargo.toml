@@ -26,6 +26,7 @@ ws-moderation.workspace = true
 ws-notifications.workspace = true
 ws-messaging.workspace = true
 ws-organisations.workspace = true
+ws-payments.workspace = true
 ws-projects.workspace = true
 ws-reviewer-http.workspace = true
 
