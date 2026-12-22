@@ -7,27 +7,48 @@ The crate answers a description of the file or a refusal with a code. It writes 
 ## Two entry points
 
 - `describe` reads the box tree and returns a `VideoDesc` that includes any box types outside the allowlist. The client core uses it to understand a phone's recording before it writes the clean copy.
-- `inspect` does the same and then refuses if any limit is exceeded or if boxes outside the allowlist are present. The hub uses it.
+- `inspect` does the same and then refuses a file the hub must not store and serve as it is: a noted box or track, bytes of `mdat` that belong to no sample, durations that disagree, a limit exceeded. The hub uses it.
 
-Both share one reader. `inspect` is `describe` plus the limit checks.
+Both share one reader.
 
 ## What it checks
 
-A schema per container, one walker. Each container has a table of which children it may hold, which it must hold, and that each is there at most once (`stco` and `co64` count as one). A child not in the table is noted; `inspect` refuses a file with a noted box. A missing required child, a duplicate, or trailing bytes refuse the file in both entry points. No walker returns early.
+**Boxes.** The file holds exactly one `ftyp` (at most 33 brands), one `moov` and one `mdat`, and at most 256 boxes. One walker reads every container inside `moov` to its end. The caller names the children the container must hold and those it may hold. A second one of a named child and a missing required one are refused. Any other child is noted, and `inspect` refuses the file.
 
-The allowlist: exactly one `ftyp`, one `moov`, one `mdat`. Inside `moov`: `mvhd` (required), tracks. Inside each track: `tkhd`, `mdia` with `mdhd`, `hdlr`, `minf` with `vmhd` (video) or `smhd` (audio) and not the other, `dinf` with one `dref` of exactly one 12-byte self-contained entry, and `stbl` with `stsd` (one entry), `stts`, `stsc`, `stsz`, `stco` or `co64`, `stss` (required for video) and optionally `ctts`. Inside `avc1`: `avcC`, `colr` (`nclx`/`nclc` only), `pasp`. Inside `mp4a`: `esds` or `wave`/`esds`. Every other box goes on the non-allowlist list. Every leaf consumes its body exactly.
+| Container | Must hold | May hold |
+|---|---|---|
+| `moov` | `mvhd` | `trak` |
+| `trak` | `tkhd`, `mdia` | `edts` |
+| `edts` | `elst` | |
+| `mdia` | `mdhd`, `hdlr`, `minf` | |
+| `minf` | `vmhd` (video) or `smhd` (audio), `dinf`, `stbl` | |
+| `dinf` | `dref` with one `url ` entry that points at this file | |
+| `stbl` | `stsd` with one entry, `stts`, `stsc`, `stsz`, one of `stco` and `co64`, `stss` (video only) | `ctts` |
+| `avc1` | `avcC` | `colr`, `pasp` |
+| `mp4a` | one of `esds` and `wave` with `esds` | |
 
-The duration limit applies to every duration the file declares: `mvhd`, each `tkhd`, each `mdhd`, each `stts` delta sum and each edit list's segment duration sum, each in its own timescale. Zero duration is refused for `mdhd` and the `stts` sum. The description's duration is the video track's `stts` sum. Durations are compared without division, in `u128`.
+Every leaf holds its fields and no byte more. Inside `moov` a box states its size in 32 bits; only a box of the file itself may use a 64-bit size or the size 0. Of a track that is neither video nor audio only the handler is read.
 
-The average bitrate is the whole file's length times 8 over the shorter of the video track's `mdhd` duration and `stts` sum, in `u128`.
+**Sample tables.** One function reads the rows of every table and refuses a count that does not fill the box exactly; a count never sizes an allocation. The `stsc` runs start at chunk 1 and increase, with at least one sample per chunk and entry 1. `stts` and `ctts` count as many samples as `stsz`. Each sample lies in a chunk, each chunk in `mdat`, and the chunks of a track follow each other without overlap. For `inspect`, the chunks of both tracks together fill `mdat` from its first byte to its last. `stss` starts at sample 1 and increases. All of this is one pass over the rows; samples of one size take one step per chunk, however many there are.
 
-One helper for all sample tables checks that `count * entry_size` equals the remaining bytes before anything is allocated. The `stsc` entries must start at chunk 1, increase strictly, have `samples_per_chunk >= 1` and `description_index == 1`. Chunk offsets must increase strictly. One pass over chunks with a cursor into `stsc` gives every chunk's byte range: O(chunks + stsc entries). The total samples must equal the `stsz` count. Chunk ranges within a track do not overlap; the two tracks' ranges merged must not overlap; every range lies inside `mdat`; and the sum of all sample bytes equals `mdat`'s payload length.
+**Durations.** No stated duration may be zero: `mvhd`, and in each track `tkhd`, `mdhd`, the `stts` sum and the edit list. For `inspect`, each of them is within the limit, and each is at most one second away from the `stts` sum of the video track, which is the duration the description gives. An edit list holds no edit, one media edit, or an empty edit and a media edit, at rate 1; `inspect` counts what an edit skips at the start as a difference too, so it may skip at most one second.
 
-The coded dimensions and level come from the SPS (with emulation prevention bytes removed): `pic_width_in_mbs_minus1`, `pic_height_in_map_units_minus1`, cropping offsets and `level_idc`. The cropped SPS dimensions must equal the `avc1` sample entry's width and height. The SPS's profile and level must equal `avcC`'s. Interlaced video (`frame_mbs_only_flag` 0) is refused.
+**Rotation.** The `tkhd` matrix is one of the four right-angle rotations, and the `mvhd` matrix, which turns every track, turns nothing.
 
-The audio's sample rate and channel count come from the `AudioSpecificConfig`. The config must be exactly: AOT 2, a frequency index from the table (0 to 12), channel configuration 1 or 2, three `GASpecificConfig` bits zero; then either the end, or the one extension ffmpeg writes for plain AAC-LC (`0x2B7`, extension type 5, `sbrPresentFlag` 0) followed by zero padding. The ASC values must match the `mp4a` header fields.
+**Video.** Each sequence parameter set in `avcC` must state the profile, constraint flags and level of `avcC` and, after cropping, the width and height of `avc1`. It must be progressive, 8-bit and 4:2:0.
 
-The `tkhd` matrix must have `u == 0`, `v == 0`, `w == 0x40000000`, and the rotation coefficients must form one of the four right-angle rotations. Box versions above 1 are refused. Edit lists: no entries, one entry with `media_time >= 0` and `media_rate == 1.0`, or two entries where the first is empty and the second has `media_time >= 0` and `media_rate == 1.0`.
+**Audio.** The sample rate and channels come from the `AudioSpecificConfig`, and `mp4a` must state the same or 0. The config is two bytes: AAC-LC, a rate from the table, one or two channels, the three `GASpecificConfig` bits zero. The three bytes `56 E5 00`, which say that there is no SBR, may follow.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| File size | 1 GiB |
+| `moov` | 4 MiB (both entry points) |
+| Duration | the caller's: 600 seconds for a post, 60 for a story |
+| Longer and shorter side | 1920 and 1080 pixels |
+| Average bitrate: the whole file over the shorter of the video track's `mdhd` duration and `stts` sum | 25 Mbit/s |
+| Bytes from one sync sample to the next, or to the end | 32 MiB |
 
 ## What it accepts
 
@@ -39,7 +60,7 @@ H.264 Baseline, Main or High profile at 8 bits and 4:2:0, progressive only, with
 |---|---|
 | `io_error` | Could not read the input |
 | `truncated` | The file ends before the box structure does |
-| `malformed` | A structural fault: bad box size, missing required box, duplicate box, trailing bytes, bad SPS or ESDS, dimension mismatch, mdat does not hold exactly the samples |
+| `malformed` | A structural fault: bad box size, missing required box, duplicate box, trailing bytes, tables that disagree, a zero duration, bad SPS or ESDS, dimension mismatch; for `inspect` also durations that disagree and an `mdat` that does not hold exactly the samples |
 | `over_limit` | File size, duration, bitrate, sync gap, dimensions or moov size exceeded |
 | `fragmented` | `moof` at the top level or `mvex` inside `moov` |
 | `no_video_track` | No track with handler type `vide` |
@@ -47,10 +68,10 @@ H.264 Baseline, Main or High profile at 8 bits and 4:2:0, progressive only, with
 | `multiple_audio_tracks` | More than one audio track (inspect only) |
 | `disallowed_track` | A track that is not video or audio (inspect only) |
 | `unsupported_codec` | The video sample entry is not `avc1` |
-| `unsupported_profile` | Not Baseline, Main or High, or not 8-bit, or not 4:2:0, or interlaced |
-| `unsupported_rotation` | The `tkhd` matrix is not a right-angle rotation with the required `u`, `v`, `w` |
+| `unsupported_profile` | Not Baseline, Main or High, or not 8-bit, or not 4:2:0, or interlaced, or a parameter set with another profile or level than `avcC` |
+| `unsupported_rotation` | The `tkhd` matrix is not a right-angle rotation, or the `mvhd` matrix is not the identity |
 | `unsupported_edit_list` | The edit list is outside the accepted pattern or the media rate is not 1 |
-| `unsupported_audio` | The audio is not AAC-LC, or has explicit SBR/PS, or the descriptor structure is wrong, or the config does not match the exact accepted shape |
+| `unsupported_audio` | The audio is not AAC-LC, or its config or descriptor flags have another shape than the accepted one |
 | `non_allowlist_boxes` | Boxes outside the allowlist are present (inspect only) |
 
 ## Input
@@ -59,7 +80,7 @@ The parser reads through `VideoInput`, a trait with `read_at` and `len`. Impleme
 
 ## Bound on bytes read
 
-The parser reads the `moov` box into memory (bounded by `MAX_MOOV_BYTES`, 4 MiB) and skips `mdat`. The moov of a ten-minute, 60-fps video with one AAC-LC audio track holds sample tables of about 1.5 MiB:
+The parser reads the headers of the file's boxes and, once, `moov` into memory (bounded by `MAX_MOOV_BYTES`, 4 MiB). It never reads `mdat`. The moov of a ten-minute, 60-fps video with one AAC-LC audio track holds sample tables of about 1.5 MiB:
 
 - Video (36,000 samples): stts 288 KB + ctts 288 KB + stss 1.2 KB + stsc 432 KB + stsz 144 KB + stco 144 KB = about 1.3 MiB
 - Audio (25,900 frames at 44.1 kHz / 1024): stts ~24 B + stsz 103 KB + stco 103 KB = about 207 KB
@@ -83,19 +104,23 @@ The test fixtures under `tests/fixtures/` are committed. The script `make_fixtur
 
 5. **QuickTime `wave` box in `mp4a`.** QuickTime .mov files wrap the ESDS inside a `wave` box in the mp4a sample entry. The parser looks for `esds` both directly and inside `wave`. QuickTime version 1 audio entries have 16 extra bytes before child boxes. Version 2 is refused.
 
-6. **The sync gap includes the last segment.** The gap from the last sync sample to the end of the file counts, not only gaps between consecutive sync samples. The first entry of `stss` must be sample 1; a file that does not start at a sync sample is refused. `stss` is required for the video track.
+6. **The sync gap includes the last segment.** The gap from the last sync sample to the end of the track counts, not only gaps between consecutive sync samples. The first entry of `stss` must be sample 1; a file that does not start at a sync sample is refused. `stss` is required for the video track.
 
-7. **SBR signalling without SBR active is accepted.** ffmpeg and phone encoders write `0x2B7` with `extAOT=5` and `sbrPresentFlag=0` in AAC-LC output. This signals SBR capability without enabling it. Only `sbrPresentFlag == 1` (SBR active) is refused. After the extension, only zero padding to the byte boundary is accepted. Rejected: refusing any `0x2B7` extension, which would refuse every standard AAC-LC file.
+7. **SBR signalling without SBR active is accepted.** ffmpeg and phone encoders write `0x2B7` with `extAOT=5` and `sbrPresentFlag=0` in AAC-LC output. This signals SBR capability without enabling it. Only `sbrPresentFlag == 1` (SBR active) is refused. Rejected: refusing any `0x2B7` extension, which would refuse every standard AAC-LC file.
 
 8. **Bitrate is computed from the whole file, not the video samples.** The average bitrate is `file_length * 8 * timescale / duration`, where duration is the shorter of `mdhd` and `stts` sum, so audio and container overhead count. Rejected: summing only the video sample sizes, which would undercount.
 
-9. **Every SPS is validated.** Not just the first; `avcC` with zero SPSs is refused. Each SPS must have NAL type 7, `profile_idc` and `level_idc` matching the `avcC`'s, and for High profile, 4:2:0 chroma at 8 bits. Dimensions and cropping are read from the SPS. Rejected: checking only the first SPS, which lets a hostile file carry an unchecked second SPS.
+9. **Every SPS is validated.** Not just the first; `avcC` with zero SPSs is refused. Each SPS must have NAL type 7, `profile_idc`, constraint flags and `level_idc` matching the `avcC`'s, and for High profile, 4:2:0 chroma at 8 bits. Its cropped size must be that of `avc1`. Rejected: checking only the first SPS, which lets a hostile file carry an unchecked second SPS.
 
 10. **ESDS structure is strict.** Only `ES_Descriptor` (tag 3) with no stream dependence, URL or OCR flags, containing `DecoderConfigDescriptor` (tag 4) and `SLConfigDescriptor` (tag 6, predefined 0x02) with no trailing data at any level. Rejected: ignoring extra descriptors, which could carry data outside the allowlist.
 
 11. **Interlaced video is refused.** The decision asks for what phones' encoders write, which is progressive. Rejected: accepting interlaced, because no player path was tested.
 
 12. **Audio channel configuration is restricted to mono or stereo.** Channel configurations above 2 are refused. Rejected: accepting multichannel, which the pipeline does not test.
+
+13. **All durations of a file agree within one second.** Players take the length from different places: the movie, the track, the edit list, the samples. If one of them could say 1 second and another 10 minutes, the description would be true for some players only. One second leaves room for the encoder's delay and for a sound track that ends a little later. Rejected: comparing only within a track, which lets the sound run minutes longer than the described video. Audio more than one second longer or shorter than the video is therefore refused.
+
+14. **`describe` does not judge the rest of `mdat` or whether durations agree.** A phone's recording interleaves the samples of its metadata track, and a trimmed one keeps samples its edit list skips. The clean copy leaves both out, so only `inspect` refuses them. Rejected: one rule for both, under which a recording with a metadata track could not be described.
 
 ## Rules taken from memory of a standard
 
@@ -119,6 +144,8 @@ These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.26
 
 ## Not here yet
 
+- What the samples hold: a parameter set inside `mdat` can differ from the one in `avcC`, and nothing here sees it. The filter of step 3 walks the units and has to refuse it
+- The fields the parser passes over without judging: the content of picture parameter sets, of a sequence parameter set after its cropping, of `pasp`, the `hdlr` name and the width and height in `tkhd`
 - Writing the clean copy (step 2): fixed-value field checks (`ftyp` brands, zero times, empty names) belong to this step
 - The SEI filter (step 3)
 - Repackaging to fragmented MP4 segments (step 7)
