@@ -3,27 +3,41 @@
 // the viewer moving on by itself, and the states of the read.
 
 import { MESSAGES } from "@whitespace/i18n";
+import { palettes } from "@whitespace/ui";
 import { Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { AccessibilityInfo, AppState, Text } from "react-native";
+import type { PostImage } from "../images/read";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { AccountStories, Outcome, Story } from "../session/controller";
-import { readingTimeMs } from "../stories/advance";
+import { IMAGE_STORY_MS, readingTimeMs } from "../stories/advance";
 import { StoriesScreen } from "../stories/StoriesScreen";
 import { inSentence } from "../testing/fixtures";
-import { deferred, memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
+import { deferred, memoryApi, OWN, photo, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
 const B = "b".repeat(32);
 const NOW = 1_800_000_000;
-/** A story the hub published `ago` seconds before `NOW`. */
+/** A text story the hub published `ago` seconds before `NOW`. */
 function story(id: string, text: string, ago: number): Story {
   const publishedAt = NOW - ago;
-  return { id, account: B, text, language: "en", publishedAt, expiresAt: publishedAt + 86400 };
+  return {
+    id,
+    account: B,
+    content: { kind: "text", text },
+    language: "en",
+    publishedAt,
+    expiresAt: publishedAt + 86400,
+  };
 }
 const FIRST = story("s1", "Fog over the bay.", 3 * 3600);
 const SECOND = story("s2", "The fog lifted.", 600);
+/** The text of a text story, for assertions that look for it on screen. */
+function textOf(s: Story): string {
+  if (s.content.kind !== "text") throw new Error("not a text story");
+  return s.content.text;
+}
 
 function world(stories: Story[] = [FIRST, SECOND]) {
   return {
@@ -99,23 +113,23 @@ it.each([
 it("shows the stories oldest first, steps both ways by button and by tap, sends nothing more, and closes after the last", async () => {
   const memory = memoryApi(world());
   await renderStories(memory);
-  expect(await screen.findByText(FIRST.text)).toBeOnTheScreen();
+  expect(await screen.findByText(textOf(FIRST))).toBeOnTheScreen();
   expect(screen.getByRole("heading", { name: "Aurelia" })).toBeOnTheScreen();
   expect(screen.getByText("Published 3 hours ago")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: en["stories.previous"] })).toBeDisabled();
   // Another account's stories cannot be deleted here.
   expect(screen.queryByRole("button", { name: en["stories.delete"] })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
-  expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+  expect(screen.getByText(textOf(SECOND))).toBeOnTheScreen();
   expect(screen.getByText("Published 10 minutes ago")).toBeOnTheScreen();
   expect(screen.getByTestId("announcements")).toHaveTextContent("Story published 10 minutes ago.");
   // A tap on the start half goes back, on the end half on.
   const frame = screen.getByTestId("story");
   await fireEvent(frame, "layout", { nativeEvent: { layout: { width: 300, height: 533 } } });
-  await fireEvent.press(screen.getByText(SECOND.text), { nativeEvent: { locationX: 10 } });
-  expect(screen.getByText(FIRST.text)).toBeOnTheScreen();
-  await fireEvent.press(screen.getByText(FIRST.text), { nativeEvent: { locationX: 290 } });
-  expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+  await fireEvent.press(screen.getByText(textOf(SECOND)), { nativeEvent: { locationX: 10 } });
+  expect(screen.getByText(textOf(FIRST))).toBeOnTheScreen();
+  await fireEvent.press(screen.getByText(textOf(FIRST)), { nativeEvent: { locationX: 290 } });
+  expect(screen.getByText(textOf(SECOND))).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: en["stories.previous"] }));
   await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
   await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
@@ -142,22 +156,22 @@ it("moves on by itself, keeps the time left across a pause, goes back after the 
   try {
     const memory = memoryApi(world());
     await renderStories(memory);
-    expect(await screen.findByText(FIRST.text)).toBeOnTheScreen();
+    expect(await screen.findByText(textOf(FIRST))).toBeOnTheScreen();
     await act(async () => {
-      jest.advanceTimersByTime(readingTimeMs(FIRST.text) - 1);
+      jest.advanceTimersByTime(readingTimeMs(textOf(FIRST)) - 1);
     });
     await fireEvent.press(screen.getByRole("button", { name: en["stories.pause"] }));
     await act(async () => {
       jest.advanceTimersByTime(3_600_000);
     });
-    expect(screen.getByText(FIRST.text)).toBeOnTheScreen();
+    expect(screen.getByText(textOf(FIRST))).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: en["stories.play"] }));
     await act(async () => {
       jest.advanceTimersByTime(1);
     });
-    expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+    expect(screen.getByText(textOf(SECOND))).toBeOnTheScreen();
     await act(async () => {
-      jest.advanceTimersByTime(readingTimeMs(SECOND.text));
+      jest.advanceTimersByTime(readingTimeMs(textOf(SECOND)));
     });
     expect(screen.getByText("home screen")).toBeOnTheScreen();
     expect(memory.requests).toEqual([
@@ -178,7 +192,7 @@ it("starts paused with reduced motion, moves on when the story on screen stops b
   try {
     const memory = memoryApi(world());
     await renderStories(memory);
-    expect(await screen.findByText(FIRST.text)).toBeOnTheScreen();
+    expect(await screen.findByText(textOf(FIRST))).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: en["stories.play"] })).toBeOnTheScreen();
     // One second before the first stops, it still shows.
     const firstStops = FIRST.expiresAt - 300 - NOW;
@@ -186,7 +200,7 @@ it("starts paused with reduced motion, moves on when the story on screen stops b
     await act(async () => {
       jest.advanceTimersByTime((firstStops - 1) * 1000);
     });
-    expect(screen.getByText(FIRST.text)).toBeOnTheScreen();
+    expect(screen.getByText(textOf(FIRST))).toBeOnTheScreen();
     // A device that slept past the end: the clock is past it and no timer
     // ran. The app coming back to the front checks.
     memory.world.time = NOW + firstStops;
@@ -195,22 +209,22 @@ it("starts paused with reduced motion, moves on when the story on screen stops b
         if (event === "change") listener("active");
       }
     });
-    expect(screen.queryByText(FIRST.text)).toBeNull();
-    expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+    expect(screen.queryByText(textOf(FIRST))).toBeNull();
+    expect(screen.getByText(textOf(SECOND))).toBeOnTheScreen();
     expect(screen.getByTestId("announcements")).toHaveTextContent(en["stories.endedNext"]);
     // A device clock behind the moment the timer fires only delays the end.
     const secondStops = SECOND.expiresAt - 300 - memory.world.time;
     await act(async () => {
       jest.advanceTimersByTime(secondStops * 1000);
     });
-    expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+    expect(screen.getByText(textOf(SECOND))).toBeOnTheScreen();
     // The clock passes the end long before the timer's time has run, as
     // after a sleep the app did not notice: a minute on, the check ran.
     memory.world.time = SECOND.expiresAt - 300;
     await act(async () => {
       jest.advanceTimersByTime(60_000);
     });
-    expect(screen.queryByText(SECOND.text)).toBeNull();
+    expect(screen.queryByText(textOf(SECOND))).toBeNull();
     const ended = `This story has ended. ${inSentence("Aurelia")} has no later story right now.`;
     expect(screen.getByTestId("stories-none")).toHaveTextContent(ended);
     expect(screen.getByTestId("announcements")).toHaveTextContent(ended);
@@ -247,7 +261,7 @@ it("says, without a number, that some stories could not be checked, and shows th
   memory.queue("readStories", { ok: true, value: { stories: [SECOND], failed: true } });
   await renderStories(memory);
   expect(await screen.findByTestId("stories-failed")).toHaveTextContent(en["stories.failed"]);
-  expect(screen.getByText(SECOND.text)).toBeOnTheScreen();
+  expect(screen.getByText(textOf(SECOND))).toBeOnTheScreen();
 });
 
 it("says why the stories did not load and tries again", async () => {
@@ -256,7 +270,7 @@ it("says why the stories did not load and tries again", async () => {
   await renderStories(memory);
   expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
-  expect(await screen.findByText(FIRST.text)).toBeOnTheScreen();
+  expect(await screen.findByText(textOf(FIRST))).toBeOnTheScreen();
 });
 
 it("stops its read when the person leaves", async () => {
@@ -282,10 +296,10 @@ it("deletes the own story on screen after the question, keeps it when that fails
     within(screen.getByTestId("confirm")).getByRole("button", { name: en["stories.delete"] }),
   );
   expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
-  expect(screen.getByText(FIRST.text)).toBeOnTheScreen();
+  expect(screen.getByText(textOf(FIRST))).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
-  expect(await screen.findByText(SECOND.text)).toBeOnTheScreen();
-  expect(screen.queryByText(FIRST.text)).toBeNull();
+  expect(await screen.findByText(textOf(SECOND))).toBeOnTheScreen();
+  expect(screen.queryByText(textOf(FIRST))).toBeNull();
   expect(screen.getByTestId("announcements")).toHaveTextContent(en["stories.deleted"]);
   await fireEvent.press(screen.getByRole("button", { name: en["stories.delete"] }));
   await fireEvent.press(
@@ -296,4 +310,185 @@ it("deletes the own story on screen after the question, keeps it when that fails
   );
   expect(memory.count("DELETE /stories/")).toBe(3);
   expect(memory.world.stories.get(OWN)).toEqual([]);
+});
+
+// --- Image stories ---
+
+const STORY_IMAGE = photo("img1", 9 / 16, "A sunset over the city.");
+
+/** An image story the hub published `ago` seconds before `NOW`. */
+function imageStory(id: string, image: PostImage, ago: number): Story {
+  const publishedAt = NOW - ago;
+  return {
+    id,
+    account: B,
+    content: { kind: "image", image },
+    language: "en",
+    publishedAt,
+    expiresAt: publishedAt + 86400,
+  };
+}
+
+it("shows an image story's picture with its description", async () => {
+  const memory = memoryApi(world());
+  const img = imageStory("img-1", STORY_IMAGE, 600);
+  memory.world.stories.set(B, [img]);
+  await renderStories(memory);
+  expect(await screen.findByTestId("story-image-bytes")).toBeOnTheScreen();
+  expect(screen.getByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
+  expect(screen.getByText("Published 10 minutes ago")).toBeOnTheScreen();
+});
+
+it("shows the sentence for an image without a description", async () => {
+  const memory = memoryApi(world());
+  const noAlt = photo("img2", 9 / 16, "");
+  const img = imageStory("img-2", noAlt, 600);
+  memory.world.stories.set(B, [img]);
+  await renderStories(memory);
+  expect(
+    await screen.findByRole("img", { name: en["timeline.imageWithoutAlt"] }),
+  ).toBeOnTheScreen();
+});
+
+it("steps through mixed text and image stories in order and marks each opened", async () => {
+  const memory = memoryApi(world());
+  const text = story("s1", "Morning fog.", 3 * 3600);
+  const img = imageStory("s2", STORY_IMAGE, 600);
+  memory.world.stories.set(B, [text, img]);
+  await renderStories(memory);
+  expect(await screen.findByText("Morning fog.")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+  expect(screen.getByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
+  // Both are opened.
+  const opened = memory.api.openedStorage().read();
+  expect(opened.has("s1")).toBe(true);
+  expect(opened.has("s2")).toBe(true);
+});
+
+it("does not advance an image story while its picture loads, and advances once it shows", async () => {
+  jest.useFakeTimers({ doNotFake: ["Date"] });
+  try {
+    const memory = memoryApi(world());
+    const arrival = deferred<{
+      kind: "shown";
+      image: { uri: string; width: number; height: number; bytes: number; release: () => void };
+      hintsFit: boolean;
+    }>();
+    memory.world.images.set("img1", (signal) => {
+      return new Promise((resolve) => {
+        signal.addEventListener("abort", () => resolve({ kind: "aborted" }), { once: true });
+        void arrival.promise.then(resolve);
+      });
+    });
+    const img = imageStory("img-1", STORY_IMAGE, 600);
+    const text = story("s2", "After the sunset.", 300);
+    memory.world.stories.set(B, [img, text]);
+    await renderStories(memory);
+    // The image is loading; advance should not fire even after a long time.
+    await act(async () => {
+      jest.advanceTimersByTime(IMAGE_STORY_MS + 10_000);
+    });
+    // Still on the image story (no text of the next one on screen).
+    expect(screen.queryByText("After the sunset.")).toBeNull();
+    // The image arrives.
+    await act(async () => {
+      arrival.resolve({
+        kind: "shown",
+        image: { uri: "memory:img1", width: 900, height: 1600, bytes: 4096, release: () => {} },
+        hintsFit: true,
+      });
+    });
+    // Now the timer starts; just before it fires, still on this story.
+    await act(async () => {
+      jest.advanceTimersByTime(IMAGE_STORY_MS - 1);
+    });
+    expect(screen.queryByText("After the sunset.")).toBeNull();
+    // Timer fires, moves to the next story.
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(screen.getByText("After the sunset.")).toBeOnTheScreen();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("shows a failure sentence and Try again for a failed image, does not advance, and a retry shows it", async () => {
+  jest.useFakeTimers({ doNotFake: ["Date"] });
+  try {
+    const memory = memoryApi(world());
+    let calls = 0;
+    memory.world.images.set("img1", () => {
+      calls += 1;
+      if (calls === 1) return Promise.resolve({ kind: "failed", failure: "unreachable" });
+      return Promise.resolve({
+        kind: "shown",
+        image: { uri: "memory:img1", width: 900, height: 1600, bytes: 4096, release: () => {} },
+        hintsFit: true,
+      });
+    });
+    const img = imageStory("img-1", STORY_IMAGE, 600);
+    memory.world.stories.set(B, [img]);
+    await renderStories(memory);
+    const sentence = await screen.findByText(en["image.failed.unreachable"]);
+    // Drawn for the panel it stands on, not for the dark frame around it.
+    expect(sentence).toHaveStyle({ color: palettes.light.onPanelMuted });
+    // Does not advance by itself while failed.
+    await act(async () => {
+      jest.advanceTimersByTime(IMAGE_STORY_MS + 30_000);
+    });
+    expect(screen.getByText(en["image.failed.unreachable"])).toBeOnTheScreen();
+    // Try again fetches the image successfully.
+    await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+    await act(async () => {});
+    expect(screen.queryByText(en["image.failed.unreachable"])).toBeNull();
+    expect(screen.getByTestId("story-image-bytes")).toBeOnTheScreen();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("gives an image story its time when the person comes back to it", async () => {
+  jest.useFakeTimers({ doNotFake: ["Date"] });
+  try {
+    const memory = memoryApi(world());
+    memory.world.stories.set(B, [
+      imageStory("img-1", STORY_IMAGE, 600),
+      imageStory("img-2", photo("img2", 9 / 16, "The harbour."), 300),
+    ]);
+    await renderStories(memory);
+    expect(await screen.findByTestId("story-image-bytes")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+    expect(screen.getByRole("img", { name: "The harbour." })).toBeOnTheScreen();
+    await act(async () => {});
+    // The store still holds the first picture, so nothing arrives anew.
+    await fireEvent.press(screen.getByRole("button", { name: en["stories.previous"] }));
+    await act(async () => {
+      jest.advanceTimersByTime(IMAGE_STORY_MS - 1);
+    });
+    expect(screen.getByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(screen.getByRole("img", { name: "The harbour." })).toBeOnTheScreen();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("stops the download when an image story leaves the screen", async () => {
+  const memory = memoryApi(world());
+  let download: AbortSignal | undefined;
+  memory.world.images.set("img1", (signal) => {
+    download = signal;
+    return new Promise((resolve) => {
+      signal.addEventListener("abort", () => resolve({ kind: "aborted" }), { once: true });
+    });
+  });
+  memory.world.stories.set(B, [imageStory("img-1", STORY_IMAGE, 600), SECOND]);
+  await renderStories(memory);
+  expect(await screen.findByTestId("story-image")).toBeOnTheScreen();
+  expect(download?.aborted).toBe(false);
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+  expect(download?.aborted).toBe(true);
 });
