@@ -19,7 +19,7 @@ pub(crate) async fn export_page(
 ) -> Result<Vec<(CaseReport, Content)>, Failure> {
     let rows = sqlx::query(
         "SELECT r.report_id, r.received_at, r.category, r.ground, r.explanation, r.name,
-                    r.email, c.kind, c.author, c.content_id, c.post_id, c.handle,
+                    r.email, false AS without_account, c.kind, c.author, c.content_id, c.post_id, c.handle,
                     c.display_name, c.bio
              FROM moderation.reports r JOIN moderation.cases c USING (case_id)
              WHERE r.reporter = $1 AND r.report_id > $2

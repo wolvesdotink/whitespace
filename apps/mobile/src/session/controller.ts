@@ -158,7 +158,8 @@ export type StatementsPage = {
  */
 export type OwnReport =
   | components["schemas"]["OwnReport"]
-  | components["schemas"]["OwnStoryReport"];
+  | components["schemas"]["OwnStoryReport"]
+  | components["schemas"]["OwnProfileReport"];
 
 export type ReportsPage = {
   /** The reports of posts, newest first. */

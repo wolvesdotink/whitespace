@@ -14,11 +14,9 @@ use super::bodies::{
 use super::parse::{
     malformed, next_cursor, parse_complaint, parse_report, read_time_cursor, time_cursor,
 };
-use super::{
-    PROBLEM, answer, comments, content_ref, posts, profiles, standing, stories, words_view,
-};
+use super::{PROBLEM, answer, comments, content_ref, reporting, standing, words_view};
 use crate::error::Failure;
-use crate::store::{self, Named, OwnDecision, Verdict};
+use crate::store::{self, Named, OwnDecision, Person, Verdict};
 use crate::{Ground, Outcome, hex};
 
 /// Report a post, a comment, a story or a profile.
@@ -57,18 +55,19 @@ pub(super) async fn post_report(
     if !signed.query_pairs().is_empty() {
         return Err(malformed("This route takes no query."));
     }
-    let report = parse_report(signed.json()?)?;
-    let with = store::Reporting {
-        posts: posts(&state)?,
-        comments: comments(&state)?,
-        stories: stories(&state)?,
-        profiles: profiles(&state)?,
-        standing: standing(&state)?,
-    };
-    let written = store::report(state.pool(), with, &signed.caller().account(), &report).await?;
+    let body: NewReport = signed.json()?;
+    if body.request_id.is_some() {
+        return Err(malformed(
+            "Only a report without an account has a request_id.",
+        ));
+    }
+    let report = parse_report(body)?;
+    let reporter = Person::Account(signed.caller().account());
+    let written = store::report(state.pool(), reporting(&state)?, &reporter, &report).await?;
     Ok(answer(written, |received| ReportReceived {
         report_id: hex(&received.report_id),
         received_at: received.received_at,
+        code: None,
     }))
 }
 
@@ -256,7 +255,13 @@ pub(super) async fn list_own_reports(
     signed: SignedRequest,
 ) -> Result<Json<OwnReportList>, Failure> {
     let after = read_time_cursor(&signed)?;
-    let page = store::own_reports(state.pool(), &signed.caller().account(), after).await?;
+    let reporter = Person::Account(signed.caller().account());
+    let page = store::own_reports(state.pool(), &reporter, after).await?;
+    Ok(Json(report_list(page)))
+}
+
+/// A page of reports as their reporter reads it.
+pub(super) fn report_list(page: Vec<store::OwnReport>) -> OwnReportList {
     let next_cursor = next_cursor(&page, |last| {
         time_cursor((last.received.received_at, last.received.report_id))
     });
@@ -309,7 +314,7 @@ pub(super) async fn list_own_reports(
             decision,
         });
     }
-    Ok(Json(list))
+    list
 }
 
 /// Complain about a decision.

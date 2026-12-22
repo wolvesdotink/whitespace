@@ -299,6 +299,7 @@ function CaseBody({
               ground: word(t, "ground", report.ground),
             })}
           </Text>
+          {report.without_account && <Text>{t("case.without_account")}</Text>}
           <Quoted label={t("case.explanation")} text={report.explanation} />
           {report.contact != null && (
             <>

@@ -168,6 +168,7 @@
   "case.closed": "Closed. Opened {opened}.",
   "case.reports": "Reports",
   "case.report": "Received {received}. Category: {category}. Ground: {ground}.",
+  "case.without_account": "Sent without an account.",
   "case.explanation": "Explanation",
   "case.name": "Name",
   "case.email": "Email address",
