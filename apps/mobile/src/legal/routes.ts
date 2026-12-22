@@ -1,0 +1,27 @@
+import type { components } from "@whitespace/api-client";
+import type { MessageId } from "@whitespace/i18n";
+import type { Href } from "expo-router";
+
+export type LegalDocument = components["schemas"]["LegalDocument"];
+
+/** The operator's texts with their titles, in the order the links stand. */
+export const LEGAL_DOCUMENTS = [
+  ["legal-notice", "legal.notice"],
+  ["privacy", "legal.privacy"],
+  ["terms", "legal.terms"],
+  ["guidelines", "legal.guidelines"],
+  ["contact", "legal.contact"],
+] as const satisfies readonly (readonly [LegalDocument, MessageId])[];
+
+/** The text that the address of `src/app/legal-texts/[document].tsx` names, if any. */
+export function legalDocumentOf(param: string | undefined) {
+  return LEGAL_DOCUMENTS.find(([document]) => document === param);
+}
+
+// The path begins otherwise than the hub's `/legal`, which the servers in
+// front of the app forward to the hub.
+export const LEGAL_PATH = "/legal-texts/";
+
+export function legalHref(document: LegalDocument): Href {
+  return { pathname: "/legal-texts/[document]", params: { document } };
+}
