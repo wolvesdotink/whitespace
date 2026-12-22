@@ -287,11 +287,14 @@ export async function openAccountPage(page: Page, handle: string): Promise<void>
   await expectAccountPage(page, handle);
 }
 
-/** On the Explore tab: types `handle` into the field and opens the page. */
+/** On the Explore tab: searches for `handle` and opens its result. */
 export async function findByHandle(page: Page, handle: string): Promise<void> {
+  const bare = handle.replace(/^@/, "");
   await openTab(page, "tabs.explore");
-  await page.getByTestId("find-handle").fill(handle);
-  await page.getByRole("button", { name: text("find.open") }).click();
+  await page.getByTestId("search-field").fill(bare);
+  await page.getByRole("button", { name: text("search.go"), exact: true }).click();
+  await page.getByTestId("search-results").waitFor();
+  await page.getByTestId("search-results").getByText(`@${bare}`, { exact: true }).click();
 }
 
 /** Another account's page shows its header with `@handle`, and its follow control is ready. */

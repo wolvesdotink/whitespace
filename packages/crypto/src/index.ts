@@ -32,6 +32,7 @@ export {
   readPostComments,
   sendComment,
   setCommentHidden,
+  setCommentsClosed,
 } from "./comments.ts";
 export {
   type AspectRatioCode,

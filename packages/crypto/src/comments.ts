@@ -48,6 +48,8 @@ export type CommentPage<C> =
        */
       readonly failedIds: readonly string[];
       readonly nextCursor: string | null;
+      /** Whether the post's author turned comments off, from the hub's answer. */
+      readonly closed?: boolean;
     }
   | { readonly ok: false; readonly error: ApiError };
 
@@ -219,6 +221,27 @@ export async function setCommentHidden(options: {
   return answer.ok ? { ok: true } : { ok: false, error: answer.error };
 }
 
+/**
+ * Turns comments off for one of the caller's posts, or with `closed: false`
+ * turns them on again. Doing it twice converges: the hub answers 204 also
+ * when comments are already in that state.
+ */
+export async function setCommentsClosed(options: {
+  readonly client: ApiClient;
+  readonly postId: string;
+  readonly closed: boolean;
+  readonly signal?: AbortSignal;
+}): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ApiError }> {
+  const request = {
+    path: { post_id: options.postId },
+    ...(options.signal !== undefined && { signal: options.signal }),
+  };
+  const answer = options.closed
+    ? await options.client.put("/comments/by-post/{post_id}/closed", request)
+    : await options.client.delete("/comments/by-post/{post_id}/closed", request);
+  return answer.ok ? { ok: true } : { ok: false, error: answer.error };
+}
+
 type PostPageOptions = PageOptions & { readonly viewer: ViewerState; readonly postId: string };
 
 /** Verifies a page of a post's comments, public or hidden, as `readPostComments` says. */
@@ -251,6 +274,7 @@ async function verifyPostPage(
     failed: failedIds.length + repeats.length,
     failedIds: [...failedIds, ...repeats],
     nextCursor: page.next_cursor ?? null,
+    ...(page.closed === true && { closed: true }),
   };
 }
 

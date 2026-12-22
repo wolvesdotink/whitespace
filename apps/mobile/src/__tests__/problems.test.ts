@@ -115,7 +115,7 @@ describe("publishing a story", () => {
     [503, "busy", { kind: "server" }],
     [503, "hub_key_unusable", { kind: "server" }],
     [409, "story_deleted", { kind: "refused" }],
-    [422, "image_story_not_supported", { kind: "refused" }],
+    [422, "lasting_manifest", { kind: "refused" }],
     [403, "bad_signature", { kind: "refused" }],
     [400, "a_code_the_app_does_not_know", { kind: "refused" }],
   ])("reads the hub's %i %s to a story", async (status, code, expected) => {

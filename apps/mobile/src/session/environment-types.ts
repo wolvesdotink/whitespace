@@ -50,6 +50,7 @@ export type CryptoCore = Pick<
   | "sendComment"
   | "deleteComment"
   | "setCommentHidden"
+  | "setCommentsClosed"
   | "MemoryPendingStore"
 >;
 
