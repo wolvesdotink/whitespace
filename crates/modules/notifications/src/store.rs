@@ -208,12 +208,21 @@ pub(crate) async fn export_page(
     stored(rows)
 }
 
-/// Removes every notification of `account`. At most [`KEPT`] rows, so one
-/// statement; a second run finds nothing.
+/// Removes every notification of `account`, at most [`KEPT`] rows, and the
+/// push targets of its devices, locked in device order like every step that
+/// takes several. A second run finds nothing.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     sqlx::query("DELETE FROM notifications.notifications WHERE account = $1")
         .bind(account.as_bytes().as_slice())
         .execute(pool)
         .await?;
+    sqlx::query(
+        "DELETE FROM notifications.push_targets WHERE device = ANY(ARRAY(
+             SELECT device FROM notifications.push_targets
+             WHERE account = $1 ORDER BY device FOR UPDATE))",
+    )
+    .bind(account.as_bytes().as_slice())
+    .execute(pool)
+    .await?;
     Ok(())
 }

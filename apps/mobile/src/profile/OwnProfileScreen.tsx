@@ -1,6 +1,6 @@
 import { EmptyState, IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
-import { useCallback, useMemo, useRef } from "react";
+import { type ReactNode, useCallback, useMemo, useRef } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { CommentsLink } from "../comments/CommentsLink";
@@ -23,7 +23,14 @@ import { useOwnProfile } from "./useOwnProfile";
  * the owner sees, and the account's posts, newest first. The shell draws at
  * once; the profile, the numbers and the posts load after it.
  */
-export function OwnProfileScreen({ api }: { api: AccountApi }) {
+export function OwnProfileScreen({
+  api,
+  reminder,
+}: {
+  api: AccountApi;
+  /** What the person still has to do for their account, above the header. */
+  reminder?: ReactNode;
+}) {
   const intl = useIntl();
   const router = useRouter();
   const linkTo = useLinkTo();
@@ -228,7 +235,16 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
       testID="own-timeline"
       images={{ store: images, active: focused }}
       startRef={start}
-      header={header}
+      header={
+        reminder === undefined ? (
+          header
+        ) : (
+          <View style={{ gap: theme.space.lg }}>
+            {reminder}
+            {header}
+          </View>
+        )
+      }
       items={items}
       rule={intl.formatMessage({ id: "timeline.rule.newestFirst" })}
       label={intl.formatMessage({ id: "timeline.label" })}

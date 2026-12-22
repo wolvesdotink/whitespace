@@ -312,8 +312,8 @@ describe("localStorageProgress", () => {
       },
     } as unknown as Storage;
     const progress = localStorageProgress(refusing);
-    progress.set("a1", "recovery");
-    expect(progress.get("a1")).toBe("recovery");
+    progress.set("a1", "profile");
+    expect(progress.get("a1")).toBe("profile");
   });
 });
 
