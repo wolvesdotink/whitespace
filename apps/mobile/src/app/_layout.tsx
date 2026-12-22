@@ -27,6 +27,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
 import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
+import { AccountNotices } from "../devices/AccountNotices";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { LEGAL_PATH } from "../legal/routes";
 import { DocumentTitle } from "../navigation/DocumentTitle";
@@ -236,6 +237,7 @@ function Navigation() {
   return (
     <NavigationThemeProvider value={theme}>
       <StatusBar style={STATUS_BAR_STYLE} />
+      {signedIn && <AccountNotices key={state.record} api={state.api} />}
       <View
         ref={covered}
         style={{ flex: 1 }}
@@ -322,6 +324,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "block.listTitle" }) }}
         />
         <Stack.Screen
+          name="signed-in-devices"
+          options={{ title: intl.formatMessage({ id: "devices.title" }) }}
+        />
+        <Stack.Screen
           name="likes/[post]"
           options={{ title: intl.formatMessage({ id: "likers.title" }) }}
         />
@@ -380,6 +386,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "report.storyTitle" }) }}
         />
         <Stack.Screen
+          name="report/profile/[account]"
+          options={{ title: intl.formatMessage({ id: "report.profileTitle" }) }}
+        />
+        <Stack.Screen
           name="new-story"
           options={{ title: intl.formatMessage({ id: "storyWriter.title" }) }}
         />
@@ -413,6 +423,10 @@ function Routes({
         <Stack.Screen
           name="export-data"
           options={{ title: intl.formatMessage({ id: "exportData.title" }) }}
+        />
+        <Stack.Screen
+          name="who-can-see"
+          options={{ title: intl.formatMessage({ id: "readers.title" }) }}
         />
         <Stack.Screen
           name="decisions"

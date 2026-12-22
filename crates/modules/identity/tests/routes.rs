@@ -38,7 +38,7 @@ fn other_version(envelope: &[u8]) -> Vec<u8> {
 }
 
 /// A device certificate payload with a critical extension of unknown type.
-fn payload_with_critical_extension(account: AccountId, device: &ws_crypto::SigningKey) -> Vec<u8> {
+fn payload_with_critical_extension(account: AccountId, device: &SigningKey) -> Vec<u8> {
     let mut payload =
         DeviceCertificate::new(account, device.verifying_key(), UnixTime::from_secs(T0))
             .and_then(|c| c.to_payload_bytes())
@@ -92,6 +92,44 @@ async fn reserve_refuses_bad_root_keys(pool: PgPool) {
     hub.send(post_request("/identity/reservations", "{"))
         .await
         .assert_refused(BAD, "malformed");
+}
+
+// POST /identity/account-lookups
+
+#[sqlx::test(migrations = false)]
+async fn a_root_key_names_its_one_account_until_the_account_is_deleted(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let find = async |root: &SigningKey| {
+        let root_key = b64(root.verifying_key().as_bytes());
+        hub.post("/identity/account-lookups", json!({"root_key": root_key}))
+            .await
+    };
+    let stranger = root_key();
+    let nobody = find(&stranger).await;
+    nobody.assert_refused(NOT_FOUND, "unknown_account");
+    // A reservation takes no proof of the root key, so it names no account.
+    hub.reserve(&stranger).await;
+    assert_eq!(find(&stranger).await.body, nobody.body);
+
+    let account = hub.create_account().await;
+    let found = find(&account.root).await;
+    let found = found.assert_status(StatusCode::OK);
+    assert_eq!(found, &json!({"account": account.hex()}));
+
+    // The same root key gets no second account while it has this one.
+    let device = device_key();
+    let second = hub.reserve(&account.root).await;
+    let certified = certificate(&account.root, second, &device, T0);
+    hub.complete(second, &certified, &device)
+        .await
+        .assert_refused(CONFLICT, "account_exists");
+    assert_eq!(find(&account.root).await.body, *found);
+
+    hub.delete_account(&account)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    let deleted = find(&account.root).await;
+    assert_eq!((deleted.status, &deleted.body), (NOT_FOUND, &nobody.body));
 }
 
 // POST /identity/accounts

@@ -11,7 +11,7 @@ import {
   createApiClient,
   type FetchFunction,
 } from "@whitespace/api-client";
-import { fromBase64, fromHex, toHex } from "./bytes.ts";
+import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import {
   type Clock,
   maxUnixSeconds,
@@ -205,8 +205,6 @@ export type CreateAccountResult =
     };
 
 export interface SignInOptions extends CreateAccountOptions {
-  /** The account's handle, in any case and without an `@`. */
-  readonly handle: string;
   /** The recovery phrase as the person typed it. */
   readonly phrase: string;
 }
@@ -219,22 +217,18 @@ export type SignInResult =
   | EnrolmentResult
   /** The text is no recovery phrase. No request was sent. */
   | { readonly ok: false; readonly step: "phrase"; readonly fault: PhraseFault }
-  /** The hub did not say which account the handle or which root key the account has. */
+  /** The hub did not say which account the root key has, or did not state that account's root key. */
   | { readonly ok: false; readonly step: "lookup"; readonly error: ApiError }
   /**
-   * The hub shows no account under this handle. A deleted account looks the
-   * same, because the hub never says that a handle was used.
+   * No account of this hub has the phrase's root key: a word is wrong, or
+   * the phrase is of an account at another hub or of a wallet. A deleted
+   * account looks the same.
    */
   | { readonly ok: false; readonly step: "no_account" }
   /**
-   * The phrase is not the one of the account with this handle at this hub:
-   * it belongs to another account, to an account of another hub, or to a
-   * wallet.
-   */
-  | { readonly ok: false; readonly step: "other_root_key" }
-  /**
-   * The answer does not verify with `hubRootKey`: another hub answers at
-   * `baseUrl`, or the device clock is wrong. `code` is what failed.
+   * The hub's signed statement does not confirm the account it named:
+   * another hub answers at `baseUrl`, the device clock is wrong, or the
+   * statement names another root key. `code` is what failed.
    */
   | { readonly ok: false; readonly step: "unverified"; readonly code: ErrorCode };
 
@@ -358,9 +352,9 @@ export async function createAccount(
 
 /**
  * Signs this device in to an existing account with its recovery phrase, as
- * identity protocol section 6.3 says: it finds the account by its handle,
- * checks that the phrase's root key is the one the hub's directory states
- * for it, and only then makes a device key, certifies it and enrols it.
+ * identity protocol section 6.3 says: it finds the account by the phrase's
+ * public root key, checks that the hub's directory states this key for it,
+ * and only then makes a device key, certifies it and enrols it.
  * Other devices of the account stay as they are.
  *
  * The root key is in memory only until the device key is certified. The
@@ -393,8 +387,8 @@ export async function signInWithPhrase(
 }
 
 /**
- * The account id of the handle, once the hub's signed root key statement
- * names `rootKey` for it, or why this device cannot sign in.
+ * The account id of `rootKey`, once the hub's signed root key statement
+ * names that key for it, or why this device cannot sign in.
  */
 async function findAccount(
   crypto: WhitespaceCrypto,
@@ -403,12 +397,12 @@ async function findAccount(
 ): Promise<Uint8Array | Exclude<SignInResult, { readonly ok: true }>> {
   const client = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
   const lookup = (error: ApiError) => ({ ok: false, step: "lookup", error }) as const;
-  const found = await client.get("/profiles/{handle}/account", {
-    path: { handle: options.handle },
+  const found = await client.post("/identity/account-lookups", {
+    body: { root_key: toBase64Url(rootKey.verifyingKey) },
   });
   if (!found.ok) {
     const { error } = found;
-    if (!(error instanceof ApiProblem && error.is("profile_not_found"))) return lookup(error);
+    if (!(error instanceof ApiProblem && error.is("unknown_account"))) return lookup(error);
     return { ok: false, step: "no_account" };
   }
   const { account } = found.data;
@@ -428,7 +422,6 @@ async function findAccount(
     return id;
   } catch (error: unknown) {
     if (!(error instanceof CryptoError)) throw error;
-    if (error.code === "root_key_changed") return { ok: false, step: "other_root_key" };
     return { ok: false, step: "unverified", code: error.code };
   } finally {
     viewer.dispose();

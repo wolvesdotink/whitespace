@@ -32,12 +32,14 @@ import CommentsScreen from "../app/post-comments/[post]";
 import ProjectScreen from "../app/project/[project]";
 import RecoveryPhraseScreen from "../app/recovery-phrase";
 import ReportScreen from "../app/report/[post]";
+import ReportProfileScreen from "../app/report/profile/[account]";
 import ReportStoryScreen from "../app/report/story/[story]";
 import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
 import SignInScreen from "../app/sign-in-with-phrase";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
+import WhoCanSeeScreen from "../app/who-can-see";
 import OrganisationsScreen from "../app/your-organisations";
 import ProjectsScreen from "../app/your-projects";
 
@@ -58,6 +60,7 @@ export const ROUTES = {
   "post-comments/[post]": CommentsScreen,
   "hidden-comments/[post]": HiddenCommentsScreen,
   "report/[post]": ReportScreen,
+  "report/profile/[account]": ReportProfileScreen,
   "report/story/[story]": ReportStoryScreen,
   "report-content": OpenReportScreen,
   "account-stories/[account]": StoriesScreen,
@@ -74,6 +77,7 @@ export const ROUTES = {
   invitation: InvitationScreen,
   "legal-texts/[document]": LegalRoute,
   "export-data": ExportDataScreen,
+  "who-can-see": WhoCanSeeScreen,
   decisions: DecisionsScreen,
   reports: ReportsScreen,
   inbox: NotificationsScreen,

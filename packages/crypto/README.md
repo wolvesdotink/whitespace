@@ -43,10 +43,10 @@ await created.client.put("/profiles/me", {
 });
 ```
 
-On a device that is new to an existing account, with the handle and the recovery phrase the person typed:
+On a device that is new to an existing account, with the recovery phrase the person typed:
 
 ```ts
-const signedIn = await signInWithPhrase(crypto, { ...options, handle, phrase });
+const signedIn = await signInWithPhrase(crypto, { ...options, phrase });
 ```
 
 Everything after that call is as above: `resumeAccount` at the next start if the answer was lost, `finalizeAccount` once the result is `ok`. The phrase itself comes from the root key, which the device that created the account holds until the person confirmed that they kept the phrase:
@@ -108,15 +108,14 @@ No helper deletes a damaged record on its own. A record that does not read still
 
 ### Signing in with the recovery phrase
 
-`signInWithPhrase` follows identity protocol section 6.3. It takes the options of `createAccount` with `handle` and `phrase`, and the record it writes goes through the same states with the same helpers. A second try is `resumeAccount`, which sends the stored device key again, so one sign-in adds one device. The root key is in memory only until the device key is certified, and is wiped before the enrolment is sent. It throws `StoreOccupiedError` while the store holds any record, a signed-out one that still holds a root key included.
+`signInWithPhrase` follows identity protocol section 6.3. It takes the options of `createAccount` with `phrase`, finds the account by the public half of the phrase's root key, and the record it writes goes through the same states with the same helpers. A second try is `resumeAccount`, which sends the stored device key again, so one sign-in adds one device. The root key is in memory only until the device key is certified, and is wiped before the enrolment is sent. It throws `StoreOccupiedError` while the store holds any record, a signed-out one that still holds a root key included.
 
 | Result (`step`) | Meaning |
 |---|---|
 | `ok: true` | The hub enrolled this device. Call `finalizeAccount`. |
 | `phrase` | The text is no recovery phrase. `fault` is `wrong_word` with its `position` from 1, `wrong_count` or `wrong_checksum`. No request was sent. |
-| `no_account` | The hub shows no account under the handle. A deleted account looks the same, because the hub never says that a handle was used. |
-| `other_root_key` | The phrase is not this account's. It is another account's, that of an account at another hub, or a wallet's. |
-| `unverified` | The hub's root key statement does not verify with `hubRootKey`: another hub answers at `baseUrl`, or the device clock is wrong. `code` says what failed. |
+| `no_account` | No account of this hub has the phrase's root key: a word is wrong, or the phrase is of an account at another hub or of a wallet. A deleted account looks the same. |
+| `unverified` | The hub's signed statement does not confirm the account it named: another hub answers at `baseUrl`, the device clock is wrong, or the statement names another root key. `code` says what failed. |
 | `lookup` | The hub did not answer one of the three reads. |
 | `account` | As for `createAccount`: the record stays `pending`, for `resumeAccount`. |
 | `deleted` | The hub answered the enrolment with `account_deleted`, also in `resumeAccount`. The record is gone. |
@@ -125,7 +124,7 @@ After every result from `phrase` to `lookup` the device has enrolled nothing and
 
 - The body in the record says which route takes it: a creation's names the account, a sign-in's does not. Rejected: a field for the route, a second statement of what the body already says.
 - `account_deleted` removes the record of a sign-in, although the answer is unsigned: the person has the phrase, so nothing is lost if it was forged. Rejected: keeping the record as after a creation, which would leave the device between signed in and signed out until the person discards it.
-- An account without a public profile has no handle to find it by, so it cannot sign in on a new device.
+- The words alone find the account. Rejected: asking for the handle too, which locks out a person without a public profile.
 
 A session after a restart:
 
@@ -571,9 +570,9 @@ Decisions:
 
 A staff key is what a staff member of the hub signs staff requests with (`docs/protocol/staff.md`). It is an ML-DSA-65 key like a device key, but a type of its own: `crypto.generateStaffKey()` makes one on the member's device, `verifyingKeyText` is the public key an owner sends to `POST /staff/members` or puts into `WS_STAFF_FIRST_OWNER_KEY`, and `exportForDeviceStorage` and `crypto.restoreStaffKey` store and load it in a stored form with its own kind tag, so it never loads as a session or a root key. The key names no staff id: the hub assigns one at enrolment, and the owner hands it to the member. `crypto.staffKeyIdText(text)` gives the key id of a staff key's text, as `GET /staff/members` lists it.
 
-`staffKey.staffSigner({ hubRootKey, staffId })` gives a `StaffSigner` for that member at that hub, and `new StaffClient({ baseUrl, signer })` gives one call per staff route: `me`, `members`, `enrol`, `setRoles`, `addKey`, `revokeMember`, `revokeKey`, `log`, and for the permission `moderate` the queue, `cases`, one case, `readCase`, which the hub records in the staff log, the comment and the story a case names, `caseComment` and `caseStory`, each verified as the case's, the words of a profile's case, `caseProfile`, which nothing signs, its decision, `decide`, the open complaints, `complaints`, and a complaint's decision, `decideComplaint`. Each answers what the generated client answers. `new StaffOpsClient({ baseUrl, signer })`, with the operations service's address (`bins/ws-ops`), signs with the same `StaffSigner` for the hub's audience, which the service verifies, and has `servers` for `GET /ops/servers`.
+`staffKey.staffSigner({ hubRootKey, staffId })` gives a `StaffSigner` for that member at that hub, and `new StaffClient({ baseUrl, signer })` gives one call per staff route: `me`, `members`, `enrol`, `setRoles`, `addKey`, `revokeMember`, `revokeKey`, `log`, and for the permission `moderate` the queue, `cases`, one case, `readCase`, which the hub records in the staff log, the post, the comment and the story a case names, `casePost`, `caseComment` and `caseStory`, each verified as the case's, the words of a profile's case, `caseProfile`, which nothing signs, its decision, `decide`, the open complaints, `complaints`, and a complaint's decision, `decideComplaint`. Each answers what the generated client answers. `new StaffOpsClient({ baseUrl, signer })`, with the operations service's address (`bins/ws-ops`), signs with the same `StaffSigner` for the hub's audience, which the service verifies, and has `servers` for `GET /ops/servers`.
 
-`readPost` reads one post by its id through the public `GET /posts/{post_id}` and verifies it as the author's, given by the caller, pinning the author's root key from the hub's signed statement as `readPostComments` does. It answers `verified`, with the content ids the hub says it delisted, `not_found` (deleted, withheld or never published: the hub answers all three alike), `unverified` or `failed`. The admin app reads the post a case names with it, unsigned, as anyone reads a post.
+`readPost` reads one post by its id through the public `GET /posts/{post_id}` and verifies it as the post of the account it names itself, pinning that account's root key from the hub's signed statement as `readPostComments` does. It answers `verified`, with the content ids the hub says it delisted, `not_found` (deleted, withheld or never published: the hub answers all three alike), `unverified` or `failed`. The admin app reads the post a reported comment stands under with it, unsigned, as anyone reads a post. `casePost` verifies the post a case is about the same way, but only as the post and the author the case names.
 
 The types keep the two kinds of signer apart. A `StaffSigner` is an object with a private field, not a `Signer` function, so `createApiClient` does not take it, and no account call of this package can be made with it. `StaffClient` takes only a `StaffSigner`, which only a `StaffKey` makes, so `Session.signer()` does not reach it, and a `StaffClient` is no `ApiClient`, so it cannot be passed to an account call. One gap stays: an `ApiClient` with an account's signer can still name a `/staff/...` path, since the generated client lists every path. The hub refuses that request with `not_staff`, because the account context never verifies as the staff context.
 

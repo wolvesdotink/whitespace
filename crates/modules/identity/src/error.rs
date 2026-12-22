@@ -46,10 +46,11 @@ pub enum Code {
     KeyInUse,
     /// `revoked`: the device key has a recorded revocation or sign-out.
     Revoked,
-    /// `unknown_account`: no account and no open reservation has this id.
+    /// `unknown_account`: no account and no open reservation has this id,
+    /// or no account has this root key.
     UnknownAccount,
     /// `account_exists`: the account was already created, with another
-    /// first certificate.
+    /// first certificate, or the root key has another account.
     AccountExists,
     /// `terms_not_current`: the request that creates an account does not
     /// accept a text of the terms the hub serves now.
