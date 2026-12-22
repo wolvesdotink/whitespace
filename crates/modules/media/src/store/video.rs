@@ -33,6 +33,9 @@ pub(crate) struct Job {
     claim: String,
 }
 
+/// The columns of a [`Job`], in its order.
+type JobRow = (Vec<u8>, i32, Vec<u8>, i32, String);
+
 /// Takes the job that waits longest of the accounts that have none under way
 /// and none that pauses after a failed try, so one account's files never hold
 /// more than one slot.
@@ -50,7 +53,7 @@ pub(crate) async fn claim(pool: &PgPool) -> Result<Option<Job>, Failure> {
     .bind(MAX_ATTEMPTS)
     .execute(&mut *tx)
     .await?;
-    let row: Option<(Vec<u8>, i32, Vec<u8>, i32, String)> = sqlx::query_as(
+    let row: Option<JobRow> = sqlx::query_as(
         "UPDATE media.video_scans
          SET attempts = attempts + 1, claim = gen_random_uuid(),
              free_at = now() + make_interval(secs => $2)
