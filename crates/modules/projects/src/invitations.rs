@@ -199,7 +199,9 @@ pub(crate) async fn invite(
         return Err(deleted());
     }
 
-    // The join locks nothing for a caller who is not a member.
+    // The join locks nothing for a caller who is not a member. It reads the
+    // role before it waits for the lock, which holds while no route lowers a
+    // role or removes a member: a route that does must read it again here.
     let (caller_role, project_name): (i16, String) = sqlx::query_as(
         "SELECT m.role, p.name FROM projects.members m
          JOIN projects.projects p ON p.id = m.project

@@ -302,7 +302,11 @@ async fn last_owner_in_each_route(pool: sqlx::PgPool) {
     let reply = site.leave(account(3), &org_id).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "second owner leaves");
 
-    // Now account 1 is the last owner.
+    // An owner whose account the hub deleted is none, also before the
+    // erasure has run: it would find no owner and could close the
+    // organisation. So account 1 is the last owner.
+    site.insert_member(&org_id, 4, 3).await;
+    TestStanding::delete_no_outbox(&site.pool, account(4)).await;
     let reply = site
         .set_role(account(1), &org_id, &owner_hex, "admin")
         .await;
@@ -387,23 +391,84 @@ async fn remove_member_permissions(pool: sqlx::PgPool) {
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "absent repeat");
 }
 
-/// A non-member caller gets 204 and the target stays a member.
+/// A stranger gets one answer from each writing route for a real
+/// organisation and for an id that does not exist, without waiting for a
+/// lock that only a real organisation can have, and changes nothing.
 #[sqlx::test]
-async fn remove_by_non_member_tells_nothing(pool: sqlx::PgPool) {
+async fn a_stranger_learns_nothing(pool: sqlx::PgPool) {
     let site = Site::start(pool).await;
     let org_id = site.create_org(1).await;
+    let (bob, stranger) = (account(2), account(50));
+    TestStanding::add(&site.pool, bob).await;
+    TestStanding::add(&site.pool, stranger).await;
+    let (owner, bob) = (hex(account(1).as_bytes()), hex(bob.as_bytes()));
+    let invited = site.invite(account(1), &org_id, &bob, "member").await;
+    let inv = invited.body["id"].as_str().unwrap().to_owned();
+    let nowhere = hex(&[0xaa; 16]);
 
-    let outsider = account(50);
-    TestStanding::add(&site.pool, outsider).await;
-    let target = hex(account(1).as_bytes());
-    let reply = site.remove_member(outsider, &org_id, &target).await;
-    assert_eq!(reply.status, StatusCode::NO_CONTENT);
+    let mut held = site.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM organisations.organisations FOR UPDATE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let ask = async |org: &str, inv: &str| {
+        let replies = async {
+            [
+                site.invite(stranger, org, &bob, "member").await,
+                site.accept(stranger, org, inv).await,
+                site.set_role(stranger, org, &owner, "member").await,
+                site.remove_invitation(stranger, org, inv).await,
+                site.remove_member(stranger, org, &owner).await,
+                site.leave(stranger, org).await,
+            ]
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), replies)
+            .await
+            .expect("a stranger waits for the organisation's lock")
+    };
+    let real = ask(&org_id, &inv).await;
+    let statuses = real.each_ref().map(|reply| reply.status.as_u16());
+    assert_eq!(statuses, [404, 404, 404, 204, 204, 204]);
+    assert_eq!(ask(&org_id, &nowhere).await, real);
+    assert_eq!(ask(&nowhere, &nowhere).await, real);
+    held.rollback().await.unwrap();
     assert_eq!(site.membership_count(account(1)).await, 1);
+    assert_eq!(site.invitation_count().await, 1);
+}
 
-    let reply = site
-        .remove_member(outsider, &hex(&[0xaa; 16]), &target)
-        .await;
-    assert_eq!(reply.status, StatusCode::NO_CONTENT);
+/// An invite that waited for a demotion or a removal of its caller sees it.
+#[sqlx::test]
+async fn an_invite_counts_the_role_after_the_wait(pool: sqlx::PgPool) {
+    let site = Site::start(pool).await;
+    let org_id = site.create_org(1).await;
+    let target = account(9);
+    TestStanding::add(&site.pool, target).await;
+    let target = hex(target.as_bytes());
+    for (change, code) in [
+        (
+            "UPDATE organisations.members SET role = 0 WHERE role = 2",
+            "forbidden",
+        ),
+        (
+            "DELETE FROM organisations.members WHERE role = 2",
+            "not_found",
+        ),
+    ] {
+        site.insert_member(&org_id, 2, 2).await;
+        let mut held = site.pool.begin().await.unwrap();
+        for sql in [
+            "SELECT 1 FROM organisations.organisations FOR UPDATE",
+            change,
+        ] {
+            sqlx::query(sql).execute(&mut *held).await.unwrap();
+        }
+        let (reply, ()) =
+            tokio::join!(site.invite(account(2), &org_id, &target, "member"), async {
+                site.until_waiting(1).await;
+                held.commit().await.unwrap();
+            });
+        assert_eq!(reply.body["code"], code, "{:#}", reply.body);
+    }
 }
 
 /// A member leaves and the repeat converges.

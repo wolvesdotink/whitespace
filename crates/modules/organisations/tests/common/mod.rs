@@ -636,6 +636,26 @@ impl Site {
         .unwrap();
     }
 
+    /// Waits until `count` requests wait for a lock.
+    pub async fn until_waiting(&self, count: i64) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(DISTINCT l.pid) FROM pg_locks l
+                 JOIN pg_stat_activity a ON a.pid = l.pid
+                 WHERE a.datname = current_database() AND NOT l.granted",
+            )
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+            if waiting >= count {
+                return;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "nobody waits");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
     /// `POST /organisations/{org_id}/leave`.
     pub async fn leave(&self, caller: AccountId, org_id: &str) -> Reply {
         self.call(
