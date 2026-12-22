@@ -492,7 +492,7 @@ export function messageOf(problem: Problem): {
     case "search_malformed":
       return { id: "search.error.malformed" };
     case "footprint_unreadable":
-      return { id: Platform.OS === "web" ? "costs.unreadableWeb" : "costs.unreadableApp" };
+      return { id: Platform.OS === "web" ? "footprint.unreadableWeb" : "footprint.unreadableApp" };
     case "storage":
       return { id: "problem.storage" };
     case "unexpected":

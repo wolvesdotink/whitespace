@@ -3,8 +3,8 @@ import {
   averageOverDays,
   calendarDaysBetween,
   formatBytes,
-  formatTranscoding,
 } from "../footprint/format";
+import { parseUsagePage } from "../footprint/store";
 
 const plain = (text: string) => text.replace(/[\u00a0]/g, " ");
 
@@ -30,8 +30,6 @@ describe("averageBytes", () => {
 
 describe("formatBytes", () => {
   it.each([
-    ["en", 0n, "0 bytes"],
-    ["en", 999n, "999 bytes"],
     ["en", 1_000n, "1.0 KB"],
     ["en", 1_500n, "1.5 KB"],
     ["en", 999_999n, "999.9 KB"],
@@ -40,18 +38,33 @@ describe("formatBytes", () => {
     ["en", 999_999_999n, "999.9 MB"],
     ["en", 1_000_000_000n, "1.0 GB"],
     ["en", 2_400_000_000n, "2.4 GB"],
-    ["de", 0n, "0 bytes"],
     ["de", 1_500n, "1,5 KB"],
     ["de", 2_400_000_000n, "2,4 GB"],
   ] as const)("formats %s %s as %s", (locale, bytes, expected) => {
-    expect(plain(formatBytes(locale, bytes))).toBe(expected);
+    const result = formatBytes(locale, bytes);
+    expect(result.formatted).not.toBeNull();
+    expect(plain(result.formatted ?? "")).toBe(expected);
+  });
+
+  it.each([
+    ["en", 0n],
+    ["en", 1n],
+    ["en", 42n],
+    ["en", 999n],
+    ["de", 0n],
+    ["de", 1n],
+  ] as const)("returns the count for %s %s bytes", (locale, bytes) => {
+    const result = formatBytes(locale, bytes);
+    expect(result.formatted).toBeNull();
+    expect(result.unit).toBe("bytes");
+    if (result.unit === "bytes") expect(result.count).toBe(bytes);
   });
 
   it("handles an amount beyond 2^53 without losing a whole unit", () => {
-    const bytes = 2n ** 53n;
+    const bytes = 9_007_199_254_740_993n;
     const result = formatBytes("en", bytes);
-    expect(result).toContain("GB");
-    expect(result).not.toBe("");
+    expect(result.formatted).not.toBeNull();
+    expect(plain(result.formatted ?? "")).toBe("9,007,199.2 GB");
   });
 });
 
@@ -74,8 +87,8 @@ describe("calendarDaysBetween", () => {
 });
 
 describe("averageOverDays", () => {
-  it("divides the sum by the number of calendar days", () => {
-    expect(averageOverDays(3000n, 3)).toBe(1000n);
+  it("divides the sum of byte-seconds by 86400 times the calendar days", () => {
+    expect(averageOverDays(86_400n * 3000n, 3)).toBe(1000n);
   });
 
   it("returns 0 for zero days", () => {
@@ -83,16 +96,37 @@ describe("averageOverDays", () => {
   });
 });
 
-describe("formatTranscoding", () => {
-  it("formats zero", () => {
-    expect(plain(formatTranscoding(0n))).toBe("0 s");
+describe("parseUsagePage", () => {
+  const good = {
+    day: "2026-12-15",
+    stored_byte_seconds: "86400000000000",
+    served_bytes: "52428800",
+    transcode_milliseconds: "0",
+  };
+
+  it("parses a valid page", () => {
+    const result = parseUsagePage({ days: [good], next_before: "2026-12-15" }, null);
+    expect(result.ok).toBe(true);
   });
 
-  it("formats seconds under a minute", () => {
-    expect(plain(formatTranscoding(45_000n))).toBe("45 s");
+  it.each([
+    ["a day that is no calendar day", { ...good, day: "2026-02-31" }],
+    ["a JSON number for stored_byte_seconds", { ...good, stored_byte_seconds: 86400 as never }],
+    ["a JSON number for served_bytes", { ...good, served_bytes: 100 as never }],
+    ["a null stored_byte_seconds", { ...good, stored_byte_seconds: null as never }],
+    ["a non-string day", { ...good, day: 20261215 as never }],
+  ])("refuses %s", (_, bad) => {
+    const result = parseUsagePage({ days: [bad], next_before: null }, null);
+    expect(result).toMatchObject({ ok: false, problem: { kind: "footprint_unreadable" } });
   });
 
-  it("formats minutes and seconds", () => {
-    expect(plain(formatTranscoding(150_000n))).toBe("2 min 30 s");
+  it("refuses a next_before on an empty page", () => {
+    const result = parseUsagePage({ days: [], next_before: "2026-12-15" }, null);
+    expect(result).toMatchObject({ ok: false, problem: { kind: "footprint_unreadable" } });
+  });
+
+  it("refuses a next_before that is not the last day", () => {
+    const result = parseUsagePage({ days: [good], next_before: "2026-12-14" }, null);
+    expect(result).toMatchObject({ ok: false, problem: { kind: "footprint_unreadable" } });
   });
 });

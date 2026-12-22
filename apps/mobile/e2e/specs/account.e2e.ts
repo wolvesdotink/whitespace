@@ -11,6 +11,7 @@ import {
   openApp,
   openProfile,
 } from "../support/app";
+import { expectAccessible } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { stored } from "../support/storage";
@@ -54,5 +55,6 @@ test("creating an account leads through recovery and the profile step to the tab
   await openAccount(page);
   await page.getByRole("button", { name: text("footprint.link") }).click();
   await expect(page.getByRole("heading", { name: text("footprint.title") })).toBeVisible();
+  await expectAccessible(page, "footprint");
   await walkScreen(page, "footprint");
 });

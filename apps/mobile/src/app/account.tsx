@@ -5,7 +5,6 @@ import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
-import { FOOTPRINT_PATH } from "../footprint/routes";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { SessionState } from "../session/controller";
@@ -127,7 +126,7 @@ function SignedInDevice({
         />
         <PillButton
           label={intl.formatMessage({ id: "footprint.link" })}
-          onPress={() => router.push(FOOTPRINT_PATH)}
+          onPress={() => router.push("/footprint")}
           disabled={busy}
         />
       </Panel>

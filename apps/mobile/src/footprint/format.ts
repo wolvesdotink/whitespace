@@ -1,7 +1,9 @@
 // Byte amounts for people: byte-seconds to an average size per day, and
 // bytes to KB, MB or GB with one decimal, by the reader's locale. The
 // amounts are decimal strings that can exceed 2^53, so every step uses
-// BigInt until the final division to one decimal place.
+// BigInt until the final formatting.
+
+import type { MessageId } from "@whitespace/i18n";
 
 const SECONDS_PER_DAY = 86400n;
 
@@ -22,44 +24,56 @@ const UNITS: readonly { threshold: bigint; divisor: bigint; unit: string }[] = [
 ];
 
 /**
- * Whole bytes as "1.2 GB", "340.5 MB", "7.0 KB" or "0 bytes", with one
- * decimal place in the reader's locale. The decimal is the reader's: a
- * comma in German.
+ * Formats a `bigint` of whole units and a single-digit tenths as "1.2" in
+ * the reader's locale: the whole part goes through `Intl.NumberFormat` as a
+ * `bigint`, so grouping is exact at any size, and the tenth takes the
+ * fraction's place. The same approach as `formatMoney` in `costs/format.ts`.
  */
-export function formatBytes(locale: string, bytes: bigint): string {
-  if (bytes === 0n) return formatZero(locale);
+function formatDecimal(locale: string, whole: bigint, tenths: bigint): string {
+  const format = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  const placeholder = whole === 0n ? 0n : whole;
+  return format
+    .formatToParts(placeholder)
+    .map((part) => {
+      if (part.type === "fraction") return String(tenths);
+      if (part.type === "integer" && whole === 0n) return "0";
+      return part.value;
+    })
+    .join("");
+}
+
+/**
+ * Whole bytes as "1.2 GB", "340.5 MB", "7.0 KB", with one decimal place
+ * in the reader's locale. The decimal is the reader's: a comma in German.
+ * An amount under 1,000 bytes returns `null`: the caller shows it through
+ * the translation layer with a plural form.
+ */
+export function formatBytes(
+  locale: string,
+  bytes: bigint,
+): { formatted: string; unit: null } | { formatted: null; unit: "bytes"; count: bigint } {
   for (const { threshold, divisor, unit } of UNITS) {
     if (bytes >= threshold) {
       const whole = bytes / divisor;
       const remainder = bytes % divisor;
       const tenths = (remainder * 10n) / divisor;
-      const decimal = new Intl.NumberFormat(locale, {
-        minimumFractionDigits: 1,
-        maximumFractionDigits: 1,
-      }).format(Number(whole) + Number(tenths) / 10);
-      return `${decimal}\u00a0${unit}`;
+      return { formatted: `${formatDecimal(locale, whole, tenths)}\u00a0${unit}`, unit: null };
     }
   }
-  return formatSmall(locale, bytes);
-}
-
-function formatZero(locale: string): string {
-  return `${new Intl.NumberFormat(locale).format(0)}\u00a0bytes`;
-}
-
-function formatSmall(locale: string, bytes: bigint): string {
-  return `${new Intl.NumberFormat(locale).format(Number(bytes))}\u00a0bytes`;
+  return { formatted: null, unit: "bytes", count: bytes };
 }
 
 /**
- * The average bytes stored over several days: the sum of each day's average
- * divided by the number of calendar days from `firstDay` to `lastDay`
- * inclusive. Days the hub left out between the first and last count as zero,
- * because no metered usage means no storage on those days.
+ * The average bytes stored over several days: the sum of each day's
+ * byte-seconds divided by 86,400 times the number of calendar days. Days
+ * the hub left out between the first and last count as zero.
  */
-export function averageOverDays(sumOfAverages: bigint, calendarDays: number): bigint {
+export function averageOverDays(sumByteSeconds: bigint, calendarDays: number): bigint {
   if (calendarDays <= 0) return 0n;
-  return sumOfAverages / BigInt(calendarDays);
+  return sumByteSeconds / (SECONDS_PER_DAY * BigInt(calendarDays));
 }
 
 /**
@@ -82,14 +96,5 @@ export function calendarDaysBetween(first: string, last: string): number {
   return Math.round(diff / 86_400_000) + 1;
 }
 
-/**
- * Transcoding time as minutes and seconds: "2 min 30 s", or "45 s" under a
- * minute, or "0 s" for zero.
- */
-export function formatTranscoding(ms: bigint): string {
-  const totalSeconds = Number(ms / 1000n);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (minutes > 0) return `${minutes}\u00a0min ${seconds}\u00a0s`;
-  return `${seconds}\u00a0s`;
-}
+/** The message id for bytes with a plural form. */
+export const BYTES_MESSAGE: MessageId = "footprint.bytes";

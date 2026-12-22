@@ -4,60 +4,62 @@ import { Stack } from "expo-router";
 import { act, fireEvent, renderRouter, screen, within } from "expo-router/testing-library";
 import { IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { FootprintScreen } from "../footprint/FootprintScreen";
-import { FootprintStore, type UsagePage, type UsageReader } from "../footprint/store";
+import { type FootprintReader, FootprintScreen } from "../footprint/FootprintScreen";
+import type { UsageDay } from "../footprint/store";
 import type { Problem } from "../session/problems";
+import type { Page } from "../state/pagedList";
 import { PHONE } from "../testing/screens";
 
 const en = MESSAGES.en;
 const de = MESSAGES.de;
 
-type Reply = UsagePage | Problem;
+type Reply = Page<UsageDay> | Problem;
 
 async function renderFootprint(
-  reply: (before: string | null) => Reply | Promise<Reply>,
+  reply: (cursor: string | null) => Reply | Promise<Reply>,
   locale: "en" | "de" = "en",
 ) {
   const seen: (string | null)[] = [];
-  const reader: UsageReader = async (before) => {
-    seen.push(before);
-    const answer = await reply(before);
-    if ("kind" in answer && typeof answer.kind === "string" && answer.kind !== undefined) {
-      if (!("days" in answer)) return { ok: false, problem: answer as Problem };
+  const reader: FootprintReader = async (cursor) => {
+    seen.push(cursor);
+    const answer = await reply(cursor);
+    if ("kind" in answer && typeof answer.kind === "string" && !("items" in answer)) {
+      return { ok: false, problem: answer as Problem };
     }
-    return { ok: true, value: answer as UsagePage };
+    return { ok: true, value: answer as Page<UsageDay> };
   };
-  const store = new FootprintStore(reader);
-  await renderRouter(
-    {
-      _layout: () => <Stack screenOptions={{ headerShown: false }} />,
-      index: () => (
-        <SafeAreaProvider initialMetrics={PHONE}>
-          <IntlProvider locale={locale} messages={MESSAGES[locale]}>
-            <ThemeProvider scheme="light">
-              <FootprintScreen store={store} />
-            </ThemeProvider>
-          </IntlProvider>
-        </SafeAreaProvider>
-      ),
-    },
-    { initialUrl: "/" },
-  );
-  return { seen, store };
+  await act(async () => {
+    renderRouter(
+      {
+        _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+        index: () => (
+          <SafeAreaProvider initialMetrics={PHONE}>
+            <IntlProvider locale={locale} messages={MESSAGES[locale]}>
+              <ThemeProvider scheme="light">
+                <FootprintScreen read={reader} />
+              </ThemeProvider>
+            </IntlProvider>
+          </SafeAreaProvider>
+        ),
+      },
+      { initialUrl: "/" },
+    );
+  });
+  return { seen };
 }
 
 function usagePage(
-  days: { day: string; stored: string; served: string; transcoding?: string }[],
+  days: { day: string; stored: string; served: string }[],
   next: string | null = null,
-): UsagePage {
+): Page<UsageDay> {
   return {
-    days: days.map((d) => ({
+    items: days.map((d) => ({
+      id: d.day,
       day: d.day,
       storedByteSeconds: BigInt(d.stored),
       servedBytes: BigInt(d.served),
-      transcodeMilliseconds: BigInt(d.transcoding ?? "0"),
     })),
-    next,
+    nextCursor: next,
   };
 }
 
@@ -67,31 +69,39 @@ const DECEMBER_15 = {
   served: "52428800",
 };
 
-const DECEMBER_14 = {
-  day: "2026-12-14",
+const DECEMBER_10 = {
+  day: "2026-12-10",
   stored: String(86_400n * 500_000_000n),
   served: "10000000",
 };
 
 describe("the footprint screen", () => {
-  it("shows the days and the sum", async () => {
-    await renderFootprint(() => usagePage([DECEMBER_15, DECEMBER_14]));
-    await screen.findByTestId("footprint");
-    expect(screen.getByText(en["footprint.title"])).toBeTruthy();
-    const day15 = screen.getByTestId("footprint-day-2026-12-15");
-    expect(within(day15).getByText(/1\.0 GB/)).toBeTruthy();
-    expect(within(day15).getByText(/52\.4 MB/)).toBeTruthy();
-    const day14 = screen.getByTestId("footprint-day-2026-12-14");
-    expect(within(day14).getByText(/500\.0 MB/)).toBeTruthy();
+  it("shows the days with the sum's exact range and numbers", async () => {
+    await renderFootprint(() => usagePage([DECEMBER_15, DECEMBER_10]));
+    const day15 = await screen.findByTestId("footprint-day-2026-12-15");
+    expect(within(day15).getByText(/1\.0.GB/)).toBeTruthy();
+    expect(within(day15).getByText(/52\.4.MB/)).toBeTruthy();
+    const day10 = screen.getByTestId("footprint-day-2026-12-10");
+    expect(within(day10).getByText(/500\.0.MB/)).toBeTruthy();
     const summary = screen.getByTestId("footprint-summary");
-    expect(summary).toBeTruthy();
+    expect(within(summary).getByText(/December 10, 2026 to December 15, 2026/)).toBeTruthy();
+    expect(within(summary).getByText(/Average storage:/)).toBeTruthy();
+    expect(within(summary).getByText(/Total served:/)).toBeTruthy();
   });
 
-  it("shows the empty state", async () => {
+  it("shows a single-date heading when only one day is loaded", async () => {
+    await renderFootprint(() => usagePage([DECEMBER_15]));
+    await screen.findByTestId("footprint-day-2026-12-15");
+    const summary = screen.getByTestId("footprint-summary");
+    expect(within(summary).getByText(/December 15, 2026/)).toBeTruthy();
+    expect(within(summary).queryByText(/ to /)).toBeNull();
+  });
+
+  it("shows the empty state with the explaining paragraph", async () => {
     await renderFootprint(() => usagePage([]));
-    await screen.findByTestId("footprint");
-    expect(screen.getByText(en["footprint.empty"])).toBeTruthy();
+    expect(await screen.findByText(en["footprint.empty"])).toBeTruthy();
     expect(screen.queryByTestId("footprint-summary")).toBeNull();
+    expect(screen.getByText(en["footprint.explain"])).toBeTruthy();
   });
 
   it("shows a failure with Try again", async () => {
@@ -101,8 +111,7 @@ describe("the footprint screen", () => {
       if (calls === 1) return { kind: "unexpected" } as Problem;
       return usagePage([DECEMBER_15]);
     });
-    await screen.findByTestId("footprint");
-    const tryAgain = screen.getByText(en["common.tryAgain"]);
+    const tryAgain = await screen.findByText(en["common.tryAgain"]);
     expect(tryAgain).toBeTruthy();
     await act(async () => {
       fireEvent.press(tryAgain);
@@ -110,31 +119,40 @@ describe("the footprint screen", () => {
     await screen.findByTestId("footprint-day-2026-12-15");
   });
 
-  it("loads more days and updates the sum", async () => {
-    await renderFootprint((before) => {
-      if (before === null) {
+  it("loads more days, updates the sum's range and numbers", async () => {
+    await renderFootprint((cursor) => {
+      if (cursor === null) {
         return usagePage([DECEMBER_15], "2026-12-15");
       }
-      return usagePage([DECEMBER_14]);
+      return usagePage([DECEMBER_10]);
     });
     await screen.findByTestId("footprint-day-2026-12-15");
+    const summary = screen.getByTestId("footprint-summary");
+    expect(within(summary).getByText(/December 15, 2026/)).toBeTruthy();
+    expect(within(summary).queryByText(/December 10/)).toBeNull();
     const more = screen.getByText(en["footprint.more"]);
-    expect(more).toBeTruthy();
     await act(async () => {
       fireEvent.press(more);
     });
-    await screen.findByTestId("footprint-day-2026-12-14");
-    expect(screen.getByTestId("footprint-summary")).toBeTruthy();
+    await screen.findByTestId("footprint-day-2026-12-10");
+    expect(
+      within(screen.getByTestId("footprint-summary")).getByText(
+        /December 10, 2026 to December 15, 2026/,
+      ),
+    ).toBeTruthy();
   });
 
-  it("does not show the screen when signed out", async () => {
+  it("wraps day rows in a list", async () => {
     await renderFootprint(() => usagePage([DECEMBER_15]));
-    await screen.findByTestId("footprint");
+    await screen.findByTestId("footprint-day-2026-12-15");
+    const list = screen.getByTestId("footprint-days");
+    expect(list).toBeTruthy();
+    expect(list.props.role).toBe("list");
   });
 
   it("shows in German", async () => {
-    await renderFootprint(() => usagePage([DECEMBER_15, DECEMBER_14]), "de");
-    await screen.findByTestId("footprint");
+    await renderFootprint(() => usagePage([DECEMBER_15, DECEMBER_10]), "de");
+    await screen.findByTestId("footprint-day-2026-12-15");
     expect(screen.getByText(de["footprint.title"])).toBeTruthy();
   });
 });

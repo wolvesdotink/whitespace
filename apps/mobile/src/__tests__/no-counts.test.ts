@@ -177,6 +177,7 @@ const OWNER_SLOTS = new Set([
   "readPeople",
   "removeFollower",
   "readLikers",
+  "readUsage",
 ]);
 
 /**
@@ -370,6 +371,61 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     name: "total",
     reason:
       "How many photos of the post being sent are uploaded, shown to its author while it sends.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "readUsage",
+    reason: "Signs GET /costs/usage, which answers only the caller's own usage.",
+  },
+  {
+    file: "apps/mobile/src/footprint/store.ts",
+    name: "stored_byte_seconds",
+    reason: "Reads the owner's stored byte-seconds from the hub's answer.",
+  },
+  {
+    file: "apps/mobile/src/footprint/store.ts",
+    name: "storedByteSeconds",
+    reason: "Holds the owner's stored byte-seconds for the footprint screen.",
+  },
+  {
+    file: "apps/mobile/src/footprint/store.ts",
+    name: "served_bytes",
+    reason: "Reads the owner's served bytes from the hub's answer.",
+  },
+  {
+    file: "apps/mobile/src/footprint/store.ts",
+    name: "servedBytes",
+    reason: "Holds the owner's served bytes for the footprint screen.",
+  },
+  {
+    file: "apps/mobile/src/footprint/FootprintScreen.tsx",
+    name: "storedByteSeconds",
+    reason: "The footprint screen reads the owner's stored byte-seconds to format and show them.",
+  },
+  {
+    file: "apps/mobile/src/footprint/FootprintScreen.tsx",
+    name: "servedBytes",
+    reason: "The footprint screen reads the owner's served bytes to format and show them.",
+  },
+  {
+    file: "apps/mobile/src/app/footprint.tsx",
+    name: "readUsage",
+    reason: "The footprint route calls the signed read of the owner's usage.",
+  },
+  {
+    file: "apps/mobile/src/testing/memoryApi.ts",
+    name: "readUsage",
+    reason: "The test double serves the owner's usage for footprint tests.",
+  },
+  {
+    file: "apps/mobile/src/footprint/format.ts",
+    name: "count",
+    reason: "The byte count returned for the translation layer's plural form.",
+  },
+  {
+    file: "apps/mobile/src/footprint/FootprintScreen.tsx",
+    name: "count",
+    reason: "The ICU message's plural variable for the owner's byte amount.",
   },
 ];
 
