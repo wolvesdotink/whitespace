@@ -4793,6 +4793,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls-pki-types",
+ "serde",
  "serde_json",
  "thiserror",
  "tokio",

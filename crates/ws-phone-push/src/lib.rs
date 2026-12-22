@@ -1,5 +1,6 @@
-//! Wakes the phone app through the push service of its platform: so far
-//! [`ApplePush`], a [`PushProvider`](ws_core::PushProvider) for iPhones.
+//! Wakes the phone app through the push service of its platform:
+//! [`ApplePush`] and [`GooglePush`], each a
+//! [`PushProvider`](ws_core::PushProvider).
 //!
 //! A closed app shows nothing by itself, so each push asks the phone to
 //! show a text. The hub sends only the names of two texts of the app, the
@@ -30,6 +31,7 @@
 )]
 
 mod apple;
+mod google;
 #[cfg(test)]
 mod tests;
 
@@ -40,10 +42,12 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use rustls_pki_types::PrivatePkcs8KeyDer;
 use rustls_pki_types::pem::PemObject;
 use serde_json::Value;
+use tracing::error;
 use ws_core::PushError;
 use zeroize::Zeroizing;
 
 pub use apple::ApplePush;
+pub use google::GooglePush;
 
 /// The names of the app's two texts, which its translations define.
 const TITLE_KEY: &str = "push_title";
@@ -60,8 +64,8 @@ const COLLAPSE: &str = "wake";
 /// gives it.
 const PUSH_TIME: Duration = Duration::from_secs(20);
 
-/// The most of an answer that is read: an error is one short word.
-const MAX_ANSWER: usize = 4096;
+/// The most of an answer that is read: one holds an access token.
+const MAX_ANSWER: usize = 16 * 1024;
 
 /// A setting a sender cannot use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,10 +80,28 @@ fn failed(why: impl Into<String>) -> PushError {
     PushError(why.into())
 }
 
-/// The private key in a PEM file that a setting holds in base64.
-fn private_key(setting: &str) -> Option<PrivatePkcs8KeyDer<'static>> {
-    let file = Zeroizing::new(STANDARD.decode(setting).ok()?);
-    PrivatePkcs8KeyDer::from_pem_slice(&file).ok()
+/// The error for an answer that keeps the target, with its `word` if that
+/// is `known`. What may come from the settings is logged for the operator.
+fn refusal(service: &str, status: u16, word: Option<&str>, known: &[&str]) -> PushError {
+    let reason = word.filter(|word| known.contains(word));
+    let reason = reason.unwrap_or("no known reason");
+    if (400..500).contains(&status) && status != 429 {
+        error!(
+            service,
+            status, reason, "a push service refuses this hub's settings, or one phone's address"
+        );
+    }
+    failed(format!("status {status}, {reason}"))
+}
+
+/// The private key in a PEM file.
+fn private_key(file: &[u8]) -> Option<PrivatePkcs8KeyDer<'static>> {
+    PrivatePkcs8KeyDer::from_pem_slice(file).ok()
+}
+
+/// The key file that a setting holds in base64.
+fn key_file(setting: &str) -> Option<Zeroizing<Vec<u8>>> {
+    STANDARD.decode(setting).ok().map(Zeroizing::new)
 }
 
 /// Seconds since the Unix epoch.
