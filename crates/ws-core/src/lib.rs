@@ -43,6 +43,12 @@
 //!   named after it and migrates it independently of the others.
 //! - [`CommentReviewer`]: how the comments module asks a reviewer about
 //!   the manner of a comment, which the binaries hand it.
+//! - [`PaymentProvider`]: the payment provider behind which Stripe
+//!   Connect or another provider stands.
+//! - [`CommissionRate`]: the current commission rate in basis points.
+//!   [`FixedRate`]: holds it at a fixed value for the first quarters.
+//! - [`PaymentCosts`]: what the costs module reads from the payments
+//!   module. [`NoPayments`]: the stand-in for a hub without one.
 //! - [`Task`]: a loop a module runs in the worker beside the dispatcher.
 //! - [`UsageRecorded`]: how a source of cost, such as the hub's storage
 //!   provider, reports usage to the costs module without depending on it.
@@ -116,6 +122,7 @@
 )]
 
 mod auth;
+mod commission;
 mod dispatch;
 mod erasure;
 mod error;
@@ -125,7 +132,9 @@ mod limit;
 mod migrate;
 mod moderation;
 mod module;
+pub mod money;
 mod name;
+mod payment;
 mod posts;
 mod problem;
 mod record_signer;
@@ -178,6 +187,17 @@ pub use task::{Task, TaskExit};
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,
     format_day, parse_amount, parse_day,
+};
+
+pub use commission::{CommissionRate, FixedRate, MonthlyCosts, NoPayments, PaymentCosts};
+pub use money::{
+    BalanceTransactionId, BasisPoints, ChargeId, CheckoutId, ConnectedAccountId, Currency,
+    DisputeId, Money, PayoutId, ProviderError, RefundId, TransferId, TransferReversalId,
+};
+pub use payment::{
+    AccountStatus, Charge, Checkout, ConnectedAccount, CreateCheckout, CreateTransfer, Dispute,
+    DisputeStatus, PaymentProvider, Payout, PayoutStatus, ProviderFuture, Refund, Transfer,
+    TransferReversal, WebhookEvent,
 };
 
 /// Re-exported so modules can name the cancellation type that
