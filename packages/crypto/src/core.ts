@@ -457,26 +457,19 @@ function signedStory(made: wasm.SignedStory): SignedStory {
 
 function verifiedStory(module: Module, made: wasm.VerifiedStory): VerifiedStory {
   try {
-    // The wasm module exposes `kind`, the image fields and `text` as
-    // getters added in this change. The generated type file lags behind
-    // until the module is rebuilt, so the access goes through a plain
-    // record. After the rebuild, the generated types include every getter
-    // and these casts can go.
-    // @ts-expect-error generated wasm type lags behind the rebuilt module
-    const w: Record<string, unknown> = made;
     let content: VerifiedStoryContent;
-    if (w["kind"] === "image") {
-      const mediaTypeCode = w["imageMediaType"] as number | undefined;
+    if (made.kind === "image") {
+      const mediaTypeCode = made.imageMediaType;
       content = Object.freeze({
         kind: "image" as const,
-        manifestIdText: (w["manifestIdText"] as string | undefined) ?? "",
-        imageOriginal: (w["imageOriginal"] as string | undefined) ?? "",
-        aspectRatio: (w["aspectRatio"] as number | undefined) ?? 4,
-        altText: (w["altText"] as string | undefined) ?? null,
-        imageSize: (w["imageSize"] as number | undefined) ?? 0,
+        manifestIdText: made.manifestIdText ?? "",
+        imageOriginal: made.imageOriginal ?? "",
+        aspectRatio: made.aspectRatio ?? 4,
+        altText: made.altText ?? null,
+        imageSize: made.imageSize ?? 0,
         imageMediaType:
           mediaTypeCode === undefined ? null : (module.mediaTypeMime(mediaTypeCode) ?? null),
-        imageLocations: Object.freeze([...((w["imageLocations"] as string[] | undefined) ?? [])]),
+        imageLocations: Object.freeze([...made.imageLocations]),
       });
     } else {
       content = Object.freeze({ kind: "text" as const, text: made.text });
@@ -968,11 +961,7 @@ export class Session {
   ): SignedManifest {
     const time = unixSeconds(createdAt);
     const id = plainCopy(provider);
-    // The generated wasm type lags behind the rebuilt module; the method
-    // exists at runtime after the wasm rebuild. The @ts-expect-error
-    // comments go once the generated types include the new methods.
     return withDraft(this.#module, draft, (made) =>
-      // @ts-expect-error signStoryManifest is added in this change
       signedManifest(call(() => this.#session.signStoryManifest(made, id, time))),
     );
   }
@@ -997,7 +986,6 @@ export class Session {
     const paid = options.paidPartnership ?? false;
     const made = moduleDraft(this.#module, draft);
     return signedStory(
-      // @ts-expect-error signImageStory is added in this change
       call(() => this.#session.signImageStory(made, bytes, language, paid, time)),
     );
   }
@@ -1173,18 +1161,15 @@ export class ViewerState {
   verifyStory(input: StoryToVerify): VerifiedStory {
     const now = this.#now();
     const manifest = input.manifest === undefined ? undefined : plainCopy(input.manifest);
-    const verifyFn = (this.#state as unknown as {
-      verifyStory(
-        record: Uint8Array,
-        story: Uint8Array,
-        manifest: Uint8Array | undefined,
-        standings: Uint8Array[],
-        requestedAccount: Uint8Array,
-        systemTime: number,
-      ): wasm.VerifiedStory;
-    }).verifyStory.bind(this.#state);
     const made = call(() =>
-      verifyFn(input.record, input.story, manifest, [...input.standings], input.requestedAccount, now),
+      this.#state.verifyStory(
+        input.record,
+        input.story,
+        manifest,
+        [...input.standings],
+        input.requestedAccount,
+        now,
+      ),
     );
     return verifiedStory(this.#module, made);
   }
