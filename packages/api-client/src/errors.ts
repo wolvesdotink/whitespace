@@ -660,6 +660,7 @@ export const moderationProblemCodes = [
   "cannot_publish",
   "story_not_found",
   "profile_not_found",
+  "report_not_found",
 ] as const;
 
 /**

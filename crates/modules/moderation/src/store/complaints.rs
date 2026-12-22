@@ -74,7 +74,7 @@ pub(crate) async fn complain(
     explanation: &str,
 ) -> Result<Written<Lodged>, Failure> {
     let mut tx = begin(pool).await?;
-    lock_active(&mut tx, standing, complainant, &[]).await?;
+    lock_active(&mut tx, standing, Some(complainant), &[]).await?;
     let (party, id, sql) = match contested {
         Contested::Case(case_id) => (
             Party::Author,

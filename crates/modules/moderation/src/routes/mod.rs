@@ -1,8 +1,9 @@
 //! The HTTP routes of the moderation module: the report route, which an
-//! account signs, and the staff routes under `/moderation`, which require
-//! the permission `moderate`.
+//! account signs, those for a report without an account, and the staff
+//! routes under `/moderation`, which require the permission `moderate`.
 
 mod bodies;
+mod open;
 mod parse;
 mod people;
 mod staff;
@@ -28,7 +29,8 @@ pub use bodies::{
     ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
     Contact, ContentRef, DecisionView, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision,
     NewRemoval, NewReport, OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList,
-    OwnStoryReport, ReplacingRemoval, ReportReceived, ReportView, Statement, StatementList,
+    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement,
+    StatementList,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 
@@ -37,10 +39,20 @@ pub use parse::EXPLANATION_MAX_CHARS;
 /// flood the queue; the staff routes are `staff`, spent against the
 /// client address as every staff route; the author's statements and the
 /// reporter's reports are `account_read`, as every signed read of the
-/// caller's own records.
+/// caller's own records. A report without an account is `open_report`, spent
+/// against the client address; the read by its code is `post_read`, as
+/// other unsigned reads by an id.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::Report, routes!(people::post_report)))
+        .routes(limited(
+            LimitClass::OpenReport,
+            routes!(open::post_open_report),
+        ))
+        .routes(limited(
+            LimitClass::PostRead,
+            routes!(open::read_open_report),
+        ))
         .routes(limited(LimitClass::Report, routes!(people::post_appeal)))
         .routes(limited(LimitClass::Staff, routes!(staff::list_cases)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case)))
@@ -96,6 +108,16 @@ fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
 
 fn staff_log(state: &AppState) -> Result<&dyn StaffLog, Failure> {
     wired(state.staff_log(), "the app has no staff log")
+}
+
+fn reporting(state: &AppState) -> Result<store::Reporting<'_>, Failure> {
+    Ok(store::Reporting {
+        posts: posts(state)?,
+        comments: comments(state)?,
+        stories: stories(state)?,
+        profiles: profiles(state)?,
+        standing: standing(state)?,
+    })
 }
 
 fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {

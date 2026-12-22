@@ -35,6 +35,8 @@ The answer, 201 for a new report and 200 when the account reported this content 
 
 Section 7 gives what became of the report.
 
+A person without an account sends the same body to `POST /moderation/open-reports`, see section 1.2.
+
 | Code | Status | When |
 |---|---|---|
 | `malformed` | 400 | The body is not JSON of this shape, has another member, names an unknown category or ground, names no content or more than one, or an id does not parse |
@@ -61,6 +63,27 @@ The writer of a comment in `held` or `rephrase` state appeals the reviewer's ver
 | `comment_not_found` | 404 | The caller has no held or rephrase comment of this id, or any other state |
 | `account_deleted` | 410 | The hub deleted the caller's account |
 
+### 1.2 Reporting without an account
+
+`POST /moderation/open-reports`, not signed: the body of section 1 by the same rules, with one member more, which `POST /moderation/reports` refuses as `malformed`:
+
+```json
+{"post_id": "01a4...9e", "category": "hate", "ground": "guideline",
+ "explanation": "Mocks a group.", "request_id": "6b1e...f2"}
+```
+
+- `request_id` is 64 lowercase hex digits: 32 bytes the client draws for this report from a cryptographically secure random source. The client MUST keep it secret, MUST send it again with a repeat after a lost answer, and MUST NOT use it for another report.
+
+The answer, 201 for a new report and 200 when the hub took a report with this `request_id` before (that report, unchanged, whatever the new body says and whatever became of the content):
+
+```json
+{"report_id": "3f0c...a1", "received_at": 1767225600, "code": "c07d...5b"}
+```
+
+`code` is 32 lowercase hex digits: the first 16 bytes of the BLAKE3 key derivation with the context `whitespace/moderation/v1/report-code` over the 32 bytes. The hub stores the code's BLAKE3 digest and nothing else of it, so nobody can give it again. A client MUST take the code from the answer and not derive it: the answer is what says that the hub took the report. It MUST tell the person to keep the code, and that no email comes. The refusals are those of section 1 but `account_deleted`, and `malformed` also when `request_id` is missing or does not parse.
+
+`POST /moderation/open-reports/state`, not signed, with `{"code": "c07d...5b"}` reads what became of the report: the answer of section 7 with this one report in the list of its kind, and `next_cursor` null. `complaint` stays `possible`: the hub takes no complaint with a code yet, so a client points the person to the operator's contact page. `report_not_found` (404) says that no report has this code, `malformed` (400) that the body or the code does not parse. Both routes take a secret in the body, so that no address or log holds it.
+
 ## 2. The queue
 
 `GET /moderation/cases`, with the optional query `cursor`, the `next_cursor` of the page before. Open cases, 50 a page, those with an `illegal` report first, then oldest first:
@@ -81,7 +104,7 @@ A case of a comment names the comment's writer as `author`, the post it stands u
 
 ## 3. One case
 
-`GET /moderation/cases/{case_id}`. The reports in the order received; `contact` is null but for an `illegal` report outside `child_sexual_abuse`. No answer names a reporter's or a complainant's account.
+`GET /moderation/cases/{case_id}`. The reports in the order received; `contact` is null but for an `illegal` report outside `child_sexual_abuse`; `without_account` says whether the report came by section 1.2. No answer names a reporter's or a complainant's account.
 
 ```json
 {"case_id": "9a3e...0c",
@@ -89,7 +112,8 @@ A case of a comment names the comment's writer as `author`, the post it stands u
  "started_by": "report", "state": "open", "opened_at": 1767225600,
  "reports": [{"report_id": "3f0c...a1", "received_at": 1767225600, "category": "hate",
               "ground": "illegal", "explanation": "Calls for violence against a group.",
-              "contact": {"name": "A. Reporter", "email": "reporter@example.org"}}],
+              "contact": {"name": "A. Reporter", "email": "reporter@example.org"},
+              "without_account": false}],
  "decision": null, "complaints": []}
 ```
 

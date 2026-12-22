@@ -23,7 +23,7 @@
 //!
 //! | Transaction | Locks |
 //! |---|---|
-//! | [`report`] | 1; 2 the reporter and the author of the post or the story, and for a comment its writer, or the profile's account; 3 for a profile; 5 the open case, by opening or finding it |
+//! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account; 3 for a profile; 5 the open case, by opening or finding it |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
 //! | [`decide`] a report's case | for a removal 1 or 3, and 4 when it delists; 5; 6; 8 |
 //! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 8 |
@@ -89,7 +89,9 @@ pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, complain, decide_complaint, open_complaints,
 };
 pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, decide};
-pub(crate) use own::{OwnDecision, Statement, TimePosition, Verdict, own_reports, statements};
+pub(crate) use own::{
+    OwnDecision, OwnReport, Statement, TimePosition, Verdict, own_reports, statements,
+};
 pub(crate) use reports::{Report, Reported, Reporting, report};
 
 /// A report the hub holds: its id and when the hub received it.
@@ -97,6 +99,33 @@ pub(crate) use reports::{Report, Reported, Reporting, report};
 pub(crate) struct Received {
     pub(crate) report_id: [u8; 16],
     pub(crate) received_at: i64,
+}
+
+/// Who reports, and reads what became of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Person {
+    /// A signed-in account.
+    Account(AccountId),
+    /// Somebody without an account, by the digest of the code that stands
+    /// for their one report.
+    Code([u8; 32]),
+}
+
+impl Person {
+    fn account(&self) -> Option<&AccountId> {
+        match self {
+            Self::Account(account) => Some(account),
+            Self::Code(_) => None,
+        }
+    }
+
+    /// What the columns for the account and for the code's digest hold.
+    fn columns(&self) -> (Option<&[u8]>, Option<&[u8]>) {
+        match self {
+            Self::Account(account) => (Some(account.as_bytes()), None),
+            Self::Code(digest) => (None, Some(digest)),
+        }
+    }
 }
 
 /// What a write did: a report, or a decision.
@@ -129,25 +158,27 @@ async fn db_now(conn: &mut PgConnection) -> Result<i64, Failure> {
     )
 }
 
-/// Takes the standing of `account` and of `others` shared, and refuses a
-/// deleted `account`, so an account deletion waits for the write or the
+/// Takes the standing of `account`, if there is one, and of `others` shared,
+/// and refuses a deleted `account`, so an account deletion waits for the write or the
 /// write sees the deletion. Returns whether one of `others` was deleted.
 async fn lock_active(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
-    account: &AccountId,
+    account: Option<&AccountId>,
     others: &[AccountId],
 ) -> Result<bool, Failure> {
-    let accounts = [std::slice::from_ref(account), others].concat();
+    let accounts: Vec<_> = account.into_iter().chain(others).copied().collect();
     let standings = standing.lock_standing(conn, &accounts).await?;
-    match standings.split_first() {
-        Some((Standing::Deleted, _)) => Err(Failure::refuse(
+    let (own, others) = standings
+        .split_at_checked(usize::from(account.is_some()))
+        .ok_or(Failure::Internal("no standing for the account"))?;
+    if own.contains(&Standing::Deleted) {
+        return Err(Failure::refuse(
             Code::AccountDeleted,
             "The hub deleted this account.",
-        )),
-        Some((_, others)) => Ok(others.contains(&Standing::Deleted)),
-        None => Err(Failure::Internal("no standing for the account")),
+        ));
     }
+    Ok(others.contains(&Standing::Deleted))
 }
 
 /// `author` with their standing locked shared until the commit, or `None`

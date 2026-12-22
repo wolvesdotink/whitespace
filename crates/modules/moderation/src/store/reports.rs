@@ -6,7 +6,9 @@ use ws_core::{
 };
 use ws_protocol::{AccountId, ContentId};
 
-use super::{Content, Named, Received, Written, begin, db_now, lock_active, random_id, received};
+use super::{
+    Content, Named, Person, Received, Written, begin, db_now, lock_active, random_id, received,
+};
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Ground};
 
@@ -43,20 +45,33 @@ pub(crate) struct Report {
 /// or joins its open one, and stores the report, or finds the reporter's
 /// earlier report in that case. A comment others cannot see under the post
 /// is refused as one that does not exist, and so are a story that is not
-/// live and a profile that a decision withholds.
+/// live and a profile that a decision withholds. A code stands for one
+/// report for good: a repeat finds it whatever became of its content.
 pub(crate) async fn report(
     pool: &PgPool,
     with: Reporting<'_>,
-    reporter: &AccountId,
+    reporter: &Person,
     report: &Report,
 ) -> Result<Written<Received>, Failure> {
     let mut tx = begin(pool).await?;
+    let (account, digest) = reporter.columns();
+    if digest.is_some() {
+        let first: Option<(Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT report_id, received_at FROM moderation.reports WHERE code_digest = $1",
+        )
+        .bind(digest)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(first) = first {
+            return Ok(Written::Existing(received(first)?));
+        }
+    }
     let content = match report.named {
         Reported::Post(post_id) => {
             let Some(author) = with.posts.lock_post(&mut tx, &post_id).await? else {
                 return Err(post_not_found());
             };
-            if lock_active(&mut tx, with.standing, reporter, &[author]).await? {
+            if lock_active(&mut tx, with.standing, reporter.account(), &[author]).await? {
                 return Err(post_not_found());
             }
             Content {
@@ -68,7 +83,7 @@ pub(crate) async fn report(
             let Some(author) = with.stories.lock_live(&mut tx, &story_id).await? else {
                 return Err(story_not_found());
             };
-            if lock_active(&mut tx, with.standing, reporter, &[author]).await? {
+            if lock_active(&mut tx, with.standing, reporter.account(), &[author]).await? {
                 return Err(story_not_found());
             }
             Content {
@@ -77,7 +92,7 @@ pub(crate) async fn report(
             }
         }
         Reported::Profile(account) => {
-            if lock_active(&mut tx, with.standing, reporter, &[account]).await? {
+            if lock_active(&mut tx, with.standing, reporter.account(), &[account]).await? {
                 return Err(profile_not_found());
             }
             let Some(words) = with.profiles.lock_shown(&mut tx, &account).await? else {
@@ -106,7 +121,7 @@ pub(crate) async fn report(
                 .await?
                 .ok_or_else(comment_not_visible)?;
             let others = [comment.writer, post_author];
-            if lock_active(&mut tx, with.standing, reporter, &others).await? {
+            if lock_active(&mut tx, with.standing, reporter.account(), &others).await? {
                 return Err(comment_not_visible());
             }
             Content {
@@ -158,38 +173,40 @@ pub(crate) async fn report(
     let (name, email) = report.contact.clone().unzip();
     let inserted: Option<(Vec<u8>, i64)> = sqlx::query_as(
         "INSERT INTO moderation.reports
-             (report_id, case_id, reporter, received_at, category, ground, explanation, name, email)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         ON CONFLICT (case_id, reporter) DO NOTHING
+             (report_id, case_id, reporter, received_at, category, ground, explanation, name, email,
+              code_digest)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT DO NOTHING
          RETURNING report_id, received_at",
     )
     .bind(&random_id()?[..])
     .bind(&case_id)
-    .bind(&reporter.as_bytes()[..])
+    .bind(account)
     .bind(now)
     .bind(report.category.as_str())
     .bind(report.ground.as_str())
     .bind(&report.explanation)
     .bind(name)
     .bind(email)
+    .bind(digest)
     .fetch_optional(&mut *tx)
     .await?;
-    let outcome = match inserted {
-        Some(row) => Written::New(received(row)?),
-        None => {
-            let row: (Vec<u8>, i64) = sqlx::query_as(
-                "SELECT report_id, received_at FROM moderation.reports
-                 WHERE case_id = $1 AND reporter = $2",
-            )
-            .bind(&case_id)
-            .bind(&reporter.as_bytes()[..])
-            .fetch_one(&mut *tx)
-            .await?;
-            Written::Existing(received(row)?)
-        }
-    };
-    tx.commit().await?;
-    Ok(outcome)
+    if let Some(row) = inserted {
+        tx.commit().await?;
+        return Ok(Written::New(received(row)?));
+    }
+    // Not committed: a repeat of a code that raced its first report may have
+    // opened a case for other content.
+    let first: (Vec<u8>, i64) = sqlx::query_as(
+        "SELECT report_id, received_at FROM moderation.reports
+         WHERE (case_id = $1 AND reporter = $2) OR code_digest = $3",
+    )
+    .bind(&case_id)
+    .bind(account)
+    .bind(digest)
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(Written::Existing(received(first)?))
 }
 
 fn post_not_found() -> Failure {
