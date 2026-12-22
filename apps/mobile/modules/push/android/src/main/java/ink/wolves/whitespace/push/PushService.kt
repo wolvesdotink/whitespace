@@ -16,19 +16,21 @@ class PushService : FirebaseMessagingService() {
 
   /** Firebase shows the notification itself, but not while the app is in front. */
   override fun onMessageReceived(message: RemoteMessage) {
-    if (message.notification != null) show(this)
+    if (message.notification != null) show(this, message.messageId)
   }
 }
 
-/** The channel the manifest names, and the extra that Firebase puts on a press. */
+/** The channel the manifest names, and the extra with the message's id that Firebase puts on a press. */
 internal const val CHANNEL = "account"
 internal const val PRESS = "google.message_id"
 
 /** The same notification as the one Firebase makes of the hub's push. */
-private fun show(context: Context) {
+private fun show(context: Context, id: String?) {
   val open = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
-  open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra(PRESS, CHANNEL)
-  val press = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE)
+  open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra(PRESS, id)
+  val press = PendingIntent.getActivity(
+    context, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+  )
   val notification = NotificationCompat.Builder(context, CHANNEL)
     .setSmallIcon(R.drawable.push)
     .setContentTitle(context.getString(R.string.push_title))

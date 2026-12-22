@@ -2,7 +2,6 @@ package ink.wolves.whitespace.push
 
 import android.Manifest.permission.POST_NOTIFICATIONS
 import android.content.Context
-import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationManagerCompat
@@ -25,8 +24,6 @@ import java.lang.ref.WeakReference
  */
 class PushModule : Module() {
   private val waiting = mutableListOf<Promise>()
-
-  @Volatile private var pressed = false
 
   override fun definition() = ModuleDefinition {
     Name("WhitespacePush")
@@ -79,15 +76,7 @@ class PushModule : Module() {
         .addOnFailureListener { promise.reject(CodedException(it.message, it)) }
     }
 
-    OnNewIntent { intent ->
-      if (isPress(intent)) sendEvent("pressed")
-    }
-
-    // The press that started the app stands in the activity's intent.
-    Function("takePress") {
-      isPress(appContext.currentActivity?.intent)
-      pressed.also { pressed = false }
-    }
+    Function("takePress") { pressed.also { pressed = false } }
   }
 
   /** Called on Firebase's thread. */
@@ -119,20 +108,18 @@ class PushModule : Module() {
     manager.getNotificationChannelCompat(CHANNEL)?.importance !=
     NotificationManagerCompat.IMPORTANCE_NONE
 
-  /** Remembers a press on a notification that `intent` stands for, once. */
-  private fun isPress(intent: Intent?): Boolean {
-    if (intent?.hasExtra(PRESS) != true) return false
-    intent.removeExtra(PRESS)
-    // Opened from the list of recent apps, Android hands over the old intent again.
-    val again = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-    if (!again) pressed = true
-    return !again
-  }
-
   internal companion object {
     private var service = WeakReference<PushModule>(null)
 
     /** The module of the running app, if there is one. */
     val current: PushModule? get() = service.get()
+
+    @Volatile private var pressed = false
+
+    /** Keeps a press until the app asks, and tells an app that listens. */
+    fun press() {
+      pressed = true
+      current?.sendEvent("pressed")
+    }
   }
 }

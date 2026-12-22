@@ -30,7 +30,7 @@ export type PushPlatform = {
    * `words`; a phone has them in its own files (app.config.js).
    */
   readonly subscribe: (key: string, words: PushWords) => Promise<string>;
-  /** Ends the subscription, if there is one, and closes what this browser still shows. */
+  /** Ends the subscription, if there is one, and closes what this device still shows. */
   readonly end: () => Promise<void>;
   /** Calls `onMessage` for each message of the worker. Returns a function that stops it. */
   readonly listen: (onMessage: (message: PushMessage) => void) => () => void;

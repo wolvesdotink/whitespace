@@ -35,4 +35,5 @@ At Google:
 | Where Firebase's values come from | One variable with the whole file | Four variables: four chances of a mistake. The Google Services plugin: it wants the file in the project |
 | When Android registers | On a press, and at each start while the person wants it | Firebase's own start (`firebase_messaging_auto_init_enabled`): Google would learn of every phone that opens the app |
 | Who shows the notification on Android | The app | Google's services in the app's name (`firebase_messaging_notification_delegation_enabled`), the library's default |
+| How Android's module hears of a press | From the activity (`PushPackage`), which runs before the JavaScript | The module's own `OnNewIntent`: Android ends an app in the background and starts it again with its old intent and then the press, before a module exists, so the press led to the feed |
 | An app in front | Shows the notification too | Silence: the notice in the app comes only when the app reads the devices again |
