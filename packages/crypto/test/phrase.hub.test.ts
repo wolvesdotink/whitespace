@@ -3,6 +3,7 @@
 import { ApiProblem, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import { fromBase64 } from "../src/bytes.ts";
 import {
+  AccountRecordChangedError,
   blockDevice,
   createAccount,
   finalizeAccount,
@@ -220,6 +221,7 @@ test("after a refusal the same new phrase is signed again, and no other", async 
   const { first, tablet, phrase, next } = await threeDevices();
   // The tablet is blocked after its standing was read.
   const device = await deviceId(tablet);
+  const before = await (await fetch(`${hub.url}/directory/key-standings/${device}`)).json();
   const refused = onChange(async (url, init) => {
     const blocked = await blockDevice(crypto, { ...settings(first), phrase, device });
     expect(blocked).toMatchObject({ ok: true });
@@ -233,8 +235,100 @@ test("after a refusal the same new phrase is signed again, and no other", async 
   const newPhrase = crypto.generateRootKey().phrase();
   expect(await replacePhrase(crypto, { ...options, newPhrase })).toMatchObject({ which: "new" });
   expect(await replacePhrase(crypto, options)).toMatchObject({ step: "list_mismatch" });
+  // What it learned holds against the answer from before the blocking.
+  const replay: FetchFunction = async (url, init) =>
+    url.endsWith(device) ? Response.json(before) : fetch(url, init);
+  expect(await replacePhrase(crypto, { ...options, fetch: replay })).toMatchObject({
+    step: "list_mismatch",
+  });
   expect(await replacePhrase(crypto, { ...options, keep: [] })).toEqual({ ok: true });
   expect(await openRootKey(crypto, first, next)).toMatchObject({ ok: true });
+
+  // The hub leaves out the change that this device verified, or adds one.
+  for (const changes of [[], ["AAAA"], ["!"]]) {
+    const other: FetchFunction = async (url, init) => {
+      const response = await fetch(url, init);
+      if (!url.endsWith("/root-key")) return response;
+      return Response.json({ ...((await response.json()) as object), changes });
+    };
+    const prepared = await prepareReplacement(crypto, settings(first, other));
+    expect(prepared).toMatchObject({ ok: false, step: "unverified" });
+  }
+});
+
+test("a new phrase that opens another account is refused before anything is signed", async () => {
+  const { first, phrase, next } = await threeDevices();
+  const other = await threeDevices();
+  const options = { ...settings(first), oldPhrase: phrase, keep: [] };
+  expect(await replacePhrase(crypto, { ...options, newPhrase: other.phrase })).toEqual({
+    ok: false,
+    step: "new_phrase_used",
+  });
+  expect(await readAccountRecord(first)).toMatchObject({ replacing: false });
+  expect(await replacePhrase(crypto, { ...options, newPhrase: next })).toEqual({ ok: true });
+});
+
+/** Calls `then` once, after the answer to the first request to a URL with `part`. */
+const after = (part: string, then: () => Promise<unknown>): FetchFunction => {
+  let called = false;
+  return async (url, init) => {
+    const response = await fetch(url, init);
+    if (called || !url.includes(part)) return response;
+    called = true;
+    await then();
+    return response;
+  };
+};
+
+test("two tabs that replace the phrase at once leave no change that cannot count", async () => {
+  // This tab finished while the other one was about to store another change.
+  const one = await threeDevices();
+  const mine = { ...settings(one.first), oldPhrase: one.phrase, newPhrase: one.next, keep: [] };
+  const finish = after("/key-standings/", async () => {
+    expect(await replacePhrase(crypto, mine)).toEqual({ ok: true });
+  });
+  const theirs = { ...mine, newPhrase: crypto.generateRootKey().phrase(), fetch: finish };
+  await expect(replacePhrase(crypto, theirs)).rejects.toThrow(AccountRecordChangedError);
+  expect(await readAccountRecord(one.first)).toMatchObject({ replacing: false });
+  expect(await openRootKey(crypto, one.first, one.next)).toMatchObject({ ok: true });
+
+  // The other tab signed the same change earlier, and is about to store it.
+  const two = await threeDevices();
+  const again = { ...settings(two.first), oldPhrase: two.phrase, newPhrase: two.next, keep: [] };
+  let behind = 0;
+  const store = after("/key-standings/", async () => {
+    const cut = await replacePhrase(crypto, { ...again, fetch: onChange(lost) });
+    expect(cut).toMatchObject({ step: "waiting" });
+    behind = 86_710;
+  });
+  const clock = () => unixSeconds(systemClock() - behind);
+  const earlier = replacePhrase(crypto, { ...again, clock, fetch: store });
+  await expect(earlier).rejects.toThrow(AccountRecordChangedError);
+  expect(await resumeReplacement(crypto, settings(two.first))).toEqual({ ok: true });
+
+  // This tab signs anew and finishes while the other one gives a change up.
+  const three = await threeDevices();
+  const last = {
+    ...settings(three.first),
+    oldPhrase: three.phrase,
+    newPhrase: three.next,
+    keep: [],
+  };
+  let late = 0;
+  const turn = after("/key-standings/", async () => {
+    late = 86_710;
+  });
+  const stored = {
+    ...last,
+    clock: () => unixSeconds(systemClock() - late),
+    fetch: onChange(lost, turn),
+  };
+  await replacePhrase(crypto, stored).catch(() => {});
+  const overtake = after("/root-key", async () => {
+    expect(await replacePhrase(crypto, last)).toEqual({ ok: true });
+  });
+  const resumed = resumeReplacement(crypto, settings(three.first, onChange(lost, overtake)));
+  expect(await resumed).toEqual({ ok: true });
 });
 
 test("a stored change ends when another one was first, or when it is too old", async () => {

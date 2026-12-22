@@ -733,6 +733,10 @@ export class ViewerState {
      */
     static restore(hub_root_key: Uint8Array | number[], stored: Uint8Array | number[], system_time: number): ViewerState;
     /**
+     * The verified root key changes that lead to the pinned root key.
+     */
+    rootKeyChanges(account: Uint8Array | number[]): Uint8Array[];
+    /**
      * Verifies a published comment.
      */
     verifyComment(record: Uint8Array | number[], comment: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], system_time: number): VerifiedComment;
@@ -993,6 +997,7 @@ export interface InitOutput {
     readonly viewerstate_pinRootKey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly viewerstate_pinnedRootKey: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_restore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly viewerstate_rootKeyChanges: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];

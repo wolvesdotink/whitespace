@@ -2443,6 +2443,22 @@ export class ViewerState {
         return ViewerState.__wrap(ret[0]);
     }
     /**
+     * The verified root key changes that lead to the pinned root key.
+     * @param {Uint8Array | number[]} account
+     * @returns {Uint8Array[]}
+     */
+    rootKeyChanges(account) {
+        const ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.viewerstate_rootKeyChanges(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
+    }
+    /**
      * Verifies a published comment.
      * @param {Uint8Array | number[]} record
      * @param {Uint8Array | number[]} comment

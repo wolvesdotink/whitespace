@@ -1247,9 +1247,18 @@ export class ViewerState {
   }
 
   /**
+   * The root key changes that lead to the pinned root key, as this state
+   * verified them, oldest first. Empty without a pin.
+   */
+  rootKeyChanges(account: Uint8Array): Uint8Array[] {
+    return call(() => this.#state.rootKeyChanges(account));
+  }
+
+  /**
    * Checks a key standing answer and keeps any revocation it carries.
    * Returns when the hub recorded the key's certificate, or `null` if the
-   * answer does not say that `deviceKeyId` acts for `account`.
+   * answer does not say that `deviceKeyId` acts for `account`, or the state
+   * knows from another one that it was revoked.
    */
   verifyStanding(
     account: Uint8Array,

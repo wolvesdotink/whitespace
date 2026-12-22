@@ -936,7 +936,7 @@ function fromRecord<T>(restore: () => T, alsoDamage?: ErrorCode): T {
  * The encoded public half of a parsed record's root key, in a copy. A stored
  * key that does not load makes the record damaged.
  */
-function rootPublicOf(crypto: WhitespaceCrypto, parsed: Parsed): Uint8Array {
+export function rootPublicOf(crypto: WhitespaceCrypto, parsed: Parsed): Uint8Array {
   if (parsed.info.rootKey === "phrase_only") {
     fromRecord(() => keyIdOf(crypto, parsed.root), "invalid_input");
     return parsed.root.slice();

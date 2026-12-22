@@ -134,12 +134,13 @@ After every result from `phrase` to `lookup` the device has enrolled nothing and
 2. The app makes the new phrase with `crypto.generateRootKey().phrase()`, lets the person confirm it, and lets them pick the devices to keep.
 3. `replacePhrase` takes both phrases and those devices as shown, checks each against the hub's signed answer, stores the signed change in the account record and sends it.
 
-While `AccountRecord.replacing` is true either phrase can hold, and the app says to keep both papers and calls `resumeReplacement` at each start. Only `ok: true` means that the new one holds. Only `expired` means that the old one does. `replaced_elsewhere` means that neither does. After a refusal, such as `revoked`, the same two phrases go into `replacePhrase` again.
+While `AccountRecord.replacing` is true either phrase can hold, and the app says to keep both papers and calls `resumeReplacement` at each start. Only `ok: true` means that the new one holds. Only `expired` means that the old one does. `new_phrase_used` comes before anything is signed, and the person needs other new words. `replaced_elsewhere` means that neither does. After a refusal, such as `revoked`, the same two phrases go into `replacePhrase` again.
 
 - The functions take phrases and no `RootKey`, so one call opens, uses and wipes both keys, and a second try after a restart has the same form as the first. Rejected: passing the new `RootKey`, which the app would have to keep and dispose.
 - The answer to the change decides nothing, because it is not signed. The directory does, read past the browser's cache.
 - A device that another one kept finds the new root key in `prepareReplacement`, and its record takes it over.
-- Both write the viewer state. An app that holds one in memory loads it again after them.
+- All of them write what they learned to the viewer state, also when they end without a new root key, so that a hub cannot show an older answer later. An app that holds a state in memory loads it again after them.
+- Two tabs can run them at once. One that lost the race throws `AccountRecordChangedError` or gives the result of the other.
 
 `blockDevice` revokes another device with the phrase, at once from a device that is not new, and else at `dueAt`.
 

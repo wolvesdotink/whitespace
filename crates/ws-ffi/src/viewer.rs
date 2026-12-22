@@ -285,11 +285,27 @@ impl ViewerState {
             .map(|key| key.as_bytes().to_vec()))
     }
 
+    /// The root key changes that lead to the pinned root key of `account`, as
+    /// this state verified them, oldest first. Empty without a pin.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+    /// 16 bytes.
+    pub fn root_key_changes(&self, account: &[u8]) -> Result<Vec<Vec<u8>>> {
+        let account = encoding::account(account)?;
+        let inner = self.lock();
+        let changes = inner.state.pins().chain(&account).map(|c| c.changes());
+        let changes = changes.unwrap_or_default().iter();
+        Ok(changes.map(|c| c.as_bytes().to_vec()).collect())
+    }
+
     /// Verifies a key standing answer (directory section 11.3) and keeps
     /// it as revocation evidence if it carries a revocation. Returns when
     /// the hub recorded the key's certificate, or `None` if the answer does
     /// not say that `device_key_id` acts for `account`: the key is revoked,
-    /// or the answer is about another one.
+    /// also by what the state learned before from another answer, or the
+    /// answer is about another one.
     ///
     /// # Errors
     ///
@@ -311,6 +327,7 @@ impl ViewerState {
         let now = inner.now(system_time);
         let standing = inner.state.verify_standing(envelope, now)?;
         let acts = standing.status() == KeyStatus::Active
+            && !inner.state.knows_revocation(&asked.0, &asked.1)
             && (standing.account(), standing.device_key_id()) == asked;
         Ok(acts.then(|| standing.contents().certified_at().as_secs()))
     }

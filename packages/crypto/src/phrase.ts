@@ -4,6 +4,7 @@
 import {
   type ApiClient,
   type ApiError,
+  ApiProblem,
   type components,
   createApiClient,
 } from "@whitespace/api-client";
@@ -18,6 +19,7 @@ import {
   openRootKey,
   reencode,
   rewrite,
+  rootPublicOf,
   type StoredReplacement,
   sameBytes,
   withRecord,
@@ -111,6 +113,8 @@ export type ReplacePhraseResult =
    * not the one of the change that this device stored.
    */
   | { readonly ok: false; readonly step: "other_root_key"; readonly which: "old" | "new" }
+  /** The hub says that the new phrase opens an account already. The person needs another one. */
+  | { readonly ok: false; readonly step: "new_phrase_used" }
   /** The list of devices does not match what the hub signed. */
   | { readonly ok: false; readonly step: "list_mismatch" };
 
@@ -129,9 +133,8 @@ interface Own {
 
 /** What the directory says of the account, verified from its pinned root key. */
 interface Seen {
-  readonly viewer: ViewerState;
   readonly current: Uint8Array;
-  readonly changes: readonly string[];
+  readonly changes: readonly Uint8Array[];
   readonly answeredAt: UnixSeconds;
 }
 
@@ -146,9 +149,7 @@ export async function prepareReplacement(
 ): Promise<PreparationResult> {
   return signedIn(crypto, options, async (own) => {
     const ready = await prepare(crypto, options, own);
-    if (!ready.ok) return ready;
-    ready.seen.viewer.dispose();
-    return { ok: true, devices: ready.devices };
+    return ready.ok ? { ok: true, devices: ready.devices } : ready;
   });
 }
 
@@ -163,8 +164,13 @@ export async function prepareReplacement(
  * same new phrase and stores it in place of the first. Whichever of the two
  * the hub records, the new phrase holds.
  *
- * It stores the new pin in the viewer state too, so the app loads the state
- * again before it saves one it held in memory.
+ * It stores what it learned from the hub in the viewer state too, so the app
+ * loads the state again before it saves one it held in memory.
+ *
+ * # Throws
+ *
+ * `AccountRecordChangedError` if another tab replaced the phrase, stored a
+ * change to another new phrase or signed this one later. Nothing was sent.
  */
 export async function replacePhrase(
   crypto: WhitespaceCrypto,
@@ -173,14 +179,16 @@ export async function replacePhrase(
   return signedIn(crypto, options, async (own) => {
     const ready = await prepare(crypto, options, own);
     if (!ready.ok) return ready.step === "replaced_here" ? { ok: true } : ready;
-    const signed = await sign(crypto, options, own, ready).finally(() =>
-      ready.seen.viewer.dispose(),
-    );
+    const signed = await sign(crypto, options, own, ready);
     if ("ok" in signed) return signed;
     const stored = await rewrite(options.store, own.info, (parsed) => {
       const before = parsed.replacement;
-      const same = before === null || before.root_key_id === signed.root_key_id;
-      if (parsed.info.state !== "finalized" || !same) return { done: null };
+      const goesOn =
+        parsed.info.state === "finalized" &&
+        sameBytes(rootPublicOf(crypto, parsed), own.rootPublic) &&
+        (before === null ||
+          (before.root_key_id === signed.root_key_id && before.signed_at <= signed.signed_at));
+      if (!goesOn) return { done: null };
       return { write: reencode(parsed, { replacement: signed }) };
     });
     if (stored === null) throw new AccountRecordChangedError();
@@ -289,7 +297,12 @@ function directory(options: CreateAccountOptions): ApiClient {
   });
 }
 
-/** Reads the root key statement and the changes, and follows them from the own pin. */
+/**
+ * Reads the root key statement and the changes, follows them from the own
+ * pin, and stores what it learned. The pin decides which changes there were:
+ * an answer with others is refused, because a change that this device signs
+ * names the last one.
+ */
 async function lookUp(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
@@ -302,18 +315,39 @@ async function lookUp(
     path: { account: own.info.account },
   });
   if (!answer.ok) return { ok: false, step: "read", error: answer.error };
+  return learn(crypto, options, (viewer) => {
+    try {
+      const { account } = own.session;
+      if (viewer.pinnedRootKey(account) === null) viewer.pinOwnRootKey(account, own.rootPublic);
+      addCertificates(viewer, keys.data.certificates);
+      const answeredAt = pinServedRootKey(viewer, account, answer.data);
+      const changes = viewer.rootKeyChanges(account);
+      const served = answer.data.changes.map(fromBase64);
+      if (served.map(toHex).join() !== changes.map(toHex).join()) {
+        return { ok: false, step: "unverified", code: "broken_chain" };
+      }
+      return { current: viewer.pinnedRootKey(account) ?? own.rootPublic, changes, answeredAt };
+    } catch (error: unknown) {
+      // Bytes that do not decode throw no `CryptoError`.
+      const code = error instanceof CryptoError ? error.code : "malformed";
+      return { ok: false, step: "unverified", code };
+    }
+  });
+}
+
+/** Runs `read` on the stored viewer state and stores the state after it. */
+async function learn<T>(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  read: (viewer: ViewerState) => T,
+): Promise<T> {
   const viewer = await storedViewer(crypto, options);
   try {
-    const { account } = own.session;
-    if (viewer.pinnedRootKey(account) === null) viewer.pinOwnRootKey(account, own.rootPublic);
-    addCertificates(viewer, keys.data.certificates);
-    const answeredAt = pinServedRootKey(viewer, account, answer.data);
-    const current = viewer.pinnedRootKey(account) ?? own.rootPublic;
-    return { viewer, current, changes: answer.data.changes, answeredAt };
-  } catch (error: unknown) {
+    const result = read(viewer);
+    await saveViewerState(options.store, viewer);
+    return result;
+  } finally {
     viewer.dispose();
-    if (error instanceof CryptoError) return { ok: false, step: "unverified", code: error.code };
-    throw error;
   }
 }
 
@@ -333,26 +367,33 @@ async function storedViewer(
 
 /**
  * Step 7 of section 6.5 if the account has another root key than the record
- * knows: stores the new pin, then the new public half in the record, and
- * drops the stored change with the same write. A crash between the two
+ * knows: stores its public half in the record, and drops the stored change
+ * with the same write. The new pin is stored before. A crash between the two
  * leaves the record as it was, so the next call does this again.
  */
 async function follow(
   crypto: WhitespaceCrypto,
   { store }: CreateAccountOptions,
   own: Own,
-  { viewer, current }: Seen,
+  { current }: Seen,
 ): Promise<"replaced_here" | "replaced_elsewhere" | null> {
   if (sameBytes(current, own.rootPublic)) return null;
-  await saveViewerState(store, viewer);
   const written = await rewrite(store, own.info, (parsed) => {
     if (parsed.info.state !== "finalized") return { done: null };
     // Another tab did it, and may have stored a change of the new key since.
-    if (sameBytes(parsed.root, current)) return { done: parsed.info };
+    if (!sameBytes(rootPublicOf(crypto, parsed), own.rootPublic)) return { done: parsed.info };
     return { write: reencode(parsed, { rootPublic: current, replacement: null }) };
   });
   if (written === null) throw new AccountRecordChangedError();
-  return own.replacement?.root_key_id === keyIdOf(crypto, current)
+  return replacedBy(crypto, own.replacement, current);
+}
+
+function replacedBy(
+  crypto: WhitespaceCrypto,
+  replacement: StoredReplacement | null,
+  current: Uint8Array,
+): "replaced_here" | "replaced_elsewhere" {
+  return replacement?.root_key_id === keyIdOf(crypto, current)
     ? "replaced_here"
     : "replaced_elsewhere";
 }
@@ -363,7 +404,7 @@ interface Ready {
   readonly devices: readonly ListedDevice[];
 }
 
-/** Step 1 of section 6.5. The caller disposes the viewer of the result. */
+/** Step 1 of section 6.5. */
 async function prepare(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
@@ -371,31 +412,29 @@ async function prepare(
 ): Promise<Ready | Exclude<PreparationResult, { readonly ok: true }>> {
   const seen = await lookUp(crypto, options, own);
   if ("ok" in seen) return seen;
-  let ready = false;
-  try {
-    const replaced = await follow(crypto, options, own, seen);
-    if (replaced !== null) return { ok: false, step: replaced };
-    if (seen.changes.length >= maxChanges) return { ok: false, step: "too_many_changes" };
+  const replaced = await follow(crypto, options, own, seen);
+  if (replaced !== null) return { ok: false, step: replaced };
+  if (seen.changes.length >= maxChanges) return { ok: false, step: "too_many_changes" };
 
-    const hub = signing(options, own.session);
-    const path = { account: own.info.account };
-    const devices: ListedDevice[] = [];
-    let cursor: string | null | undefined;
-    do {
-      const query = cursor === undefined || cursor === null ? {} : { cursor };
-      const page = await hub.get("/identity/accounts/{account}/keys", { path, query });
-      if (!page.ok) return { ok: false, step: "read", error: page.error };
-      devices.push(...page.data.devices);
-      cursor = page.data.next_cursor;
-    } while (cursor !== undefined && cursor !== null);
+  const hub = signing(options, own.session);
+  const path = { account: own.info.account };
+  const devices: ListedDevice[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | null | undefined;
+  do {
+    const query = cursor === undefined || cursor === null ? {} : { cursor };
+    const page = await hub.get("/identity/accounts/{account}/keys", { path, query });
+    if (!page.ok) return { ok: false, step: "read", error: page.error };
+    devices.push(...page.data.devices);
+    cursor = page.data.next_cursor;
+    // No hub ends a list like this, and the read would never end.
+    if (page.data.devices.length === 0 || cursors.has(cursor ?? "")) break;
+    cursors.add(cursor ?? "");
+  } while (cursor !== undefined && cursor !== null);
 
-    const until = devices.find((d) => d.key_id === toHex(own.session.deviceKeyId))?.new_until;
-    if (until !== undefined && until !== null) return { ok: false, step: "too_new", until };
-    ready = true;
-    return { ok: true, seen, devices };
-  } finally {
-    if (!ready) seen.viewer.dispose();
-  }
+  const until = devices.find((d) => d.key_id === toHex(own.session.deviceKeyId))?.new_until;
+  if (until !== undefined && until !== null) return { ok: false, step: "too_new", until };
+  return { ok: true, seen, devices };
 }
 
 /** Steps 2 and 5 of section 6.5: checks everything, signs, and wipes both root keys. */
@@ -419,19 +458,39 @@ async function sign(
     const [rootKey, newRootKey] = opened;
     if (rootKey === undefined || newRootKey === undefined) throw new CryptoError("unexpected");
 
+    const hub = directory(options);
+    if (own.replacement === null) {
+      // Before anything is stored, so that a wrong answer costs only new words.
+      const used = await hub.post("/identity/account-lookups", {
+        body: { root_key: toBase64Url(newRootKey.verifyingKey) },
+      });
+      if (used.ok) return { ok: false, step: "new_phrase_used" };
+      const free = used.error instanceof ApiProblem && used.error.is("unknown_account");
+      if (!free) return { ok: false, step: "read", error: used.error };
+    }
+
     const ownId = toHex(own.session.deviceKeyId);
     const kept = new Map(
       [...devices.filter((d) => d.key_id === ownId), ...options.keep].map((d) => [d.key_id, d]),
     );
-    if (!kept.has(ownId)) return { ok: false, step: "list_mismatch" };
-    const hub = directory(options);
-    for (const { key_id, recorded_at } of kept.values()) {
-      const answer = await hub.get("/directory/key-standings/{key_id}", { path: { key_id } });
+    const ended = new Set(devices.map((d) => d.key_id).filter((id) => !kept.has(id)));
+    const readable = [...ended].every((id) => /^[0-9a-f]{64}$/.test(id));
+    if (!kept.has(ownId) || !readable) return { ok: false, step: "list_mismatch" };
+    const answers: { readonly device: ListedDevice; readonly answer: string }[] = [];
+    for (const device of kept.values()) {
+      const path = { key_id: device.key_id };
+      const answer = await hub.get("/directory/key-standings/{key_id}", { path });
       if (!answer.ok) return { ok: false, step: "read", error: answer.error };
-      if (certifiedAt(seen.viewer, own, key_id, answer.data.answer) !== recorded_at) {
-        return { ok: false, step: "list_mismatch" };
-      }
+      answers.push({ device, answer: answer.data.answer });
     }
+    // Every answer, so that none of the revocations in them is lost.
+    const wrong = await learn(crypto, options, (viewer) =>
+      answers.filter(
+        ({ device, answer }) =>
+          certifiedAt(viewer, own, device.key_id, answer) !== device.recorded_at,
+      ),
+    );
+    if (wrong.length > 0) return { ok: false, step: "list_mismatch" };
 
     const now = (options.clock ?? systemClock)();
     const signedAt = unixSeconds(Math.max(now, own.replacement?.signed_at ?? 0));
@@ -440,12 +499,9 @@ async function sign(
       account: own.session.account,
       hubRootKey: options.hubRootKey,
       newRootKey,
-      previous: previous === undefined ? null : fromBase64(previous),
+      previous: previous ?? null,
       keep: [...kept.keys()].map(fromHex),
-      end: listedAsEnded(
-        devices.map((d) => d.key_id).filter((id) => !kept.has(id)),
-        maxListed - kept.size,
-      ).map(fromHex),
+      end: listedAsEnded([...ended], maxListed - kept.size).map(fromHex),
       signedAt,
     });
     return {
@@ -467,9 +523,9 @@ function certifiedAt(
 ): UnixSeconds | null {
   try {
     return viewer.verifyStanding(own.session.account, fromHex(keyId), fromBase64(answer));
-  } catch (error: unknown) {
-    if (error instanceof CryptoError) return null;
-    throw error;
+  } catch {
+    // It does not verify, or does not decode.
+    return null;
   }
 }
 
@@ -502,22 +558,22 @@ async function submit(
     const unread = seen.step === "read" ? seen.error : null;
     return { ok: false, step: "waiting", error: error ?? unread };
   }
-  try {
-    const replaced = await follow(crypto, options, { ...own, replacement }, seen);
-    if (replaced === "replaced_here") return { ok: true };
-    if (replaced !== null) return { ok: false, step: replaced };
-    if (seen.answeredAt > replacement.signed_at + changeLifetime) {
-      const written = await rewrite(options.store, own.info, (parsed) =>
-        parsed.replacement?.change === replacement.change
-          ? { write: reencode(parsed, { replacement: null }) }
-          : { done: parsed.info },
-      );
-      // Another tab signed anew in the meantime, and that change can still count.
-      const other = written !== null && written !== "removed" && written.replacing;
-      if (!other) return { ok: false, step: "expired" };
+  let replaced = await follow(crypto, options, { ...own, replacement }, seen);
+  if (replaced === null && seen.answeredAt > replacement.signed_at + changeLifetime) {
+    const left = { dropped: false, root: own.rootPublic };
+    await rewrite(options.store, own.info, (parsed) => {
+      left.dropped = parsed.replacement?.change === replacement.change;
+      if (left.dropped) return { write: reencode(parsed, { replacement: null }) };
+      if (parsed.info.state === "finalized") left.root = rootPublicOf(crypto, parsed).slice();
+      return { done: parsed.info };
+    });
+    if (left.dropped) return { ok: false, step: "expired" };
+    // Another tab went on: it signed anew, or it finished.
+    if (!sameBytes(left.root, own.rootPublic)) {
+      replaced = replacedBy(crypto, replacement, left.root);
     }
-    return { ok: false, step: "waiting", error };
-  } finally {
-    seen.viewer.dispose();
   }
+  if (replaced === "replaced_here") return { ok: true };
+  if (replaced !== null) return { ok: false, step: replaced };
+  return { ok: false, step: "waiting", error };
 }

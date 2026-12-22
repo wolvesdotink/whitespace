@@ -942,6 +942,13 @@ impl ViewerState {
         wrap(self.0.pinned_root_key(account))
     }
 
+    /// The verified root key changes that lead to the pinned root key.
+    #[wasm_bindgen(js_name = rootKeyChanges)]
+    pub fn root_key_changes(&self, account: &[u8]) -> JsResult<Vec<Uint8Array>> {
+        let changes = wrap(self.0.root_key_changes(account))?;
+        Ok(changes.iter().map(|c| c.as_slice().into()).collect())
+    }
+
     /// When the hub recorded the device key, if the key standing answer says
     /// that it acts for the account.
     #[wasm_bindgen(js_name = verifyStanding)]
