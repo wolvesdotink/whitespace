@@ -37,7 +37,8 @@ test("a shared page and a shared post open without an account @desktop", async (
 
   const reads: Request[] = [];
   page.on("request", (request) => {
-    if (request.url().startsWith(stack.hubUrl)) reads.push(request);
+    const { pathname } = new URL(request.url());
+    if (/^\/(profiles|posts|comments|directory)\//.test(pathname)) reads.push(request);
   });
   for (const address of [`/u/${profile.handle}`, `/post-comments/${post}`]) {
     await openApp(page, address);
