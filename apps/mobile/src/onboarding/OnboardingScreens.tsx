@@ -1,7 +1,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Icon, Panel, PillButton, Text, TextLink } from "@whitespace/ui";
 import { useRouter } from "expo-router";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
@@ -11,6 +11,7 @@ import { LegalLinks } from "../legal/LegalLinks";
 import { type LegalDocument, legalHref, MINIMUM_AGE } from "../legal/routes";
 import { type LegalState, type LegalText, useLegalText } from "../legal/useLegalText";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { PageNeedsAccount } from "../navigation/wanted";
 import { ProfileForm } from "../profile/ProfileForm";
 import type { AccountApi, Outcome, SessionController, SessionState } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -130,6 +131,7 @@ export function Welcome({
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
+  const pageNeedsAccount = useContext(PageNeedsAccount);
   const { state: terms, retry } = useLegalText("terms");
   // The hub refused the terms this screen holds. Each refusal is a new problem.
   useEffect(() => {
@@ -168,6 +170,7 @@ export function Welcome({
         {ended !== undefined && (
           <Text testID="welcome-ended">{intl.formatMessage({ id: endedMessage(ended) })}</Text>
         )}
+        {pageNeedsAccount !== null && <Text>{intl.formatMessage({ id: pageNeedsAccount })}</Text>}
         <Text>{intl.formatMessage({ id: "welcome.body" })}</Text>
         <Text tone="muted">{intl.formatMessage({ id: "welcome.keys" })}</Text>
         {problem !== null && <ProblemNotice problem={problem} />}

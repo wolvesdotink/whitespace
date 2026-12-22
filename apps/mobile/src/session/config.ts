@@ -93,3 +93,6 @@ export function buildHubSettings(): HubSettings {
     rootKey: process.env.EXPO_PUBLIC_HUB_ROOT_KEY,
   };
 }
+
+/** The origin of the web app, for the addresses an installed app shares, if the build names it. */
+export const buildWebUrl = () => process.env.EXPO_PUBLIC_WEB_URL;
