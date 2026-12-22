@@ -267,6 +267,9 @@ async fn fetch_key_packages(
         .map(AccountId::from_bytes)
         .ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))?;
     no_query(&signed)?;
+    if target != signed.caller().account() {
+        signed.caller().refuse_suspended()?;
+    }
     let packages = store::fetch(&state, signed.caller().account(), target, now()).await?;
     let key_packages = packages
         .into_iter()

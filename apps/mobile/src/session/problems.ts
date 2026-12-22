@@ -1,7 +1,12 @@
 // Turns what went wrong into something a person can read. Screens show a
 // problem through its message id and never a raw code, status or stack.
 
-import type { ApiError, OrganisationProblemCode, ProjectProblemCode } from "@whitespace/api-client";
+import {
+  ACCOUNT_SUSPENDED,
+  type ApiError,
+  type OrganisationProblemCode,
+  type ProjectProblemCode,
+} from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
 import { Platform } from "react-native";
 import type { PhotoFault } from "../compose/refusals";
@@ -179,6 +184,12 @@ export type Problem =
   | { readonly kind: "creation_refused" }
   /** The hub deleted the account. */
   | { readonly kind: "account_deleted" }
+  /**
+   * A moderator suspended the account (403 `account_suspended`), so the hub
+   * takes nothing it would publish. `until` is the end, in seconds since
+   * the Unix epoch, where the answer reached the screen whole.
+   */
+  | { readonly kind: "account_suspended"; readonly until?: number }
   /**
    * The hub answered 404 `unknown_account` to a request about an account:
    * it says it has none with this id. The answer is unsigned.
@@ -393,6 +404,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (CLOCK_CODES.has(code)) return { kind: "clock" };
       if (error.status === 410 && code === "account_deleted") return { kind: "account_deleted" };
+      if (code === ACCOUNT_SUSPENDED) {
+        return { kind: "account_suspended", ...(data.until !== null && { until: data.until }) };
+      }
       // Before the statuses: `website_check_busy` is a 503 that says what to do.
       if (context === "organisation" && has(PAGE_MESSAGES.organisation, code)) {
         return { kind: "organisation", code };
@@ -576,6 +590,13 @@ export function messageOf(problem: Problem): {
       return { id: "problem.creationRefused" };
     case "account_deleted":
       return { id: "problem.accountDeleted" };
+    case "account_suspended":
+      return problem.until === undefined
+        ? { id: "problem.accountSuspended" }
+        : {
+            id: "problem.accountSuspendedUntil",
+            values: { date: new Date(problem.until * 1000) },
+          };
     case "unknown_account":
       return { id: "problem.unknownAccount" };
     case "following_limit":

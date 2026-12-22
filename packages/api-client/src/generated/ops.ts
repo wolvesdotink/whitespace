@@ -221,6 +221,13 @@ export interface components {
              * @default about:blank
              */
             type: string;
+            /**
+             * Format: int64
+             * @description When the suspension ends, in seconds since the Unix epoch. An
+             *     extension member, set with the code `account_suspended`.
+             * @example 1767225600
+             */
+            until?: number | null;
         };
         /**
          * @description The answer of `POST /ops/servers/{id}/reboot`: the provider accepted

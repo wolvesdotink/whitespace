@@ -66,7 +66,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             LimitClass::AccountRead,
             routes!(readers::reading_pass),
         ))
-        .routes(limited(LimitClass::Follow, routes!(readers::put_readers)))
+        .routes(limited(LimitClass::Block, routes!(readers::put_readers)))
         .layer(Extension(Shared { env }))
 }
 
