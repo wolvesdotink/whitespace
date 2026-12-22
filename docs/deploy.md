@@ -171,14 +171,14 @@ Type the `staff` of that line into the admin app. You are signed in as the owner
 ssh root@<hub> 'NOW=$(($(date +%s) + 25 * 86400)) /opt/whitespace/check.sh'
 ```
 
-This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. To see the alert of a waiting case, make a second account in a private window, report a post of your first one there and wait five minutes. Decide the case in the admin app afterwards, and delete the account. A server that is switched off sends nothing, so look at the hub from outside now and then, or let an uptime service do it. Nothing outside notices when `check.sh` on the database server falls silent: run this drill there once a month.
+This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. To see the alert of a waiting case, make two accounts, one of them in a private window, report a post of the first with the second and wait five minutes. Decide the case in the admin app afterwards, and delete the second account. This needs `invited`, see below. A server that is switched off sends nothing, so look at the hub from outside now and then, or let an uptime service do it. Nothing outside notices when `check.sh` on the database server falls silent: run this drill there once a month.
 
 ## Open the hub step by step
 
 `WS_API_SIGN_UP` in the site file says who can create an account. Whoever has one signs in on a new device in every case. The example starts closed:
 
-1. **`nobody`**, while you set up and try things. The welcome screen says so and still offers the sign-in, the legal texts and the report without an account.
-2. **`invited`**, for the people you know. Change the line, run `pack` and the commands after it as for a renewal, without `certify`, and make links on the hub:
+1. **`nobody`**, while you set the servers up. The welcome screen says so and still offers the sign-in, the legal texts and the report without an account.
+2. **`invited`**, for your own accounts and the drill above, then for the people you know. Change the line, run `pack` and the commands after it as for a renewal, without `certify`, and make links on the hub:
 
    ```sh
    # build machine
