@@ -352,7 +352,8 @@ fn lookup_error(failure: error::Failure) -> LookupError {
         error::Failure::Internal(what) => LookupError::Internal(what),
         // The lookups and the withholding read and write rows and sign
         // nothing.
-        error::Failure::Refused { .. }
+        error::Failure::SignInRequired
+        | error::Failure::Refused { .. }
         | error::Failure::HubKeyUnusable(_)
         | error::Failure::Busy => {
             LookupError::Internal("a lookup of published posts failed otherwise")

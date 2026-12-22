@@ -23,6 +23,7 @@ ws-core.workspace = true
 ws-protocol.workspace = true
 
 [dev-dependencies]
+ws-core = { workspace = true, features = ["testing"] }
 proptest.workspace = true
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }

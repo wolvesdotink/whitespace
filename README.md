@@ -33,9 +33,9 @@ crates/       Rust library crates
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
   ws-video    Reads untrusted MP4 and QuickTime files for the hub and the client core, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
-  ws-fetch    HTTPS to addresses that strangers name: the guarded fetcher, the hub's check of a storage node, a node's client for its hub, the push to a browser's push service, and the HTTP/2 client for Apple's
+  ws-fetch    HTTPS to addresses that strangers name: the guarded fetcher, the hub's check of a storage node, a node's client for its hub, the push to a browser's push service, and the clients for Apple's and Google's
   ws-web-push Wakes a browser through its maker's push service
-  ws-phone-push Wakes the app on an iPhone through Apple's push service
+  ws-phone-push Wakes the phone app through the push services of Apple and Google
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
@@ -142,9 +142,13 @@ pnpm --filter @whitespace/mobile web
 On iOS and Android the app runs as an Expo development build, not in Expo Go, because it will load native Rust bindings. Build and start it from `apps/mobile`:
 
 ```sh
-npx expo run:ios      # needs macOS and Xcode
-npx expo run:android  # needs the Android SDK
+scripts/build-native.sh ios      # the client core, after each change of its Rust code
+npx expo run:ios                 # needs macOS and Xcode
+scripts/build-native.sh android  # needs ANDROID_NDK_HOME
+npx expo run:android             # needs the Android SDK
 ```
+
+`build-native.sh` needs the Rust targets of the platform: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android`.
 
 These commands generate `ios/` and `android/` in `apps/mobile`. Both folders are ignored by git, because `expo prebuild` recreates them from `app.json`.
 
@@ -158,7 +162,7 @@ To see the exported web build in a real browser against a real hub, run the brow
 
 ### Run the app against a hub on your machine
 
-Accounts work in the web build only for now. The app needs the hub's address and its root key, both read when Metro bundles. Start the hub as in "Run the API and the worker" below. The dev server forwards the hub's routes to it, so the page calls its own origin. From the repository root:
+The app needs the hub's address and its root key, both read when Metro bundles. Start the hub as in "Run the API and the worker" below. For the web, the dev server forwards the hub's routes to it, so the page calls its own origin. From the repository root:
 
 ```sh
 export WS_HUB_PROXY=http://127.0.0.1:8080
@@ -167,9 +171,11 @@ export EXPO_PUBLIC_HUB_ROOT_KEY=$(openssl base64 -A -in .hub/root/root.public)
 pnpm --filter @whitespace/mobile web
 ```
 
-`EXPO_PUBLIC_HUB_URL=/` means the page's own origin, and `WS_HUB_PROXY` names the hub the dev server forwards to. The dev server forwards every route of `api/openapi.json`, and only requests from this machine that name `localhost`, `127.0.0.1` or `[::1]` in their `Host` header: a request from the network gets 403, so `expo start` on the network does not open the local hub to it, and neither does a page of another site whose name resolves to this machine. A hub over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`, so a phone on the network cannot use a local hub this way. If `EXPO_PUBLIC_HUB_URL` names a path, such as `https://example.org/hub`, every request is signed with that path, and the hub must see the same path: a reverse proxy in front of it must not strip or add a prefix. Restart Metro with `--clear` after you change an `EXPO_PUBLIC_` variable, since Metro caches the bundle. Without these variables the home, explore, create and profile tabs say that the build is not connected to Whitespace, and on iOS and Android that accounts are not in this build yet. To try following, open the app in a second browser profile or a private window: each profile holds its own account. The app README, [apps/mobile/README.md](apps/mobile/README.md), says where the web build keeps the keys and what protects them.
+`EXPO_PUBLIC_HUB_URL=/` means the page's own origin, and `WS_HUB_PROXY` names the hub the dev server forwards to. The dev server forwards every route of `api/openapi.json`, and only requests from this machine that name `localhost`, `127.0.0.1` or `[::1]` in their `Host` header: a request from the network gets 403, so `expo start` on the network does not open the local hub to it, and neither does a page of another site whose name resolves to this machine. A hub over `http:` is accepted only on `localhost`, `127.0.0.1` or `[::1]`, so a phone on the network cannot use a local hub this way. If `EXPO_PUBLIC_HUB_URL` names a path, such as `https://example.org/hub`, every request is signed with that path, and the hub must see the same path: a reverse proxy in front of it must not strip or add a prefix. Restart Metro with `--clear` after you change an `EXPO_PUBLIC_` variable, since Metro caches the bundle. Without these variables the home, explore, create and profile tabs say that the build is not connected to Whitespace. To try following, open the app in a second browser profile or a private window: each profile holds its own account. The app README, [apps/mobile/README.md](apps/mobile/README.md), says where the web build keeps the keys and what protects them.
 
 A web build can also call a hub on another origin, such as the app at `http://localhost:8081` and a hub at `http://127.0.0.1:8080`: the hub answers every origin with `Access-Control-Allow-Origin: *` and answers preflights, as "Cross-origin requests" below describes. Set `EXPO_PUBLIC_HUB_URL` to the hub's address and leave `WS_HUB_PROXY` unset. Nothing has to be configured on the hub for it. The browser suite runs the exported app this way in `apps/mobile/e2e/specs/cross-origin.e2e.ts`.
+
+On iOS and Android set `EXPO_PUBLIC_HUB_URL=http://localhost:8080` and leave `WS_HUB_PROXY` unset. The iOS simulator shares the network of the Mac. For the Android emulator or a phone on a cable, `adb reverse tcp:8080 tcp:8080` forwards the port, so the hub is on `localhost` there too. The app accepts `http:` on no other host, and Android refuses it in a release build.
 
 ## Design system
 
@@ -265,7 +271,7 @@ curl http://127.0.0.1:8080/readyz        # 200 if the database answered its last
 curl http://127.0.0.1:8080/openapi.json  # the API description
 ```
 
-Every error response is an RFC 9457 problem details object (`application/problem+json`). An error that a module or the API builds as a problem keeps its `detail`. Any other error response, such as an unknown route or a body that does not parse, becomes a problem with only the status and its standard title. The API never sends the original error body. Every response carries an `x-request-id` header. The API keeps a valid incoming `x-request-id` and generates one otherwise. A response that sets no `Cache-Control` header gets `Cache-Control: no-store`, errors from the API's own limits and timeout included. A route that may be cached sets its own header, as the public profile reads do: `public, no-cache` for a profile found, so a cache asks again before each use, and `public, max-age=60` for not found.
+Every error response is an RFC 9457 problem details object (`application/problem+json`). An error that a module or the API builds as a problem keeps its `detail`. Any other error response, such as an unknown route or a body that does not parse, becomes a problem with only the status and its standard title. The API never sends the original error body. Every response carries an `x-request-id` header. The API keeps a valid incoming `x-request-id` and generates one otherwise. A response that sets no `Cache-Control` header gets `Cache-Control: no-store`, errors from the API's own limits and timeout included. A route that may be cached sets its own header, as the public profile reads do: `public, no-cache` for a profile found, so a cache asks again before each use, and `public, max-age=60` for not found. What a reading pass opened, and a read refused for want of one, is `no-store`.
 
 Both processes read their settings from environment variables:
 
@@ -301,6 +307,7 @@ Both processes read their settings from environment variables:
 | `WS_APPLE_PUSH_TEAM_ID` | required with `WS_APPLE_PUSH_KEY` | both | The id of the Apple developer team, 10 characters |
 | `WS_APPLE_PUSH_TOPIC` | required with `WS_APPLE_PUSH_KEY` | both | The bundle id of the app, such as `org.example.app` |
 | `WS_APPLE_PUSH_ENVIRONMENT` | `production` | both | `production` for an app from the App Store or TestFlight, `sandbox` for one that Xcode installed |
+| `WS_GOOGLE_PUSH_SERVICE_ACCOUNT` | unset: no push to Android phones | both | Secret: the JSON key file of a Google service account in base64 on one line, as `base64 -w0` prints it. The same value in both processes. One that does not parse stops the start with a message that names the setting. Without it, the hub refuses an Android phone that registers. Never shown in messages or logs. [`ws-phone-push`](crates/ws-phone-push/README.md) says step by step where to get it |
 | `WS_REVIEWER_URL` | unset: comments wait | ws-worker | Base URL of the comment reviewer's model server, such as `http://127.0.0.1:8000`, without `/v1`. The worker asks it at `/v1/chat/completions`, the chat completions API that vLLM, llama.cpp's server and Ollama serve (see `crates/ws-reviewer-http`). Plain `http` only. The worker sends the comment text and the token unencrypted: keep the model server on the same host or a private network, or end TLS in a proxy on the worker's host. Without it, the worker hands no reviewer in and comments wait |
 | `WS_REVIEWER_MODEL` | required with `WS_REVIEWER_URL` | ws-worker | The model's name, as the server knows it |
 | `WS_REVIEWER_TOKEN` | unset | ws-worker | Optional bearer token the model server asks for. Never shown in messages or logs |
@@ -328,7 +335,7 @@ A page reads the headers the Fetch standard always lets it read, such as `Conten
 
 A CORS preflight, `OPTIONS` with `Access-Control-Request-Method`, is answered by the API:
 
-- For a method the path has: 204 with `Access-Control-Allow-Methods` naming the path's methods (`HEAD` with `GET`), `Access-Control-Allow-Headers: whitespace-signature, content-type, x-request-id` and `Access-Control-Max-Age: 7200`. The allowed headers are the ones a signed request carries beyond those a page may always send, as `ws_core::SIGNED_REQUEST_HEADERS` lists them, and the request id. A test fails when a signed request carries a header that list lacks: `a_signed_request_carries_only_headers_a_preflight_allows` in `bins/ws-api/tests/cors.rs` for the hub's test client, and `packages/crypto/test/cors.hub.test.ts` for the requests the JS client makes there. The 204 also carries `Allow` with the same methods, which the router adds to its answer to `OPTIONS`.
+- For a method the path has: 204 with `Access-Control-Allow-Methods` naming the path's methods (`HEAD` with `GET`), `Access-Control-Allow-Headers: whitespace-signature, content-type, whitespace-reading-pass, x-request-id` and `Access-Control-Max-Age: 7200`. The allowed headers are the ones a signed request carries beyond those a page may always send, as `ws_core::SIGNED_REQUEST_HEADERS` lists them, the [reading pass](crates/modules/identity/README.md#who-may-read-what-an-account-publishes) and the request id. A test fails when a signed request carries a header that list lacks: `a_signed_request_carries_only_headers_a_preflight_allows` in `bins/ws-api/tests/cors.rs` for the hub's test client, and `packages/crypto/test/cors.hub.test.ts` for the requests the JS client makes there. The 204 also carries `Allow` with the same methods, which the router adds to its answer to `OPTIONS`.
 - For a method the path does not have: the 405 problem with `Allow` that a request with that method gets. For a path the API does not have: the 404 problem. Either fails the preflight, so the browser reports a CORS error and does not send the request.
 - A plain `OPTIONS` without `Access-Control-Request-Method` is no preflight and gets the 405 it got before.
 
@@ -336,7 +343,7 @@ The hosted storage routes under `/hosted-storage` are mounted outside these laye
 
 #### Decisions
 
-- **`Access-Control-Allow-Origin: *`, the same for every origin, without credentials.** The hub authenticates a request by a signature made with a device key that lives in the calling page's own origin storage, never by a cookie or HTTP authentication, so a page of another site cannot make a signed request for a user, with or without CORS. The unsigned routes, the key directory, public profiles and posts, reservations and account creation, answer the same to anyone who can reach the hub, and any script outside a browser can call them already. The project is open source and the plan wants clients anyone can build, so a hub has no list of the clients it should serve. The storage binding uses `*` for the same reasons.
+- **`Access-Control-Allow-Origin: *`, the same for every origin, without credentials.** The hub authenticates a request by a signature made with a device key that lives in the calling page's own origin storage, never by a cookie or HTTP authentication, so a page of another site cannot make a signed request for a user, with or without CORS. The unsigned routes, the key directory, public profiles and posts, reservations and account creation, answer the same to anyone who can reach the hub, unless the request carries a reading pass, which a page of another site does not have, and any script outside a browser can call them already. The project is open source and the plan wants clients anyone can build, so a hub has no list of the clients it should serve. The storage binding uses `*` for the same reasons.
 - **Rejected: a list of allowed origins from a setting, echoed with `Vary: Origin`.** It protects nothing a signature does not already protect, since only browsers enforce it. Every hub operator would have to keep a list of web clients, and a client nobody listed could not reach the hub. The hub would read and compare the `Origin` of each request. `Vary: Origin` on every answer would split each cached public profile into one entry per origin.
 - **Rejected: both, with a setting that picks one.** Two policies to test and document for a protection that does not hold. It would stop one kind of abuse: with `*`, a site can make its visitors' browsers create accounts on the hub, spreading sign-ups over the visitors' addresses, which the address budget of account creation counts one by one. A sign-up through a visitor's browser still costs the site an ML-DSA-87 key and signature per account, made in that browser, and the same site can rent addresses directly. If this abuse shows up, a list for the account creation routes alone is the narrow answer.
 - **Nothing about the viewer is kept.** The policy does not read `Origin` or `Referer`, and nothing CORS adds is logged or stored, so principle 3 holds as before. A page of another site can now make a visitor's browser read public profiles and posts. It could make the browser send those requests before, with an image or a form, and, for a hub it can reach itself, read the same answers through a server of its own; the hub sees such a request as it sees any other and keeps nothing that links it to the visitor.
@@ -368,13 +375,13 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `device_keys` | `POST /identity/accounts/{account}/certificates`, `/revocations`, `/sign-outs` | 6000/60 | 10/3600 | Each verifies an ML-DSA signature. An enrolment of a device key the account does not have yet spends the account budget, 10 new devices an hour; a replayed enrolment spends nothing. Revocations and sign-outs are signed in the body and spend no account budget, so no budget can delay revoking a lost device |
 | `account_deletion` | `POST` and `GET /identity/accounts/{account}/deletion` | 6000/60 | | The deletion is signed by the root key in the body and the status is not signed. Neither spends an account budget, so no budget can delay a deletion. 100 a second per address lets a thousand apps of one shared address poll the status every 10 seconds |
 | `account_export` | `POST /identity/accounts/{account}/export` | 6000/60 | 3/3600 | An export reads every record of the account. The four export slots and one export per account bound how many run at once, not how often one account starts one; three an hour leave room for a retry after a broken download. An export over budget is refused after its signature check and before it takes its own pool connection or a slot. Only an export that holds its slot counts, so 409 `export_in_progress`, 429 `export_busy` and 503 cost nothing |
-| `handle_lookup` | `GET /profiles/{handle}`, `GET /profiles/by-account/{account}` | 3000/60 | | 50 a second per address serves the users of a carrier address opening profiles, and slows one address that walks the handle space. It cannot stop probing spread across many addresses |
+| `handle_lookup` | `GET /profiles/{handle}`, `GET /profiles/{handle}/account`, `GET /profiles/by-account/{account}` | 3000/60 | | 50 a second per address serves the users of a carrier address opening profiles, and slows one address that walks the handle space. It cannot stop probing spread across many addresses |
 | `profile_search` | `GET /profiles/search` | 600/60 | | A search runs three statements and a common word sorts every match, so it costs more than a single handle lookup. 10 a second per address is enough for a person searching and stops one address from sorting the table faster |
 | `profile_write` | `PUT` and `DELETE /profiles/me` | 6000/60 | 10/600 | A 409 tells whether a handle is taken or held, so writes are probes. 10 tries per account, then one a minute, is enough to pick a handle. Many accounts can still probe together |
-| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /media/nodes`, `GET /media/scans/{media_type}/{content_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/withheld/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /notifications/mine`, `GET /notifications/push`, `GET /organisations/{id}`, `GET /organisations`, `GET /organisations/{id}/invitations`, `GET /organisations/{id}/members`, `GET /organisations/invitations`, `GET /projects/{id}`, `GET /projects`, `GET /projects/{id}/members`, `GET /projects/{id}/invitations`, `GET /projects/invitations`, `GET /messaging/key-packages`, `GET /payments/onboarding`, `GET /payments/support/{id}` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
+| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /identity/readers`, `GET /identity/reading-pass`, `GET /media/manifests/{manifest_id}`, `GET /media/nodes`, `GET /media/scans/{media_type}/{content_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/withheld/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /notifications/mine`, `GET /notifications/push`, `GET /organisations/{id}`, `GET /organisations`, `GET /organisations/{id}/invitations`, `GET /organisations/{id}/members`, `GET /organisations/invitations`, `GET /projects/{id}`, `GET /projects`, `GET /projects/{id}/members`, `GET /projects/{id}/invitations`, `GET /projects/invitations`, `GET /messaging/key-packages`, `GET /payments/onboarding`, `GET /payments/support/{id}` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
 | `push_target` | `PUT` and `DELETE /notifications/push` | 6000/60 | 20/3600 | A device registers when its app opens for the first time and when its address changes. 20 an hour covers several devices and retries |
 | `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}` | 6000/60 | 60/600 | Follows change the graph and publish events inside the hub. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
-| `block` | `PUT` and `DELETE /social/blocks/{account}` | 6000/60 | 60/600 | A block costs what a follow costs. A class of its own because a suspended account may block and not follow |
+| `block` | `PUT` and `DELETE /social/blocks/{account}`, `PUT /identity/readers` | 6000/60 | 60/600 | A block or a change of who may read an account costs what a follow costs. A class of its own because a suspended account may do both and not follow |
 | `like` | `PUT` and `DELETE /social/post-likes/{post_id}` | 6000/60 | 120/600 | A like writes two rows and sends no event. 120, then one every 5 seconds, covers liking while scrolling a feed, whose pages come at most one a second, and bounds the rows one account adds |
 | `post_write` | `PUT` and `DELETE /posts/{post_id}`, `PUT` and `DELETE /stories/{story_id}` | 6000/60 | 30/600 | Each publication verifies a signature and is signed by the hub media key. 30, then one every 20 seconds per account |
 | `post_read` | `GET /posts/{post_id}`, `GET /posts/by-account/{account}`, `GET /posts/explore`, `GET /comments/by-post/{post_id}`, `GET /stories/by-account/{account}`, `POST /moderation/open-reports/state` | 6000/60 | | Public reads that a scrolling viewer makes many of, without signing in. 100 a second per address serves many viewers of one carrier address |
@@ -505,6 +512,9 @@ The identity module in `crates/modules/identity` is the hub's half of [docs/prot
 | `POST /identity/accounts/{account}/deletion` | nobody, the body holds a deletion signed by the root key | Deletes the account at once |
 | `GET /identity/accounts/{account}/deletion` | nobody | Says whether the account is deleted and its cleanup complete |
 | `POST /identity/accounts/{account}/export` | a device key of the account | Returns the account's records, sealed for that device, under a header signed by the hub directory key |
+| `GET /identity/readers` | a device key of the account | Who may read what the account publishes |
+| `PUT /identity/readers` | a device key of the account | Sets it: `everybody`, or `signed_in` for only people who are signed in |
+| `GET /identity/reading-pass` | a device key of any account | The pass that public reads take to return also what is for people who are signed in |
 
 [docs/data-export-and-deletion.md](docs/data-export-and-deletion.md) says what an export holds, what a deletion removes and what stays. A deletion removes the account's media records too, and the hub's own storage provider stops serving the account's objects at once and removes their bytes at its next sweep, unless another account holds the same bytes.
 
@@ -534,6 +544,7 @@ The profiles module in `crates/modules/profiles` keeps the public face of an acc
 | `GET /profiles/me` | yes | Returns the caller's profile, with its held handles, when the handle can change again and the case that removed it |
 | `DELETE /profiles/me` | yes | Deletes the caller's profile and holds its handle |
 | `GET /profiles/{handle}` | no | Returns a profile by handle, in any case |
+| `GET /profiles/{handle}/account` | no | Returns the account id of a handle and nothing else |
 | `GET /profiles/by-account/{account}` | no | Returns a profile by account id |
 | `GET /profiles/search` | no | Searches profiles by handle prefix or display name word prefix |
 
@@ -639,6 +650,7 @@ The staff module in `crates/modules/staff` holds the people who run the platform
 | Route | Signed | Does |
 |---|---|---|
 | `GET /staff/me` | by staff | The signer's staff id, roles and permissions |
+| `GET /staff/reading-pass` | by a moderator | The [reading pass](crates/modules/identity/README.md#who-may-read-what-an-account-publishes), for the post of a case |
 | `GET /staff/members` | by an owner | Every staff member with their roles and keys |
 | `POST /staff/members` | by an owner | Enrol a staff member with one staff key and roles |
 | `PUT /staff/members/{staff}/roles` | by an owner | Set every role of a member |

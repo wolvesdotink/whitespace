@@ -25,6 +25,7 @@
 //! | `WS_STAFF_FIRST_OWNER_KEY` | unset | The staff key of the first owner. See [`Config::first_owner`] |
 //! | `WS_WEB_PUSH_KEY`, `WS_WEB_PUSH_CONTACT` | unset: no web push | The key and the contact the push services of browsers know the hub by. See [`Config::push`] |
 //! | `WS_APPLE_PUSH_KEY`, `WS_APPLE_PUSH_KEY_ID`, `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC`, `WS_APPLE_PUSH_ENVIRONMENT` | unset: no push to iPhones | The key Apple gives the operator, and what it is for. See [`Config::push`] |
+//! | `WS_GOOGLE_PUSH_SERVICE_ACCOUNT` | unset: no push to Android phones | The key file of a Google service account. See [`Config::push`] |
 
 //!
 //! Hosted storage, see [`HostedConfig`]. With none of the twelve settings
@@ -534,8 +535,8 @@ pub struct Config {
     /// [`ws_staff::parse_staff_key`] reads it. The hub enrols it at start
     /// while it has no staff member, see [`ws_staff::enrol_first_owner`].
     pub first_owner: Option<VerifyingKey>,
-    /// The `WS_WEB_PUSH` and `WS_APPLE_PUSH` settings: the senders of
-    /// pushes, which here only check where a device registers.
+    /// The `WS_WEB_PUSH`, `WS_APPLE_PUSH` and `WS_GOOGLE_PUSH` settings: the
+    /// senders of pushes, which here only check where a device registers.
     pub push: PushSenders,
 }
 

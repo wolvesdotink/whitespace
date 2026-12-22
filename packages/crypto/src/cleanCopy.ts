@@ -65,7 +65,8 @@ async function run<Facts extends CopyFacts>(
   { signal, onProgress }: CopyOptions,
 ): Promise<CopyResult<Facts>> {
   if (signal?.aborted) return { kind: "aborted" };
-  if (!("locks" in navigator)) return { kind: "refused", code: "not_written" };
+  const module = crypto.compiled;
+  if (module === null || !("locks" in navigator)) return { kind: "refused", code: "not_written" };
   const name = globalThis.crypto.randomUUID();
   // The bundler finds the worker by this very form.
   const worker = new Worker(new URL("./cleanCopy.worker.ts", import.meta.url), { type: "module" });
@@ -93,7 +94,7 @@ async function run<Facts extends CopyFacts>(
           resolve(data);
       }
     };
-    const job: CopyJob = { module: crypto.compiled, source, name, maxDurationSecs };
+    const job: CopyJob = { module, source, name, maxDurationSecs };
     worker.postMessage(job);
   });
   signal?.removeEventListener("abort", abort);
