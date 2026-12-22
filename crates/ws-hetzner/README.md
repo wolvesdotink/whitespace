@@ -1,8 +1,8 @@
 # ws-hetzner
 
-Reads which servers a Hetzner Cloud project has, asks the provider to reboot one, and reads such a reboot again. It is the first part of the service `ws-ops` that "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md) describes: `ws-ops` holds the project's API token, and neither the hub nor a browser sees it. [bins/ws-ops](../../bins/ws-ops/README.md) uses it.
+Reads which servers and volumes a Hetzner Cloud project has, asks the provider to reboot a server, and reads such a reboot again. It is the first part of the service `ws-ops` that "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md) describes: `ws-ops` holds the project's API token, and neither the hub nor a browser sees it. [bins/ws-ops](../../bins/ws-ops/README.md) uses it.
 
-`Hetzner::new(Token::new(secret)?)?.servers().await` returns the project's servers by rising id, or an `Error`, never part of a list. Each call sends `GET /v1/servers?sort=id:asc&page=N&per_page=50` to `https://api.hetzner.cloud`, on a new connection per page, and follows `meta.pagination.next_page` until it is null. A next page that is not the page after, or more than `MAX_PAGES` pages, stops the call with an error, so a provider that answers "next" for ever cannot keep it in a loop.
+`Hetzner::new(Token::new(secret)?)?.servers().await` returns the project's servers by rising id, or an `Error`, never part of a list. `volumes()` does the same for volumes. Both go through `GET /v1/{resource}?sort=id:asc&page=N&per_page=50` on `https://api.hetzner.cloud`, on a new connection per page, and follow `meta.pagination.next_page` until it is null. A next page that is not the page after, or more than `MAX_PAGES` pages, stops the call with an error, so a provider that answers "next" for ever cannot keep it in a loop. The paging, the continuity checks and the bounds are shared between the two reads.
 
 ## A reboot
 
@@ -27,6 +27,18 @@ A failure after the request left, such as `TimedOut`, `Unavailable` or `Malforme
 The API pages by page number and keeps no snapshot. A server deleted between the reads of two pages moves every later server up one place, and the one that moves onto the page already read is never seen; a server created in between can come back twice. So the client checks that the pages fit together: ids rise strictly from page to page, and every page that gives `total_entries` gives the same number, which is the length of the list. A list that fails either check is `Error::Changed`, its own error and not `Malformed`, because reading again is the right answer to it; the caller decides whether and when, and the crate does not retry behind its back. Ids out of order within one page are `Malformed`: one page is one read, so the provider did not sort as asked, and reading again does not help.
 
 What still slips through, with more than one page: a server deleted and another created between the reads of two pages leave the total as it was, and a server can be missing from the list. The API also allows a page to give no `total_entries`; such a page checks nothing, so a server deleted before the first page that gives the total can be missing too. The API offers no way to close either. A project that fits on one page, as every project of the size `infra/` declares does, is read in one answer and is not affected.
+
+## What a volume holds
+
+The provider's id, the name, the status, the size in GB, the location's name and country, when it was created, the server it is attached to if it is attached to one, whether it is protected against deletion, and the labels. Nothing else is parsed: no device path, no file system format. The status is a closed set with `Unrecognised` for a status this version does not know, as for servers.
+
+The attachment comes from the `assignee` field, where the type is `server`. An assignee of a type the code does not know, such as a future resource, is treated as not attached. The deprecated `server` field is not read: `assignee` is its replacement, as the reference states.
+
+What the code assumes of `GET /v1/volumes`, from the API reference (`cloud.spec.json`, `info.version` 1.0.0, read on 2026-12-21), that no test against the provider shows:
+
+- `GET /v1/volumes` takes `sort` (`id`, `id:asc`, `id:desc`, `name`, `created`), `page` (from 1) and `per_page` (default 25, maximum 50), and optional filters `status`, `name` and `label_selector`. It answers 200 with `{"volumes": [...], "meta": {"pagination": {...}}}`, the same pagination structure as the servers' list.
+- A volume has these required members: `id` (integer), `created` (RFC 3339), `name` (string), `assignee` (null or `{"id", "type"}`), `location` (with `name` and `country`), `size` (a number, in GB), `protection` (`{"delete": bool}`), `labels` (object of strings), `status` (`available` or `creating`), plus `server` (deprecated), `linux_device`, and `format`, which the code does not read.
+- The reference states no permission a token needs beyond the API token, and no rate limit of its own: the project's 3600 requests an hour hold.
 
 ## What a server holds
 
@@ -70,7 +82,10 @@ Building aws-lc-sys compiles C with the system's C compiler; it needs no cmake o
 | A read of an action | Must be a `reboot_server` of one server, or it is `NotFound` | Handing on any action: the provider answers every action of the project, of any resource and command. `Malformed` for another action: the provider kept its API, it is the action that is not one the crate reads |
 | A failed action's code | Handed on if it has the form of a code; the message never | The message: it is text from strangers. Any code: a provider's long or odd string would reach a screen |
 | Connections | One per page; a project of the size `infra/` declares fits on one page | Keeping the connection for the next page: less code to get wrong for a gain only large projects see |
+| Read `assignee`, not the deprecated `server` | The API reference says `server` is deprecated and to use `assignee` instead. The code reads `assignee` where the type is `server` | The deprecated `server` field: it carries the same id but is marked for removal |
+| A non-server assignee is not attached | The code does not model other resource types. An assignee of an unknown type is treated as null | Failing with `Malformed`: a future resource type would break every read |
+| No device path, no format | An operator sees that the volume exists, its size, where it is and what it is attached to. The device path and the file system are for the server's operating system | Handing them on: the operator cannot act on them from the admin app |
 
 ## Not here
 
-Each is a later change: volumes, networks, firewalls, load balancers, prices and metrics; every call that changes something at the provider but the graceful reboot. `ws-ops` keeps the last answer for a minute; the crate keeps nothing. The token is not wiped from memory when the client is dropped: `hyper`'s header value cannot be wiped.
+Each is a later change: networks, firewalls, load balancers, prices and metrics; any action on a volume (resize, attach, detach, protect, delete); snapshots and backups; every call that changes something at the provider but the graceful reboot. `ws-ops` keeps the last answer for a minute; the crate keeps nothing. The token is not wiped from memory when the client is dropped: `hyper`'s header value cannot be wiped.

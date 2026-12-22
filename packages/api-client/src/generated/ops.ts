@@ -50,6 +50,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ops/volumes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["volumes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -101,6 +117,48 @@ export interface components {
             /** @description What it is doing. */
             status: components["schemas"]["ServerStatus"];
         };
+        /** @description One volume of the project, as an operator sees it. */
+        OpsVolume: {
+            /** @description The location's country, ISO 3166-1 alpha-2. */
+            country: string;
+            /**
+             * Format: int64
+             * @description When it was created, in seconds since the Unix epoch.
+             */
+            created: number;
+            /**
+             * Format: int64
+             * @description The provider's id of the volume.
+             */
+            id: number;
+            /** @description The name of its location, such as `fsn1`. */
+            location: string;
+            /** @description Its name. */
+            name: string;
+            /** @description Whether the provider refuses to delete it. */
+            protected: boolean;
+            /** @description The label `role` that `infra/servers.tf` sets, or null. */
+            role?: string | null;
+            /**
+             * Format: int64
+             * @description The server the volume is attached to, or null.
+             */
+            server?: number | null;
+            /** @description The label `service` that `infra/servers.tf` sets, or null. */
+            service?: string | null;
+            /**
+             * Format: int32
+             * @description Size in GB.
+             */
+            size_gb: number;
+            /** @description What it is doing. */
+            status: components["schemas"]["OpsVolumeStatus"];
+        };
+        /**
+         * @description The status of a volume.
+         * @enum {string}
+         */
+        OpsVolumeStatus: "available" | "creating" | "unrecognised";
         /**
          * @description An error response as defined by RFC 9457. Every error response of the API has this shape and the media type application/problem+json.
          * @example {
@@ -206,6 +264,11 @@ export interface components {
          * @enum {string}
          */
         ServerStatus: "running" | "initializing" | "starting" | "stopping" | "off" | "deleting" | "migrating" | "rebuilding" | "unknown" | "unrecognised";
+        /** @description The answer of `GET /ops/volumes`. */
+        VolumeList: {
+            /** @description The volumes, by rising id. */
+            volumes: components["schemas"]["OpsVolume"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -400,6 +463,53 @@ export interface operations {
             };
         };
     };
+    volumes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's volumes, by rising id, as the provider answered at most 60 seconds ago. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolumeList"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `operate_infrastructure`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The provider gave no list. `token_refused`: an owner must replace the token. `provider_rate_limited`, `provider_unavailable`, `servers_changed`: try again after `Retry-After`. `provider_answer_unusable`: the answer cannot be used. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
 }
 
 
@@ -425,6 +535,14 @@ export const opsOperationTable = {
     }
   },
   "/ops/servers/{id}/reboot/{action_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/ops/volumes": {
     "get": {
       "signed": true,
       "success": {
