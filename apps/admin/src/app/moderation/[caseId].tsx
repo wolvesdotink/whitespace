@@ -1,10 +1,10 @@
-// One case: its reports, its decision, the post or the comment it names,
+// One case: its reports, its decision, the post, comment or story it names,
 // and the complaints against the decision. Every string
 // of the hub's answers is other people's words and, for an illegal report,
 // a name and an email address: this screen shows them as plain text and
 // keeps them in its own state only, which goes with the screen.
 
-import type { PostRead, StaffClient } from "@whitespace/crypto";
+import type { StaffClient } from "@whitespace/crypto";
 import { Notice, Panel, PillButton, Text, webElement } from "@whitespace/ui";
 import { router, useLocalSearchParams } from "expo-router";
 import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -24,8 +24,10 @@ import {
   Quoted,
   ReportedComment,
   ReportedPost,
+  ReportedStory,
   useComment,
   usePost,
+  useStory,
 } from "../../moderation/content";
 import { DecisionForm } from "../../moderation/DecisionForm";
 import { caseOutcomesFor } from "../../moderation/decision";
@@ -35,7 +37,6 @@ import { useQueue } from "../../moderation/queue";
 import {
   authorOf,
   type CaseView,
-  type CommentShown,
   closed,
   type Decision,
   decisionNotes,
@@ -43,6 +44,7 @@ import {
   kindOf,
   plain,
   reversedOf,
+  type Shown,
   when,
   word,
 } from "../../moderation/words";
@@ -123,15 +125,12 @@ function CaseScreen({ caseId }: { caseId: string }) {
           form={
             closed(read)
               ? null
-              : (kind, post, seen, comment) => (
+              : (content) => (
                   <DecisionForm
                     client={step.client}
                     caseId={caseId}
-                    kind={kind}
+                    content={content}
                     startedBy={read.started_by}
-                    post={post}
-                    seen={seen}
-                    comment={comment}
                     onDecided={(decision) => {
                       // The hub's answer is the decision the case now holds:
                       // no second read, which the staff log would record.
@@ -147,7 +146,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                 )
           }
           focusDecision={decided !== null}
-          complaints={(kind, post, seen) =>
+          complaints={(content) =>
             read.complaints.map((complaint) => {
               const id = complaint.complaint_id;
               const done = complaintDone?.id === id ? complaintDone : null;
@@ -172,12 +171,12 @@ function CaseScreen({ caseId }: { caseId: string }) {
               return (
                 <ComplaintPanel
                   key={id}
-                  kind={kind}
+                  kind={content?.kind ?? null}
                   complaint={complaint}
                   focus={done !== null}
                   first={done?.first === true}
                   form={
-                    kind === null ||
+                    content === null ||
                     read.decision == null ||
                     complaint.decision != null ||
                     outcomesFor(reversal).length === 0
@@ -186,10 +185,8 @@ function CaseScreen({ caseId }: { caseId: string }) {
                           <ComplaintForm
                             client={step.client}
                             complaint={complaint}
-                            kind={kind}
+                            content={content}
                             reversal={reversal}
-                            post={post}
-                            seen={seen}
                             who={who}
                             firstModerator={read.decision?.staff === step.me.staff}
                             onDecided={decide}
@@ -229,17 +226,11 @@ function CaseBody({
   view: CaseView;
   hub: Hub;
   client: StaffClient;
-  /**
-   * The form for an open case, given what the case names, the read of the
-   * post it decides on, if it names one, how many of its images showed,
-   * and what shows of the comment, if it names one.
-   */
-  form:
-    | ((kind: Kind, post: PostRead | null, seen: number, comment: CommentShown | null) => ReactNode)
-    | null;
+  /** The form for an open case, given what the case names and what shows of it. */
+  form: ((content: Shown) => ReactNode) | null;
   focusDecision: boolean;
-  /** The complaints, given what the case names, the read of the post and how many of its images showed. */
-  complaints: (kind: Kind | null, post: PostRead | null, seen: number) => readonly ReactNode[];
+  /** The complaints, given what the case names, `null` for a kind this version does not know. */
+  complaints: (content: Shown | null) => readonly ReactNode[];
 }) {
   const t = useText();
   const intl = useIntl();
@@ -252,18 +243,32 @@ function CaseBody({
   const isAppeal = startedBy === "appeal";
   const postId = view.content.post_id ?? null;
   const author = authorOf(view.content);
-  const { read: post, open } = usePost(
+  const { read: post, open: openPost } = usePost(
     hub,
-    kind === null ? null : postId,
+    kind === "post" || kind === "comment" ? postId : null,
     kind === "post" ? (view.content.author ?? null) : null,
     reversed,
   );
   const decision = view.decision ?? null;
-  const delisted = useMemo(() => delistedOf(post, decision), [post, decision]);
-  const frames = useImageFrames(open, delisted);
   const comment = useComment(client, hub, kind === "comment" ? view : null, reversed);
-  // The form decides on the post only in a case of a post.
-  const decided = kind === "post" ? post : null;
+  const story = useStory(client, hub, kind === "story" ? view : null, reversed);
+  // A case shows the images of a post or of a story, never of both.
+  const pictured = kind === "story" ? story.shown : post;
+  const delisted = useMemo(() => delistedOf(pictured, decision), [pictured, decision]);
+  const frames = useImageFrames(kind === "story" ? story.open : openPost, delisted);
+  const { seen } = frames;
+  const shown = ((): Shown | null => {
+    switch (kind) {
+      case null:
+        return null;
+      case "post":
+        return { kind, read: post, seen };
+      case "comment":
+        return { kind, shown: comment.shown };
+      case "story":
+        return { kind, shown: story.shown, seen };
+    }
+  })();
   return (
     <>
       {isAppeal && kind === "comment" && <Text>{t("case.about_appeal", { author })}</Text>}
@@ -318,13 +323,14 @@ function CaseBody({
           />
         </>
       )}
+      {kind === "story" && <ReportedStory view={view} story={story} frames={frames} />}
       {view.complaints.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.complaints")}
         </Text>
       )}
-      {complaints(kind, decided, frames.seen)}
-      {kind !== null && form?.(kind, decided, frames.seen, comment.shown)}
+      {complaints(shown)}
+      {shown !== null && form?.(shown)}
     </>
   );
 }

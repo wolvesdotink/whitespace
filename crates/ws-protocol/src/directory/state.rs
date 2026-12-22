@@ -942,6 +942,42 @@ impl DirectoryState {
             now,
         )
     }
+
+    /// Verifies the story a moderation case names for its moderator, as
+    /// [`verify_published_story`](Self::verify_published_story) does but
+    /// also after the story's end, through
+    /// [`PublishedStory::verify_bytes_for_case`]. Never for a reader: what
+    /// it answers may have ended.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
+    /// then the errors of [`PublishedStory::verify_bytes_for_case`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of stories section 9, one by one"
+    )]
+    pub fn verify_story_for_case<'b>(
+        &mut self,
+        record: &[u8],
+        story: &[u8],
+        manifest: Option<&[u8]>,
+        standings: impl IntoIterator<Item = &'b [u8]>,
+        requested_story: Option<&ContentId>,
+        requested_account: Option<&AccountId>,
+        now: UnixTime,
+    ) -> Result<PublishedStory, Error> {
+        let resolved = self.resolve(standings, now)?;
+        PublishedStory::verify_bytes_for_case(
+            record,
+            story,
+            manifest,
+            &resolved.answers(),
+            requested_story,
+            requested_account,
+            now,
+        )
+    }
 }
 
 /// The signer standing a [`DirectoryState`] resolved at one time, for

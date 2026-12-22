@@ -660,6 +660,10 @@ export class ViewerState {
      */
     verifyStanding(envelope: Uint8Array | number[], system_time: number): void;
     /**
+     * Verifies the story a moderation case names, also after its end.
+     */
+    verifyStoryForCase(record: Uint8Array | number[], story: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, standings: Uint8Array[], requested_story: Uint8Array | number[], requested_account: Uint8Array | number[], system_time: number): VerifiedStory;
+    /**
      * Verifies one story of an account's list.
      */
     verifyStory(record: Uint8Array | number[], story: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, standings: Uint8Array[], requested_account: Uint8Array | number[], system_time: number): VerifiedStory;
@@ -871,6 +875,7 @@ export interface InitOutput {
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number) => [number, number];
     readonly viewerstate_verifyStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
+    readonly viewerstate_verifyStoryForCase: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;

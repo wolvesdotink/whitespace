@@ -1,0 +1,218 @@
+//! The transfer worker: it sends the transfer of each intent that is due,
+//! finds out what became of a call without an answer, and takes back the
+//! transfers of charges that were given back. Section 2 of
+//! `docs/decisions/0006-money.md`, "Transfer intents".
+//!
+//! [`transfer_step`] works on one intent. It claims the intent for
+//! [`LEASE`] seconds and holds no lock while it calls the provider. A step
+//! that dies, or gets no certain answer, writes nothing more: the intent
+//! comes up again when the lease runs out, and its state says what may have
+//! happened. The README says why no order of this leads to two transfers.
+
+use std::time::Duration;
+
+use sqlx::PgPool;
+use tracing::{info, warn};
+use uuid::Uuid;
+use ws_core::{
+    AccountStatus, AppState, CancellationToken, ConnectedAccountId, ProviderError, ProviderFuture,
+    Task, TaskExit, Transfer, day_of, format_day,
+};
+use ws_protocol::UnixTime;
+
+use crate::book::{Book, INTENT_METADATA, Order};
+use crate::store::{Error, Seen, apply, change, claim, clock, postpone};
+use crate::words::State;
+use crate::{PaymentService, log_word};
+
+/// How long one call to the provider may take.
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// For how many seconds a claim keeps the other workers from an intent:
+/// longer than the two calls of a step and its statements. It is also how
+/// long an unknown outcome waits before the worker looks for it.
+const LEASE: i64 = 5 * 60;
+
+/// How many seconds pass before the worker asks again whether a payee can
+/// receive transfers.
+const ASK_AGAIN: i64 = 60 * 60;
+
+/// How many seconds pass before the worker asks again for a reversal the
+/// provider refused.
+const DAY: i64 = 24 * 60 * 60;
+
+/// How long the task waits when nothing is due.
+const POLL_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Waits for the provider. No answer in time is an unknown outcome.
+async fn ask<T>(call: ProviderFuture<'_, T>) -> Result<T, ProviderError> {
+    let late = |_| ProviderError::Transient("no answer in time".to_owned());
+    let answer = tokio::time::timeout(CALL_TIMEOUT, call).await;
+    answer.map_err(late).flatten()
+}
+
+/// Does what the intent that has waited longest needs now. Answers `false`
+/// if none needs anything.
+///
+/// `now` is the database's time when the step begins.
+pub async fn transfer_step(
+    pool: &PgPool,
+    service: &PaymentService,
+    now: UnixTime,
+) -> Result<bool, Error> {
+    let Some(claimed) = claim(pool, now, LEASE).await? else {
+        return Ok(false);
+    };
+    let step = Step {
+        pool,
+        service,
+        now,
+        account: claimed.connected_account.map(ConnectedAccountId::new),
+        intent: claimed.id,
+        payment: claimed.payment_id,
+    };
+    match (claimed.state, claimed.transfer_id) {
+        (State::Scheduled, _) => step.send().await?,
+        (State::Sent, _) => step.look().await?,
+        (_, Some(transfer)) => step.reverse(&transfer).await?,
+        (State::Held | State::Confirmed | State::Failed | State::Cancelled, None) => {
+            return Err(Error::Internal("the worker claimed an intent at rest"));
+        }
+    }
+    Ok(true)
+}
+
+/// One claimed intent.
+struct Step<'a> {
+    pool: &'a PgPool,
+    service: &'a PaymentService,
+    now: UnixTime,
+    intent: Uuid,
+    payment: Uuid,
+    /// The payee's connected account.
+    account: Option<ConnectedAccountId>,
+}
+
+impl Step<'_> {
+    /// Sends a scheduled intent whose payee can receive.
+    async fn send(&self) -> Result<(), Error> {
+        let later = || postpone(self.pool, self.intent, self.now, ASK_AGAIN);
+        let Some(to) = &self.account else {
+            return later().await;
+        };
+        match ask(self.service.provider.read_connected_account(to)).await {
+            Ok(account) if account.status == AccountStatus::Enabled => {}
+            Ok(_) | Err(ProviderError::NotFound) => return later().await,
+            Err(error) => return self.wait(&error),
+        }
+        let send = |book: &mut Book, now| book.send(self.intent, to, now);
+        let order = change(self.pool, self.payment, self.now, send).await?;
+        self.call(order).await
+    }
+
+    /// Looks for the transfer of a `sent` intent.
+    async fn look(&self) -> Result<(), Error> {
+        let listed = match self.transfers().await {
+            Ok(listed) => listed,
+            Err(error) => return self.wait(&error),
+        };
+        let intent = (INTENT_METADATA.to_owned(), self.intent.to_string());
+        if let Some(transfer) = listed.into_iter().find(|t| t.metadata.contains(&intent)) {
+            return self.apply(Seen::Transfer(transfer)).await;
+        }
+        // The step's time is before the list, so the list is not older than
+        // the book takes it for.
+        let to = self.account.as_ref();
+        let look = |book: &mut Book, now| book.not_listed(self.intent, to, now);
+        let order = change(self.pool, self.payment, self.now, look).await?;
+        self.call(order).await
+    }
+
+    /// Makes the call of an attempt that is stored as `sent`.
+    async fn call(&self, order: Option<Order>) -> Result<(), Error> {
+        let Some(order) = order else {
+            return Ok(());
+        };
+        match ask(self.service.provider.create_transfer(&order.call)).await {
+            Ok(transfer) => self.apply(Seen::Transfer(transfer)).await,
+            Err(ProviderError::Refused(_) | ProviderError::NotFound) => {
+                warn!(payment = %self.payment, "payments: the provider refused a transfer");
+                let refused = |book: &mut Book, now| book.refused(&order, now);
+                change(self.pool, self.payment, self.now, refused).await
+            }
+            Err(error @ (ProviderError::Transient(_) | ProviderError::IdempotencyConflict)) => {
+                self.wait(&error)
+            }
+        }
+    }
+
+    /// Takes a transfer back, or finds that it went back.
+    async fn reverse(&self, id: &str) -> Result<(), Error> {
+        let listed = match self.transfers().await {
+            Ok(listed) => listed,
+            Err(error) => return self.wait(&error),
+        };
+        let Some(mut transfer) = listed.into_iter().find(|t| t.id.as_str() == id) else {
+            return self.wait(&ProviderError::NotFound);
+        };
+        if transfer.reversal.is_none() {
+            let key = format!("reversal-{id}-{}", format_day(day_of(self.now)));
+            let reversal = self.service.provider.reverse_transfer(&transfer.id, &key);
+            match ask(reversal).await {
+                Ok(reversal) => transfer.reversal = Some(reversal),
+                Err(ProviderError::Refused(_) | ProviderError::NotFound) => {
+                    info!(payment = %self.payment, "payments: the provider refused a reversal");
+                    self.apply(Seen::ReversalRefused(transfer)).await?;
+                    return postpone(self.pool, self.intent, self.now, DAY).await;
+                }
+                Err(error) => return self.wait(&error),
+            }
+        }
+        self.apply(Seen::Transfer(transfer)).await
+    }
+
+    async fn transfers(&self) -> Result<Vec<Transfer>, ProviderError> {
+        let group = self.payment.to_string();
+        ask(self.service.provider.list_transfers(&group)).await
+    }
+
+    async fn apply(&self, seen: Seen) -> Result<(), Error> {
+        let applied = apply(self.pool, &*self.service.rates, None, &seen, self.now).await;
+        applied.map(|_| ())
+    }
+
+    /// Leaves the intent as it is, to come up again after the lease.
+    fn wait(&self, error: &ProviderError) -> Result<(), Error> {
+        let (payment, error) = (self.payment, log_word(error));
+        info!(%payment, error, "payments: a transfer waits for the provider");
+        Ok(())
+    }
+}
+
+/// The transfer worker, as a task of the worker.
+pub(crate) fn task() -> Task {
+    Task::new("transfers", run)
+}
+
+async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
+    let Some(service) = state.extension::<PaymentService>() else {
+        return TaskExit::NothingToRun;
+    };
+    let pool = state.pool();
+    loop {
+        let step = async { transfer_step(pool, service, clock(pool).await?).await };
+        let step = tokio::select! {
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
+            step = step => step,
+        };
+        match step {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => warn!(error = %error.loggable(), "payments: a transfer step failed"),
+        }
+        tokio::select! {
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
+            () = tokio::time::sleep(POLL_INTERVAL) => {}
+        }
+    }
+}
