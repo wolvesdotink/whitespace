@@ -336,6 +336,7 @@ fn module_paths_appear_under_the_module_name() {
         names,
         [
             "/healthz",
+            "/legal/{document}/{language}",
             "/probe/echo",
             "/probe/item",
             "/probe/items",
