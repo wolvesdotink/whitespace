@@ -31,7 +31,9 @@ export type Queue =
       readonly open: number;
       readonly urgent: number;
       readonly afterUrgent: string | null;
-      /** The read of another page: under way, refused, or neither. */
+      /** Why the last read of the page after the urgent cases failed, or `null`. */
+      readonly skipFailed: Refusal | null;
+      /** The read of another page: under way, refused as the next page, or neither. */
       readonly more: "idle" | "loading" | Refusal;
     };
 
@@ -41,8 +43,8 @@ interface QueueContext {
   reload(): void;
   /** Reads the next page and adds it. */
   more(): void;
-  /** Reads the first page after the urgent cases and shows it in place of the rows. */
-  skipUrgent(): void;
+  /** Reads the first page after the urgent cases and shows it in place of the rows; `true` once it did. */
+  skipUrgent(): Promise<boolean>;
   /** Notes the case a moderator opened, for the focus on the way back. */
   leave(caseId: string): void;
   /** The case noted by `leave`, once: the queue takes it when it appears. */
@@ -68,6 +70,7 @@ function ready(kept: readonly CaseSummary[], list: CaseList): Queue {
     open: list.open_count,
     urgent: list.urgent_count,
     afterUrgent: list.after_urgent ?? null,
+    skipFailed: null,
     more: "idle",
   };
 }
@@ -92,17 +95,21 @@ export function QueueProvider({ client, children }: { client: StaffClient; child
   }, [client]);
 
   /** Reads the next page and adds it, or the first one after the urgent cases and shows it alone. */
-  const page = (cursor: "next" | "afterUrgent") => {
-    if (queue.kind !== "ready" || queue[cursor] === null || queue.more === "loading") return;
+  const page = async (cursor: "next" | "afterUrgent"): Promise<boolean> => {
+    if (queue.kind !== "ready" || queue[cursor] === null || queue.more === "loading") return false;
     const read = reads.current;
     const kept = cursor === "next" ? queue.cases : [];
     setQueue({ ...queue, more: "loading" });
-    void client.cases(queue[cursor]).then((answer) => {
-      if (read !== reads.current) return;
-      setQueue(answer.ok ? ready(kept, answer.data) : { ...queue, more: refusalOf(answer.error) });
-    });
+    const answer = await client.cases(queue[cursor]);
+    if (read !== reads.current) return false;
+    if (answer.ok) setQueue(ready(kept, answer.data));
+    else {
+      const refusal = refusalOf(answer.error);
+      setQueue({ ...queue, [cursor === "next" ? "more" : "skipFailed"]: refusal });
+    }
+    return answer.ok;
   };
-  const more = () => page("next");
+  const more = () => void page("next");
   const skipUrgent = () => page("afterUrgent");
 
   const leave = useCallback((caseId: string) => {

@@ -576,6 +576,8 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByRole("heading", { name: en["decide.title"] })).toHaveCount(0);
   await page.getByRole("link", { name: en["case.back"] }).click();
   await expect(heading(page, en["moderation.title"])).toBeVisible();
+  await expect(page.getByText(en["moderation.part_empty"])).toBeVisible();
+  await page.getByRole("button", { name: en["moderation.reload"] }).click();
   await expect(page.getByText(en["moderation.empty"])).toBeVisible();
   const decidedLog = await admin.owner.log();
   if (!decidedLog.ok) throw new Error(decidedLog.error.message);
@@ -930,10 +932,15 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(rows.first()).toHaveAttribute("data-testid", `case-${profiled.caseId}`);
   await checkStep(page, "queue with an urgent case", shoot);
   const skip = page.getByRole("button", { name: en["moderation.skip_urgent"] });
+  await page.route("**/moderation/cases?cursor=*", (route) => route.abort());
   await skip.click();
+  await expect(skip.locator("..").getByText(en["refusal.unreachable"])).toBeVisible();
+  await page.unroute("**/moderation/cases?cursor=*");
+  await skip.click();
+  await expectAnnounced(page, "announcement", en["moderation.skipped"]);
   await expect(rows.first()).toHaveAttribute("data-testid", `case-${waiting.caseId}`);
   await expect(profileRow).toHaveCount(0);
-  await expect(skip).toBeFocused();
+  await expect(page.getByTestId("queue-state")).toBeFocused();
   await page.getByRole("button", { name: en["moderation.reload"] }).click();
   await admin.owner.readCase(profiled.caseId);
   await profileRow.click();
