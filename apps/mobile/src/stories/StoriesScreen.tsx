@@ -6,7 +6,7 @@ import {
   useAccessibilitySetting,
   useTheme,
 } from "@whitespace/ui";
-import { type ComponentRef, useEffect, useRef, useState } from "react";
+import { type ComponentRef, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { Platform, type Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -73,8 +73,6 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   const [playing, setPlaying] = useState<boolean | null>(null);
   const reduceMotion = useAccessibilitySetting("reduceMotion");
   const screenReader = useAccessibilitySetting("screenReader", !web);
-  // Whether the current image story's picture is showing.
-  const [imageShowing, setImageShowing] = useState(false);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` starts a new read.
   useEffect(() => {
@@ -121,7 +119,6 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   useEffect(() => {
     if (shownId === undefined || shownId === chosen) return;
     setChosen(shownId);
-    setImageShowing(false);
     if (chosen !== null) announcer.say("stories.endedNext");
   }, [shownId, chosen, announcer]);
   // The buttons left with the last story; its sentence and Close stay,
@@ -139,7 +136,6 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
       return;
     }
     setChosen(target.id);
-    setImageShowing(false);
     // At the first story Previous turns off, so its focus goes to Next.
     if (button && index + step === 0) focus(next.current);
     announcer.say("stories.shown", { ago: agoOf(api, target, intl) });
@@ -151,13 +147,18 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   const still = reduceMotion !== false || (!web && screenReader !== false);
   const paused = playing === null ? still : !playing;
 
+  // The image store alone knows whether the picture shows, so a story whose
+  // picture it still holds from before is ready at once.
+  const picture = story?.content.kind === "image" ? story.content.image : null;
+  const pictureShows = () => picture === null || images.stateOf(picture).kind === "shown";
+  const ready = useSyncExternalStore(images.subscribe, pictureShows, pictureShows);
   const advanceStory: AdvanceStory | undefined =
     story === undefined
       ? undefined
       : {
           id: story.id,
           ms: story.content.kind === "text" ? readingTimeMs(story.content.text) : IMAGE_STORY_MS,
-          ready: story.content.kind === "text" || imageShowing,
+          ready,
         };
   useAdvance(advanceStory, paused, () => go(1));
 
@@ -171,7 +172,6 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
         : current,
     );
     setChosen(after?.id ?? null);
-    setImageShowing(false);
     // The control left with its story.
     focus(start.current);
     announcer.say("stories.deleted");
@@ -221,7 +221,6 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
             content={story.content}
             onStep={go}
             store={images}
-            {...(story.content.kind === "image" && { onShowing: setImageShowing })}
             caption={intl.formatMessage(
               { id: "stories.published" },
               { ago: agoOf(api, story, intl) },

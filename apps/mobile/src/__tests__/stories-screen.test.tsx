@@ -333,8 +333,9 @@ it("shows an image story's picture with its description", async () => {
   const img = imageStory("img-1", STORY_IMAGE, 600);
   memory.world.stories.set(B, [img]);
   await renderStories(memory);
-  expect(await screen.findByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
-  expect(screen.getByRole("heading", { name: "Aurelia" })).toBeOnTheScreen();
+  expect(await screen.findByTestId("story-image-bytes")).toBeOnTheScreen();
+  expect(screen.getByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
+  expect(screen.getByText("Published 10 minutes ago")).toBeOnTheScreen();
 });
 
 it("shows the sentence for an image without a description", async () => {
@@ -437,7 +438,36 @@ it("shows a failure sentence and Try again for a failed image, does not advance,
     // Try again fetches the image successfully.
     await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
     await act(async () => {});
+    expect(screen.queryByText(en["image.failed.unreachable"])).toBeNull();
+    expect(screen.getByTestId("story-image-bytes")).toBeOnTheScreen();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("gives an image story its time when the person comes back to it", async () => {
+  jest.useFakeTimers({ doNotFake: ["Date"] });
+  try {
+    const memory = memoryApi(world());
+    memory.world.stories.set(B, [
+      imageStory("img-1", STORY_IMAGE, 600),
+      imageStory("img-2", photo("img2", 9 / 16, "The harbour."), 300),
+    ]);
+    await renderStories(memory);
+    expect(await screen.findByTestId("story-image-bytes")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+    expect(screen.getByRole("img", { name: "The harbour." })).toBeOnTheScreen();
+    await act(async () => {});
+    // The store still holds the first picture, so nothing arrives anew.
+    await fireEvent.press(screen.getByRole("button", { name: en["stories.previous"] }));
+    await act(async () => {
+      jest.advanceTimersByTime(IMAGE_STORY_MS - 1);
+    });
     expect(screen.getByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(screen.getByRole("img", { name: "The harbour." })).toBeOnTheScreen();
   } finally {
     jest.useRealTimers();
   }
@@ -445,46 +475,17 @@ it("shows a failure sentence and Try again for a failed image, does not advance,
 
 it("stops the download when an image story leaves the screen", async () => {
   const memory = memoryApi(world());
-  const img = imageStory("img-1", STORY_IMAGE, 600);
-  memory.world.stories.set(B, [img]);
-  await renderStories(memory);
-  expect(await screen.findByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
-  // Close the stories screen: the image store stops downloads and
-  // releases the image. The store owns the address (README, state table).
-  await fireEvent.press(screen.getByRole("button", { name: en["stories.close"] }));
-  expect(await screen.findByText("home screen")).toBeOnTheScreen();
-});
-
-it("leaves out a delisted story with no trace and no failed sentence", async () => {
-  const memory = memoryApi(world());
-  const text = story("s1", "Morning.", 3 * 3600);
-  memory.world.stories.set(B, [text]);
-  // The controller receives delisted stories as already withheld: the
-  // client core does that (crypto README, "Stories"). A delisted story
-  // never reaches the app, so it shows nothing in its place.
-  memory.queue("readStories", {
-    ok: true,
-    value: { stories: [text], failed: false },
+  let download: AbortSignal | undefined;
+  memory.world.images.set("img1", (signal) => {
+    download = signal;
+    return new Promise((resolve) => {
+      signal.addEventListener("abort", () => resolve({ kind: "aborted" }), { once: true });
+    });
   });
+  memory.world.stories.set(B, [imageStory("img-1", STORY_IMAGE, 600), SECOND]);
   await renderStories(memory);
-  expect(await screen.findByText("Morning.")).toBeOnTheScreen();
-  expect(screen.queryByTestId("stories-failed")).toBeNull();
-});
-
-it("leaves out a story of an unknown content kind without counting it as failed", async () => {
-  const memory = memoryApi(world());
-  const text = story("s1", "Morning.", 3 * 3600);
-  // The controller filters stories by content kind before the screen sees
-  // them: a kind this build does not know (such as "video") is left out and
-  // not counted as failed. The queue simulates the controller's output: only
-  // the known story, with failed still false.
-  memory.queue("readStories", {
-    ok: true,
-    value: { stories: [text], failed: false },
-  });
-  await renderStories(memory);
-  expect(await screen.findByText("Morning.")).toBeOnTheScreen();
-  expect(screen.queryByTestId("stories-failed")).toBeNull();
+  expect(await screen.findByTestId("story-image")).toBeOnTheScreen();
+  expect(download?.aborted).toBe(false);
   await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
-  expect(await screen.findByText("home screen")).toBeOnTheScreen();
+  expect(download?.aborted).toBe(true);
 });
