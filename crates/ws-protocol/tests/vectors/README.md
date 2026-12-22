@@ -16,7 +16,7 @@
 
 `storage-http-v1.json` holds the test vectors for the bodies and headers of the HTTP binding of the storage protocol, and for the signed delist page of section 16 of the storage protocol, whose cases need the cursor of a request. Section 12 of [docs/protocol/storage-http.md](../../../../docs/protocol/storage-http.md) explains it.
 
-`directory-v1.json` holds the test vectors for version 1 of the key directory: hub key certificates and the keyring, key standing answers, root key statements and pinning, provider entries, and the signer standing that post verification resolves from them. Section 17 of [docs/protocol/directory.md](../../../../docs/protocol/directory.md) explains it.
+`directory-v1.json` holds the test vectors for version 1 of the key directory: hub key certificates and the keyring, key standing answers, root key statements, root key changes and pinning, provider entries, and the signer standing that post verification resolves from them. Section 17 of [docs/protocol/directory.md](../../../../docs/protocol/directory.md) explains it.
 
 `messaging-v1.json` holds the test vectors for the MLS key certificate of version 1 of the messaging protocol: signing, parsing and verification. Section 16 of [docs/protocol/messaging.md](../../../../docs/protocol/messaging.md) lists the vectors it will need; the certificate cases exist, the rest do not yet. The test `tests/messaging_vectors.rs` checks it.
 

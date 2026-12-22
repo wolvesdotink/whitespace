@@ -58,7 +58,7 @@ B gives readers the same check as for a person, with the same code, and hides th
 
 **C was the closest.** I would change to C if either of these holds:
 
-- Members' devices cannot be trusted to keep or pass on a key. The app has no second-device and no recovery flow today, and native builds have no account yet **[text]**. If that stays so at the start of phase 4, B would lose organisations their keys.
+- Members' devices cannot be trusted to keep or pass on a key. A second device signs in with the recovery phrase, which only a person who wrote it down has, and native builds have no account yet **[text]**. If that stays so at the start of phase 4, B would lose organisations their keys.
 - The owner decides that "readers can verify" may mean "the hub confirms".
 
 Also rejected:

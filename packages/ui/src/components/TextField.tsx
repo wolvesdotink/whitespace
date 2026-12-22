@@ -14,6 +14,7 @@ export type TextFieldProps = Pick<
   | "inputMode"
   | "onSubmitEditing"
   | "returnKeyType"
+  | "rows"
   | "spellCheck"
 > & {
   /** What the field asks for, shown above it and read by screen readers. Already translated. */
