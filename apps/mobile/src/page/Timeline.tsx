@@ -187,7 +187,7 @@ class Nearness {
   }
 }
 
-const NearContext = createContext<Nearness>(new Nearness());
+const NearContext = createContext<Pick<Nearness, "subscribe" | "has">>(new Nearness());
 
 /**
  * How much of a post's text names it, in graphemes: about one line, enough
@@ -544,6 +544,25 @@ const TimelineEntry = memo(function TimelineEntry({
     />
   );
 });
+
+/** One post outside a list, whole and always near, so its images are fetched while it shows. */
+export function SinglePost({
+  item,
+  images,
+}: {
+  item: Extract<TimelineItem, { kind: "text" | "post" }>;
+  images: ImageStore;
+}) {
+  // As blocks, since the card of a long text shows only its start.
+  const blocks = item.kind === "post" ? item.blocks : [{ kind: "text" as const, text: item.text }];
+  return (
+    <NearContext value={ALWAYS_NEAR}>
+      <PostEntry item={{ ...item, kind: "post", blocks }} images={images} />
+    </NearContext>
+  );
+}
+
+const ALWAYS_NEAR = { subscribe: () => () => {}, has: () => true };
 
 type HeaderItem = Pick<
   Extract<TimelineItem, { kind: "text" }>,

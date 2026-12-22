@@ -16,7 +16,14 @@ import { useLeave } from "../people/useLeave";
 import { PostMenu } from "../profile/PostMenu";
 import { ReportLink } from "../report/ReportLink";
 import type { AccountApi, CommentsPage, Outcome, PostComment } from "../session/controller";
-import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
+import {
+  authorOf,
+  type Byline,
+  bylinesOf,
+  type FeedEntry,
+  storesFor,
+  useSnapshot,
+} from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { AuthorControls } from "./AuthorControls";
 import { CommentAction } from "./CommentAction";
@@ -28,6 +35,7 @@ import {
   type OwnCommentsState,
   useOwnComments,
 } from "./OwnComments";
+import { PostAbove } from "./PostAbove";
 
 /**
  * An entry of the list: a comment that verified, with its writer's line, or
@@ -50,36 +58,50 @@ export const LABELS = {
   loadMore: "comments.loadMore",
 } as const;
 
-/** Metadata the list carries from each accepted page. */
-type CommentsMeta = { readonly closed: boolean };
+/** Metadata the list carries from each accepted page, with the post the comments stand under. */
+type CommentsMeta = { readonly closed: boolean; readonly above?: FeedEntry };
 
 /**
  * A post's comments in pages, as `read` answers them, each with its
  * writer's line. A post the hub does not serve is the problem `post_gone`.
  * The page's `closed` flag is stored in the list's metadata, so only
- * accepted pages can set it.
+ * accepted pages can set it. With `post`, the first page reads that post
+ * too, so what the screen shows of both loads, fails and refreshes as one.
  */
 export function commentList(
-  api: AccountApi,
+  api: Pick<AccountApi, "readPost" | "readProfileOf">,
   read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
+  post?: string,
 ) {
-  const list = new PagedList<Entry, CommentsMeta>(async (cursor) => {
-    const answer = await read(cursor);
+  const list: PagedList<Entry, CommentsMeta> = new PagedList(async (cursor) => {
+    const [above, answer] = await Promise.all([
+      cursor === null && post !== undefined ? api.readPost(post) : null,
+      read(cursor),
+    ]);
+    if (above?.ok === false) return above;
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
     const { comments, failed, nextCursor, closed } = answer.value;
     // A next page names a writer the list already shows without a request.
     const known = new Map<string, Byline>();
+    const kept = list.getSnapshot().meta?.above;
     if (cursor !== null) {
       for (const entry of list.getSnapshot().items) {
         if (entry.kind === "comment") known.set(entry.comment.writer, entry.byline);
       }
+      if (kept?.post.kind === "text") known.set(kept.post.author, kept.byline);
     }
+    const shown = above?.value;
+    const author = shown === undefined ? null : authorOf(shown);
     const bylines = await bylinesOf(
       api,
-      comments.map((comment) => comment.writer),
+      [...(author === null ? [] : [author]), ...comments.map((comment) => comment.writer)],
       known,
     );
+    const entry: FeedEntry | undefined =
+      shown === undefined
+        ? kept
+        : { id: shown.id, post: shown, byline: bylines.get(author ?? "") ?? { kind: "unknown" } };
     const items = comments.map(
       (comment): Entry => ({
         id: comment.id,
@@ -93,7 +115,7 @@ export function commentList(
       value: {
         items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...items] : items,
         nextCursor,
-        meta: { closed: closed === true },
+        meta: { closed: closed === true, ...(entry !== undefined && { above: entry }) },
       },
     };
   });
@@ -172,7 +194,7 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
  * them, in pages. Each shows only once the client core verified it, so the
  * hub cannot put words in a writer's mouth; a comment that fails is left
  * out, and the screen says that some were. Leaving the screen stops what it
- * reads.
+ * reads. The post itself stands above them, since a shared address leads here.
  *
  * Above the list, the account writes a comment (`CommentWriter`) and sees
  * its own comments that others do not (`OwnComments`). For the post's
@@ -193,16 +215,17 @@ export function CommentsScreen({
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
-  const { announcer } = storesFor(api);
+  const { announcer, images } = storesFor(api);
   const [stop] = useState(() => new AbortController());
   useEffect(() => () => stop.abort(), [stop]);
   const own = useOwnComments(api, post, stop.signal);
   const start = useRef<FocusTarget>(null);
   const [list] = useState(() =>
-    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal)),
+    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal), post),
   );
   const snapshot = useSnapshot(list);
   const closed = snapshot.meta?.closed ?? false;
+  const above = snapshot.meta?.above;
   useFocusEffect(
     useCallback(() => {
       void list.load();
@@ -225,7 +248,7 @@ export function CommentsScreen({
   const sendProblem = mode.sending.kind === "open" ? mode.sending.problem : null;
   useEffect(() => {
     if (sendProblem?.kind === "comments_closed") {
-      list.setMeta({ closed: true });
+      list.setMeta({ ...list.getSnapshot().meta, closed: true });
       focus(start.current);
       void list.refresh();
     }
@@ -270,9 +293,14 @@ export function CommentsScreen({
     },
     [api, markAppealed, tryReload, announcer],
   );
-  const authored = author === api.account;
+  // A shared address names no author, so the post does once it is there.
+  const authored =
+    (above === undefined ? author : (authorOf(above.post) ?? author)) === api.account;
 
-  const setClosed = useCallback((next: boolean) => list.setMeta({ closed: next }), [list]);
+  const setClosed = useCallback(
+    (next: boolean) => list.setMeta({ ...list.getSnapshot().meta, closed: next }),
+    [list],
+  );
   const hideComment = useCallback(
     async (id: string) => {
       const answer = await api.setCommentHidden(id, true);
@@ -339,6 +367,7 @@ export function CommentsScreen({
         testID="comments-timeline"
         header={
           <View style={{ gap: theme.space.lg }}>
+            {above !== undefined && !gone && <PostAbove above={above} images={images} />}
             <Text variant="title" role="heading">
               {title}
             </Text>

@@ -57,10 +57,13 @@ it("shows each comment with its writer and its text, oldest first, and pages on 
   memory.world.comments.get(P)?.push(comment("k4", B, "The second writer again."));
   await renderComments(memory);
   expect(await screen.findByText("The light is lovely.")).toBeOnTheScreen();
-  expect(screen.getAllByTestId("byline").map((row) => within(row).getAllByText(/./)[0])).toEqual([
-    screen.getByText(RTL_NAME),
-    screen.getByText(LONG_NAME),
-  ]);
+  // The post itself stands first, with its author.
+  expect(screen.getByText("Morning light on the harbour.")).toBeOnTheScreen();
+  expect(
+    screen
+      .getAllByTestId("byline")
+      .map((row) => String(within(row).getAllByText(/./)[0]?.props["children"])),
+  ).toEqual([LONG_NAME, RTL_NAME, LONG_NAME]);
   expect(screen.getByText(`A word without end: ${"a".repeat(300)}`)).toBeOnTheScreen();
   expect(screen.queryByText("No profile here.")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: en["comments.loadMore"] }));
@@ -163,7 +166,7 @@ const hideName = (name: string) => en["comments.hideName"].replace("{name}", inS
 it.each([
   ["the post's author, on another account's comment only", OWN_POST, OWN, 1],
   ["a reader who is not the author, the writer of a comment included", P, B, 0],
-  ["a reader whose link did not name the author", OWN_POST, undefined, 0],
+  ["the author, from an address that does not name them", OWN_POST, undefined, 1],
 ])("offers Hide, the hidden comments and the toggle to %s", async (_, post, author, hides) => {
   const memory = memoryApi({
     ...authorWorld(),
@@ -265,15 +268,16 @@ it("says why the switch failed, and offers no retry once a page says that commen
 });
 
 it.each([
-  ["a reader", undefined, 0],
-  ["the author, with the switch", OWN, 1],
-])("shows the closed form for %s", async (_, author, switches) => {
+  ["a reader", P, 0],
+  ["the author, with the switch", OWN_POST, 1],
+])("shows the closed form for %s", async (_, post, switches) => {
   const memory = memoryApi({
     ...authorWorld(),
-    closedPosts: new Set([OWN_POST]),
-    ownComments: new Map([[OWN_POST, [own("o1", "waiting"), own("o2", "rephrase", "mockery")]]]),
+    comments: new Map([[post, [comment("k1", C, "Not nice.")]]]),
+    closedPosts: new Set([post]),
+    ownComments: new Map([[post, [own("o1", "waiting"), own("o2", "rephrase", "mockery")]]]),
   });
-  await renderComments(memory, OWN_POST, author);
+  await renderComments(memory, post);
   expect(await screen.findByTestId("closed-notice")).toHaveTextContent(en["comments.closed"]);
   expect(screen.queryByTestId("comment-writer")).toBeNull();
   expect(screen.getByText("Not nice.")).toBeOnTheScreen();
