@@ -194,6 +194,8 @@ pub(crate) struct Page {
     /// The first comment after the page that the hub may serve, if the
     /// list goes on.
     pub(crate) following: Option<Shown>,
+    /// Whether the post's author turned comments off for the post.
+    pub(crate) closed: bool,
 }
 
 /// A waiting comment a review loop claimed, with what the reviewer gets.
@@ -537,6 +539,12 @@ pub(crate) async fn send(
         .contents()
         .check_publishable()
         .map_err(Failure::publish)?;
+    if is_closed(&mut tx, &post_id).await? {
+        return Err(Failure::refuse(
+            Code::CommentsClosed,
+            "The post's author turned comments off for this post.",
+        ));
+    }
     if waiting_of(&mut tx, account).await? >= crate::review::MAX_WAITING {
         return Err(Failure::refuse(
             Code::TooManyWaiting,
@@ -1069,6 +1077,8 @@ pub(crate) async fn page(
     {
         return Ok(None);
     }
+    let closed = matches!(listed, Listed::Published)
+        && is_closed(&mut tx, post_id).await?;
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut above = text::u64_to_db(after)?;
     let mut batch = i64::from(limit).saturating_add(1);
@@ -1101,6 +1111,7 @@ pub(crate) async fn page(
     Ok(Some(Page {
         comments: kept,
         following,
+        closed,
     }))
 }
 
@@ -1414,8 +1425,9 @@ pub(crate) async fn defer(pool: &PgPool, due: &Due, until: UnixTime) -> Result<(
 }
 
 /// Whether the hub may still publish a comment of `writer` on `post_id`:
-/// the post is published, and neither the writer nor the post's account
-/// is deleted. Locks nothing; [`apply`] decides again under its locks.
+/// the post is published, neither the writer nor the post's account is
+/// deleted, and comments are not closed for the post. Locks nothing;
+/// [`apply`] decides again under its locks.
 pub(crate) async fn may_publish(
     pool: &PgPool,
     posts: &dyn PublishedPosts,
@@ -1430,10 +1442,98 @@ pub(crate) async fn may_publish(
     let Some((_, author)) = accounts.first() else {
         return Ok(false);
     };
-    Ok(standing
+    if !standing
         .deleted(&mut conn, &[*writer, *author])
         .await?
-        .is_empty())
+        .is_empty()
+    {
+        return Ok(false);
+    }
+    Ok(!is_closed(&mut conn, post_id).await?)
+}
+
+// Closing comments.
+
+/// Whether comments are closed for `post_id`, from one read with no lock.
+pub(crate) async fn is_closed(conn: &mut PgConnection, post_id: &ContentId) -> Result<bool, Failure> {
+    let found: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM comments.closed_posts WHERE post_id = $1)",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(found)
+}
+
+/// Turns comments off for `post_id` of `author`. Converges: 204 also when
+/// they are already off. Refuses with `comment_not_found` for a post of
+/// another account, and `post_not_found` for a post the hub does not serve.
+pub(crate) async fn close_comments(
+    pool: &PgPool,
+    posts: &dyn PublishedPosts,
+    standing: &dyn AccountStanding,
+    author: &AccountId,
+    post_id: &ContentId,
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    let standings = standing
+        .lock_standing(&mut tx, std::slice::from_ref(author))
+        .await?;
+    if standings.first() == Some(&Standing::Deleted) {
+        return Err(account_deleted());
+    }
+    let accounts = posts
+        .post_accounts(&mut tx, std::slice::from_ref(post_id))
+        .await?;
+    let Some((_, post_author)) = accounts.first() else {
+        return Err(post_not_found());
+    };
+    if post_author != author {
+        return Err(post_not_found());
+    }
+    sqlx::query(
+        "INSERT INTO comments.closed_posts (post_id, post_account) VALUES ($1, $2)
+         ON CONFLICT (post_id) DO NOTHING",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(&author.as_bytes()[..])
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Turns comments on again for `post_id` of `author`. Converges: 204 also
+/// when they are already on. The same refusals as [`close_comments`].
+pub(crate) async fn open_comments(
+    pool: &PgPool,
+    posts: &dyn PublishedPosts,
+    standing: &dyn AccountStanding,
+    author: &AccountId,
+    post_id: &ContentId,
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    let standings = standing
+        .lock_standing(&mut tx, std::slice::from_ref(author))
+        .await?;
+    if standings.first() == Some(&Standing::Deleted) {
+        return Err(account_deleted());
+    }
+    let accounts = posts
+        .post_accounts(&mut tx, std::slice::from_ref(post_id))
+        .await?;
+    let Some((_, post_author)) = accounts.first() else {
+        return Err(post_not_found());
+    };
+    if post_author != author {
+        return Err(post_not_found());
+    }
+    sqlx::query("DELETE FROM comments.closed_posts WHERE post_id = $1")
+        .bind(&post_id.to_bytes()[..])
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 // Deletion.
@@ -1567,7 +1667,8 @@ pub(crate) async fn lift(
 }
 
 /// Removes every comment of `account`, in every state, its deleted ones
-/// included, every comment on its posts, and the positions of its posts.
+/// included, every comment on its posts, the positions of its posts, and
+/// its closed-comments rows.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     let id = &account.as_bytes()[..];
     for sql in [
@@ -1580,11 +1681,15 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
     ] {
         delete_in_batches(pool, sql, id).await?;
     }
+    sqlx::query("DELETE FROM comments.closed_posts WHERE post_account = $1")
+        .bind(id)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
-/// Removes every comment on the post `post_id`, in every state, and the
-/// post's positions.
+/// Removes every comment on the post `post_id`, in every state, the
+/// post's positions, and its closed-comments row.
 pub(crate) async fn remove_post(pool: &PgPool, post_id: &ContentId) -> Result<(), Failure> {
     let id = &post_id.to_bytes()[..];
     delete_in_batches(
@@ -1595,6 +1700,10 @@ pub(crate) async fn remove_post(pool: &PgPool, post_id: &ContentId) -> Result<()
     )
     .await?;
     sqlx::query("DELETE FROM comments.commented_posts WHERE post_id = $1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM comments.closed_posts WHERE post_id = $1")
         .bind(id)
         .execute(pool)
         .await?;

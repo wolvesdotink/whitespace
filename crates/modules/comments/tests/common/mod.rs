@@ -1321,6 +1321,18 @@ impl Site {
         self.call("GET", &with_query(&path, query), None).await
     }
 
+    /// `PUT /comments/by-post/{post}/closed` as `caller`.
+    pub async fn close(&self, caller: AccountId, post: ContentId) -> Reply {
+        let path = format!("/comments/by-post/{}/closed", post.to_text());
+        self.call("PUT", &path, Some(caller)).await
+    }
+
+    /// `DELETE /comments/by-post/{post}/closed` as `caller`.
+    pub async fn open(&self, caller: AccountId, post: ContentId) -> Reply {
+        let path = format!("/comments/by-post/{}/closed", post.to_text());
+        self.call("DELETE", &path, Some(caller)).await
+    }
+
     /// Every published comment id of `post`, oldest first, read page by
     /// page with `limit`.
     pub async fn all_published(&self, post: ContentId, limit: u32) -> Vec<String> {

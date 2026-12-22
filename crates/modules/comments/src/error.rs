@@ -78,6 +78,9 @@ pub enum Code {
     /// `invalid_limit`: the `limit` parameter is not a whole number from 1
     /// to 50.
     InvalidLimit,
+    /// `comments_closed`: the post's author turned comments off for the
+    /// post. No new comment is accepted.
+    CommentsClosed,
     /// `account_deleted`: the hub deleted the account the request acts
     /// for.
     AccountDeleted,
@@ -85,7 +88,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -106,6 +109,7 @@ impl Code {
         Self::CommentDeleted,
         Self::NotReplaceable,
         Self::TooManyWaiting,
+        Self::CommentsClosed,
         Self::CommentNotFound,
         Self::PostNotFound,
         Self::InvalidCursor,
@@ -138,6 +142,7 @@ impl Code {
             Self::TooManyWaiting => "too_many_waiting",
             Self::CommentNotFound => "comment_not_found",
             Self::PostNotFound => "post_not_found",
+            Self::CommentsClosed => "comments_closed",
             Self::InvalidCursor => "invalid_cursor",
             Self::InvalidLimit => "invalid_limit",
             Self::AccountDeleted => "account_deleted",
@@ -172,9 +177,10 @@ impl Code {
             | Self::ClusterTooLong
             | Self::TooLong
             | Self::UnreviewedExtension => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::CommentDeleted | Self::NotReplaceable | Self::TooManyWaiting => {
-                StatusCode::CONFLICT
-            }
+            Self::CommentDeleted
+            | Self::NotReplaceable
+            | Self::TooManyWaiting
+            | Self::CommentsClosed => StatusCode::CONFLICT,
             Self::CommentNotFound | Self::PostNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }

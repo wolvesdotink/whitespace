@@ -290,6 +290,23 @@ fn requests(e: &Envelopes, template: &str, method: &str) -> Option<Vec<Step>> {
                 .map(|id| step(method_of(method), format!("/comments/{id}/hidden")))
                 .collect(),
         ),
+        ("put" | "delete", "/comments/by-post/{post_id}/closed") => Some(
+            [
+                quills_post().to_text(),
+                mosss_post().to_text(),
+                deleted_post().to_text(),
+                unknown_post().to_text(),
+                "not-a-post".to_owned(),
+            ]
+            .iter()
+            .map(|post| {
+                step(
+                    method_of(method),
+                    format!("/comments/by-post/{post}/closed"),
+                )
+            })
+            .collect(),
+        ),
         ("get", "/comments/mine") => Some(lists("/comments/mine").collect()),
         ("get", "/comments/by-post/{post_id}" | "/comments/by-post/{post_id}/hidden") => Some(
             [
@@ -457,9 +474,9 @@ fn keys_of(value: &Value, keys: &mut BTreeSet<String>) {
 
 async fn reset(site: &Site) {
     sqlx::query(
-        "TRUNCATE comments.comments, comments.commented_posts, test_posts.posts,
-                  test_directory.devices, test_identity.accounts, test_identity.deleted,
-                  ws_core.events CASCADE",
+        "TRUNCATE comments.comments, comments.commented_posts, comments.closed_posts,
+                  test_posts.posts, test_directory.devices, test_identity.accounts,
+                  test_identity.deleted, ws_core.events CASCADE",
     )
     .execute(&site.pool)
     .await
@@ -487,7 +504,7 @@ async fn no_answer_tells_moss_or_a_stranger_about_others_unpublished_comments(po
             "{method} {template} is not in the privacy script"
         );
     }
-    assert_eq!(routes.len(), 9, "{routes:?}");
+    assert_eq!(routes.len(), 11, "{routes:?}");
 
     let mut worlds = Vec::new();
     let mut others_have = Vec::new();
