@@ -212,7 +212,8 @@ The hub MUST verify the credential and certificate of every leaf before it accep
 
 - If the directory shows the revocation, the rest of the checks pass, and the hub received the commit before the revocation time R (identity section 9.4), the member accepts the commit and marks the leaf.
 - If the directory lists no such key, the member accepts the commit if checks 1 to 5 pass, and marks the leaf. It cannot tell a deleted account from a fabricated one, and need not: either way the leaf goes.
-- A joiner marks such leaves of the tree the same way and joins.
+- A joiner marks a leaf that is already in the tree when its key is revoked or not listed and checks 1 to 5 pass, for a revoked key also the certificate's signature, and joins. It does not compare R: a tree carries no time per leaf, and a member can have been revoked before the group heard of it.
+- These exceptions hold for a commit received and a tree joined, never for a key package. A device that adds someone (sections 7.3, 7.4 and 7.7) requires all seven checks.
 - Any other failure: the device refuses the commit or the welcome (section 8.9).
 
 A device sends no application message in a group with a marked leaf. It commits the Remove of that leaf first, or processes another member's. It refuses every application message from a marked leaf, except one from a revoked device that the hub received before R.
@@ -271,7 +272,7 @@ The hub stores the key package, indexed by the account, and marks it as belongin
 
 ### 6.2 Fetching
 
-A device that wants to add an account to a group asks the hub for one key package per device of that account, in one signed request that names the group. The hub reserves each package it serves for that account and that group and serves it to nobody else. The same account asking again for the same group and device gets the same package, until an accepted commit used it or it expires. So a lost answer costs no package, and a device whose commit lost a race (section 8.2) uses the packages it holds again.
+A device that wants to add an account to a group asks the hub for one key package per device of that account, in one signed request that names the group. The hub reserves each regular package it serves for that account and that group and serves it to nobody else; a last-resort package it may serve again (section 6.3). The same account asking again for the same group and device gets the same package, until an accepted commit used it or it expires. So a lost answer costs no package, and a device whose commit lost a race (section 8.2) uses the packages it holds again.
 
 What a requester learns: how many devices the account has, their MLS signing keys and their device key ids. The group tree shows the same once the account joins.
 
@@ -808,7 +809,7 @@ These are undecided. Each lists the constraints this document puts on the answer
 
 10. **Fork detection.** Recommendation: compare `epoch_authenticator` (RFC 9420, section 8.7) out of band, in a later version, once the delivery is stable.
 
-11. **A group that cannot go on.** A commit that members refuse (section 8.9), or the loss of every device's state (section 7.7), leaves a group in which nobody can commit. Recommendation: any member device starts a replacement group. It names the old group id, takes the members from its own last good state, and leaves out the device whose commit it refused. The hub checks that the sender had a leaf in the old group, closes that one, and tells the other members, whose apps show both as one conversation. A member that did not refuse the commit follows after its person confirms, since a hostile member can use the same step to split a group. The alternative is that the hub holds a commit as provisional until enough members acknowledge it (RFC 9420, section 16.12) and otherwise goes back an epoch. It repairs the group in place, but every change then waits for members who may be offline.
+11. **A group that cannot go on.** A commit that members refuse (section 8.9), or the loss of every device's state (section 7.7), leaves a group in which nobody can commit. Recommendation: any member device starts a replacement group. It names the old group id, takes the members from its own last good state, and leaves out the device whose commit it refused. The hub checks that the sender had a leaf in the old group, links the new one to it and tells the other members. The old group stays open until it is empty (section 7.8), since otherwise one hostile member could close a healthy group. A member that refused the same commit follows at once; any other follows after its person confirms, and its app then shows both as one conversation. The alternative is that the hub holds a commit as provisional until enough members acknowledge it (RFC 9420, section 16.12) and otherwise goes back an epoch. It repairs the group in place, but every change then waits for members who may be offline.
 
 12. **A member who fills others' queues.** The limit of section 13.2 is per device, so a hostile member of one group makes an offline device lose what all its other conversations send, and fall out of them. Recommendation: count the limit per device and group, at 2000 entries or 20 MiB, so that the damage stays in that group, with a byte budget per sender beside the message budget. The alternative is one shared limit from which the hub drops the largest group's application messages first and never commits. It stores less, and needs a rule for the messages that are missing.
 

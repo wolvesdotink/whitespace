@@ -24,7 +24,7 @@ The operator runs:
 ws-node --connect <hub root key id> <account id> <https base URL>
 ```
 
-The node knows neither its public address nor the hub's root key id, so the command takes both. Rejected: a setting for the root key id, one more thing to set before the first connect. The command records in the node's state that the node serves this account, and prints the connect code. A node serves accounts of one hub: it takes one hub's grant key.
+The node knows neither its public address nor the hub's root key id, so the command takes both. Rejected: a setting for the root key id, one more thing to set before the first connect. The command records in the node's state that the node serves this account, and prints the connect code. A node serves accounts of one hub: it trusts one hub.
 
 The person pastes the code in the app, which sends it in the signed request `POST /media/nodes`. A person without a shell on the node is out of version 1. A node may serve several accounts, each by its own statement.
 
@@ -142,11 +142,11 @@ The hub's daily check (see "Abuse and limits") finds only a name that gives the 
 
 Account deletion erases the upload target, the attempt counters, the previews and the manifests. A connect that is still running finds the account gone in its last transaction and writes nothing. The provider record goes by its own rule.
 
-Nothing tells a remote node that an account ended (storage section 10.4). The hub stops renewing, and an honest node deletes the bytes when the lease ends. **The lease term at a node is two days**, the minimum the code has (`MIN_LEASE_TERM_SECS`): the bytes are gone about 2 days and 10 minutes after the last renewal, at most 2 days and 65 minutes. A deleted post's bytes follow the same rule. A hostile node keeps them without bound.
+Nothing tells a remote node that an account ended (storage section 10.4). The hub stops renewing, and an honest node deletes the bytes when the lease ends. **The lease term at a node is seven days**, as in the hub's own storage (`DEFAULT_LEASE_TERM_SECS`), and the hub renews a node's lease at half the term. So the bytes are gone between three and a half and seven days after the deletion, plus at most 65 minutes. A deleted post's bytes follow the same rule. The connect screen says so. A hostile node keeps them without bound.
 
-**What an outage costs.** The hub renews a lease 25 hours before it ends, about once a day, and tries again at most an hour after a failure. A node deletes what ended before it serves again, for good. So a node that goes off just before a renewal loses media after about 24 hours, and one that goes off just after a renewal after about 47. A machine at home that is off for a weekend loses everything (question 7).
+**What an outage costs.** The hub tries a failed renewal again at most an hour later. A node deletes what ended before it serves again, for good. So a node loses media once it was off for three and a half days if it went off just before a renewal, and for seven if just after. A machine at home survives a weekend. Today the hub renews 25 hours before the end (`next_attempt` in `crates/modules/media/src/store.rs`), which would leave about one day: step 11 changes that for nodes.
 
-Rejected: 24 hours, which breaks the renewal margin of storage section 10.4. Rejected for now: seven days, since a deleted account's bytes would stay a week.
+The owner chose seven days. Rejected: two days, the minimum the code has (`MIN_LEASE_TERM_SECS`), with which a deleted account's bytes go sooner and a node that is off for a weekend loses everything. Rejected: 24 hours, which breaks the renewal margin of storage section 10.4.
 
 ## Connect-time checks and the steps
 
@@ -164,12 +164,12 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 8. **The preview store.**
 9. **The connection record**, `POST` and `DELETE /media/nodes`, the daily check, deletion and export. Needs 4 to 6.
 10. **The directory's read of connected nodes.** Needs 9.
-11. **Grants, location check, fetch, leases and renewals for the node**, behind one switch so that publishing never half works. Needs 2, 3, 5 and 7 to 10, and 16.
-12. **The app's connect screen.** Needs 9.
+11. **Grants, location check, fetch, leases and renewals at half the term for the node**, behind one switch so that publishing never half works. Needs 2, 3, 5 and 7 to 10, and 16.
+12. **The app's connect screen.** Needs 9 and 16.
 13. **The node on the footprint screen.**
 14. **Conformance checks that need the provider's clock**, story expiry first.
 15. **The proxy.**
-16. **The node reads the hub's key certificates**, checked against the hub root key id its operator gave to `--connect`. Today an operator copies the hub grant key into the node's settings by hand. After a rotation of that key, a node whose operator did nothing refuses every lease with `wrong_signer` and loses all its media within two days. So this step comes before 11.
+16. **The node reads the hub's key certificates.** A certificate names its signer only by the key id, so the node needs the hub root key itself, 2,593 bytes. The hub serves that key on a new public route; the node takes it only if its key id is the one its operator gave to `--connect`, stores it, and checks the certificates of `GET /directory/hub-keys` with it. Rejected: a setting for the key, a text of about 3,500 characters to copy by hand. Needs 2 and the poll of 7. Today an operator copies the hub grant key into the node's settings by hand. After a rotation of that key, a node whose operator did nothing refuses every lease with `wrong_signer` and loses all its media within seven days. So this step comes before 11.
 
 ## The connect flow and the footprint screen
 
@@ -180,7 +180,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
    - "The connection code has expired. Run the command again."
    - "The address is not reachable" or "The address must be HTTPS with a public name on port 443."
    - "The provider id does not match the node at this address."
-   - "The node does not trust this hub's grant key. Add it to WS_NODE_HUB_GRANT_KEY and restart the node."
+   - "The node does not trust this hub. Run the command above on the node again."
    - "The upload check failed. Run `ws-conformance` against your node first."
    - "You already have a connected node. Disconnect it first."
 
@@ -217,7 +217,7 @@ Storage at a node is the person's own, and the hub charges nothing for it. The h
 4. **Egress of the fetcher.** Hetzner's firewall cannot do it. Recommended: a system user of its own for a small fetch process, with a local rule that refuses the private network. Alternative: a proxy on a host outside that network, which costs a server.
 5. **How an operator stops serving an account.** Nothing removes an account from the node's table. Recommended: `ws-node --disconnect <account id>`, after which the node refuses its uploads and leases, and the bytes go when their leases end. Alternative: the operator ends it at once, which deletes the person's media without notice.
 6. **The older of two codes on one node.** Recommended: accept a statement when it is newer than the last one of this account at this node, and take its address only when it is newer than the record's. The account's row keeps that time, also after a disconnect, and goes with the account. Storage section 6.7 and the parameter `last_accepted` of `Signed<ConnectionStatement>::verify` then change their meaning. Alternative: keep the rule, and the person runs the command again.
-7. **The lease term at a node.** Recommended by this recheck: seven days. The hub renews at half the term, so a node then survives at least three and a half days off. The bytes are mostly the person's own on their own machine, and stay up to a week after a deletion instead of two days. Alternative: keep two days, and the connect screen says that a day off can lose everything.
+7. **The lease term at a node.** Answered: seven days, see "Deletion and the lease term".
 8. **The stored preview.** Whether viewers see it when a node is slow, and whether the hub also stores one for hosted media. Without hosted storage it has no place yet.
 9. **A code for a phone that cannot paste from the node.** The node could show it on a local web page, or push it to the hub under a short pairing word.
 10. **Photos only in version 1, or also video?** This decision covers photos, the types the hub scans today. Video follows decision 0004.
