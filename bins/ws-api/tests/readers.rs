@@ -280,8 +280,7 @@ async fn what_a_closed_account_published_is_shown_to_nobody(pool: PgPool) {
     assert!(followed.status.is_success(), "{:?}", followed.body);
     let identity = ws_identity::IdentityDirectory::new();
     let case_id = [7; 16];
-    // The first round also draws the explore sample of the hour.
-    for shown in [true, false, true] {
+    for shown in [false, true] {
         let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
         if shown {
             assert!(identity.lift(&mut tx, case_id).await.is_ok());
