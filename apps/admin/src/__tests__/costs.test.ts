@@ -4,7 +4,6 @@ import {
   CATEGORIES,
   CURRENCIES,
   type Draft,
-  EMPTY_DRAFT,
   questionOf,
   sentOf,
 } from "../costs/entry";
@@ -96,11 +95,7 @@ test("the question without a note leaves it out", () => {
   expect(text).not.toContain("costs.question_note");
 });
 
-function problem(
-  status: number,
-  code: string | null,
-  pointer: string | null = null,
-): ApiProblem {
+function problem(status: number, code: string | null, pointer: string | null = null): ApiProblem {
   return new ApiProblem(
     status,
     {
@@ -118,33 +113,70 @@ function problem(
   );
 }
 
-const refusalCases: [string, ApiProblem | ApiNetworkError | ApiResponseError, string, string | null][] = [
+const refusalCases: [
+  string,
+  ApiProblem | ApiNetworkError | ApiResponseError,
+  string,
+  string | null,
+][] = [
   ["no answer", new ApiNetworkError(false), "lost", null],
-  ["a response that is not a problem", new ApiResponseError(500, "not_a_problem", new Headers()), "lost", null],
+  [
+    "a response that is not a problem",
+    new ApiResponseError(500, "not_a_problem", new Headers()),
+    "lost",
+    null,
+  ],
   ["a 5xx with no known code", problem(500, null), "lost", null],
-  ["invalid_entry at /entries/0/month", problem(422, "invalid_entry", "/entries/0/month"), "field", "month"],
-  ["invalid_entry at /entries/0/amount", problem(422, "invalid_entry", "/entries/0/amount"), "field", "amount"],
-  ["invalid_entry at /entries/0/currency", problem(422, "invalid_entry", "/entries/0/currency"), "field", "currency"],
+  [
+    "invalid_entry at /entries/0/month",
+    problem(422, "invalid_entry", "/entries/0/month"),
+    "field",
+    "month",
+  ],
+  [
+    "invalid_entry at /entries/0/amount",
+    problem(422, "invalid_entry", "/entries/0/amount"),
+    "field",
+    "amount",
+  ],
+  [
+    "invalid_entry at /entries/0/currency",
+    problem(422, "invalid_entry", "/entries/0/currency"),
+    "field",
+    "currency",
+  ],
   ["invalid_entry at /entries/0/id", problem(422, "invalid_entry", "/entries/0/id"), "field", "id"],
-  ["invalid_entry at /entries/0/note", problem(422, "invalid_entry", "/entries/0/note"), "field", "note"],
-  ["invalid_entry at /entries/0/corrects", problem(422, "invalid_entry", "/entries/0/corrects"), "field", "corrects"],
-  ["invalid_entry at /entries/0/category", problem(422, "invalid_entry", "/entries/0/category"), "field", "category"],
+  [
+    "invalid_entry at /entries/0/note",
+    problem(422, "invalid_entry", "/entries/0/note"),
+    "field",
+    "note",
+  ],
+  [
+    "invalid_entry at /entries/0/corrects",
+    problem(422, "invalid_entry", "/entries/0/corrects"),
+    "field",
+    "corrects",
+  ],
+  [
+    "invalid_entry at /entries/0/category",
+    problem(422, "invalid_entry", "/entries/0/category"),
+    "field",
+    "category",
+  ],
   ["entry_conflict", problem(409, "entry_conflict", "/entries/0"), "conflict", null],
   ["malformed", problem(400, "malformed"), "refused", null],
   ["not_staff", problem(401, "not_staff"), "refused", null],
   ["missing_permission", problem(403, "missing_permission"), "refused", null],
 ];
 
-test.each(refusalCases)(
-  "the hub's %s is a %s",
-  (_, error, kind, field) => {
-    const sent = sentOf(error);
-    expect(sent.kind).toBe(kind);
-    if (kind === "field" && "field" in sent) {
-      expect(sent.field).toBe(field);
-    }
-  },
-);
+test.each(refusalCases)("the hub's %s is a %s", (_, error, kind, field) => {
+  const sent = sentOf(error);
+  expect(sent.kind).toBe(kind);
+  if (kind === "field" && "field" in sent) {
+    expect(sent.field).toBe(field);
+  }
+});
 
 test("every category from the costs module is in the form", () => {
   const expected = [

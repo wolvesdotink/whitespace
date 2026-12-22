@@ -4,14 +4,14 @@
 // gives for free (a required field, the category as a choice). The amount
 // is typed as text and sent as typed, so no number ever holds it.
 
+import type { components } from "@whitespace/api-client";
 import {
   type ApiError,
   type ApiProblem,
-  knownCode,
   costProblemCodes,
+  knownCode,
   staffProblemCodes,
 } from "@whitespace/api-client";
-import type { components } from "@whitespace/api-client";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { type Refusal, refusalOf } from "../staff/refusal";
 
@@ -61,14 +61,7 @@ export const EMPTY_DRAFT: Draft = {
 };
 
 /** A field the hub's refusal can name with its pointer. */
-export type Field =
-  | "id"
-  | "month"
-  | "category"
-  | "amount"
-  | "currency"
-  | "note"
-  | "corrects";
+export type Field = "id" | "month" | "category" | "amount" | "currency" | "note" | "corrects";
 
 /** The body for one entry from a draft. The amount is sent as typed. */
 export function bodyOf(draft: Draft): NewEntry {

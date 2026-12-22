@@ -26,26 +26,34 @@ export default function Costs() {
   const t = useText();
   const { step } = useDevice();
   if (step.kind !== "signed_in") return null;
-  const allowed = sectionsFor(step.me.permissions).some(
-    (section) => section.href === "/costs",
-  );
+  const allowed = sectionsFor(step.me.permissions).some((section) => section.href === "/costs");
   return (
     <>
       <Heading>{t("costs.title")}</Heading>
-      {!allowed ? (
-        <Text>{t("costs.not_in_role")}</Text>
-      ) : (
-        <CostsForm client={step.client} />
-      )}
+      {!allowed ? <Text>{t("costs.not_in_role")}</Text> : <CostsForm client={step.client} />}
     </>
   );
 }
 
 type Stage =
-  | { readonly kind: "editing"; readonly fieldError: FieldError | null; readonly refusal: string | null }
+  | {
+      readonly kind: "editing";
+      readonly fieldError: FieldError | null;
+      readonly refusal: string | null;
+    }
   | { readonly kind: "asking"; readonly body: ReturnType<typeof bodyOf>; readonly draft: Draft }
-  | { readonly kind: "sending"; readonly body: ReturnType<typeof bodyOf>; readonly draft: Draft; readonly asked: boolean }
-  | { readonly kind: "lost"; readonly body: ReturnType<typeof bodyOf>; readonly draft: Draft; readonly refusal: string | null };
+  | {
+      readonly kind: "sending";
+      readonly body: ReturnType<typeof bodyOf>;
+      readonly draft: Draft;
+      readonly asked: boolean;
+    }
+  | {
+      readonly kind: "lost";
+      readonly body: ReturnType<typeof bodyOf>;
+      readonly draft: Draft;
+      readonly refusal: string | null;
+    };
 
 interface FieldError {
   readonly field: Field;
@@ -143,7 +151,9 @@ function CostsForm({ client }: { client: StaffClient }) {
       </Panel>
       <Panel>
         <View style={{ gap: theme.space.lg }}>
-          <Text variant="title" level={2}>{t("costs.form_title")}</Text>
+          <Text variant="title" level={2}>
+            {t("costs.form_title")}
+          </Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             {(["cost", "correction"] as const).map((k) => (
               <PillButton
@@ -165,9 +175,10 @@ function CostsForm({ client }: { client: StaffClient }) {
               autoCapitalize="none"
               autoCorrect={false}
               disabled={locked}
-              {...(stage.kind === "editing" && stage.fieldError?.field === "id" && {
-                error: stage.fieldError.message,
-              })}
+              {...(stage.kind === "editing" &&
+                stage.fieldError?.field === "id" && {
+                  error: stage.fieldError.message,
+                })}
             />
           </View>
           {draft.kind === "cost" ? (
@@ -181,9 +192,10 @@ function CostsForm({ client }: { client: StaffClient }) {
                 autoCapitalize="none"
                 autoCorrect={false}
                 disabled={locked}
-                {...(stage.kind === "editing" && stage.fieldError?.field === "month" && {
-                  error: stage.fieldError.message,
-                })}
+                {...(stage.kind === "editing" &&
+                  stage.fieldError?.field === "month" && {
+                    error: stage.fieldError.message,
+                  })}
               />
               <View style={{ gap: theme.space.xs }}>
                 <Text tone="muted">{t("costs.field.category")}</Text>
@@ -213,9 +225,10 @@ function CostsForm({ client }: { client: StaffClient }) {
               autoCapitalize="none"
               autoCorrect={false}
               disabled={locked}
-              {...(stage.kind === "editing" && stage.fieldError?.field === "corrects" && {
-                error: stage.fieldError.message,
-              })}
+              {...(stage.kind === "editing" &&
+                stage.fieldError?.field === "corrects" && {
+                  error: stage.fieldError.message,
+                })}
             />
           )}
           <TextField
@@ -227,9 +240,10 @@ function CostsForm({ client }: { client: StaffClient }) {
             autoCapitalize="none"
             autoCorrect={false}
             disabled={locked}
-            {...(stage.kind === "editing" && stage.fieldError?.field === "amount" && {
-              error: stage.fieldError.message,
-            })}
+            {...(stage.kind === "editing" &&
+              stage.fieldError?.field === "amount" && {
+                error: stage.fieldError.message,
+              })}
           />
           <View style={{ gap: theme.space.xs }}>
             <Text tone="muted">{t("costs.field.currency")}</Text>
@@ -256,14 +270,13 @@ function CostsForm({ client }: { client: StaffClient }) {
             onChangeText={(note) => change({ note })}
             disabled={locked}
             multiline
-            {...(stage.kind === "editing" && stage.fieldError?.field === "note" && {
-              error: stage.fieldError.message,
-            })}
+            {...(stage.kind === "editing" &&
+              stage.fieldError?.field === "note" && {
+                error: stage.fieldError.message,
+              })}
           />
           {kept && <Notice text={t("costs.lost")} />}
-          {stage.kind === "editing" && stage.refusal !== null && (
-            <Notice text={stage.refusal} />
-          )}
+          {stage.kind === "editing" && stage.refusal !== null && <Notice text={stage.refusal} />}
           {showQuestion ? (
             <View style={{ gap: theme.space.md }}>
               <View ref={question} tabIndex={-1}>
@@ -300,7 +313,9 @@ function CostsForm({ client }: { client: StaffClient }) {
                       : "costs.submit",
                 )}
                 disabled={stage.kind === "sending"}
-                onPress={() => (stage.kind === "lost" ? void send(stage.body, stage.draft, false) : ask())}
+                onPress={() =>
+                  stage.kind === "lost" ? void send(stage.body, stage.draft, false) : ask()
+                }
               />
             </View>
           )}
