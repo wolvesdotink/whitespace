@@ -120,6 +120,10 @@ test("a person creates an organisation, invites another, changes their role, rem
   await expect(member.getByText(role, { exact: true })).toBeVisible();
   await expect(member.getByRole("button", { name: menu, exact: true })).toBeFocused();
 
+  // The hub holds the role: it shows when the page is read again.
+  await openApp(page, address);
+  await expect(member.getByText(role, { exact: true })).toBeVisible();
+
   // Removing asks too, and what the removed member had open is gone.
   await member.getByRole("button", { name: menu, exact: true }).click();
   await page.getByRole("button", { name: text("organisation.remove"), exact: true }).click();
