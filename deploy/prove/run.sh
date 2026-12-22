@@ -15,17 +15,19 @@ cd "$(dirname "$0")"
 work=$(mktemp -d)
 export HUB_IP=$net.3 STATE=$work/state.json ROOT_PUBLIC=$keys/root/root.public NODE_EXTRA_CA_CERTS=$work/ca.crt
 say() { printf '%4ss  %s\n' "$SECONDS" "$*"; }
-clean() { docker rm -fv whitespace-prove-{database,hub,box} >/dev/null 2>&1 || true; docker network rm whitespace-prove >/dev/null 2>&1 || true; }
+# The loop device belongs to the machine's kernel: it goes before its container does.
+clean() { docker exec whitespace-prove-box sh -c 'umount /srv/whitespace; losetup -nO NAME -j /volume | xargs -r losetup -d' >/dev/null 2>&1 || true; docker rm -fv whitespace-prove-{database,hub,box} >/dev/null 2>&1 || true; docker network rm whitespace-prove >/dev/null 2>&1 || true; }
 on() { local server=$1; shift; docker exec -i "whitespace-prove-$server" "$@"; }
 trap '[ -n "${KEEP:-}" ] || clean; rm -rf "$work"' EXIT
 fails() { ! "$@" >/dev/null 2>&1 || { echo "should have failed: $*" >&2; exit 1; }; }
 
 # systemd needs to mount and to write its own cgroup; nothing of the machine
-# outside is writable to it.
+# outside is writable to it. The box gets a loop device, to stand for a volume.
 server() {
-  docker run -d --name "whitespace-prove-$1" --hostname "$1" --network whitespace-prove --ip "$net.$2" --cgroupns=private \
+  local name=$1 ip=$2; shift 2
+  docker run -d --name "whitespace-prove-$name" --hostname "$name" --network whitespace-prove --ip "$net.$ip" --cgroupns=private \
     --security-opt writable-cgroups=true --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-    --cap-add SYS_ADMIN --cap-add NET_ADMIN --tmpfs /run --tmpfs /tmp -v /srv/whitespace whitespace-prove >/dev/null
+    --cap-add SYS_ADMIN --cap-add NET_ADMIN --tmpfs /run --tmpfs /tmp "$@" whitespace-prove >/dev/null
 }
 # What docs/deploy.md does with scp and ssh.
 setup() {
@@ -36,7 +38,7 @@ setup() {
     >"$work/$server.log" 2>&1 || { tail -30 "$work/$server.log" >&2; return 1; }
 }
 both() {
-  server database 2; server hub 3
+  server database 2 -v /srv/whitespace; server hub 3 -v /srv/whitespace
   # Side by side: ws-api tries again until its database is there.
   setup database "$1" database & local first=$!
   setup hub "$1" hub worker
@@ -47,7 +49,7 @@ both() {
 clean
 docker build -q -t whitespace-prove . >/dev/null
 docker network create --subnet "$net.0/24" whitespace-prove >/dev/null
-server box 4
+server box 4 --device /dev/loop-control --device-cgroup-rule 'b 7:* rwm'
 on box sh -c 'useradd -m -d /box example && mkdir -p /run/sshd /box/.ssh && ssh-keygen -A && /usr/sbin/sshd -p 23' >/dev/null
 cat "$keys"/secrets/*.ssh.pub | on box sh -c 'cat >/box/.ssh/authorized_keys'
 on box python3 -c 'import http.server as h, sys, os
@@ -74,6 +76,21 @@ TLS_WARN_HOURS=0
 EOF
 on box ssh-keyscan -p 23 "$net.4" >"$keys/backup.known_hosts" 2>/dev/null
 ../keys.sh pack "$keys" "$work/site.env"
+
+volume() { on box bash -s "$1" <../volume.sh; }
+device=$(on box sh -c 'truncate -s 300M /volume; d=$(losetup -f | cut -d" " -f1); [ -b "$d" ] || mknod "$d" b 7 "${d#/dev/loop}"; losetup "$d" /volume; echo "$d"
+  mknod /dev/other b 7 9999; echo "/dev/gone /srv/whitespace ext4 defaults,nofail 0 2" >/etc/fstab')
+volume "$device"
+[ "$(on box grep /srv/whitespace /etc/fstab)" = "$device /srv/whitespace ext4 defaults,nofail 0 2" ]
+refused() { ! volume "$1" 2>"$work/refused" && grep -q "$2" "$work/refused"; }
+refused /dev/other 'is mounted at'
+# Its superblock is lost, and a repair finds the photo again.
+on box sh -c "echo photo >/srv/whitespace/photo; umount /srv/whitespace; dd if=/dev/zero of=$device bs=4k count=1 conv=fsync status=none"
+refused "$device" 'nothing was changed'
+on box e2fsck -fy "$device" >/dev/null 2>&1 || [ $? = 1 ]
+volume "$device"
+on box grep -q photo /srv/whitespace/photo
+say "an empty volume is formatted, a damaged or a foreign one is not"
 
 both ""
 say "installed on two new servers"
@@ -113,11 +130,25 @@ node client.mjs delete ben
 on hub /opt/whitespace/check.sh
 on database /opt/whitespace/check.sh
 say "nothing overdue; the backup of the files still holds ben's photo"
+
+alerts() { on "$1" /opt/whitespace/check.sh >/dev/null || true; on box grep -q "$2" /alerts; }
+on hub sh -c 'cd /srv/whitespace && mv files kept && install -d -o ws-api files'
+fails on hub systemctl start whitespace-files-backup
+alerts hub 'hub: failed: .*whitespace-files-backup'
+on hub sh -c 'cd /srv/whitespace && rmdir files && mv kept files; sed -i s/^DATABASE_URL=/NO_&/ /etc/whitespace/worker.env; systemctl restart ws@worker || true'
+until [ "$(on hub systemctl show -P NRestarts ws@worker)" -gt 1 ]; do sleep 0.2; done
+alerts hub 'hub: ws@worker '
+on database systemctl stop postgresql@19-main
+alerts database 'database: an unknown number of background steps'
+say "an empty store is not backed up; it, a service in a loop and an unreadable count reach the operator"
+
 docker rm -fv whitespace-prove-{database,hub} >/dev/null
 both 1
 node client.mjs check anna --gone ben
 # Anna's photo and the one the app posted.
 [ "$(on hub sh -c 'ls /srv/whitespace/files/objects | wc -l')" = 2 ]
+fails on hub sh -c 'ls -d /srv/whitespace/*.replaced-*'
+fails on database sh -c 'ls -d /srv/whitespace/*.replaced-*'
 say "both servers lost and restored: anna's post and photo are back, ben is not"
 
 later() { on "$1" sh -c "NOW=\$((\$(date +%s) + $2 * 86400)) /opt/whitespace/check.sh" >/dev/null || true; }

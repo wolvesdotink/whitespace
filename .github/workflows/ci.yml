@@ -398,9 +398,28 @@ jobs:
           deploy/keys.sh certify "$RUNNER_TEMP/keys"
           mkdir "$RUNNER_TEMP/release"
           deploy/release.sh https://hub.example.org "$RUNNER_TEMP/keys/root/root.public" "$RUNNER_TEMP/release"
+      - name: Read the Playwright version
+        id: playwright
+        working-directory: apps/mobile
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      # The browser build belongs to the Playwright version, so the key
+      # pins it.
+      - name: Cache the browser
+        id: browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
       - name: Install the browser and its system libraries
         working-directory: apps/mobile
-        run: pnpm exec playwright install --with-deps chromium-headless-shell
+        env:
+          CACHED: ${{ steps.browsers.outputs.cache-hit }}
+        run: |
+          if [ "$CACHED" = "true" ]; then
+            pnpm exec playwright install-deps chromium-headless-shell
+          else
+            pnpm exec playwright install --with-deps chromium-headless-shell
+          fi
       - name: Install it, use it, lose it and restore it
         env:
           WS_ROOTKEY: target/release/ws-rootkey
