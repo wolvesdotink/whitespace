@@ -3349,6 +3349,104 @@
         "x-whitespace-limit-class": "media_manifest"
       }
     },
+    "/moderation/appeals": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Appeal a reviewer's verdict on a comment.",
+        "description": "The writer of a comment in `held` or `rephrase` state appeals against\nthe reviewer's verdict. The appeal opens a case that a moderator\nreads and decides. One appeal per comment: appealing again answers the\nfirst, unchanged. The rate limit class is `report`.",
+        "operationId": "post_appeal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAppeal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller appealed this comment before: the first case, unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppealReceived"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub took the appeal now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppealReceived"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is not JSON of this shape, or the comment id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`comment_not_found`: no comment of this account in held or rephrase state has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `report`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "report"
+      }
+    },
     "/moderation/cases": {
       "get": {
         "tags": [
@@ -3707,7 +3805,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3717,7 +3815,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's case. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9081,6 +9179,33 @@
           }
         }
       },
+      "Appeal": {
+        "type": "string",
+        "description": "Where a comment's appeal stands.",
+        "enum": [
+          "open",
+          "rejected"
+        ]
+      },
+      "AppealReceived": {
+        "type": "object",
+        "description": "The confirmation of an appeal: the case id and when the hub received\nit.",
+        "required": [
+          "case_id",
+          "received_at"
+        ],
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "The case id, 32 lowercase hex digits."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received the appeal, in seconds since the Unix epoch."
+          }
+        }
+      },
       "BlockView": {
         "type": "object",
         "description": "Whether the caller blocks an account.",
@@ -9126,8 +9251,15 @@
               "null"
             ],
             "format": "int64",
-            "description": "Hub data, outside every signature: when the hub published the\ncomment, in seconds since the Unix epoch, null when gone.",
+            "description": "Hub data, outside every signature: when the hub published the\ncomment, in seconds since the Unix epoch, null when gone or not yet\npublished.",
             "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reviewer's reason for holding or sending back the comment, for\n`held` and `rephrase` only. Absent otherwise."
           },
           "record": {
             "type": [
@@ -9177,6 +9309,8 @@
           "published",
           "hidden",
           "withheld",
+          "held",
+          "rephrase",
           "gone"
         ]
       },
@@ -9217,6 +9351,7 @@
         "required": [
           "case_id",
           "content",
+          "started_by",
           "opened_at",
           "report_count",
           "illegal"
@@ -9242,7 +9377,11 @@
           "report_count": {
             "type": "integer",
             "format": "int64",
-            "description": "How many reports the case holds. Only the queue, which requires\n`moderate`, shows it."
+            "description": "How many reports the case holds. Only the queue, which requires\n`moderate`, shows it. Zero for an appeal case."
+          },
+          "started_by": {
+            "$ref": "#/components/schemas/StartedBy",
+            "description": "What started the case: `report` or `appeal`."
           }
         }
       },
@@ -9252,6 +9391,7 @@
         "required": [
           "case_id",
           "content",
+          "started_by",
           "state",
           "opened_at",
           "reports",
@@ -9294,7 +9434,11 @@
             "items": {
               "$ref": "#/components/schemas/ReportView"
             },
-            "description": "The reports, oldest first."
+            "description": "The reports, oldest first. Empty for an appeal case."
+          },
+          "started_by": {
+            "$ref": "#/components/schemas/StartedBy",
+            "description": "What started the case: `report` or `appeal`."
           },
           "state": {
             "$ref": "#/components/schemas/CaseState",
@@ -9425,6 +9569,21 @@
                 "type": "string",
                 "enum": [
                   "possible"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The platform does not take a complaint about this decision: an\nappeal's decision, which the appeal itself was the complaint\nagainst the reviewer's verdict.",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "not_available"
                 ]
               }
             }
@@ -10857,6 +11016,20 @@
           }
         }
       },
+      "NewAppeal": {
+        "type": "object",
+        "description": "An appeal against the reviewer's verdict on a comment.",
+        "required": [
+          "comment_id"
+        ],
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "description": "The comment id, 66 lowercase hex digits."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewCertificate": {
         "type": "object",
         "description": "A device certificate for an existing account.\n\nThe request is signed by the device key the certificate certifies, with\nthis account id in the signature.",
@@ -11488,7 +11661,9 @@
         "description": "What a moderator decided. Suspending and closing accounts are later\nchanges, which add outcomes.",
         "enum": [
           "no_action",
-          "removed"
+          "removed",
+          "appeal_upheld",
+          "appeal_rejected"
         ]
       },
       "OwnComment": {
@@ -11502,6 +11677,17 @@
           "comment"
         ],
         "properties": {
+          "appeal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Appeal",
+                "description": "Whether the writer lodged an appeal against the reviewer's verdict:\n`open` while a moderator has not decided, `rejected` after\n`appeal_rejected`. Absent when no appeal was lodged and once\nthe comment is published (after `appeal_upheld`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "comment": {
             "type": "string",
             "description": "The comment envelope, in base64url without padding."
@@ -12522,7 +12708,8 @@
         "type": "string",
         "description": "What started a case.",
         "enum": [
-          "report"
+          "report",
+          "appeal"
         ]
       },
       "Statement": {
@@ -12536,7 +12723,6 @@
           "decided_at",
           "started_by",
           "automated",
-          "ground",
           "explanation",
           "media_delisted",
           "complaint"
@@ -12576,8 +12762,15 @@
             "description": "The moderator's explanation of why the content breaks the law or\nthe rule."
           },
           "ground": {
-            "$ref": "#/components/schemas/Ground",
-            "description": "Illegal or against the guideline."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Ground",
+                "description": "Illegal or against the guideline, for a removal. Null for an\nappeal decision."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "law": {
             "type": [

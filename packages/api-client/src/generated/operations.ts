@@ -264,6 +264,15 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/appeals": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/moderation/cases": {
     "get": {
       "signed": true,
