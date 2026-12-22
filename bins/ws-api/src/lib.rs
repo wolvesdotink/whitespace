@@ -386,7 +386,7 @@ pub fn state(
         .with_manifest_records(MediaRecords)
         .with_manifest_users(ws_stories::ChainedManifestUsers::new(
             ws_posts::PostsManifests,
-            ws_stories::StoriesManifests::new(IdentityDirectory::new()),
+            IdentityDirectory::new(),
         ))
         .with_published_posts(ws_posts::PostsRecords)
         .with_published_comments(ws_comments::CommentRecords)

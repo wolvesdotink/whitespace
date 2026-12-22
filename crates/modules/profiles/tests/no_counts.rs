@@ -326,7 +326,7 @@ const INTERNAL_COUNT_MARKER: &str = "internal count:";
 /// The count aggregates the module may use, as (file name, SQL finding),
 /// each marked with [`INTERNAL_COUNT_MARKER`] where it stands. The one
 /// entry is the search's count of a query's lexemes.
-const ALLOWED_INTERNAL_COUNTS: &[(&str, &str)] = &[("store.rs", "count(")];
+const ALLOWED_INTERNAL_COUNTS: &[(&str, &str)] = &[("search.rs", "count(")];
 
 /// A token of SQL that [`sql_counts`] reads.
 #[derive(Debug, PartialEq, Eq)]

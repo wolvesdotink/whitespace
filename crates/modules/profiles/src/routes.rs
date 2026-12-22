@@ -2,24 +2,26 @@
 
 use axum::extract::path::ErrorKind;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
-use unicode_normalization::UnicodeNormalization;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{AccountStanding, AppState, LimitClass, Problem, SignedRequest, limited};
-use ws_protocol::identity::CanonicalQuery;
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Refused};
 use crate::fields::{Bio, DisplayName, FieldError, Handle};
-use crate::store::{self, NewProfile, OwnProfile, Profile, Saved, SearchSort};
+use crate::store::{self, NewProfile, OwnProfile, Profile, Saved};
 use crate::text;
+
+mod search;
+
+pub use search::SearchPage;
 
 /// The largest body the module reads: 96 KiB. The largest valid profile
 /// is about 70 KiB as JSON when every character is written as a `\u`
@@ -63,7 +65,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
     let public = OpenApiRouter::default()
         .routes(limited(LimitClass::HandleLookup, routes!(by_handle)))
         .routes(limited(LimitClass::HandleLookup, routes!(by_account)))
-        .routes(limited(LimitClass::ProfileSearch, routes!(search_profiles)))
+        .routes(limited(
+            LimitClass::ProfileSearch,
+            routes!(search::search_profiles),
+        ))
         .layer(map_response(public_cache));
     own.merge(public).layer(Extension(Shared { env }))
 }
@@ -248,18 +253,6 @@ fn new_profile(body: &[u8]) -> Result<NewProfile, Failure> {
             None => None,
         },
     })
-}
-
-/// A page of search results.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct SearchPage {
-    /// The profiles that match, in the requested order.
-    pub profiles: Vec<ProfileView>,
-    /// The cursor of the next page, or null on the last page. Treat it as
-    /// opaque.
-    pub next_cursor: Option<String>,
-    /// How the results are sorted, as a sentence a person can read.
-    pub rule: &'static str,
 }
 
 /// A path parameter, as axum extracted it or failed to.
@@ -550,208 +543,6 @@ async fn by_account(
         .await?
         .map(|profile| Json(profile_view(profile)))
         .ok_or_else(Failure::not_found)
-}
-
-/// The rule sentences for each sort order.
-const RULE_NEWEST: &str = "Newest profile first.";
-const RULE_HANDLE: &str = "By handle, A to Z.";
-
-fn sort_rule(sort: SearchSort) -> &'static str {
-    match sort {
-        SearchSort::Newest => RULE_NEWEST,
-        SearchSort::HandleAsc => RULE_HANDLE,
-    }
-}
-
-/// Parses the query string with `CanonicalQuery`, as the posts and
-/// comments modules do. Returns the allowed parameters.
-fn pick<'a, const N: usize>(
-    pairs: &'a [(Vec<u8>, Vec<u8>)],
-    allowed: [&'static [u8]; N],
-) -> Result<[Option<&'a [u8]>; N], Failure> {
-    let refused = || {
-        Failure::refuse(
-            Code::Malformed,
-            "The query has a parameter this endpoint does not take, or one twice.",
-        )
-    };
-    if pairs.len() > N {
-        return Err(refused());
-    }
-    let mut values = [None; N];
-    for (name, value) in pairs {
-        let index = allowed
-            .iter()
-            .position(|a| *a == name.as_slice())
-            .ok_or_else(refused)?;
-        if values[index].replace(value.as_slice()).is_some() {
-            return Err(refused());
-        }
-    }
-    Ok(values)
-}
-
-/// A `q` parameter: valid UTF-8 without control characters.
-fn query_text(bytes: Option<&[u8]>) -> Result<&str, Failure> {
-    let bytes =
-        bytes.ok_or_else(|| Failure::refuse(Code::Malformed, "The q parameter is required."))?;
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| Failure::refuse(Code::Malformed, "The query is not valid text."))?;
-    if text.chars().any(char::is_control) {
-        return Err(Failure::refuse(
-            Code::Malformed,
-            "The query holds a control character.",
-        ));
-    }
-    Ok(text)
-}
-
-/// A `sort` parameter: `newest` or `handle`, or absent for the default.
-fn sort_from_bytes(value: Option<&[u8]>) -> Result<SearchSort, Failure> {
-    match value {
-        None => Ok(SearchSort::Newest),
-        Some(b"newest") => Ok(SearchSort::Newest),
-        Some(b"handle") => Ok(SearchSort::HandleAsc),
-        _ => Err(Failure::refuse(
-            Code::InvalidSort,
-            "sort is \"newest\" or \"handle\".",
-        )),
-    }
-}
-
-/// A `limit` parameter: a whole number from 1 to 50 in decimal digits.
-fn limit_from_bytes(value: Option<&[u8]>) -> Result<u32, Failure> {
-    let Some(value) = value else {
-        return Ok(store::DEFAULT_SEARCH_PAGE);
-    };
-    let refused = || {
-        Failure::refuse(
-            Code::InvalidLimit,
-            format!(
-                "limit is a whole number from 1 to {}.",
-                store::MAX_SEARCH_PAGE
-            ),
-        )
-    };
-    if value.is_empty() || value.len() > 3 || !value.iter().all(u8::is_ascii_digit) {
-        return Err(refused());
-    }
-    let limit = value.iter().fold(0u32, |n, digit| {
-        n.wrapping_mul(10)
-            .wrapping_add(u32::from(digit.wrapping_sub(b'0')))
-    });
-    if (1..=store::MAX_SEARCH_PAGE).contains(&limit) {
-        Ok(limit)
-    } else {
-        Err(refused())
-    }
-}
-
-/// A `cursor` parameter: decodes into a `SearchCursor` or refuses.
-fn cursor_from_bytes(
-    value: Option<&[u8]>,
-    sort: SearchSort,
-) -> Result<Option<store::SearchCursor>, Failure> {
-    let Some(raw) = value else {
-        return Ok(None);
-    };
-    store::SearchCursor::decode(raw, sort)
-        .map(Some)
-        .ok_or_else(|| {
-            Failure::refuse(
-                Code::InvalidCursor,
-                "The cursor is malformed or belongs to another sort.",
-            )
-        })
-}
-
-/// Search profiles by handle or display name.
-///
-/// A profile matches when its handle starts with the query or every word
-/// of the query starts a word of the display name, without regard to
-/// case. The query is 2 to 100 characters and at most 8 terms. A
-/// deleted account's profile is never in the results.
-///
-/// The route is unsigned: the hub does not learn who searched. It writes
-/// nothing: no search history, no count. The request log records only
-/// the route template `/profiles/search`, not the query string.
-#[utoipa::path(
-    get,
-    path = "/search",
-    tag = "profiles",
-    params(
-        ("q" = String, Query, description = "The search query, 2 to 100 characters, at most 8 terms."),
-        ("sort" = Option<String>, Query, description = "The sort order: `newest` (default) or `handle`."),
-        ("cursor" = Option<String>, Query, description = "The cursor of the next page, from a previous answer."),
-        ("limit" = Option<u32>, Query, description = "How many profiles per page, 1 to 50, default 20."),
-    ),
-    responses(
-        (
-            status = 200,
-            description = "The matching profiles.",
-            body = SearchPage,
-            headers(("Cache-Control" = String, description = "`public, no-cache`")),
-        ),
-        (
-            status = 400,
-            description = "`query_too_short`: the query has fewer than 2 characters. \
-                           `malformed`: `q` is above 100 characters, above 8 terms, holds a \
-                           control character, is not valid text, or the query string has a \
-                           parameter this endpoint does not take, one twice, or `q` is missing. \
-                           `invalid_sort`: the sort parameter is not `newest` or `handle`. \
-                           `invalid_cursor`: the cursor does not parse or belongs to another sort. \
-                           `invalid_limit`: limit is not a whole number from 1 to 50.",
-            body = Problem,
-            content_type = "application/problem+json",
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
-        ),
-    ),
-)]
-async fn search_profiles(
-    State(state): State<AppState>,
-    raw_query: RawQuery,
-) -> Result<Json<SearchPage>, Failure> {
-    let canonical = CanonicalQuery::parse(raw_query.0.as_deref().unwrap_or_default())
-        .map_err(|_| Failure::refuse(Code::Malformed, "The query does not parse."))?;
-
-    let [q_raw, sort_raw, cursor_raw, limit_raw] =
-        pick(canonical.pairs(), [b"q", b"sort", b"cursor", b"limit"])?;
-
-    let q_text = query_text(q_raw)?;
-    let q: String = q_text.nfc().collect();
-    let q = q.trim();
-
-    let char_len = q.chars().fold(0usize, |n, _| n.saturating_add(1));
-    if char_len < store::MIN_QUERY_LEN {
-        return Err(Failure::refuse(
-            Code::QueryTooShort,
-            format!(
-                "The query must be at least {} characters.",
-                store::MIN_QUERY_LEN
-            ),
-        ));
-    }
-    if char_len > store::MAX_QUERY_LEN {
-        return Err(Failure::refuse(
-            Code::Malformed,
-            format!(
-                "The query must be at most {} characters.",
-                store::MAX_QUERY_LEN
-            ),
-        ));
-    }
-
-    let sort = sort_from_bytes(sort_raw)?;
-    let limit = limit_from_bytes(limit_raw)?;
-    let cursor = cursor_from_bytes(cursor_raw, sort)?;
-
-    let page = store::search(state.pool(), standing(&state)?, q, sort, cursor, limit).await?;
-
-    Ok(Json(SearchPage {
-        profiles: page.profiles.into_iter().map(profile_view).collect(),
-        next_cursor: page.next.map(|c| c.encode()),
-        rule: sort_rule(sort),
-    }))
 }
 
 /// The text of a path parameter. A parameter that is not UTF-8 is the

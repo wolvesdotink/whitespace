@@ -254,7 +254,12 @@ export interface VerifiedStory {
   /** From the hub's signed record, as is `publishedAt`. */
   readonly receivedAt: UnixSeconds;
   readonly publishedAt: UnixSeconds;
-  /** `publishedAt` plus 86400 seconds. */
+  /**
+   * When the story ends: `publishedAt` plus 86400 seconds. Sooner for an
+   * image whose manifest stops verifying while the story would still show:
+   * then 300 seconds after that moment, so that a viewer who stops 300
+   * seconds before the end stops with the manifest.
+   */
   readonly expiresAt: UnixSeconds;
   readonly language: string | null;
   readonly paidPartnership: boolean;
@@ -540,23 +545,16 @@ function moduleDraft(module: Module, draft: PostDraft): wasm.PostDraft {
       if (block.kind === "text") {
         made.addText(wellFormed(block.text));
       } else {
-        const image = block.image;
-        // A MIME type the protocol does not name is not an image type.
-        const code = module.mediaTypeCode(wellFormed(image.mediaType)) ?? 0xffff;
-        const ratio = image.aspectRatio;
-        if (!Number.isInteger(ratio) || ratio < 0 || ratio > 255) {
-          throw new CryptoError("invalid_input");
-        }
-        const contentId = plainCopy(image.contentId);
+        const args = imageArgs(module, block.image);
         call(() =>
           made.addImage(
-            contentId,
-            byteCount(image.size),
-            code,
-            pixels(image.width),
-            pixels(image.height),
-            ratio,
-            wellFormed(image.altText ?? ""),
+            args.contentId,
+            args.size,
+            args.mediaTypeCode,
+            args.width,
+            args.height,
+            args.ratio,
+            args.altText,
           ),
         );
       }
@@ -568,8 +566,9 @@ function moduleDraft(module: Module, draft: PostDraft): wasm.PostDraft {
   }
 }
 
-/** The image fields the WASM adapter takes for a story's image. */
+/** The fields of `image` as the WASM adapter takes them. */
 function imageArgs(module: Module, image: DraftImage) {
+  // A MIME type the protocol does not name is not an image type.
   const code = module.mediaTypeCode(wellFormed(image.mediaType)) ?? 0xffff;
   const ratio = image.aspectRatio;
   if (!Number.isInteger(ratio) || ratio < 0 || ratio > 255) {

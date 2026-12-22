@@ -197,6 +197,12 @@ export type Problem =
    */
   | { readonly kind: "too_many_waiting" }
   /**
+   * The hub held this very comment and does not any more (409
+   * `comment_deleted`): it was deleted, replaced or removed. The hub never
+   * accepts it again.
+   */
+  | { readonly kind: "comment_deleted" }
+  /**
    * The comment named in `replaces` can no longer be replaced: it was
    * deleted, is no longer sent back, or the hub has no such comment of
    * this account (409 `not_replaceable` or 404 `comment_not_found` for
@@ -343,6 +349,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (context === "comment") {
         if (error.status === 409 && code === "comments_closed") return { kind: "comments_closed" };
+        if (error.status === 409 && code === "comment_deleted") return { kind: "comment_deleted" };
         if (error.status === 409 && code === "not_replaceable") return { kind: "not_replaceable" };
         if (error.status === 404 && code === "comment_not_found")
           return { kind: "not_replaceable" };
@@ -508,6 +515,8 @@ export function messageOf(problem: Problem): {
       return { id: "comments.closed" };
     case "too_many_waiting":
       return { id: "comments.error.tooManyWaiting" };
+    case "comment_deleted":
+      return { id: "comments.error.deleted" };
     case "not_replaceable":
       return { id: "comments.error.notReplaceable" };
     case "costs_unreadable":

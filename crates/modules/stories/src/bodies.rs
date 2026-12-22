@@ -1,0 +1,127 @@
+//! The JSON bodies of the routes.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// A story to publish.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewStory {
+    /// The story envelope the creator's device key signed, structure type
+    /// 34 of docs/protocol/stories.md, in base64url without padding.
+    pub story: String,
+}
+
+/// A published story's id and its publication record.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StoryPublished {
+    /// The story id, the content id of the envelope: 66 lowercase hex
+    /// digits.
+    pub story_id: String,
+    /// The publication record the hub media key signed, structure type 33,
+    /// in base64url without padding. It states when the hub received and
+    /// published the story; the story ends 86400 seconds after the
+    /// publication time. A retry of the same story gets the same record.
+    pub publication: String,
+}
+
+/// One live story as a viewer verifies it, exactly as the hub stores it.
+/// For an image story the answer includes the manifest envelope, the
+/// display hints of the original and the delisted objects, as the reads
+/// of posts do for a post with images.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StoryView {
+    /// The story id, 66 lowercase hex digits.
+    pub story_id: String,
+    /// The story envelope, in base64url without padding.
+    pub story: String,
+    /// The publication record, in base64url without padding.
+    pub publication: String,
+    /// The media manifest envelope the story names, in base64url without
+    /// padding, or null for a text story.
+    pub manifest: Option<String>,
+    /// The display hints of the original, as for posts (section 10.4 of
+    /// docs/protocol/posts.md). Empty for a text story.
+    pub display_hints: Vec<DisplayHints>,
+    /// The content ids, 66 lowercase hex digits each, of the manifest's
+    /// objects the hub delisted. Empty for a text story.
+    pub delisted: Vec<String>,
+}
+
+/// The hub's display hints for one image (section 10.4 of
+/// docs/protocol/posts.md). Hub data: the creator did not sign them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DisplayHints {
+    /// The content id of the original, 66 lowercase hex digits.
+    pub original: String,
+    /// Width in pixels as the image is shown, after its EXIF orientation.
+    #[schema(minimum = 1)]
+    pub width: u32,
+    /// Height in pixels as the image is shown, after its EXIF orientation.
+    #[schema(minimum = 1)]
+    pub height: u32,
+    /// The blurhash of the image.
+    pub blurhash: String,
+    /// The dominant colour, `#rrggbb` in lowercase hex.
+    pub dominant_colour: String,
+    /// The mean relative luminance in thousandths: 0 is black, 1000 white.
+    #[schema(minimum = 0, maximum = 1000)]
+    pub luminance: u16,
+}
+
+/// The key directory's answers a viewer needs to verify the stories of an
+/// answer (section 9 of docs/protocol/stories.md), each once.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct StoryDirectory {
+    /// A key standing envelope (structure type 49 of
+    /// docs/protocol/directory.md), signed by the hub directory key, for
+    /// each device key that signed one of the stories or one of their
+    /// manifests, in base64url without padding.
+    pub key_standings: Vec<String>,
+    /// The hub key certificate envelopes (structure type 48) of each hub
+    /// media key that signed one of the records and of the hub directory
+    /// key, in base64url without padding.
+    pub hub_key_certificates: Vec<String>,
+}
+
+/// How the stories of an answer, or the accounts by their newest story,
+/// are sorted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StoryOrder {
+    /// Newest first by the hub's publication time, and among stories of
+    /// the same second by story id, highest first. A list of accounts
+    /// sorts each account by its newest live story. Nothing else counts.
+    NewestFirst,
+}
+
+/// An account's live stories.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StoryPage {
+    /// The live stories, in the order of `rule`, at most 50.
+    pub stories: Vec<StoryView>,
+    /// The directory answers for every story of the answer.
+    pub directory: StoryDirectory,
+    /// How the list is sorted.
+    pub rule: StoryOrder,
+}
+
+/// A followed account with a live story.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FollowedStory {
+    /// The account, 32 lowercase hex digits.
+    pub account: String,
+    /// The story id of the account's newest live story, 66 lowercase hex
+    /// digits, for the app to tell whether the person has opened it.
+    pub newest_story_id: String,
+}
+
+/// The accounts the caller follows that have a live story.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FollowedStories {
+    /// The accounts, in the order of `rule` by their newest live story, at
+    /// most 500.
+    pub accounts: Vec<FollowedStory>,
+    /// How the list is sorted.
+    pub rule: StoryOrder,
+}

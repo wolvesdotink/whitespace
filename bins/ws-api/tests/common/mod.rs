@@ -8,6 +8,7 @@ pub mod hub;
 pub mod images;
 pub mod scan;
 pub mod storage;
+pub mod stories;
 
 use std::sync::Mutex;
 

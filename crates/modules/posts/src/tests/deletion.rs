@@ -19,6 +19,7 @@ use super::common::*;
 use super::gated_site;
 use crate::PostsRecords;
 use crate::hooks::Point;
+use crate::ordering::EXPLORE_PERIOD_SECS;
 
 /// A publication that holds its signing key commits before the account
 /// deletion can lock the key, so the handler sees and removes the post.
@@ -246,4 +247,50 @@ async fn lookup(pool: &PgPool, id: &str) -> Option<AccountId> {
         .unwrap_or_else(|err| panic!("{err}"));
     tx.rollback().await.unwrap_or_else(|err| panic!("{err}"));
     found
+}
+
+/// The erasure of an account removes a post between the explore draw's
+/// choice and its insert, and another erasure still holds its own: the draw
+/// waits for neither and stores the sample without the two posts.
+#[sqlx::test(migrations = false)]
+async fn a_post_erased_during_the_explore_draw_is_not_in_the_sample(pool: PgPool) {
+    let (site, gates) = gated_site(pool.clone()).await;
+    let quill = site.creator(account(1), 1).await;
+    let moss = site.creator(account(2), 2).await;
+    TestStanding::add(&pool, quill.account).await;
+    let (kept, held) = (moss.post("Kept."), moss.post("Held."));
+    for (creator, envelope) in [
+        (&quill, &quill.post("Erased.")),
+        (&moss, &kept),
+        (&moss, &held),
+    ] {
+        site.publish(creator, envelope)
+            .await
+            .assert_status(StatusCode::CREATED);
+    }
+    site.set_clock(START + EXPLORE_PERIOD_SECS).await;
+
+    let gate = gates.arm(Point::ExploreChosen);
+    let explore = {
+        let site = site.clone();
+        tokio::spawn(async move { site.call("GET", "/posts/explore", None).await })
+    };
+    gate.reached().await;
+    TestStanding::delete(&pool, quill.account).await;
+    site.run_outbox().await;
+    assert_eq!(site.rows_of(quill.account).await, 0);
+    let mut erasure = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("DELETE FROM posts.posts WHERE post_id = $1")
+        .bind(content_id(&post_id(&held)).to_bytes().to_vec())
+        .execute(&mut *erasure)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    gate.release();
+
+    let reply = tokio::time::timeout(super::WAIT_LIMIT, explore)
+        .await
+        .unwrap_or_else(|_| panic!("the draw waits for an erasure"))
+        .unwrap_or_else(|err| panic!("{err}"));
+    reply.assert_status(StatusCode::OK);
+    assert_eq!(reply.post_ids(), [post_id(&kept)]);
 }

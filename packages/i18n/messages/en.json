@@ -457,6 +457,7 @@
   "comments.error.format": "This comment cannot be published as it is. Check the line breaks and the spaces at its start and end.",
   "comments.error.cluster": "One character in this comment stacks too many marks. Remove some of them.",
   "comments.error.tooManyWaiting": "You have as many comments waiting for review as Whitespace allows, so it did not take this one. Send it once one of them is reviewed, or delete one that waits.",
+  "comments.error.deleted": "Whitespace had already received this comment, and it was deleted, replaced or removed since. If you send the text again, it is a new comment.",
   "comments.error.notReplaceable": "The earlier comment can no longer be replaced. It may have been deleted.",
   "comments.rephrase": "Write in other words",
   "comments.rephraseName": "Write in other words: {text}",

@@ -1,0 +1,535 @@
+//! What signing and verifying return.
+
+use wasm_bindgen::prelude::*;
+
+use super::{JsResult, byte_number, number};
+use crate::{BlockKind, StoryImage, VerifiedStoryContent};
+
+/// An envelope and the JSON body that carries it.
+#[wasm_bindgen]
+pub struct SignedStatement(pub(super) crate::SignedStatement);
+
+impl From<crate::SignedStatement> for SignedStatement {
+    fn from(value: crate::SignedStatement) -> Self {
+        Self(value)
+    }
+}
+
+#[wasm_bindgen]
+impl SignedStatement {
+    /// The envelope.
+    #[wasm_bindgen(getter)]
+    pub fn envelope(&self) -> Vec<u8> {
+        self.0.envelope.clone()
+    }
+
+    /// The JSON body.
+    #[wasm_bindgen(getter)]
+    pub fn body(&self) -> String {
+        self.0.body.clone()
+    }
+}
+
+/// A signed media manifest.
+#[wasm_bindgen]
+pub struct SignedManifest(pub(super) crate::SignedManifest);
+
+#[wasm_bindgen]
+impl SignedManifest {
+    /// The envelope.
+    #[wasm_bindgen(getter)]
+    pub fn envelope(&self) -> Vec<u8> {
+        self.0.envelope.clone()
+    }
+
+    /// The manifest id, 33 bytes.
+    #[wasm_bindgen(getter, js_name = manifestId)]
+    pub fn manifest_id(&self) -> Vec<u8> {
+        self.0.manifest_id.clone()
+    }
+
+    /// The manifest id in hex.
+    #[wasm_bindgen(getter, js_name = manifestIdText)]
+    pub fn manifest_id_text(&self) -> String {
+        self.0.manifest_id_text.clone()
+    }
+
+    /// The JSON body.
+    #[wasm_bindgen(getter)]
+    pub fn body(&self) -> String {
+        self.0.body.clone()
+    }
+}
+
+/// A signed post.
+#[wasm_bindgen]
+pub struct SignedPost(pub(super) crate::SignedPost);
+
+impl From<crate::SignedPost> for SignedPost {
+    fn from(value: crate::SignedPost) -> Self {
+        Self(value)
+    }
+}
+
+#[wasm_bindgen]
+impl SignedPost {
+    /// The envelope.
+    #[wasm_bindgen(getter)]
+    pub fn envelope(&self) -> Vec<u8> {
+        self.0.envelope.clone()
+    }
+
+    /// The post id, 33 bytes.
+    #[wasm_bindgen(getter, js_name = postId)]
+    pub fn post_id(&self) -> Vec<u8> {
+        self.0.post_id.clone()
+    }
+
+    /// The post id in hex.
+    #[wasm_bindgen(getter, js_name = postIdText)]
+    pub fn post_id_text(&self) -> String {
+        self.0.post_id_text.clone()
+    }
+
+    /// The JSON body.
+    #[wasm_bindgen(getter)]
+    pub fn body(&self) -> String {
+        self.0.body.clone()
+    }
+}
+
+/// A verified post, with its times checked by [`number`].
+#[wasm_bindgen]
+pub struct VerifiedPost {
+    post: crate::VerifiedPost,
+    created_at: f64,
+    received_at: f64,
+    published_at: f64,
+}
+
+impl VerifiedPost {
+    /// Each time can be up to the clock skew past the viewer's reading,
+    /// and the creation time is the author's claim.
+    pub(super) fn new(post: crate::VerifiedPost) -> JsResult<Self> {
+        Ok(Self {
+            created_at: number(post.created_at)?,
+            received_at: number(post.received_at)?,
+            published_at: number(post.published_at)?,
+            post,
+        })
+    }
+}
+
+#[wasm_bindgen]
+impl VerifiedPost {
+    /// The post id, 33 bytes.
+    #[wasm_bindgen(getter, js_name = postId)]
+    pub fn post_id(&self) -> Vec<u8> {
+        self.post.post_id.clone()
+    }
+
+    /// The post id in hex.
+    #[wasm_bindgen(getter, js_name = postIdText)]
+    pub fn post_id_text(&self) -> String {
+        self.post.post_id_text.clone()
+    }
+
+    /// The creator's account id.
+    #[wasm_bindgen(getter)]
+    pub fn account(&self) -> Vec<u8> {
+        self.post.account.clone()
+    }
+
+    /// The creator's account id in hex.
+    #[wasm_bindgen(getter, js_name = accountText)]
+    pub fn account_text(&self) -> String {
+        self.post.account_text.clone()
+    }
+
+    /// The key id of the signing device key.
+    #[wasm_bindgen(getter, js_name = signerKeyId)]
+    pub fn signer_key_id(&self) -> Vec<u8> {
+        self.post.signer_key_id.clone()
+    }
+
+    /// When the creator's device says it made the post.
+    #[wasm_bindgen(getter, js_name = createdAt)]
+    pub fn created_at(&self) -> f64 {
+        self.created_at
+    }
+
+    /// When the hub first received the post.
+    #[wasm_bindgen(getter, js_name = receivedAt)]
+    pub fn received_at(&self) -> f64 {
+        self.received_at
+    }
+
+    /// When the hub published the post.
+    #[wasm_bindgen(getter, js_name = publishedAt)]
+    pub fn published_at(&self) -> f64 {
+        self.published_at
+    }
+
+    /// The language tag, if any.
+    #[wasm_bindgen(getter)]
+    pub fn language(&self) -> Option<String> {
+        self.post.language.clone()
+    }
+
+    /// Whether the post carries the paid-partnership label.
+    #[wasm_bindgen(getter, js_name = paidPartnership)]
+    pub fn paid_partnership(&self) -> bool {
+        self.post.paid_partnership
+    }
+
+    /// The manifest id of a post with media, in hex.
+    #[wasm_bindgen(getter, js_name = manifestIdText)]
+    pub fn manifest_id_text(&self) -> Option<String> {
+        self.post.manifest_id_text.clone()
+    }
+
+    /// The blocks, in order.
+    #[wasm_bindgen(getter)]
+    pub fn blocks(&self) -> Vec<PostBlock> {
+        self.post.blocks.iter().cloned().map(PostBlock).collect()
+    }
+}
+
+/// One block of a verified post.
+#[wasm_bindgen]
+pub struct PostBlock(pub(super) crate::PostBlock);
+
+#[wasm_bindgen]
+impl PostBlock {
+    /// `"text"`, `"image"` or `"unsupported"`.
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> String {
+        match self.0.kind {
+            BlockKind::Text => "text",
+            BlockKind::Image => "image",
+            BlockKind::Unsupported => "unsupported",
+        }
+        .to_owned()
+    }
+
+    /// The block type code.
+    #[wasm_bindgen(getter, js_name = typeCode)]
+    pub fn type_code(&self) -> u16 {
+        self.0.type_code
+    }
+
+    /// The text of a text block.
+    #[wasm_bindgen(getter)]
+    pub fn text(&self) -> Option<String> {
+        self.0.text.clone()
+    }
+
+    /// The content id of an image's original.
+    #[wasm_bindgen(getter, js_name = imageOriginal)]
+    pub fn image_original(&self) -> Option<String> {
+        self.0.image_original.clone()
+    }
+
+    /// The aspect ratio code of an image.
+    #[wasm_bindgen(getter, js_name = aspectRatio)]
+    pub fn aspect_ratio(&self) -> Option<u8> {
+        self.0.aspect_ratio
+    }
+
+    /// The alt text of an image.
+    #[wasm_bindgen(getter, js_name = altText)]
+    pub fn alt_text(&self) -> Option<String> {
+        self.0.alt_text.clone()
+    }
+
+    /// The size in bytes of an image's original.
+    #[wasm_bindgen(getter, js_name = imageSize)]
+    pub fn image_size(&self) -> Option<f64> {
+        self.0.image_size.map(byte_number)
+    }
+
+    /// The media type code of an image's original.
+    #[wasm_bindgen(getter, js_name = imageMediaType)]
+    pub fn image_media_type(&self) -> Option<u16> {
+        self.0.image_media_type
+    }
+
+    /// The provider ids of an image's original, in hex.
+    #[wasm_bindgen(getter, js_name = imageLocations)]
+    pub fn image_locations(&self) -> Vec<String> {
+        self.0.image_locations.clone()
+    }
+}
+
+/// A signed comment.
+#[wasm_bindgen]
+pub struct SignedComment(pub(super) crate::SignedComment);
+
+#[wasm_bindgen]
+impl SignedComment {
+    /// The envelope.
+    #[wasm_bindgen(getter)]
+    pub fn envelope(&self) -> Vec<u8> {
+        self.0.envelope.clone()
+    }
+
+    /// The comment id, 33 bytes.
+    #[wasm_bindgen(getter, js_name = commentId)]
+    pub fn comment_id(&self) -> Vec<u8> {
+        self.0.comment_id.clone()
+    }
+
+    /// The comment id in hex.
+    #[wasm_bindgen(getter, js_name = commentIdText)]
+    pub fn comment_id_text(&self) -> String {
+        self.0.comment_id_text.clone()
+    }
+
+    /// The JSON body.
+    #[wasm_bindgen(getter)]
+    pub fn body(&self) -> String {
+        self.0.body.clone()
+    }
+}
+
+/// A verified comment, with its times checked by [`number`].
+#[wasm_bindgen]
+pub struct VerifiedComment {
+    comment: crate::VerifiedComment,
+    created_at: f64,
+    received_at: Option<f64>,
+}
+
+impl VerifiedComment {
+    pub(super) fn new(comment: crate::VerifiedComment) -> JsResult<Self> {
+        Ok(Self {
+            created_at: number(comment.created_at)?,
+            received_at: comment.received_at.map(number).transpose()?,
+            comment,
+        })
+    }
+}
+
+#[wasm_bindgen]
+impl VerifiedComment {
+    /// The comment id in hex.
+    #[wasm_bindgen(getter, js_name = commentIdText)]
+    pub fn comment_id_text(&self) -> String {
+        self.comment.comment_id_text.clone()
+    }
+
+    /// The post id in hex.
+    #[wasm_bindgen(getter, js_name = postIdText)]
+    pub fn post_id_text(&self) -> String {
+        self.comment.post_id_text.clone()
+    }
+
+    /// The writer's account id in hex.
+    #[wasm_bindgen(getter, js_name = accountText)]
+    pub fn account_text(&self) -> String {
+        self.comment.account_text.clone()
+    }
+
+    /// The key id of the signing device key.
+    #[wasm_bindgen(getter, js_name = signerKeyId)]
+    pub fn signer_key_id(&self) -> Vec<u8> {
+        self.comment.signer_key_id.clone()
+    }
+
+    /// When the writer's device says it made the comment.
+    #[wasm_bindgen(getter, js_name = createdAt)]
+    pub fn created_at(&self) -> f64 {
+        self.created_at
+    }
+
+    /// When the hub first received the comment, from its record.
+    #[wasm_bindgen(getter, js_name = receivedAt)]
+    pub fn received_at(&self) -> Option<f64> {
+        self.received_at
+    }
+
+    /// The language tag, if any.
+    #[wasm_bindgen(getter)]
+    pub fn language(&self) -> Option<String> {
+        self.comment.language.clone()
+    }
+
+    /// The text.
+    #[wasm_bindgen(getter)]
+    pub fn text(&self) -> String {
+        self.comment.text.clone()
+    }
+}
+
+/// A signed story.
+#[wasm_bindgen]
+pub struct SignedStory(pub(super) crate::SignedStory);
+
+#[wasm_bindgen]
+impl SignedStory {
+    /// The envelope.
+    #[wasm_bindgen(getter)]
+    pub fn envelope(&self) -> Vec<u8> {
+        self.0.envelope.clone()
+    }
+
+    /// The story id, 33 bytes.
+    #[wasm_bindgen(getter, js_name = storyId)]
+    pub fn story_id(&self) -> Vec<u8> {
+        self.0.story_id.clone()
+    }
+
+    /// The story id in hex.
+    #[wasm_bindgen(getter, js_name = storyIdText)]
+    pub fn story_id_text(&self) -> String {
+        self.0.story_id_text.clone()
+    }
+
+    /// The JSON body.
+    #[wasm_bindgen(getter)]
+    pub fn body(&self) -> String {
+        self.0.body.clone()
+    }
+}
+
+/// A verified story, with its times checked by [`number`].
+#[wasm_bindgen]
+pub struct VerifiedStory {
+    story: crate::VerifiedStory,
+    created_at: f64,
+    received_at: f64,
+    published_at: f64,
+    expires_at: f64,
+}
+
+impl VerifiedStory {
+    pub(super) fn new(story: crate::VerifiedStory) -> JsResult<Self> {
+        Ok(Self {
+            created_at: number(story.created_at)?,
+            received_at: number(story.received_at)?,
+            published_at: number(story.published_at)?,
+            expires_at: number(story.expires_at)?,
+            story,
+        })
+    }
+
+    fn image(&self) -> Option<&StoryImage> {
+        match &self.story.content {
+            VerifiedStoryContent::Text { .. } => None,
+            VerifiedStoryContent::Image(image) => Some(image),
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl VerifiedStory {
+    /// The story id in hex.
+    #[wasm_bindgen(getter, js_name = storyIdText)]
+    pub fn story_id_text(&self) -> String {
+        self.story.story_id_text.clone()
+    }
+
+    /// The creator's account id in hex.
+    #[wasm_bindgen(getter, js_name = accountText)]
+    pub fn account_text(&self) -> String {
+        self.story.account_text.clone()
+    }
+
+    /// When the creator's device says it made the story.
+    #[wasm_bindgen(getter, js_name = createdAt)]
+    pub fn created_at(&self) -> f64 {
+        self.created_at
+    }
+
+    /// When the hub received the story, from its record.
+    #[wasm_bindgen(getter, js_name = receivedAt)]
+    pub fn received_at(&self) -> f64 {
+        self.received_at
+    }
+
+    /// When the hub published the story, from its record.
+    #[wasm_bindgen(getter, js_name = publishedAt)]
+    pub fn published_at(&self) -> f64 {
+        self.published_at
+    }
+
+    /// When the story ends.
+    #[wasm_bindgen(getter, js_name = expiresAt)]
+    pub fn expires_at(&self) -> f64 {
+        self.expires_at
+    }
+
+    /// The language tag, if any.
+    #[wasm_bindgen(getter)]
+    pub fn language(&self) -> Option<String> {
+        self.story.language.clone()
+    }
+
+    /// Whether the story carries the paid-partnership label.
+    #[wasm_bindgen(getter, js_name = paidPartnership)]
+    pub fn paid_partnership(&self) -> bool {
+        self.story.paid_partnership
+    }
+
+    /// `"text"` or `"image"`.
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> String {
+        match self.story.content {
+            VerifiedStoryContent::Text { .. } => "text".to_owned(),
+            VerifiedStoryContent::Image(_) => "image".to_owned(),
+        }
+    }
+
+    /// The text of a text story, empty for an image story.
+    #[wasm_bindgen(getter)]
+    pub fn text(&self) -> String {
+        match &self.story.content {
+            VerifiedStoryContent::Text { text } => text.clone(),
+            VerifiedStoryContent::Image(_) => String::new(),
+        }
+    }
+
+    /// The manifest id of an image story, hex.
+    #[wasm_bindgen(getter, js_name = manifestIdText)]
+    pub fn manifest_id_text(&self) -> Option<String> {
+        self.image().map(|image| image.manifest_id_text.clone())
+    }
+
+    /// The content id of an image story's original, hex.
+    #[wasm_bindgen(getter, js_name = imageOriginal)]
+    pub fn image_original(&self) -> Option<String> {
+        self.image().map(|image| image.image_original.clone())
+    }
+
+    /// The aspect ratio code of an image story.
+    #[wasm_bindgen(getter, js_name = aspectRatio)]
+    pub fn aspect_ratio(&self) -> Option<u8> {
+        self.image().map(|image| image.aspect_ratio)
+    }
+
+    /// The alt text of an image story.
+    #[wasm_bindgen(getter, js_name = altText)]
+    pub fn alt_text(&self) -> Option<String> {
+        self.image().and_then(|image| image.alt_text.clone())
+    }
+
+    /// The size in bytes of an image story's original.
+    #[wasm_bindgen(getter, js_name = imageSize)]
+    pub fn image_size(&self) -> Option<f64> {
+        self.image().map(|image| byte_number(image.image_size))
+    }
+
+    /// The media type code of an image story's original.
+    #[wasm_bindgen(getter, js_name = imageMediaType)]
+    pub fn image_media_type(&self) -> Option<u16> {
+        self.image().map(|image| image.image_media_type)
+    }
+
+    /// The provider ids of an image story's original, hex.
+    #[wasm_bindgen(getter, js_name = imageLocations)]
+    pub fn image_locations(&self) -> Vec<String> {
+        self.image()
+            .map(|image| image.image_locations.clone())
+            .unwrap_or_default()
+    }
+}
