@@ -6,6 +6,7 @@
 import { type ApiClient, type ApiError, ApiProblem } from "@whitespace/api-client";
 import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
 import type { VerifiedPost, ViewerState } from "./core.ts";
+import { addCertificates, pinAccount } from "./directory.ts";
 
 /** What `readPost` found. */
 export type PostRead =
@@ -54,35 +55,19 @@ export async function readPost(options: {
     return gone ? { kind: "not_found" } : { kind: "failed", error };
   }
   const view = answer.data;
-  for (const certificate of view.directory.hub_key_certificates) {
-    try {
-      viewer.addHubKeyCertificate(fromBase64(certificate));
-    } catch {
-      // Adds nothing; the post then fails on its own.
-    }
-  }
+  addCertificates(viewer, view.directory.hub_key_certificates);
   try {
     const author = options.author ?? claimedAccount(fromBase64(view.post), POST_TYPE);
     if (author === null) return { kind: "unverified" };
-    const account = fromHex(author);
-    if (viewer.pinnedRootKey(account) === null) {
-      const statement = await client.get("/directory/accounts/{account}/root-key", {
-        path: { account: author },
-        ...signal,
-      });
-      if (!statement.ok) {
-        const { error } = statement;
-        return error.kind === "network" ? { kind: "failed", error } : { kind: "unverified" };
-      }
-      viewer.pinRootKey(account, fromBase64(statement.data.statement));
-    }
+    const error = await pinAccount(client, viewer, author, options.signal);
+    if (error?.kind === "network") return { kind: "failed", error };
     const post = viewer.verifyPost({
       record: fromBase64(view.publication),
       post: fromBase64(view.post),
       ...(view.manifest != null && { manifest: fromBase64(view.manifest) }),
       standings: view.directory.key_standings.map(fromBase64),
       requestedPost: fromHex(postId),
-      requestedAccount: account,
+      requestedAccount: fromHex(author),
     });
     return { kind: "verified", post, delisted: view.delisted };
   } catch {

@@ -7,6 +7,7 @@
 import type { ApiClient, ApiError, components } from "@whitespace/api-client";
 import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
 import type { Clock, Session, SignedComment, VerifiedComment, ViewerState } from "./core.ts";
+import { addCertificates, pinAccount } from "./directory.ts";
 
 type Schemas = components["schemas"];
 
@@ -311,14 +312,7 @@ export async function verifyComments(options: {
   | { readonly ok: false; readonly error: ApiError }
 > {
   const { viewer, entries } = options;
-  for (const certificate of options.directory.hub_key_certificates) {
-    try {
-      viewer.addHubKeyCertificate(fromBase64(certificate));
-    } catch {
-      // A certificate that does not verify adds nothing; the comments it
-      // would have covered then fail on their own.
-    }
-  }
+  addCertificates(viewer, options.directory.hub_key_certificates);
   const writers = new Set<string>();
   for (const entry of entries) {
     let writer: string | null = null;
@@ -327,26 +321,13 @@ export async function verifyComments(options: {
     } catch {
       // Not base64url: the comment fails on its own.
     }
-    if (writer !== null && viewer.pinnedRootKey(fromHex(writer)) === null) writers.add(writer);
+    if (writer !== null) writers.add(writer);
   }
   const aborts: ApiError[] = [];
   await Promise.all(
     [...writers].map(async (account) => {
-      const statement = await options.client.get("/directory/accounts/{account}/root-key", {
-        path: { account },
-        ...(options.signal !== undefined && { signal: options.signal }),
-      });
-      if (!statement.ok) {
-        if (statement.error.kind === "network" && statement.error.aborted) {
-          aborts.push(statement.error);
-        }
-        return;
-      }
-      try {
-        viewer.pinRootKey(fromHex(account), fromBase64(statement.data.statement));
-      } catch {
-        // Nothing pinned: the writer's comments fail on their own.
-      }
+      const error = await pinAccount(options.client, viewer, account, options.signal);
+      if (error?.kind === "network" && error.aborted) aborts.push(error);
     }),
   );
   // An abort is the caller's answer, not a writer's comments that failed.

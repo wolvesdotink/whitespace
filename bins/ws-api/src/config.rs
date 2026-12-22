@@ -300,6 +300,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::GroupCreate => "WS_API_RATE_LIMIT_GROUP_CREATE",
         LimitClass::GroupCommit => "WS_API_RATE_LIMIT_GROUP_COMMIT",
         LimitClass::MessageQueue => "WS_API_RATE_LIMIT_MESSAGE_QUEUE",
+        LimitClass::PaymentWebhook => "WS_API_RATE_LIMIT_PAYMENT_WEBHOOK",
     }
 }
 
@@ -342,6 +343,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::GroupCreate => (SIGNED, Some(Quota::of(10, 3600))),
         LimitClass::GroupCommit => (SIGNED, Some(Quota::of(10, 60))),
         LimitClass::MessageQueue => (SIGNED, Some(Quota::of(240, 60))),
+        LimitClass::PaymentWebhook => (Some(Quota::of(6000, 60)), None),
     };
     ClassLimits { client, account }
 }

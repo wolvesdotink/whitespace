@@ -163,6 +163,9 @@ classes! {
     /// Reading and acknowledging a device's queue, and the tree for a welcome
     /// in it.
     MessageQueue = "message_queue",
+    /// The payment provider's webhooks. They name no account, so only the
+    /// client budget applies.
+    PaymentWebhook = "payment_webhook",
 }
 
 impl LimitClass {
@@ -214,7 +217,8 @@ impl LimitClass {
             | LimitClass::KeyDirectory
             | LimitClass::CostRead
             | LimitClass::Staff
-            | LimitClass::ProfileSearch => false,
+            | LimitClass::ProfileSearch
+            | LimitClass::PaymentWebhook => false,
         }
     }
 }

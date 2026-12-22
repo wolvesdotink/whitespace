@@ -12,7 +12,7 @@ import type {
 import { png, pngClaiming } from "@whitespace/crypto/test-png";
 import type { DecodedImage } from "@whitespace/crypto/web-decoder";
 import { delistedOf, type Frame, openImage } from "../moderation/images";
-import type { Decision } from "../moderation/words";
+import type { Decision, StoryShown } from "../moderation/words";
 
 const HUB = "http://127.0.0.1:4000";
 const image: VerifiedImage = {
@@ -186,12 +186,19 @@ const post = (delisted: string[]): PostRead => ({
 const decision = (delist: boolean, withheld: boolean) =>
   ({ delist_media: delist, withheld }) as unknown as Decision;
 
-test.each<[string, PostRead | null, Decision | null, string[]]>([
+const story = {
+  kind: "story",
+  story: { content: { kind: "image", imageOriginal: "a" } },
+  delisted: [],
+} as unknown as StoryShown;
+
+test.each<[string, PostRead | StoryShown | null, Decision | null, string[]]>([
   ["a post the hub delisted nothing of", post([]), null, []],
   ["a post one of whose images the hub delisted", post(["b"]), null, ["b"]],
   ["a post this case's decision delisted", post([]), decision(true, true), ["a", "b"]],
   ["a post a decision withheld without delisting", post([]), decision(false, true), []],
   ["a post that was gone when the decision delisted", post([]), decision(true, false), []],
+  ["a story this case's decision delisted", story, decision(true, true), ["a"]],
   ["a post not read yet", null, null, []],
 ])("the delisted images of %s", (_, read, decided, expected) => {
   expect([...delistedOf(read, decided)]).toEqual(expected);

@@ -1,12 +1,15 @@
 // readAccountStories on an image story: checked hints returned, various
-// delisted shapes, and malformed hints.
+// delisted shapes, and malformed hints; and the story a moderation case
+// names, as its moderator reads it.
 
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   type Clock,
   loadCrypto,
   readAccountStories,
+  StaffClient,
   toBase64Url,
+  unixSeconds,
   type ViewerState,
   type WhitespaceCrypto,
 } from "../src/index.ts";
@@ -149,3 +152,44 @@ test.each([
     }
   },
 );
+
+const ended = 86_400;
+const served = (over: object = {}) => ({
+  author: account,
+  state: "ended",
+  story: toBase64Url(f.imageStory.story),
+  record: toBase64Url(f.imageStory.record),
+  manifest: toBase64Url(f.imageStory.manifest),
+  delisted: [f.imageStory.imageOriginal],
+  directory: storyResponse(f.imageStory, {}).directory,
+  ...over,
+});
+test.each([
+  { label: "a story, after its end", shown: true, withoutManifest: false },
+  { label: "another story than the case's", storyId: "01".repeat(33) },
+  { label: "a story whose manifest is gone", answer: { manifest: null }, withoutManifest: true },
+  { label: "a story with other bytes and no manifest", answer: { story: "AQID", manifest: null } },
+  { label: "a story of a deleted account", author: null },
+])("a moderator's read of $label", async (row) => {
+  const viewer = crypto.createViewerState(f.hubRootKey, () => unixSeconds(f.now + ended));
+  const directory = mockClient({ statement: toBase64Url(f.rootKeyStatement) });
+  const body = served(row.answer);
+  const fetch: FetchFunction = async () => Response.json(body);
+  const signer = crypto
+    .generateStaffKey()
+    .staffSigner({ hubRootKey: f.hubRootKey, staffId: "5f".repeat(16) });
+  const read = await new StaffClient({ baseUrl: "https://hub.example", signer, fetch }).caseStory({
+    caseId: "9a".repeat(16),
+    storyId: row.storyId ?? f.imageStory.storyIdText,
+    author: row.author === undefined ? account : row.author,
+    viewer,
+    directory,
+  });
+  if (!read.ok) throw new Error(read.error.message);
+  expect([read.state, read.delisted, read.withoutManifest]).toEqual([
+    "ended",
+    [f.imageStory.imageOriginal],
+    row.withoutManifest ?? false,
+  ]);
+  expect(read.story?.storyIdText).toBe(row.shown ? f.imageStory.storyIdText : undefined);
+});
