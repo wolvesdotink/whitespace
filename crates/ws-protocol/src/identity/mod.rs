@@ -8,6 +8,8 @@
 //!
 //! - [`DeviceCertificate`]: the root key states that a device key acts for
 //!   the account.
+//! - [`MlsKeyCertificate`]: a device key certifies an ML-DSA-87 MLS
+//!   signing key for the account.
 //! - [`DeviceRevocation`]: the root key revokes one device key of the
 //!   account.
 //! - [`SignOut`]: a device key revokes itself.
@@ -110,6 +112,7 @@
 mod certificate;
 mod deletion;
 mod export;
+mod messaging_key;
 mod request;
 mod revocation;
 
@@ -119,6 +122,10 @@ pub use certificate::{
 };
 pub use deletion::{
     ACCOUNT_DELETION_VERSION, AccountDeletion, SignedAccountDeletion, VerifiedAccountDeletion,
+};
+pub use messaging_key::{
+    MLS_KEY_ALGORITHM, MLS_KEY_CERTIFICATE_VERSION, MlsKeyCertificate, SignedMlsKeyCertificate,
+    VerifiedMlsKeyCertificate,
 };
 pub use export::{
     EXPORT_HEADER_VERSION, EXPORT_KEM_ALGORITHM, EXPORT_KEY_CONTEXT, ExpectedExport, ExportHeader,
