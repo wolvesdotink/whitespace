@@ -492,7 +492,22 @@ test("a sign-in to an account deleted in the meantime says so and leaves no reco
   });
   if (!deleted.ok) throw new Error(deleted.error.message);
 
-  expect(await resumeAccount(crypto, settings(store))).toMatchObject({ step: "deleted" });
+  // Another tab writes the record at the moment this one removes it.
+  let raced = false;
+  const busy: SecretStore = {
+    get: (name) => store.get(name),
+    set: (name, value) => store.set(name, value),
+    delete: (name) => store.delete(name),
+    replace: async (name, expected, next) => {
+      if (next === null && !raced) {
+        raced = true;
+        return false;
+      }
+      return store.replace(name, expected, next);
+    },
+  };
+  expect(await resumeAccount(crypto, settings(busy))).toMatchObject({ step: "deleted" });
+  expect(raced).toBe(true);
   expect(await readAccountRecord(store)).toBeNull();
   // From then on the hub shows the handle as one that nobody has.
   expect(await signInWithPhrase(crypto, options)).toEqual({ ok: false, step: "no_account" });

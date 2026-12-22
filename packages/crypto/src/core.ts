@@ -337,7 +337,7 @@ export interface DraftFault {
 export type PhraseFault =
   /** The word at `position`, from 1, is not in the word list. It is the first such word. */
   | { readonly kind: "wrong_word"; readonly position: number }
-  /** Every word is in the list, and there are not 24 of them. */
+  /** There are not 24 words. Those before the 25th are all in the list. */
   | { readonly kind: "wrong_count" }
   /** 24 words of the list, of which at least one is wrong or in a wrong place. */
   | { readonly kind: "wrong_checksum" };
@@ -657,8 +657,8 @@ function verifiedPost(module: Module, made: wasm.VerifiedPost): VerifiedPost {
 
 /**
  * An account root key. It reserves the account, certifies device keys and
- * revokes them. Its secret stays in WebAssembly memory: the only way out is
- * `exportForDeviceStorage`.
+ * revokes them. Its secret stays in WebAssembly memory: the only ways out are
+ * `exportForDeviceStorage` and `phrase`.
  */
 export class RootKey {
   #key: wasm.RootKey;
