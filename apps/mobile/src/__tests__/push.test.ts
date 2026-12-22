@@ -38,7 +38,7 @@ function world() {
     permission: () => w.permission,
     ask: async () => {
       w.asked += 1;
-      if (w.permission !== "unsupported") w.permission = w.answer;
+      if (w.permission === "default") w.permission = w.answer;
       return w.permission === "granted";
     },
     subscribe: async () => {
@@ -100,9 +100,21 @@ it("asks for the permission only in a press, and offers the push until the perso
   expect(w.asked).toBe(0);
 });
 
+it("leads to the home screen until the person answers, unless the hub sends no push", async () => {
+  const { w, start } = world();
+  w.permission = "home_screen";
+  const store = await start();
+  expect(store.getSnapshot()).toMatchObject({ state: { kind: "home_screen" }, offered: true });
+  await store.press("turn_off", WORDS);
+  expect(store.getSnapshot()).toMatchObject({ state: { kind: "home_screen" }, offered: false });
+  w.key = null;
+  expect(kind(await start())).toBe("no_key");
+});
+
 it.each<[string, (w: ReturnType<typeof world>["w"]) => void, PushState["kind"]]>([
   ["the person says no", (w) => (w.answer = "denied"), "denied"],
   ["the browser takes no push", (w) => (w.permission = "unsupported"), "unsupported"],
+  ["only the home screen takes one", (w) => (w.permission = "home_screen"), "home_screen"],
   ["the hub has no key", (w) => (w.key = null), "no_key"],
   ["the browser gives no subscription", (w) => (w.serviceDown = true), "refused"],
   ["the hub does not send to the service", (w) => (w.takes = false), "refused"],
@@ -160,19 +172,39 @@ it("closes the notifications it still shows when the subscription ends", async (
     getNotifications: async () => [...shown],
     pushManager: { getSubscription: async () => null },
   };
-  const page = {
-    navigator: { serviceWorker: { getRegistration: async () => registration } },
-    window: { PushManager: true, Notification: true },
-  };
+  await inBrowser(
+    {
+      navigator: { serviceWorker: { getRegistration: async () => registration } },
+      window: { PushManager: true, Notification: true },
+    },
+    () => webPush().end(),
+  );
+  expect(shown).toEqual([]);
+});
+
+it.each([
+  ["a tab on an iPhone", { standalone: false, maxTouchPoints: 5 }, "home_screen"],
+  [
+    "the home screen of an iPhone without pushes",
+    { standalone: true, maxTouchPoints: 5 },
+    "unsupported",
+  ],
+  ["a tab on a Mac", { standalone: false, maxTouchPoints: 0 }, "unsupported"],
+  ["another browser without pushes", { maxTouchPoints: 5 }, "unsupported"],
+])("sends to the home screen only where that helps: %s", async (_, navigator, expected) => {
+  await inBrowser({ navigator, window: {} }, () => expect(webPush().permission()).toBe(expected));
+});
+
+/** Runs `use` with the globals of `page`. */
+async function inBrowser(page: { navigator: object; window: object }, use: () => unknown) {
   const before = Object.getOwnPropertyDescriptors(globalThis);
   for (const [name, value] of Object.entries(page)) {
     Object.defineProperty(globalThis, name, { value, configurable: true });
   }
   try {
-    await webPush().end();
+    await use();
   } finally {
     Object.defineProperty(globalThis, "navigator", before.navigator);
     Object.defineProperty(globalThis, "window", before.window);
   }
-  expect(shown).toEqual([]);
-});
+}

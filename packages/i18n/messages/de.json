@@ -221,6 +221,7 @@
   "push.off": "Dieser Browser kann eine Benachrichtigung zeigen, wenn sich ein anderes Gerät in deinem Konto anmeldet. Das ist ausgeschaltet. Der Hersteller deines Browsers stellt die Benachrichtigung zu und erfährt, wann eine kommt, aber nicht warum.",
   "push.on": "Dieser Browser zeigt eine Benachrichtigung, wenn sich ein anderes Gerät in deinem Konto anmeldet und wenn dieses gesperrt wird. Sie kann spät kommen, und nur solange der Browser läuft.",
   "push.unsupported": "Dieser Browser nimmt keine Benachrichtigungen von Whitespace an.",
+  "push.homeScreen": "Damit du auf einem iPhone oder iPad erfährst, wenn sich ein anderes Gerät in deinem Konto anmeldet, lege Whitespace über das Teilen-Menü auf den Home-Bildschirm. Öffne es dann dort. Dort bist du noch nicht angemeldet, denn es zählt als eigenes Gerät. Halte also deinen Handle und deine 24 Wörter bereit. Dein Konto ist nicht weg, und dieser Browser bleibt angemeldet.",
   "push.noKey": "Dieser Whitespace-Server verschickt keine Benachrichtigungen. Von einer neuen Anmeldung erfährst du also nichts, solange die App geschlossen ist.",
   "push.denied": "Dein Browser erlaubt keine Benachrichtigungen von Whitespace. Du erfährst so nicht von einer neuen Anmeldung. Du kannst sie in den Einstellungen des Browsers für diese Seite erlauben.",
   "push.refused": "Benachrichtigungen ließen sich in diesem Browser nicht einschalten. Du erfährst so nicht von einer neuen Anmeldung.",
