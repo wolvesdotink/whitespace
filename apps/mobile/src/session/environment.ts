@@ -9,7 +9,7 @@ import type { ExportFile } from "./accountExport";
 import { buildHubSettings, readHubConfig } from "./config";
 import type { SessionChannel, SessionEnvironment } from "./environment-types";
 import { IndexedDbSecretStore } from "./indexedDbStore";
-import { localStorageProgress, memoryProgress } from "./progress";
+import { isReason, localStorageProgress, memoryProgress } from "./progress";
 import { timedFetch } from "./transport";
 
 /** The name of the channel the tabs of this origin tell each other about record changes on. */
@@ -67,9 +67,10 @@ export function broadcastChannel(): (SessionChannel & { close(): void }) | undef
   if (typeof BroadcastChannel === "undefined") return undefined;
   const channel = new BroadcastChannel(CHANNEL_NAME);
   return {
-    post: () => channel.postMessage("record"),
+    post: (ended) => channel.postMessage(ended ?? "record"),
     listen: (onChange) => {
-      const handler = () => onChange();
+      const handler = ({ data }: MessageEvent<unknown>) =>
+        onChange(data === "signed_out" || isReason(data) ? data : undefined);
       channel.addEventListener("message", handler);
       return () => channel.removeEventListener("message", handler);
     },

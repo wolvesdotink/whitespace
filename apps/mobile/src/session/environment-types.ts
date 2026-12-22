@@ -11,13 +11,14 @@ import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
 import type { DeviceOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
-import type { ProgressStore } from "./progress";
+import type { Ended, ProgressStore } from "./progress";
 
 /** The functions of `@whitespace/crypto` the session layer calls. */
 export type CryptoCore = Pick<
   typeof Core,
   | "loadCrypto"
   | "createAccount"
+  | "signInWithPhrase"
   | "resumeAccount"
   | "finalizeAccount"
   | "discardPendingAccount"
@@ -28,6 +29,8 @@ export type CryptoCore = Pick<
   | "loadRootKey"
   | "loadRootPublicKey"
   | "deleteViewerState"
+  | "forgetRootKey"
+  | "openRootKey"
   | "loadViewerState"
   | "pinServedRootKey"
   | "saveViewerState"
@@ -85,10 +88,10 @@ export type Unavailable =
  * holds in memory, so each one reads the record again on a message.
  */
 export interface SessionChannel {
-  /** Says that this tab wrote the record. */
-  post(): void;
+  /** Says that this tab wrote the record, and how the account left if the record is gone. */
+  post(ended?: Ended): void;
   /** Calls `onChange` when another tab wrote it. Returns a function that stops listening. */
-  listen(onChange: () => void): () => void;
+  listen(onChange: (ended?: Ended) => void): () => void;
 }
 
 export type SessionEnvironment =

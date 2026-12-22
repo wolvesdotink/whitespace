@@ -68,18 +68,20 @@ export function environmentFor(
  * never the one that sent it.
  */
 export function memoryChannels() {
-  const endpoints = new Set<{ onChange: (() => void) | undefined }>();
+  const endpoints = new Set<{ onChange: Parameters<SessionChannel["listen"]>[0] | undefined }>();
   return {
     /** One tab's end. */
     open(): SessionChannel {
-      const endpoint: { onChange: (() => void) | undefined } = { onChange: undefined };
+      const endpoint: { onChange: Parameters<SessionChannel["listen"]>[0] | undefined } = {
+        onChange: undefined,
+      };
       endpoints.add(endpoint);
       return {
-        post() {
+        post(ended) {
           for (const other of endpoints) {
             const onChange = other.onChange;
             // check-allow(test-clock): delivers the change on a later turn, as a real channel does.
-            if (other !== endpoint && onChange !== undefined) setTimeout(onChange, 0);
+            if (other !== endpoint && onChange !== undefined) setTimeout(onChange, 0, ended);
           }
         },
         listen(onChange) {

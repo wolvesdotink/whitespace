@@ -31,6 +31,6 @@ test("two tabs of one browser follow each other without a reload", async ({ cont
   await openProfile(first);
   await openAccount(first);
   await signOut(first);
-  await expect(second.getByTestId("signed-out")).toBeVisible();
+  await expect(second.getByTestId("welcome-ended")).toBeVisible();
   await shoot(second, "second tab after sign-out");
 });
