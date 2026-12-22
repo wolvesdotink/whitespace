@@ -9,8 +9,8 @@
 //! `SignedRequest`.
 //!
 //! It also holds the owner's rule on the hub media key: only the modules
-//! that sign records, ws-posts, ws-comments and ws-stories, name
-//! `AppState::record_signer`, the way to the key's signer.
+//! that sign a kind of record name the accessor of `AppState` that leads to
+//! its signer, see [`SIGNERS`].
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -83,9 +83,12 @@ fn check(metadata: &Value) -> (Vec<String>, Vec<String>) {
     (modules, violations)
 }
 
-/// The modules allowed to name `record_signer`: those that sign records
-/// with the hub media key.
-const RECORD_SIGNERS: [&str; 3] = ["ws-comments", "ws-posts", "ws-stories"];
+/// The accessors of `AppState` that lead to a signer with the hub media key,
+/// each with the modules allowed to name it: those that sign its records.
+const SIGNERS: [(&str, &[&str]); 2] = [
+    ("record_signer", &["ws-comments", "ws-posts", "ws-stories"]),
+    ("derivation_signer", &["ws-media"]),
+];
 
 /// The Rust files under `dir`, recursively.
 fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
@@ -134,8 +137,8 @@ fn sources_holding(metadata: &Value, needle: &str) -> Vec<String> {
 }
 
 /// The module crates of a workspace whose sources or tests name
-/// `record_signer`, sorted.
-fn signers(metadata: &Value) -> Vec<String> {
+/// `accessor`, sorted.
+fn signers(metadata: &Value, accessor: &str) -> Vec<String> {
     let root = metadata["workspace_root"]
         .as_str()
         .unwrap_or_else(|| panic!("no workspace_root"));
@@ -153,7 +156,7 @@ fn signers(metadata: &Value) -> Vec<String> {
         let names_it = files.iter().any(|file| {
             std::fs::read_to_string(file)
                 .unwrap_or_else(|err| panic!("{}: {err}", file.display()))
-                .contains("record_signer")
+                .contains(accessor)
         });
         if names_it {
             found.push(package["name"].as_str().unwrap_or_default().to_owned());
@@ -164,8 +167,8 @@ fn signers(metadata: &Value) -> Vec<String> {
 }
 
 /// Whether the sources of the package `name` of a workspace define a
-/// function `record_signer`.
-fn defines_record_signer(metadata: &Value, name: &str) -> bool {
+/// function `function`.
+fn defines(metadata: &Value, name: &str, function: &str) -> bool {
     let manifest = metadata["packages"]
         .as_array()
         .into_iter()
@@ -182,7 +185,7 @@ fn defines_record_signer(metadata: &Value, name: &str) -> bool {
     files.iter().any(|file| {
         std::fs::read_to_string(file)
             .unwrap_or_else(|err| panic!("{}: {err}", file.display()))
-            .contains("fn record_signer(")
+            .contains(&format!("fn {function}("))
     })
 }
 
@@ -224,24 +227,19 @@ fn no_module_crate_depends_on_another() {
 #[test]
 fn only_the_modules_that_sign_records_ask_for_the_signer() {
     let metadata = metadata(&workspace_manifest());
-    // The scan below looks for this name, so the name must still be the
-    // accessor's: a rename would leave it finding nothing that matters.
-    assert!(
-        defines_record_signer(&metadata, "ws-core"),
-        "ws-core no longer defines record_signer; rename it in this test too"
-    );
-    let found = signers(&metadata);
-    let others: Vec<&String> = found
-        .iter()
-        .filter(|name| !RECORD_SIGNERS.contains(&name.as_str()))
-        .collect();
-    assert!(
-        others.is_empty(),
-        "only {RECORD_SIGNERS:?} may name record_signer, which signs with the hub media \
-         key: {others:?}"
-    );
-    // The test is only worth something while it finds the two that do.
-    assert_eq!(found, RECORD_SIGNERS);
+    for (accessor, allowed) in SIGNERS {
+        // The scan looks for this name, so the name must still be the
+        // accessor's: a rename would leave it finding nothing that matters.
+        assert!(
+            defines(&metadata, "ws-core", accessor),
+            "ws-core no longer defines {accessor}; rename it in this test too"
+        );
+        assert_eq!(
+            signers(&metadata, accessor),
+            allowed,
+            "only these modules may name {accessor}, which signs with the hub media key"
+        );
+    }
 }
 
 /// The storage node reaches no module crate, directly or through another
@@ -373,7 +371,7 @@ fn the_check_finds_every_kind_of_dependency_between_modules() {
     write_workspace(&dir);
     let metadata = metadata(&dir.join("Cargo.toml"));
     let (modules, violations) = check(&metadata);
-    let found = signers(&metadata);
+    let found = signers(&metadata, "record_signer");
     let _ = std::fs::remove_dir_all(&dir);
 
     assert_eq!(found, ["c"]);
