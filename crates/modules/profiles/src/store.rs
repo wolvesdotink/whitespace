@@ -504,26 +504,6 @@ pub(crate) async fn by_handle(
     open_to(&mut conn, reader, profile).await.map(Some)
 }
 
-/// The account whose profile has `handle`, also one whose profile a
-/// moderator's decision withholds or whose account one closed: its owner
-/// signs in to read why. `None` for a deleted account.
-pub(crate) async fn account_of(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    handle: &Handle,
-) -> Result<Option<AccountId>, Failure> {
-    let mut conn = pool.acquire().await?;
-    let row: Option<Vec<u8>> =
-        sqlx::query_scalar("SELECT account FROM profiles.profiles WHERE handle = $1")
-            .bind(handle.as_str())
-            .fetch_optional(&mut *conn)
-            .await?;
-    let Some(account) = row.as_deref().map(text::account_from_db).transpose()? else {
-        return Ok(None);
-    };
-    Ok((!is_deleted(&mut conn, standing, &account).await?).then_some(account))
-}
-
 /// The profile of `account`, or `None`, also for a withheld profile and a
 /// closed or deleted account.
 pub(crate) async fn by_account(

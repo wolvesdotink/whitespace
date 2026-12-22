@@ -12,11 +12,10 @@ The crate docs (`cargo doc -p ws-profiles --open`) hold the full rules. This fil
 | `GET /profiles/me` | yes | 200, 400, 401, 404 |
 | `DELETE /profiles/me` | yes | 204, 400, 401, 404, 410 |
 | `GET /profiles/{handle}` | no | 200, 401, 404 |
-| `GET /profiles/{handle}/account` | no | 200, 404 |
 | `GET /profiles/by-account/{account}` | no | 200, 400, 401, 404 |
 | `GET /profiles/search` | no | 200, 400, 401 |
 
-The reads of a profile and the search take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a profile answers 401 `sign_in_required` and the search leaves it out. `GET /profiles/{handle}/account` answers only the account id, also when a moderator's decision hid the profile or closed the account, since its owner signs in there to read why, and whatever the account chose.
+The reads of a profile and the search take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a profile answers 401 `sign_in_required` and the search leaves it out.
 
 Rate limit classes of `ws-api`: `PUT` and `DELETE /profiles/me` are `profile_write`, limited per client before the signature is checked and per account after it verified, which slows each account that probes which handles are taken or held. `GET /profiles/me` is `account_read`. The public lookups are `handle_lookup`, limited per client, which slows one address that walks the handle space but cannot stop probing spread across many addresses. The search is `profile_search`, a fifth of `handle_lookup`'s budget, because a search runs three statements and a common word sorts every match. Like the view limit in the plan, the limiter keeps its state in memory and never writes a client address to disk. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
@@ -123,7 +122,7 @@ A write for an account that was deleted answers 410 `account_deleted`. Every rea
 | Public view | Account, handle, display name, bio, `created_at` | Also `updated_at`: it would show anyone when a person last edited their profile |
 | Search minimum query length | 2 characters. A single character matches too many profiles for a useful answer. CJK and other scripts whose words are one character need 2, so a one-character name cannot find itself; this is a known limit | 1: one ASCII letter matches most profiles. 3: excludes two-letter names and handles common in some scripts |
 | The search trait | Deferred to the second implementation. This step is one SQL query in the store, and a trait around one implementation adds a type, a constructor and a test without a second user | Adding `SearchIndex` now: the plan names it, but "Smallest change" says to add an abstraction with its second implementation, not before |
-| Search rate limit class | `profile_search` (600/60, a fifth of `handle_lookup`), because a search runs three statements and a common word sorts every match | Sharing `handle_lookup`: search would use up the budget of sign-in's handle lookup and would allow fifty searches a second |
+| Search rate limit class | `profile_search` (600/60, a fifth of `handle_lookup`), because a search runs three statements and a common word sorts every match | Sharing `handle_lookup`: search would use up the budget for opening profiles and would allow fifty searches a second |
 | Search unsigned | The route is unsigned, like the two public lookups. The hub does not learn who searched. No search history, no popular searches | Signed: a search needs no account, and signing it would let the hub link a person to their queries |
 
 ## Concurrency

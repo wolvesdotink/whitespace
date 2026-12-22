@@ -55,7 +55,6 @@ test("the words written down in one browser open the same account in another @de
   await expect(other.getByTestId("sign-in")).toBeVisible();
   await check(other, "sign in");
   const words = phrase.split(" ");
-  await other.getByTestId("sign-in-handle").fill(profile.handle);
   await other.getByTestId("phrase").fill(words.with(6, "wrongly").join(" "));
   const submit = other.getByRole("button", { name: text("signIn.submit") });
   await submit.click();

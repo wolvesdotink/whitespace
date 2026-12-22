@@ -170,6 +170,14 @@ export const operationTable = {
       }
     }
   },
+  "/identity/account-lookups": {
+    "post": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/identity/accounts": {
     "post": {
       "signed": true,
@@ -841,14 +849,6 @@ export const operationTable = {
     "get": {
       "signed": false,
       "pass": true,
-      "success": {
-        "200": "json"
-      }
-    }
-  },
-  "/profiles/{handle}/account": {
-    "get": {
-      "signed": false,
       "success": {
         "200": "json"
       }

@@ -7,6 +7,8 @@ mod common;
 use std::collections::BTreeSet;
 
 use axum::http::StatusCode;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::{comment, comment_id, publish, review, send};
 use common::devices::{Device, Setup, hex, request};
 use common::scan::base64_forms;
@@ -35,9 +37,9 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "GET /identity/accounts/{account}/deletion",
     "GET /healthz",
     "GET /legal/{document}/{language}",
-    // The account id alone, for a sign-in with the recovery phrase.
-    "GET /profiles/{handle}/account",
     "GET /readyz",
+    // The account id alone, for a sign-in with the recovery phrase.
+    "POST /identity/account-lookups",
     "POST /identity/accounts/{account}/deletion",
     "POST /identity/accounts/{account}/revocations",
     "POST /identity/accounts/{account}/sign-outs",
@@ -316,9 +318,11 @@ async fn what_a_closed_account_published_is_shown_to_nobody(pool: PgPool) {
             let items = list[member].as_array().map(Vec::len);
             assert_eq!(items, Some(usize::from(shown)), "{path}: {list}");
         }
-        // The handle still finds the account, for a sign-in on a new device.
-        let found = site.read("/profiles/fern.b/account", None).await;
-        assert_eq!(found.json()["account"], closed);
+        // The root key still finds the account, for a sign-in on a new device.
+        let key = URL_SAFE_NO_PAD.encode(site.people[1].root.verifying_key().as_bytes());
+        let body = json!({"root_key": key}).to_string();
+        let lookup = request("POST", "/identity/account-lookups", body, None);
+        assert_eq!(site.setup.send(lookup).await.json()["account"], closed);
     }
 }
 
@@ -429,7 +433,7 @@ async fn a_stranger_cannot_make_one_read_go_through_everything(pool: PgPool) {
         "CREATE TABLE crowd AS SELECT substr(sha256(n::text::bytea), 1, 16) AS account,
              'aa' || lpad(n::text, 6, '0') AS handle, n FROM generate_series(1, 2000) n",
         "INSERT INTO identity.account_ids SELECT account, 0 FROM crowd",
-        "INSERT INTO identity.accounts SELECT account, '', 0, sha256(account), true FROM crowd",
+        "INSERT INTO identity.accounts SELECT account, account, 0, sha256(account), true FROM crowd",
         "INSERT INTO profiles.accounts SELECT account FROM crowd",
         "INSERT INTO profiles.handles SELECT handle, account FROM crowd",
         "INSERT INTO profiles.profiles SELECT account, handle, 'Fern', NULL, 0, 0 FROM crowd",
