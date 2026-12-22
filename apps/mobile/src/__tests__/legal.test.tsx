@@ -4,10 +4,12 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen } from "expo-router/testing-library";
+import { useState } from "react";
 import { Linking } from "react-native";
 import LegalRoute from "../app/legal-texts/[document]";
 import type { LegalText } from "../legal/useLegalText";
 import { Welcome } from "../onboarding/OnboardingScreens";
+import type { Problem } from "../session/problems";
 import { problem } from "../testing/fakeHub";
 import { deferred, memoryApi } from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
@@ -136,11 +138,38 @@ it("offers to create an account only once the terms can be read, beside the word
   expect(await screen.findByRole("heading", { name: en["legal.terms"] })).toBeOnTheScreen();
 });
 
+/** The welcome screen of a hub that refuses every acceptance. */
+function Refusing({ onCreate }: { onCreate: (terms?: LegalText) => void }) {
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const create = (terms?: LegalText) => {
+    onCreate(terms);
+    setProblem({ kind: "terms_changed" });
+  };
+  return <Welcome busy={false} problem={problem} onCreate={create} />;
+}
+
+it("reads the terms again once the server refused them, and hands over the ones it then holds", async () => {
+  const changed = deferred<Answer>();
+  const now = { ...TERMS, applies_from: "2027-02-01" };
+  hub({ status: 200, body: TERMS }, changed.promise);
+  const accepted: unknown[] = [];
+  const index = () => <Refusing onCreate={(terms) => accepted.push(terms)} />;
+  await renderScreens(memoryApi().api, { index }, "/");
+  jest.useRealTimers();
+  await fireEvent.press(await button(en["welcome.create"]));
+  expect(await screen.findByText(en["welcome.readingTerms"])).toBeOnTheScreen();
+  expect(screen.getByText(en["problem.termsChanged"])).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["welcome.create"] })).toBeNull();
+  changed.resolve({ status: 200, body: now });
+  await fireEvent.press(await button(en["welcome.create"]));
+  expect(accepted).toEqual([TERMS, now]);
+});
+
 it("asks nobody to accept terms that the server does not publish", async () => {
   hub(NONE);
   await open("/");
   await button(en["welcome.create"]);
-  expect(screen.getByText(en["welcome.agreeNoTerms"])).toBeOnTheScreen();
+  expect(screen.getByText(/at least 16 years old\. .* publishes no terms/)).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("link", { name: en["legal.contact"] }));
   expect(await screen.findByText(en["legal.none"])).toBeOnTheScreen();
 });

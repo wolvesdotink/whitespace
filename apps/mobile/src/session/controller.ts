@@ -43,6 +43,8 @@ import type {
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
+import { MINIMUM_AGE } from "../legal/routes";
+import type { LegalText } from "../legal/useLegalText";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import {
@@ -988,13 +990,20 @@ export class SessionController {
     });
   }
 
-  /** Creates an account: the root key, the device key and the registration with the hub. */
-  create(): Promise<void> {
+  /**
+   * Creates an account: the root key, the device key and the registration
+   * with the hub. `terms` is the text the person accepted, and is missing
+   * only when the hub publishes none.
+   */
+  create(terms?: LegalText): Promise<void> {
     return this.#action("none", async (env, crypto) => {
       this.#set({ status: "none", busy: true, problem: null });
       let result: CreateAccountResult;
       try {
-        result = await env.core.createAccount(crypto, this.#options(env));
+        result = await env.core.createAccount(crypto, {
+          ...this.#options(env),
+          ...(terms && { terms: { text: terms, minimumAge: MINIMUM_AGE } }),
+        });
       } catch (error: unknown) {
         // Another tab created a record first, or the store failed. The
         // record on disk decides what comes next.
@@ -1618,6 +1627,16 @@ export class SessionController {
                     ? "creation"
                     : "sign_in",
               );
+      // The hub looks at the terms only while no account has this id, so
+      // nothing is lost with these keys, and the person reads the terms again.
+      if (problem.kind === "terms_changed" && result.step === "account") {
+        try {
+          await env.core.discardPendingAccount(env.store, result.record);
+        } catch (error: unknown) {
+          await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+          return;
+        }
+      }
       await this.#settle({ problem, resumePending: false });
       return;
     }

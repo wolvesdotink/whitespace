@@ -411,6 +411,21 @@ describe("creating an account", () => {
     });
   });
 
+  it("starts over without asking when the hub refuses the terms, and takes the new ones", async () => {
+    const { device, hub } = setup();
+    hub.queue("POST /identity/accounts", problem(409, "terms_not_current"));
+    const controller = await start(device, hub);
+    await controller.create();
+    expect(controller.getState()).toEqual({
+      status: "none",
+      busy: false,
+      problem: { kind: "terms_changed" },
+    });
+    expect(await device.store.get("account")).toBeNull();
+    await controller.create();
+    expect(signedIn(controller.getState()).step).toBe("recovery");
+  });
+
   it("keeps a 404 of another kind at creation a refusal that a retry may cure", async () => {
     const { device, hub } = setup();
     hub.queue("POST /identity/accounts", problem(404, "not_found"));
