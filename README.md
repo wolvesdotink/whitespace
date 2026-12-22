@@ -45,7 +45,7 @@ crates/       Rust library crates
     comments  Signed comments under posts: their review, the writer's own view and each post's published list
     staff     The people who run the platform: their staff keys, roles and permissions, and the check of staff requests
     stories   Text stories: publishing, an account's live stories until each ends, the followed accounts with one, deleting
-    moderation Reports of posts and comments, the cases moderators work on and their decisions
+    moderation Reports of posts, comments and stories, the cases moderators work on and their decisions
     notifications Each account's list of what was done to it or decided about it
     messaging MLS key packages: publishing, handing one out per device, counting, deleting
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
