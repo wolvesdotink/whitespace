@@ -801,14 +801,14 @@
   "organisation.memberMenu": "Mitgliedschaft von {name} ändern",
   "organisation.changeRoleTo": "Rolle ändern zu",
   "organisation.changeRole": "Rolle ändern",
-  "organisation.roleConfirm": "{name} die Rolle „{role}“ geben? {means}",
+  "organisation.roleConfirm": "Möchtest du {name} die Rolle „{role}“ geben? {means}",
   "organisation.ownRoleConfirm": "Deine eigene Rolle auf „{role}“ senken? {means} Nur jemand anderes kann sie wieder anheben.",
   "organisation.roleChanged": "{name} hat jetzt die Rolle „{role}“.",
   "organisation.ownRoleChanged": "Du hast jetzt die Rolle „{role}“.",
   "organisation.remove": "Entfernen",
-  "organisation.removeConfirm": "{name} aus {organisation} entfernen? Um zurückzukommen, braucht die Person eine neue Einladung.",
+  "organisation.removeConfirm": "Möchtest du {name} aus {organisation} entfernen? Um zurückzukommen, braucht die Person eine neue Einladung.",
   "organisation.removed": "{name} ist kein Mitglied mehr.",
   "organisation.leave": "Organisation verlassen",
-  "organisation.leaveConfirm": "{name} verlassen? Du siehst die Organisation dann nicht mehr. Um zurückzukommen, brauchst du eine neue Einladung.",
+  "organisation.leaveConfirm": "Möchtest du {name} verlassen? Du siehst die Organisation dann nicht mehr. Um zurückzukommen, brauchst du eine neue Einladung.",
   "organisation.left": "Du hast {name} verlassen."
 }
