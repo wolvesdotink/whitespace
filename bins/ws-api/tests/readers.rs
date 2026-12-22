@@ -41,6 +41,9 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "POST /identity/accounts/{account}/revocations",
     "POST /identity/accounts/{account}/sign-outs",
     "POST /identity/reservations",
+    // A report without an account, and what became of the one a code names.
+    "POST /moderation/open-reports",
+    "POST /moderation/open-reports/state",
     "POST /payments/webhook",
     "GET /storage/v1/providers/{provider_id}/delistings",
 ];
