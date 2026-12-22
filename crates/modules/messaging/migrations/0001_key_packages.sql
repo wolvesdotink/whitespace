@@ -1,4 +1,7 @@
-CREATE SCHEMA messaging;
+-- The module migration system (ws-core) creates the schema before it runs
+-- this, but sqlx::test in the crate's own tests runs it directly, so the
+-- CREATE is here too.
+CREATE SCHEMA IF NOT EXISTS messaging;
 
 -- Each row is one MLS key package a device published for others to fetch.
 -- The id is the first 16 bytes of the BLAKE3 hash of the serialized

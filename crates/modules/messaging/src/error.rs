@@ -47,8 +47,7 @@ impl Code {
             Self::Malformed | Self::BatchTooLarge => StatusCode::BAD_REQUEST,
             Self::AccountDeleted => StatusCode::GONE,
             Self::InvalidKeyPackage => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::DevicePackageLimitReached
-            | Self::TooManyDevices => StatusCode::CONFLICT,
+            Self::DevicePackageLimitReached | Self::TooManyDevices => StatusCode::CONFLICT,
             Self::NotReachable => StatusCode::OK,
             Self::PackageNotFound => StatusCode::NOT_FOUND,
         }

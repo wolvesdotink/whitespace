@@ -98,19 +98,17 @@ async fn publish_stores_and_converges(pool: PgPool) {
     let entry = test_entry(10, false);
     let pkg_id = entry.pkg_id;
 
-    let inserted =
-        ws_messaging::store::publish(&pool, &standing, &a, &dk, &[entry], NOW)
-            .await
-            .expect("publish");
+    let inserted = ws_messaging::store::publish(&pool, &standing, &a, &dk, &[entry], NOW)
+        .await
+        .expect("publish");
     assert_eq!(inserted, 1);
 
     // Same bytes: 0 inserted (convergence).
     let entry2 = test_entry(10, false);
     assert_eq!(entry2.pkg_id, pkg_id);
-    let inserted =
-        ws_messaging::store::publish(&pool, &standing, &a, &dk, &[entry2], NOW)
-            .await
-            .expect("publish");
+    let inserted = ws_messaging::store::publish(&pool, &standing, &a, &dk, &[entry2], NOW)
+        .await
+        .expect("publish");
     assert_eq!(inserted, 0);
 }
 
@@ -122,14 +120,20 @@ async fn fetch_returns_one_per_device_and_consumes(pool: PgPool) {
     let dk2 = device_key(2);
 
     ws_messaging::store::publish(
-        &pool, &standing, &owner, &dk1,
+        &pool,
+        &standing,
+        &owner,
+        &dk1,
         &[test_entry(10, false), test_entry(11, false)],
         NOW,
     )
     .await
     .expect("publish dk1");
     ws_messaging::store::publish(
-        &pool, &standing, &owner, &dk2,
+        &pool,
+        &standing,
+        &owner,
+        &dk2,
         &[test_entry(20, false)],
         NOW,
     )
@@ -137,22 +141,19 @@ async fn fetch_returns_one_per_device_and_consumes(pool: PgPool) {
     .expect("publish dk2");
 
     let fetcher = account(2);
-    let packages =
-        ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
-            .await
-            .expect("fetch");
+    let packages = ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
+        .await
+        .expect("fetch");
     assert_eq!(packages.len(), 2, "one per device");
 
-    let packages2 =
-        ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
-            .await
-            .expect("fetch 2");
+    let packages2 = ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
+        .await
+        .expect("fetch 2");
     assert_eq!(packages2.len(), 1, "dk1 has one left, dk2 is consumed");
 
-    let packages3 =
-        ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
-            .await
-            .expect("fetch 3");
+    let packages3 = ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
+        .await
+        .expect("fetch 3");
     assert_eq!(packages3.len(), 0, "all consumed");
 }
 
@@ -163,7 +164,10 @@ async fn last_resort_is_handed_out_when_no_regular_left(pool: PgPool) {
     let dk = device_key(1);
 
     ws_messaging::store::publish(
-        &pool, &standing, &owner, &dk,
+        &pool,
+        &standing,
+        &owner,
+        &dk,
         &[test_entry(10, false), test_entry(99, true)],
         NOW,
     )
@@ -172,25 +176,22 @@ async fn last_resort_is_handed_out_when_no_regular_left(pool: PgPool) {
 
     let fetcher = account(2);
 
-    let p1 =
-        ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
-            .await
-            .expect("fetch 1");
+    let p1 = ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
+        .await
+        .expect("fetch 1");
     assert_eq!(p1.len(), 1);
     assert_ne!(p1[0].key_package, vec![99u8; 100], "not the last-resort");
 
-    let p2 =
-        ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
-            .await
-            .expect("fetch 2");
+    let p2 = ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
+        .await
+        .expect("fetch 2");
     assert_eq!(p2.len(), 1);
     assert_eq!(p2[0].key_package, vec![99u8; 100], "the last-resort");
 
     // Last-resort is not consumed, so it appears again.
-    let p3 =
-        ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
-            .await
-            .expect("fetch 3");
+    let p3 = ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
+        .await
+        .expect("fetch 3");
     assert_eq!(p3.len(), 1);
     assert_eq!(p3[0].key_package, vec![99u8; 100], "last-resort again");
 }
@@ -201,27 +202,18 @@ async fn publishing_a_new_last_resort_replaces_the_old(pool: PgPool) {
     let owner = account(1);
     let dk = device_key(1);
 
-    ws_messaging::store::publish(
-        &pool, &standing, &owner, &dk,
-        &[test_entry(99, true)],
-        NOW,
-    )
-    .await
-    .expect("publish 1");
+    ws_messaging::store::publish(&pool, &standing, &owner, &dk, &[test_entry(99, true)], NOW)
+        .await
+        .expect("publish 1");
 
-    ws_messaging::store::publish(
-        &pool, &standing, &owner, &dk,
-        &[test_entry(98, true)],
-        NOW,
-    )
-    .await
-    .expect("publish 2");
+    ws_messaging::store::publish(&pool, &standing, &owner, &dk, &[test_entry(98, true)], NOW)
+        .await
+        .expect("publish 2");
 
     let fetcher = account(2);
-    let packages =
-        ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
-            .await
-            .expect("fetch");
+    let packages = ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, NOW)
+        .await
+        .expect("fetch");
 
     assert_eq!(packages.len(), 1);
     assert_eq!(
@@ -238,7 +230,10 @@ async fn device_limit_is_enforced(pool: PgPool) {
 
     for i in 1..=10u8 {
         ws_messaging::store::publish(
-            &pool, &standing, &owner, &device_key(i),
+            &pool,
+            &standing,
+            &owner,
+            &device_key(i),
             &[test_entry(i, false)],
             NOW,
         )
@@ -247,7 +242,10 @@ async fn device_limit_is_enforced(pool: PgPool) {
     }
 
     let result = ws_messaging::store::publish(
-        &pool, &standing, &owner, &device_key(11),
+        &pool,
+        &standing,
+        &owner,
+        &device_key(11),
         &[test_entry(11, false)],
         NOW,
     )
@@ -271,7 +269,10 @@ async fn package_limit_per_device_is_enforced(pool: PgPool) {
     }
 
     let result = ws_messaging::store::publish(
-        &pool, &standing, &owner, &dk,
+        &pool,
+        &standing,
+        &owner,
+        &dk,
         &[test_entry(200, false)],
         NOW,
     )
@@ -288,7 +289,10 @@ async fn delete_by_id_and_all(pool: PgPool) {
     let entry = test_entry(10, false);
     let pkg_id = entry.pkg_id;
     ws_messaging::store::publish(
-        &pool, &standing, &owner, &dk,
+        &pool,
+        &standing,
+        &owner,
+        &dk,
         &[entry, test_entry(11, false)],
         NOW,
     )
@@ -300,7 +304,9 @@ async fn delete_by_id_and_all(pool: PgPool) {
         .expect("delete by id");
     assert_eq!(deleted, 1);
 
-    let counts = ws_messaging::store::count(&pool, &owner).await.expect("count");
+    let counts = ws_messaging::store::count(&pool, &owner)
+        .await
+        .expect("count");
     assert_eq!(counts.len(), 1);
     assert_eq!(counts[0].regular, 1);
 
@@ -309,7 +315,9 @@ async fn delete_by_id_and_all(pool: PgPool) {
         .expect("delete all");
     assert_eq!(deleted, 1);
 
-    let counts = ws_messaging::store::count(&pool, &owner).await.expect("count");
+    let counts = ws_messaging::store::count(&pool, &owner)
+        .await
+        .expect("count");
     assert_eq!(counts.len(), 0);
 }
 
@@ -320,7 +328,10 @@ async fn account_deletion_removes_all_packages(pool: PgPool) {
     let dk = device_key(1);
 
     ws_messaging::store::publish(
-        &pool, &standing, &owner, &dk,
+        &pool,
+        &standing,
+        &owner,
+        &dk,
         &[test_entry(10, false), test_entry(99, true)],
         NOW,
     )
@@ -333,7 +344,9 @@ async fn account_deletion_removes_all_packages(pool: PgPool) {
         .expect("erase");
     assert_eq!(erased, 2);
 
-    let counts = ws_messaging::store::count(&pool, &owner).await.expect("count");
+    let counts = ws_messaging::store::count(&pool, &owner)
+        .await
+        .expect("count");
     assert_eq!(counts.len(), 0);
 }
 
@@ -343,12 +356,9 @@ async fn deleted_account_cannot_publish(pool: PgPool) {
     let dk = device_key(1);
     let standing = TestStanding::with_deleted(vec![owner]);
 
-    let result = ws_messaging::store::publish(
-        &pool, &standing, &owner, &dk,
-        &[test_entry(10, false)],
-        NOW,
-    )
-    .await;
+    let result =
+        ws_messaging::store::publish(&pool, &standing, &owner, &dk, &[test_entry(10, false)], NOW)
+            .await;
     assert!(result.is_err(), "deleted account cannot publish");
 }
 
@@ -360,21 +370,33 @@ async fn count_shows_regular_and_last_resort(pool: PgPool) {
     let dk2 = device_key(2);
 
     ws_messaging::store::publish(
-        &pool, &standing, &owner, &dk1,
-        &[test_entry(10, false), test_entry(11, false), test_entry(99, true)],
+        &pool,
+        &standing,
+        &owner,
+        &dk1,
+        &[
+            test_entry(10, false),
+            test_entry(11, false),
+            test_entry(99, true),
+        ],
         NOW,
     )
     .await
     .expect("publish dk1");
     ws_messaging::store::publish(
-        &pool, &standing, &owner, &dk2,
+        &pool,
+        &standing,
+        &owner,
+        &dk2,
         &[test_entry(20, false)],
         NOW,
     )
     .await
     .expect("publish dk2");
 
-    let counts = ws_messaging::store::count(&pool, &owner).await.expect("count");
+    let counts = ws_messaging::store::count(&pool, &owner)
+        .await
+        .expect("count");
     assert_eq!(counts.len(), 2);
 
     let dk1_count = counts
@@ -403,11 +425,9 @@ async fn expired_packages_are_not_fetched(pool: PgPool) {
         .expect("publish");
 
     let fetcher = account(2);
-    let packages = ws_messaging::store::fetch(
-        &pool, &standing, &fetcher, &owner, 1_500_000_000,
-    )
-    .await
-    .expect("fetch");
+    let packages = ws_messaging::store::fetch(&pool, &standing, &fetcher, &owner, 1_500_000_000)
+        .await
+        .expect("fetch");
     assert_eq!(packages.len(), 0, "expired packages not served");
 }
 
@@ -428,6 +448,8 @@ async fn remove_expired_cleans_up(pool: PgPool) {
         .expect("remove expired");
     assert_eq!(removed, 1);
 
-    let counts = ws_messaging::store::count(&pool, &owner).await.expect("count");
+    let counts = ws_messaging::store::count(&pool, &owner)
+        .await
+        .expect("count");
     assert_eq!(counts.len(), 0);
 }

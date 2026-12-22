@@ -1,8 +1,8 @@
 //! Key package routes, mounted under `/messaging`.
 
 use axum::Json;
-use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::extract::rejection::PathRejection;
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::http::{HeaderValue, header};
 use axum::middleware::map_response;
@@ -48,11 +48,12 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::KeyPackageFetch,
             routes!(fetch_key_packages),
         ))
-        .routes(limited(LimitClass::AccountRead, routes!(count_key_packages)))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(count_key_packages),
+        ))
         .layer(DefaultBodyLimit::max(READ_BODY_LIMIT));
-    writes
-        .merge(reads)
-        .layer(map_response(no_store))
+    writes.merge(reads).layer(map_response(no_store))
 }
 
 fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
@@ -86,9 +87,7 @@ fn malformed(detail: &'static str) -> Failure {
 
 fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
     if !signed.query_pairs().is_empty() {
-        return Err(malformed(
-            "This endpoint does not take query parameters.",
-        ));
+        return Err(malformed("This endpoint does not take query parameters."));
     }
     Ok(())
 }
@@ -270,18 +269,16 @@ async fn publish_key_packages(
         .map_err(lookup_failure)?;
     drop(conn);
 
-    let record = record.ok_or_else(|| {
-        Failure::refuse(Code::InvalidKeyPackage, "The device key is not known.")
-    })?;
+    let record = record
+        .ok_or_else(|| Failure::refuse(Code::InvalidKeyPackage, "The device key is not known."))?;
     if record.revoked_at.is_some() {
         return Err(Failure::refuse(
             Code::InvalidKeyPackage,
             "The device key is revoked.",
         ));
     }
-    let verifying_key = ws_crypto::VerifyingKey::from_bytes(&record.key).map_err(|_| {
-        Failure::Internal("the device key record holds an invalid verifying key")
-    })?;
+    let verifying_key = ws_crypto::VerifyingKey::from_bytes(&record.key)
+        .map_err(|_| Failure::Internal("the device key record holds an invalid verifying key"))?;
 
     let now = ws_protocol::UnixTime::from_secs(
         u64::try_from(time::OffsetDateTime::now_utc().unix_timestamp()).unwrap_or(0),
@@ -447,14 +444,8 @@ async fn fetch_key_packages(
 
     let now_secs = time::OffsetDateTime::now_utc().unix_timestamp();
 
-    let packages = store::fetch(
-        state.pool(),
-        standing(&state)?,
-        &caller,
-        &target,
-        now_secs,
-    )
-    .await?;
+    let packages =
+        store::fetch(state.pool(), standing(&state)?, &caller, &target, now_secs).await?;
 
     let key_packages = packages
         .into_iter()

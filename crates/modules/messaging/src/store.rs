@@ -137,8 +137,8 @@ pub async fn publish(
     .fetch_one(&mut *tx)
     .await?;
 
-    let new_regular = i64::try_from(packages.iter().filter(|p| !p.last_resort).count())
-        .unwrap_or(i64::MAX);
+    let new_regular =
+        i64::try_from(packages.iter().filter(|p| !p.last_resort).count()).unwrap_or(i64::MAX);
     if current_count.saturating_add(new_regular) > MAX_PACKAGES_PER_DEVICE {
         return Err(Failure::refuse(
             Code::DevicePackageLimitReached,
@@ -341,16 +341,11 @@ pub async fn delete_by_ids(
 }
 
 /// Deletes all key packages of one device.
-pub async fn delete_all_for_device(
-    pool: &PgPool,
-    device_key_id: &KeyId,
-) -> Result<u64, Failure> {
-    let result = sqlx::query(
-        "DELETE FROM messaging.key_packages WHERE device_key_id = $1",
-    )
-    .bind(key_id_bytes(device_key_id))
-    .execute(pool)
-    .await?;
+pub async fn delete_all_for_device(pool: &PgPool, device_key_id: &KeyId) -> Result<u64, Failure> {
+    let result = sqlx::query("DELETE FROM messaging.key_packages WHERE device_key_id = $1")
+        .bind(key_id_bytes(device_key_id))
+        .execute(pool)
+        .await?;
     Ok(result.rows_affected())
 }
 
@@ -369,11 +364,9 @@ pub async fn erase_account(
 /// Removes expired key packages. The fetch skips them in its query;
 /// this removes the rows so they stop taking space.
 pub async fn remove_expired(pool: &PgPool, now_secs: i64) -> Result<u64, Failure> {
-    let result = sqlx::query(
-        "DELETE FROM messaging.key_packages WHERE expires_at <= $1",
-    )
-    .bind(now_secs)
-    .execute(pool)
-    .await?;
+    let result = sqlx::query("DELETE FROM messaging.key_packages WHERE expires_at <= $1")
+        .bind(now_secs)
+        .execute(pool)
+        .await?;
     Ok(result.rows_affected())
 }
