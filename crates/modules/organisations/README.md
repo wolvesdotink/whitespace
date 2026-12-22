@@ -19,7 +19,7 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `GET /organisations/{id}/members` | The members of the organisation (any member) | 200, 400, 401, 404, 410, 413 |
 | `GET /organisations/invitations` | The caller's own open invitations, in pages. Invitations whose inviter blocks the caller or vice versa are left out; a page may hold fewer than `limit` entries or none, with a cursor when older rows may exist | 200, 400, 401, 410, 413 |
 | `POST /organisations/{id}/invitations/{invitation_id}/accept` | The caller accepts an invitation and becomes a member. A repeat of an accept that already held answers 200 with the membership | 200, 400, 401, 404, 410, 413 |
-| `PUT /organisations/{id}/members/{account}` | An admin or owner sets a member's role. Setting the role they already have returns the membership unchanged | 200, 400, 401, 403, 404, 409, 410, 413, 422 |
+| `PUT /organisations/{id}/members/{account}` | An admin or owner sets a member's role, or a member lowers their own. Setting the role they already have returns the membership unchanged | 200, 400, 401, 403, 404, 409, 410, 413, 422 |
 | `DELETE /organisations/{id}/members/{account}` | An admin or owner removes a member. A non-member caller always gets 204, a member below admin 403 | 204, 400, 401, 403, 409, 410, 413 |
 | `POST /organisations/{id}/leave` | The caller ends their own membership. A non-member gets 204 | 204, 400, 401, 409, 410, 413 |
 
@@ -109,7 +109,7 @@ The `organisations` section of the account export lists the account's membership
 
 `tests/invitations.rs`: who may invite whom with which role (a table over the roles); the check order of the invite route; the neutral refusal for each cause; the guards that keep one account out of another's actions; the limit; accept makes a member with the role and converges on repeat; decline and withdraw; the lists and who may read them; the block check on read and accept; accept after a withdrawal and after the org closed; erasure of the invited and of the inviter (sets invited_by to null); the export.
 
-`tests/membership.rs`: who may set which role on whom (a table over caller role, target role and new role); self-change only downward; setting the same role is a no-op; the last owner in each of the three routes; two owners stepping down at once; who may remove whom; removing an absent member converges; a non-member caller learns nothing; leaving and its repeat; a removed admin's next invite is refused; an invitation a removed member sent stays open.
+`tests/membership.rs`: who may set which role on whom (a table over caller role, target role and new role); self-change only downward; setting the same role is a no-op; the last owner in each of the three routes; two owners stepping down at once; who may remove whom; removing an absent member converges; a non-member caller learns nothing; leaving and its repeat; a removed admin's next invite is refused; an invitation a removed member sent stays open; a replayed creation request answers the caller's role as it is now, and 404 once they are no member.
 
 ## Not here yet
 

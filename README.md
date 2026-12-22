@@ -635,7 +635,7 @@ The organisations module in `crates/modules/organisations` keeps organisations a
 | `GET /organisations/{id}/members` | yes | The members (any member) |
 | `GET /organisations/invitations` | yes | The caller's own open invitations |
 | `POST /organisations/{id}/invitations/{invitation_id}/accept` | yes | The caller accepts an invitation and becomes a member |
-| `PUT /organisations/{id}/members/{account}` | yes | An admin or owner sets a member's role |
+| `PUT /organisations/{id}/members/{account}` | yes | An admin or owner sets a member's role, or a member lowers their own |
 | `DELETE /organisations/{id}/members/{account}` | yes | An admin or owner removes a member |
 | `POST /organisations/{id}/leave` | yes | The caller leaves the organisation |
 

@@ -197,6 +197,20 @@ async fn lock_org_role(
     membership_role(conn, org_id, caller).await
 }
 
+/// The caller's role in `org_id`, read without a lock, so that a request
+/// by someone who is not a member never waits on the organisation's
+/// lock. A deleted caller gets 410, member or not.
+async fn unlocked_role(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org_id: &[u8; 16],
+) -> Result<Option<i16>, Failure> {
+    let mut check = begin_read(pool).await?;
+    refuse_deleted_caller(&mut check, standing, caller).await?;
+    membership_role(&mut check, org_id, caller).await
+}
+
 /// Whether the organisation has a single owner. The caller must hold
 /// the organisation's `FOR UPDATE` lock.
 async fn is_last_owner(conn: &mut PgConnection, org_id: &[u8; 16]) -> Result<bool, Failure> {
@@ -1295,17 +1309,26 @@ pub(crate) async fn set_role(
     target: &AccountId,
     new_role: i16,
 ) -> Result<RoleResult, Failure> {
+    if unlocked_role(pool, standing, caller, org_id)
+        .await?
+        .is_none()
     {
-        let mut check = begin_read(pool).await?;
-        if membership_role(&mut check, org_id, caller).await?.is_none() {
-            return Err(not_found_member());
-        }
+        return Err(not_found_member());
     }
 
     let mut tx = begin_and_lock_caller(pool, standing, caller).await?;
     let caller_role = lock_org_role(&mut tx, org_id, caller)
         .await?
         .ok_or_else(not_found_member)?;
+    // Before the target is read, so that a member below admin gets the
+    // same answer for a member and for an account that is none.
+    if caller != target && caller_role < ROLE_ADMIN {
+        tx.rollback().await?;
+        return Err(Failure::refuse(
+            Code::Forbidden,
+            "Only an admin or an owner may change a role.",
+        ));
+    }
 
     let target_row: Option<(i16, time::OffsetDateTime)> = sqlx::query_as(
         "SELECT role, joined_at FROM organisations.members
@@ -1332,13 +1355,6 @@ pub(crate) async fn set_role(
             ));
         }
     } else {
-        if caller_role < ROLE_ADMIN {
-            tx.rollback().await?;
-            return Err(Failure::refuse(
-                Code::Forbidden,
-                "Only an admin or an owner may change a role.",
-            ));
-        }
         if current_role >= ROLE_OWNER && caller_role < ROLE_OWNER {
             tx.rollback().await?;
             return Err(Failure::refuse(
@@ -1404,11 +1420,11 @@ pub(crate) async fn remove_member(
     org_id: &[u8; 16],
     target: &AccountId,
 ) -> Result<(), Failure> {
+    if unlocked_role(pool, standing, caller, org_id)
+        .await?
+        .is_none()
     {
-        let mut check = begin_read(pool).await?;
-        if membership_role(&mut check, org_id, caller).await?.is_none() {
-            return Ok(());
-        }
+        return Ok(());
     }
 
     let mut tx = begin_and_lock_caller(pool, standing, caller).await?;
@@ -1478,11 +1494,11 @@ pub(crate) async fn leave_organisation(
     caller: &AccountId,
     org_id: &[u8; 16],
 ) -> Result<(), Failure> {
+    if unlocked_role(pool, standing, caller, org_id)
+        .await?
+        .is_none()
     {
-        let mut check = begin_read(pool).await?;
-        if membership_role(&mut check, org_id, caller).await?.is_none() {
-            return Ok(());
-        }
+        return Ok(());
     }
 
     let mut tx = begin_and_lock_caller(pool, standing, caller).await?;
