@@ -117,8 +117,9 @@ node client.mjs check anna ben
 say "two sign-ups, each with a post and a photo, and a reviewed comment, through the proxy"
 fails on database systemctl start whitespace-cases
 on box rm /deaf
-# The alert, and how often it has arrived after another run.
-told() { on database systemctl start whitespace-cases && [ "$(on box grep -cx "database: waiting for a moderator: $1" /alerts)" = "$2" ]; }
+# The alert, and how often it has arrived after another run. systemd refuses
+# a sixth start within ten seconds unless the count is reset.
+told() { on database sh -c 'systemctl reset-failed whitespace-cases; systemctl start whitespace-cases' && [ "$(on box grep -cx "database: waiting for a moderator: $1" /alerts)" = "$2" ]; }
 report='cases 1, complaints 0; reported as against the law: yes'
 told "$report" 1
 told "$report" 1
