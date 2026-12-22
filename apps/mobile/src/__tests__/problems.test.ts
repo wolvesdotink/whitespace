@@ -3,7 +3,9 @@
 // app reads answers.
 
 import { createApiClient } from "@whitespace/api-client";
+import type { ImageStoryRefusalCode } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
+import { problemOfImageStory } from "../compose/refusals";
 import {
   messageOf,
   POST_TEXT_CODES,
@@ -128,6 +130,34 @@ describe("publishing a story", () => {
     const found = await refusal(status, code, "story");
     expect(found).toEqual(expected);
     expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
+  });
+});
+
+describe("publishing a photo story", () => {
+  it.each<[ImageStoryRefusalCode, Problem]>([
+    ["invalid_characters", { kind: "story_text", code: "invalid_characters" }],
+    ["image_location_metadata", { kind: "story_photo", fault: "metadata" }],
+    ["image_malformed", { kind: "story_photo", fault: "unreadable" }],
+    ["image_over_limit", { kind: "story_photo", fault: "too_large" }],
+    ["aspect_mismatch", { kind: "story_photo", fault: "shape" }],
+    ["storage_full", { kind: "story_photo", fault: "no_room" }],
+    ["expired", { kind: "story_stale" }],
+    ["story_deleted", { kind: "story_over" }],
+    ["device_clock", { kind: "clock" }],
+    ["device_not_accepted", { kind: "device_not_accepted" }],
+    ["account_deleted", { kind: "account_deleted" }],
+    ["delisted", { kind: "refused" }],
+    ["bytes_altered", { kind: "unexpected" }],
+  ])("reads the refusal %s to a sentence about a story", (code, expected) => {
+    const found = problemOfImageStory(code, false);
+    expect(found).toEqual(expected);
+    // The composer's sentences speak of a post, its frame and its other photos.
+    expect(sentence(found)).not.toMatch(/this post|the rest|choose the frame/i);
+    expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
+  });
+
+  it("reads expired of a story the core still holds as one that is over", () => {
+    expect(problemOfImageStory("expired", true)).toEqual({ kind: "story_over" });
   });
 });
 
