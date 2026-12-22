@@ -122,6 +122,7 @@ ws-stories = { path = "crates/modules/stories" }
 ws-moderation = { path = "crates/modules/moderation" }
 ws-notifications = { path = "crates/modules/notifications" }
 ws-messaging = { path = "crates/modules/messaging" }
+ws-payments = { path = "crates/modules/payments" }
 ws-organisations = { path = "crates/modules/organisations" }
 ws-projects = { path = "crates/modules/projects" }
 ws-process = { path = "crates/ws-process" }
