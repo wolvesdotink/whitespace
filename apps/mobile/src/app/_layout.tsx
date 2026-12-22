@@ -32,6 +32,7 @@ import { LEGAL_PATH } from "../legal/routes";
 import { DocumentTitle } from "../navigation/DocumentTitle";
 import { OPEN_REPORT_PATH } from "../report/openReport";
 import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
+import { storesFor } from "../state/accountStores";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 
 // If the native module refuses, the splash hides on its own and startup
@@ -205,6 +206,12 @@ function Navigation() {
   const { colors } = useTheme();
   const { state } = useSession();
   const theme = useMemo(() => navigationTheme(colors), [colors]);
+  // Before any list needs them, so the signed read stands beside no
+  // unsigned one (app README, "Decisions").
+  const api = state.status === "signed_in" ? state.api : null;
+  useEffect(() => {
+    if (api !== null) void storesFor(api).blockStore.readAll();
+  }, [api]);
   // Onboarding replaces the tabs while this device can hold an account and
   // holds none that is signed in and set up. Where no account can exist, the
   // tabs show. While the session loads, which reads only this device, a

@@ -36,6 +36,8 @@
 //!   a handler. [`DeviceRevoked`] tells the messaging and notifications
 //!   modules that a device key was revoked, [`AccountKeysChanged`] the
 //!   notifications module that the other devices of an account should look.
+//!   [`AccountBlocked`] tells the comments module that an account blocked
+//!   another.
 //!   [`PostDeleted`] tells the modules that keep records about
 //!   a post that its account deleted it, [`PostRemoved`] tells the
 //!   media module that a moderator withheld a post, [`CommentRemoved`]
@@ -67,6 +69,8 @@
 //!   pages by keyset. [`begin_read_as`], [`begin_write_as`] and
 //!   [`begin_write_on`]: the transactions of a caller whose account the hub
 //!   may have deleted.
+//! - [`Reader`] and [`ReadingAccess`]: who may read what an account
+//!   published, from the identity module.
 //! - [`text`]: validation and normalisation of names and descriptions,
 //!   shared by the modules that accept user-written text.
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
@@ -160,6 +164,7 @@ pub mod payment_double;
 mod posts;
 mod problem;
 mod push;
+mod reading;
 mod record_signer;
 mod records;
 mod request;
@@ -203,15 +208,19 @@ pub use page::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, pag
 pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
 pub use push::{PushError, PushKind, PushProvider, Wake, WakeFuture};
+pub use reading::{
+    READING_PASS_HEADER, READING_PASS_REFUSED, READING_PASS_SECURITY_SCHEME, Reader, ReadingAccess,
+    ReadingPass, SIGN_IN_REQUIRED, sign_in_required,
+};
 pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
-    AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY, BlockCheck,
-    CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment,
-    HeldManifest, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords,
-    LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting,
-    ObjectHints, ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles,
-    PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
-    StoryCases, StoryStanding, without_blocked,
+    AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
+    BlockCheck, CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
+    HeldComment, HeldManifest, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory,
+    KeyRecords, LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers,
+    MediaDelisting, ObjectHints, ProfileField, ProfileWords, PublishedComments, PublishedPosts,
+    PublishedProfiles, PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey,
+    SignedAnswers, Standing, StoryCases, StoryStanding, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
@@ -241,6 +250,8 @@ pub use payment::{
     PaymentProvider, Payout, PayoutStatus, ProviderFuture, Refund, RefundStatus, SettledCharge,
     Transfer, TransferReversal, VerifiedWebhook, WebhookEvent,
 };
+#[cfg(any(test, feature = "testing"))]
+pub use reading::ReadableByAll;
 
 /// Re-exported so modules can name the cancellation type that
 /// [`Dispatcher::run`] takes without adding the dependency themselves.

@@ -7,6 +7,7 @@ import {
   type components,
   createApiClient,
   type FetchFunction,
+  ReadingPasses,
 } from "@whitespace/api-client";
 import type {
   Abandoned,
@@ -519,8 +520,8 @@ export interface AccountApi {
   readBlock(account: string): Promise<Outcome<boolean>>;
   /** Blocks `account`, or lifts the block. Doing it twice changes nothing. */
   setBlock(account: string, on: boolean): Promise<Outcome<null>>;
-  /** One page of the accounts this account blocks, newest block first. */
-  readBlocks(cursor: string | null): Promise<Outcome<AccountsPage>>;
+  /** One page of the accounts this account blocks, newest block first, of `limit` at most 100. */
+  readBlocks(cursor: string | null, limit?: number): Promise<Outcome<AccountsPage>>;
   /** One page of one of the account's own lists. */
   readPeople(list: PeopleList, cursor: string | null): Promise<Outcome<AccountsPage>>;
   /** Removes `account` from the accounts that follow this one. */
@@ -1813,9 +1814,10 @@ export class SessionController {
       return;
     }
     this.#session = session;
-    const client = createApiClient({
+    const client: ApiClient = createApiClient({
       baseUrl: env.hub.baseUrl,
       fetch: env.fetch,
+      readingPasses: new ReadingPasses(() => client.get("/identity/reading-pass")),
       signer: session.signer(() => env.core.unixSecondsFromMillis(this.#now())),
       allowCleartextSigning: env.hub.allowCleartextSigning,
     });
@@ -2234,8 +2236,8 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
-      readBlocks: async (cursor) => {
-        const query = cursor === null ? {} : { cursor };
+      readBlocks: async (cursor, limit = 50) => {
+        const query = cursor === null ? { limit } : { cursor, limit };
         const answer = await hub.get("/social/blocks", { query });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
         return checkedAccounts(answer.data);

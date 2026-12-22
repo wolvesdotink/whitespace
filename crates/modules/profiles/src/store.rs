@@ -47,8 +47,10 @@
 //!    system time.
 //!
 //! A moderation decision, through [`crate::ProfileRecords`], takes step 0
-//! or none, then step 1 and the row of one handle. It creates and deletes
-//! no row, so it needs no handle lock, and it does not lock the clock row.
+//! or none, then step 1, which guards the account's rows in
+//! `removed_values`, and a reversal the row of one handle. It creates and
+//! deletes no handle, so it needs no handle lock, and it does not lock the
+//! clock row.
 //!
 //! The handler of an account deletion, [`erase`], takes steps 1 to 5 in
 //! the same order. It takes no step 0: the deletion committed before the
@@ -93,12 +95,12 @@
 //! [`read_clock`].
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, Standing, publish};
+use ws_core::{AccountStanding, ProfileField, ProfileWords, Reader, Standing, publish};
 use ws_protocol::AccountId;
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
-use crate::events::{ProfileCreated, ProfileDeleted, ProfileField, ProfileUpdated};
+use crate::events::{ProfileCreated, ProfileDeleted, ProfileUpdated};
 use crate::fields::{Bio, DisplayName, Field, Handle};
 use crate::hooks::hook;
 use crate::reserved::is_reserved;
@@ -146,6 +148,16 @@ pub(crate) struct Profile {
     pub(crate) updated_at: u64,
 }
 
+impl Profile {
+    fn words(&self) -> ProfileWords {
+        ProfileWords {
+            handle: self.handle.clone(),
+            display_name: self.display_name.clone(),
+            bio: self.bio.clone(),
+        }
+    }
+}
+
 /// A handle held for its account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Held {
@@ -162,16 +174,47 @@ pub(crate) struct OwnProfile {
     pub(crate) next_handle_change_at: Option<u64>,
     /// The handles held for the account, by the end of their hold.
     pub(crate) held: Vec<Held>,
-    /// The case whose decision withholds the profile, if one does.
-    pub(crate) removed_by: Option<Vec<u8>>,
+    /// What a decision withholds, see [`removed_fields`].
+    pub(crate) removed: Vec<(ProfileField, Vec<u8>)>,
 }
 
-/// A profile to store, valid in every field.
+/// What to save, valid in every field. A field that is `None` stays as it
+/// is; a bio of `Some(None)` is no bio.
 #[derive(Debug, Clone)]
 pub(crate) struct NewProfile {
-    pub(crate) handle: Handle,
-    pub(crate) display_name: DisplayName,
-    pub(crate) bio: Option<Bio>,
+    pub(crate) handle: Option<Handle>,
+    pub(crate) display_name: Option<DisplayName>,
+    pub(crate) bio: Option<Option<Bio>>,
+}
+
+impl NewProfile {
+    /// What the profile says once this is saved over `current`, or `None`
+    /// when a first profile lacks its handle or display name.
+    fn over(&self, current: Option<&Profile>) -> Option<ProfileWords> {
+        let handle = self.handle.as_ref().map(Handle::as_str);
+        let display_name = self.display_name.as_ref().map(DisplayName::as_str);
+        Some(ProfileWords {
+            handle: handle
+                .or(current.map(|now| now.handle.as_str()))?
+                .to_owned(),
+            display_name: display_name
+                .or(current.map(|now| now.display_name.as_str()))?
+                .to_owned(),
+            bio: match &self.bio {
+                Some(bio) => bio.as_ref().map(|bio| bio.as_str().to_owned()),
+                None => current.and_then(|now| now.bio.clone()),
+            },
+        })
+    }
+
+    /// Whether the request names `field`.
+    fn names(&self, field: ProfileField) -> bool {
+        match field {
+            ProfileField::Handle => self.handle.is_some(),
+            ProfileField::DisplayName => self.display_name.is_some(),
+            ProfileField::Bio => self.bio.is_some(),
+        }
+    }
 }
 
 /// What [`put`] did.
@@ -306,26 +349,61 @@ async fn read_clock(conn: &mut PgConnection, env: &Env) -> Result<u64, Failure> 
 
 type ProfileRow = (Vec<u8>, String, String, Option<String>, i64, i64);
 
-/// A query for profiles, followed by `$where`.
-macro_rules! select_profile {
-    ($where:literal) => {
+/// Whether a decision removed the value the profile has in the column
+/// `$field`.
+macro_rules! removed {
+    ($field:literal) => {
         concat!(
-            "SELECT account, handle, display_name, bio, created_at, updated_at
-             FROM profiles.profiles ",
-            $where
+            "EXISTS (SELECT 1 FROM profiles.removed_values removed
+                     WHERE removed.account = profiles.account
+                       AND removed.field = '",
+            $field,
+            "' AND removed.value = profiles.",
+            $field,
+            ")"
         )
     };
 }
+pub(crate) use removed;
+
+/// The columns of every read that shows a profile to others, from a table
+/// named `profiles`: the handle in place of a removed display name, and no
+/// bio in place of a removed one.
+macro_rules! shown_columns {
+    () => {
+        concat!(
+            "profiles.account, profiles.handle, CASE WHEN ",
+            removed!("display_name"),
+            " THEN profiles.handle ELSE profiles.display_name END, CASE WHEN ",
+            removed!("bio"),
+            " THEN NULL ELSE profiles.bio END, profiles.created_at, profiles.updated_at"
+        )
+    };
+}
+pub(crate) use shown_columns;
 
 /// The condition of every read that shows a profile to others: no decision
 /// removed its handle.
 macro_rules! shown {
     () => {
-        "NOT EXISTS (SELECT 1 FROM profiles.handles taken
-                     WHERE taken.handle = profiles.handle AND taken.removed_by IS NOT NULL)"
+        concat!("NOT ", removed!("handle"))
     };
 }
 pub(crate) use shown;
+
+/// A query for the profile as others see it, if they do, where `$where`.
+macro_rules! select_shown {
+    ($where:literal) => {
+        concat!(
+            "SELECT ",
+            shown_columns!(),
+            " FROM profiles.profiles WHERE ",
+            $where,
+            " AND ",
+            shown!()
+        )
+    };
+}
 
 fn profile_from_row(row: ProfileRow) -> Result<Profile, Failure> {
     let (account, handle, display_name, bio, created_at, updated_at) = row;
@@ -339,15 +417,56 @@ fn profile_from_row(row: ProfileRow) -> Result<Profile, Failure> {
     })
 }
 
+/// The profile of `account` as its owner wrote it, withheld or not.
 async fn load_profile(
     conn: &mut PgConnection,
     account: &AccountId,
 ) -> Result<Option<Profile>, Failure> {
-    let row: Option<ProfileRow> = sqlx::query_as(select_profile!("WHERE account = $1"))
-        .bind(&account.as_bytes()[..])
-        .fetch_optional(&mut *conn)
-        .await?;
+    let row: Option<ProfileRow> = sqlx::query_as(
+        "SELECT account, handle, display_name, bio, created_at, updated_at
+         FROM profiles.profiles WHERE account = $1",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
     row.map(profile_from_row).transpose()
+}
+
+/// Those fields of `words` that a decision removed from `account`, in
+/// order, each with the case. When the decisions of several cases removed
+/// one value, the case with the smallest id stands for them.
+async fn removed_fields(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    words: &ProfileWords,
+) -> Result<Vec<(ProfileField, Vec<u8>)>, Failure> {
+    let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
+        "SELECT DISTINCT ON (field) field, removed_by FROM profiles.removed_values
+         WHERE account = $1
+           AND value = CASE field WHEN 'handle' THEN $2 WHEN 'display_name' THEN $3 ELSE $4 END
+         ORDER BY field, removed_by",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(&words.handle)
+    .bind(&words.display_name)
+    .bind(&words.bio)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut removed = rows
+        .into_iter()
+        .map(|(field, case_id)| Some((ProfileField::parse(&field)?, case_id)))
+        .collect::<Option<Vec<_>>>()
+        .ok_or(Failure::Internal("a removed value of an unknown field"))?;
+    removed.sort_unstable();
+    Ok(removed)
+}
+
+/// Whether the handle is among the [`removed_fields`] of a profile, so that
+/// no public read shows it.
+fn withholds_handle(removed: &[(ProfileField, Vec<u8>)]) -> bool {
+    removed
+        .iter()
+        .any(|(field, _)| *field == ProfileField::Handle)
 }
 
 /// The profile whose handle is `handle`, or `None`. A held handle belongs
@@ -357,21 +476,21 @@ async fn load_profile(
 pub(crate) async fn by_handle(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    reader: &Reader,
     handle: &Handle,
 ) -> Result<Option<Profile>, Failure> {
     let mut conn = pool.acquire().await?;
-    let row: Option<ProfileRow> =
-        sqlx::query_as(concat!(select_profile!("WHERE handle = $1 AND "), shown!()))
-            .bind(handle.as_str())
-            .fetch_optional(&mut *conn)
-            .await?;
+    let row: Option<ProfileRow> = sqlx::query_as(select_shown!("profiles.handle = $1"))
+        .bind(handle.as_str())
+        .fetch_optional(&mut *conn)
+        .await?;
     let Some(profile) = row.map(profile_from_row).transpose()? else {
         return Ok(None);
     };
     if is_deleted(&mut conn, standing, &profile.account).await? {
         return Ok(None);
     }
-    Ok(Some(profile))
+    open_to(&mut conn, reader, profile).await.map(Some)
 }
 
 /// The profile of `account`, or `None`, also for a withheld profile and a
@@ -379,27 +498,42 @@ pub(crate) async fn by_handle(
 pub(crate) async fn by_account(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    reader: &Reader,
     account: &AccountId,
 ) -> Result<Option<Profile>, Failure> {
     let mut conn = pool.acquire().await?;
     if is_deleted(&mut conn, standing, account).await? {
         return Ok(None);
     }
-    load_shown(&mut conn, account).await
+    match load_shown(&mut conn, account).await? {
+        Some(profile) => open_to(&mut conn, reader, profile).await.map(Some),
+        None => Ok(None),
+    }
 }
 
-/// The profile of `account`, unless a decision withholds it.
+/// `profile`, or `sign_in_required` if its account keeps it from `reader`.
+async fn open_to(
+    conn: &mut PgConnection,
+    reader: &Reader,
+    profile: Profile,
+) -> Result<Profile, Failure> {
+    let open = reader.may_read(conn, &profile.account).await;
+    if open.map_err(lookup_failure)? {
+        Ok(profile)
+    } else {
+        Err(Failure::SignInRequired)
+    }
+}
+
+/// The profile of `account` as others see it, if they do.
 async fn load_shown(
     conn: &mut PgConnection,
     account: &AccountId,
 ) -> Result<Option<Profile>, Failure> {
-    let row: Option<ProfileRow> = sqlx::query_as(concat!(
-        select_profile!("WHERE account = $1 AND "),
-        shown!()
-    ))
-    .bind(&account.as_bytes()[..])
-    .fetch_optional(&mut *conn)
-    .await?;
+    let row: Option<ProfileRow> = sqlx::query_as(select_shown!("profiles.account = $1"))
+        .bind(&account.as_bytes()[..])
+        .fetch_optional(&mut *conn)
+        .await?;
     row.map(profile_from_row).transpose()
 }
 
@@ -431,20 +565,17 @@ async fn load_own(
     let Some(profile) = load_profile(conn, account).await? else {
         return Ok(None);
     };
-    let (changed_at, removed_by): (Option<i64>, Option<Vec<u8>>) = sqlx::query_as(
-        "SELECT a.handle_changed_at, h.removed_by
-         FROM profiles.accounts a JOIN profiles.handles h ON h.handle = $2
-         WHERE a.account = $1",
-    )
-    .bind(&account.as_bytes()[..])
-    .bind(&profile.handle)
-    .fetch_one(&mut *conn)
-    .await?;
+    let changed_at: Option<i64> =
+        sqlx::query_scalar("SELECT handle_changed_at FROM profiles.accounts WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_one(&mut *conn)
+            .await?;
+    let removed = removed_fields(conn, account, &profile.words()).await?;
     let next_handle_change_at = changed_at
         .map(from_db)
         .transpose()?
         .map(|at| at.saturating_add(HANDLE_CHANGE_INTERVAL_SECS))
-        .filter(|&next| next > now && removed_by.is_none());
+        .filter(|&next| next > now && !withholds_handle(&removed));
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT handle, held_until FROM profiles.handles
          WHERE account = $1 AND held_until > $2
@@ -467,7 +598,7 @@ async fn load_own(
         profile,
         next_handle_change_at,
         held,
-        removed_by,
+        removed,
     }))
 }
 
@@ -529,16 +660,30 @@ async fn lock_handles(conn: &mut PgConnection, handles: &[&str]) -> Result<(), F
     Ok(())
 }
 
-/// Locks the row of a handle that the account holds or uses. Returns
-/// whether a decision removed the handle.
-async fn lock_handle(conn: &mut PgConnection, handle: &str) -> Result<bool, Failure> {
-    sqlx::query_scalar(
-        "SELECT removed_by IS NOT NULL FROM profiles.handles WHERE handle = $1 FOR UPDATE",
+/// Locks the row of a handle that the account holds or uses.
+async fn lock_handle(conn: &mut PgConnection, handle: &str) -> Result<(), Failure> {
+    sqlx::query("SELECT 1 FROM profiles.handles WHERE handle = $1 FOR UPDATE")
+        .bind(handle)
+        .fetch_optional(&mut *conn)
+        .await?
+        .map(drop)
+        .ok_or(Failure::Internal("the profile's handle has no row"))
+}
+
+/// Whether a decision removed `handle` from the account `owner`.
+async fn is_removed_handle(
+    conn: &mut PgConnection,
+    owner: &[u8],
+    handle: &str,
+) -> Result<bool, Failure> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM profiles.removed_values
+                        WHERE account = $1 AND field = 'handle' AND value = $2)",
     )
+    .bind(owner)
     .bind(handle)
-    .fetch_optional(&mut *conn)
-    .await?
-    .ok_or(Failure::Internal("the profile's handle has no row"))
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 /// The row of a handle a write wants to take, locked.
@@ -551,7 +696,6 @@ enum Claim {
     Existing {
         owner: Option<Vec<u8>>,
         held_until: Option<i64>,
-        removed: bool,
     },
 }
 
@@ -578,19 +722,14 @@ async fn claim_handle(
         return Ok(Claim::Inserted);
     }
     hook!(env, ClaimConflicted);
-    let row: Option<(Option<Vec<u8>>, Option<i64>, bool)> = sqlx::query_as(
-        "SELECT account, held_until, removed_by IS NOT NULL
-         FROM profiles.handles WHERE handle = $1 FOR UPDATE",
+    let row: Option<(Option<Vec<u8>>, Option<i64>)> = sqlx::query_as(
+        "SELECT account, held_until FROM profiles.handles WHERE handle = $1 FOR UPDATE",
     )
     .bind(handle)
     .fetch_optional(&mut *conn)
     .await?;
-    row.map(|(owner, held_until, removed)| Claim::Existing {
-        owner,
-        held_until,
-        removed,
-    })
-    .ok_or(Failure::Internal("a handle row vanished under its lock"))
+    row.map(|(owner, held_until)| Claim::Existing { owner, held_until })
+        .ok_or(Failure::Internal("a handle row vanished under its lock"))
 }
 
 /// Deletes up to [`CLEANUP_BATCH`] rows of holds that ended by the stored
@@ -689,8 +828,30 @@ fn too_soon(next: u64) -> Failure {
     failure
 }
 
-/// Creates or replaces the profile of `account`. Returns what changed and
-/// the profile as its account sees it.
+/// Refuses to save a value that a decision removed from this account.
+fn removed_refusal(field: ProfileField) -> Failure {
+    let (code, detail, field) = match field {
+        ProfileField::Handle => (
+            Code::HandleRemoved,
+            "A moderation decision removed this handle. Take another handle.",
+            Field::Handle,
+        ),
+        ProfileField::DisplayName => (
+            Code::ValueRemoved,
+            "A moderation decision removed this display name. Choose another one.",
+            Field::DisplayName,
+        ),
+        ProfileField::Bio => (
+            Code::ValueRemoved,
+            "A moderation decision removed this bio. Write another one, or none.",
+            Field::Bio,
+        ),
+    };
+    Failure::refuse(code, detail).at(field.pointer())
+}
+
+/// Creates the profile of `account` or changes the fields that `new`
+/// names. Returns what changed and the profile as its account sees it.
 ///
 /// A handle other than the profile's current one is a handle change. It
 /// is refused if the handle is reserved, in use by another account, or
@@ -699,9 +860,10 @@ fn too_soon(next: u64) -> Failure {
 /// ever takes is not a change. A change holds the old handle for the
 /// account for [`HOLD_SECS`].
 ///
-/// A handle that a decision removed is refused to its owner, also while
-/// the withheld profile still uses it. The owner replaces a withheld
-/// profile by taking another handle, however recent the last change is.
+/// A value that a decision removed is refused to its owner, also while the
+/// profile still has it. A field that `new` leaves out is never refused, so
+/// a removed value does not stop the owner from saving another field. The
+/// owner replaces a removed handle however recent the last change is.
 ///
 /// Publishes `profiles.profile_created` or `profiles.profile_updated` in
 /// the same transaction. A refusal rolls everything back, so it leaves
@@ -720,7 +882,17 @@ pub(crate) async fn put(
         .ok_or(Failure::Internal("an inserted account row is missing"))?;
     hook!(env, AccountLocked);
     let current = load_profile(&mut tx, account).await?;
-    let target = new.handle.as_str();
+    let words = new.over(current.as_ref()).ok_or_else(|| {
+        Failure::refuse(
+            Code::Malformed,
+            "A first profile needs a handle and a display name.",
+        )
+    })?;
+    let removed = removed_fields(&mut tx, account, &words).await?;
+    if let Some((field, _)) = removed.iter().find(|(field, _)| new.names(*field)) {
+        return Err(removed_refusal(*field));
+    }
+    let target = words.handle.as_str();
     let current_handle = current.as_ref().map(|profile| profile.handle.as_str());
     let is_change = current_handle != Some(target);
     if is_change && is_reserved(target) {
@@ -740,12 +912,15 @@ pub(crate) async fn put(
     lock_handles(&mut tx, &rows).await?;
     rows.sort_unstable();
     let mut claim = None;
-    let mut withheld = false;
+    let withheld = match current_handle {
+        Some(handle) => is_removed_handle(&mut tx, &account.as_bytes()[..], handle).await?,
+        None => false,
+    };
     for &handle in &rows {
         if handle == target {
             claim = Some(claim_handle(&mut tx, handle, account, env).await?);
         } else {
-            withheld = lock_handle(&mut tx, handle).await?;
+            lock_handle(&mut tx, handle).await?;
         }
     }
     let claim = claim.ok_or(Failure::Internal("the target handle was not claimed"))?;
@@ -754,19 +929,6 @@ pub(crate) async fn put(
     hook!(env, ClockRead);
 
     let id = &account.as_bytes()[..];
-    if let Claim::Existing {
-        owner: Some(owner),
-        removed: true,
-        ..
-    } = &claim
-        && owner == id
-    {
-        return Err(Failure::refuse(
-            Code::HandleRemoved,
-            "A moderation decision removed the profile with this handle. Take another handle.",
-        )
-        .at(Field::Handle.pointer()));
-    }
     if is_change
         && !first
         && !withheld
@@ -777,12 +939,7 @@ pub(crate) async fn put(
             return Err(too_soon(next));
         }
     }
-    if let Claim::Existing {
-        owner,
-        held_until,
-        removed,
-    } = &claim
-    {
+    if let Claim::Existing { owner, held_until } = &claim {
         // A hold whose account the hub deleted has no owner, and counts as
         // another account's hold.
         if owner.as_deref() == Some(id) {
@@ -790,6 +947,10 @@ pub(crate) async fn put(
                 return Err(Failure::Internal("the profile's handle is marked held"));
             }
         } else {
+            let removed = match owner {
+                Some(owner) => is_removed_handle(&mut tx, owner, target).await?,
+                None => false,
+            };
             match held_until {
                 None if !removed => {
                     return Err(Failure::refuse(
@@ -832,7 +993,7 @@ pub(crate) async fn put(
                 .await?;
         }
     }
-    let bio = new.bio.as_ref().map(Bio::as_str);
+    let bio = words.bio.as_deref();
     let saved = match &current {
         None => {
             sqlx::query(
@@ -842,7 +1003,7 @@ pub(crate) async fn put(
             )
             .bind(id)
             .bind(target)
-            .bind(new.display_name.as_str())
+            .bind(&words.display_name)
             .bind(bio)
             .bind(at)
             .execute(&mut *tx)
@@ -868,7 +1029,7 @@ pub(crate) async fn put(
             if is_change {
                 changed.push(ProfileField::Handle);
             }
-            if old.display_name != new.display_name.as_str() {
+            if old.display_name != words.display_name {
                 changed.push(ProfileField::DisplayName);
             }
             if old.bio.as_deref() != bio {
@@ -884,7 +1045,7 @@ pub(crate) async fn put(
                 )
                 .bind(id)
                 .bind(target)
-                .bind(new.display_name.as_str())
+                .bind(&words.display_name)
                 .bind(bio)
                 .bind(at)
                 .execute(&mut *tx)
@@ -896,7 +1057,8 @@ pub(crate) async fn put(
                     &mut tx,
                     &ProfileUpdated {
                         account: text::hex(account.as_bytes()),
-                        handle: target.to_owned(),
+                        // Named only if the public routes show it.
+                        handle: (!withholds_handle(&removed)).then(|| target.to_owned()),
                         changed,
                     },
                 )
@@ -920,7 +1082,11 @@ pub(crate) async fn put(
 /// removed handle stays as it is: taken, with no end.
 async fn hold(conn: &mut PgConnection, handle: &str, now: u64) -> Result<(), Failure> {
     sqlx::query(
-        "UPDATE profiles.handles SET held_until = $2 WHERE handle = $1 AND removed_by IS NULL",
+        "UPDATE profiles.handles SET held_until = $2
+         WHERE handle = $1
+           AND NOT EXISTS (SELECT 1 FROM profiles.removed_values removed
+                           WHERE removed.account = handles.account
+                             AND removed.field = 'handle' AND removed.value = $1)",
     )
     .bind(handle)
     .bind(to_db(now.saturating_add(HOLD_SECS))?)
@@ -1016,13 +1182,17 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId, env: &Env) -> Resu
         .await?;
     sqlx::query(
         "UPDATE profiles.handles
-         SET account = NULL, held_until = coalesce(held_until, $2), removed_by = NULL
+         SET account = NULL, held_until = coalesce(held_until, $2)
          WHERE account = $1",
     )
     .bind(id)
     .bind(hold_until)
     .execute(&mut *tx)
     .await?;
+    sqlx::query("DELETE FROM profiles.removed_values WHERE account = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM profiles.accounts WHERE account = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -1057,27 +1227,16 @@ pub(crate) async fn export_profile(
     load_profile(conn, account).await
 }
 
-/// A handle of the account that its profile does not use, or that a
-/// decision removed.
-pub(crate) struct ExportedHandle {
-    pub(crate) handle: String,
-    /// When its hold ends, or `None` for a removed handle.
-    pub(crate) held_until: Option<u64>,
-    /// The case whose decision removed it, if one did.
-    pub(crate) removed_by: Option<Vec<u8>>,
-}
-
-/// One page of the handles held for the account, ended or not, and of its
-/// removed handles, after the handle `after`, in handle order.
+/// One page of the handles held for the account, ended or not, after the
+/// handle `after`, in handle order.
 pub(crate) async fn export_holds(
     conn: &mut PgConnection,
     account: &AccountId,
     after: &str,
-) -> Result<Vec<ExportedHandle>, Failure> {
-    let rows: Vec<(String, Option<i64>, Option<Vec<u8>>)> = sqlx::query_as(
-        "SELECT handle, held_until, removed_by FROM profiles.handles
-         WHERE account = $1 AND (held_until IS NOT NULL OR removed_by IS NOT NULL)
-           AND handle > $2
+) -> Result<Vec<Held>, Failure> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT handle, held_until FROM profiles.handles
+         WHERE account = $1 AND held_until IS NOT NULL AND handle > $2
          ORDER BY handle LIMIT $3",
     )
     .bind(&account.as_bytes()[..])
@@ -1086,14 +1245,28 @@ pub(crate) async fn export_holds(
     .fetch_all(&mut *conn)
     .await?;
     rows.into_iter()
-        .map(|(handle, held_until, removed_by)| {
-            Ok(ExportedHandle {
+        .map(|(handle, held_until)| {
+            Ok(Held {
                 handle,
-                held_until: held_until.map(from_db).transpose()?,
-                removed_by,
+                held_until: from_db(held_until)?,
             })
         })
         .collect()
+}
+
+/// The values that decisions removed from the account, each as field, value
+/// and case: one row at most for a field and a case.
+pub(crate) async fn export_removed_values(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Vec<(String, String, Vec<u8>)>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT field, value, removed_by FROM profiles.removed_values
+         WHERE account = $1 ORDER BY field, removed_by",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_all(&mut *conn)
+    .await?)
 }
 
 /// [`EXPORT_PAGE`] as a length.

@@ -110,21 +110,23 @@ pub(crate) async fn export_appeals(
 }
 
 /// The columns of a removed profile as its owner exports it: the case id,
-/// the handle, the display name, the bio and the time of the decision.
-pub(crate) type RemovedProfileRow = (Vec<u8>, String, String, Option<String>, i64);
+/// the handle, the display name, the bio, the names of the fields the
+/// decision withheld and its time.
+pub(crate) type RemovedProfileRow = (Vec<u8>, String, String, Option<String>, Vec<String>, i64);
 
-/// The words of `account`'s profile that a decision removed, after the case
-/// id `after`, by case id, at most [`BATCH`]. A case that removed nothing is
-/// left out, since it would tell the account of a report.
+/// The words of `account`'s profile in each case decided with a removal, also
+/// one that withheld nothing, as in the account's statements, after the case id
+/// `after`, by case id, at most [`BATCH`]. A case without a removal is left out,
+/// since it would tell the account of a report.
 pub(crate) async fn export_removed_profiles(
     conn: &mut PgConnection,
     account: &AccountId,
     after: &[u8],
 ) -> Result<Vec<RemovedProfileRow>, Failure> {
     Ok(sqlx::query_as(
-        "SELECT c.case_id, c.handle, c.display_name, c.bio, d.decided_at
+        "SELECT c.case_id, c.handle, c.display_name, c.bio, d.withheld_fields, d.decided_at
          FROM moderation.cases c JOIN moderation.decisions d USING (case_id)
-         WHERE c.author = $1 AND c.kind = 'profile' AND d.withheld AND c.case_id > $2
+         WHERE c.author = $1 AND c.kind = 'profile' AND d.fields <> '{}' AND c.case_id > $2
          ORDER BY c.case_id LIMIT $3",
     )
     .bind(&account.as_bytes()[..])

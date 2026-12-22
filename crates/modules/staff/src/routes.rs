@@ -11,7 +11,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, LimitClass, Permission, Problem, StaffAction, StaffId, StaffRequest, limited, require,
+    AppState, LimitClass, Permission, Problem, ReadingPass, StaffAction, StaffId, StaffRequest,
+    limited, require,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::KeyId;
@@ -23,6 +24,7 @@ use crate::{Role, log, parse_staff_key};
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::Staff, routes!(me)))
+        .routes(limited(LimitClass::Staff, routes!(staff_reading_pass)))
         .routes(limited(LimitClass::Staff, routes!(members, enrol)))
         .routes(limited(LimitClass::Staff, routes!(revoke_member)))
         .routes(limited(LimitClass::Staff, routes!(set_roles)))
@@ -225,6 +227,37 @@ async fn me(
         roles,
         permissions: permissions.into_iter().collect(),
     }))
+}
+
+/// A reading pass, as `GET /identity/reading-pass` gives an account.
+/// Requires `moderate`.
+///
+/// A moderator reads the post of a case through the public route, and
+/// staff have no account that could fetch a pass.
+#[utoipa::path(
+    get,
+    path = "/reading-pass",
+    tag = "staff",
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The pass of this hour.", body = ReadingPass),
+        (status = 401, description = REFUSED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`missing_permission`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn staff_reading_pass(
+    State(state): State<AppState>,
+    _staff: StaffRequest<require::Moderate>,
+) -> Result<Json<ReadingPass>, Problem> {
+    let access = state
+        .reading_access()
+        .ok_or(Failure::Internal("the app has no reading access"))?;
+    let mut conn = state.pool().acquire().await.map_err(Failure::from)?;
+    let pass = access
+        .reading_pass(&mut conn)
+        .await
+        .map_err(Failure::from)?;
+    Ok(Json(pass))
 }
 
 /// Every staff member with their roles and keys. Requires `manage_staff`.

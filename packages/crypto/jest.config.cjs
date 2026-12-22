@@ -22,7 +22,8 @@ const transform = {
 module.exports = {
   testEnvironment: "node",
   roots: ["<rootDir>/test"],
-  // The hub tests need Rust and Postgres: `pnpm test:hub` runs them.
-  testPathIgnorePatterns: ["/node_modules/", "\\.hub\\.test\\.ts$"],
+  // The hub tests need Rust and Postgres: `pnpm test:hub` runs them. The
+  // native one needs Rust: `pnpm test:native`.
+  testPathIgnorePatterns: ["/node_modules/", "\\.hub\\.test\\.ts$", "/native\\.test\\.ts$"],
   transform,
 };
