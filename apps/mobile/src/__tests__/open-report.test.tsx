@@ -48,8 +48,8 @@ function hub(...answers: Answer[]) {
 
 const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
 
-async function open() {
-  await renderScreens(memoryApi().api, { "report-content": OpenReportRoute }, "/report-content");
+async function open(url = "/report-content") {
+  await renderScreens(memoryApi().api, { "report-content": OpenReportRoute }, url);
   // A real answer's body needs real timers to arrive.
   jest.useRealTimers();
 }
@@ -105,6 +105,16 @@ it("gives the code only from the hub's answer, and repeats a lost report as the 
   expect(first?.body).toMatchObject({ account, category: "spam", request_id });
   expect(repeats).toEqual([first, first, first]);
   expect(sent.some(({ signed }) => signed)).toBe(false);
+});
+
+it("opens the form for a post shown to signed-in people only, from the address a link filled in", async () => {
+  const address = `${AT}/post-comments/${POST}`;
+  const sent = hub(problem(401, "sign_in_required"));
+  await open(`/report-content?address=${encodeURIComponent(address)}`);
+  expect(screen.getByLabelText(en["openReport.address"])).toHaveDisplayValue(address);
+  await press(en["openReport.addressSend"]);
+  expect(await screen.findByRole("button", { name: en["report.category.spam"] })).toBeOnTheScreen();
+  expect(sent.map(({ url }) => url)).toEqual([`https://hub.example/posts/${POST}`]);
 });
 
 it("shows what became of the report of a code, however it is typed, and says when there is none", async () => {

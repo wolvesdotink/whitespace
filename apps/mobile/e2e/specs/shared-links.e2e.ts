@@ -19,6 +19,7 @@ import { stored } from "../support/storage";
 
 test("a shared page and a shared post open without an account @desktop", async ({
   page,
+  context,
   newContext,
   stack,
   shoot,
@@ -43,6 +44,18 @@ test("a shared page and a shared post open without an account @desktop", async (
     await expectAccessible(page, address);
     expect(await stored(page)).toEqual({ keys: [], onboardingStep: null, entries: [], cached: [] });
   }
+
+  // The page itself is what the report starts from, and what the button copies.
+  const address = page.url();
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: text("share.post") }).click();
+  await expect(page.getByTestId("share-said")).toHaveText(text("organisation.copied"));
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(address);
+  await page.getByRole("link", { name: text("visitor.report") }).click();
+  await expect(page.getByLabel(text("openReport.address"))).toHaveValue(address);
+  await page.getByRole("button", { name: text("openReport.addressSend") }).click();
+  await expect(page.getByTestId("report")).toBeVisible();
+  await openApp(page, `/post-comments/${post}`);
 
   await page.getByRole("link", { name: "sign in", exact: true }).click();
   await page.getByTestId("sign-in-handle").fill(profile.handle);

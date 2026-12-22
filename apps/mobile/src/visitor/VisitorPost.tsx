@@ -1,5 +1,5 @@
 import { PillButton, Text, useTheme } from "@whitespace/ui";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { commentList, LABELS, useCommentRows } from "../comments/CommentsScreen";
@@ -7,13 +7,13 @@ import { PostAbove } from "../comments/PostAbove";
 import { BottomBar } from "../components/BottomBar";
 import { listMore, listStatus } from "../page/lists";
 import { Timeline, type TimelineStatus } from "../page/Timeline";
+import { commentsHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
-import type { VisitorApi } from "../session/controller";
+import { ReportLink } from "../report/ReportLink";
+import type { PostComment, VisitorApi } from "../session/controller";
 import { useSnapshot } from "../state/accountStores";
 import { useVisitorImages } from "./useVisitorImages";
 import { VisitorLine } from "./VisitorLine";
-
-const NO_ACTION = () => null;
 
 /** A post and its published comments, to read, for a person without an account. */
 export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
@@ -28,7 +28,15 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
   );
   useEffect(() => void list.load(), [list]);
   const snapshot = useSnapshot(list);
-  const items = useCommentRows(snapshot.items, NO_ACTION);
+  const items = useCommentRows(
+    snapshot.items,
+    useCallback(
+      (comment: PostComment, writer: string) => (
+        <ReportLink postId={post} commentId={comment.id} author={writer} visitor />
+      ),
+      [post],
+    ),
+  );
   const { first, meta } = snapshot;
   const problem = first.kind === "error" ? first.problem.kind : null;
   // Reading again changes neither answer, so neither offers a retry.
@@ -50,7 +58,7 @@ export function VisitorPost({ api, post }: { api: VisitorApi; post: string }) {
         header={
           <View style={{ gap: theme.space.lg }}>
             {meta?.above !== undefined && <PostAbove above={meta.above} images={images} />}
-            <VisitorLine />
+            <VisitorLine {...(problem !== "post_gone" && { page: commentsHref(post) })} />
             <Text variant="title" role="heading">
               {title}
             </Text>
