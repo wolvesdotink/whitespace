@@ -73,8 +73,11 @@ export {
   unixSeconds,
   unixSecondsFromMillis,
   type VerifiedComment,
+  type VerifiedImageContent,
   type VerifiedPost,
   type VerifiedStory,
+  type VerifiedStoryContent,
+  type VerifiedTextContent,
   ViewerState,
   WhitespaceCrypto,
 } from "./core.ts";
@@ -138,5 +141,6 @@ export {
   publishStory,
   readAccountStories,
   readFollowedStories,
+  type ShownStory,
   type StoryList,
 } from "./stories.ts";

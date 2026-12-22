@@ -7,11 +7,26 @@
 import type { ApiClient, ApiError } from "@whitespace/api-client";
 import { fromBase64, fromHex } from "./bytes.ts";
 import type { SignedStory, VerifiedStory, ViewerState } from "./core.ts";
+import { checkedHints, type HubHints } from "./download.ts";
 import { CryptoError } from "./errors.ts";
 
-/** An account's live stories that passed, newest first as the hub sent them, and how many failed. */
+/** A verified story with the hub's metadata for its media. */
+export interface ShownStory {
+  readonly story: VerifiedStory;
+  /** Display hints from the hub, for an image story (storage section 11). */
+  readonly displayHints: HubHints | null;
+  /** Content ids the hub delisted, for an image story (storage section 16). */
+  readonly delisted: readonly string[];
+}
+
+/** An account's live stories that passed, newest first as the hub sent them, and how many failed and how many delisted. */
 export type StoryList =
-  | { readonly ok: true; readonly stories: readonly VerifiedStory[]; readonly failed: number }
+  | {
+      readonly ok: true;
+      readonly stories: readonly ShownStory[];
+      readonly failed: number;
+      readonly delisted: number;
+    }
   | { readonly ok: false; readonly error: ApiError };
 
 /**
@@ -50,6 +65,11 @@ export async function deleteStory(options: {
   return answer.ok ? { ok: true } : { ok: false, error: answer.error };
 }
 
+/** Whether `id` is a string of hex digits. */
+function isHexString(id: unknown): id is string {
+  return typeof id === "string" && /^[0-9a-fA-F]+$/.test(id);
+}
+
 /**
  * Reads the live stories of `account` (hex) and verifies each with
  * `viewer` against the directory answers the hub served beside them
@@ -61,6 +81,9 @@ export async function deleteStory(options: {
  * the hub lists a story until its end by its own clock, and the viewer
  * stops 300 seconds before it by its own. Store `viewer` afterwards: the
  * call can advance its floor and add keys, pins and evidence.
+ *
+ * A delisted image story is withheld and counted in `delisted`, not in
+ * `failed`: the caller can tell "taken down" from "could not be checked".
  */
 export async function readAccountStories(options: {
   readonly client: ApiClient;
@@ -101,30 +124,62 @@ export async function readAccountStories(options: {
       return { ok: false, error: statement.error };
     }
   }
-  const stories: VerifiedStory[] = [];
+  const stories: ShownStory[] = [];
   const seen = new Set<string>();
   let failed = 0;
+  let delistedCount = 0;
   let standings: Uint8Array[] | undefined;
   for (const entry of list.stories) {
     try {
       if (seen.has(entry.story_id)) throw new Error("a repeated story");
       seen.add(entry.story_id);
-      // Decoded inside the check: standings that do not decode fail the
-      // stories, not the list.
       standings ??= list.directory.key_standings.map(fromBase64);
       const story = viewer.verifyStory({
         record: fromBase64(entry.publication),
         story: fromBase64(entry.story),
+        ...(entry.manifest != null && { manifest: fromBase64(entry.manifest) }),
         standings,
         requestedAccount: account,
       });
       if (story.storyIdText !== entry.story_id) throw new Error("another story id");
-      stories.push(story);
+      // Withhold a delisted image story and count it apart.
+      const { content } = story;
+      if (content.kind === "image") {
+        const rawDelisted: unknown = entry.delisted;
+        if (!Array.isArray(rawDelisted) || !rawDelisted.every((id) => typeof id === "string")) {
+          failed++;
+          continue;
+        }
+        const original = content.imageOriginal;
+        if (rawDelisted.some((id: string) => id.toLowerCase() === original)) {
+          delistedCount++;
+          continue;
+        }
+      }
+      let displayHints: HubHints | null = null;
+      if (content.kind === "image") {
+        const raw: unknown = entry.display_hints;
+        if (Array.isArray(raw)) {
+          const match = raw.find(
+            (h) => h != null && typeof h === "object" && h.original === content.imageOriginal,
+          );
+          if (match != null) displayHints = checkedHints(match);
+        }
+      }
+      stories.push(
+        Object.freeze({
+          story,
+          displayHints,
+          delisted: Object.freeze(
+            Array.isArray(entry.delisted) ? entry.delisted.filter(isHexString) : [],
+          ),
+        }),
+      );
     } catch (error: unknown) {
       if (!(error instanceof CryptoError && error.code === "expired")) failed++;
     }
   }
-  return { ok: true, stories: Object.freeze(stories), failed };
+  return { ok: true, stories: Object.freeze(stories), failed, delisted: delistedCount };
 }
 
 /** A followed account with a live story, as the hub names it (stories protocol section 15). */

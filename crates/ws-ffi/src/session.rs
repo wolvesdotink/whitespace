@@ -8,13 +8,14 @@ use ws_protocol::comment::Comment;
 use ws_protocol::identity::{
     Audience, DEVICE_KEY_ALGORITHM, HttpRequest, RequestSignature, SignOut, SignedDeviceCertificate,
 };
+use ws_protocol::post::{AspectRatio, ImageBlock};
 use ws_protocol::post::{DirectoryAnswers, KeyStatus, LanguageTag, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ProviderId, UnixTime, VerifiedManifest};
 
 use crate::encoding::{self, base64url, hex};
 use crate::error::{ErrorCode, Result};
-use crate::media::{self, PostDraft};
+use crate::media::{self, DraftImage, PostDraft};
 use crate::stored::{self, Kind};
 use crate::{
     SignedComment, SignedManifest, SignedPost, SignedStatement, SignedStory, VerifiedComment,
@@ -401,7 +402,13 @@ impl Session {
         let checked = media::build(draft, self.account, created_at, None)?;
         let manifest = match (manifest, checked.originals.is_empty()) {
             (None, true) => None,
-            (Some(bytes), false) => Some(self.own_manifest(bytes, created_at)?),
+            (Some(bytes), false) => {
+                let verified = self.own_manifest(bytes, created_at)?;
+                if verified.contents().expires_at().is_some() {
+                    return Err(ErrorCode::ExpiringManifest.into());
+                }
+                Some(verified)
+            }
             _ => return Err(ErrorCode::InvalidInput.into()),
         };
         let post = match &manifest {
@@ -514,6 +521,124 @@ impl Session {
         })
     }
 
+    /// Signs the media manifest of one original for an image story at the
+    /// provider `provider`, 32 bytes: the hub's hosted provider, from the
+    /// grant. The manifest expires at `created_at` plus 86400 seconds
+    /// (stories section 7.3), so the story's media end with the story.
+    ///
+    /// `image` names the one original. Sign once per story attempt, keep
+    /// the envelope, and pass it to
+    /// [`sign_image_story`](Self::sign_image_story). After an `expired`
+    /// refusal, sign a new manifest and a new story.
+    ///
+    /// # Errors
+    ///
+    /// [`SignedOut`](ErrorCode::SignedOut),
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for a content id that is
+    /// not 33 bytes, a provider id that is not 32 bytes, or a `created_at`
+    /// at which the expiry overflows,
+    /// [`Malformed`](ErrorCode::Malformed) for an aspect ratio other than
+    /// 9:16, and the signing errors.
+    pub fn sign_story_manifest(
+        &self,
+        image: &DraftImage,
+        provider: &[u8],
+        created_at: u64,
+    ) -> Result<SignedManifest> {
+        let provider = ProviderId::from_bytes(encoding::array(provider)?);
+        let created_at = UnixTime::from_secs(created_at);
+        let expires_secs = created_at
+            .as_secs()
+            .checked_add(ws_protocol::limits::STORY_LIFETIME_SECS)
+            .filter(|&s| s < UnixTime::NEVER.as_secs())
+            .ok_or(ErrorCode::InvalidInput)?;
+        let expires_at = UnixTime::from_secs(expires_secs);
+        let (entry, block) = media::image_entry(image)?;
+        require_story_ratio(&block)?;
+        let manifest = Manifest::new(
+            self.account,
+            created_at,
+            media::at_provider(vec![entry], provider)?,
+        )?
+        .with_expiry(expires_at)?;
+        let signed = self.with_key(|key| Ok(manifest.sign(key)?))?;
+        let envelope = signed.as_bytes().to_vec();
+        let id = signed.content_id();
+        Ok(SignedManifest {
+            manifest_id: id.to_bytes().to_vec(),
+            manifest_id_text: id.to_text(),
+            body: format!("{{\"manifest\":\"{}\"}}", base64url(&envelope)),
+            envelope,
+        })
+    }
+
+    /// Builds and signs an image story (stories protocol, section 7) and
+    /// returns the envelope, the story id and the JSON body of
+    /// `PUT /stories/{story_id}`.
+    ///
+    /// `manifest` is the envelope that
+    /// [`sign_story_manifest`](Self::sign_story_manifest) of this session
+    /// returned for the same original. It must have an expiry time and
+    /// list exactly one original whose content id matches `image`.
+    /// `created_at` is the device's clock.
+    ///
+    /// # Errors
+    ///
+    /// [`SignedOut`](ErrorCode::SignedOut),
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an image whose
+    /// content id is not 33 bytes, the envelope and verification errors
+    /// of the manifest,
+    /// [`ManifestMismatch`](ErrorCode::ManifestMismatch) for a manifest
+    /// that does not list the image's original,
+    /// [`LastingManifest`](ErrorCode::LastingManifest) for a manifest
+    /// without an expiry time,
+    /// [`Expired`](ErrorCode::Expired) for a manifest too old at
+    /// `created_at`,
+    /// [`Malformed`](ErrorCode::Malformed) for an aspect ratio other than
+    /// 9:16, and the signing errors.
+    pub fn sign_image_story(
+        &self,
+        image: &DraftImage,
+        manifest: &[u8],
+        language: Option<String>,
+        paid_partnership: bool,
+        created_at: u64,
+    ) -> Result<SignedStory> {
+        let created_at = UnixTime::from_secs(created_at);
+        let (entry, block) = media::image_entry(image)?;
+        require_story_ratio(&block)?;
+        let verified = self.own_manifest(manifest, created_at)?;
+        if verified.contents().expires_at().is_none() {
+            return Err(ErrorCode::LastingManifest.into());
+        }
+        if !media::lists_exactly(verified.contents(), &[entry]) {
+            return Err(ErrorCode::ManifestMismatch.into());
+        }
+        verified.contents().check_publishable(created_at)?;
+        let language = language.as_deref().map(LanguageTag::parse).transpose()?;
+        let content = StoryContent::Image {
+            manifest: verified.id(),
+            image: ImageBlock::new(
+                block.original(),
+                block.aspect_ratio(),
+                block.alt_text().unwrap_or(""),
+            )?,
+        };
+        let story = Story::new(self.account, created_at, content)?
+            .with_language(language)
+            .with_paid_partnership(paid_partnership);
+        story.check_publishable()?;
+        let signed = self.with_key(|key| Ok(story.sign(key)?))?;
+        let envelope = signed.as_bytes().to_vec();
+        let id = signed.content_id();
+        Ok(SignedStory {
+            story_id: id.to_bytes().to_vec(),
+            story_id_text: id.to_text(),
+            body: format!("{{\"story\":\"{}\"}}", base64url(&envelope)),
+            envelope,
+        })
+    }
+
     /// Opens a comment envelope this device signed for this account, such
     /// as one the hub serves back in the writer's own list, at
     /// `device_time`. A comment another device of the account signed fails
@@ -587,6 +712,14 @@ impl fmt::Debug for Session {
             .field("signed_out", &self.is_signed_out())
             .finish_non_exhaustive()
     }
+}
+
+/// Stories require a 9:16 image (stories section 7.2).
+fn require_story_ratio(block: &ImageBlock) -> Result<()> {
+    if block.aspect_ratio() != AspectRatio::Portrait9x16 {
+        return Err(ErrorCode::Malformed.into());
+    }
+    Ok(())
 }
 
 /// The content id of `envelope` as a post id, after checking that it is a
