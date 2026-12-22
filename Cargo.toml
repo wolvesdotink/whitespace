@@ -121,6 +121,7 @@ ws-comments = { path = "crates/modules/comments" }
 ws-stories = { path = "crates/modules/stories" }
 ws-moderation = { path = "crates/modules/moderation" }
 ws-notifications = { path = "crates/modules/notifications" }
+ws-process = { path = "crates/ws-process" }
 ws-protocol = { path = "crates/ws-protocol" }
 ws-reviewer-http = { path = "crates/ws-reviewer-http" }
 ws-storage = { path = "crates/ws-storage" }
