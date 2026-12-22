@@ -974,6 +974,24 @@ pub(crate) async fn unblock(
     Ok(true)
 }
 
+/// Whether `blocker` blocks `blocked`: never a deleted blocked account.
+/// Refuses a deleted blocker.
+pub(crate) async fn blocks(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    blocker: &AccountId,
+    blocked: &AccountId,
+) -> Result<bool, Failure> {
+    let mut tx = begin_read(pool).await?;
+    refuse_deleted_caller(&mut tx, standing, blocker).await?;
+    let is_blocked = block_exists(&mut tx, blocker, blocked).await?
+        && deleted_among(&mut tx, standing, std::slice::from_ref(blocked))
+            .await?
+            .is_empty();
+    tx.commit().await?;
+    Ok(is_blocked)
+}
+
 /// One page of the caller's blocks: at most `limit` accounts with a
 /// position below `before`, or from the newest if `before` is `None`,
 /// newest first, in one read snapshot. Refuses a deleted `account`. See

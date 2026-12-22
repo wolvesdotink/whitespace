@@ -26,6 +26,7 @@
 //! | `GET /social/me` | The caller's two counts |
 //! | `PUT /social/blocks/{account}` | The caller blocks the account |
 //! | `DELETE /social/blocks/{account}` | The caller lifts the block |
+//! | `GET /social/blocks/{account}` | Whether the caller blocks the account |
 //! | `GET /social/blocks` | The accounts the caller blocks, in pages |
 //! | `PUT /social/post-likes/{post_id}` | The caller likes the post |
 //! | `DELETE /social/post-likes/{post_id}` | The caller takes back its like |
