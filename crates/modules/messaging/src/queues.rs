@@ -26,13 +26,26 @@ pub enum EntryKind {
     Commit,
     /// The welcome of a group the device was added to.
     Welcome,
+    /// The hub recorded the revocation of a device with a leaf in the group.
+    DeviceRevoked,
+    /// The hub deleted an account with a leaf in the group.
+    AccountDeleted,
 }
 
 impl EntryKind {
+    const ALL: [Self; 4] = [
+        Self::Commit,
+        Self::Welcome,
+        Self::DeviceRevoked,
+        Self::AccountDeleted,
+    ];
+
     const fn as_str(self) -> &'static str {
         match self {
             Self::Commit => "commit",
             Self::Welcome => "welcome",
+            Self::DeviceRevoked => "device_revoked",
+            Self::AccountDeleted => "account_deleted",
         }
     }
 }
@@ -68,8 +81,24 @@ pub async fn lock_all(
     Ok(())
 }
 
-/// Puts an MLS message into the queue of each device in `to`, whose rows the
-/// caller holds. Returns the id of the message, for [`stamp`].
+/// The devices that get what `group` receives, without those in `except`.
+pub async fn recipients(
+    conn: &mut PgConnection,
+    group: &[u8],
+    except: &[Vec<u8>],
+) -> Result<Vec<Vec<u8>>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT device_key_id FROM messaging.members \
+         WHERE group_id = $1 AND NOT fell_behind AND NOT revoked AND NOT device_key_id = ANY($2)",
+    )
+    .bind(group)
+    .bind(except)
+    .fetch_all(conn)
+    .await
+}
+
+/// Puts `data`, an MLS message or the id a notice names, into the queue of
+/// each device in `to`, whose rows the caller holds. Returns the id of the message, for [`stamp`].
 pub async fn put(
     conn: &mut PgConnection,
     group: &[u8],
@@ -163,7 +192,7 @@ async fn lock(conn: &mut PgConnection, device: &[u8]) -> Result<(), sqlx::Error>
     Ok(())
 }
 
-type Row = (i64, bool, Vec<u8>, Vec<u8>, i64);
+type Row = (i64, String, Vec<u8>, Vec<u8>, i64);
 
 /// An entry of a queue as the device reads it.
 pub struct Entry {
@@ -183,7 +212,7 @@ pub async fn read(
 ) -> Result<(Vec<Entry>, Vec<Vec<u8>>), Failure> {
     let (mut tx, _) = store::begin(state, &[account]).await?;
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT number, kind = 'welcome', group_id, data, received_at FROM (
+        "SELECT number, kind, group_id, data, received_at FROM (
              SELECT e.number, m.*,
                  sum(octet_length(m.data)) OVER (ORDER BY e.number) - octet_length(m.data) AS before
              FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id
@@ -203,18 +232,21 @@ pub async fn read(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    let entry = |(number, welcome, group_id, data, received_at)| Entry {
-        number,
-        kind: if welcome {
-            EntryKind::Welcome
-        } else {
-            EntryKind::Commit
-        },
-        group_id,
-        data,
-        received_at,
+    let entry = |(number, kind, group_id, data, received_at): Row| {
+        let kind = EntryKind::ALL.into_iter().find(|k| k.as_str() == kind);
+        Ok(Entry {
+            number,
+            kind: kind.ok_or(Failure::Internal("an entry of an unknown kind"))?,
+            group_id,
+            data,
+            received_at,
+        })
     };
-    Ok((rows.into_iter().map(entry).collect(), behind))
+    let entries = rows
+        .into_iter()
+        .map(entry)
+        .collect::<Result<_, Failure>>()?;
+    Ok((entries, behind))
 }
 
 /// Removes the entries of `device` up to the number `up_to`.
@@ -229,6 +261,35 @@ pub async fn acknowledge(
     lock(&mut tx, &device).await?;
     remove(&mut tx, &[device], up_to, None).await?;
     Ok(tx.commit().await?)
+}
+
+/// Removes the queues of a deleted account, or that of its revoked `device`,
+/// one per transaction. The caller took the devices off the groups, so
+/// nothing makes the queue again.
+pub async fn end(
+    state: &AppState,
+    account: &AccountId,
+    device: Option<&KeyId>,
+) -> Result<(), Failure> {
+    let devices: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT device_key_id FROM messaging.queues \
+         WHERE account = $1 AND ($2::bytea IS NULL OR device_key_id = $2)",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(device.map(|device| &device.as_bytes()[..]))
+    .fetch_all(state.pool())
+    .await?;
+    for device in devices {
+        let mut tx: Tx = ws_core::begin_write(state.pool()).await?;
+        lock(&mut tx, &device).await?;
+        remove(&mut tx, std::slice::from_ref(&device), i64::MAX, None).await?;
+        sqlx::query("DELETE FROM messaging.queues WHERE device_key_id = $1")
+            .bind(&device)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+    }
+    Ok(())
 }
 
 /// Removes every entry that waited 30 days by the hub clock. Its device

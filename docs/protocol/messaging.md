@@ -240,15 +240,19 @@ The hub refuses every commit that could make the guard fail (section 8.7), so a 
 When the hub records a device key revocation at time R (identity section 9.4):
 
 1. The hub refuses every request the revoked device signs, and refuses every new leaf whose certificate that key signed.
-2. The hub puts a notice into the queue of each member device of every group that holds a leaf of the device: the directory's signed key standing answer that carries the revocation (directory section 7).
-3. A member device that has verified the revocation marks the leaf (section 5.3). It still processes commits and messages of the leaf that the hub received before R, since the other members do.
+2. The hub puts a notice into the queue of each member device of every group that holds a leaf of the device, and ends the queue of the device. The notice names the device key and is not signed.
+3. A member device that gets the notice asks the directory for the signed key standing answer of the account (directory section 7), and marks the leaf (section 5.3) only after it verified that the answer carries the revocation. It still processes commits and messages of the leaf that the hub received before R, since the other members do.
 4. Every member device that is online and holds a marked leaf commits its Remove. The hub accepts the first such commit (section 8.2), and the others drop theirs.
 
 Until a member device has verified the revocation, it accepts messages from that leaf. Until a commit removes the leaf, the revoked device holds the epoch's secrets and can read any ciphertext it obtains for that epoch, which is why a member that knows of the revocation removes the leaf before it sends.
 
+Decision: the notice is plain, and the member fetches the signed answer itself. A forged notice costs it one read of the directory. Rejected alternative: the signed answer in the queue. The process that delivers events holds no directory key, and a second process with that key would double what an attacker can reach.
+
 Decision: the hub issues nothing in MLS. Only a member can sign a Remove. Rejected alternative: the hub as an external sender. It would need an ML-DSA-87 key in the group context, and `ensure_post_quantum` refuses external senders because OpenMLS does not check their credentials (decision 0002).
 
-When the hub deletes an account (identity section 9.5), it tells each member device of every group the account belongs to. The notice is unsigned, because the directory serves no answer for a deleted account. A hostile hub can forge it and so cause a removal, which is no more than the denial of service it has anyway. Member devices mark the account's leaves and remove them as above. The hub deletes the account's key packages, queues and pending welcomes at once. The account id stays in two places for a time: in each group's tree until a member commits the Remove, and beside the account's messages that wait in other devices' queues, for 30 days at most (section 18, item 5).
+When the hub deletes an account (identity section 9.5), it tells each member device of every group that holds a leaf of the account, also when the hub told it of the revocation of that leaf before: the directory serves no answer for a deleted account, so a member that did not ask in time cannot verify the revocation any more. The notice names the account, and no signed answer can stand behind it. A hostile hub can forge it and so cause a removal, which is no more than the denial of service it has anyway. Member devices mark the account's leaves and remove them as above. The hub deletes the account's key packages, queues and pending welcomes at once. The account id stays in two places for a time (identity section 9.5): in each group's tree until a member commits the Remove, and in what waits in other devices' queues, each entry for 30 days at most. Such an entry is the notice, a commit that adds the account, or a commit or a message it sent. A group in which no device is left that could commit goes at once, with its tree. If the devices that are left never commit again, the tree stays.
+
+A device to which the hub dropped such a notice after 30 days has fallen behind in the group, as with any other entry (section 8.5).
 
 ## 6. Key packages
 
@@ -832,8 +836,6 @@ These are changes in other protocol documents that this document assumes but doe
 3. **Moderation protocol, sections 1 and 5.** It takes reports of posts and comments. It must also take a report of messages: the plaintext, the opening key, the tag and the tagged fields. `delist_media` must work without a manifest.
 
 4. **`crates/ws-crypto`: keyed BLAKE3.** The crate has none. The franking commitment needs it.
-
-5. **Identity protocol, section 9.5.** It says that after a deletion the hub keeps nothing that names the account, apart from the id itself. For a time, the trees of its groups hold its certificates, and the queues of other devices hold its messages with the franking fields (section 5.5). The identity protocol must name both.
 
 ## 19. The order of building
 

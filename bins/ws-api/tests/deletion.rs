@@ -116,12 +116,42 @@ struct Filled {
     post_ids: Vec<String>,
 }
 
+/// The rows of a direct chat of two devices of `gone` with `other`. They
+/// stand in for a real one, which only an MLS client can make. The state
+/// stands for a tree, which names the account.
+async fn direct_chat(pool: &PgPool, gone: &Device, second: &Device, other: &Device) {
+    sqlx::query(
+        "INSERT INTO messaging.groups (group_id, epoch, direct, state) \
+         VALUES (sha256($1), 1, ARRAY[$1, $2], $1)",
+    )
+    .bind(&gone.account.as_bytes()[..])
+    .bind(&other.account.as_bytes()[..])
+    .execute(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    for device in [gone, second, other] {
+        for rows in [
+            "INSERT INTO messaging.members (group_id, account, device_key_id) \
+             SELECT group_id, $1, $2 FROM messaging.groups",
+            "INSERT INTO messaging.queues (account, device_key_id) VALUES ($1, $2)",
+        ] {
+            sqlx::query(rows)
+                .bind(&device.account.as_bytes()[..])
+                .bind(&KeyId::of(device.key.verifying_key()).as_bytes()[..])
+                .execute(pool)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+    }
+}
+
 /// Fills every module with data of one account, and some of another
 /// account that refers to it.
 async fn fill(setup: &Setup) -> Filled {
     let gone = setup.device().await;
     let other = setup.device().await;
     let second = setup.second_device(&gone).await;
+    direct_chat(setup.state.pool(), &gone, &second, &other).await;
     setup.revoke(&second).await;
     let path = format!("/social/following/{}", hex(other.account.as_bytes()));
     assert_status(&setup.call(&gone, "PUT", &path).await, StatusCode::CREATED);
@@ -648,6 +678,10 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     assert_eq!(status.json()["complete"], true, "{:?}", status.body);
     let deleted_at = status.json()["deleted_at"].as_i64().unwrap_or(-1);
     assert_retained(&pool, gone, deleted_at).await;
+    let queue = setup.call(other, "GET", "/messaging/queue").await.json();
+    let entries = queue["entries"].as_array().cloned().unwrap_or_default();
+    let kinds: Vec<&Value> = entries.iter().map(|entry| &entry["kind"]).collect();
+    assert_eq!(kinds, ["device_revoked", "account_deleted"]);
 
     // The provider keeps the ids of the account's grants, without the
     // account, until each grant's expiry plus the clock skew: the
@@ -662,6 +696,11 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         (
             "identity.retired_keys.key_id",
             &["first device key id", "second device key id"],
+        ),
+        ("messaging.groups.state", &["account id"]),
+        (
+            "messaging.messages.data",
+            &["account id", "second device key id"],
         ),
         ("moderation.cases.content_id", &["kept post id"]),
         ("profiles.handles.handle", &["handle"]),
@@ -733,6 +772,11 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         (
             "identity.retired_keys.key_id",
             &["first device key id", "second device key id"],
+        ),
+        ("messaging.groups.state", &["account id"]),
+        (
+            "messaging.messages.data",
+            &["account id", "second device key id"],
         ),
         ("moderation.cases.content_id", &["kept post id"]),
         ("storage.ended_accounts.account", &["account id"]),

@@ -4961,7 +4961,11 @@ export interface components {
         };
         /** @description One entry of the calling device's queue. */
         QueueEntry: {
-            /** @description The MLS message in base64url without padding. */
+            /**
+             * @description The MLS message in base64url without padding. For `device_revoked` the
+             *     32 bytes of the id of the device key, and for `account_deleted` the 16
+             *     bytes of the account id, in the same encoding.
+             */
             data: string;
             /** @description The group it belongs to, 64 hex digits. */
             group_id: string;

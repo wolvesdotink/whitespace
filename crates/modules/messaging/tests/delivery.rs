@@ -9,6 +9,7 @@ use openmls::prelude::{Extensions, GroupId, MlsGroup};
 use openmls_traits::OpenMlsProvider as _;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use ws_core::{AccountDeleted, DeviceRevoked};
 use ws_protocol::UnixTime;
 
 /// The hub clock of the tests, and the 30 days an entry waits.
@@ -132,6 +133,34 @@ async fn group(site: &Site, creator: &mut Device, id: u8, others: &mut [&mut Dev
     }
 }
 
+fn revoke(site: &Site, device: &Device) {
+    let mut world = site.others.world();
+    let record = world.devices.get_mut(&device.id).expect("known");
+    record.revoked_at = Some(UnixTime::from_secs(START));
+}
+
+/// The kind of each entry of the queue, and what it holds if it is a notice.
+async fn notices(site: &Site, device: &Device) -> Vec<(String, Option<String>)> {
+    let page = queue(site, device).await;
+    let entries = page["entries"].as_array().expect("a list").iter();
+    let entry = |e: &Value| {
+        let kind = e["kind"].as_str().expect("a kind").to_owned();
+        let about = !["commit", "welcome"].contains(&&*kind);
+        (kind, about.then(|| hex(&bytes(e))))
+    };
+    entries.map(entry).collect()
+}
+
+/// The rows that name account 2, apart from the states of its groups.
+const TRACES: &str = "SELECT (SELECT count(*) FROM messaging.members WHERE account = b)
+        + (SELECT count(*) FROM messaging.queues WHERE account = b)
+        + (SELECT count(*) FROM messaging.groups WHERE direct @> ARRAY[b])
+    FROM decode(repeat('02', 16), 'hex') b";
+/// The groups whose state names it.
+const TREES: &str = "SELECT count(*) FROM messaging.groups \
+    WHERE position(decode(repeat('02', 16), 'hex') IN state) > 0";
+const GROUPS: &str = "SELECT count(*) FROM messaging.groups";
+
 /// The messages the hub holds, in whatever queues.
 const BODIES: &str = "SELECT count(*) FROM messaging.messages";
 
@@ -247,10 +276,7 @@ async fn blocks_and_the_two_of_a_direct_chat_bound_who_joins(pool: PgPool) {
     let body = creation(&mut alice, 6, &[&bob, &carol]);
     let refused = post(&site, &alice, "/groups", &body).await;
     refused.assert_refused(403, "not_reachable");
-    assert_eq!(
-        site.number("SELECT count(*) FROM messaging.groups").await,
-        0
-    );
+    assert_eq!(site.number(GROUPS).await, 0);
 
     group(&site, &mut alice, 7, &mut [&mut bob]).await;
     group(&site, &mut dave, 8, &mut [&mut alice, &mut bob]).await;
@@ -277,13 +303,8 @@ async fn a_revoked_device_and_a_deleted_account_neither_commit_nor_join(pool: Pg
     let site = site(pool).await;
     let [mut alice, mut bob, tablet, erin] = [1, 2, 2, 5].map(|n| site.device(account(n)));
     group(&site, &mut alice, 7, &mut [&mut bob]).await;
-    let revoke = |device: &Device| {
-        let mut world = site.others.world();
-        let record = world.devices.get_mut(&device.id).expect("known");
-        record.revoked_at = Some(UnixTime::from_secs(START));
-    };
 
-    revoke(&tablet);
+    revoke(&site, &tablet);
     let revoked = change(&mut alice, &[&tablet], &[]);
     let refused = commit(&site, &alice, 7, &revoked).await;
     refused.assert_refused(422, "wrong_signer");
@@ -294,7 +315,7 @@ async fn a_revoked_device_and_a_deleted_account_neither_commit_nor_join(pool: Pg
     let refused = post(&site, &alice, "/groups", &gone).await;
     refused.assert_refused(403, "not_reachable");
 
-    revoke(&bob);
+    revoke(&site, &bob);
     let update = change(&mut bob, &[], &[]);
     let refused = commit(&site, &bob, 7, &update).await;
     refused.assert_refused(403, "not_a_member");
@@ -355,4 +376,124 @@ async fn a_device_away_for_30_days_falls_behind_until_it_is_added_again(pool: Pg
     expire(START + 2 * RETENTION).await;
     assert_eq!(queue(&site, &bob).await["fell_behind"], json!([]));
     assert_eq!(waiting(&site, &bob).await, entries(&[(6, "welcome")]));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_group_hears_of_a_revoked_device_and_a_deleted_account(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, mut tablet, mut carol, mut dave] =
+        [1, 2, 2, 3, 4].map(|n| site.device(account(n)));
+    let members = &mut [&mut bob, &mut tablet, &mut carol];
+    group(&site, &mut alice, 7, members).await;
+    group(&site, &mut bob, 8, &mut [&mut alice]).await;
+    group(&site, &mut carol, 9, &mut [&mut dave]).await;
+    let revoked = |device: &Device| {
+        let id = hex(device.id.as_bytes());
+        ("device_revoked".to_owned(), Some(id))
+    };
+    let deleted = |n| ("account_deleted".to_owned(), Some(hex(&[n; 16])));
+
+    // The members of its groups hear of it once, and the queue ends.
+    revoke(&site, &tablet);
+    let event = DeviceRevoked::new(&account(2), &tablet.id);
+    for _ in 0..2 {
+        site.deliver(&event).await;
+        for device in [&alice, &bob, &carol] {
+            assert_eq!(notices(&site, device).await, [revoked(&tablet)]);
+        }
+    }
+    let queues = "SELECT count(*) FROM messaging.queues";
+    assert_eq!(site.number(queues).await, 4);
+
+    // The directory says no more about the key of a deleted account, so the
+    // groups hear of the deletion too, also with every device revoked.
+    revoke(&site, &carol);
+    site.deliver(&DeviceRevoked::new(&account(3), &carol.id))
+        .await;
+    for n in [3, 2] {
+        let tx = site.lock_for_deletion(account(n)).await;
+        site.delete(tx, account(n)).await;
+        for _ in 0..2 {
+            site.deliver(&AccountDeleted::new(&account(n))).await;
+        }
+    }
+    site.deliver(&event).await;
+    let mut heard = vec![revoked(&tablet), revoked(&carol), deleted(3), deleted(2)];
+    // One for each of the two groups she shared with him.
+    heard.push(deleted(2));
+    assert_eq!(notices(&site, &alice).await, heard);
+    assert_eq!(
+        notices(&site, &dave).await,
+        [revoked(&carol), deleted(3)],
+        "nothing about a group he is not in"
+    );
+    assert_eq!(site.number(TRACES).await, 0);
+
+    // The tree names the account until a member removes its leaves.
+    assert_eq!(site.number(TREES).await, 2);
+    for device in [&mut alice, &mut bob, &mut carol] {
+        open(device, 7);
+    }
+    let removal = change(&mut alice, &[], &[&bob, &tablet, &carol]);
+    commit(&site, &alice, 7, &removal)
+        .await
+        .assert(StatusCode::OK);
+    assert_eq!(site.number(TREES).await, 1);
+    // Nobody takes the place in a direct chat.
+    open(&mut alice, 8);
+    let third = change(&mut alice, &[&dave], &[]);
+    let refused = commit(&site, &alice, 8, &third).await;
+    refused.assert_refused(409, "direct_chat_full");
+
+    // A group goes with its last device.
+    revoke(&site, &alice);
+    site.deliver(&DeviceRevoked::new(&account(1), &alice.id))
+        .await;
+    assert_eq!(site.number(GROUPS).await, 1);
+    let tx = site.lock_for_deletion(account(4)).await;
+    site.delete(tx, account(4)).await;
+    site.deliver(&AccountDeleted::new(&account(4))).await;
+    assert_eq!(site.number(GROUPS).await, 0);
+    assert_eq!(site.number(BODIES).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deletion_beside_a_commit_that_adds_the_account_leaves_nothing_of_it(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, bob, mut carol, mut dave] = [1, 2, 3, 4].map(|n| site.device(account(n)));
+    group(&site, &mut alice, 7, &mut [&mut carol, &mut dave]).await;
+
+    // The commit has the account, so the deletion waits for it.
+    let add = change(&mut alice, &[&bob], &[]);
+    let mut held = site.pool.begin().await.expect("begin");
+    sqlx::query("SELECT 1 FROM messaging.groups FOR UPDATE")
+        .execute(&mut *held)
+        .await
+        .expect("lock");
+    let deletion = async {
+        site.lock_waiters(1).await;
+        let tx = site.lock_for_deletion(account(2)).await;
+        site.delete(tx, account(2)).await;
+    };
+    let release = async {
+        site.lock_waiters(2).await;
+        held.rollback().await.expect("rollback");
+    };
+    let (added, (), ()) = tokio::join!(commit(&site, &alice, 7, &add), deletion, release);
+    added.assert(StatusCode::OK);
+    merge(&mut alice);
+    site.deliver(&AccountDeleted::new(&account(2))).await;
+    let kinds = entries(&[(2, "commit"), (3, "account_deleted")]);
+    assert_eq!(waiting(&site, &alice).await, kinds);
+    assert_eq!(site.number(TRACES).await, 0);
+
+    // The deletion has the account, so the commit waits and is refused.
+    let add = change(&mut alice, &[&dave], &[&dave]);
+    let tx = site.lock_for_deletion(account(4)).await;
+    let deletion = async {
+        site.lock_waiters(1).await;
+        site.delete(tx, account(4)).await;
+    };
+    let (refused, ()) = tokio::join!(commit(&site, &alice, 7, &add), deletion);
+    refused.assert_refused(403, "not_reachable");
 }

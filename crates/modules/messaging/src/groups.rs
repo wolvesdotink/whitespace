@@ -333,14 +333,7 @@ async fn deliver_commit(
     let caller = [(caller.key_id(), caller.account())];
     queues::lock_all(&mut tx, group, &[&added[..], &caller].concat()).await?;
     // A device that comes back starts from its welcome.
-    let to: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT device_key_id FROM messaging.members \
-         WHERE group_id = $1 AND NOT fell_behind AND NOT device_key_id = ANY($2)",
-    )
-    .bind(&group[..])
-    .bind(&added_keys)
-    .fetch_all(&mut *tx)
-    .await?;
+    let to = queues::recipients(&mut tx, group, &added_keys).await?;
     sqlx::query("DELETE FROM messaging.members WHERE group_id = $1 AND device_key_id = ANY($2)")
         .bind(&group[..])
         .bind(&checked.gone)
@@ -358,4 +351,84 @@ async fn deliver_commit(
     }
     queues::stamp(&mut tx, store::directory(state)?, &ids).await?;
     Ok(tx.commit().await?)
+}
+
+/// Ends the delivery to a deleted account, or to its revoked `device`
+/// (messaging section 5.5): takes it off its groups, puts a notice into the
+/// queues of the devices that stay, and removes its own. Each group is a
+/// transaction that reads no group state, and a second run finds nothing to
+/// do.
+pub async fn end_delivery(
+    state: &AppState,
+    account: &AccountId,
+    device: Option<&KeyId>,
+) -> Result<(), Failure> {
+    let id = &account.as_bytes()[..];
+    let key = device.map(|device| &device.as_bytes()[..]);
+    let groups: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT group_id FROM messaging.members \
+         WHERE account = $1 AND ($2::bytea IS NULL OR (device_key_id = $2 AND NOT revoked)) \
+         UNION SELECT group_id FROM messaging.groups WHERE $2 IS NULL AND direct @> ARRAY[$1]",
+    )
+    .bind(id)
+    .bind(key)
+    .fetch_all(state.pool())
+    .await?;
+    for group in groups {
+        let mut tx = ws_core::begin_write(state.pool()).await?;
+        if device.is_some() {
+            let standing = store::standing(state)?;
+            let standing = standing.lock_standing(&mut tx, &[*account]).await?;
+            if standing != [Standing::Active] {
+                // The deletion of the account ends the delivery to all of it.
+                return Ok(());
+            }
+        }
+        sqlx::query("SELECT 1 FROM messaging.groups WHERE group_id = $1 FOR UPDATE")
+            .bind(&group)
+            .execute(&mut *tx)
+            .await?;
+        queues::lock_all(&mut tx, &group, &[]).await?;
+        let (kind, named, end) = match key {
+            Some(key) => (
+                EntryKind::DeviceRevoked,
+                key,
+                "UPDATE messaging.members SET revoked = TRUE \
+                 WHERE group_id = $1 AND device_key_id = $2 AND NOT revoked",
+            ),
+            None => {
+                sqlx::query(
+                    "UPDATE messaging.groups SET direct = array_remove(direct, $2) \
+                     WHERE group_id = $1 AND direct @> ARRAY[$2]",
+                )
+                .bind(&group)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+                let end = "DELETE FROM messaging.members WHERE group_id = $1 AND account = $2";
+                (EntryKind::AccountDeleted, id, end)
+            }
+        };
+        let ended = sqlx::query(end).bind(&group).bind(named).execute(&mut *tx);
+        if ended.await?.rows_affected() > 0 {
+            let to = queues::recipients(&mut tx, &group, &[]).await?;
+            let notice = queues::put(&mut tx, &group, kind, named, &to).await?;
+            drop_abandoned(&mut tx, &group).await?;
+            queues::stamp(&mut tx, store::directory(state)?, &[notice]).await?;
+        }
+        tx.commit().await?;
+    }
+    queues::end(state, account, device).await
+}
+
+/// Deletes `group` if no device in it can commit any more.
+async fn drop_abandoned(conn: &mut PgConnection, group: &[u8]) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM messaging.groups g WHERE group_id = $1 AND NOT EXISTS \
+         (SELECT 1 FROM messaging.members m WHERE m.group_id = g.group_id AND NOT revoked)",
+    )
+    .bind(group)
+    .execute(conn)
+    .await?;
+    Ok(())
 }

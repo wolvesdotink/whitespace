@@ -14,7 +14,7 @@
 //! 4. Rows. Publish and delete wait for a row only while a fetch holds it.
 //!    A fetch skips locked rows, so it never waits here.
 
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{AccountStanding, AppState, KeyDirectory, Standing};
 use ws_protocol::{AccountId, KeyId, UnixTime, post::KeyStatus};
 
@@ -71,7 +71,7 @@ pub async fn begin(
 }
 
 /// The app's account standing.
-fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
+pub fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     state
         .account_standing()
         .ok_or(Failure::Internal("the app has no account standing"))
@@ -387,13 +387,10 @@ pub async fn delete(
 }
 
 /// Removes every key package of a deleted account.
-pub async fn erase_account(
-    conn: &mut PgConnection,
-    account: &AccountId,
-) -> Result<(), sqlx::Error> {
+pub async fn erase_account(pool: &PgPool, account: &AccountId) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM messaging.key_packages WHERE account = $1")
         .bind(&account.as_bytes()[..])
-        .execute(conn)
+        .execute(pool)
         .await?;
     Ok(())
 }

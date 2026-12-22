@@ -2,8 +2,6 @@
 
 The messaging module: MLS key packages, the commits of each group and the queue of each device, in the Postgres schema `messaging`. It is build step 3 and a part of build step 5 of the messaging protocol (section 19 of `docs/protocol/messaging.md`). A device publishes key packages, and another account's device fetches them to start a conversation. It creates a group and changes it by commits. The hub checks each commit, takes one per epoch, and puts it and its welcome into the queues of the devices, which read and acknowledge them.
 
-**Do not run this on a hub with accounts yet.** The deletion of an account does not reach its groups and queues; see "Not here yet".
-
 The module uses `ws-mls` to check key packages and to decide what a group takes. It depends on no other module crate and reads no other module's tables. It asks for the standing of an account through `AccountStanding` of ws-core, for a block through `BlockCheck`, and for device keys through `KeyDirectory`.
 
 ## Routes
@@ -77,9 +75,13 @@ A creation or a commit loads the stored group, parses it and checks the commit b
 
 An acknowledgement takes its own queue and then step 5. The expiry does the same for one device per transaction.
 
+The handlers of a deletion and of a revocation run after it committed. They take one group per transaction, from step 3 on, and then each queue that ends as an acknowledgement does. They read no state of a group. The handler of a revocation takes step 1 first and stops for a deleted account, which the other handler takes care of.
+
 - **Two commits.** The second waits for the row of the group and finds another epoch.
 - **A commit and a block.** The check for blocks runs in the transaction of the commit and locks nothing. It either sees the block and refuses, or the commit came first, and a later block changes nothing for a member (section 7.2). The block reads nothing here, so no third outcome exists.
-- **A commit and the deletion of an account in it, or the revocation of a device.** The deletion waits for step 1 and the revocation for step 2. After either, a commit that the account or the device sends, or that adds it, is refused.
+- **A commit and the deletion of an account in it, or the revocation of a device.** The deletion waits for step 1 and the revocation for step 2. After either, a commit that the account or the device sends, or that adds it, is refused. So when a handler runs, no commit can bring the account or the device back, and it finds every group that has it.
+- **A handler and a commit that removes the account.** The first to get the row of the group goes first. If that is the commit, the handler finds nobody to take off and sends no notice. Two members who both remove the account are two commits.
+- **A handler that runs twice, or both handlers.** The second finds the device taken off the group already. A notice goes out in the transaction that takes it off, and only then.
 
 ## What the tables tell
 
@@ -95,12 +97,20 @@ The hub stores that a package was consumed, not who fetched it.
 
 ## Revocation and deletion
 
-Revoking a device deletes nothing here. From then on its packages are not handed out or counted, and the account's next publish deletes them. A fetch that is running when the revocation commits can still hand one out. When an account is deleted, the handler of the deletion event removes its key packages, and nothing else yet.
+Revoking a device deletes nothing here. From then on its packages are not handed out or counted, and the account's next publish deletes them. A fetch that is running when the revocation commits can still hand one out. The handler of the revocation puts a notice into the queues of the other members of the device's groups, marks its membership and removes its queue.
+
+When an account is deleted, the handler of the deletion event removes its key packages, its memberships and its queues, takes it out of the two of a direct chat, and puts a notice into the queues of the other members. What still names the account then is the stored state of each group, until a member commits its removal, and what waits in other devices' queues: the notice, and commits that add it or that it sent.
+
+A group in which no device is left that can commit goes with its state. Entries of it that wait in the queue of a former member stay their 30 days.
 
 The account export leaves key packages out: they are public keys for others to fetch and say nothing about the person beyond the account id.
 
 ## Decisions
 
+- **A notice of a revocation is plain and names the device key.** Section 5.5 of the protocol says why, and rejects the signed answer in the queue.
+- **A notice holds the id it is about as its data.** Rejected: columns for an account and a device, which are empty for every other kind of entry.
+- **The membership of a revoked device stays, marked, until a commit removes its leaf.** If the account is deleted next, the directory answers nothing about the key, and only the notice of the deletion lets the members remove the leaf. Rejected: removing the membership, after which the deletion finds no group to tell.
+- **A device that did not fetch a notice for 30 days fell behind in the group.** Rejected: dropping the notice in silence, which leaves the device sending to a revoked one.
 - **The stored group is a column of its row, kept out of line.** It is up to 1.5 MB, and Postgres reads such a column only for a statement that names it. Only the load of a commit does; the queue routes do not touch the table. Rejected: a table of its own, which is the same storage and one more join, and object storage, which cannot change in the transaction that takes the commit.
 - **A commit is checked without a lock and stored only if the epoch is still the one it was checked at.** The loser of two commits did its work for nothing. Rejected: parsing under the lock of the group, which makes each queue the commit touches wait for a check of tens of milliseconds.
 - **What several devices get is stored once, and each queue points to it.** Rejected: a copy for each device, which writes a commit of 1 MiB up to 100 times.
@@ -120,7 +130,7 @@ The account export leaves key packages out: they are public keys for others to f
 
 - The limit of 2 fetches per source account per target device per day (section 6.4). It needs a design that works across hub processes and does not record who asks for whom. Until then one account can fetch 50 times at once and then once every 72 seconds, and each fetch takes one regular package of every device of the target. It empties a device with 10 packages in 10 requests and one with 100 in about an hour. Every add after that uses the last-resort package, whose key does not change between uses, until the device publishes again.
 - The setting of who may start a conversation (section 7.2).
-- What the deletion of an account and the revocation of a device mean for groups and queues (section 5.5). Until then the rows of a deleted account stay, its devices stay members, and entries for them wait 30 days. The account export does not list the groups either.
+- The groups in the account export.
 - The ratchet tree for a welcome (section 8.6). Until then a device has no way to join with a welcome.
 - Application messages (sections 8.3 and 8.4) and leaving a group (section 7.8).
 - The limit of 10,000 entries or 100 MiB for one queue (section 13.2). Until then the rate limits and the 30 days bound it.

@@ -10,6 +10,7 @@ pub mod mls;
 use std::collections::{HashMap, HashSet};
 use std::future::ready;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -17,7 +18,7 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt as _;
 use ws_core::{
     AccountStanding, AppState, BlockCheck, Caller, DeviceKeyRecord, KeyDirectory, LookupError,
@@ -75,19 +76,32 @@ impl RequestVerifier for Others {
 }
 
 impl AccountStanding for Others {
+    /// Takes the lock the identity module takes, which waits for a deletion:
+    /// see [`Site::lock_for_deletion`].
     fn lock_standing<'a>(
         &'a self,
-        _: &'a mut PgConnection,
+        conn: &'a mut PgConnection,
         accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<Standing>> {
-        let world = self.world();
-        let known = |account: &_| world.devices.values().any(|d| d.account == *account);
-        let standing = |account| match (world.deleted.contains(account), known(account)) {
-            (true, _) => Standing::Deleted,
-            (false, true) => Standing::Active,
-            (false, false) => Standing::Unknown,
-        };
-        answer(accounts.iter().map(standing).collect())
+        Box::pin(async move {
+            let ids: Vec<_> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+            sqlx::query(
+                "SELECT 1 FROM test_identity.accounts WHERE account = ANY($1) \
+                 ORDER BY account FOR SHARE",
+            )
+            .bind(&ids)
+            .execute(conn)
+            .await
+            .map_err(LookupError::Database)?;
+            let world = self.world();
+            let known = |account: &_| world.devices.values().any(|d| d.account == *account);
+            let standing = |account| match (world.deleted.contains(account), known(account)) {
+                (true, _) => Standing::Deleted,
+                (false, true) => Standing::Active,
+                (false, false) => Standing::Unknown,
+            };
+            Ok(accounts.iter().map(standing).collect())
+        })
     }
 
     fn deleted<'a>(
@@ -198,6 +212,7 @@ impl Reply {
 /// The module on a test database.
 pub struct Site {
     router: Router,
+    registry: ModuleRegistry,
     pub pool: PgPool,
     pub state: AppState,
     pub others: Others,
@@ -209,6 +224,12 @@ impl Site {
         let registered = registry.register(ws_messaging::Messaging);
         registered.expect("register");
         registry.migrate(&pool).await.expect("migrate");
+        // The rows that carry the locks: one for each `account(n)`.
+        let accounts = "CREATE SCHEMA test_identity; \
+             CREATE TABLE test_identity.accounts AS \
+             SELECT decode(repeat(lpad(to_hex(n), 2, '0'), 16), 'hex') AS account \
+             FROM generate_series(1, 9) n";
+        sqlx::raw_sql(accounts).execute(&pool).await.expect("rows");
         let others = Others::default();
         let state = AppState::new(pool.clone())
             .with_request_verifier(others.clone())
@@ -218,6 +239,7 @@ impl Site {
         let (router, _) = registry.router().split_for_parts();
         Self {
             router: router.with_state(state.clone()),
+            registry,
             pool,
             state,
             others,
@@ -274,6 +296,52 @@ impl Site {
     pub async fn number(&self, query: &'static str) -> i64 {
         let number = sqlx::query_scalar(query).fetch_one(&self.pool).await;
         number.expect("a number")
+    }
+
+    /// Begins the deletion of `account` as the identity module does: with
+    /// its row locked against everybody who holds the standing.
+    pub async fn lock_for_deletion(&self, account: AccountId) -> Transaction<'_, Postgres> {
+        let mut tx = self.pool.begin().await.expect("begin");
+        sqlx::query("SELECT 1 FROM test_identity.accounts WHERE account = $1 FOR UPDATE")
+            .bind(&account.as_bytes()[..])
+            .execute(&mut *tx)
+            .await
+            .expect("lock");
+        tx
+    }
+
+    /// Records the deletion and its event in `tx`, and commits it.
+    pub async fn delete(&self, mut tx: Transaction<'_, Postgres>, account: AccountId) {
+        ws_core::erase_account(&mut tx, &account)
+            .await
+            .expect("erase");
+        self.others.world().deleted.insert(account);
+        tx.commit().await.expect("commit");
+    }
+
+    /// Delivers `event`, and everything that waits, to the module.
+    pub async fn deliver(&self, event: &impl ws_core::Event) {
+        let mut tx = self.pool.begin().await.expect("begin");
+        ws_core::publish(&mut tx, event).await.expect("publish");
+        tx.commit().await.expect("commit");
+        let config = ws_core::DispatcherConfig::default();
+        let dispatcher = ws_core::Dispatcher::new(self.state.clone(), &self.registry, config);
+        let dispatcher = dispatcher.expect("dispatcher");
+        dispatcher.run_until_idle().await.expect("dispatch");
+        let open = "SELECT count(*) FROM ws_core.deliveries WHERE status <> 'done'";
+        assert_eq!(self.number(open).await, 0);
+    }
+
+    /// Waits until `count` transactions of this database wait for a lock.
+    pub async fn lock_waiters(&self, count: i64) {
+        let waiting = "SELECT count(DISTINCT l.pid) FROM pg_locks l \
+             JOIN pg_stat_activity a USING (pid) \
+             WHERE a.datname = current_database() AND NOT l.granted";
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while self.number(waiting).await < count {
+            assert!(Instant::now() < deadline, "nobody waits for a lock");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 
     /// A request to a key package route.

@@ -123,7 +123,9 @@ pub struct QueueEntry {
     /// When the hub received it, in seconds since the Unix epoch by the hub
     /// clock.
     pub received_at: i64,
-    /// The MLS message in base64url without padding.
+    /// The MLS message in base64url without padding. For `device_revoked` the
+    /// 32 bytes of the id of the device key, and for `account_deleted` the 16
+    /// bytes of the account id, in the same encoding.
     pub data: String,
 }
 

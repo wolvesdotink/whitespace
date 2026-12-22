@@ -42,8 +42,8 @@ use std::time::Duration;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountDeleted, AppState, CancellationToken, Delivery, Migration, Module, Subscription, Task,
-    TaskExit,
+    AccountDeleted, AppState, CancellationToken, Delivery, DeviceRevoked, Migration, Module,
+    Subscription, Task, TaskExit,
 };
 
 pub use error::Code;
@@ -80,6 +80,11 @@ impl Module for Messaging {
                 "groups and queues",
                 include_str!("../migrations/0002_groups_and_queues.sql"),
             ),
+            Migration::new(
+                3,
+                "revoked devices",
+                include_str!("../migrations/0003_revoked_devices.sql"),
+            ),
         ]
     }
 
@@ -88,7 +93,7 @@ impl Module for Messaging {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![erase_on_deletion()]
+        vec![erase_on_deletion(), end_on_revocation()]
     }
 
     fn tasks(&self) -> Vec<Task> {
@@ -126,7 +131,9 @@ async fn expire_entries(state: AppState, shutdown: CancellationToken) -> TaskExi
     }
 }
 
-/// Removes the deleted account's key packages.
+/// Removes the deleted account's key packages and queues, takes it off its
+/// groups and tells their members. The name is from when there were only key
+/// packages. Stored deliveries carry it, so it stays.
 fn erase_on_deletion() -> Subscription {
     Subscription::new(
         "erase_messaging_key_packages",
@@ -135,9 +142,23 @@ fn erase_on_deletion() -> Subscription {
                 .event
                 .account_id()
                 .ok_or("the deletion event names no account")?;
-            let mut conn = state.pool().acquire().await?;
-            store::erase_account(&mut conn, &account).await?;
-            Ok(())
+            store::erase_account(state.pool(), &account).await?;
+            let ended = groups::end_delivery(&state, &account, None).await;
+            ended.map_err(|failure| failure.loggable().into())
+        },
+    )
+}
+
+/// Tells the members of its groups of a revoked device and removes its
+/// queue.
+fn end_on_revocation() -> Subscription {
+    Subscription::new(
+        "end_messaging_delivery",
+        |state: AppState, delivery: Delivery<DeviceRevoked>| async move {
+            let ids = delivery.event.ids();
+            let (account, device) = ids.ok_or("the revocation event names no device")?;
+            let ended = groups::end_delivery(&state, &account, Some(&device)).await;
+            ended.map_err(|failure| failure.loggable().into())
         },
     )
 }
