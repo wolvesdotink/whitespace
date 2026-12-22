@@ -14,19 +14,34 @@ const SHORTEST_MS = 5_000;
 // cannot tell how far the person read; they press Pause.
 const LONGEST_MS = 60_000;
 
+/** How long an image story shows before the viewer moves on by itself. */
+export const IMAGE_STORY_MS = 5_000;
+
 /** How long a text story shows before the viewer moves on by itself. */
 export function readingTimeMs(text: string): number {
   return Math.min(LONGEST_MS, Math.max(SHORTEST_MS, graphemes(text).length * MS_PER_CHARACTER));
 }
 
+/** What the advance timer needs of the story on screen. */
+export type AdvanceStory = {
+  readonly id: string;
+  readonly ms: number;
+  /**
+   * Whether the story is ready to use its time. A text story is always
+   * ready; an image story is ready once its picture shows. While not
+   * ready the timer stands still, as if paused.
+   */
+  readonly ready: boolean;
+};
+
 /**
- * Calls `onEnd` once `story` has shown for its reading time while not
- * `paused`. A pause keeps the time left; another story starts its own
- * time, also when the person comes back to one shown before. It sends
- * nothing.
+ * Calls `onEnd` once `story` has shown for its time while not `paused`
+ * and `story.ready`. A pause keeps the time left; another story starts
+ * its own time, also when the person comes back to one shown before.
+ * It sends nothing.
  */
 export function useAdvance(
-  story: { readonly id: string; readonly text: string } | undefined,
+  story: AdvanceStory | undefined,
   paused: boolean,
   onEnd: () => void,
 ): void {
@@ -34,12 +49,13 @@ export function useAdvance(
   // The time left of the story on screen.
   const left = useRef<{ id: string; ms: number } | null>(null);
   const id = story?.id;
-  const text = story?.text;
+  const ms = story?.ms;
+  const ready = story?.ready ?? false;
   useEffect(() => {
-    if (id === undefined || text === undefined) return;
+    if (id === undefined || ms === undefined) return;
     // A story that comes on screen, paused or not, starts its own time.
-    if (left.current?.id !== id) left.current = { id, ms: readingTimeMs(text) };
-    if (paused) return;
+    if (left.current?.id !== id) left.current = { id, ms };
+    if (paused || !ready) return;
     const current = left.current;
     const begun = performance.now();
     const timer = setTimeout(() => end(), current.ms);
@@ -47,5 +63,5 @@ export function useAdvance(
       clearTimeout(timer);
       current.ms -= performance.now() - begun;
     };
-  }, [id, text, paused]);
+  }, [id, ms, paused, ready]);
 }

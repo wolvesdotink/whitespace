@@ -4401,6 +4401,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+ "ws-core",
  "ws-crypto",
  "ws-protocol",
 ]
@@ -4609,11 +4610,13 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "ws-core",
  "ws-crypto",
  "ws-process",
  "ws-protocol",
  "ws-storage",
  "ws-storage-http",
+ "zeroize",
 ]
 
 [[package]]

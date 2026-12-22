@@ -28,11 +28,15 @@ uuid.workspace = true
 ws-crypto.workspace = true
 ws-protocol.workspace = true
 
+[features]
+testing = []
+
 [dev-dependencies]
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 tower = { workspace = true, features = ["util"] }
+ws-core = { path = ".", features = ["testing"] }
 
 [lints]
 workspace = true

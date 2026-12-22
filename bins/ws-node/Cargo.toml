@@ -17,8 +17,10 @@ tracing.workspace = true
 ws-crypto.workspace = true
 ws-process.workspace = true
 ws-protocol.workspace = true
+ws-core.workspace = true
 ws-storage.workspace = true
 ws-storage-http.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
