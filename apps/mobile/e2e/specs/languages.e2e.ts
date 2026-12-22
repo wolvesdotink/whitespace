@@ -80,7 +80,7 @@ test("a right-to-left name shows in full and fits 360 wide", async ({ page, shoo
 test.describe("the feed screens in German", () => {
   test.use({ locale: "de-DE" });
 
-  test("posting, Explore, Messages and the lists read in German and fit 360 wide", async ({
+  test("posting, Explore and the lists read in German and fit 360 wide", async ({
     page,
     shoot,
   }) => {

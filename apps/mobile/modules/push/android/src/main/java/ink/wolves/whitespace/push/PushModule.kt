@@ -64,7 +64,7 @@ class PushModule : Module() {
       manager.createNotificationChannel(channel.build())
       synchronized(waiting) { waiting.add(promise) }
       FirebaseApp.initializeApp(context)
-      store(context).edit().putBoolean(REGISTERED, true).apply()
+      registration(context).createNewFile()
       FirebaseMessaging.getInstance().register().addOnFailureListener { error ->
         for (asked in take()) asked.reject(CodedException(error.message, error))
       }
@@ -75,12 +75,11 @@ class PushModule : Module() {
       for (asked in take()) asked.reject(CodedException("ended", null))
       manager.cancelAll()
       // Firebase notes each day on which it starts, so not without need.
-      val registered = store(context).getBoolean(REGISTERED, false)
-      if (!registered || !takesPushes()) return@AsyncFunction promise.resolve(null)
+      if (!registration(context).exists() || !takesPushes()) return@AsyncFunction promise.resolve(null)
       FirebaseApp.initializeApp(context)
       FirebaseMessaging.getInstance().unregister()
         .addOnSuccessListener {
-          store(context).edit().remove(REGISTERED).apply()
+          registration(context).delete()
           promise.resolve(null)
         }
         .addOnFailureListener { promise.reject(CodedException(it.message, it)) }
@@ -119,7 +118,7 @@ class PushModule : Module() {
     NotificationManagerCompat.IMPORTANCE_NONE
 
   internal companion object {
-    private var service = WeakReference<PushModule>(null)
+    @Volatile private var service = WeakReference<PushModule>(null)
 
     /** The module of the running app, if there is one. */
     val current: PushModule? get() = service.get()

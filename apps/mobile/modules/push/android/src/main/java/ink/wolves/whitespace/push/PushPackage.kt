@@ -11,21 +11,26 @@ import expo.modules.core.interfaces.ReactActivityLifecycleListener
 class PushPackage : Package {
   override fun createReactActivityLifecycleListeners(activityContext: Context) =
     listOf(object : ReactActivityLifecycleListener {
-      /**
-       * Android starts an app it had ended with the intent its task began
-       * with, however long ago, so a press in that one counts once.
-       */
-      override fun onCreate(activity: Activity, savedInstanceState: Bundle?) {
-        val press = activity.intent?.getStringExtra(PRESS) ?: return
-        val store = store(activity)
-        if (store.getString(PRESS, null) == press) return
-        store.edit().putString(PRESS, press).apply()
-        PushModule.press()
-      }
+      override fun onCreate(activity: Activity, savedInstanceState: Bundle?) =
+        press(activityContext, activity.intent)
 
       override fun onNewIntent(intent: Intent?): Boolean {
-        if (intent?.hasExtra(PRESS) == true) PushModule.press()
+        press(activityContext, intent)
         return false
       }
     })
+
+  /**
+   * Counts each press once. Android starts an app it had ended with the first
+   * intent of its task, and one from the list of recent apps with the last, so
+   * all of them stay known.
+   */
+  private fun press(context: Context, intent: Intent?) {
+    val id = intent?.getStringExtra(PRESS) ?: return
+    val store = context.getSharedPreferences("push", Context.MODE_PRIVATE)
+    val known = store.getStringSet("pressed", null).orEmpty()
+    if (id in known) return
+    store.edit().putStringSet("pressed", known + id).apply()
+    PushModule.press()
+  }
 }

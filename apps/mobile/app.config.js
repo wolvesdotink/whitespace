@@ -30,7 +30,8 @@ const locale = (language) => ({
 });
 
 // The web app's pages that people send each other. docs/app-stores.md names
-// the same two paths in the files that the web server has to serve.
+// the same two paths in the files that the web server has to serve, and
+// src/app/+native-intent.tsx looks at the whole address.
 const LINKS = ["/u/", "/post-comments/"];
 
 module.exports = ({ config }) => {
@@ -39,6 +40,8 @@ module.exports = ({ config }) => {
   return {
     ...config,
     version: WS_APP_VERSION || config.version,
+    // Only the development build is opened by it. Any app can use a scheme.
+    scheme: WS_APP_VERSION ? undefined : config.scheme,
     ios: {
       ...config.ios,
       ...(WS_APP_BUILD && { buildNumber: WS_APP_BUILD }),

@@ -19,6 +19,7 @@
     },
     "androidStatusBar": { "barStyle": "light-content" },
     "android": {
+      "allowBackup": false,
       "package": "ink.wolves.whitespace",
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",

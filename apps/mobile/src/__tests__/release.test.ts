@@ -1,7 +1,7 @@
 // What a release for the stores is made of: app.config.js and scripts/release.sh.
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import appConfig from "../../app.config.js";
@@ -26,21 +26,43 @@ it("opens the pages people send each other, the ones the web server names", () =
   expect(named).toEqual(opened);
 });
 
-it("builds nothing without a setting, or with the hub's secret key in place of the public one", () => {
+it("builds nothing from a wrong setting, and puts package.json back when it is stopped", () => {
   const folder = mkdtempSync(join(tmpdir(), "release-"));
-  const run = (settings: Record<string, string>) =>
-    spawnSync("bash", [join(__dirname, "../../scripts/release.sh"), "ios-unsigned", folder], {
-      env: { PATH, NODE_ENV: "test", ...settings },
-      encoding: "utf8",
-    }).stderr;
-  const key = join(folder, "root.secret");
-  writeFileSync(key, `${"0".repeat(64)}\n`);
-  const settings = {
+  // The script in a repository of its own, whose tools only pretend.
+  const app = join(folder, "repository/apps/mobile");
+  const tools = join(folder, "tools");
+  for (const made of [join(app, "scripts"), tools]) mkdirSync(made, { recursive: true });
+  const script = join(app, "scripts/release.sh");
+  copyFileSync(join(__dirname, "../../scripts/release.sh"), script);
+  const fake = (path: string, does: string) =>
+    writeFileSync(path, `#!/bin/bash\n${does}\n`, { mode: 0o755 });
+  fake(join(app, "scripts/build-native.sh"), "true");
+  fake(join(tools, "git"), "echo 0");
+  fake(join(tools, "pnpm"), "echo changed >package.json; kill -TERM $PPID");
+  writeFileSync(join(app, "package.json"), "as it was");
+  const key = (path: string, size: number) => {
+    writeFileSync(join(folder, path), "0".repeat(size));
+    return join(folder, path);
+  };
+  const good = {
     WS_HUB_URL: "https://hub.example.org",
-    WS_HUB_ROOT_KEY: key,
+    WS_HUB_ROOT_KEY: key("root.public", 2593),
     WS_WEB_APP_URL: "https://app.example.org",
     WS_APP_VERSION: "1.0.0",
+    WS_APP_BUILD: "1",
   };
-  expect(run(settings)).toContain("not set: WS_APP_BUILD\n");
-  expect(run({ ...settings, WS_APP_BUILD: "1" })).toContain("is not a root.public");
+  const run = (settings: Partial<typeof good>) =>
+    spawnSync("bash", [script, "ios-unsigned", folder], {
+      env: { PATH: `${tools}:${PATH}`, NODE_ENV: "test", ...good, ...settings },
+      encoding: "utf8",
+    });
+  expect(run({ WS_APP_BUILD: "" }).stderr).toContain("not set: WS_APP_BUILD\n");
+  expect(run({ WS_APP_BUILD: "2100000001" }).stderr).toContain("WS_APP_BUILD has to be");
+  const secret = key("root.secret", 65);
+  expect(run({ WS_HUB_ROOT_KEY: secret }).stderr).toContain("is not a root.public");
+  const inside = key("repository/root.public", 2593);
+  expect(run({ WS_HUB_ROOT_KEY: inside }).stderr).toContain("outside the repository");
+  expect(run({ WS_WEB_APP_URL: "https://app.example.org:8443" }).stderr).toContain("a port");
+  expect(run({}).status).toBe(130);
+  expect(readFileSync(join(app, "package.json"), "utf8")).toBe("as it was");
 });

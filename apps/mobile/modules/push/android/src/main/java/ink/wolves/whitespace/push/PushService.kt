@@ -8,6 +8,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import java.io.File
 
 /** What Firebase calls, also while no screen of the app exists. */
 class PushService : FirebaseMessagingService() {
@@ -31,9 +32,8 @@ class PushService : FirebaseMessagingService() {
 internal const val CHANNEL = "account"
 internal const val PRESS = "google.message_id"
 
-/** What the module remembers: that it registered, and the press an old intent holds. */
-internal fun store(context: Context) = context.getSharedPreferences("push", Context.MODE_PRIVATE)
-internal const val REGISTERED = "registered"
+/** Exists while this phone may be registered. No backup carries it to another phone. */
+internal fun registration(context: Context) = File(context.noBackupFilesDir, "push-registered")
 
 /** The same notification as the one Firebase makes of the hub's push. */
 private fun show(context: Context, id: String) {

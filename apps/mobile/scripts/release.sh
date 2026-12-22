@@ -27,13 +27,17 @@ stop() {
 out=$(cd "$out" && pwd -P)
 root=$(cd "$(dirname "$0")/../../.." && pwd -P)
 
+# The setting $1 names a file by its full path, and none of the repository, which is public.
+outside() {
+  [[ ${!1} == /* && -f ${!1} ]] || stop "$1 has to be the full path of a file"
+  case $(cd "$(dirname "${!1}")" && pwd -P)/ in "$root"/*) stop "$1: keep this file outside the repository" ;; esac
+}
+
 if [ -n "${WS_RELEASE_SETTINGS:-}" ]; then
-  [ -f "$WS_RELEASE_SETTINGS" ] || stop "WS_RELEASE_SETTINGS names no file"
-  settings=$(cd "$(dirname "$WS_RELEASE_SETTINGS")" && pwd -P)/$(basename "$WS_RELEASE_SETTINGS")
-  case $settings in "$root"/*) stop "keep the settings outside the repository: it is public" ;; esac
+  outside WS_RELEASE_SETTINGS
   set -a
   # shellcheck source=/dev/null
-  . "$settings"
+  . "$WS_RELEASE_SETTINGS"
   set +a
 fi
 
@@ -51,20 +55,21 @@ HELP
   ;;
 esac
 [ -z "$missing" ] || stop "not set:$missing"
-for name in WS_HUB_URL WS_WEB_APP_URL; do
-  [[ ${!name} =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ ]] || stop "$name has to be https:// and a host"
-done
+[[ $WS_HUB_URL =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ ]] || stop "WS_HUB_URL has to be https:// and a host"
+# The phones open links of a host, whatever its port.
+[[ $WS_WEB_APP_URL =~ ^https://[a-z0-9.-]+$ ]] || stop "WS_WEB_APP_URL has to be https:// and a host, without a port"
 [[ $WS_APP_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "WS_APP_VERSION has to look like 1.0.0"
-[[ $WS_APP_BUILD =~ ^[1-9][0-9]*$ ]] || stop "WS_APP_BUILD has to be a whole number from 1"
+[[ $WS_APP_BUILD =~ ^[1-9][0-9]{0,9}$ && $WS_APP_BUILD -le 2100000000 ]] ||
+  stop "WS_APP_BUILD has to be a whole number from 1 to 2100000000"
 for name in WS_HUB_ROOT_KEY WS_ANDROID_KEYSTORE WS_APPLE_API_KEY; do
-  case " $needs " in *" $name "*) [[ ${!name} == /* && -f ${!name} ]] || stop "$name has to be the full path of a file" ;; esac
+  case " $needs " in *" $name "*) outside "$name" ;; esac
 done
 # The secret half has 65 bytes, and would be in every app.
 [ "$(wc -c <"$WS_HUB_ROOT_KEY")" -eq 2593 ] || stop "WS_HUB_ROOT_KEY is not a root.public of ws-rootkey"
 
 EXPO_PUBLIC_HUB_ROOT_KEY=$(base64 <"$WS_HUB_ROOT_KEY" | tr '+/' '-_' | tr -d '=\n')
 export EXPO_PUBLIC_HUB_ROOT_KEY EXPO_PUBLIC_HUB_URL=$WS_HUB_URL EXPO_NO_TELEMETRY=1 CI=1 LANG=en_US.UTF-8
-export WS_WEB_APP_URL WS_APP_VERSION WS_APP_BUILD
+export WS_WEB_APP_URL WS_APP_VERSION WS_APP_BUILD EXPO_PUBLIC_WEB_APP_URL=$WS_WEB_APP_URL
 
 cd "$root"
 name=whitespace-$WS_APP_VERSION-$WS_APP_BUILD-$(git rev-parse --short=12 HEAD)
@@ -72,15 +77,18 @@ name=whitespace-$WS_APP_VERSION-$WS_APP_BUILD-$(git rev-parse --short=12 HEAD)
 # Metro keeps its cache there, and does not know that an EXPO_PUBLIC_ value changed.
 TMPDIR=$(mktemp -d)
 export TMPDIR
-trap 'rm -rf "$TMPDIR"' EXIT
+# Prebuild rewrites two scripts of package.json.
+cp apps/mobile/package.json "$TMPDIR/package.json"
+finish() {
+  cp "$TMPDIR/package.json" "$root/apps/mobile/package.json"
+  rm -rf "$TMPDIR"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM
 
 prebuild() {
-  # It rewrites two scripts of package.json.
-  cp package.json "$TMPDIR/package.json"
-  local ended=0
-  pnpm exec expo prebuild --platform "$1" --clean --no-install || ended=$?
+  pnpm exec expo prebuild --platform "$1" --clean --no-install
   cp "$TMPDIR/package.json" package.json
-  return $ended
 }
 
 holds_hub() {

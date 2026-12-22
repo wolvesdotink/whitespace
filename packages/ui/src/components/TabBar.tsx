@@ -83,7 +83,7 @@ export type TabBarProps = {
   onSelect: (key: string) => void;
   /**
    * The name VoiceOver reads for a tab on iOS, already translated, such as
-   * "Home, tab, 1 of 5". `position` counts from 1. React Native gives the tab
+   * "Home, tab, 1 of 4". `position` counts from 1. React Native gives the tab
    * role no meaning on iOS, so tabs are buttons there and this name says what
    * the role would. Android and the web announce the role and use `label`.
    */
@@ -123,7 +123,7 @@ export type TabBarProps = {
  * its icon filled and the others show the line icon, so selection shows in
  * the shape and not in colour alone. Nothing else marks it.
  *
- * The bar shows icons only, so five destinations fit a 360 pt screen at any
+ * The bar shows icons only, so up to five destinations fit a 360 pt screen at any
  * text size and in any language. The names are on each tab for screen
  * readers.
  *
