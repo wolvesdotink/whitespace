@@ -247,6 +247,38 @@ async fn a_stranger_learns_nothing(pool: PgPool) {
     assert!(column(&others, "invitations", "id").is_empty());
 }
 
+/// An invitation counts only for its account and only in its project: its
+/// id gives nobody else its role, and an admin of another project cannot
+/// withdraw or read it.
+#[sqlx::test]
+async fn an_invitation_counts_for_one_account_in_one_project(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (alpha, beta) = (site.project_of(1).await, site.project_of(2).await);
+    let (bob, carol) = (site.person(3).await, site.person(4).await);
+    let path = site.invited(account(1), &alpha, bob, "admin").await;
+    let through_beta = path.replace(&alpha, &beta);
+    site.invited(account(1), &alpha, carol, "contributor").await;
+    site.invited(account(2), &beta, bob, "contributor").await;
+
+    for (label, who, path) in [
+        ("another invited person", carol, &path),
+        ("through the other project", bob, &through_beta),
+    ] {
+        let reply = site.ask("POST", who, &format!("{path}/accept")).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{label}");
+    }
+    site.ask("DELETE", account(2), &through_beta).await;
+    for (seed, project, invited) in [(1, &alpha, 2), (2, &beta, 1)] {
+        let open = format!("/{project}/invitations");
+        let reply = site.ask("GET", account(seed), &open).await;
+        assert_eq!(column(&reply, "invitations", "id").len(), invited);
+        let members = format!("/{project}/members");
+        let reply = site.ask("GET", account(seed), &members).await;
+        let accounts = column(&reply, "members", "account");
+        assert_eq!(accounts, [hex(account(seed).as_bytes())]);
+    }
+}
+
 #[sqlx::test]
 async fn members_read_the_members_and_admins_the_invitations(pool: PgPool) {
     let site = Site::start(pool).await;
