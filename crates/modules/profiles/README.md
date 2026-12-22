@@ -13,8 +13,37 @@ The crate docs (`cargo doc -p ws-profiles --open`) hold the full rules. This fil
 | `DELETE /profiles/me` | yes | 204, 400, 401, 404, 410 |
 | `GET /profiles/{handle}` | no | 200, 404 |
 | `GET /profiles/by-account/{account}` | no | 200, 400, 404 |
+| `GET /profiles/search` | no | 200, 400 |
 
-Rate limit classes of `ws-api`: `PUT` and `DELETE /profiles/me` are `profile_write`, limited per client before the signature is checked and per account after it verified, which slows each account that probes which handles are taken or held. `GET /profiles/me` is `account_read`. The two public lookups are `handle_lookup`, limited per client, which slows one address that walks the handle space but cannot stop probing spread across many addresses. Like the view limit in the plan, the limiter keeps its state in memory and never writes a client address to disk. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `PUT` and `DELETE /profiles/me` are `profile_write`, limited per client before the signature is checked and per account after it verified, which slows each account that probes which handles are taken or held. `GET /profiles/me` is `account_read`. The public lookups are `handle_lookup`, limited per client, which slows one address that walks the handle space but cannot stop probing spread across many addresses. The search is `profile_search`, a fifth of `handle_lookup`'s budget, because a search runs three statements and a common word sorts every match. Like the view limit in the plan, the limiter keeps its state in memory and never writes a client address to disk. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+
+### Search
+
+`GET /profiles/search?q=<query>&sort=<sort>&cursor=<cursor>&limit=<limit>`
+
+A profile matches when its handle starts with the query or every word of the query starts a word of the display name, without regard to case. The query is normalised to NFC, as the module normalises a display name, and split into words by Postgres's `simple` text search parser: a hyphenated word gives its parts and the whole, so `Jean-Luc` finds "Jean-Luc Picard" and not "Jean Luc"; `v2.0`, `foo.bar` and an email address stay one token; a display name of only emoji, or one that looks like a tag (`<foo>`), has no words and is found by its handle alone. A query of punctuation alone matches no name. Each word is lowercased without stemming. Case folding is what Postgres's `simple` configuration does: it lowercases with Unicode case folding but does not apply language-specific rules, so `STRASSE` does not find `Straße` and `ΌΡΟΣ` does not find `Όρος`. A lexeme of one character is left out of the name search; when no lexeme of two or more characters remains the name branch does not run (the handle branch still may). The query is 2 to 100 characters and at most 8 terms after Postgres splits it. A deleted account's profile is never in the results.
+
+**Parameters:**
+
+- `q` (required): the search query, percent-encoded, NFC-normalised.
+- `sort` (optional): `newest` (default) or `handle`.
+- `cursor` (optional): the cursor from a previous page.
+- `limit` (optional): 1 to 50, default 20.
+
+**How this is sorted:**
+
+- `newest`: newest profile first, by the time the profile was created.
+- `handle`: by handle, A to Z.
+
+**Codes:** `query_too_short` (the query has fewer than 2 characters), `malformed` (`q` above 100 characters, above 8 terms, holds a control character, is not valid text, or the query string has a parameter this endpoint does not take, one twice, or `q` is missing), `invalid_sort`, `invalid_cursor`, `invalid_limit`.
+
+**What the query runs on:** The query is a UNION of two branches so each can use its own index. The handle-prefix branch uses `^@` (starts-with) on a btree index with `text_pattern_ops`; it is skipped when the query holds a character outside the handle alphabet. The display-name branch uses a GIN expression index on `to_tsvector('simple', display_name)`, queried with a tsquery built from the same parser, with each lexeme quoted by `quote_literal` so no character in a lexeme is read as tsquery syntax. The search statements are planned per call so that the planner sees the actual parameter values. The newest sort uses an index on `(created_at DESC, account DESC)`. The handle sort uses the unique index on `handle`. `CREATE INDEX` takes a `SHARE` lock: reads go on, writes wait while the three indexes build.
+
+**What the request log holds:** The hub logs only the route template `/profiles/search`, not the concrete path or query string. See `bins/ws-api/src/middleware.rs`, `request_span` and `logged_path`.
+
+**Walking the profiles:** A search lets one address page through the matching profiles, 50 per request at 10 requests a second (the `profile_search` class, 600/60). With 50 per page and 10 pages a second one address reads 500 profiles a second. The rate limit bounds the requests per second, not how many profiles a request returns. A person rarely pages past the first few pages, so a low default (20) keeps most pages small.
+
+**Known limits:** A word that a tenth of 10,000 profiles hold sorts 1,000 rows a page (0.3 ms); a two-letter handle prefix in the order `newest` read 742 buffers (1.4 ms) on its first page. In the order `handle`, a handle prefix reads the unique index of handles in its order and filters it, because under the database's collation that index cannot seek to a prefix and the pattern index cannot give the order: a two-letter prefix that 500 of 10,000 handles share read 9,500 rows that did not match (about 3,000 buffers, 1.7 ms) on its first page, in proportion to the table. A query that matches many profiles in the name branch is sorted before the LIMIT, so its cost grows with the number of matches. A one-character name cannot find itself because the minimum query length is 2.
 
 The account of a signed route is the one that signed it. No body or path names it, and a body with members other than `handle`, `display_name` and `bio` is refused.
 
@@ -52,7 +81,7 @@ A write for an account that was deleted answers 410 `account_deleted`. Every rea
   A refused character answers `invalid_characters`. `src/fields.rs` gives the sources of each context.
 - **Grapheme clusters** may hold at most 16 code points each, so one "character" cannot stack hundreds of marks. The longest emoji sequences have 10.
 - **Times.** `created_at` and `updated_at`. No avatar yet: it arrives with hosted storage as a new nullable column and a new member of the views.
-- **No counts.** No table, type, event or response of this module has a follower, following, like or post count. `tests/no_counts.rs` checks every name, and the SQL in the source for count aggregates and count-like names, with or without `AS`. The scan reads tokens and skips SQL comments and string constants. It does not parse SQL, so a count under another name, such as `sum(1)` with a neutral alias, is for review to catch. A count whose result never leaves the module needs an `internal count:` comment with the reason, and an entry in the test's allowed list, which is empty today.
+- **No counts.** No table, type, event or response of this module has a follower, following, like or post count. `tests/no_counts.rs` checks every name, and the SQL in the source for count aggregates and count-like names, with or without `AS`. The scan reads tokens and skips SQL comments and string constants. It does not parse SQL, so a count under another name, such as `sum(1)` with a neutral alias, is for review to catch. A count whose result never leaves the module needs an `internal count:` comment with the reason, and an entry in the test's allowed list. It holds one today: the search counts the lexemes of a query to bound them.
 
 ## Decisions
 
@@ -71,6 +100,10 @@ A write for an account that was deleted answers 410 `account_deleted`. Every rea
 | Body limit | 96 KiB, above the largest valid profile with every character written as a `\u` escape | The server's 1 MiB: a profile never needs that much |
 | Time | One module clock, the larger of the system time and the largest value stored. A write locks the clock row last, samples the system time only then, and uses that one reading for every decision and for its answer. A read uses the larger of the system time and the stored value and stores nothing. So if `GET /profiles/me` sees a system time past the end of a hold or the change limit that no write has stored, and the system clock then goes back, the next `GET` can show the hold or the limit again, and a `PUT` can refuse the change. The cleanup of ended holds uses the stored value from before the write samples its own reading, so a hold that ends in between stays until a later write | The raw system time: if it went back, recorded times would go back too. A sample taken before waiting for a lock: a hold could end during the wait and the write would not see it |
 | Public view | Account, handle, display name, bio, `created_at` | Also `updated_at`: it would show anyone when a person last edited their profile |
+| Search minimum query length | 2 characters. A single character matches too many profiles for a useful answer. CJK and other scripts whose words are one character need 2, so a one-character name cannot find itself; this is a known limit | 1: one ASCII letter matches most profiles. 3: excludes two-letter names and handles common in some scripts |
+| The search trait | Deferred to the second implementation. This step is one SQL query in the store, and a trait around one implementation adds a type, a constructor and a test without a second user | Adding `SearchIndex` now: the plan names it, but "Smallest change" says to add an abstraction with its second implementation, not before |
+| Search rate limit class | `profile_search` (600/60, a fifth of `handle_lookup`), because a search runs three statements and a common word sorts every match | Sharing `handle_lookup`: search would use up the budget of sign-in's handle lookup and would allow fifty searches a second |
+| Search unsigned | The route is unsigned, like the two public lookups. The hub does not learn who searched. No search history, no popular searches | Signed: a search needs no account, and signing it would let the hub link a person to their queries |
 
 ## Concurrency
 
@@ -113,4 +146,5 @@ The module adds the section `profiles` to the account export of the identity mod
 
 ## Not here yet
 
-- Avatars, following, search, verification and blocking.
+- Avatars, following, verification and blocking.
+- Search does not yet match inside a bio, transliterate across scripts, suggest while typing, or use a search engine beside Postgres. Search of posts, topics, places, organisations and projects is in later modules. The `SearchIndex` trait comes with the second search implementation.

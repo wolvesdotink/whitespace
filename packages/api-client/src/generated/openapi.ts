@@ -1441,6 +1441,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/profiles/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search profiles by handle or display name.
+         * @description A profile matches when its handle starts with the query or every word
+         *     of the query starts a word of the display name, without regard to
+         *     case. The query is 2 to 100 characters and at most 8 terms. A
+         *     deleted account's profile is never in the results.
+         *
+         *     The route is unsigned: the hub does not learn who searched. It writes
+         *     nothing: no search history, no count. The request log records only
+         *     the route template `/profiles/search`, not the query string.
+         */
+        get: operations["search_profiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/profiles/{handle}": {
         parameters: {
             query?: never;
@@ -1519,7 +1546,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Whether you block an account.
+         * @description The answer says only whether the caller blocks the account, never
+         *     whether the account blocks anyone, or whether an account has the id.
+         */
+        get: operations["get_block"];
         /**
          * Block an account.
          * @description The caller blocks the account in the path. From then on neither
@@ -4047,6 +4079,18 @@ export interface components {
          *     decapsulation key.
          */
         SealedExportBytes: string;
+        /** @description A page of search results. */
+        SearchPage: {
+            /**
+             * @description The cursor of the next page, or null on the last page. Treat it as
+             *     opaque.
+             */
+            next_cursor?: string | null;
+            /** @description The profiles that match, in the requested order. */
+            profiles: components["schemas"]["ProfileView"][];
+            /** @description How the results are sorted, as a sentence a person can read. */
+            rule: string;
+        };
         /**
          * @description What a staff action did: the closed set of action names of the staff
          *     log. A module that logs a new kind of action adds it here.
@@ -8426,6 +8470,57 @@ export interface operations {
             };
         };
     };
+    search_profiles: {
+        parameters: {
+            query: {
+                /** @description The search query, 2 to 100 characters, at most 8 terms. */
+                q: string;
+                /** @description The sort order: `newest` (default) or `handle`. */
+                sort?: string;
+                /** @description The cursor of the next page, from a previous answer. */
+                cursor?: string;
+                /** @description How many profiles per page, 1 to 50, default 20. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matching profiles. */
+            200: {
+                headers: {
+                    /** @description `public, no-cache` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchPage"];
+                };
+            };
+            /** @description `query_too_short`: the query has fewer than 2 characters. `malformed`: `q` is above 100 characters, above 8 terms, holds a control character, is not valid text, or the query string has a parameter this endpoint does not take, one twice, or `q` is missing. `invalid_sort`: the sort parameter is not `newest` or `handle`. `invalid_cursor`: the cursor does not parse or belongs to another sort. `invalid_limit`: limit is not a whole number from 1 to 50. */
+            400: {
+                headers: {
+                    /** @description `public, max-age=60` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_search`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     by_handle: {
         parameters: {
             query?: never;
@@ -8533,6 +8628,74 @@ export interface operations {
                 };
             };
             /** @description `invalid_cursor`: the cursor is malformed, or it is a cursor of another list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. No route of this module takes one. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_block: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the caller blocks the account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockView"];
+                };
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;

@@ -41,11 +41,22 @@ pub enum Code {
     ProfileNotFound,
     /// `account_deleted`: the hub deleted the caller's account.
     AccountDeleted,
+    /// `query_too_short`: the search query has fewer than 2 characters.
+    QueryTooShort,
+    /// `invalid_cursor`: the cursor does not parse or belongs to another
+    /// list.
+    InvalidCursor,
+    /// `invalid_sort`: the sort parameter is not one of the accepted
+    /// values.
+    InvalidSort,
+    /// `invalid_limit`: the limit parameter is not a whole number in
+    /// the accepted range.
+    InvalidLimit,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 17] = [
         Self::Malformed,
         Self::TooShort,
         Self::TooLong,
@@ -59,6 +70,10 @@ impl Code {
         Self::HandleChangeTooSoon,
         Self::ProfileNotFound,
         Self::AccountDeleted,
+        Self::QueryTooShort,
+        Self::InvalidCursor,
+        Self::InvalidSort,
+        Self::InvalidLimit,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -77,6 +92,10 @@ impl Code {
             Self::HandleChangeTooSoon => "handle_change_too_soon",
             Self::ProfileNotFound => "profile_not_found",
             Self::AccountDeleted => "account_deleted",
+            Self::QueryTooShort => "query_too_short",
+            Self::InvalidCursor => "invalid_cursor",
+            Self::InvalidSort => "invalid_sort",
+            Self::InvalidLimit => "invalid_limit",
         }
     }
 
@@ -101,6 +120,9 @@ impl Code {
             }
             Self::ProfileNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
+            Self::QueryTooShort | Self::InvalidCursor | Self::InvalidSort | Self::InvalidLimit => {
+                StatusCode::BAD_REQUEST
+            }
         }
     }
 }

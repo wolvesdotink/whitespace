@@ -327,6 +327,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `account_deletion` | `POST` and `GET /identity/accounts/{account}/deletion` | 6000/60 | | The deletion is signed by the root key in the body and the status is not signed. Neither spends an account budget, so no budget can delay a deletion. 100 a second per address lets a thousand apps of one shared address poll the status every 10 seconds |
 | `account_export` | `POST /identity/accounts/{account}/export` | 6000/60 | 3/3600 | An export reads every record of the account. The four export slots and one export per account bound how many run at once, not how often one account starts one; three an hour leave room for a retry after a broken download. An export over budget is refused after its signature check and before it takes its own pool connection or a slot. Only an export that holds its slot counts, so 409 `export_in_progress`, 429 `export_busy` and 503 cost nothing |
 | `handle_lookup` | `GET /profiles/{handle}`, `GET /profiles/by-account/{account}` | 3000/60 | | 50 a second per address serves the users of a carrier address opening profiles, and slows one address that walks the handle space. It cannot stop probing spread across many addresses |
+| `profile_search` | `GET /profiles/search` | 600/60 | | A search runs three statements and a common word sorts every match, so it costs more than a single handle lookup. 10 a second per address is enough for a person searching and stops one address from sorting the table faster |
 | `profile_write` | `PUT` and `DELETE /profiles/me` | 6000/60 | 10/600 | A 409 tells whether a handle is taken or held, so writes are probes. 10 tries per account, then one a minute, is enough to pick a handle. Many accounts can still probe together |
 | `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/withheld/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /notifications/mine` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
 | `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`, `PUT` and `DELETE /social/blocks/{account}` | 6000/60 | 60/600 | Follows and blocks change the graph and publish events inside the hub. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
@@ -467,6 +468,7 @@ The profiles module in `crates/modules/profiles` keeps the public face of an acc
 | `DELETE /profiles/me` | yes | Deletes the caller's profile and holds its handle |
 | `GET /profiles/{handle}` | no | Returns a profile by handle, in any case |
 | `GET /profiles/by-account/{account}` | no | Returns a profile by account id |
+| `GET /profiles/search` | no | Searches profiles by handle prefix or display name word prefix |
 
 A handle is ASCII: `a` to `z`, digits, `_` and `.`, 3 to 30 characters. When an account changes its handle or deletes its profile, the old handle stays held for that account for 30 days, and a handle changes at most once per 14 days. A public lookup of a held handle answers 404, exactly like a handle never used. A profile has no counts of any kind. Errors are problem details with a `code` member and, for a field, a `pointer` member such as `/handle`. The module docs (`cargo doc -p ws-profiles --open`) and `crates/modules/profiles/README.md` give the rules and the reasons for each choice.
 
@@ -485,6 +487,7 @@ The social module in `crates/modules/social` keeps the follow graph, blocks and 
 | `GET /social/me` | The caller's following and follower counts |
 | `PUT /social/blocks/{account}` | The caller blocks the account. Ends both follows. Idempotent |
 | `DELETE /social/blocks/{account}` | The caller lifts the block. Idempotent |
+| `GET /social/blocks/{account}` | Whether the caller blocks the account |
 | `GET /social/blocks` | The accounts the caller blocks, newest block first, in pages |
 | `PUT /social/post-likes/{post_id}` | The caller likes the post. Idempotent |
 | `DELETE /social/post-likes/{post_id}` | The caller takes back its like. Idempotent |

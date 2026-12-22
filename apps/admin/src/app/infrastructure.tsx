@@ -1,9 +1,12 @@
 // The Infrastructure section: the project's servers as the operations
-// service answers `GET /ops/servers`, a reboot of a declared server through
+// service answers `GET /ops/servers`, the project's volumes as it answers
+// `GET /ops/volumes`, a reboot of a declared server through
 // `POST /ops/servers/{id}/reboot`, and how it ended through
-// `GET /ops/servers/{id}/reboot/{action_id}`. The answers live in the screen's
-// state alone and go with it; nothing reaches storage. Every string of the
-// answer is shown as text.
+// `GET /ops/servers/{id}/reboot/{action_id}`. The two lists are read apart:
+// a failure of one does not hide the other, and each failure says its
+// sentence in its own place. The answers live in the screen's state alone
+// and go with it; nothing reaches storage. Every string of the answer is
+// shown as text.
 
 import type { StaffOpsClient } from "@whitespace/crypto";
 import { Notice, Panel, PillButton, Text, useTheme, webElement } from "@whitespace/ui";
@@ -30,15 +33,21 @@ import {
   serverLines,
   statusWord,
 } from "../infra/servers";
+import { type OpsVolume, volumeLines, volumeStatusWord } from "../infra/volumes";
 import { plain } from "../moderation/words";
 import { Heading } from "../screens/Heading";
 import { readsMeAgain } from "../staff/refusal";
 import { sectionsFor } from "../staff/sections";
 
-type Read =
+type ServerRead =
   | { readonly kind: "loading" }
   | { readonly kind: "refused"; readonly refusal: InfraRefusal; readonly retryAt: number | null }
   | { readonly kind: "ready"; readonly servers: readonly OpsServer[] };
+
+type VolumeRead =
+  | { readonly kind: "loading" }
+  | { readonly kind: "refused"; readonly refusal: InfraRefusal; readonly retryAt: number | null }
+  | { readonly kind: "ready"; readonly volumes: readonly OpsVolume[] };
 
 /** The Infrastructure section, for a member whose permissions include `operate_infrastructure`. */
 export default function Infrastructure() {
@@ -56,70 +65,130 @@ export default function Infrastructure() {
       ) : step.ops === null ? (
         <Text>{t("infra.no_service")}</Text>
       ) : (
-        <Servers ops={step.ops} />
+        <Lists ops={step.ops} />
       )}
     </>
   );
 }
 
 /**
- * One read when the section opens and one for each "Read again", never on
- * a timer. The button stays where it is and usable in every state, so
- * focus stays on it, and a press while a read is out does nothing.
+ * One read of each list when the section opens and one for each "Read
+ * again", never on a timer. The button stays where it is and usable in
+ * every state, so focus stays on it, and a press while a read is out does
+ * nothing. The two reads are apart: a failure of one does not hide the other.
  */
-function Servers({ ops }: { ops: StaffOpsClient }) {
+function Lists({ ops }: { ops: StaffOpsClient }) {
   const t = useText();
-  const intl = useIntl();
-  const theme = useTheme();
   const { announce, readMe } = useDevice();
-  const [read, setRead] = useState<Read>({ kind: "loading" });
+  const [serverRead, setServerRead] = useState<ServerRead>({ kind: "loading" });
+  const [volumeRead, setVolumeRead] = useState<VolumeRead>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
-  const reading = useRef(false);
-  // What the page knows of each server's accepted reboot in this visit, by
-  // server id. It outlives a read of the list, so a repeat reads as one.
+  const readingServers = useRef(false);
+  const readingVolumes = useRef(false);
   const held = useRef(new Map<number, Held>());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` starts a new read.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` starts new reads.
   useEffect(() => {
     const abort = new AbortController();
-    reading.current = true;
-    setRead({ kind: "loading" });
+    readingServers.current = true;
+    readingVolumes.current = true;
+    const serverOk = { current: false };
+    const volumeOk = { current: false };
+    setServerRead({ kind: "loading" });
+    setVolumeRead({ kind: "loading" });
+    // Both lists can meet the same refusal: one read of the staff member is enough.
+    let meRead = false;
+    const readMeOnce = () => {
+      if (meRead) return;
+      meRead = true;
+      void readMe();
+    };
+    const announceSettled = () => {
+      if (readingServers.current || readingVolumes.current || attempt === 0) return;
+      if (serverOk.current && volumeOk.current) announce("infra.read_again");
+      else if (serverOk.current) announce("infra.servers_read_again");
+      else if (volumeOk.current) announce("infra.volumes_read_again");
+    };
     void ops.servers(abort.signal).then((answer) => {
       if (abort.signal.aborted) return;
-      reading.current = false;
+      readingServers.current = false;
       if (answer.ok) {
-        setRead({ kind: "ready", servers: answer.data.servers });
-        if (attempt > 0) announce("infra.read_again");
-        return;
+        setServerRead({ kind: "ready", servers: answer.data.servers });
+        serverOk.current = true;
+      } else {
+        const refusal = infraRefusalOf(answer.error);
+        setServerRead({ kind: "refused", refusal, retryAt: retryAt(answer.error) });
+        if (readsMeAgain(refusal)) readMeOnce();
       }
-      const refusal = infraRefusalOf(answer.error);
-      setRead({ kind: "refused", refusal, retryAt: retryAt(answer.error) });
-      if (readsMeAgain(refusal)) void readMe();
+      announceSettled();
+    });
+    void ops.volumes(abort.signal).then((answer) => {
+      if (abort.signal.aborted) return;
+      readingVolumes.current = false;
+      if (answer.ok) {
+        setVolumeRead({ kind: "ready", volumes: answer.data.volumes });
+        volumeOk.current = true;
+      } else {
+        const refusal = infraRefusalOf(answer.error);
+        setVolumeRead({ kind: "refused", refusal, retryAt: retryAt(answer.error) });
+        if (readsMeAgain(refusal)) readMeOnce();
+      }
+      announceSettled();
     });
     return () => abort.abort();
   }, [ops, attempt]);
 
   const again = () => {
-    if (!reading.current) setAttempt(attempt + 1);
+    if (!readingServers.current && !readingVolumes.current) setAttempt(attempt + 1);
   };
+
+  const servers = serverRead.kind === "ready" ? serverRead.servers : null;
+
   return (
     <>
       <Text>{t("infra.age")}</Text>
       <View style={{ alignItems: "flex-start" }}>
         <PillButton label={t("infra.read")} onPress={again} />
       </View>
-      {read.kind === "loading" && <Text>{t("loading")}</Text>}
-      {read.kind === "refused" && (
-        <View style={{ gap: theme.space.sm }}>
-          <Notice text={t(read.refusal)} />
-          {read.retryAt !== null && (
-            <Text>
-              {t("infra.retry_at", {
-                time: intl.formatTime(read.retryAt, { timeStyle: "medium" }),
-              })}
-            </Text>
-          )}
-        </View>
+      <ServerList read={serverRead} ops={ops} held={held} />
+      <VolumeList read={volumeRead} servers={servers} />
+    </>
+  );
+}
+
+function RefusalBlock({ refusal, at }: { refusal: InfraRefusal; at: number | null }) {
+  const t = useText();
+  const intl = useIntl();
+  const theme = useTheme();
+  return (
+    <View style={{ gap: theme.space.sm }}>
+      <Notice text={t(refusal)} />
+      {at !== null && (
+        <Text>
+          {t("infra.retry_at", {
+            time: intl.formatTime(at, { timeStyle: "medium" }),
+          })}
+        </Text>
       )}
+    </View>
+  );
+}
+
+function ServerList({
+  read,
+  ops,
+  held,
+}: {
+  read: ServerRead;
+  ops: StaffOpsClient;
+  held: React.RefObject<Map<number, Held>>;
+}) {
+  const t = useText();
+  const intl = useIntl();
+  const theme = useTheme();
+  return (
+    <>
+      {read.kind === "loading" && <Text>{t("loading")}</Text>}
+      {read.kind === "refused" && <RefusalBlock refusal={read.refusal} at={read.retryAt} />}
       {read.kind === "ready" && read.servers.length === 0 && <Text>{t("infra.empty")}</Text>}
       {read.kind === "ready" && read.servers.length > 0 && (
         <Panel>
@@ -140,6 +209,41 @@ function Servers({ ops }: { ops: StaffOpsClient }) {
                 ) : (
                   <Text tone="muted">{t("infra.reboot.undeclared")}</Text>
                 )}
+              </View>
+            ))}
+          </View>
+        </Panel>
+      )}
+    </>
+  );
+}
+
+function VolumeList({ read, servers }: { read: VolumeRead; servers: readonly OpsServer[] | null }) {
+  const t = useText();
+  const intl = useIntl();
+  const theme = useTheme();
+  return (
+    <>
+      <Text variant="title" level={2}>
+        {t("infra.vol_title")}
+      </Text>
+      {read.kind === "loading" && <Text>{t("loading")}</Text>}
+      {read.kind === "refused" && <RefusalBlock refusal={read.refusal} at={read.retryAt} />}
+      {read.kind === "ready" && read.volumes.length === 0 && <Text>{t("infra.vol_empty")}</Text>}
+      {read.kind === "ready" && read.volumes.length > 0 && (
+        <Panel>
+          <View role="list" testID="volumes" style={{ gap: theme.space.lg }}>
+            {read.volumes.map((volume) => (
+              <View key={volume.id} role="listitem" testID="volume">
+                <Text variant="label" level={3}>
+                  {plain(volume.name)}
+                </Text>
+                <Text>{t("infra.status", { status: t(volumeStatusWord(volume.status)) })}</Text>
+                {volumeLines(intl, volume, servers).map((line) => (
+                  <Text key={line} tone="muted">
+                    {line}
+                  </Text>
+                ))}
               </View>
             ))}
           </View>

@@ -5442,6 +5442,105 @@
         "x-whitespace-limit-class": "profile_write"
       }
     },
+    "/profiles/search": {
+      "get": {
+        "tags": [
+          "profiles"
+        ],
+        "summary": "Search profiles by handle or display name.",
+        "description": "A profile matches when its handle starts with the query or every word\nof the query starts a word of the display name, without regard to\ncase. The query is 2 to 100 characters and at most 8 terms. A\ndeleted account's profile is never in the results.\n\nThe route is unsigned: the hub does not learn who searched. It writes\nnothing: no search history, no count. The request log records only\nthe route template `/profiles/search`, not the query string.",
+        "operationId": "search_profiles",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The search query, 2 to 100 characters, at most 8 terms.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "The sort order: `newest` (default) or `handle`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The cursor of the next page, from a previous answer.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many profiles per page, 1 to 50, default 20.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The matching profiles.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, no-cache`"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`query_too_short`: the query has fewer than 2 characters. `malformed`: `q` is above 100 characters, above 8 terms, holds a control character, is not valid text, or the query string has a parameter this endpoint does not take, one twice, or `q` is missing. `invalid_sort`: the sort parameter is not `newest` or `handle`. `invalid_cursor`: the cursor does not parse or belongs to another sort. `invalid_limit`: limit is not a whole number from 1 to 50.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=60`"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_search`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "profile_search"
+      }
+    },
     "/profiles/{handle}": {
       "get": {
         "tags": [
@@ -5657,6 +5756,93 @@
       }
     },
     "/social/blocks/{account}": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Whether you block an account.",
+        "description": "The answer says only whether the caller blocks the account, never\nwhether the account blocks anyone, or whether an account has the id.",
+        "operationId": "get_block",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether the caller blocks the account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
       "put": {
         "tags": [
           "social"
@@ -11342,6 +11528,34 @@
         "type": "string",
         "format": "binary",
         "description": "The body of a sealed export in the API description: bytes, not text.\nThe requesting device decrypts the sealed records with its\ndecapsulation key."
+      },
+      "SearchPage": {
+        "type": "object",
+        "description": "A page of search results.",
+        "required": [
+          "profiles",
+          "rule"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileView"
+            },
+            "description": "The profiles that match, in the requested order."
+          },
+          "rule": {
+            "type": "string",
+            "description": "How the results are sorted, as a sentence a person can read."
+          }
+        }
       },
       "StaffAction": {
         "type": "string",
