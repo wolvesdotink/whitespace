@@ -105,6 +105,8 @@ export type Problem =
   | { readonly kind: "unknown_account" }
   /** The account already follows as many accounts as the hub allows (409 `following_limit_reached`). */
   | { readonly kind: "following_limit" }
+  /** The account already blocks as many accounts as the hub allows (409 `block_limit_reached`). */
+  | { readonly kind: "block_limit" }
   /**
    * The hub deleted a post with this id (409 `post_deleted`): it was
    * published once and never is again.
@@ -332,6 +334,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (error.status === 409 && code === "following_limit_reached") {
         return { kind: "following_limit" };
       }
+      if (error.status === 409 && code === "block_limit_reached") {
+        return { kind: "block_limit" };
+      }
       if (
         context === "creation" &&
         FINAL_CREATION_REFUSALS.some((r) => r.status === error.status && r.code === code)
@@ -442,6 +447,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.unknownAccount" };
     case "following_limit":
       return { id: "problem.followingLimit" };
+    case "block_limit":
+      return { id: "problem.blockLimit" };
     case "post_deleted":
       return { id: "problem.postDeleted" };
     case "post_gone":

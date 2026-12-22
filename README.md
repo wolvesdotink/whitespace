@@ -332,7 +332,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `handle_lookup` | `GET /profiles/{handle}`, `GET /profiles/by-account/{account}` | 3000/60 | | 50 a second per address serves the users of a carrier address opening profiles, and slows one address that walks the handle space. It cannot stop probing spread across many addresses |
 | `profile_search` | `GET /profiles/search` | 600/60 | | A search runs three statements and a common word sorts every match, so it costs more than a single handle lookup. 10 a second per address is enough for a person searching and stops one address from sorting the table faster |
 | `profile_write` | `PUT` and `DELETE /profiles/me` | 6000/60 | 10/600 | A 409 tells whether a handle is taken or held, so writes are probes. 10 tries per account, then one a minute, is enough to pick a handle. Many accounts can still probe together |
-| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/withheld/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /notifications/mine`, `GET /organisations/{id}`, `GET /organisations` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
+| `account_read` | `GET /profiles/me`, the `GET` routes of `/social`, `GET /identity/accounts/{account}/keys`, `GET /media/manifests/{manifest_id}`, `GET /costs/usage`, `GET /comments/{comment_id}`, `GET /comments/withheld/{comment_id}`, `GET /comments/mine`, `GET /comments/by-post/{post_id}/hidden`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /notifications/mine`, `GET /organisations/{id}`, `GET /organisations`, `GET /projects/{id}`, `GET /projects` | 6000/60 | 120/60 | Cheap reads of one's own records that the app makes as screens open, two a second per account |
 | `follow` | `PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`, `PUT` and `DELETE /social/blocks/{account}` | 6000/60 | 60/600 | Follows and blocks change the graph and publish events inside the hub. 60, then one every 10 seconds, covers following friends after sign-up and stops follow spam from one account |
 | `like` | `PUT` and `DELETE /social/post-likes/{post_id}` | 6000/60 | 120/600 | A like writes two rows and sends no event. 120, then one every 5 seconds, covers liking while scrolling a feed, whose pages come at most one a second, and bounds the rows one account adds |
 | `post_write` | `PUT` and `DELETE /posts/{post_id}`, `PUT` and `DELETE /stories/{story_id}` | 6000/60 | 30/600 | Each publication verifies a signature and is signed by the hub media key. 30, then one every 20 seconds per account |
@@ -347,6 +347,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `staff` | every `GET`, `POST`, `PUT` and `DELETE /staff/...`, `GET /moderation/cases`, `GET /moderation/cases/{case_id}`, `GET /moderation/cases/{case_id}/comment`, `POST /moderation/cases/{case_id}/decision`, `GET /moderation/complaints`, `POST /moderation/complaints/{complaint_id}/decision`, `POST /costs/entries` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
 | `report` | `POST /moderation/reports`, `POST /moderation/complaints` | 6000/60 | 10/3600 | Each report or complaint is a row a moderator reads. A person reports a few posts a day at most; 10, then one every 6 minutes per account, leaves room for a bad day and stops one account from flooding the queue. A repeated report of the same post spends the budget too |
 | `organisation_write` | `POST /organisations` | 6000/60 | 10/600 | Creating an organisation inserts rows and locks the caller's standing. 10, then one a minute, is enough for anyone and bounds the rows one account adds. A class of its own so creating organisations does not stop the person from editing their profile |
+| `project_write` | `POST /projects` | 6000/60 | 10/600 | Creating a project inserts rows and locks the caller's standing, the same cost as creating an organisation. A class of its own so creating projects does not stop the person from creating organisations |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
 
@@ -628,6 +629,18 @@ The organisations module in `crates/modules/organisations` keeps organisations a
 | `GET /organisations` | yes | The organisations the caller is a member of, newest membership first, in pages |
 
 A member sees the organisations it belongs to. For anyone else, and for an id that does not exist, the same 404, so the route tells nobody whether an organisation exists. No count of members anywhere. An account creates no organisation while it owns 10 or more; a promotion can take it above. Roles are stored as integers; adding a role needs a migration that widens the `CHECK` on `role`. Only `owner` is written today. When an account is deleted, its memberships go; if the last owner leaves and no admin exists, the organisation closes. `crates/modules/organisations/README.md` lists each decision and why.
+
+## Projects
+
+The projects module in `crates/modules/projects` keeps projects and their members, in the Postgres schema `projects`. A project is work that people and organisations do together. A new project is private: only its members see its page, its members and its posts.
+
+| Route | Signed | Does |
+|---|---|---|
+| `POST /projects` | yes | The caller creates a project with a name and description, and becomes its owner. A retry with the same creation key returns the existing one |
+| `GET /projects/{id}` | yes | One project the caller is a member of |
+| `GET /projects` | yes | The projects the caller is a member of, newest membership first, in pages |
+
+A member sees the projects it belongs to. For anyone else, and for an id that does not exist, the same 404, so the route tells nobody whether a project exists. No count of members anywhere. An account creates no project while it owns 25 or more. Roles are stored as integers: 0 = contributor, 1 = admin, 2 = owner. Only `owner` is written today. One owner per project, enforced by a partial unique index. When an account is deleted, its memberships go; today the owner is the only member, so the project goes with it. `crates/modules/projects/README.md` lists each decision and why.
 
 ## Key directory
 
