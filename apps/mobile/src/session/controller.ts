@@ -44,6 +44,7 @@ import type {
 } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
+import type { Device } from "../devices/devices";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
@@ -55,6 +56,7 @@ import {
   preparePhoto,
 } from "../photos/prepare";
 import { type ProjectsApi, projectsApi } from "../projects/api";
+import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { OpenedStorage } from "../stories/opened";
 import {
   checkBundle,
@@ -63,6 +65,7 @@ import {
   exportFileName,
 } from "./accountExport";
 import type { HubConfig } from "./config";
+import type { AccountValue } from "./deviceValue";
 import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
 import {
   isCommentTextCode,
@@ -173,6 +176,8 @@ export type ReportsPage = {
   readonly commentReports: readonly OwnReport[];
   /** The reports of stories on the same page, newest first, each with `story_id`. */
   readonly storyReports: readonly OwnReport[];
+  /** The reports of profiles on the same page, newest first, each with `account`. */
+  readonly profileReports: readonly OwnReport[];
   readonly nextCursor: string | null;
 };
 
@@ -681,6 +686,21 @@ export interface AccountApi {
   /** The highest notification id this device showed the account (`notifications/seen.ts`). */
   seenStorage(): SeenStorage;
   /**
+   * The account's device keys as the hub lists them, which nothing signs:
+   * this device's, then those that act, then those that ended, newest first.
+   */
+  readDevices(): Promise<Outcome<readonly Device[]>>;
+  /** The keys whose sign-in the person dismissed on this device (`devices/devices.ts`). */
+  dismissedStorage(): AccountValue<readonly string[]>;
+  /** What the hub can wake, and whether it wakes this device. */
+  readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
+  /** Registers a browser's `endpoint` for this device. `false`: the hub takes none of that service. */
+  registerPush(endpoint: string): Promise<Outcome<boolean>>;
+  removePush(): Promise<Outcome<null>>;
+  /** What the person chose about pushes on this device (`push/push.ts`). */
+  pushChoice(): AccountValue<string>;
+  readonly push: PushPlatform;
+  /**
    * Picking photos and writing their copies, where the platform can: the
    * web build. The native builds have neither yet, and offer text alone.
    */
@@ -870,8 +890,8 @@ export class SessionController {
 
   #set(state: SessionState): void {
     const before = this.#state;
-    // The opened stories and the remembered notification id go when this
-    // tab's session ends, however it ends: by its own sign-out or deletion,
+    // What this device remembers of the account goes when this tab's session
+    // ends, however it ends: by its own sign-out or deletion,
     // or by another tab's, which this tab hears of later and may have
     // written after. From here on `live` is
     // false for the session, so nothing writes them back.
@@ -879,11 +899,27 @@ export class SessionController {
       before.status === "signed_in" &&
       !(state.status === "signed_in" && state.record === before.record)
     ) {
-      this.#ready?.opened.clear(before.account);
-      this.#ready?.seen.clear(before.account);
+      this.#forget(before.account);
+    }
+    // However the account left, no push to this browser has a reader any
+    // more. The hub ends its own part with the sign-out or the deletion.
+    if (before.status !== state.status && ["none", "signed_out"].includes(state.status)) {
+      this.#ready?.push?.end().catch(() => {});
     }
     this.#state = state;
     for (const listener of this.#listeners) listener();
+  }
+
+  /**
+   * Erases what this device remembers of an account that leaves it: every
+   * value kept beside the record but the onboarding progress, which can
+   * hold why the account left.
+   */
+  #forget(account: string): void {
+    this.#ready?.opened.clear(account);
+    this.#ready?.seen.clear(account);
+    this.#ready?.dismissed.clear(account);
+    this.#ready?.pushChoice.clear(account);
   }
 
   /** Loads the client core and reads the stored record. Safe to call more than once. */
@@ -1148,10 +1184,13 @@ export class SessionController {
           if (removed) {
             await forgetViewerState(env.store);
             // A record whose header still reads names its account. Of one
-            // that does not read, the step stays; it names an account no
-            // record holds, so nothing reads it again.
+            // that does not read, the step and the other values stay; they
+            // name an account no record holds, so nothing reads them again.
             const account = (await recordIn(env.core, snapshot))?.account;
-            if (account !== undefined) env.progress.clear(account);
+            if (account !== undefined) {
+              env.progress.clear(account);
+              this.#forget(account);
+            }
           }
         }
         await this.#settle({ resumePending: false });
@@ -1947,6 +1986,14 @@ export class SessionController {
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
     const verifyOthers = (page: PostPage, list: string | null) =>
       this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, lookupOf);
+    /**
+     * A value of this device that a session which ended no longer writes,
+     * so a late write cannot bring back what its end erased (`#set`).
+     */
+    const whileLive = <T>(stored: AccountValue<T>): AccountValue<T> => ({
+      read: stored.read,
+      write: (value) => live() && stored.write(value),
+    });
     const api: AccountApi = {
       organisations: organisationsApi(hub),
       projects: projectsApi(hub),
@@ -2012,14 +2059,16 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const { reports, comment_reports, story_reports, next_cursor } = answer.data;
+        const { reports, comment_reports, story_reports, profile_reports, next_cursor } =
+          answer.data;
         return {
           ok: true,
           value: {
             reports,
             commentReports: comment_reports,
-            // As for the statements about stories.
+            // As for the statements about stories and profiles.
             storyReports: story_reports ?? [],
+            profileReports: profile_reports ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2051,10 +2100,14 @@ export class SessionController {
       reportPost: async (report) => {
         // Comment and story ids have the form of a post id (moderation protocol section 1).
         const story = report.story_id ?? null;
+        const profile = report.account ?? null;
         if (story !== null && !isPostId(story)) {
           return { ok: false, problem: { kind: "story_gone" } };
         }
-        if (story === null && !isPostId(report.post_id ?? "")) {
+        if (profile !== null && !isAccountId(profile)) {
+          return { ok: false, problem: { kind: "profile_gone" } };
+        }
+        if (story === null && profile === null && !isPostId(report.post_id ?? "")) {
           return { ok: false, problem: { kind: "post_gone" } };
         }
         const comment = report.comment_id ?? null;
@@ -2605,19 +2658,51 @@ export class SessionController {
       pendingStore: () => new env.core.MemoryPendingStore(),
       openedStorage: () => {
         const stored = env.opened.of(account);
-        // A session that ended writes nothing, so a late open cannot bring
-        // back what its end erased (`#set`).
         return { read: stored.read, write: (ids) => live() && stored.write(ids) };
       },
-      seenStorage: () => {
-        const stored = env.seen.of(account);
-        return {
-          read: stored.read,
-          write: (id) => {
-            if (live()) stored.write(id);
-          },
-        };
+      seenStorage: () => whileLive(env.seen.of(account)),
+      readDevices: async () => {
+        const session = this.#session;
+        if (!live() || session === undefined) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
+        const own = env.core.toHex(session.deviceKeyId);
+        const answer = await hub.get("/identity/accounts/{account}/keys", { path: { account } });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        const devices = answer.data.devices.map(({ key_id, recorded_at, revocation: end }) => ({
+          id: key_id,
+          own: key_id === own,
+          signedInAt: recorded_at,
+          ended: end ? { at: end.recorded_at, signedOut: end.kind === "sign_out" } : null,
+        }));
+        const group = (device: Device) => (device.own ? 0 : device.ended === null ? 1 : 2);
+        devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
+        return { ok: true, value: devices };
       },
+      dismissedStorage: () => whileLive(env.dismissed.of(account)),
+      readPush: async () => {
+        const answer = await hub.get("/notifications/push");
+        return answer.ok
+          ? { ok: true, value: answer.data }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      registerPush: async (endpoint) => {
+        const answer = await hub.put("/notifications/push", { body: { kind: "web", endpoint } });
+        if (answer.ok) return { ok: true, value: true };
+        const error = answer.error;
+        return error.kind === "problem" &&
+          (error.is("push_address_refused") || error.is("push_kind_unavailable"))
+          ? { ok: true, value: false }
+          : { ok: false, problem: problemOf(error, "signed") };
+      },
+      removePush: async () => {
+        const answer = await hub.delete("/notifications/push");
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      pushChoice: () => whileLive(env.pushChoice.of(account)),
+      push: env.push ?? NO_PUSH,
       deletePost: async (postId) => {
         const answer = await hub.delete("/posts/{post_id}", { path: { post_id: postId } });
         if (answer.ok) return { ok: true, value: null };

@@ -56,6 +56,7 @@ The app shows the texts at `/legal-texts/legal-notice`, `/legal-texts/privacy`, 
   - A handle stays reserved for 30 days after a deletion.
   - Encrypted messages wait for a device for at most 30 days. The hub cannot read them, but it knows which accounts are in a group.
   - A story ends after 24 hours. One that somebody reported stays while its case is open, for 184 days after the decision, and while a complaint is open.
+  - A post that a moderator removed stays while the removal stands, also after its author deleted it, and moderators can read it. It goes with the account.
   - Reports, complaints and decisions stay without a limit today. So do the record about an account at the payment provider and the records of payments. The operator has to decide a limit.
   - The name and email address in a report of illegal content, whether it came with an account or without, go `WS_REPORTER_CONTACT_DAYS` days after the last decision about it, 184 by default, once no complaint in Whitespace is open. A complaint that somebody without an account sends to your contact address does not stop that: keep what you need to answer it with your correspondence. The form says "at the earliest 184 days" and points here for the exact time.
 - **Reports without an account.** Anyone can send one. The hub stores the report, the digest of the code that reads it, and for illegal content the name and email address; it stores no network address and sends no email. The statement says who reads them, why, and for how long, to people who never made an account.

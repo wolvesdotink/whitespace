@@ -10,7 +10,6 @@ import {
   fromHex,
   loadCrypto,
   MemorySecretStore,
-  readPost,
   StaffClient,
   sendComment,
   systemClock,
@@ -152,19 +151,30 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
     resource: caseId,
   });
 
-  // The post, through the public route, as anyone reads it.
-  const reader = createApiClient({ baseUrl: hub.url });
-  const viewer = crypto.createViewerState(hub.rootKey);
-  const target = { client: reader, viewer, postId: post.postIdText, author: content.author };
-  const shown = await readPost(target);
-  if (shown.kind !== "verified") throw new Error(`the post read as ${shown.kind}`);
-  expect(shown.post.blocks.map((block) => block.text)).toEqual(["A post to report."]);
+  const readAs = (author: string) =>
+    owners.casePost({
+      caseId,
+      postId: post.postIdText,
+      author,
+      viewer: crypto.createViewerState(hub.rootKey),
+      directory: createApiClient({ baseUrl: hub.url }),
+    });
+  const shown = await readAs(content.author);
+  if (shown.read.kind !== "verified") throw new Error(`the post read as ${shown.read.kind}`);
+  expect([shown.state, shown.read.post.blocks.map((block) => block.text)]).toEqual([
+    "published",
+    ["A post to report."],
+  ]);
+  // The same answer, read for a case that names another author, shows no post.
+  expect(await readAs(reporter.session.accountText)).toEqual({
+    state: "published",
+    read: { kind: "unverified" },
+  });
   const deleted = await author.client.delete("/posts/{post_id}", {
     path: { post_id: post.postIdText },
   });
   if (!deleted.ok) throw new Error(deleted.error.message);
-  expect(await readPost(target)).toEqual({ kind: "not_found" });
-  viewer.dispose();
+  expect(await readAs(content.author)).toEqual({ state: "gone", read: { kind: "not_found" } });
 
   // The moderator decides the case, and the case shows the decision.
   const decision = { outcome: "no_action", explanation: "Nothing here breaks a rule." } as const;

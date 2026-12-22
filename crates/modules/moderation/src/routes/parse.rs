@@ -366,22 +366,22 @@ pub(super) fn next_cursor<T>(page: &[T], cursor: impl FnOnce(&T) -> String) -> O
         .map(cursor)
 }
 
-/// The 1 byte of the group, 1 for cases with an `illegal` report, and the
-/// 8 bytes of the seq of the last case a page served, in hex.
-pub(super) fn cursor((illegal, seq): Position) -> String {
-    let mut bytes = vec![u8::from(illegal)];
+/// Whether the last case a page served is urgent and whether it is
+/// `illegal`, 1 byte each, 1 for yes, and the 8 bytes of its seq, in hex.
+pub(super) fn cursor((urgent, illegal, seq): Position) -> String {
+    let mut bytes = vec![u8::from(urgent), u8::from(illegal)];
     bytes.extend_from_slice(&seq.to_be_bytes());
     hex(&bytes)
 }
 
 pub(super) fn read_cursor(value: &[u8]) -> Result<Position, Failure> {
-    let [group, seq @ ..] = parse_hex::<9>(value).ok_or_else(invalid_cursor)?;
-    let illegal = match group {
-        0 => false,
-        1 => true,
-        _ => return Err(invalid_cursor()),
+    let [urgent, illegal, seq @ ..] = parse_hex::<10>(value).ok_or_else(invalid_cursor)?;
+    let flag = |byte| match byte {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(invalid_cursor()),
     };
-    Ok((illegal, i64::from_be_bytes(seq)))
+    Ok((flag(urgent)?, flag(illegal)?, i64::from_be_bytes(seq)))
 }
 
 pub(super) fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Failure> {

@@ -46,6 +46,11 @@ export function reportStoryHref(storyId: string): Href {
   return { pathname: "/report/story/[story]", params: { story: storyId } };
 }
 
+/** The form that reports another account's profile, by the account's id. */
+export function reportProfileHref(account: string): Href {
+  return { pathname: "/report/profile/[account]", params: { account } };
+}
+
 /** The live stories of an account, by id. */
 export function storiesHref(account: string): Href {
   return { pathname: "/account-stories/[account]", params: { account } };
