@@ -1,316 +1,238 @@
-// Image story publishing against a fake hub and provider: the refusal
-// table, abort before any request for a wrong ratio, and the checks of
-// the image header and content id before the bytes leave the device.
+// `publishImageStory` against a fake hub and provider: what is refused
+// before any request, what each answer comes to, an abort inside a request,
+// what a retry sends again, and the time window. The answers to the upload
+// itself are the shared `OriginalUpload`, which `publish.test.ts` covers.
 
 import { createApiClient } from "@whitespace/api-client";
 import {
+  type ImageStoryOptions,
+  type ImageStoryResult,
   loadCrypto,
   publishImageStory,
   type Session,
-  systemClock,
+  unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { type Fixture, loadFixture } from "./helpers.ts";
+import { loadFixture } from "./helpers.ts";
 import { png } from "./png.ts";
-import { hubUrl, problem, World } from "./world.ts";
+import { hubUrl, problem, type Request, World } from "./world.ts";
+
+const START = 1_800_000_000;
+const GRANT = "POST /media/grants";
+const UPLOAD = "POST provider:/v1/uploads";
+const REGISTER = "PUT /media/manifests/";
+const PUBLISH = "PUT /stories/";
 
 let crypto: WhitespaceCrypto;
-let fixture: Fixture;
-let testSession: Session;
+let session: Session;
 
 beforeAll(async () => {
   crypto = await loadCrypto();
-  fixture = loadFixture();
-  testSession = crypto.generateSession(fixture.account, fixture.hubRootKey);
+  const fixture = loadFixture();
+  session = crypto.generateSession(fixture.account, fixture.hubRootKey);
 });
 
-function storyWorld(now = systemClock()) {
-  const world = new World(now);
-  const original = world.answer.bind(world);
-  world.answer = (request) => {
-    const { method, url } = request;
-    const storyMatch = url.match(/^\/stories\/([0-9a-f]{66})$/);
-    if (storyMatch !== null && method === "PUT") {
-      const id = storyMatch[1] ?? "";
-      return new Response(
-        JSON.stringify({
-          story_id: id,
-          publication: "AQID",
-        }),
-        { status: 201, headers: { "Content-Type": "application/json" } },
-      );
-    }
-    return original(request);
-  };
-  return world;
+/** The fake hub of the post tests, which also takes every story. */
+class StoryWorld extends World {
+  override answer(request: Request): Response {
+    const story = request.url.match(/^\/stories\/([0-9a-f]{66})$/);
+    if (story === null || request.method !== "PUT") return super.answer(request);
+    return new Response(JSON.stringify({ story_id: story[1], publication: "AQID" }), {
+      status: 201,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
 }
 
-function draftImage(image: Uint8Array) {
+const image = png(9, 16, 1);
+
+function draft(bytes = image) {
   return {
-    contentId: crypto.contentId(image),
-    size: image.length,
-    mediaType: "image/png" as const,
+    contentId: crypto.contentId(bytes),
+    size: bytes.length,
+    mediaType: "image/png",
     width: 9,
     height: 16,
     aspectRatio: 4 as const,
   };
 }
 
-test("wrong ratio is refused before any request", () => {
-  const image = png(16, 16, 1);
-  const draft = {
-    contentId: crypto.contentId(image),
-    size: image.length,
-    mediaType: "image/png" as const,
-    width: 16,
-    height: 16,
-    aspectRatio: 1 as const,
-  };
-  const world = storyWorld();
-  const client = createApiClient({
-    baseUrl: hubUrl,
-    signer: testSession.signer(),
-    fetch: world.fetch,
-  });
+function publish(world: World, over: Partial<ImageStoryOptions> = {}): Promise<ImageStoryResult> {
   return publishImageStory({
     crypto,
-    session: testSession,
-    client,
+    session,
+    client: createApiClient({ baseUrl: hubUrl, signer: session.signer(), fetch: world.fetch }),
     fetch: world.fetch,
-    clock: systemClock,
-    image: draft,
+    clock: () => unixSeconds(world.now),
+    image: draft(),
     bytes: async () => image,
-  }).then((result) => {
-    expect(result.kind).toBe("refused");
-    if (result.kind === "refused") expect(result.code).toBe("wrong_ratio");
-    expect(world.requests).toHaveLength(0);
+    ...over,
   });
-});
+}
 
-test("abort ends the run", async () => {
-  const image = png(9, 16, 1);
-  const world = storyWorld();
-  const client = createApiClient({
-    baseUrl: hubUrl,
-    signer: testSession.signer(),
-    fetch: world.fetch,
-  });
-  const controller = new AbortController();
-  controller.abort();
-  const result = await publishImageStory({
-    crypto,
-    session: testSession,
-    client,
-    fetch: world.fetch,
-    clock: systemClock,
-    image: draftImage(image),
-    bytes: async () => image,
-    signal: controller.signal,
-  });
-  expect(result.kind).toBe("aborted");
-});
+/** The value a next call continues from. */
+function resumable(result: ImageStoryResult) {
+  if (result.kind === "published") throw new Error("published");
+  return result.resumable;
+}
 
-test("wrong pixel ratio in the header is refused before upload", async () => {
-  const wrongImage = png(16, 16, 1);
-  const draft = {
-    contentId: crypto.contentId(wrongImage),
-    size: wrongImage.length,
-    mediaType: "image/png" as const,
-    width: 9,
-    height: 16,
-    aspectRatio: 4 as const,
-  };
-  const world = storyWorld();
-  const client = createApiClient({
-    baseUrl: hubUrl,
-    signer: testSession.signer(),
-    fetch: world.fetch,
-  });
-  const result = await publishImageStory({
-    crypto,
-    session: testSession,
-    client,
-    fetch: world.fetch,
-    clock: systemClock,
-    image: draft,
-    bytes: async () => wrongImage,
-  });
-  expect(result.kind).toBe("refused");
-  if (result.kind === "refused") expect(result.code).toBe("wrong_ratio");
-});
+/** What a result comes to, in one word. */
+function outcome(result: ImageStoryResult): string {
+  switch (result.kind) {
+    case "refused":
+      return result.refusal.code;
+    case "retry":
+      return `retry ${result.reason} ${result.after}`;
+    default:
+      return result.kind;
+  }
+}
 
-test.each([
-  ["storage_full", () => problem(409, "storage_full")],
-  ["hosted_storage_off", () => problem(503, "hosted_storage_off")],
-] as const)("grant refusal %s", async (expected, answer) => {
-  const image = png(9, 16, 1);
-  const world = storyWorld();
-  world.once("POST /media/grants", () => answer());
-  const client = createApiClient({
-    baseUrl: hubUrl,
-    signer: testSession.signer(),
-    fetch: world.fetch,
-  });
-  const result = await publishImageStory({
-    crypto,
-    session: testSession,
-    client,
-    fetch: world.fetch,
-    clock: systemClock,
-    image: draftImage(image),
-    bytes: async () => image,
-  });
-  if (expected === "hosted_storage_off") {
-    expect(result.kind).toBe("retry");
-    if (result.kind === "retry") expect(result.reason).toBe("unavailable");
-  } else {
-    expect(result.kind).toBe("refused");
-    if (result.kind === "refused") expect(result.code).toBe(expected);
+test("a draft the hub would refuse is refused before any request", async () => {
+  const square = png(16, 16, 1);
+  const text = new TextEncoder().encode("not a picture");
+  const cases: [string, Partial<ImageStoryOptions>, string][] = [
+    [
+      "a ratio of 1:1",
+      { image: { ...draft(), aspectRatio: 1, width: 9, height: 9 } },
+      "aspect_mismatch",
+    ],
+    ["a stated size that is not 9:16", { image: { ...draft(), width: 16 } }, "aspect_mismatch"],
+    [
+      "a header that states another size",
+      { image: draft(square), bytes: async () => square },
+      "aspect_mismatch",
+    ],
+    ["bytes of no image", { image: draft(text), bytes: async () => text }, "image_malformed"],
+    ["an alt text of a space", { image: { ...draft(), altText: " " } }, "invalid_format"],
+  ];
+  for (const [label, over, code] of cases) {
+    const world = new StoryWorld(START);
+    expect([label, outcome(await publish(world, over)), world.requests.length]).toEqual([
+      label,
+      code,
+      0,
+    ]);
   }
 });
 
 test.each([
-  ["delisted", () => problem(403, "delisted")],
-  ["account_not_served", () => problem(403, "account_not_served")],
-  ["too_large", () => problem(413, "too_large")],
-] as const)("upload refusal %s", async (expected, answer) => {
-  const image = png(9, 16, 1);
-  const world = storyWorld();
-  world.once("POST provider:/v1/uploads", () => answer());
-  const client = createApiClient({
-    baseUrl: hubUrl,
-    signer: testSession.signer(),
-    fetch: world.fetch,
-  });
-  const result = await publishImageStory({
-    crypto,
-    session: testSession,
-    client,
-    fetch: world.fetch,
-    clock: systemClock,
-    image: draftImage(image),
-    bytes: async () => image,
-  });
-  expect(result.kind).toBe("refused");
-  if (result.kind === "refused") expect(result.code).toBe(expected);
+  [GRANT, 409, "storage_full", "storage_full"],
+  [UPLOAD, 403, "delisted", "delisted"],
+  [REGISTER, 422, "image_location_metadata", "image_location_metadata"],
+  [REGISTER, 403, "wrong_signer", "device_not_accepted"],
+  [REGISTER, 503, "unavailable", "retry unavailable 7"],
+  [PUBLISH, 401, "expired", "device_clock"],
+  [PUBLISH, 403, "wrong_signer", "device_not_accepted"],
+  [PUBLISH, 409, "media_not_scanned", "media_not_scanned"],
+  [PUBLISH, 409, "story_deleted", "story_deleted"],
+  [PUBLISH, 418, "new_code", "unexpected"],
+  [PUBLISH, 422, "not_yet_valid", "device_clock"],
+  [PUBLISH, 422, "aspect_mismatch", "aspect_mismatch"],
+  [PUBLISH, 429, "rate_limited", "retry rate_limited 7"],
+])("%s answers %i %s: %s %s", async (match, status, code, expected) => {
+  const world = new StoryWorld(START);
+  world.once(match, () => problem(status, code, {}, { "Retry-After": "7" }));
+  expect(outcome(await publish(world))).toBe(expected);
 });
 
-test.each([
-  ["image_location_metadata", () => problem(422, "image_location_metadata")],
-  ["image_malformed", () => problem(422, "image_malformed")],
-  ["image_truncated", () => problem(422, "image_truncated")],
-  ["media_type_not_supported", () => problem(422, "media_type_not_supported")],
-] as const)("registration scan refusal %s", async (expected, answer) => {
-  const image = png(9, 16, 1);
-  const world = storyWorld();
-  world.once("PUT /media/manifests", () => answer());
-  const client = createApiClient({
-    baseUrl: hubUrl,
-    signer: testSession.signer(),
-    fetch: world.fetch,
-  });
-  const result = await publishImageStory({
-    crypto,
-    session: testSession,
-    client,
-    fetch: world.fetch,
-    clock: systemClock,
-    image: draftImage(image),
-    bytes: async () => image,
-  });
-  expect(result.kind).toBe("refused");
-  if (result.kind === "refused") expect(result.code).toBe(expected);
-});
+test.each([GRANT, UPLOAD, REGISTER, PUBLISH])(
+  "an abort inside %s ends the call, and the next one goes on from there",
+  async (match) => {
+    const world = new StoryWorld(START);
+    const controller = new AbortController();
+    // Answers only through the signal the request was given.
+    world.once(match, ({ init }) => {
+      const answer = new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("x", "AbortError")));
+      });
+      controller.abort();
+      return answer;
+    });
+    const stopped = await publish(world, { signal: controller.signal });
+    expect(stopped.kind).toBe("aborted");
+    const next = await publish(world, { resumable: resumable(stopped) });
+    expect(next.kind).toBe("published");
+    expect(world.sent(match)).toHaveLength(2);
+    expect(world.sent(UPLOAD)).toHaveLength(match === UPLOAD ? 2 : 1);
+  },
+);
 
-test.each([
-  ["not_yet_valid on the story (422)", () => problem(422, "not_yet_valid"), "device_clock"],
-  [
-    "rate_limited (429)",
-    () => problem(429, "rate_limited", {}, { "Retry-After": "5" }),
-    "retry:rate_limited",
-  ],
-  [
-    "unavailable (503)",
-    () => problem(503, "unavailable", {}, { "Retry-After": "3" }),
-    "retry:unavailable",
-  ],
-] as const)("story publish refusal: %s", async (_label, answer, expected) => {
-  const image = png(9, 16, 1);
-  const world = storyWorld();
-  world.once("PUT /stories", () => answer());
-  const client = createApiClient({
-    baseUrl: hubUrl,
-    signer: testSession.signer(),
-    fetch: world.fetch,
-  });
-  const result = await publishImageStory({
-    crypto,
-    session: testSession,
-    client,
-    fetch: world.fetch,
-    clock: systemClock,
-    image: draftImage(image),
-    bytes: async () => image,
-  });
-  if (expected.startsWith("retry:")) {
-    expect(result.kind).toBe("retry");
-    if (result.kind === "retry") expect(result.reason).toBe(expected.slice(6));
-  } else {
-    expect(result.kind).toBe("refused");
-    if (result.kind === "refused") expect(result.code).toBe(expected);
+test("after a lost answer the same manifest and story go again, and no upload", async () => {
+  for (const match of [REGISTER, PUBLISH]) {
+    const world = new StoryWorld(START);
+    world.lose(match);
+    const lost = await publish(world);
+    expect([match, outcome(lost)]).toEqual([match, "retry network null"]);
+    const next = await publish(world, { resumable: resumable(lost) });
+    expect([match, next.kind]).toEqual([match, "published"]);
+    const [first, second, ...more] = world.sent(match);
+    expect(second?.url).toBe(first?.url);
+    expect(second?.body).toEqual(first?.body);
+    expect(more).toEqual([]);
+    expect(world.sent(UPLOAD)).toHaveLength(1);
   }
 });
 
-test("expired on the story is retried once then refused", async () => {
-  const image = png(9, 16, 1);
-  const world = storyWorld();
-  let storyPuts = 0;
-  const original = world.answer.bind(world);
-  world.answer = (request) => {
-    if (request.method === "PUT" && request.url.startsWith("/stories/")) {
-      storyPuts += 1;
+test("a story the hub finds too old is signed anew once, then the call ends", async () => {
+  const world = new StoryWorld(START);
+  for (let i = 0; i < 2; i += 1) {
+    world.once(PUBLISH, () => {
+      world.now += 1;
       return problem(422, "expired");
-    }
-    return original(request);
-  };
-  const client = createApiClient({
-    baseUrl: hubUrl,
-    signer: testSession.signer(),
-    fetch: world.fetch,
-  });
-  const result = await publishImageStory({
-    crypto,
-    session: testSession,
-    client,
-    fetch: world.fetch,
-    clock: systemClock,
-    image: draftImage(image),
-    bytes: async () => image,
-  });
-  expect(result.kind).toBe("refused");
-  if (result.kind === "refused") expect(result.code).toBe("expired");
-  expect(storyPuts).toBe(2);
+    });
+  }
+  const result = await publish(world);
+  expect(outcome(result)).toBe("expired");
+  const ids = (match: string) => new Set(world.sent(match).map((request) => request.url)).size;
+  expect([ids(REGISTER), ids(PUBLISH), world.sent(PUBLISH).length]).toEqual([2, 2, 2]);
+  // The next call signs a third and still uploads nothing.
+  expect((await publish(world, { resumable: resumable(result) })).kind).toBe("published");
+  expect([ids(PUBLISH), world.sent(UPLOAD).length]).toEqual([3, 1]);
 });
 
-test("bytes that do not match the content id are refused", async () => {
-  const image = png(9, 16, 1);
+test("a manifest that grew too old before its story was signed is replaced", async () => {
+  const world = new StoryWorld(START);
+  world.lose(REGISTER);
+  const lost = await publish(world);
+  world.now += 600;
+  expect((await publish(world, { resumable: resumable(lost) })).kind).toBe("published");
+  // The first manifest twice, then the one the story names.
+  const [first, second, third] = world.sent(REGISTER).map((request) => request.url);
+  expect([second === first, third === undefined, third === first]).toEqual([true, false, false]);
+  expect(world.sent(UPLOAD)).toHaveLength(1);
+});
+
+test("a story that may have been published and ended is not published again", async () => {
+  const world = new StoryWorld(START);
+  world.lose(PUBLISH);
+  const lost = await publish(world);
+  world.now += 86400;
+  world.once(PUBLISH, () => problem(422, "expired"));
+  expect(outcome(await publish(world, { resumable: resumable(lost) }))).toBe("expired");
+  expect(world.sent(PUBLISH)).toHaveLength(2);
+  expect(world.sent(REGISTER)).toHaveLength(1);
+});
+
+test("an original the provider lost is uploaded again once", async () => {
+  const world = new StoryWorld(START);
+  const missing = () => problem(409, "objects_missing", { objects: [crypto.contentIdText(image)] });
+  world.once(REGISTER, missing);
+  expect((await publish(world)).kind).toBe("published");
+  expect(world.sent(UPLOAD)).toHaveLength(2);
+  const gone = new StoryWorld(START);
+  gone.once(REGISTER, missing);
+  gone.once(REGISTER, missing);
+  expect(outcome(await publish(gone))).toBe("objects_missing");
+  expect(gone.sent(UPLOAD)).toHaveLength(2);
+});
+
+test("a value of another image is ignored", async () => {
+  const world = new StoryWorld(START);
+  world.lose(PUBLISH);
+  const lost = await publish(world);
   const other = png(9, 16, 2);
-  const draft = draftImage(image);
-  const world = storyWorld();
-  const client = createApiClient({
-    baseUrl: hubUrl,
-    signer: testSession.signer(),
-    fetch: world.fetch,
-  });
-  const result = await publishImageStory({
-    crypto,
-    session: testSession,
-    client,
-    fetch: world.fetch,
-    clock: systemClock,
-    image: draft,
-    bytes: async () => other,
-  });
-  expect(result.kind).toBe("refused");
-  if (result.kind === "refused") expect(result.code).toBe("bytes_changed");
+  const over = { image: draft(other), bytes: async () => other, resumable: resumable(lost) };
+  expect((await publish(world, over)).kind).toBe("published");
+  expect(world.sent(PUBLISH)[1]?.url).not.toBe(world.sent(PUBLISH)[0]?.url);
 });

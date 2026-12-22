@@ -945,7 +945,7 @@ function retry(reason: RetryReason, after: number | null = null): Halt<never> {
   return { kind: "retry", reason, after };
 }
 
-function refused<C extends string>(
+export function refused<C extends string>(
   code: C,
   objects: readonly string[] = [],
   block: number | null = null,

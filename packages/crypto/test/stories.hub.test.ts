@@ -1,9 +1,10 @@
 // Stories against the real hub: a text story published, read back verified
 // by a viewer, refused when the answer was tampered with, shown once when
 // served twice, left out once it ended by the viewer's clock, and gone
-// once deleted; an image story published, read back with content kind
-// `image` and downloadable; a retry that finds the same story id; and
-// the story row.
+// once deleted; an image story published once though its answers were lost,
+// read back and downloaded; one held past the window signed anew; and the
+// story row, which names a followed account with a live story and not one
+// without.
 
 import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
@@ -12,6 +13,7 @@ import {
   directoryAddresses,
   downloadImage,
   fromBase64,
+  type ImageStoryOptions,
   loadCrypto,
   MemorySecretStore,
   publishImageStory,
@@ -23,7 +25,7 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { startHub, stopAllHubs, withHandlers } from "./hub.ts";
+import { startHub, stopAllHubs, type TestHub, withHandlers } from "./hub.ts";
 import { png } from "./png.ts";
 
 let crypto: WhitespaceCrypto;
@@ -132,72 +134,8 @@ test("a text story is published, read back verified and once, refused when tampe
   });
 });
 
-test("an image story is published, read back with content kind image, and downloadable", async () => {
-  const hub = await startHub(withHandlers);
-  const created = await createAccount(crypto, {
-    baseUrl: hub.url,
-    hubRootKey: hub.rootKey,
-    store: new MemorySecretStore(),
-    allowCleartextSigning: true,
-  });
-  if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
-  const { session, client } = created;
-  const image = png(9, 16, 1);
-  const contentId = crypto.contentId(image);
-  const draftImage = {
-    contentId,
-    size: image.length,
-    mediaType: "image/png" as const,
-    width: 9,
-    height: 16,
-    aspectRatio: 4 as const,
-    altText: "Nine by sixteen.",
-  };
-  const result = await publishImageStory({
-    crypto,
-    session,
-    client,
-    clock: systemClock,
-    image: draftImage,
-    bytes: async () => image,
-    language: "en",
-  });
-  expect(result.kind).toBe("published");
-  if (result.kind !== "published") throw new Error(result.kind);
-  const { storyId } = result;
-
-  const account = session.accountText;
-  const viewer = crypto.createViewerState(hub.rootKey);
-  const reader = createApiClient({ baseUrl: hub.url });
-  const read = await readAccountStories({ client: reader, viewer, account });
-  if (!read.ok) throw new Error(read.error.message);
-  expect(read.failed).toBe(0);
-  expect(read.stories).toHaveLength(1);
-  const shown = read.stories[0];
-  if (shown === undefined) throw new Error("no story");
-  expect(shown.story.storyIdText).toBe(storyId);
-  expect(shown.story.content.kind).toBe("image");
-
-  const content = shown.story.content;
-  if (content.kind !== "image") throw new Error("not an image");
-  const addresses = directoryAddresses(reader, viewer);
-  const downloaded = await downloadImage({
-    crypto,
-    image: {
-      original: content.imageOriginal,
-      size: content.imageSize,
-      mediaType: content.imageMediaType,
-      locations: content.imageLocations,
-    },
-    addresses,
-  });
-  expect(downloaded.ok).toBe(true);
-  if (!downloaded.ok) throw new Error(downloaded.reason);
-  expect(Buffer.from(downloaded.bytes).equals(Buffer.from(image))).toBe(true);
-});
-
-test("a second call after a lost publication answer gives the same story id and uploads nothing", async () => {
-  const hub = await startHub(withHandlers);
+/** A 9:16 image, a new account on `hub`, and a publication of it that counts its requests. */
+async function imageStory(hub: TestHub, seed: number) {
   const created = await createAccount(crypto, {
     baseUrl: hub.url,
     hubRootKey: hub.rootKey,
@@ -206,56 +144,118 @@ test("a second call after a lost publication answer gives the same story id and 
   });
   if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
   const { session } = created;
-  const image = png(9, 16, 2);
-  const draftImage = {
-    contentId: crypto.contentId(image),
-    size: image.length,
-    mediaType: "image/png" as const,
-    width: 9,
-    height: 16,
-    aspectRatio: 4 as const,
+  const bytes = png(9, 16, seed);
+  /** `METHOD path` of every request to the hub and the provider, ids left out. */
+  const sent: string[] = [];
+  /** Lets the hub answer the first request of this name, then drops the answer. */
+  const lose = new Set<string>();
+  const fetch: FetchFunction = async (input, init) => {
+    const { pathname } = new URL(String(input));
+    const name = `${init?.method ?? "GET"} ${pathname.replace(/[0-9a-f]{66}/, "{id}")}`;
+    sent.push(name);
+    const response = await globalThis.fetch(input, init);
+    if (!lose.delete(name)) return response;
+    await response.arrayBuffer();
+    throw new TypeError("the connection broke");
   };
-
-  let grantCount = 0;
-  const counting: FetchFunction = async (input, init) => {
-    const url = new URL(String(input));
-    if (url.pathname === "/media/grants") grantCount += 1;
-    return globalThis.fetch(input, init);
+  const publish = (over: Partial<ImageStoryOptions> = {}) =>
+    publishImageStory({
+      crypto,
+      session,
+      client: createApiClient({
+        baseUrl: hub.url,
+        allowCleartextSigning: true,
+        signer: session.signer(),
+        fetch,
+      }),
+      fetch,
+      clock: systemClock,
+      image: {
+        contentId: crypto.contentId(bytes),
+        size: bytes.length,
+        mediaType: "image/png",
+        width: 9,
+        height: 16,
+        aspectRatio: 4,
+        altText: "Nine by sixteen.",
+      },
+      bytes: async () => bytes,
+      ...over,
+    });
+  const reader = createApiClient({ baseUrl: hub.url });
+  const viewer = crypto.createViewerState(hub.rootKey);
+  const read = async () => {
+    const list = await readAccountStories({ client: reader, viewer, account: session.accountText });
+    if (!list.ok) throw new Error(list.error.message);
+    expect([list.failed, list.delisted]).toEqual([0, 0]);
+    return list.stories.map(({ story }) => story);
   };
-  const countingClient = createApiClient({
-    baseUrl: hub.url,
-    allowCleartextSigning: true,
-    signer: session.signer(),
-    fetch: counting,
-  });
+  return { bytes, sent, lose, publish, read, addresses: directoryAddresses(reader, viewer) };
+}
 
-  const first = await publishImageStory({
-    crypto,
-    session,
-    client: countingClient,
-    fetch: counting,
-    clock: systemClock,
-    image: draftImage,
-    bytes: async () => image,
-  });
-  expect(first.kind).toBe("published");
-  if (first.kind !== "published") throw new Error(first.kind);
-  const firstGrants = grantCount;
+const UPLOAD = "POST /hosted-storage/v1/uploads";
+const REGISTER = "PUT /media/manifests/{id}";
+const PUBLISH = "PUT /stories/{id}";
 
-  const second = await publishImageStory({
+test("an image story is published once though each answer was lost, read back and downloaded", async () => {
+  const { bytes, sent, lose, publish, read, addresses } = await imageStory(
+    await startHub(withHandlers),
+    1,
+  );
+  for (const name of [UPLOAD, REGISTER, PUBLISH]) lose.add(name);
+  // The provider is asked after the lost upload, so the first call goes on.
+  const first = await publish();
+  if (first.kind !== "retry") throw new Error(first.kind);
+  const second = await publish({ resumable: first.resumable });
+  if (second.kind !== "retry") throw new Error(second.kind);
+  expect(second.resumable.story).not.toBeNull();
+  const third = await publish({ resumable: second.resumable });
+  if (third.kind !== "published") throw new Error(third.kind);
+  expect(third.storyId).toBe(second.resumable.story?.signed.storyIdText);
+  expect(sent.filter((name) => !name.startsWith("HEAD"))).toEqual([
+    "POST /media/grants",
+    UPLOAD,
+    REGISTER,
+    REGISTER,
+    PUBLISH,
+    PUBLISH,
+  ]);
+
+  const [story, ...more] = await read();
+  expect(more).toEqual([]);
+  expect(story?.storyIdText).toBe(third.storyId);
+  if (story?.content.kind !== "image") throw new Error("not an image");
+  const { imageOriginal, imageSize, imageMediaType, imageLocations } = story.content;
+  const downloaded = await downloadImage({
     crypto,
-    session,
-    client: countingClient,
-    fetch: counting,
-    clock: systemClock,
-    image: draftImage,
-    bytes: async () => image,
-    resumable: first.resumable,
+    image: {
+      original: imageOriginal,
+      size: imageSize,
+      mediaType: imageMediaType,
+      locations: imageLocations,
+    },
+    addresses,
   });
-  expect(second.kind).toBe("published");
-  if (second.kind !== "published") throw new Error(second.kind);
-  expect(second.storyId).toBe(first.storyId);
-  expect(grantCount).toBe(firstGrants);
+  if (!downloaded.ok) throw new Error(downloaded.reason);
+  expect(Buffer.from(downloaded.bytes).equals(Buffer.from(bytes))).toBe(true);
+});
+
+test("a story held past the window is signed anew once, without a second upload", async () => {
+  const hub = await startHub(withHandlers);
+  // The device's clock signs the times; the hub reads its own.
+  const old = () => unixSeconds(systemClock() - 400);
+  const late = await imageStory(hub, 2);
+  const refusedLate = await late.publish({ clock: old });
+  if (refusedLate.kind !== "refused") throw new Error(refusedLate.kind);
+  expect(refusedLate.refusal.code).toBe("expired");
+  expect(late.sent).toEqual(["POST /media/grants", UPLOAD, REGISTER, REGISTER]);
+  expect(await late.read()).toEqual([]);
+
+  const held = await imageStory(hub, 3);
+  const clock = () => (held.sent.includes(REGISTER) ? systemClock() : old());
+  expect((await held.publish({ clock })).kind).toBe("published");
+  expect(held.sent).toEqual(["POST /media/grants", UPLOAD, REGISTER, REGISTER, PUBLISH]);
+  expect(await held.read()).toHaveLength(1);
 });
 
 test("the story row names a followed account with a live story, and not a followed one without", async () => {
