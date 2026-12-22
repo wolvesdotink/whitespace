@@ -144,6 +144,8 @@ classes! {
     Staff = "staff",
     /// Reporting content to moderation.
     Report = "report",
+    /// Profile search, more costly than a single lookup.
+    ProfileSearch = "profile_search",
     /// Creating and later writing organisations.
     OrganisationWrite = "organisation_write",
 }
@@ -189,7 +191,8 @@ impl LimitClass {
             | LimitClass::PostRead
             | LimitClass::KeyDirectory
             | LimitClass::CostRead
-            | LimitClass::Staff => false,
+            | LimitClass::Staff
+            | LimitClass::ProfileSearch => false,
         }
     }
 }

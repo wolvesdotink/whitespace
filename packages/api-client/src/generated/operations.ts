@@ -14,6 +14,20 @@ export const operationTable = {
       }
     }
   },
+  "/comments/by-post/{post_id}/closed": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/comments/by-post/{post_id}/hidden": {
     "get": {
       "signed": true,
@@ -432,6 +446,14 @@ export const operationTable = {
       "signed": true,
       "success": {
         "204": "none"
+      }
+    }
+  },
+  "/profiles/search": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
       }
     }
   },

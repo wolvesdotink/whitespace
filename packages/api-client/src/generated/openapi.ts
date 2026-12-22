@@ -33,6 +33,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/comments/by-post/{post_id}/closed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn comments off for one of the caller's posts.
+         * @description The post's author stops accepting new comments under the post. Comments
+         *     already published stay where they are, and a comment waiting for review
+         *     is not published until comments are on again. Idempotent: 204 also when
+         *     comments are already off. A post of another account gets the same 404 as
+         *     a post the hub does not serve.
+         */
+        put: operations["close_comments"];
+        post?: never;
+        /**
+         * Turn comments on again for one of the caller's posts.
+         * @description The post's author accepts new comments under the post again. The
+         *     review takes up comments that waited while comments were off again
+         *     within an hour of the reopening. Idempotent: 204 also when comments
+         *     are already on. The same 404 as for turning them off.
+         */
+        delete: operations["open_comments"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/comments/by-post/{post_id}/hidden": {
         parameters: {
             query?: never;
@@ -144,7 +175,8 @@ export interface paths {
          *     7. `unreviewed_extension` for a comment with any extension. Then the
          *        publish rule: `invalid_characters`, `not_normalized`,
          *        `invalid_format`, `cluster_too_long`, `too_long` above 2000
-         *        grapheme clusters or 10000 bytes. Then `too_many_waiting` if the
+         *        grapheme clusters or 10000 bytes. Then `comments_closed` if the
+         *        post's author turned comments off. Then `too_many_waiting` if the
          *        caller has 20 comments waiting for review; a replacement counts.
          *     8. With `replaces`: `comment_not_found` if the caller has no comment
          *        of that id, `not_replaceable` unless it was sent back or is
@@ -1461,6 +1493,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/profiles/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search profiles by handle or display name.
+         * @description A profile matches when its handle starts with the query or every word
+         *     of the query starts a word of the display name, without regard to
+         *     case. The query is 2 to 100 characters and at most 8 terms. A
+         *     deleted account's profile is never in the results.
+         *
+         *     The route is unsigned: the hub does not learn who searched. It writes
+         *     nothing: no search history, no count. The request log records only
+         *     the route template `/profiles/search`, not the query string.
+         */
+        get: operations["search_profiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/profiles/{handle}": {
         parameters: {
             query?: never;
@@ -2288,6 +2347,8 @@ export interface components {
         };
         /** @description One page of the published comments of a post. */
         CommentPage: {
+            /** @description Whether the post's author turned comments off for this post. */
+            closed?: boolean;
             /** @description The comments of this page, oldest first. */
             comments: components["schemas"]["PublishedComment"][];
             /** @description The directory answers for every comment of the page. */
@@ -4123,6 +4184,18 @@ export interface components {
          *     decapsulation key.
          */
         SealedExportBytes: string;
+        /** @description A page of search results. */
+        SearchPage: {
+            /**
+             * @description The cursor of the next page, or null on the last page. Treat it as
+             *     opaque.
+             */
+            next_cursor?: string | null;
+            /** @description The profiles that match, in the requested order. */
+            profiles: components["schemas"]["ProfileView"][];
+            /** @description How the results are sorted, as a sentence a person can read. */
+            rule: string;
+        };
         /**
          * @description What a staff action did: the closed set of action names of the staff
          *     log. A module that logs a new kind of action adds it here.
@@ -4434,6 +4507,156 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before asking again. Sent with `busy` only. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    close_comments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comments are off for the post. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    open_comments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comments are on for the post. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -4841,7 +5064,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. */
+            /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. `comments_closed`: the post's author turned comments off for the post; nothing is stored and no review runs. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8578,6 +8801,57 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search_profiles: {
+        parameters: {
+            query: {
+                /** @description The search query, 2 to 100 characters, at most 8 terms. */
+                q: string;
+                /** @description The sort order: `newest` (default) or `handle`. */
+                sort?: string;
+                /** @description The cursor of the next page, from a previous answer. */
+                cursor?: string;
+                /** @description How many profiles per page, 1 to 50, default 20. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matching profiles. */
+            200: {
+                headers: {
+                    /** @description `public, no-cache` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchPage"];
+                };
+            };
+            /** @description `query_too_short`: the query has fewer than 2 characters. `malformed`: `q` is above 100 characters, above 8 terms, holds a control character, is not valid text, or the query string has a parameter this endpoint does not take, one twice, or `q` is missing. `invalid_sort`: the sort parameter is not `newest` or `handle`. `invalid_cursor`: the cursor does not parse or belongs to another sort. `invalid_limit`: limit is not a whole number from 1 to 50. */
+            400: {
+                headers: {
+                    /** @description `public, max-age=60` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_search`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
