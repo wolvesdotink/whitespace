@@ -20,16 +20,21 @@ const PATIENCE_MS = 30_000;
 
 export function nativePush(): PushPlatform {
   const native = requireNativeModule<Push>("WhitespacePush");
+  let changed = () => {};
   return {
     kind: Platform.OS === "ios" ? "apple" : "google",
     permission: () => native.permission(),
     ask: () => native.ask(),
     subscribe: () =>
       new Promise((resolve, reject) => {
-        const late = setTimeout(() => reject(new Error("no answer")), PATIENCE_MS);
+        let waits = true;
+        const late = setTimeout(() => {
+          waits = false;
+          reject(new Error("no answer"));
+        }, PATIENCE_MS);
         native
           .register()
-          .then(resolve, reject)
+          .then((address) => (waits ? resolve(address) : changed()), reject)
           .finally(() => clearTimeout(late));
       }),
     end: () => native.end(),
@@ -37,13 +42,15 @@ export function nativePush(): PushPlatform {
       const pressed = () => {
         if (native.takePress()) onMessage("open_devices");
       };
+      changed = () => onMessage("subscription_changed");
       const heard = [
         native.addListener("pressed", pressed),
-        native.addListener("changed", () => onMessage("subscription_changed")),
+        native.addListener("changed", () => changed()),
       ];
       // The press that started the app came before anyone listened.
       pressed();
       return () => {
+        changed = () => {};
         for (const one of heard) one.remove();
       };
     },

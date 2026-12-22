@@ -17,7 +17,7 @@ class PushPackage : Package {
        */
       override fun onCreate(activity: Activity, savedInstanceState: Bundle?) {
         val press = activity.intent?.getStringExtra(PRESS) ?: return
-        val store = activity.getSharedPreferences("push", Context.MODE_PRIVATE)
+        val store = store(activity)
         if (store.getString(PRESS, null) == press) return
         store.edit().putString(PRESS, press).apply()
         PushModule.press()

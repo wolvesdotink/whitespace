@@ -8,6 +8,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailabilityLight
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import expo.modules.interfaces.permissions.PermissionsStatus
 import expo.modules.kotlin.Promise
@@ -16,6 +17,7 @@ import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * An Android phone's side of a push, for `src/push/nativePush.ts`: the
@@ -61,22 +63,30 @@ class PushModule : Module() {
         .setName(context.getString(R.string.push_channel))
       manager.createNotificationChannel(channel.build())
       synchronized(waiting) { waiting.add(promise) }
+      FirebaseApp.initializeApp(context)
+      store(context).edit().putBoolean(REGISTERED, true).apply()
       FirebaseMessaging.getInstance().register().addOnFailureListener { error ->
         for (asked in take()) asked.reject(CodedException(error.message, error))
       }
     }
 
     AsyncFunction("end") { promise: Promise ->
-      pressed = false
+      pressed.set(false)
+      for (asked in take()) asked.reject(CodedException("ended", null))
       manager.cancelAll()
-      // Without a registration this asks nobody.
-      if (!takesPushes()) return@AsyncFunction promise.resolve(null)
+      // Firebase notes each day on which it starts, so not without need.
+      val registered = store(context).getBoolean(REGISTERED, false)
+      if (!registered || !takesPushes()) return@AsyncFunction promise.resolve(null)
+      FirebaseApp.initializeApp(context)
       FirebaseMessaging.getInstance().unregister()
-        .addOnSuccessListener { promise.resolve(null) }
+        .addOnSuccessListener {
+          store(context).edit().remove(REGISTERED).apply()
+          promise.resolve(null)
+        }
         .addOnFailureListener { promise.reject(CodedException(it.message, it)) }
     }
 
-    Function("takePress") { pressed.also { pressed = false } }
+    Function("takePress") { pressed.getAndSet(false) }
   }
 
   /** Called on Firebase's thread. */
@@ -97,7 +107,7 @@ class PushModule : Module() {
     get() = appContext.permissions ?: throw Exceptions.PermissionsModuleNotFound()
 
   /** Whether the build knows a Firebase project and the phone has Google's services. */
-  private fun takesPushes() = FirebaseApp.getApps(context).isNotEmpty() &&
+  private fun takesPushes() = FirebaseOptions.fromResource(context) != null &&
     GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context) ==
     ConnectionResult.SUCCESS
 
@@ -114,11 +124,11 @@ class PushModule : Module() {
     /** The module of the running app, if there is one. */
     val current: PushModule? get() = service.get()
 
-    @Volatile private var pressed = false
+    private val pressed = AtomicBoolean(false)
 
     /** Keeps a press until the app asks, and tells an app that listens. */
     fun press() {
-      pressed = true
+      pressed.set(true)
       current?.sendEvent("pressed")
     }
   }

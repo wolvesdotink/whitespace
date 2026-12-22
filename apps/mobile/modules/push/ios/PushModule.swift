@@ -5,10 +5,25 @@ import UserNotifications
 /// The iPhone's side of a push, for `src/push/nativePush.ts`: the permission,
 /// the device token, and that a notification was pressed.
 public class PushModule: Module {
-  /// The app's delegate, which hears from iOS, tells this one.
-  fileprivate static weak var current: PushModule?
-  /// Kept until JavaScript asks: a press can start the app.
-  fileprivate static var pressed = false
+  // JavaScript has a thread of its own, and iOS calls the delegate on the main one.
+  private static let lock = NSLock()
+  private static weak var module: PushModule?
+  private static var pressed = false
+
+  /// The app's delegate tells this one what it hears from iOS.
+  fileprivate static var current: PushModule? {
+    get { lock.withLock { module } }
+    set { lock.withLock { module = newValue } }
+  }
+
+  /// Sets whether a press waits for JavaScript, and answers whether one did.
+  @discardableResult
+  fileprivate static func setPressed(_ now: Bool) -> Bool {
+    lock.withLock {
+      defer { pressed = now }
+      return pressed
+    }
+  }
 
   private var waiting: [Promise] = []
 
@@ -45,15 +60,13 @@ public class PushModule: Module {
     }.runOnQueue(.main)
 
     AsyncFunction("end") {
-      PushModule.pressed = false
+      PushModule.setPressed(false)
+      self.answer(.failure(CancellationError()))
       UIApplication.shared.unregisterForRemoteNotifications()
       UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }.runOnQueue(.main)
 
-    Function("takePress") {
-      defer { PushModule.pressed = false }
-      return PushModule.pressed
-    }
+    Function("takePress") { PushModule.setPressed(false) }
   }
 
   fileprivate func answer(_ result: Result<String, Error>) {
@@ -103,7 +116,7 @@ public class PushAppDelegate: ExpoAppDelegateSubscriber, UNUserNotificationCente
     withCompletionHandler done: @escaping () -> Void
   ) {
     if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-      PushModule.pressed = true
+      PushModule.setPressed(true)
       PushModule.current?.sendEvent("pressed")
     }
     done()
