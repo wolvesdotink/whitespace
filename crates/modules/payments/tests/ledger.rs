@@ -30,8 +30,11 @@ const fn eur(amount: u64) -> Money {
 /// that is not possible now does nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Op {
-    /// The transfer worker sends what is scheduled.
+    /// The transfer worker stores `sent` and sends what is scheduled.
     Transfer,
+    /// It sends without that, so a refund or a dispute can cancel the intent
+    /// although its transfer exists.
+    TransferUnmarked,
     /// The hub tries to reverse what has to go back.
     Reverse,
     /// The payee's balance goes to their bank, so a reversal is refused.
@@ -63,13 +66,13 @@ enum Op {
 const STORIES: [&[Op]; 4] = {
     use Op::{
         Deliver, Dispute, HearLater, Lose, PayOut, Refund, RefundFails, RefundSettled, Reverse,
-        Transfer, Win,
+        Transfer, TransferUnmarked, Win,
     };
     [
         // A transfer turns up after a late win made a new intent.
         &[
             Deliver,
-            Transfer,
+            TransferUnmarked,
             HearLater,
             Dispute(1000),
             Lose,
@@ -107,7 +110,7 @@ const STORIES: [&[Op]; 4] = {
 
 const OPS: [Op; 16] = [
     Op::Transfer,
-    Op::Transfer,
+    Op::TransferUnmarked,
     Op::Reverse,
     Op::PayOut,
     Op::PayOutReturns,
@@ -422,7 +425,8 @@ impl<'a> Story<'a> {
         self.log.push(op);
         let connected = BalanceOwner::Connected(self.site.account.clone());
         match op {
-            Op::Transfer => self.transfer().await,
+            Op::Transfer => self.transfer(true).await,
+            Op::TransferUnmarked => self.transfer(false).await,
             Op::Reverse => self.reverse().await,
             Op::PayOut => {
                 let held = self.site.balance(&connected).await;
@@ -477,7 +481,7 @@ impl<'a> Story<'a> {
         }
     }
 
-    async fn transfer(&mut self) {
+    async fn transfer(&mut self, marked: bool) {
         let Some((intent, amount, _)) = self.intent("scheduled").await else {
             return;
         };
@@ -491,9 +495,7 @@ impl<'a> Story<'a> {
         };
         match self.site.provider.create_transfer(&params).await {
             Ok(transfer) => {
-                // The worker stores `sent` first. Without it, a refund can
-                // cancel the intent although its transfer exists.
-                if self.dice.below(2) == 0 {
+                if marked {
                     let query = "UPDATE payments.transfer_intents SET state = 'sent' WHERE id = $1";
                     let sent = sqlx::query(query).bind(intent);
                     sent.execute(&self.site.pool).await.unwrap();
