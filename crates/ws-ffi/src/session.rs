@@ -36,6 +36,7 @@ use crate::{SignedComment, SignedManifest, SignedPost, SignedStatement, Verified
 /// out, in the stored form of this crate. A successful
 /// [`sign_out`](Self::sign_out) drops this handle's device key. Later calls
 /// cannot sign with that handle. Delete any stored session copy.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
 pub struct Session {
     account: AccountId,
     audience: Audience,
@@ -45,6 +46,7 @@ pub struct Session {
     key: Mutex<Option<SigningKey>>,
 }
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 impl Session {
     /// Generates a new device key from the platform's secure random source
     /// for `account` on the hub whose root key is `hub_root_key`.
@@ -60,6 +62,7 @@ impl Session {
     /// [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a hub
     /// root key that is not ML-DSA-87, and
     /// [`Randomness`](ErrorCode::Randomness).
+    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
     pub fn generate(account: &[u8], hub_root_key: &[u8]) -> Result<Self> {
         let account = encoding::account(account)?;
         let audience = encoding::hub_audience(hub_root_key)?;
@@ -69,7 +72,11 @@ impl Session {
             SigningKey::generate(DEVICE_KEY_ALGORITHM)?,
         ))
     }
+}
 
+// Outside the UniFFI interface: on a phone the stored form leaves Rust only
+// sealed (crates/ws-native).
+impl Session {
     /// Loads a session from the bytes that
     /// [`export_for_device_storage`](Self::export_for_device_storage)
     /// returned, for the hub whose root key is `hub_root_key`.
@@ -141,7 +148,10 @@ impl Session {
             Ok(stored::write(Kind::Session, &prefix, key.export_seed()).to_vec())
         })
     }
+}
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl Session {
     /// The account id, 16 bytes.
     pub fn account(&self) -> Vec<u8> {
         self.account.as_bytes().to_vec()
@@ -218,7 +228,10 @@ impl Session {
             .to_header_value())
         })
     }
+}
 
+// Not for bindings: UniFFI exports every method of a block it is on.
+impl Session {
     /// As [`sign_request`](Self::sign_request), with a nonce the caller
     /// chose. For the test vectors only.
     #[cfg(test)]
@@ -262,7 +275,10 @@ impl Session {
         }
         Ok(())
     }
+}
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl Session {
     /// The JSON body of `POST /identity/accounts`, which creates the
     /// account this session was generated for:
     /// `{"account":"<hex>","certificate":"<base64url>"}`.
@@ -357,7 +373,10 @@ impl Session {
         )?;
         self.signed_manifest(&manifest)
     }
+}
 
+// Not for bindings: UniFFI takes no optional slice, so crates/ws-native wraps it.
+impl Session {
     /// Builds and signs the post of `draft` (posts protocol, section 6)
     /// and returns the envelope, the post id and the JSON body of
     /// `PUT /posts/{post_id}`. This is the one way to sign a post.
@@ -426,7 +445,10 @@ impl Session {
             envelope,
         })
     }
+}
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl Session {
     /// Builds and signs a comment on the post `post_id`, 33 bytes
     /// (comments protocol, section 6), and returns the envelope, the
     /// comment id and the JSON body of `PUT /comments/{comment_id}`.
@@ -498,7 +520,10 @@ impl Session {
         )?;
         Ok(crate::viewer::comment_view(&verified, None))
     }
+}
 
+// Not for bindings: UniFFI exports every method of a block it is on.
+impl Session {
     fn signed_manifest(&self, manifest: &Manifest) -> Result<SignedManifest> {
         let signed = self.with_key(|key| Ok(manifest.sign(key)?))?;
         let envelope = signed.as_bytes().to_vec();
@@ -517,7 +542,10 @@ impl Session {
         let key = encoding::verifying_key(&self.verifying_key, DEVICE_KEY_ALGORITHM)?;
         Ok(ws_protocol::SignedManifest::from_bytes(bytes)?.verify(&key, now)?)
     }
+}
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl Session {
     /// Signs out (identity section 9.2): signs a sign-out with the device
     /// key, then drops the key. It returns the signed envelope and the JSON
     /// body for `POST /identity/accounts/{account}/sign-outs`, whose HTTP

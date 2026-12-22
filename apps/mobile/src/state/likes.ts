@@ -187,6 +187,19 @@ export class LikeStore {
   }
 
   /**
+   * Sets the likes of these shown posts to false without a request, after a
+   * block ended them. A like that is out ends as the hub answers it.
+   */
+  ended(postIds: readonly string[]): void {
+    for (const id of postIds) {
+      const current = this.#entries.get(id);
+      if (current === undefined || current.kind === "gone") continue;
+      const sending = current.kind === "ready" ? current.sending : null;
+      this.#set(id, { kind: "ready", on: false, held: false, sending, problem: null });
+    }
+  }
+
+  /**
    * The person's tap. On a post whose state the hub has said, it flips the
    * choice and sends it unless a request runs, whose end sends it then.
    * After a lost answer it sends the choice again. On a post whose read

@@ -1,0 +1,4 @@
+# What the TypeScript generator reads, see crates/ws-native.
+[bindings.typescript]
+strictByteArrays = true
+strictObjectTypes = true
