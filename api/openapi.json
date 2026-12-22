@@ -2067,7 +2067,7 @@
           "identity"
         ],
         "summary": "Create an account with its first device certificate.",
-        "description": "The second step after `POST /identity/reservations`. The hub verifies\nthe certificate with the reserved root key, as section 8 of the identity\nprotocol says, and refuses it if the device key is certified for another\naccount or revoked. Then it records the account, its root key and the\ncertificate in one transaction, and closes the reservation.\n\nA hub that publishes terms creates an account only for a person who\naccepted a text of them that it serves now, and records that text, the\nage and this signed request with the account. Its refusal is final: it\ncloses the reservation, so no copy of the request creates the account.\n\nSigned by the device key that the certificate certifies, with the\nreserved account id in the signature, as section 10.8 of the identity\nprotocol says. The certificate proves that the caller holds the root\nkey, and the request signature that it holds the device key. So no one\ncan certify a device key they saw in flight for their own account.\n\nA retry signs again with a new nonce and sends the same certificate. If\nthe account was created with exactly that certificate, the hub accepts\nthe request like any other request of the device key and answers 200,\nalso when the terms changed since. Both answers acknowledge the creation\nand name nothing the request did not carry. The account's keys come from\n`GET /identity/accounts/{account}/keys`.",
+        "description": "The second step after `POST /identity/reservations`. The hub verifies\nthe certificate with the reserved root key, as section 8 of the identity\nprotocol says, and refuses it if the device key is certified for another\naccount or revoked. Then it records the account, its root key and the\ncertificate in one transaction, and closes the reservation.\n\nA hub that publishes terms creates an account only for a person who\naccepted a text of them that it serves now, and records that text, the\nage and this signed request with the account. Its refusal is final: it\ncloses the reservation, so no copy of the request creates the account.\nThe same holds for an invitation that others used up since the\nreservation. The account spends one use of it, and a retry spends none.\n\nSigned by the device key that the certificate certifies, with the\nreserved account id in the signature, as section 10.8 of the identity\nprotocol says. The certificate proves that the caller holds the root\nkey, and the request signature that it holds the device key. So no one\ncan certify a device key they saw in flight for their own account.\n\nA retry signs again with a new nonce and sends the same certificate. If\nthe account was created with exactly that certificate, the hub accepts\nthe request like any other request of the device key and answers 200,\nalso when the terms changed since. Both answers acknowledge the creation\nand name nothing the request did not carry. The account's keys come from\n`GET /identity/accounts/{account}/keys`.",
         "operationId": "create_account",
         "requestBody": {
           "content": {
@@ -2121,7 +2121,7 @@
             }
           },
           "403": {
-            "description": "The certificate is not signed by the reserved root key (`wrong_signer`, `bad_signature`) or names another account (`wrong_account`).",
+            "description": "The certificate is not signed by the reserved root key (`wrong_signer`, `bad_signature`) or names another account (`wrong_account`). `invitation_over`: the invitation was used up since the reservation, which is closed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3117,7 +3117,7 @@
           "identity"
         ],
         "summary": "Reserve an account id for a root key.",
-        "description": "The first of two steps to create an account. The hub draws a random\naccount id, which it never hands out again, and keeps it for this root\nkey for 600 seconds. The app then signs the first device certificate\nover that id with the root key and sends it to `POST /identity/accounts`.\n\nNot signed: there is no device key yet. A reservation binds nothing to\nanyone: only the holder of this root key can complete it, and the id is\nrandom, so no one can pick or squat a particular id.\n\nThere is no email verification yet. When it comes, this request will\ncarry the email address and the account will be created only after the\naddress is confirmed.",
+        "description": "The first of two steps to create an account. The hub draws a random\naccount id, which it never hands out again, and keeps it for this root\nkey for 600 seconds. The app then signs the first device certificate\nover that id with the root key and sends it to `POST /identity/accounts`.\n\nNot signed: there is no device key yet. A reservation binds nothing to\nanyone: only the holder of this root key can complete it, and the id is\nrandom, so no one can pick or squat a particular id.\n\nThis is where the hub decides whether it is open to one more account. An\ninvitation keeps its use until the account is created, so of two people\nwho reserve with the last one, the first to create an account gets it.\n\nThere is no email verification yet. When it comes, this request will\ncarry the email address and the account will be created only after the\naddress is confirmed.",
         "operationId": "reserve",
         "requestBody": {
           "content": {
@@ -3150,6 +3150,16 @@
               }
             }
           },
+          "403": {
+            "description": "`sign_up_closed`: the hub creates no accounts now. `invitation_unknown`: a new account needs an invitation, and the request has no code or one the hub does not know. `invitation_over`: the invitation is used up or has ended.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "429": {
             "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds.",
             "content": {
@@ -3162,6 +3172,39 @@
           }
         },
         "x-whitespace-limit-class": "account_creation"
+      }
+    },
+    "/identity/sign-up": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Read who can create an account.",
+        "description": "The same for every caller, without a signature. Signing in to an account\nthat exists works whatever this says.",
+        "operationId": "sign_up",
+        "responses": {
+          "200": {
+            "description": "Who can create an account now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignUpView"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `legal_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "legal_read"
       }
     },
     "/legal/{document}/{language}": {
@@ -20836,6 +20879,13 @@
           "root_key"
         ],
         "properties": {
+          "invitation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The invitation code, as the person typed it. Required while\n`GET /identity/sign-up` says `invited`, and ignored otherwise."
+          },
           "root_key": {
             "type": "string",
             "description": "The root key's encoded ML-DSA-87 verifying key, tag byte `0x41`\nincluded, in base64url without padding."
@@ -21034,6 +21084,28 @@
           "role": {
             "type": "string",
             "description": "The new role: `member`, `editor`, `admin` or `owner`."
+          }
+        }
+      },
+      "SignUp": {
+        "type": "string",
+        "description": "Who can create an account at this hub, as an extension of its\n[`AppState`]. A hub without the extension opens to everybody. It never\nconcerns an account that exists: its next device enrols in every case.",
+        "enum": [
+          "everybody",
+          "invited",
+          "nobody"
+        ]
+      },
+      "SignUpView": {
+        "type": "object",
+        "description": "Who can create an account at this hub now.",
+        "required": [
+          "sign_up"
+        ],
+        "properties": {
+          "sign_up": {
+            "$ref": "#/components/schemas/SignUp",
+            "description": "Who can create an account."
           }
         }
       },
