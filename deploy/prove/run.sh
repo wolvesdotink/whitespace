@@ -73,6 +73,7 @@ BACKUP_PATH=/box/backups
 ALERT_URL=http://$net.4:8000
 TLS_ISSUER=internal
 TLS_WARN_HOURS=0
+WS_API_SIGN_UP=everybody
 EOF
 on box ssh-keyscan -p 23 "$net.4" >"$keys/backup.known_hosts" 2>/dev/null
 cp -r ../../apps/mobile/e2e/support/legal-texts "$keys/"
