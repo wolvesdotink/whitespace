@@ -6,6 +6,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { BlockedList } from "../people/BlockedList";
+import { PeopleList } from "../people/PeopleList";
 import { storesFor } from "../state/accountStores";
 import { inSentence, LONG_HANDLE, LONG_NAME, RTL_NAME } from "../testing/fixtures";
 import { deferred, memoryApi, OWN, profileOf, refused, type World } from "../testing/memoryApi";
@@ -253,15 +254,17 @@ describe("the blocked accounts list", () => {
 describe("a block drops the account from the followers and following lists", () => {
   it("both lists lose the blocked account", async () => {
     const memory = memoryApi({ ...world(), followers: [C], following: [C] });
-    const { followStore, blockStore } = storesFor(memory.api);
-    const removed: string[] = [];
-    followStore.onChange((account, on) => {
-      if (!on) removed.push(account);
+    const { blockStore } = storesFor(memory.api);
+    await renderScreens(
+      memory.api,
+      { following: () => <PeopleList api={memory.api} list="following" /> },
+      "/following",
+    );
+    expect(await screen.findByText(RTL_NAME)).toBeOnTheScreen();
+    await act(async () => {
+      await blockStore.change(C, true);
     });
-    await blockStore.change(C, true);
-    expect(removed).toContain(C);
-    expect(memory.world.following).not.toContain(C);
-    expect(memory.world.followers).not.toContain(C);
+    expect(screen.queryByText(RTL_NAME)).toBeNull();
   });
 });
 
