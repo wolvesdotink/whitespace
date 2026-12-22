@@ -124,6 +124,11 @@ function SignedInDevice({
           onPress={() => router.push("/delete-account")}
           disabled={busy}
         />
+        <PillButton
+          label={intl.formatMessage({ id: "footprint.link" })}
+          onPress={() => router.push("/footprint")}
+          disabled={busy}
+        />
       </Panel>
       <Panel gap="lg">
         <Text variant="title" level={2}>

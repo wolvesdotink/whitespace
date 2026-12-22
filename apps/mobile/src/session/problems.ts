@@ -204,6 +204,8 @@ export type Problem =
   | { readonly kind: "query_too_short" }
   /** The search query is too long, has too many words, or is otherwise malformed (400 `malformed`). */
   | { readonly kind: "search_malformed" }
+  /** The usage answer holds a value this version cannot read. */
+  | { readonly kind: "footprint_unreadable" }
   /** Storage on this device failed. */
   | { readonly kind: "storage" }
   /** Anything else. The app has no better words for it. */
@@ -503,6 +505,8 @@ export function messageOf(problem: Problem): {
       return { id: "search.error.tooShort" };
     case "search_malformed":
       return { id: "search.error.malformed" };
+    case "footprint_unreadable":
+      return { id: Platform.OS === "web" ? "footprint.unreadableWeb" : "footprint.unreadableApp" };
     case "storage":
       return { id: "problem.storage" };
     case "unexpected":

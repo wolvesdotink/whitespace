@@ -1002,6 +1002,12 @@ export function memoryApi(
         value: { name: exportFileName(OWN, exportedAt), records: 7, exportedAt },
       };
     },
+    readUsage: async (before) => {
+      requests.push(`GET /costs/usage${before === null ? "" : `?before=${before}`}`);
+      const answer = queued<{ days: never[]; next_before: null }>("readUsage");
+      if (answer !== undefined) return answer;
+      return { ok: true, value: { days: [], next_before: null } };
+    },
     readImage: async (image, signal) => {
       requests.push(`GET /v1/objects/${image.original}`);
       const answer = state.images.get(image.original);

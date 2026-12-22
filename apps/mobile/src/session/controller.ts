@@ -622,6 +622,8 @@ export interface AccountApi {
    * not reused yet. Those last until they are reused or the tab closes.
    * `signal` stops it.
    */
+  /** One page of the account's usage per finished UTC day, newest first. Signed. */
+  readUsage(before: string | null): Promise<Outcome<components["schemas"]["UsagePage"]>>;
   exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary>>;
   /**
    * Downloads an image of a verified post from the providers its signed
@@ -2373,6 +2375,13 @@ export class SessionController {
           return { ok: true, value: null };
         }
         return { ok: false, problem: problemOf(answer.error, "signed") };
+      },
+      readUsage: async (before) => {
+        const answer = await hub.get("/costs/usage", {
+          ...(before !== null && { query: { before } }),
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        return { ok: true, value: answer.data };
       },
       exportAccount: async (signal) => {
         const session = this.#session;
