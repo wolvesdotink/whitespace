@@ -20,10 +20,12 @@ bins/         Rust binaries
   ws-api      HTTP API
   ws-rootkey  Offline tool for the hub root key: generates it and signs hub key certificates
   ws-worker   Background work: delivers outbox events and runs the modules' tasks, such as the review of comments
+  ws-node     Self-hostable storage provider: serves the storage protocol's HTTP binding for one hub: see bins/ws-node/README.md
   ws-ops      Holds the provider's API token, lists the servers and volumes for operators and reboots a server: see bins/ws-ops/README.md
 crates/       Rust library crates
   ws-core     Module trait, migrations and event outbox
-  ws-app      Module list and process setup shared by the binaries
+  ws-app      Module list; passes on the process setup of ws-process under its old names
+  ws-process  Process setup the binaries share: settings, logging, the database pool, shutdown signals
   ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS
@@ -487,6 +489,7 @@ The social module in `crates/modules/social` keeps the follow graph, blocks and 
 | `GET /social/me` | The caller's following and follower counts |
 | `PUT /social/blocks/{account}` | The caller blocks the account. Ends both follows. Idempotent |
 | `DELETE /social/blocks/{account}` | The caller lifts the block. Idempotent |
+| `GET /social/blocks/{account}` | Whether the caller blocks the account |
 | `GET /social/blocks` | The accounts the caller blocks, newest block first, in pages |
 | `PUT /social/post-likes/{post_id}` | The caller likes the post. Idempotent |
 | `DELETE /social/post-likes/{post_id}` | The caller takes back its like. Idempotent |
