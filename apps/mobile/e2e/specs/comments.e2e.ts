@@ -153,13 +153,10 @@ test("a reader opens a post's comments from the post, reads the comment that ver
   await expectAnnounced(ada.page, "announcements", text("comments.shownAgain"));
   expect(await publicIds()).toEqual([commentId]);
 
-  // The author turns comments off. The toggle says "Turn comments on",
-  // the closed notice shows, and the writing field leaves.
-  await ada.page.getByRole("link", { name: text("common.back") }).click();
-  await ada.page
-    .getByTestId("own-timeline")
-    .getByRole("link", { name: text("comments.open"), exact: true })
-    .click();
+  // The author turns comments off from the comments screen, reached by
+  // going back from the hidden comments. The toggle says "Turn comments
+  // on", the closed notice shows, and the writing field leaves.
+  await ada.page.getByRole("button", { name: text("common.back") }).click();
   const toggle = ada.page.getByTestId("toggle-closed");
   await expect(toggle).toHaveText(text("comments.turnOff"));
   await toggle.click();
