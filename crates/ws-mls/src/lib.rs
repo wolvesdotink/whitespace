@@ -50,7 +50,7 @@ pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SH
 /// context also keeps MLS signatures apart from other `ws-crypto`
 /// signatures, as long as every other purpose uses a non-empty context.
 /// Nothing enforces that yet. See `docs/decisions/0002-mls.md`.
-pub const MLS_SIGNING_CONTEXT: SigningContext = SigningContext::new(b"");
+pub const MLS_SIGNING_CONTEXT: SigningContext = SigningContext::mls();
 
 /// The OpenMLS provider: libcrux for the algorithms, memory for storage.
 pub type Provider = openmls_libcrux_crypto::Provider;

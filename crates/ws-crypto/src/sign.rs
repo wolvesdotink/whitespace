@@ -81,8 +81,10 @@ impl SigningContext {
     ///
     /// # Panics
     ///
-    /// If `context` is longer than [`MAX_CONTEXT_LEN`] bytes. In a `const`
-    /// item, as above, that panic is a compile error.
+    /// If `context` is empty or longer than [`MAX_CONTEXT_LEN`] bytes. In a
+    /// `const` item, as above, that panic is a compile error. Use
+    /// [`mls`](Self::mls) for the one purpose that signs with the empty
+    /// context.
     pub const fn new(context: &'static [u8]) -> Self {
         // The `let` gives the exception a statement to sit on.
         #[cfg_attr(
@@ -96,7 +98,31 @@ impl SigningContext {
             context.len() <= MAX_CONTEXT_LEN,
             "a FIPS 204 context is at most 255 bytes"
         );
+        #[cfg_attr(
+            not(test),
+            expect(
+                clippy::disallowed_macros,
+                reason = "every context is a string literal; an empty one is a build-time error"
+            )
+        )]
+        let () = assert!(
+            !context.is_empty(),
+            "use SigningContext::mls() for the empty context"
+        );
         Self(context)
+    }
+
+    /// The empty FIPS 204 context, for MLS signing only.
+    ///
+    /// draft-ietf-mls-pq-ciphersuites requires that ML-DSA signs with the
+    /// empty context. FIPS 204 mixes the context into the signed message,
+    /// so a signature under the empty context does not verify under any
+    /// nonempty context and the reverse. Every non-MLS purpose in this
+    /// crate uses a nonempty context through [`new`](Self::new), which
+    /// refuses the empty string. Nothing but MLS signing may use this
+    /// constructor. See `docs/decisions/0002-mls.md`, answer 7.
+    pub const fn mls() -> Self {
+        Self(b"")
     }
 
     /// The context bytes.

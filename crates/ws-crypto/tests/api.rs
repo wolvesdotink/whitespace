@@ -293,6 +293,34 @@ fn context_longer_than_255_bytes_panics() {
     let _ = SigningContext::new(&TOO_LONG);
 }
 
+#[test]
+#[should_panic(expected = "use SigningContext::mls()")]
+#[cfg_attr(
+    panic = "abort",
+    ignore = "a test cannot catch a panic when the target aborts on panic"
+)]
+fn empty_context_panics() {
+    let _ = SigningContext::new(b"");
+}
+
+#[test]
+fn mls_context_does_not_verify_under_nonempty_and_the_reverse() {
+    const NONEMPTY: SigningContext = SigningContext::new(b"whitespace/test/v1");
+    let key = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();
+    let mls_sig = key.sign(&SigningContext::mls(), b"payload").unwrap();
+    assert_eq!(
+        key.verifying_key()
+            .verify(&NONEMPTY, b"payload", &mls_sig),
+        Err(Error::InvalidSignature)
+    );
+    let nonempty_sig = key.sign(&NONEMPTY, b"payload").unwrap();
+    assert_eq!(
+        key.verifying_key()
+            .verify(&SigningContext::mls(), b"payload", &nonempty_sig),
+        Err(Error::InvalidSignature)
+    );
+}
+
 // Symmetric encryption.
 
 #[test]
