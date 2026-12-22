@@ -339,7 +339,7 @@ Whatever an account chose about who may read it, the hub and the app ask that no
 - `/robots.txt`, one file for both, `apps/mobile/public/robots.txt`, in the form of [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309). A crawler reads it on each host, so the hub answers it too.
 - A reservation of text and data mining, as [article 4(3) of Directive (EU) 2019/790](https://eur-lex.europa.eu/eli/dir/2019/790/oj) provides for: the header `tdm-reservation: 1` on every answer of the API, and the same in a `meta` element of the app's page. The form is the [TDM Reservation Protocol](https://w3c-cg.github.io/tdm-reservation-protocol/spec/) of a W3C community group. The routes under `/hosted-storage` and the storage nodes of other people do not send it.
 
-The names in `robots.txt`, each from the page that says it is about training, read in December 2026:
+The names in `robots.txt`, each from the page that says it is about training, and for `CCBot` from a paper that says so, read in December 2026:
 
 | Name | Source |
 |---|---|
@@ -347,6 +347,7 @@ The names in `robots.txt`, each from the page that says it is about training, re
 | `AI2Bot` | [Ai2](https://allenai.org/crawler) |
 | `Amazonbot` | [Amazon](https://developer.amazon.com/amazonbot) |
 | `Applebot-Extended` | [Apple](https://support.apple.com/en-us/119829) |
+| `CCBot` | [Common Crawl](https://commoncrawl.org/ccbot) names the token. Its archive trained models: 60% of the training mix of GPT-3 is Common Crawl, [table 2.2 of the paper](https://arxiv.org/abs/2005.14165) |
 | `ClaudeBot` | [Anthropic](https://support.claude.com/en/articles/8896518) |
 | `Google-Extended` | [Google](https://developers.google.com/crawling/docs/crawlers-fetchers/google-common-crawlers) |
 | `GPTBot` | [OpenAI](https://developers.openai.com/api/docs/bots) |
@@ -355,7 +356,8 @@ The names in `robots.txt`, each from the page that says it is about training, re
 
 #### Decisions
 
-- **Only crawlers whose operator says that they collect for training.** Rejected: lists that others keep, whose entries we cannot check. So `CCBot` of Common Crawl is not in the file: its page speaks of an open archive, not of training, though others may train on that archive.
+- **Only crawlers with a primary source that what they collect trains models.** Rejected: lists that others keep, whose entries we cannot check.
+- **`CCBot` is in the file, though its operator speaks of an open archive and not of training.** The archive is what models were trained on. The cost: research that uses it will not find Whitespace either. Rejected: leaving the bot out of the file, which gives the content to everybody who trains on the archive.
 - **The names beside the common token.** The draft can change, and only some operators have said that they read it. Rejected: the token alone.
 - **The header and the `meta` element, not `/.well-known/tdmrep.json`.** They travel with each answer and win over the file. Rejected: a third place that says the same.
 - **No `Content-Usage` line or header.** It is [a draft of the IETF](https://datatracker.ietf.org/doc/draft-ietf-aipref-attach/), and we found no crawler whose operator says that it reads it.
