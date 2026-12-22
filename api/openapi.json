@@ -2708,7 +2708,7 @@
             }
           },
           "403": {
-            "description": "`wrong_signer`: the revocation is not signed by the account's root key, or revokes the device key that signed the request, which signs out instead. `bad_signature`: it does not verify. `wrong_account`: the request acts for another account, or the revocation names another account or a key id that is not a device key of this one. `device_too_new`: the device that asks is new, and the other one is new too and signed in before it.",
+            "description": "`wrong_signer`: the revocation is not signed by the account's root key, or revokes the device key that signed the request, which signs out instead. `bad_signature`: it does not verify. `wrong_account`: the request acts for another account, or the revocation names another account or a key id that is not a device key of this one. `device_too_new`: the device that asks is new, and the other one is new too and signed in before it. `device_paused`: a revocation of the device that asks waits.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20784,7 +20784,7 @@
         "type": "apiKey",
         "in": "header",
         "name": "Whitespace-Signature",
-        "description": "A request signed by a device key, as section 10 of docs/protocol/identity.md defines: base64url without padding of the signature block. The signature covers the method, the path, the canonical query, the BLAKE3 hash of the body, the account, the key id, the time, a nonce and the hub's audience. A refused signature gets 401 with a problem whose code says why. While a moderator's suspension of the account runs, a request that publishes, follows, uploads or otherwise reaches other people gets 403 `account_suspended` with its end in `until`."
+        "description": "A request signed by a device key, as section 10 of docs/protocol/identity.md defines: base64url without padding of the signature block. The signature covers the method, the path, the canonical query, the BLAKE3 hash of the body, the account, the key id, the time, a nonce and the hub's audience. A refused signature gets 401 with a problem whose code says why. While a revocation of the device key waits, it can sign only a root key change and the read of its account's keys, and any other request gets 403 `device_paused`. While a moderator's suspension of the account runs, a request that publishes, follows, uploads or otherwise reaches other people gets 403 `account_suspended` with its end in `until`."
       }
     }
   },

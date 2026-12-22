@@ -248,8 +248,15 @@ const DUE_INTERVAL: Duration = Duration::from_secs(60);
 async fn write_due_revocations(env: Env, state: AppState, shutdown: CancellationToken) -> TaskExit {
     loop {
         let round = async {
-            if let Err(failure) = store::write_due_revocations(state.pool(), &env).await {
-                tracing::warn!(?failure, "identity: writing down due revocations failed");
+            match store::write_due_revocations(state.pool(), &env).await {
+                Ok(()) => {}
+                Err(error::Failure::Database(error)) => tracing::warn!(
+                    error = %ws_core::loggable_database_error(&error),
+                    "identity: writing down due revocations failed"
+                ),
+                Err(failure) => {
+                    tracing::warn!(?failure, "identity: writing down due revocations failed");
+                }
             }
             tokio::time::sleep(DUE_INTERVAL).await;
         };
