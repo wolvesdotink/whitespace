@@ -211,6 +211,8 @@
   "devices.ended": "No longer signed in since {date, date, long}, {date, time, short}.",
   "devices.someoneSignedIn": "{times, plural, one {Someone signed in to your account with your recovery words on {date, date, long}.} other {Someone signed in to your account with your recovery words # times, the last time on {date, date, long}.}}",
   "devices.dismiss": "Dismiss",
+  "permission.photos": "Whitespace takes only the photos you pick, and never needs to see the others.",
+  "permission.camera": "Whitespace takes no pictures. You pick photos you already have.",
   "push.heading": "Know when someone signs in",
   "push.reading": "Checking whether this device tells you…",
   "push.off": "This device can show a notification when another device signs in to your account. This is off. Apple, Google or the maker of your browser delivers the notification and learns when one comes, but not why.",

@@ -211,6 +211,8 @@
   "devices.ended": "Nicht mehr angemeldet seit {date, date, long}, {date, time, short}.",
   "devices.someoneSignedIn": "{times, plural, one {Jemand hat sich am {date, date, long} mit deinen Wiederherstellungswörtern in deinem Konto angemeldet.} other {Jemand hat sich #-mal mit deinen Wiederherstellungswörtern in deinem Konto angemeldet, zuletzt am {date, date, long}.}}",
   "devices.dismiss": "Ausblenden",
+  "permission.photos": "Whitespace nimmt nur die Fotos, die du auswählst, und braucht die anderen nie zu sehen.",
+  "permission.camera": "Whitespace macht keine Bilder. Du wählst Fotos aus, die du schon hast.",
   "push.heading": "Erfahren, wenn sich jemand anmeldet",
   "push.reading": "Es wird geprüft, ob dieses Gerät dir Bescheid gibt …",
   "push.off": "Dieses Gerät kann eine Benachrichtigung zeigen, wenn sich ein anderes Gerät in deinem Konto anmeldet. Das ist ausgeschaltet. Apple, Google oder der Hersteller deines Browsers stellt die Benachrichtigung zu und erfährt, wann eine kommt, aber nicht warum.",

@@ -1,8 +1,13 @@
-// app.json, and what the generated projects need of the app's own words: the
-// two sentences of a push, which the phone shows while the app is closed.
+// app.json, and what the generated projects need beyond it: texts that the
+// phone shows, not the app, and what a release (scripts/release.sh) sets.
+// Without those settings the app has no version of its own and opens no web
+// address.
 
+const catalogue = (language) => require(`../../packages/i18n/messages/${language}.json`);
+
+/** The two sentences of a push, which the phone shows while the app is closed. */
 const words = (language) => {
-  const text = require(`../../packages/i18n/messages/${language}.json`);
+  const text = catalogue(language);
   return {
     push_title: text["push.title"],
     push_body: text["push.body"],
@@ -10,17 +15,62 @@ const words = (language) => {
   };
 };
 
+/**
+ * The app never asks for these. Apple refuses an upload without the texts,
+ * since the picker's code could ask.
+ */
+const permissions = (language) => ({
+  NSPhotoLibraryUsageDescription: catalogue(language)["permission.photos"],
+  NSCameraUsageDescription: catalogue(language)["permission.camera"],
+});
+
 const locale = (language) => ({
-  ios: { "Localizable.strings": words(language) },
+  ios: { ...permissions(language), "Localizable.strings": words(language) },
   android: words(language),
 });
 
-module.exports = ({ config }) => ({
-  ...config,
-  ios: {
-    ...config.ios,
-    // `development` or `production`, by the build (modules/push/ios).
-    entitlements: { "aps-environment": "$(APS_ENVIRONMENT)" },
-  },
-  locales: { en: locale("en"), de: locale("de") },
-});
+// The web app's pages that people send each other. docs/app-stores.md names
+// the same two paths in the files that the web server has to serve.
+const LINKS = ["/u/", "/post-comments/"];
+
+module.exports = ({ config }) => {
+  const { WS_WEB_APP_URL, WS_APP_VERSION, WS_APP_BUILD } = process.env;
+  const host = WS_WEB_APP_URL && new URL(WS_WEB_APP_URL).host;
+  return {
+    ...config,
+    version: WS_APP_VERSION || config.version,
+    ios: {
+      ...config.ios,
+      ...(WS_APP_BUILD && { buildNumber: WS_APP_BUILD }),
+      // `development` or `production`, by the build (modules/push/ios).
+      entitlements: { "aps-environment": "$(APS_ENVIRONMENT)" },
+      ...(host && { associatedDomains: [`applinks:${host}`] }),
+    },
+    android: {
+      ...config.android,
+      ...(WS_APP_BUILD && { versionCode: Number(WS_APP_BUILD) }),
+      ...(host && {
+        intentFilters: [
+          {
+            action: "VIEW",
+            autoVerify: true,
+            category: ["BROWSABLE", "DEFAULT"],
+            data: LINKS.map((pathPrefix) => ({ scheme: "https", host, pathPrefix })),
+          },
+        ],
+      }),
+    },
+    plugins: [
+      ...(config.plugins ?? []),
+      [
+        "expo-image-picker",
+        {
+          photosPermission: permissions("en").NSPhotoLibraryUsageDescription,
+          cameraPermission: permissions("en").NSCameraUsageDescription,
+          microphonePermission: false,
+        },
+      ],
+    ],
+    locales: { en: locale("en"), de: locale("de") },
+  };
+};
