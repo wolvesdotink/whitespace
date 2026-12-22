@@ -115,7 +115,7 @@ fn proves(answer: Result<Answer, FetchError>, code: &str) -> Result<(), Failure>
     let (status, body) = match answer {
         Ok(answer) => (answer.status, Some(answer.body)),
         Err(FetchError::TooLarge(status)) => (status, None),
-        Err(FetchError::Encoded) => {
+        Err(FetchError::Encoded(_)) => {
             return refuse(
                 Code::WebsiteFileWrong,
                 "The website sent the file compressed. It has to send it as it is.",

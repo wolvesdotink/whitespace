@@ -42,6 +42,10 @@ Decisions:
 - **A stranger's read is bounded.** A search ends for a reader without a pass once it looked at about 1,000 matches, and the list of a post's comments after about 1,000 comments, also if open ones follow. When nine of ten accounts are closed, a full page of 50 looks at about 750. Without the bound, one search over 100,000 matches of closed accounts took 2.4 seconds on a development build. Rejected: a short page with a cursor, which would name a closed account.
 - **The account id of a handle stays public** (`GET /profiles/{handle}/account`). A new device finds its account by the handle before it has a key to sign with (section 6.3 of the identity protocol). Rejected: no sign-in with the recovery phrase for an account that closed its content.
 
+## A new device
+
+When the hub adds a device to an account that exists, it publishes `identity.account_keys_changed` (`ws_core::AccountKeysChanged`) in the same transaction, with the account and the new key id. The [notifications module](../notifications/README.md) wakes the account's other devices by it. The first device of an account publishes nothing, nor does an enrolment that is repeated. The event does not say what changed, so that a later change of the keys can use it. Rejected: an event per change, which every handler would treat alike.
+
 ## Account deletion
 
 **Who.** The account's root key signs an account deletion, structure type 21 (section 9.5 of the identity protocol). It names the account and this hub, and is valid for 300 seconds on each side of its signing time. A device key cannot delete an account, so a stolen phone cannot end its owner's account. A person who lost every device still holds the root key and can delete.
