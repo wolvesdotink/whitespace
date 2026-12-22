@@ -159,7 +159,9 @@ test("following an account found on the Explore tab brings its posts into the fe
   await expect(confirm).toBeVisible();
   await expect(confirm.getByText(new RegExp(`@.*${author.profile.handle}`))).toBeVisible();
   await confirm.getByRole("button", { name: text("block.block") }).click();
-  await expect(page.getByRole("button", { name: text("block.unblock"), exact: true })).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: text("block.unblock"), exact: true }),
+  ).toBeEnabled();
   // The follow control is gone while the block stands.
   await expect(page.getByTestId("follow-control")).toHaveCount(0);
   await shoot(page, "account page blocked");
@@ -187,9 +189,7 @@ test("following an account found on the Explore tab brings its posts into the fe
   await expect(
     page.getByRole("button", { name: text("follow.follow"), exact: true }),
   ).toBeEnabled();
-  await expect(
-    page.getByRole("button", { name: text("block.block"), exact: true }),
-  ).toBeEnabled();
+  await expect(page.getByRole("button", { name: text("block.block"), exact: true })).toBeEnabled();
 });
 
 test("a page opened by its address shows the account, an unknown handle says so, and the own handle opens the profile tab", async ({
