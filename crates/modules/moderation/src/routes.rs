@@ -17,7 +17,7 @@ use ws_core::{
     AppState, CommentStanding, LimitClass, LookupError, Problem, SignedRequest, StaffRequest,
     limited, require,
 };
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::{ContentId, UnixTime};
 
 use crate::error::{Code, Failure};
 use crate::store::{
@@ -1185,7 +1185,7 @@ async fn get_case_comment(
         "the app has no published comments",
     )?;
     let standing = wired(state.account_standing(), "the app has no account standing")?;
-    let read = store::read_case_comment(
+    let (writer, held) = store::read_case_comment(
         state.pool(),
         log,
         comments,
@@ -1195,64 +1195,24 @@ async fn get_case_comment(
     )
     .await?;
     let base64 = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
-    let gone = |writer: AccountId| CaseComment {
-        writer: hex(writer.as_bytes()),
-        state: CaseCommentState::Gone,
-        reason: None,
-        comment: None,
-        record: None,
-        published_at: None,
-        directory: CaseCommentDirectory::default(),
-    };
-    let (_writer_id, signer_key_id, media_key_id, view) = match read {
-        store::CaseCommentRead::Report(writer, None) => return Ok(Json(gone(writer))),
-        store::CaseCommentRead::Appeal(writer, None) => return Ok(Json(gone(writer))),
-        store::CaseCommentRead::Report(writer, Some(held)) => {
-            let comment_state = match held.standing {
-                CommentStanding::Published => CaseCommentState::Published,
-                CommentStanding::Hidden => CaseCommentState::Hidden,
-                CommentStanding::Withheld => CaseCommentState::Withheld,
-            };
-            (
-                writer,
-                held.signer_key_id,
-                held.media_key_id,
-                CaseComment {
-                    writer: hex(writer.as_bytes()),
-                    state: comment_state,
-                    reason: None,
-                    comment: Some(base64(&held.envelope)),
-                    record: Some(base64(&held.record)),
-                    published_at: Some(held.published_at.as_secs()),
-                    directory: CaseCommentDirectory::default(),
-                },
-            )
-        }
-        store::CaseCommentRead::Appeal(writer, Some(appeal)) => (
+    let writer = hex(writer.as_bytes());
+    let Some(held) = held else {
+        return Ok(Json(CaseComment {
             writer,
-            appeal.signer_key_id,
-            appeal.media_key_id,
-            CaseComment {
-                writer: hex(writer.as_bytes()),
-                state: if appeal.held {
-                    CaseCommentState::Held
-                } else {
-                    CaseCommentState::Rephrase
-                },
-                reason: appeal.reason,
-                comment: Some(base64(&appeal.envelope)),
-                record: Some(base64(&appeal.record)),
-                published_at: None,
-                directory: CaseCommentDirectory::default(),
-            },
-        ),
+            state: CaseCommentState::Gone,
+            reason: None,
+            comment: None,
+            record: None,
+            published_at: None,
+            directory: CaseCommentDirectory::default(),
+        }));
     };
     let hub = wired(
         state.hub_directory(),
         "the app has no key directory that signs",
     )?;
     let answers = hub
-        .answers(&state, &[signer_key_id], &[media_key_id])
+        .answers(&state, &[held.signer_key_id], &[held.media_key_id])
         .await
         .map_err(|error| match error {
             LookupError::Busy => Failure::Busy,
@@ -1271,7 +1231,21 @@ async fn get_case_comment(
             .map(|b| base64(b))
             .collect(),
     };
-    Ok(Json(CaseComment { directory, ..view }))
+    Ok(Json(CaseComment {
+        writer,
+        state: match held.standing {
+            CommentStanding::Published => CaseCommentState::Published,
+            CommentStanding::Hidden => CaseCommentState::Hidden,
+            CommentStanding::Withheld => CaseCommentState::Withheld,
+            CommentStanding::Held => CaseCommentState::Held,
+            CommentStanding::Rephrase => CaseCommentState::Rephrase,
+        },
+        reason: held.reason,
+        comment: Some(base64(&held.envelope)),
+        record: Some(base64(&held.record)),
+        published_at: held.published_at.map(UnixTime::as_secs),
+        directory,
+    }))
 }
 
 fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Failure> {

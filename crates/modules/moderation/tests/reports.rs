@@ -37,10 +37,10 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, AppealCaseComment, AppealableComment, Caller, CommentOf,
-    HeldComment, LookupFuture, MediaDelisting, ModuleRegistry, Problem, PublishedComments,
-    PublishedPosts, RequestVerifier, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
-    StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, AppealableComment, Caller, CommentOf, HeldComment, LookupFuture,
+    MediaDelisting, ModuleRegistry, Problem, PublishedComments, PublishedPosts, RequestVerifier,
+    StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier,
+    StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -345,14 +345,6 @@ impl PublishedComments for Comments {
         _appeal: &'a str,
     ) -> LookupFuture<'a, ()> {
         Box::pin(async { Ok(()) })
-    }
-
-    fn comment_for_appeal<'a>(
-        &'a self,
-        _conn: &'a mut PgConnection,
-        _comment_id: &'a ContentId,
-    ) -> LookupFuture<'a, Option<AppealCaseComment>> {
-        Box::pin(async { Ok(None) })
     }
 }
 
@@ -1596,20 +1588,32 @@ async fn two_decisions_of_a_case_at_once_leave_one(pool: PgPool) {
     assert_eq!(site.events().await.len(), usize::from(removal_stood));
 }
 
-/// A report of a post and a removal of its case at the same moment both
-/// end, in either order, because both take the post before the case row.
+/// A report and a removal of its case at the same moment both end, in
+/// either order, because both take the post before the case row, and a
+/// report that loses to the removal opens no case for what is withheld.
 /// The first to start waits on a lock held here, the reporter's standing
 /// or the staff log, holding what it took before, until the second waits
-/// too.
+/// too. A removal of a comment takes no lock a report holds before the
+/// case row, so there only the removal can come first.
 #[sqlx::test(migrations = false)]
 async fn a_report_and_a_decision_of_its_case_at_once_both_end(pool: PgPool) {
     let site = Site::start(pool).await;
     let reporter = account(11);
     let (created, gone) = (StatusCode::CREATED, StatusCode::NOT_FOUND);
-    for (report_first, expected) in [(true, [created, created]), (false, [gone, created])] {
-        let reported = post(&format!("report first: {report_first}"));
+    for (label, report_first, expected) in [
+        ("the report of a post first", true, [created, created]),
+        ("the removal of a post first", false, [gone, created]),
+        ("the removal of a comment first", false, [gone, created]),
+    ] {
+        let reported = post(label);
         site.publish(reported, account(1)).await;
-        site.report(account(10), &illegal(reported)).await;
+        let (mut first, mut second) = (illegal(reported), guideline(reported));
+        if label.contains("comment") {
+            let comment = site.comment("reported", reported, account(2)).await;
+            first = of_comment(first, comment);
+            second = of_comment(second, comment);
+        }
+        site.report(account(10), &first).await;
         let case_id = site.first_case().await;
         let mut holder = site.pool.begin().await.unwrap_or_else(|e| panic!("{e}"));
         let hold = match report_first {
@@ -1624,7 +1628,7 @@ async fn a_report_and_a_decision_of_its_case_at_once_both_end(pool: PgPool) {
             if !report_first {
                 lock_waiters(&site.pool, 1).await;
             }
-            site.report(reporter, &guideline(reported)).await.0
+            site.report(reporter, &second).await.0
         };
         let decision = async {
             if report_first {
@@ -1637,12 +1641,59 @@ async fn a_report_and_a_decision_of_its_case_at_once_both_end(pool: PgPool) {
             holder.commit().await.unwrap_or_else(|e| panic!("{e}"));
         };
         let (reported, decided, ()) = tokio::join!(report, decision, release);
-        assert_eq!(
-            [reported, decided],
-            expected,
-            "report first: {report_first}"
-        );
+        assert_eq!([reported, decided], expected, "{label}");
+        assert_eq!(site.queue().await, Vec::<Value>::new(), "{label}");
     }
+}
+
+/// A deletion takes the account's report rows by report id, as a decision
+/// takes a case's: it waits at the first one a decision holds, holding no
+/// later one, so two deletions and two decisions never wait in a circle.
+#[sqlx::test(migrations = false)]
+async fn a_deletion_takes_report_rows_in_the_order_a_decision_does(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let reporter = account(10);
+    // The rows stand in the table in the order opposite to their ids.
+    for n in (1..=3u8).rev() {
+        let reported = post(&format!("post {n}"));
+        site.publish(reported, account(1)).await;
+        site.report(reporter, &guideline(reported)).await;
+        sqlx::query(
+            "UPDATE moderation.reports SET report_id = $1
+             WHERE seq = (SELECT max(seq) FROM moderation.reports)",
+        )
+        .bind(&[n; 16][..])
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    // With statistics, as on a running hub, the planner reads the table in
+    // its own order; without them it happens to sort the ids.
+    sqlx::query("ANALYZE moderation.reports")
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut decision = site.pool.begin().await.unwrap_or_else(|e| panic!("{e}"));
+    sqlx::query("SELECT 1 FROM moderation.reports WHERE report_id = $1 FOR SHARE")
+        .bind(&[1u8; 16][..])
+        .execute(&mut *decision)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let later = async {
+        lock_waiters(&site.pool, 1).await;
+        let free: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT report_id FROM moderation.reports WHERE report_id > $1
+             FOR UPDATE SKIP LOCKED",
+        )
+        .bind(&[1u8; 16][..])
+        .fetch_all(&site.pool)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        decision.commit().await.unwrap_or_else(|e| panic!("{e}"));
+        free.len()
+    };
+    let ((), free) = tokio::join!(delete_account(&site, reporter), later);
+    assert_eq!(free, 2, "the deletion held a later row while it waited");
 }
 
 /// Every entry `by` reads at `/moderation/{list}`, page by page.
@@ -1958,29 +2009,7 @@ async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_acco
     site.report(ada, &guideline(later)).await;
     let (_, bobs_later) = site.report(bob, &guideline(later)).await;
 
-    let mut tx = site
-        .pool
-        .begin()
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    sqlx::query("INSERT INTO test_identity.deleted (account) VALUES ($1)")
-        .bind(&ada.as_bytes()[..])
-        .execute(&mut *tx)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    ws_core::erase_account(&mut tx, &ada)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
-    ws_core::Dispatcher::new(
-        site.state.clone(),
-        &site.registry,
-        ws_core::DispatcherConfig::default(),
-    )
-    .unwrap_or_else(|err| panic!("{err}"))
-    .run_until_idle()
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
+    delete_account(&site, ada).await;
 
     assert_eq!(export(&site, ada).await, Vec::<Value>::new());
     assert_eq!(own_list(&site, ada, "reports").await, Vec::<Value>::new());
@@ -2029,6 +2058,33 @@ async fn the_export_holds_own_reports_and_a_deletion_keeps_them_without_the_acco
     assert_eq!(case["reports"].as_array().map(Vec::len), Some(2));
     assert_eq!(case["reports"][0]["contact"]["email"], "rowan@example.org");
     assert_eq!(case["complaints"][0]["explanation"], "It is not satire.");
+}
+
+/// Deletes `account` as the hub does, and runs what the deletion published.
+async fn delete_account(site: &Site, account: AccountId) {
+    let mut tx = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("INSERT INTO test_identity.deleted (account) VALUES ($1)")
+        .bind(&account.as_bytes()[..])
+        .execute(&mut *tx)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    ws_core::erase_account(&mut tx, &account)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    ws_core::Dispatcher::new(
+        site.state.clone(),
+        &site.registry,
+        ws_core::DispatcherConfig::default(),
+    )
+    .unwrap_or_else(|err| panic!("{err}"))
+    .run_until_idle()
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
 }
 
 /// The records of the section `moderation` of `account`'s export.

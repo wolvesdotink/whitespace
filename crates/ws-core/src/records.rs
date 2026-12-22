@@ -561,7 +561,7 @@ pub struct CommentOf {
     pub post_id: ContentId,
 }
 
-/// Who a comment the hub published is served to now.
+/// Who a comment a moderator can read is served to now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommentStanding {
     /// To everyone, in the post's list.
@@ -571,11 +571,14 @@ pub enum CommentStanding {
     /// Withheld by a moderator's removal: to the writer, and to a
     /// moderator through the case that names it.
     Withheld,
+    /// Held by the reviewer: to the writer.
+    Held,
+    /// Sent back by the reviewer: to the writer.
+    Rephrase,
 }
 
-/// A comment the hub published and still holds, as
-/// [`PublishedComments::held_comment`] answers it: its bytes as the post's
-/// list serves them, and the keys a viewer needs directory answers for.
+/// A comment the hub holds, as [`PublishedComments::held_comment`] answers
+/// it: its signed bytes, and the keys a viewer needs directory answers for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldComment {
     /// Who the comment is served to now.
@@ -588,8 +591,11 @@ pub struct HeldComment {
     pub signer_key_id: KeyId,
     /// The hub media key that signed the record.
     pub media_key_id: KeyId,
-    /// When the hub published the comment, by the hub clock.
-    pub published_at: UnixTime,
+    /// When the hub published the comment, by the hub clock. `None` for one
+    /// it never published.
+    pub published_at: Option<UnixTime>,
+    /// The reviewer's reason code, for `Held` and `Rephrase` alone.
+    pub reason: Option<String>,
 }
 
 /// A comment the writer can appeal: in `held` or `rephrase` state, with
@@ -600,27 +606,6 @@ pub struct AppealableComment {
     pub post_id: ContentId,
 }
 
-/// A comment in `held` or `rephrase` state, as a moderator reads it for
-/// an appeal case: the signed bytes, the reviewer's reason, and the keys
-/// a viewer needs directory answers for. `None` from
-/// [`PublishedComments::comment_for_appeal`] when the writer deleted or
-/// replaced it since the appeal.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AppealCaseComment {
-    /// True for `held`, false for `rephrase`.
-    pub held: bool,
-    /// The reviewer's reason code, if any.
-    pub reason: Option<String>,
-    /// The comment envelope, as received.
-    pub envelope: Vec<u8>,
-    /// The comment record the hub media key signed.
-    pub record: Vec<u8>,
-    /// The device key that signed the envelope.
-    pub signer_key_id: KeyId,
-    /// The hub media key that signed the record.
-    pub media_key_id: KeyId,
-}
-
 /// The comments the hub published, for modules that keep records about a
 /// comment, such as the reports of the moderation module: whether a
 /// comment id names a comment in the state `published`, who wrote it and
@@ -628,10 +613,9 @@ pub struct AppealCaseComment {
 /// held or sent back.
 ///
 /// The comments module implements it. Every method runs on the caller's
-/// connection, inside the caller's transaction, and only
-/// [`withhold`](Self::withhold), [`lift`](Self::lift),
-/// [`appealable_comment`](Self::appealable_comment) and
-/// [`publish_on_appeal`](Self::publish_on_appeal) lock anything. Whether
+/// connection, inside the caller's transaction, and
+/// [`published_comment`](Self::published_comment) and
+/// [`held_comment`](Self::held_comment) lock nothing. Whether
 /// the post is published is a question for [`PublishedPosts`], and whether
 /// the writer's or the post's account was deleted one for
 /// [`AccountStanding`]: the comments module removes their comments in its
@@ -647,11 +631,14 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         comment_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<CommentOf>>;
 
-    /// `comment_id` in any state it can reach once published: published,
-    /// hidden or withheld, for a moderator who reads the case that names
-    /// it. `None` when the hub holds no such comment: its writer deleted
-    /// it, it went with its post or an account, or it was never published,
-    /// so no caller reads a comment the writer alone has seen.
+    /// `comment_id` as the hub holds it now, for a moderator who reads the
+    /// case that names it: published, hidden, withheld, held or sent back,
+    /// from one read, so a change of state at the same moment never makes
+    /// it look gone. `None` when the hub holds no such comment, because its
+    /// writer deleted or replaced it or it went with its post or an
+    /// account, and for one that waits or was found unreviewable. Locks
+    /// nothing. The caller answers a held or sent-back comment only for an
+    /// appeal: until its writer appeals, only they have seen it.
     fn held_comment<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -742,16 +729,6 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         comment_id: &'a ContentId,
         appeal: &'a str,
     ) -> LookupFuture<'a, ()>;
-
-    /// The comment `comment_id` in `held` or `rephrase` state, with its
-    /// envelope, record, reason and keys, for a moderator who reads the
-    /// appeal case that names it. `None` when the writer deleted or
-    /// replaced it since the appeal. Locks nothing.
-    fn comment_for_appeal<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        comment_id: &'a ContentId,
-    ) -> LookupFuture<'a, Option<AppealCaseComment>>;
 }
 
 /// A revocation or sign-out the hub recorded for a device key, exactly as

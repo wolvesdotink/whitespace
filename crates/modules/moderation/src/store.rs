@@ -1,63 +1,47 @@
 //! The module's reads and writes in the schema `moderation`.
 //!
-//! A report runs at `READ COMMITTED` and takes its locks in this order:
-//! the post id through [`PublishedPosts::lock_post`], the reporter's
-//! standing through [`AccountStanding::lock_standing`], then the post's
-//! open case row. A report of a comment first reads the comment through
-//! [`PublishedComments::published_comment`], which locks nothing, then
-//! takes the post id of the post it stands under and the standing of the
-//! reporter, the comment's writer and the post's author, then the
-//! comment's open case row. The case row is taken by one statement that opens the
-//! case or finds the open one, so two reports of a post at the same moment
-//! make one case, and two reports of one account wait for each other and
-//! converge on the first. A case read, and a read of the comment a case
-//! names, writes its staff log entry last, on its own transaction.
+//! # Locking
 //!
-//! A decision runs at `READ COMMITTED`. A removal of a post first
-//! withholds it through [`PublishedPosts::withhold`], which locks the
-//! post id exclusively, and one that delists media then lists the post's
-//! media through [`MediaDelisting::delist_post_media`], which takes the
-//! media module's delist list rows. A removal of a comment first
-//! withholds it through [`PublishedComments::withhold`], which takes the
-//! comment's row of the comments module. Then every decision locks the case
-//! row, writes the decision, closes the case, locks the case's report
-//! rows shared, publishes its events and appends its staff log entries
-//! last, all on one transaction. A second
-//! decision of the same case waits for the post id or the row and then
-//! finds the first.
+//! Every transaction runs at `READ COMMITTED`, so a statement after a wait
+//! sees what the lock holder committed, and takes its locks in this order:
 //!
-//! So every transaction that takes two of these locks takes them in one
-//! order: the post id or the comment's row, the delist list rows, the
-//! reporter's standing, the case row, the report rows, the complaint rows,
-//! the staff log. A report
-//! takes the post id, the standing and the case row, a decision of a
-//! removal the post id or the comment's row, for a delisting the list
-//! rows, the case row, its
-//! report rows and the log, a decision of no action the last three, a
-//! case read only the log (it reads the case without locking it).
-//! A complaint takes the complainant's standing, shared, and then its
-//! own row of `moderation.complaints` through the unique index; it reads
-//! the decision without a lock, since no decision changes once made. A
-//! decision of a complaint takes, for a reversal of the author's
-//! complaint, the post id through [`PublishedPosts::lift`] or the
-//! comment's row through [`PublishedComments::lift`]; for a reversal of a
-//! reporter's complaint that removes the content, the post id through
-//! [`PublishedPosts::withhold`] or the comment's row through
-//! [`PublishedComments::withhold`], for a comment the row of the contested
-//! case, the delist list rows and the case row
-//! of the removal and its report rows, as a decision of a case does; then
-//! the complaint row and the staff log.
-//! The posts module's publication, deletion and handlers, the comments
-//! module's writes and handlers, the account
-//! deletion and the media module take no case row and no staff log lock,
-//! and [`unlink`] takes report rows and then complaint rows, each on its
-//! own statement. No two transactions wait for each other in a cycle.
-
+//! 1. the post id, through [`PublishedPosts`]: shared for a report and an
+//!    upheld appeal, exclusive to withhold or lift;
+//! 2. the standing of the accounts it acts for, shared, through
+//!    [`AccountStanding::lock_standing`];
+//! 3. the comment's row, through [`PublishedComments`];
+//! 4. the post's rows of the media module's delist list, through
+//!    [`MediaDelisting::delist_post_media`];
+//! 5. the case row;
+//! 6. the case's report rows, by report id;
+//! 7. the complaint row;
+//! 8. the staff log, last, held until the commit.
+//!
+//! | Transaction | Locks |
+//! |---|---|
+//! | [`report`] | 1; 2 the reporter, and for a comment its writer and the post's author; 5 the open case, by opening or finding it |
+//! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
+//! | [`decide`] a report's case | for a removal 1 or 3, and 4 when it delists; 5; 6; 8 |
+//! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 8 |
+//! | [`complain`] | 2 the complainant; 7, by inserting it |
+//! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 or 3, for a comment 5 the contested case, 4, 5 the removal's case, 6; 7; 8 |
+//! | [`read_case`], [`read_case_comment`] | 8 |
+//! | [`unlink`], one batch | 6, or 7 |
+//!
+//! The decision of an appeal alone takes its case row before the others, so
+//! that a closed case answers before anything is published. That closes no
+//! cycle: only another decision of the same appeal waits for that row, and
+//! it holds nothing yet. No other module takes a lock of this one, but for
+//! the staff log, which every transaction that writes it takes last.
+//!
+//! A comment has no lock like the post id, so [`report`] looks at it again
+//! once it holds the case row, and two reversals that remove one comment
+//! meet at the contested case's row, also when the comment is gone.
 use std::collections::HashMap;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, AppealCaseComment, CommentRemoved, HeldComment, MediaDelisting, PostRemoved,
+    AccountStanding, CommentRemoved, CommentStanding, HeldComment, MediaDelisting, PostRemoved,
     PublishedComments, PublishedPosts, ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog,
     StaffLogEntry, StaffResource, Standing,
 };
@@ -168,29 +152,22 @@ pub(crate) async fn report(
             }
         }
         Some(comment_id) => {
-            let not_found = || {
-                Failure::refuse(
-                    Code::CommentNotFound,
-                    "No comment that others can see has this id under this post.",
-                )
-            };
             // What a comment names never changes, so it is read before the
-            // locks; a deletion or hiding after the read is one after the
-            // report, which the case outlives.
+            // locks; whether others still see it, again under them.
             let comment = with
                 .comments
                 .published_comment(&mut tx, &comment_id)
                 .await?
                 .filter(|comment| comment.post_id == report.post_id)
-                .ok_or_else(not_found)?;
+                .ok_or_else(comment_not_visible)?;
             let post_author = with
                 .posts
                 .lock_post(&mut tx, &report.post_id)
                 .await?
-                .ok_or_else(not_found)?;
+                .ok_or_else(comment_not_visible)?;
             let others = [comment.writer, post_author];
             if lock_active(&mut tx, with.standing, reporter, &others).await? {
-                return Err(not_found());
+                return Err(comment_not_visible());
             }
             Content {
                 author: comment.writer,
@@ -218,6 +195,18 @@ pub(crate) async fn report(
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
+    // A removal closes the open case under its row, so a report that waited
+    // for one would open a second case for a withheld comment. A post needs
+    // no second look: its id is locked.
+    if let Some(comment_id) = content.comment_id
+        && with
+            .comments
+            .published_comment(&mut tx, &comment_id)
+            .await?
+            .is_none()
+    {
+        return Err(comment_not_visible());
+    }
     let (name, email) = report.contact.clone().unzip();
     let inserted: Option<(Vec<u8>, i64)> = sqlx::query_as(
         "INSERT INTO moderation.reports
@@ -253,6 +242,13 @@ pub(crate) async fn report(
     };
     tx.commit().await?;
     Ok(outcome)
+}
+
+fn comment_not_visible() -> Failure {
+    Failure::refuse(
+        Code::CommentNotFound,
+        "No comment that others can see has this id under this post.",
+    )
 }
 
 /// The other modules' records a report reads.
@@ -573,19 +569,10 @@ pub(crate) async fn read_case(
     Ok(Some(case))
 }
 
-/// What a moderator reads of a case's comment: the bytes, the state and
-/// the keys, or `None` for a gone comment. For an appeal case the comment
-/// may be in `held` or `rephrase` state with the reviewer's reason.
-pub(crate) enum CaseCommentRead {
-    /// A report case's comment: published, hidden or withheld, or gone.
-    Report(AccountId, Option<HeldComment>),
-    /// An appeal case's comment: held or rephrase with reason, or gone.
-    Appeal(AccountId, Option<AppealCaseComment>),
-}
-
 /// The comment the case `case_id` names, with its writer, as the comments
 /// module holds it now, `None` when it is gone or its writer's account was
-/// deleted. Writes the entry `case_read` with `caller` to the staff log in
+/// deleted. A held or sent-back comment is answered for an appeal alone.
+/// Writes the entry `case_read` with `caller` to the staff log in
 /// the same transaction, as [`read_case`] does. Refuses an unknown case
 /// with `case_not_found` and a case of a post with `comment_not_found`,
 /// and then writes nothing.
@@ -596,7 +583,7 @@ pub(crate) async fn read_case_comment(
     standing: &dyn AccountStanding,
     caller: StaffCaller,
     case_id: [u8; 16],
-) -> Result<CaseCommentRead, Failure> {
+) -> Result<(AccountId, Option<HeldComment>), Failure> {
     let mut tx = begin(pool).await?;
     type CaseRow2 = (String, Vec<u8>, Vec<u8>, Option<Vec<u8>>, String);
     let row: Option<CaseRow2> = sqlx::query_as(
@@ -613,28 +600,19 @@ pub(crate) async fn read_case_comment(
         Code::CommentNotFound,
         "The case names a post, not a comment.",
     ))?;
-    let is_appeal = started_by == StartedBy::Appeal.as_str();
+    let of_appeal = started_by == StartedBy::Appeal.as_str();
     let writer_deleted = !standing.deleted(&mut tx, &[named.author]).await?.is_empty();
-    let result = if writer_deleted {
-        if is_appeal {
-            CaseCommentRead::Appeal(named.author, None)
-        } else {
-            CaseCommentRead::Report(named.author, None)
-        }
-    } else if is_appeal {
-        // An appeal case answers the comment in whatever state it now
-        // has: published, hidden, withheld after a later removal, or
-        // still held or rephrase. Gone only when deleted or replaced.
-        let published = comments.held_comment(&mut tx, &comment_id).await?;
-        if published.is_some() {
-            CaseCommentRead::Report(named.author, published)
-        } else {
-            let held = comments.comment_for_appeal(&mut tx, &comment_id).await?;
-            CaseCommentRead::Appeal(named.author, held)
-        }
-    } else {
-        let held = comments.held_comment(&mut tx, &comment_id).await?;
-        CaseCommentRead::Report(named.author, held)
+    let held = match writer_deleted {
+        true => None,
+        false => comments
+            .held_comment(&mut tx, &comment_id)
+            .await?
+            .filter(|held| match held.standing {
+                CommentStanding::Published
+                | CommentStanding::Hidden
+                | CommentStanding::Withheld => true,
+                CommentStanding::Held | CommentStanding::Rephrase => of_appeal,
+            }),
     };
     let entry = StaffLogEntry {
         action: StaffAction::CaseRead,
@@ -642,7 +620,7 @@ pub(crate) async fn read_case_comment(
     };
     log.append(&mut tx, caller, entry).await?;
     tx.commit().await?;
-    Ok(result)
+    Ok((named.author, held))
 }
 
 /// The complaints against the decision of `case_id`, in the order
@@ -2323,9 +2301,11 @@ pub(crate) async fn export_complaints(
 pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     for sql in [
         "UPDATE moderation.reports SET reporter = NULL WHERE report_id IN (
-             SELECT report_id FROM moderation.reports WHERE reporter = $1 LIMIT $2)",
+             SELECT report_id FROM moderation.reports WHERE reporter = $1
+             ORDER BY report_id LIMIT $2 FOR UPDATE)",
         "UPDATE moderation.complaints SET complainant = NULL WHERE complaint_id IN (
-             SELECT complaint_id FROM moderation.complaints WHERE complainant = $1 LIMIT $2)",
+             SELECT complaint_id FROM moderation.complaints WHERE complainant = $1
+             ORDER BY complaint_id LIMIT $2 FOR UPDATE)",
     ] {
         loop {
             let count = sqlx::query(sql)

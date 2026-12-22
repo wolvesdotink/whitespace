@@ -50,8 +50,9 @@
 //! | [`record_health`] in the review | the row of its minute, by inserting or updating it |
 //! | [`delete`] | 2 the writer; 6 |
 //! | [`set_hidden`] | 2 the post's author; 6 |
-//! | [`publish_appealed`], in a moderation decision | 3 shared; 6; 8; 9 |
-//! | [`withhold`] and [`lift`], in a moderation decision | 6, before the decision's own locks |
+//! | [`appealable`], in a writer's appeal | 6, after the appeal took 2 |
+//! | [`publish_appealed`], in the decision of an appeal | 3 shared; 6; 8; 9, after the decision took 1 and 2 |
+//! | [`withhold`], [`lift`] and [`set_appeal`], in a moderation decision | 6 |
 //! | [`held`], in a moderator's read of a case | nothing |
 //! | [`erase`], [`remove_post`], one batch | the rows they delete, nothing else |
 //!
@@ -59,10 +60,9 @@
 //! standing; the identity module takes an account's standing, then its
 //! device keys, then the clock; a revocation takes the key, then the
 //! clock; the directory takes the configuration row before device keys.
-//! None of them takes a lock of this module, but for the moderation
-//! module's decision of a removal or of a complaint, which takes a
-//! comment's row through [`withhold`] or [`lift`] while it holds no other
-//! lock, and after it only locks of its own schema, which no transaction
+//! None of them takes a lock of this module. The moderation module takes
+//! them through the calls in the table, in this order; the rows of its own
+//! schema that it holds before or takes after them are ones no transaction
 //! here takes. The switch lock (3) sits between the standing and the
 //! directory, so it goes forward in every transaction that takes it. So
 //! every chain of waits goes forward in the order above and never closes
@@ -94,9 +94,8 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, AppealCaseComment, AppealableComment, CommentStanding, DeviceKeyRecord,
-    HeldComment, HubDirectory, HubRecordSigner, KeyDirectory, PublishedPosts, ReviewReason,
-    Standing, Verdict,
+    AccountStanding, AppealableComment, CommentStanding, DeviceKeyRecord, HeldComment,
+    HubDirectory, HubRecordSigner, KeyDirectory, PublishedPosts, ReviewReason, Standing, Verdict,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::comment::{CommentRecord, SignedComment};
@@ -1630,32 +1629,39 @@ pub(crate) async fn published(
     .transpose()
 }
 
-/// The comment `id` if it is published, hidden or withheld, read without
-/// a lock, for [`ws_core::PublishedComments::held_comment`].
+/// The comment `id` in any state a moderator can read, without a lock, for
+/// [`ws_core::PublishedComments::held_comment`].
 pub(crate) async fn held(
     conn: &mut PgConnection,
     id: &ContentId,
 ) -> Result<Option<HeldComment>, Failure> {
-    // State, envelope, record, signer, media key and publication time.
-    type HeldRow = (String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, i64);
+    // State, envelope, record, signer, media key, publication time, reason.
+    type HeldRow = (
+        String,
+        Vec<u8>,
+        Vec<u8>,
+        Vec<u8>,
+        Vec<u8>,
+        Option<i64>,
+        Option<String>,
+    );
     let row: Option<HeldRow> = sqlx::query_as(
-        "SELECT state, envelope, record, signer_key_id, media_key_id, published_at
-         FROM comments.comments
-         WHERE comment_id = $1 AND state IN ('published', 'hidden', 'withheld')",
+        "SELECT state, envelope, record, signer_key_id, media_key_id, published_at, reason
+         FROM comments.comments WHERE comment_id = $1 AND state <> 'deleted'",
     )
     .bind(&id.to_bytes()[..])
     .fetch_optional(conn)
     .await?;
-    let Some((state, envelope, record, signer, media, published_at)) = row else {
+    let Some((state, envelope, record, signer, media, published_at, reason)) = row else {
         return Ok(None);
     };
     let standing = match State::from_db(&state)? {
         State::Published => CommentStanding::Published,
         State::Hidden => CommentStanding::Hidden,
         State::Withheld => CommentStanding::Withheld,
-        State::Waiting | State::Rephrase | State::Held | State::Unreviewable | State::Deleted => {
-            return Err(Failure::Internal("the query read another state"));
-        }
+        State::Held => CommentStanding::Held,
+        State::Rephrase => CommentStanding::Rephrase,
+        State::Waiting | State::Unreviewable | State::Deleted => return Ok(None),
     };
     Ok(Some(HeldComment {
         standing,
@@ -1663,7 +1669,10 @@ pub(crate) async fn held(
         record,
         signer_key_id: text::key_id_from_db(&signer)?,
         media_key_id: text::key_id_from_db(&media)?,
-        published_at: UnixTime::from_secs(text::u64_from_db(published_at)?),
+        published_at: published_at
+            .map(|at| text::u64_from_db(at).map(UnixTime::from_secs))
+            .transpose()?,
+        reason,
     }))
 }
 
@@ -1830,35 +1839,6 @@ pub(crate) async fn set_appeal(
     .execute(conn)
     .await?;
     Ok(())
-}
-
-/// The comment `id` in `held` or `rephrase` state, with its envelope,
-/// record, reason and keys, for a moderator who reads the appeal case
-/// that names it. `None` when the writer deleted or replaced it.
-pub(crate) async fn comment_for_appeal(
-    conn: &mut PgConnection,
-    id: &ContentId,
-) -> Result<Option<AppealCaseComment>, Failure> {
-    type Row = (String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Option<String>);
-    let row: Option<Row> = sqlx::query_as(
-        "SELECT state, envelope, record, signer_key_id, media_key_id, reason
-         FROM comments.comments
-         WHERE comment_id = $1 AND state IN ('held', 'rephrase')",
-    )
-    .bind(&id.to_bytes()[..])
-    .fetch_optional(conn)
-    .await?;
-    let Some((state, envelope, record, signer, media, reason)) = row else {
-        return Ok(None);
-    };
-    Ok(Some(AppealCaseComment {
-        held: State::from_db(&state)? == State::Held,
-        reason,
-        envelope,
-        record,
-        signer_key_id: text::key_id_from_db(&signer)?,
-        media_key_id: text::key_id_from_db(&media)?,
-    }))
 }
 
 /// Removes every comment of `account`, in every state, its deleted ones
