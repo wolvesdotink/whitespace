@@ -112,7 +112,9 @@ pub struct DeviceKeyRecord {
 /// its own implementation in the [`AppState`](crate::AppState).
 pub trait KeyDirectory: Any + Send + Sync + 'static {
     /// The record of the device key `key_id`, or `None` if the hub has no
-    /// record of it.
+    /// record of it or a root key change of its account left it out: nothing
+    /// such a key signed verifies any more (section 9.6 of
+    /// `docs/protocol/identity.md`).
     ///
     /// Locks the key against the recording of a revocation or sign-out
     /// until the caller's transaction ends, and waits for one that is in
@@ -129,7 +131,7 @@ pub trait KeyDirectory: Any + Send + Sync + 'static {
 
     /// The records of the device keys in `key_ids` that the hub has, in no
     /// particular order, without locking anything. A key without a record
-    /// is left out.
+    /// has none here, and neither has one that a root key change left out.
     fn device_keys<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -1006,7 +1008,7 @@ pub struct RecordedRootKey {
 /// these records is [`KeyDirectory::hub_clock`].
 pub trait KeyRecords: Any + Send + Sync + 'static {
     /// What the hub recorded for the device key `key_id`, or `None` if it
-    /// has no record of it.
+    /// has no record of it or a root key change of its account left it out.
     ///
     /// Locks the key as [`KeyDirectory::lock_device_key`] does: against
     /// the recording of a revocation until the caller's transaction ends,
@@ -1022,8 +1024,9 @@ pub trait KeyRecords: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Option<RecordedDevice>>;
 
     /// The key ids of every device key the hub recorded for `account`,
-    /// revoked ones included, in ascending order of key id, or `None` if
-    /// the account does not exist. Locks nothing.
+    /// revoked ones and those a root key change left out included, in
+    /// ascending order of key id, or `None` if the account does not exist.
+    /// Locks nothing.
     fn account_device_keys<'a>(
         &'a self,
         conn: &'a mut PgConnection,
