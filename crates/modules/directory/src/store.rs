@@ -125,10 +125,10 @@
 //! 2. the shared lock on each key's row in the identity module, through
 //!    [`KeyRecords::lock_recorded_device`], in ascending order of key id,
 //!    each held until the commit. The recording of a revocation takes the
-//!    same row exclusively before it reads the hub clock for R, and so
-//!    does a root key change for every key it ends. Then, without a lock,
-//!    it reads the root key and the root key changes of each account, and
-//!    drops the keys the changes leave out, whatever is stored for them;
+//!    same row exclusively before it reads the hub clock for R, and a root
+//!    key change takes the row of every device key of the account that way,
+//!    in ascending order of key id. A key that a change left out has no
+//!    record here, whatever is stored for it;
 //! 3. no lock: it reads the stored answers, keyed by key id, and peeks at
 //!    the hub clock with [`KeyDirectory::peek_hub_clock`], which takes no
 //!    lock and waits for none;
@@ -137,8 +137,10 @@
 //!    [`STANDING_LOCK_CLASS`], in ascending order of the lock's key. Then
 //!    it reads the stored answers and peeks at the clock again, since
 //!    another lookup may have signed while it waited, and signs what is
-//!    still stale, holding no clock lock, after it checked the records as
-//!    a verifier would ([`sign_standing`]);
+//!    still stale, holding no clock lock, after it read the root key and
+//!    the root key changes of each account it signs for, without a lock,
+//!    and checked the records as a verifier would ([`root_key_chains`],
+//!    [`sign_standing`]);
 //! 5. the hub clock row, through [`KeyDirectory::hub_clock_at_least`],
 //!    which locks the row until the commit when it moves the stored clock
 //!    forward;
@@ -633,32 +635,41 @@ async fn stored_standings(
         .collect()
 }
 
-/// The recorded root key of `account` with its root key changes, verified
-/// at the time the hub recorded the last one.
-async fn root_key_chain(
+/// The recorded root keys of `accounts` with their root key changes, each
+/// verified at the time the hub recorded the last one. Read after the locks
+/// on the keys, so a root key change either shows here or waits for this
+/// transaction.
+///
+/// An account can have 32 changes with two signatures each, so they are
+/// verified on a blocking thread, and only for answers the lookup signs.
+async fn root_key_chains(
     conn: &mut PgConnection,
     cx: &Context<'_>,
-    account: &AccountId,
-) -> Result<RootKeyChain, Failure> {
-    let recorded = cx
-        .records
-        .root_key(conn, account)
-        .await?
-        .ok_or(Failure::Internal(
-            "a device key of an account without a root key",
-        ))?;
-    let root_key = VerifyingKey::from_bytes(&recorded.root_key)
-        .map_err(|_| Failure::Internal("a recorded root key that does not parse"))?;
-    let changes: Vec<&[u8]> = recorded.changes.iter().map(Vec::as_slice).collect();
+    accounts: BTreeSet<AccountId>,
+) -> Result<RootKeyPins, Failure> {
+    let mut recorded = Vec::with_capacity(accounts.len());
+    for account in accounts {
+        let root_key = cx.records.root_key(conn, &account).await?;
+        let missing = Failure::Internal("a device key of an account without a root key");
+        recorded.push((account, root_key.ok_or(missing)?));
+    }
     let audience = Audience::of(cx.keys.root_key());
-    RootKeyChain::verify(
-        account,
-        &root_key,
-        &changes,
-        &audience,
-        recorded.recorded_at,
-    )
-    .map_err(|_| Failure::Internal("recorded root key changes that do not verify"))
+    let verify = move || {
+        let mut pins = RootKeyPins::new();
+        for (account, recorded) in &recorded {
+            let root_key = VerifyingKey::from_bytes(&recorded.root_key)
+                .map_err(|_| Failure::Internal("a recorded root key that does not parse"))?;
+            let changes: Vec<&[u8]> = recorded.changes.iter().map(Vec::as_slice).collect();
+            let at = recorded.recorded_at;
+            RootKeyChain::verify(account, &root_key, &changes, &audience, at)
+                .and_then(|chain| pins.insert_chain(*account, chain))
+                .map_err(|_| Failure::Internal("recorded root key changes that do not verify"))?;
+        }
+        Ok(pins)
+    };
+    tokio::task::spawn_blocking(verify)
+        .await
+        .map_err(|_| Failure::Internal("the check of the root key changes panicked"))?
 }
 
 /// Signs the key standing answer of `device` at `at`.
@@ -771,8 +782,7 @@ enum Attempt {
 /// The key standing answers of `keys`, in ascending order of key id, by
 /// the steps of the module docs. A key the identity module has no record
 /// of gets no answer, nor does one that the account's root key changes
-/// leave out ([`RootKeyChain::leaves_out`]). `None` for an account that
-/// does not exist.
+/// leave out. `None` for an account that does not exist.
 ///
 /// Every signature counts against [`Limits::max_signed`], also one that
 /// a later check discards, and no transaction signs more than is left.
@@ -847,23 +857,6 @@ async fn standings_attempt(
         }
     }
     hook!(cx.env, StandingsLocked);
-    // The root keys, after every lock: a root key change that ends one of
-    // the keys shows here, or waits for this transaction.
-    let mut pins = RootKeyPins::new();
-    for (device, _) in recorded.values() {
-        if pins.root_key(&device.account).is_none() {
-            let chain = root_key_chain(&mut tx, cx, &device.account).await?;
-            pins.insert_chain(device.account, chain)
-                .map_err(|_| Failure::Internal("two root keys of an account"))?;
-        }
-    }
-    recorded.retain(|id, (device, _)| {
-        let certifier = SignedDeviceCertificate::from_bytes(&device.certificate)
-            .map(|certificate| certificate.signer_key_id());
-        // One that does not parse is refused when it is signed for.
-        let chain = pins.chain(&device.account);
-        !chain.is_some_and(|chain| certifier.is_ok_and(|by| chain.leaves_out(id, &by)))
-    });
     if recorded.is_empty() {
         // Nothing to answer, and nothing to sign: no signing check.
         let now = cx.clock.hub_clock(&mut tx).await?;
@@ -920,6 +913,8 @@ async fn standings_attempt(
         if !to_sign.is_empty() {
             hook!(cx.env, StandingsSigning);
         }
+        let accounts = to_sign.iter().map(|id| recorded[id].0.account).collect();
+        let pins = root_key_chains(&mut tx, cx, accounts).await?;
         for id in to_sign {
             let (device, _) = &recorded[&id];
             signed.push((id, sign_standing(device, &pins, now, cx.signer)?));
