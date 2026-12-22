@@ -4331,6 +4331,7 @@ dependencies = [
  "ws-directory",
  "ws-identity",
  "ws-media",
+ "ws-messaging",
  "ws-moderation",
  "ws-notifications",
  "ws-organisations",
@@ -4548,6 +4549,28 @@ dependencies = [
  "ws-protocol",
  "ws-storage",
  "zeroize",
+]
+
+[[package]]
+name = "ws-messaging"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "ws-core",
+ "ws-crypto",
+ "ws-mls",
+ "ws-protocol",
 ]
 
 [[package]]

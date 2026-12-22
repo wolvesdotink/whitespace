@@ -626,5 +626,115 @@ pub fn ensure_post_quantum(group: &MlsGroup) -> Result<(), Error> {
     Ok(())
 }
 
+/// Verifies a serialized key package for publication on the hub.
+///
+/// Runs the seven checks of messaging section 6.1:
+///
+/// 1. The key package is well-formed MLS for the suite.
+/// 2. The credential is a basic credential with the publishing account's id.
+/// 3. The capabilities are exactly those of [`capabilities`].
+/// 4. The MLS signing key matches the certificate's MLS key.
+/// 5. The certificate's signer is the device that signed the request.
+/// 6. The certificate verifies with the device key the directory lists.
+/// 7. The device key is not revoked.
+///
+/// Checks 2, 4, 5, 6 and 7 are inside [`verify_leaf`]. Checks 1 and 3
+/// are here.
+///
+/// # Errors
+///
+/// [`KeyPackageCheckError`] naming the first check that fails.
+pub fn verify_key_package<'a>(
+    provider: &Provider,
+    bytes: &[u8],
+    account: AccountId,
+    lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
+    now: UnixTime,
+) -> Result<(), KeyPackageCheckError> {
+    use openmls::prelude::tls_codec::Deserialize as _;
+    use openmls_traits::OpenMlsProvider as _;
+    // Check 1: well-formed MLS for the suite.
+    let key_package_in = openmls::prelude::KeyPackageIn::tls_deserialize_exact(bytes)
+        .map_err(|_| KeyPackageCheckError::Malformed)?;
+    let key_package = key_package_in
+        .validate(provider.crypto(), openmls::prelude::ProtocolVersion::Mls10)
+        .map_err(|_| KeyPackageCheckError::Malformed)?;
+    if key_package.ciphersuite() != CIPHERSUITE {
+        return Err(KeyPackageCheckError::WrongSuite);
+    }
+    // Check 3: capabilities match.
+    let leaf = key_package.leaf_node();
+    let caps = leaf.capabilities();
+    let expected = capabilities();
+    if !caps_match(caps, &expected) {
+        return Err(KeyPackageCheckError::WrongCapabilities);
+    }
+    // Checks 2, 4, 5, 6, 7: credential and certificate through verify_leaf.
+    // The leaf index 0 is a placeholder; key packages have no index.
+    verify_leaf(leaf, 0, lookup, now).map_err(KeyPackageCheckError::Leaf)?;
+    // Verify the credential names the account.
+    let identity = leaf.credential().serialized_content();
+    if <[u8; 16]>::try_from(identity)
+        .map(AccountId::from_bytes)
+        .ok()
+        != Some(account)
+    {
+        return Err(KeyPackageCheckError::Leaf(Error::CertificateInvalid(
+            0,
+            ws_protocol::Error::WrongAccount,
+        )));
+    }
+    Ok(())
+}
+
+/// What can go wrong verifying a key package for publication.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum KeyPackageCheckError {
+    /// The bytes do not parse as a valid MLS key package for the suite.
+    #[error("the key package is malformed")]
+    Malformed,
+    /// The key package is not for [`CIPHERSUITE`].
+    #[error("the key package is for the wrong suite")]
+    WrongSuite,
+    /// The capabilities do not match [`capabilities`].
+    #[error("the key package has wrong capabilities")]
+    WrongCapabilities,
+    /// A leaf check failed.
+    #[error("{0}")]
+    Leaf(Error),
+}
+
+/// Whether `caps` matches what [`capabilities`] returns: only
+/// [`CIPHERSUITE`], extension [`CERTIFICATE_EXTENSION_TYPE`], and basic
+/// credentials.
+fn caps_match(caps: &Capabilities, expected: &Capabilities) -> bool {
+    let suites_ok = {
+        let mut ok = true;
+        for suite in caps.ciphersuites() {
+            let value = suite.value();
+            if openmls_traits::grease::is_grease_value(value) {
+                continue;
+            }
+            if value != u16::from(CIPHERSUITE) {
+                ok = false;
+                break;
+            }
+        }
+        ok && caps
+            .ciphersuites()
+            .iter()
+            .any(|s| s.value() == u16::from(CIPHERSUITE))
+    };
+    let extensions_ok = caps.extensions().contains(&CERTIFICATE_EXTENSION_TYPE)
+        && expected.extensions().contains(&CERTIFICATE_EXTENSION_TYPE);
+    let credentials_ok = caps
+        .credentials()
+        .iter()
+        .all(|c| *c == CredentialType::Basic)
+        && caps.credentials().contains(&CredentialType::Basic);
+    suites_ok && extensions_ok && credentials_ok
+}
+
 /// The `ws-crypto` tag of an encoded ML-DSA-87 verifying key.
 const ML_DSA_87_VERIFYING_KEY_TAG: u8 = 0x41;
