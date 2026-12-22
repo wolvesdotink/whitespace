@@ -198,7 +198,7 @@ export interface CommentToVerify {
   readonly requestedPost: Uint8Array;
 }
 
-/** A signed text story and the body of `PUT /stories/{story_id}`. */
+/** A signed story and the body of `PUT /stories/{story_id}`. */
 export interface SignedStory {
   readonly envelope: Uint8Array;
   /** 33 bytes. */
@@ -208,12 +208,43 @@ export interface SignedStory {
   readonly body: NewStoryBody;
 }
 
+/** What a verified text story shows. */
+export interface VerifiedTextContent {
+  readonly kind: "text";
+  readonly text: string;
+}
+
+/** What a verified image story shows. */
+export interface VerifiedImageContent {
+  readonly kind: "image";
+  /** The manifest id, 66 lowercase hex digits. */
+  readonly manifestIdText: string;
+  /** The content id of the original, 66 hex digits. */
+  readonly imageOriginal: string;
+  /** The aspect ratio code (4 for 9:16). */
+  readonly aspectRatio: number;
+  /** The alt text, if the creator set one. */
+  readonly altText: string | null;
+  /** The original's size in bytes, from the verified manifest. */
+  readonly imageSize: number;
+  /**
+   * The MIME type of the original, from the verified manifest, or null
+   * for one this version does not know.
+   */
+  readonly imageMediaType: string | null;
+  /** The provider ids (hex) the manifest names as the original's locations. */
+  readonly imageLocations: readonly string[];
+}
+
+/** The content of a verified story: a text card, or one image. */
+export type VerifiedStoryContent = VerifiedTextContent | VerifiedImageContent;
+
 /**
- * A text story that passed every check of stories protocol section 9. It
- * ends at `expiresAt`: stop showing it once the greater of the clock and
- * the viewer's `clockFloor`, plus 300 seconds, reaches that time
- * (section 8), or verify it again. The floor keeps a clock that was set
- * back from showing an ended story.
+ * A story that passed every check of stories protocol section 9. It ends
+ * at `expiresAt`: stop showing it once the greater of the clock and the
+ * viewer's `clockFloor`, plus 300 seconds, reaches that time (section 8),
+ * or verify it again. The floor keeps a clock that was set back from
+ * showing an ended story.
  */
 export interface VerifiedStory {
   readonly storyIdText: string;
@@ -227,7 +258,8 @@ export interface VerifiedStory {
   readonly expiresAt: UnixSeconds;
   readonly language: string | null;
   readonly paidPartnership: boolean;
-  readonly text: string;
+  /** What the story shows: a text card or one image. */
+  readonly content: VerifiedStoryContent;
 }
 
 /** What `ViewerState.verifyStory` checks. */
@@ -236,6 +268,8 @@ export interface StoryToVerify {
   readonly record: Uint8Array;
   /** The story envelope, decoded. */
   readonly story: Uint8Array;
+  /** The manifest envelope, for an image story. */
+  readonly manifest?: Uint8Array;
   /** The key standing answers the hub served beside the list. */
   readonly standings: readonly Uint8Array[];
   /** The account whose stories the viewer asked for, 16 bytes. */
@@ -421,8 +455,32 @@ function signedStory(made: wasm.SignedStory): SignedStory {
   }
 }
 
-function verifiedStory(made: wasm.VerifiedStory): VerifiedStory {
+function verifiedStory(module: Module, made: wasm.VerifiedStory): VerifiedStory {
   try {
+    // The wasm module exposes `kind`, the image fields and `text` as
+    // getters added in this change. The generated type file lags behind
+    // until the module is rebuilt, so the access goes through a plain
+    // record. After the rebuild, the generated types include every getter
+    // and these casts can go.
+    // @ts-expect-error generated wasm type lags behind the rebuilt module
+    const w: Record<string, unknown> = made;
+    let content: VerifiedStoryContent;
+    if (w["kind"] === "image") {
+      const mediaTypeCode = w["imageMediaType"] as number | undefined;
+      content = Object.freeze({
+        kind: "image" as const,
+        manifestIdText: (w["manifestIdText"] as string | undefined) ?? "",
+        imageOriginal: (w["imageOriginal"] as string | undefined) ?? "",
+        aspectRatio: (w["aspectRatio"] as number | undefined) ?? 4,
+        altText: (w["altText"] as string | undefined) ?? null,
+        imageSize: (w["imageSize"] as number | undefined) ?? 0,
+        imageMediaType:
+          mediaTypeCode === undefined ? null : (module.mediaTypeMime(mediaTypeCode) ?? null),
+        imageLocations: Object.freeze([...((w["imageLocations"] as string[] | undefined) ?? [])]),
+      });
+    } else {
+      content = Object.freeze({ kind: "text" as const, text: made.text });
+    }
     return Object.freeze({
       storyIdText: made.storyIdText,
       accountText: made.accountText,
@@ -432,7 +490,7 @@ function verifiedStory(made: wasm.VerifiedStory): VerifiedStory {
       expiresAt: unixSeconds(made.expiresAt),
       language: made.language ?? null,
       paidPartnership: made.paidPartnership,
-      text: made.text,
+      content,
     });
   } finally {
     made.free();
@@ -899,6 +957,52 @@ export class Session {
   }
 
   /**
+   * Signs the manifest of one original for an image story at `provider`
+   * (32 bytes). The manifest expires at `createdAt` plus 86400 seconds.
+   * Sign once per story attempt and pass the result to `signImageStory`.
+   */
+  signStoryManifest(
+    draft: PostDraft,
+    provider: Uint8Array,
+    createdAt: UnixSeconds,
+  ): SignedManifest {
+    const time = unixSeconds(createdAt);
+    const id = plainCopy(provider);
+    // The generated wasm type lags behind the rebuilt module; the method
+    // exists at runtime after the wasm rebuild. The @ts-expect-error
+    // comments go once the generated types include the new methods.
+    return withDraft(this.#module, draft, (made) =>
+      // @ts-expect-error signStoryManifest is added in this change
+      signedManifest(call(() => this.#session.signStoryManifest(made, id, time))),
+    );
+  }
+
+  /**
+   * Signs an image story that names the manifest and its original. The
+   * manifest must be from `signStoryManifest` of this session. The hub's
+   * publish rule runs first, so a text the hub would refuse is not signed.
+   */
+  signImageStory(
+    draft: PostDraft,
+    manifest: Uint8Array,
+    options: {
+      readonly language?: string;
+      readonly paidPartnership?: boolean;
+      readonly createdAt: UnixSeconds;
+    },
+  ): SignedStory {
+    const time = unixSeconds(options.createdAt);
+    const bytes = plainCopy(manifest);
+    const language = options.language === undefined ? undefined : wellFormed(options.language);
+    const paid = options.paidPartnership ?? false;
+    const made = moduleDraft(this.#module, draft);
+    return signedStory(
+      // @ts-expect-error signImageStory is added in this change
+      call(() => this.#session.signImageStory(made, bytes, language, paid, time)),
+    );
+  }
+
+  /**
    * Signs a text story, after the hub's publish rule. The hub publishes it
    * only while its clock is less than 300 seconds past `createdAt`, so
    * sign when sending, keep the result for a resend after a lost answer,
@@ -1063,22 +1167,26 @@ export class ViewerState {
   }
 
   /**
-   * Verifies one text story of an account's list (stories protocol
-   * section 9), and that it has not ended by this viewer's floor. An image
-   * story fails with `image_story_not_supported`.
+   * Verifies one story of an account's list (stories protocol section 9),
+   * and that it has not ended by this viewer's floor.
    */
   verifyStory(input: StoryToVerify): VerifiedStory {
     const now = this.#now();
+    const manifest = input.manifest === undefined ? undefined : plainCopy(input.manifest);
+    const verifyFn = (this.#state as unknown as {
+      verifyStory(
+        record: Uint8Array,
+        story: Uint8Array,
+        manifest: Uint8Array | undefined,
+        standings: Uint8Array[],
+        requestedAccount: Uint8Array,
+        systemTime: number,
+      ): wasm.VerifiedStory;
+    }).verifyStory.bind(this.#state);
     const made = call(() =>
-      this.#state.verifyStory(
-        input.record,
-        input.story,
-        [...input.standings],
-        input.requestedAccount,
-        now,
-      ),
+      verifyFn(input.record, input.story, manifest, [...input.standings], input.requestedAccount, now),
     );
-    return verifiedStory(made);
+    return verifiedStory(this.#module, made);
   }
 
   /**

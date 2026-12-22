@@ -78,15 +78,16 @@ test("a text story is published, read back verified and once, refused when tampe
   if (!read.ok) throw new Error(read.error.message);
   expect(read.failed).toBe(0);
   expect(read.stories).toHaveLength(1);
-  const [shown] = read.stories;
-  expect(shown).toMatchObject({
+  const shown = read.stories[0];
+  if (shown === undefined) throw new Error("no story");
+  expect(shown.story).toMatchObject({
     storyIdText: story.storyIdText,
     accountText: account,
-    text: "Off to the lake.",
+    content: { kind: "text", text: "Off to the lake." },
     language: "en",
     paidPartnership: false,
   });
-  expect(shown && shown.expiresAt - shown.publishedAt).toBe(86_400);
+  expect(shown && shown.story.expiresAt - shown.story.publishedAt).toBe(86_400);
 
   const through = (edit: (list: Listed) => void) =>
     createApiClient({ baseUrl: hub.url, fetch: editing(edit) });

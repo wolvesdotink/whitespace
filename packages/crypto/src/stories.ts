@@ -9,9 +9,28 @@ import { fromBase64, fromHex } from "./bytes.ts";
 import type { SignedStory, VerifiedStory, ViewerState } from "./core.ts";
 import { CryptoError } from "./errors.ts";
 
+/** A verified story with the hub's metadata for its media. */
+export interface ShownStory {
+  readonly story: VerifiedStory;
+  /** Display hints from the hub, for an image story (storage section 11). */
+  readonly displayHints: readonly DisplayHint[];
+  /** Content ids the hub delisted, for an image story (storage section 16). */
+  readonly delisted: readonly string[];
+}
+
+/** One display hint the hub serves for an original. */
+export interface DisplayHint {
+  readonly blurhash: string;
+  readonly dominant_colour: string;
+  readonly height: number;
+  readonly luminance: number;
+  readonly original: string;
+  readonly width: number;
+}
+
 /** An account's live stories that passed, newest first as the hub sent them, and how many failed. */
 export type StoryList =
-  | { readonly ok: true; readonly stories: readonly VerifiedStory[]; readonly failed: number }
+  | { readonly ok: true; readonly stories: readonly ShownStory[]; readonly failed: number }
   | { readonly ok: false; readonly error: ApiError };
 
 /**
@@ -101,7 +120,7 @@ export async function readAccountStories(options: {
       return { ok: false, error: statement.error };
     }
   }
-  const stories: VerifiedStory[] = [];
+  const stories: ShownStory[] = [];
   const seen = new Set<string>();
   let failed = 0;
   let standings: Uint8Array[] | undefined;
@@ -109,17 +128,33 @@ export async function readAccountStories(options: {
     try {
       if (seen.has(entry.story_id)) throw new Error("a repeated story");
       seen.add(entry.story_id);
-      // Decoded inside the check: standings that do not decode fail the
-      // stories, not the list.
       standings ??= list.directory.key_standings.map(fromBase64);
       const story = viewer.verifyStory({
         record: fromBase64(entry.publication),
         story: fromBase64(entry.story),
+        ...(entry.manifest != null && { manifest: fromBase64(entry.manifest) }),
         standings,
         requestedAccount: account,
       });
       if (story.storyIdText !== entry.story_id) throw new Error("another story id");
-      stories.push(story);
+      const delisted = entry.delisted;
+      const displayHints = entry.display_hints;
+      // Withhold an image story whose original is delisted, as a post is
+      // withheld when its image is unavailable or delisted.
+      if (story.content.kind === "image" && delisted.length > 0) {
+        const original = story.content.imageOriginal;
+        if (delisted.includes(original)) {
+          failed++;
+          continue;
+        }
+      }
+      stories.push(
+        Object.freeze({
+          story,
+          displayHints: Object.freeze([...displayHints]),
+          delisted: Object.freeze([...delisted]),
+        }),
+      );
     } catch (error: unknown) {
       if (!(error instanceof CryptoError && error.code === "expired")) failed++;
     }

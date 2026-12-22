@@ -2490,13 +2490,13 @@ export class SessionController {
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const stories = list.stories
         .map(
-          (verified): Story => ({
-            id: verified.storyIdText,
-            account: verified.accountText,
-            text: verified.text,
-            language: verified.language,
-            publishedAt: verified.publishedAt,
-            expiresAt: verified.expiresAt,
+          (shown): Story => ({
+            id: shown.story.storyIdText,
+            account: shown.story.accountText,
+            text: shown.story.content.kind === "text" ? shown.story.content.text : "",
+            language: shown.story.language,
+            publishedAt: shown.story.publishedAt,
+            expiresAt: shown.story.expiresAt,
           }),
         )
         // The hub lists them newest first; a person reads them as they came.
