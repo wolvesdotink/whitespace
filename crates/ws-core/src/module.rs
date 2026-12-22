@@ -14,6 +14,7 @@ use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::message_tagger::MessageTagger;
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
+use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
     AccountStanding, BlockCheck, FollowGraph, HubDirectory, KeyDirectory, KeyRecords,
@@ -46,6 +47,7 @@ pub struct AppState {
     follow_graph: Option<Arc<dyn FollowGraph>>,
     block_check: Option<Arc<dyn BlockCheck>>,
     account_standing: Option<Arc<dyn AccountStanding>>,
+    reading_access: Option<Arc<dyn ReadingAccess>>,
     account_exports: Arc<[Arc<dyn AccountExport>]>,
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
     record_signer: Option<Arc<dyn HubRecordSigner>>,
@@ -78,6 +80,7 @@ impl AppState {
             follow_graph: None,
             block_check: None,
             account_standing: None,
+            reading_access: None,
             account_exports: Arc::new([]),
             export_signer: None,
             record_signer: None,
@@ -142,6 +145,13 @@ impl AppState {
     /// Sets the source of account standings.
     pub fn with_account_standing(mut self, standing: impl AccountStanding) -> Self {
         self.account_standing = Some(Arc::new(standing));
+        self
+    }
+
+    /// Sets the source of who may read an account's content. Without one, a
+    /// route that takes a [`Reader`](crate::Reader) answers 500.
+    pub fn with_reading_access(mut self, access: impl ReadingAccess) -> Self {
+        self.reading_access = Some(Arc::new(access));
         self
     }
 
@@ -293,6 +303,11 @@ impl AppState {
         self.account_standing.as_deref()
     }
 
+    /// The source of who may read an account's content, if one is set.
+    pub fn reading_access(&self) -> Option<Arc<dyn ReadingAccess>> {
+        self.reading_access.clone()
+    }
+
     /// The sections of the account export, in bundle order.
     pub fn account_exports(&self) -> &[Arc<dyn AccountExport>] {
         &self.account_exports
@@ -388,6 +403,7 @@ impl fmt::Debug for AppState {
             .field("follow_graph", &self.follow_graph.is_some())
             .field("block_check", &self.block_check.is_some())
             .field("account_standing", &self.account_standing.is_some())
+            .field("reading_access", &self.reading_access.is_some())
             .field("account_exports", &self.account_exports.len())
             .field("manifest_records", &self.manifest_records.is_some())
             .field("manifest_users", &self.manifest_users.is_some())
