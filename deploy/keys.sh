@@ -6,7 +6,8 @@
 #   keys.sh new <folder>              the root key, the seeds, the passwords
 #   keys.sh certify <folder>          30-day certificates of the hub's keys
 #   keys.sh pack <folder> <site.env>  hub/ and database/, each server's /etc/whitespace;
-#                                     needs <folder>/backup.known_hosts
+#                                     needs <folder>/backup.known_hosts and
+#                                     the texts in <folder>/legal-texts
 #
 # Running `certify` and `pack` again is the renewal. WS_ROOTKEY names the
 # tool; by default it is the release's.
@@ -52,6 +53,7 @@ pack)
     cp "$dir/backup.known_hosts" "$dir/$server/"
   done
   cp -r "$newest" "$dir/hub/certificates"
+  cp -r "$dir/legal-texts" "$dir/hub/"
   database_url="DATABASE_URL=postgres://whitespace:$(secret database.password)@$DATABASE_IP/whitespace"
   provider_id=$(sed -n 's/^working key //p' "$dir/provider.txt")
   cat >"$dir/hub/api.env" <<EOF
@@ -64,6 +66,7 @@ WS_HUB_DIRECTORY_KEY_SEED=$(secret directory.seed)
 WS_HUB_GRANT_KEY_SEED=$(secret grant.seed)
 WS_HUB_FRANKING_KEY=$(secret franking.key)
 WS_API_TRUSTED_PROXY_HOPS=1
+WS_API_LEGAL_TEXTS_DIR=/etc/whitespace/legal-texts
 WS_STORAGE_DIR=/srv/whitespace/files
 WS_STORAGE_PROVIDER_ID=$provider_id
 WS_STORAGE_BASE_URL=https://$HUB_HOST/hosted-storage

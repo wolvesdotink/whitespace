@@ -24,7 +24,12 @@ const unsigned = createApiClient({ baseUrl });
 
 async function publish(name, seed) {
   const store = new core.MemorySecretStore();
-  const made = await core.createAccount(crypto, { baseUrl, hubRootKey, store });
+  const text = await unsigned.get("/legal/{document}/{language}", {
+    path: { document: "terms", language: "en" },
+  });
+  assert(text.ok, text.error?.message);
+  const terms = { text: text.data, minimumAge: 16 };
+  const made = await core.createAccount(crypto, { baseUrl, hubRootKey, store, terms });
   assert(made.ok, `${name}: ${made.step} ${made.error?.message}`);
   assert(await core.finalizeAccount(crypto, store, hubRootKey, made.record));
   const image = png(16, 16, seed);
