@@ -4553,6 +4553,7 @@ dependencies = [
  "ws-storage",
  "ws-storage-http",
  "ws-stories",
+ "ws-web-push",
  "zeroize",
 ]
 
@@ -4582,6 +4583,8 @@ dependencies = [
  "ws-social",
  "ws-staff",
  "ws-stories",
+ "ws-web-push",
+ "zeroize",
 ]
 
 [[package]]
@@ -5211,6 +5214,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-web-push"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "ws-core",
+ "ws-fetch",
+]
+
+[[package]]
 name = "ws-worker"
 version = "0.1.0"
 dependencies = [
@@ -5221,6 +5238,7 @@ dependencies = [
  "ws-app",
  "ws-core",
  "ws-reviewer-http",
+ "ws-web-push",
 ]
 
 [[package]]

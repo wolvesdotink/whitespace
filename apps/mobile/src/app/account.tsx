@@ -3,15 +3,18 @@ import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { Platform } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
+import { DEVICES_PATH } from "../devices/devices";
 import { isolate } from "../i18n/isolate";
 import { LegalLinks } from "../legal/LegalLinks";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
 import { PROJECTS_PATH } from "../projects/routes";
+import { PushControl } from "../push/PushControl";
 import type { SessionState } from "../session/controller";
 import { needsOnboarding, useSession } from "../session/SessionProvider";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -201,6 +204,20 @@ function SignedInDevice({
           />
         )}
       </Panel>
+      {!needsOnboarding(state) && (
+        <Panel gap="lg">
+          <Text variant="title" level={2}>
+            {intl.formatMessage({ id: "push.heading" })}
+          </Text>
+          {/* No phone takes a push yet, so there is nothing to say of it. */}
+          {Platform.OS === "web" && <PushControl push={storesFor(state.api).push} />}
+          <PillButton
+            label={intl.formatMessage({ id: "devices.title" })}
+            {...linkTo(DEVICES_PATH)}
+            disabled={busy}
+          />
+        </Panel>
+      )}
       {!needsOnboarding(state) &&
         MEMBERSHIPS.map(({ title, what, link, path }) => (
           <Panel key={path} gap="lg">

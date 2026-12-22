@@ -43,6 +43,7 @@ The Whitespace app for the web, iOS and Android, built with Expo SDK 58 and expo
 - The footprint screen (`/footprint`) shows what the signed-in account stored on the platform and what was served from it, per finished UTC day, as the hub serves it (`GET /costs/usage`, see "Usage" in [the costs module's README](../../crates/modules/costs/README.md)). Only the signed-in account can open it, from the account screen. Each day shows its average storage and the bytes served; above the days stands the sum of the days loaded so far, with the dates it covers.
 - The operator's legal texts are pages at `/legal-texts/<document>`: the legal notice, the privacy statement, the terms, the community guidelines and the contact points, each with the day from which it applies. Anyone can open them: from the welcome screen, from the account screen, or by their address, also while the app gets ready. A server without texts gets a sentence that says so on each page, and a failed read "Try again". [What the operator must write](../../docs/legal-texts.md) gives the format.
 - The welcome screen says that a person must be at least 16 and that creating an account confirms it and accepts the terms, with links to the terms and the privacy statement, right above "Create an account". The button shows once the app holds the terms, or knows that this server publishes none.
+- The devices page (`/signed-in-devices`) shows every device key of the account as the hub lists it: this device, when each signed in, and which ended. A new sign-in shows above every screen until the person dismisses it, and on the web they can turn on a notification that comes while the app is closed. See "Being told of a sign-in".
 - When the hub answers that it got too many requests (a rate limit, 429 `rate_limited`), the app says so, with the minutes to wait if the hub named them. It sends nothing again by itself.
 - iOS and Android hold accounts with the native client core (`packages/crypto`, "The native binding").
 
@@ -91,7 +92,10 @@ Every piece of state has one owner. Screens read the owner's snapshot (`useSyncE
 | The code that proves an organisation's website | `WebsitePanel` in `src/organisations/PublicPart.tsx` | That page, in memory only, while it is open. The hub keeps it and answers it again to an owner who names the same website |
 | What a person enters for a new organisation or project, and the form's creation key | `src/members/CreateScreen.tsx` | That page, in memory only, while it is open. One form has one key |
 | The account's notifications | `PagedList<NotificationEntry>` (`src/notifications/notifications.ts`): the hub's `Notification` as it came, by its id | `storesFor(api).notifications`, as the statements are: in memory, read again each time the page opens, ended with the session's account API |
-| The highest notification id this device showed, and whether the hub holds a newer one | The id and nothing else, in local storage under `whitespace.seenNotification`, as `{account, id}` for one account at a time, so another account reads none and its first write replaces it; and in memory the highest id the hub named in its last answer. The mark is worked out from the two at each draw | `storesFor(api).newNotifications` (`src/notifications/seen.ts`). A first page of the list moves the id; the session's end, however it ends, removes it, as it removes the opened stories |
+| The highest notification id this device showed, and whether the hub holds a newer one | The id and nothing else, in local storage under `whitespace.seenNotification`, as `{account, value}` for one account at a time (`src/session/deviceValue.ts`), so another account reads none and its first write replaces it; and in memory the highest id the hub named in its last answer. The mark is worked out from the two at each draw | `storesFor(api).newNotifications` (`src/notifications/seen.ts`). A first page of the list moves the id; the session's end, however it ends, removes it, as it removes the opened stories |
+| The account's devices | In memory, as the hub last listed them | `storesFor(api).devices` (`PagedList`). The notice and the devices page read the same list |
+| Whose sign-in the person dismissed on this device | The key ids, in local storage under `whitespace.dismissedDevices`, for one account at a time | `api.dismissedStorage()` (`src/devices/devices.ts`). "Dismiss" adds to it; the session's end removes it |
+| Whether this browser is to be told of a sign-in | The choice: `off`, `on`, or the address the hub took, in local storage under `whitespace.push`, for one account at a time. The hub owns the push target, and the browser the subscription | `storesFor(api).push` (`src/push/push.ts`) brings those two in line with the choice at each check; the session's end removes the choice and the subscription, and the hub ends its target with the device |
 | The text of a complaint being written | A string in the statement's or the report's panel (`src/statements/Complaint.tsx`) | That panel, in memory only, while the decisions page or the reports page is open. Closing the form keeps it; the hub's confirmation, a decision the hub no longer takes a complaint about, and leaving the page end it. No storage, no address, no log, error or announcement holds it |
 | What a person enters in the report form, their name and email address included | One draft in the report page (`src/report/ReportScreen.tsx`) | That page, in memory only, while it is open. The hub's confirmation, and the answer that the post is gone, end it, as does leaving the page. No storage, no address, no log, error or announcement holds it, and the name and address fields ask the browser not to fill them in or remember them (`autocomplete="off"`) |
 
@@ -99,7 +103,7 @@ Every piece of state has one owner. Screens read the owner's snapshot (`useSyncE
 
 ## What sends a request
 
-The app never polls and never reads again on a timer. The only timers that send are the next run of a post the person already pressed Post for, and of a photo story they already pressed "Publish story" for. The stories viewer's timer that moves on to the next story sends nothing.
+The app never reads again on a timer, except for the account's devices and the push setting, once a day. The only other timers that send are the next run of a post the person already pressed Post for, and of a photo story they already pressed "Publish story" for. The stories viewer's timer that moves on to the next story sends nothing.
 
 | Request | When |
 |---|---|
@@ -128,6 +132,9 @@ The app never polls and never reads again on a timer. The only timers that send 
 | `GET /moderation/statements` | The decisions page opens, with the cursor for "Show older decisions", and "Try again". Signed. One answer holds the statements about posts, comments and stories; a hub from before reports of stories sends none about them. The app does not ask on any other screen whether a statement exists |
 | `GET /moderation/reports` | The reports page opens, with the cursor for "Show older reports", and "Try again". Signed. One answer holds the reports of posts, comments and stories; a hub from before reports of stories sends none of them. The app does not ask on any other screen whether a decision arrived |
 | `GET /notifications/mine` | The account page comes to the front, once, with `newer_than` the highest id this device showed (none before the first); the notifications page opens, with the cursor for "Show older notifications", and "Try again". Signed. No timer, no other screen and nothing in the tab bar asks |
+| `GET /identity/accounts/{account}/keys` | The app starts with an account, comes to the front, and once a day, as section 6.5 of the identity protocol asks; the devices page opens, and "Try again". Signed |
+| `GET /notifications/push` | The web app starts with an account in a browser that takes pushes, comes to the front, once a day, when the browser changed its subscription, and with each press on the notification control. Signed |
+| `PUT /notifications/push`, `DELETE /notifications/push` | After that read, when the hub's answer differs from the choice, or the subscription's address from the one the hub took. `PUT` names the address the browser's maker gave out. Signed |
 | `POST /moderation/complaints` | "Send complaint" in a statement's form, with the statement's `case_id`, or in a report's form, with its `report_id`, and the text as it stands, also again after a refusal; after a lost answer the button says "Try again". Signed |
 | `POST /moderation/reports` | "Send report" in the report form, with the members that apply to the ground and category, also again after a refusal; after a lost answer the button says "Try again" and sends the form as it then stands; the hub answers with the first report it received. Signed. For a comment, the same with `comment_id`; for a story, with `story_id` in place of `post_id`. Opening the form sends nothing, and an address that holds no post id, or no comment or story id where it names one, gets the answer of content that is gone without a request |
 | `GET /organisations`, `GET /organisations/invitations` | The organisations page opens, a change on it failed, the next page, and "Try again". `GET /organisations` also after accepting an invitation and after creating an organisation. Signed |
@@ -172,6 +179,17 @@ The app never polls and never reads again on a timer. The only timers that send 
 | `GET /legal/{document}/{language}` | The welcome screen shows, for the terms; the page of a text opens; "Try again" on either. Never signed, also while an account is signed in. The hub lets the answer be used again for five minutes |
 | `POST /identity/accounts/{account}/deletion` | The deletion's confirm button, once per tap; ignored while one runs. Not signed by the device: the body holds the root key's signature, signed anew each time |
 
+## Being told of a sign-in
+
+Whoever has the 24 words can sign in as the person, so the app says when somebody did:
+
+- **In the app.** A key that the hub recorded in the same second as this device's own or later, and that the person has not dismissed here, shows as a notice above every screen, also when it ended again. This device's own sign-in never does. The notice says what the person can do today: export and delete, since nothing can block a device yet.
+- **As a notification, on the web.** The hub sends an empty push for a new sign-in and when this device is blocked (see "Waking a device" in [the notifications module's README](../../crates/modules/notifications/README.md)). `public/push-worker.js` shows one notification with the same two sentences for both. It names no account and no reason, so another person at the computer learns nothing of the account from it. A press on it leads to the devices page.
+
+The browser asks for its permission only in a press on "Turn on notifications". The app offers it above the screens after a sign-up or a sign-in until the person answers, and the account screen has the control for good. The control says "on" only once the hub confirmed the target and the browser holds the permission and the subscription; where a push cannot come it says why and has no switch.
+
+The worker serves no page: it has no `fetch` handler and no cache. The export serves it from the app's own origin at `/push-worker.js`, so its scope is `/`, and the app's content security policy needs `worker-src 'self'`.
+
 ## Two tabs of one browser
 
 Each tab has its own stores, so a follow, a post or a deletion in one tab shows in another only after that tab's next read: its refresh, opening a page again, or a reload. What is guaranteed: the hub's state is the same whichever tab acted. Following twice, unfollowing twice and deleting a post twice change nothing at the hub. A post's id is the hash of its signed bytes, so a draft sent from two tabs is two posts, while a lost answer sent again from the same tab is one. The tabs share no draft. A like given in one tab shows in another only when that tab reads it again: after a reload, or when a screen shows the post after every screen of that tab let it go. Liking twice and taking back twice change nothing at the hub.
@@ -211,6 +229,11 @@ The viewer state, which the client core keeps to verify the account's own posts,
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
 | Where the web build keeps the keys | IndexedDB, with each call in one transaction, `strict` durability for writes, and compare-and-replace in one `readwrite` transaction, so two tabs cannot both create an account | Memory only: a reload would lose the account. Local storage: it has no transactions, so two tabs could overwrite each other's record, and it is synchronous. Non-extractable WebCrypto keys: WebCrypto has no ML-DSA |
+| Which sign-ins count as new | Those the hub recorded in the same second as this device's own or later, until dismissed here | The keys the list held at the last look: the first look after a cleared storage would hide a stranger who came before it |
+| Where the notification's words come from | The page puts the two sentences, in the person's language, into the worker's address | A second catalogue in the worker: it could drift from the first, and the checks of the translation layer would not see it. IndexedDB: a cleared or failing storage leaves a notification without words |
+| What decides whether a push is wanted | The person's choice, written on this device before the hub is asked, so a lost answer is made good at the next check. A device with a target and no choice lost its storage and keeps the push | The browser's subscription: the browser drops and changes it by itself, and the person would not be told that they are no longer told |
+| Where a press on the notification leads | An open page goes to the devices itself, told by the worker; without one, a new page opens there | `WindowClient.navigate`: it loads the page again, and a draft is lost |
+| A subscription that changes while no page is open | Found and registered at the next start | The worker telling the hub: the request needs the device key, which a worker outside the app's session would have to hold |
 | What the person keeps for recovery | The 24 words of identity protocol section 6.1, shown on a press. Going on takes typing all of them back from the note, because the device then deletes its root key and nobody can show the words again. A wrong word is named by its number. If the browser did not agree to keep the storage, one more line says so | Asking for three of the words by number: a mistake in a word nobody asked for loses the account. A box to tick: it is ticked without reading |
 | Going on without the words | "Not now", after a question that says what is at risk. The app then works, the profile tab and the account screen remind the person, and the step comes back at every start for as long as the device holds the root key | Blocking the app until the words are written down: a person without paper at hand could not start, and would tick anything to get in. A reminder on the home tab: it would sit between a person and their feed |
 | What says that the phrase is still to be written down | The root key in the account record: the step shows exactly while the device holds the key | A flag beside the record: the two could disagree, and the app would then hide the only copy or ask for words it no longer has |
@@ -537,7 +560,9 @@ Tab is unchanged and still stops at every control of every entry. On iOS and And
 
 ## Not here yet
 
-- A list of the account's devices, with a way to block one.
+- A way to block a device of the account, or to replace the 24 words.
+- Pushes on phones, which need keys of Apple and Google. The notice and the devices page work there.
+- A web app manifest. Browsers on an iPhone take pushes only for a web app on the home screen.
 - Signing in by scanning a code from another device.
 - Taking a photo with the camera, filters, and editing a photo beyond choosing its frame.
 - A draft or a pending post that outlives the tab.
@@ -560,7 +585,9 @@ Tab is unchanged and still stops at every control of every entry. On iOS and And
 
 ## Known gaps
 
-- A notification shows only on the account page, and only once the person opens it; nothing outside the app tells them.
+- A notification of the hub's list shows only on the account page, and only once the person opens it; outside the app the person learns only of a sign-in and of a block.
+- The list of devices is the hub's word: the app verifies neither the certificates in it nor that it is complete, so a hub that hides a key hides the sign-in.
+- After the browser changed its subscription while no page was open, no push arrives until the app starts again. A push also comes late or not at all while the browser does not run.
 - The highest notification id shown lives on one device and goes at sign-out, so a second device, a new sign-in or a cleared storage marks every notification as new once. A failed read of the mark shows no mark and says nothing.
 - A complaint's text is lost when the tab closes or reloads or the person leaves the decisions page or the reports page, with only the form's sentence said beforehand; the browser's own question before unload is not asked for it.
 - Reporting a comment the post's author hid, reports of profiles, a report without an account, and muting an account are later changes.

@@ -27,6 +27,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-cont
 import { Announcements } from "../components/Announcements";
 import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
+import { AccountNotices } from "../devices/AccountNotices";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { LEGAL_PATH } from "../legal/routes";
 import { DocumentTitle } from "../navigation/DocumentTitle";
@@ -227,6 +228,7 @@ function Navigation() {
   return (
     <NavigationThemeProvider value={theme}>
       <StatusBar style={STATUS_BAR_STYLE} />
+      {signedIn && <AccountNotices key={state.record} api={state.api} />}
       <View
         ref={covered}
         style={{ flex: 1 }}
@@ -322,6 +324,10 @@ function Routes({
         <Stack.Screen
           name="blocked-accounts"
           options={{ title: intl.formatMessage({ id: "block.listTitle" }) }}
+        />
+        <Stack.Screen
+          name="signed-in-devices"
+          options={{ title: intl.formatMessage({ id: "devices.title" }) }}
         />
         <Stack.Screen
           name="likes/[post]"

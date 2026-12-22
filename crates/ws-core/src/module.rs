@@ -14,6 +14,7 @@ use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::message_tagger::MessageTagger;
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
+use crate::push::{PushKind, PushProvider};
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
     AccountStanding, AccountSuspension, BlockCheck, FollowGraph, HubDirectory, KeyDirectory,
@@ -62,6 +63,7 @@ pub struct AppState {
     media_delisting: Option<Arc<dyn MediaDelisting>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
     comment_reviewer: Option<Arc<dyn CommentReviewer>>,
+    push_providers: Arc<HashMap<PushKind, Arc<dyn PushProvider>>>,
     extensions: Arc<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
 }
 
@@ -95,6 +97,7 @@ impl AppState {
             media_delisting: None,
             hub_directory: None,
             comment_reviewer: None,
+            push_providers: Arc::default(),
             extensions: Arc::default(),
         }
     }
@@ -248,6 +251,13 @@ impl AppState {
         self
     }
 
+    /// Sets the provider that sends wake-ups of its kind. Without one, no
+    /// device registers a push target of that kind.
+    pub fn with_push_provider(mut self, provider: impl PushProvider) -> Self {
+        Arc::make_mut(&mut self.push_providers).insert(provider.kind(), Arc::new(provider));
+        self
+    }
+
     /// Adds `value`, found again by its type with [`AppState::extension`].
     /// It replaces an earlier value of the same type. A module defines the
     /// type, so that only it and the binary that sets the value name it.
@@ -381,6 +391,11 @@ impl AppState {
         self.comment_reviewer.as_deref()
     }
 
+    /// The provider that sends wake-ups of `kind`, if one is set.
+    pub fn push_provider(&self, kind: PushKind) -> Option<&dyn PushProvider> {
+        self.push_providers.get(&kind).map(AsRef::as_ref)
+    }
+
     /// The extension of type `T`, if one is set.
     pub fn extension<T: Any + Send + Sync>(&self) -> Option<&T> {
         self.extensions
@@ -413,6 +428,7 @@ impl fmt::Debug for AppState {
             .field("media_delisting", &self.media_delisting.is_some())
             .field("hub_directory", &self.hub_directory.is_some())
             .field("comment_reviewer", &self.comment_reviewer.is_some())
+            .field("push_providers", &self.push_providers.keys())
             .field("extensions", &self.extensions.len())
             .finish()
     }
