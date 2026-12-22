@@ -661,7 +661,9 @@ The hub keeps sender account, sender device key id, received at and tag beside t
 
 A device that wants to be able to report the message keeps the tag, the opening key and every tagged field with it, unchanged. A message without a tag cannot be reported.
 
-**The franking key.** Only the hub's server process holds it. A hub without one does not start. When the hub changes the key, it keeps the old ones, as many as there are, for as long as it accepts reports of messages from their time, and the check of section 12.4 tries each. A key that leaked is accepted no longer.
+**The franking key.** Only the hub's server process holds it. When the hub changes the key, it keeps the old ones, as many as there are, for as long as it accepts reports of messages from their time, and the check of section 12.4 tries each. A key that leaked is accepted no longer.
+
+Decision: a hub without a franking key does not start. Rejected alternative: it takes messages without a tag, and nobody can ever report one of them.
 
 Decision: a tag does not say which key made it. Rejected alternative: a key id beside each tag, which every device would have to store and which saves the hub one hash per old key.
 
