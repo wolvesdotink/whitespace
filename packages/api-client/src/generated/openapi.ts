@@ -1008,6 +1008,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/messaging/groups/{group}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a message.
+         * @description Puts an application message of the group's current epoch into the queue of
+         *     every other member device, the caller's own other devices included
+         *     (messaging section 8.3). After `stale_epoch` the device reads its queue,
+         *     encrypts the message again and sends it again. Without an answer it does
+         *     the same: the hub cannot tell the two apart and delivers both, and the
+         *     receivers drop the second by its message id. The answer does not say which
+         *     devices the message reached.
+         */
+        post: operations["send_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/messaging/key-packages": {
         parameters: {
             query?: never;
@@ -4180,6 +4206,26 @@ export interface components {
             /** @description The cursor of the next page, or null on the last page. */
             next_cursor?: string | null;
         };
+        /** @description The body of `POST /messaging/groups/{group}/messages`. */
+        MessageInput: {
+            /**
+             * @description The application message, an MLS `PrivateMessage` with the 32 bytes of
+             *     the franking commitment as its `authenticated_data`, in base64url
+             *     without padding.
+             */
+            message: string;
+        };
+        /**
+         * @description Who sent a message, as the signature of the request showed it. The device
+         *     compares it with the leaf that the message was encrypted by (messaging
+         *     section 9.2).
+         */
+        MessageSender: {
+            /** @description The account id, 32 hex digits. */
+            account: string;
+            /** @description The id of the device key, 64 hex digits. */
+            device_key_id: string;
+        };
         /** @description One page of the caller's comments that are not published. */
         MyComments: {
             /** @description The comments of this page, newest first. */
@@ -5208,6 +5254,7 @@ export interface components {
              *     clock.
              */
             received_at: number;
+            sender?: components["schemas"]["MessageSender"] | null;
         };
         /** @description The response of `GET /messaging/queue`. */
         QueuePage: {
@@ -8583,6 +8630,94 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `group_commit`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    send_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The group id, 64 hex digits. */
+                group: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageInput"];
+            };
+        };
+        responses: {
+            /** @description The hub took the message. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`, also for a commitment that is not 32 bytes, or `over_limit`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `stale_epoch` or `future_epoch`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `message_send`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

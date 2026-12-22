@@ -160,6 +160,9 @@ classes! {
     GroupCreate = "group_create",
     /// Commits to an MLS group, and leaving one.
     GroupCommit = "group_commit",
+    /// Sending messages to MLS groups. The API server also bounds how much of
+    /// the account budget goes to one group.
+    MessageSend = "message_send",
     /// Reading and acknowledging a device's queue, and the tree for a welcome
     /// in it.
     MessageQueue = "message_queue",
@@ -203,6 +206,7 @@ impl LimitClass {
             | LimitClass::KeyPackageFetch
             | LimitClass::GroupCreate
             | LimitClass::GroupCommit
+            | LimitClass::MessageSend
             | LimitClass::MessageQueue => true,
             LimitClass::Health
             | LimitClass::Other

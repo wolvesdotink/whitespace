@@ -47,7 +47,7 @@ crates/       Rust library crates
     stories   Text stories: publishing, an account's live stories until each ends, the followed accounts with one, deleting
     moderation Reports of posts and comments, the cases moderators work on and their decisions
     notifications Each account's list of what was done to it or decided about it
-    messaging MLS key packages, the commits of encrypted groups, the queue of each device
+    messaging MLS key packages, the commits and messages of encrypted groups, the queue of each device
     payments  The record of money: payments, an append-only ledger and the intents to transfer. No routes yet
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
 docs/         Product and architecture plan
@@ -278,7 +278,7 @@ Both processes read their settings from environment variables:
 | `WS_API_REQUEST_TIMEOUT_SECS` | `30` | ws-api | Time limit per request. Slower ones get 503. Clients assume at most 30 seconds when they give up a request that got no answer (`HUB_REQUEST_TIMEOUT_SECS` in `packages/crypto/src/publish.ts`). A larger value lets such a request still land afterwards |
 | `WS_API_SHUTDOWN_TIMEOUT_SECS` | `20` | ws-api | Time in-flight requests get to finish on shutdown |
 | `WS_API_TRUSTED_PROXY_HOPS` | `0` | ws-api | How many proxies in front of the hub append the address they got the connection from to `X-Forwarded-For`, 0 to 16. With 0 the header is ignored and the rate limit counts by the peer address. See "Rate limits" below before you change it |
-| `WS_API_RATE_LIMIT_MAX_KEYS` | `100000` | ws-api | Most keys each of the two rate limit tables (clients, accounts) holds, 1000 to 10000000, split over up to 32 shards as "A full table" below says. A key is one class for one client address, IPv6 prefix or account |
+| `WS_API_RATE_LIMIT_MAX_KEYS` | `100000` | ws-api | Most keys each of the two rate limit tables (clients, accounts) holds, 1000 to 10000000, split over up to 32 shards as "A full table" below says. A key is one class for one client address, IPv6 prefix or account, or one encrypted group an account sends to |
 | `WS_API_RATE_LIMIT_<CLASS>` | see "Rate limits" | ws-api | The budgets of one rate limit class, with the class name in upper case, such as `WS_API_RATE_LIMIT_PROFILE_WRITE=client=6000/60,account=10/600`. Each budget is `<requests>/<seconds>`, requests 1 to 1000000 and seconds 1 to 86400, or `off`. A budget the value leaves out keeps its default, and a plain `off` turns both off. An `account=` budget for a class whose routes never spend one stops the start |
 | `WS_STAFF_FIRST_OWNER_KEY` | unset | ws-api | The staff key of the first owner: the encoded ML-DSA-65 verifying key in base64url without padding, as an account's device key is encoded. Public. At start the hub enrols it as an owner while it has no staff member, and changes nothing once any exists. On every start while its key is a staff key, also once revoked, it logs that key's staff id, which the owner signs with. See [the staff module](crates/modules/staff/README.md) |
 | `WS_REVIEWER_URL` | unset: comments wait | ws-worker | Base URL of the comment reviewer's model server, such as `http://127.0.0.1:8000`, without `/v1`. The worker asks it at `/v1/chat/completions`, the chat completions API that vLLM, llama.cpp's server and Ollama serve (see `crates/ws-reviewer-http`). Plain `http` only. The worker sends the comment text and the token unencrypted: keep the model server on the same host or a private network, or end TLS in a proxy on the worker's host. Without it, the worker hands no reviewer in and comments wait |
@@ -357,6 +357,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `key_package_fetch` | `GET /messaging/key-packages/{account}` | 6000/60 | 50/3600 | Fetching another account's key packages to start a conversation. Each fetch consumes one regular package per device. 50 per hour per account is the protocol's limit (messaging section 13.1) |
 | `group_create` | `POST /messaging/groups` | 6000/60 | 10/3600 | Creating an encrypted group. The hub parses the group and verifies each added device. 10 per hour per account is the protocol's limit (messaging section 13.1) |
 | `group_commit` | `POST /messaging/groups/{group}/commits`, `POST /messaging/groups/{group}/leave` | 6000/60 | 10/60 | Changing an encrypted group, or leaving it. Each commit makes every member process it, and the hub parses up to 1.5 MB. 10 a minute for all groups of an account together, where the protocol asks for 10 per group (messaging section 13.1) |
+| `message_send` | `POST /messaging/groups/{group}/messages` | 6000/60 | 300/60 | Sending a message to an encrypted group, which the hub puts into up to 99 queues. An account spends at most a fifth of its budget on one group: 60 a minute to a group and 300 to all of them are the protocol's limits (messaging section 13.1) |
 | `message_queue` | `GET /messaging/queue`, `GET /messaging/queue/{number}/tree`, `DELETE /messaging/queue/{number}` | 6000/60 | 240/60 | A device reading its queue, with the tree of a welcome in it, and acknowledging what it read. 120 fetches a minute, each with an acknowledgement, for all devices of an account together, where the protocol asks for 120 per device (messaging section 13.1) |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
@@ -675,7 +676,7 @@ A member sees the projects it belongs to. For anyone else, and for an id that do
 
 ## Messaging
 
-The messaging module in `crates/modules/messaging` keeps MLS key packages, the encrypted groups and a queue for each device, in the Postgres schema `messaging`. A device fetches a key package to add another account's device to a group. The hub takes one commit per epoch of a group and puts it into the queue of each member device. When a device is revoked or an account deleted, the other members of its groups get a notice, so that one of them removes it. It does not carry messages yet.
+The messaging module in `crates/modules/messaging` keeps MLS key packages, the encrypted groups and a queue for each device, in the Postgres schema `messaging`. A device fetches a key package to add another account's device to a group. The hub takes one commit per epoch of a group and puts it into the queue of each member device. When a device is revoked or an account deleted, the other members of its groups get a notice, so that one of them removes it. A member device sends an encrypted message, and the hub puts it into the queue of every other device in the group.
 
 | Route | Signed | Does |
 |---|---|---|
@@ -685,6 +686,7 @@ The messaging module in `crates/modules/messaging` keeps MLS key packages, the e
 | `DELETE /messaging/key-packages` | yes | The calling device deletes its key packages, all or by id |
 | `POST /messaging/groups` | yes | Creates a group from its epoch 0, its first commit and the welcome |
 | `POST /messaging/groups/{group}/commits` | yes | A member device changes the group, with a welcome for each device it adds |
+| `POST /messaging/groups/{group}/messages` | yes | A member device sends an encrypted message to the other devices of the group |
 | `POST /messaging/groups/{group}/leave` | yes | The caller's account leaves the group with all its devices; another member's next commit removes them |
 | `GET /messaging/queue` | yes | The oldest entries of the calling device's queue, and the groups in which it fell behind |
 | `GET /messaging/queue/{number}/tree` | yes | The ratchet tree with which the calling device joins the group of a welcome in its queue |

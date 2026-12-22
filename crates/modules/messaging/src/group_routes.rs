@@ -1,4 +1,4 @@
-//! The routes of groups and of the queue, mounted under `/messaging`.
+//! The routes of groups, of messages and of the queue, mounted under `/messaging`.
 //!
 //! Every MLS message travels in JSON as base64url without padding.
 
@@ -18,6 +18,7 @@ use ws_protocol::UnixTime;
 
 use crate::error::{Code, Failure};
 use crate::groups::{self, Commit, GroupId};
+use crate::messages;
 use crate::queues::{self, EntryKind};
 use crate::routes::{READ_BODY_LIMIT, malformed, no_query, now};
 
@@ -26,6 +27,10 @@ use crate::routes::{READ_BODY_LIMIT, malformed, no_query, now};
 /// KiB for the rest, an epoch 0 or the JSON.
 pub const GROUP_BODY_LIMIT: usize = (1024 + 256) * 1024 / 3 * 4 + 128 * 1024;
 
+/// The largest body of a message: one at its limit in base64url, with room
+/// for the JSON.
+const MESSAGE_BODY_LIMIT: usize = 256 * 1024 / 3 * 4 + 1024;
+
 /// The routes.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     let writes = OpenApiRouter::default()
@@ -33,12 +38,15 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::GroupCommit, routes!(commit_to_group)))
         .routes(limited(LimitClass::GroupCommit, routes!(leave_group)))
         .layer(DefaultBodyLimit::max(GROUP_BODY_LIMIT));
+    let messages = OpenApiRouter::default()
+        .routes(limited(LimitClass::MessageSend, routes!(send_message)))
+        .layer(DefaultBodyLimit::max(MESSAGE_BODY_LIMIT));
     let queue = OpenApiRouter::default()
         .routes(limited(LimitClass::MessageQueue, routes!(read_queue)))
         .routes(limited(LimitClass::MessageQueue, routes!(acknowledge)))
         .routes(limited(LimitClass::MessageQueue, routes!(welcome_tree)))
         .layer(DefaultBodyLimit::max(READ_BODY_LIMIT));
-    writes.merge(queue)
+    writes.merge(messages).merge(queue)
 }
 
 type PathText = Result<Path<String>, PathRejection>;
@@ -112,6 +120,15 @@ pub struct LeaveInput {
     pub proposals: Vec<String>,
 }
 
+/// The body of `POST /messaging/groups/{group}/messages`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct MessageInput {
+    /// The application message, an MLS `PrivateMessage` with the 32 bytes of
+    /// the franking commitment as its `authenticated_data`, in base64url
+    /// without padding.
+    pub message: String,
+}
+
 /// A group after a commit.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct GroupEpoch {
@@ -119,6 +136,17 @@ pub struct GroupEpoch {
     pub group_id: String,
     /// The epoch the commit led to.
     pub epoch: i64,
+}
+
+/// Who sent a message, as the signature of the request showed it. The device
+/// compares it with the leaf that the message was encrypted by (messaging
+/// section 9.2).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct MessageSender {
+    /// The account id, 32 hex digits.
+    pub account: String,
+    /// The id of the device key, 64 hex digits.
+    pub device_key_id: String,
 }
 
 /// One entry of the calling device's queue.
@@ -133,6 +161,9 @@ pub struct QueueEntry {
     /// When the hub received it, in seconds since the Unix epoch by the hub
     /// clock.
     pub received_at: i64,
+    /// Who sent it, for a `message` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender: Option<MessageSender>,
     /// The MLS message in base64url without padding. For `device_revoked` the
     /// 32 bytes of the id of the device key, and for `account_deleted` the 16
     /// bytes of the account id, in the same encoding.
@@ -286,6 +317,47 @@ async fn leave_group(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Send a message.
+///
+/// Puts an application message of the group's current epoch into the queue of
+/// every other member device, the caller's own other devices included
+/// (messaging section 8.3). After `stale_epoch` the device reads its queue,
+/// encrypts the message again and sends it again. Without an answer it does
+/// the same: the hub cannot tell the two apart and delivers both, and the
+/// receivers drop the second by its message id. The answer does not say which
+/// devices the message reached.
+#[utoipa::path(
+    post, path = "/groups/{group}/messages", tag = "messaging",
+    params(("group" = String, Path, description = "The group id, 64 hex digits.")),
+    request_body = MessageInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The hub took the message."),
+        (status = 400, description = "`malformed`, also for a commitment that is not 32 bytes, or `over_limit`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`stale_epoch` or `future_epoch`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn send_message(
+    State(state): State<AppState>,
+    path: PathText,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let group = group_id(path)?;
+    let message = decode(&body::<MessageInput>(&signed)?.message)?;
+    messages::send(&state, signed.caller(), group, &message).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Read your queue.
 ///
 /// Returns the oldest entries of the calling device's queue, at most 100 and
@@ -318,6 +390,10 @@ async fn read_queue(
         kind: entry.kind,
         group_id: hex(&entry.group_id),
         received_at: entry.received_at,
+        sender: entry.sender.map(|(account, device)| MessageSender {
+            account: hex(&account),
+            device_key_id: hex(&device),
+        }),
         data: URL_SAFE_NO_PAD.encode(&entry.data),
     });
     Ok(Json(QueuePage {

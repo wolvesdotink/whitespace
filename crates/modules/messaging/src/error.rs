@@ -107,7 +107,7 @@ fn refusal(error: HubError) -> (StatusCode, &'static str) {
             StatusCode::FORBIDDEN,
             "The device is not a member of the group.",
         ),
-        HubError::EpochConflict | HubError::FutureEpoch => (
+        HubError::EpochConflict | HubError::StaleEpoch | HubError::FutureEpoch => (
             StatusCode::CONFLICT,
             "The group is at another epoch. Read the queue and decide again.",
         ),
