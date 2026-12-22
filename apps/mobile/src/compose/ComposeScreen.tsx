@@ -22,6 +22,7 @@ import {
   type PendingKind,
   type PickRefusal,
 } from "../state/draft";
+import { AdvertisingChoice } from "./AdvertisingChoice";
 import { LanguageChoice } from "./LanguageChoice";
 import { PhotoDraft } from "./PhotoDraft";
 import type { ComposeProblem } from "./refusals";
@@ -161,6 +162,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // Where focus goes when the control that holds it leaves the screen or
   // turns off: the README's section "The composer by keyboard". Controls
   // are named "text", "language", "languages" for the language block,
+  // "advertising" for the block of that choice,
   // "add", "bar:<control>" for the action bar with "bar:status" for the
   // sentence above its buttons, and "<photo key>:<control>", with
   // "<photo key>:card" for a photo's card. Every control of the composer
@@ -529,6 +531,13 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           onChoose={(choice) => draft.setLanguage(choice)}
           buttonRef={focusRef("language")}
           blockRef={focusRef("languages")}
+        />
+        <AdvertisingChoice
+          words="compose"
+          checked={state.paidPartnership}
+          editable={editable}
+          onChange={(paid) => draft.setPaidPartnership(paid)}
+          blockRef={focusRef("advertising")}
         />
         {photos.map((photo, index) => {
           const photoProblem =

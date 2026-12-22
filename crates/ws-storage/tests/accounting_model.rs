@@ -736,7 +736,8 @@ impl Run {
             Op::RetentionSweep => {
                 let clock = self.store.clock(&self.clock).await.unwrap();
                 let mut decided = 0;
-                for id in self.store.deletion_candidates(clock, 256).await.unwrap() {
+                let page = self.store.deletion_candidates(clock, None, 256).await;
+                for id in page.unwrap().ended {
                     self.store.decide_deletion(id, &self.clock).await.unwrap();
                     decided += 1;
                 }

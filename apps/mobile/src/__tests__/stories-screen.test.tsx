@@ -29,6 +29,7 @@ function story(id: string, text: string, ago: number): Story {
     account: B,
     content: { kind: "text", text },
     language: "en",
+    paidPartnership: false,
     publishedAt,
     expiresAt: publishedAt + 86400,
   };
@@ -100,12 +101,15 @@ it.each([
 });
 
 it.each([
-  ["no live story", { ok: true, value: { stories: [], failed: false } }],
-  ["only stories that failed", { ok: true, value: { stories: [], failed: true } }],
+  ["no live story", { ok: true, value: { stories: [], failed: false, unsupported: false } }],
+  ["only stories left out", { ok: true, value: { stories: [], failed: true, unsupported: true } }],
   ["a read that failed", refused({ kind: "unreachable" })],
   [
     "only a story that stopped by the clock",
-    { ok: true, value: { stories: [story("old", "Old.", 86100)], failed: false } },
+    {
+      ok: true,
+      value: { stories: [story("old", "Old.", 86100)], failed: false, unsupported: false },
+    },
   ],
 ] as const)("shows no way in for an account with %s", async (_, answer) => {
   const memory = memoryApi(world());
@@ -197,7 +201,7 @@ it("starts paused with reduced motion, moves on when the story on screen stops b
   const changes = jest.spyOn(AppState, "addEventListener");
   const earlier = changes.mock.calls.length;
   try {
-    const memory = memoryApi(world());
+    const memory = memoryApi(world([FIRST, { ...SECOND, paidPartnership: true }]));
     await renderStories(memory);
     expect(await screen.findByText(textOf(FIRST))).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: en["stories.play"] })).toBeOnTheScreen();
@@ -218,7 +222,7 @@ it("starts paused with reduced motion, moves on when the story on screen stops b
     });
     expect(screen.queryByText(textOf(FIRST))).toBeNull();
     expect(screen.getByText(textOf(SECOND))).toBeOnTheScreen();
-    expect(screen.getByTestId("announcements")).toHaveTextContent(en["stories.endedNext"]);
+    expect(screen.getByTestId("announcements")).toHaveTextContent(/next one\. Advertisement\.$/);
     // A device clock behind the moment the timer fires only delays the end.
     const secondStops = SECOND.expiresAt - 300 - memory.world.time;
     await act(async () => {
@@ -295,7 +299,7 @@ it.each([
   ["loading", deferred<Outcome<AccountStories>>().promise, null, en["stories.loading"]],
   [
     "without a live story",
-    { ok: true, value: { stories: [], failed: false } },
+    { ok: true, value: { stories: [], failed: false, unsupported: false } },
     null,
     `${inSentence("Aurelia")} has no story right now. A story ends 24 hours after it is published.`,
   ],
@@ -312,12 +316,43 @@ it.each([
   expect(memory.count("GET /stories/")).toBe(account === "abc" ? 0 : 1);
 });
 
-it("says, without a number, that some stories could not be checked, and shows the rest", async () => {
+it.each([
+  ["could not be checked", "failed", "unsupported"],
+  ["need a newer version", "unsupported", "failed"],
+] as const)(
+  "says, without a number, that some stories %s, and shows the rest",
+  async (_, says, not) => {
+    const memory = memoryApi(world());
+    const value = { stories: [SECOND], failed: false, unsupported: false, [says]: true };
+    memory.queue("readStories", { ok: true, value });
+    await renderStories(memory);
+    expect(await screen.findByTestId(`stories-${says}`)).toHaveTextContent(en[`stories.${says}`]);
+    expect(screen.queryByTestId(`stories-${not}`)).toBeNull();
+    expect(screen.getByText(textOf(SECOND))).toBeOnTheScreen();
+  },
+);
+
+it("does not say that an account has no story when its one story needs a newer version", async () => {
   const memory = memoryApi(world());
-  memory.queue("readStories", { ok: true, value: { stories: [SECOND], failed: true } });
+  const value = { stories: [], failed: false, unsupported: true };
+  memory.queue("readStories", { ok: true, value });
   await renderStories(memory);
-  expect(await screen.findByTestId("stories-failed")).toHaveTextContent(en["stories.failed"]);
-  expect(screen.getByText(textOf(SECOND))).toBeOnTheScreen();
+  expect(await screen.findByTestId("stories-unsupported")).toBeOnTheScreen();
+  expect(screen.queryByTestId("stories-none")).toBeNull();
+});
+
+it("says above a story, in its name and when it comes up, that it is advertising", async () => {
+  const label = en["advertising.label"];
+  const memory = memoryApi(world([FIRST, { ...SECOND, paidPartnership: true }]));
+  await renderStories(memory);
+  expect(await screen.findByText(textOf(FIRST))).toBeOnTheScreen();
+  expect(screen.queryByText(label)).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: en["stories.next"] }));
+  expect(screen.getByTestId("story-advertising")).toHaveTextContent(label);
+  expect(screen.getByLabelText(new RegExp(`^${label}, `))).toBeOnTheScreen();
+  // Outside the frame, where no photo lies behind it.
+  expect(within(screen.getByTestId("story")).queryByText(label)).toBeNull();
+  expect(screen.getByTestId("announcements")).toHaveTextContent(new RegExp(`^${label}\\.`));
 });
 
 it("says why the stories did not load and tries again", async () => {
@@ -381,6 +416,7 @@ function imageStory(id: string, image: PostImage, ago: number): Story {
     account: B,
     content: { kind: "image", image },
     language: "en",
+    paidPartnership: false,
     publishedAt,
     expiresAt: publishedAt + 86400,
   };
