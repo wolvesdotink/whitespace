@@ -580,6 +580,7 @@
   "notifications.heading": "Notification of {date, date, long}, {date, time, short}",
   "notifications.postRemoved": "Whitespace removed one of your posts. The decision and its reasons are under \"Decisions about your posts and comments\".",
   "notifications.commentRemoved": "Whitespace removed one of your comments. The decision and its reasons are under \"Decisions about your posts and comments\".",
+  "notifications.storyRemoved": "Whitespace removed one of your stories. The decision and its reasons are under \"Decisions about your posts and comments\".",
   "notifications.reportDecided": "Whitespace decided on one of your reports. The decision is under \"Your reports\".",
   "notifications.complaintDecided": "Whitespace decided one of your complaints. The decision and its reasons are under \"Decisions about your posts and comments\" or under \"Your reports\".",
   "notifications.unknown": "Something happened that this version of the app cannot show. A newer version shows it.",

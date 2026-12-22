@@ -48,6 +48,7 @@ crates/       Rust library crates
     moderation Reports of posts and comments, the cases moderators work on and their decisions
     notifications Each account's list of what was done to it or decided about it
     messaging MLS key packages: publishing, handing one out per device, counting, deleting
+    payments  The record of money: payments, an append-only ledger and the intents to transfer. No routes yet
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
@@ -597,17 +598,18 @@ The service `ws-ops` (`bins/ws-ops`) checks staff requests with the same verifie
 
 ## Moderation
 
-The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A signed-in person reports a published post, or a comment anyone can see under one, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post and each comment has at most one open case, which every report of it joins. A moderator's removal withholds the post or the comment, and its author or writer reads the statement of reasons.
+The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A signed-in person reports a published post, a comment anyone can see under one, or a live story, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post, comment and story has at most one open case, which every report of it joins. A moderator's removal withholds it, and its author or writer reads the statement of reasons.
 
 | Route | Signed | Does |
 |---|---|---|
-| `POST /moderation/reports` | yes | Report a post or a comment. The answer is the reporter's confirmation; the same report again answers the first |
+| `POST /moderation/reports` | yes | Report a post, a comment or a live story. The answer is the reporter's confirmation; the same report again answers the first |
 | `POST /moderation/appeals` | yes | Appeal a held or rephrase comment. The appeal opens a case a moderator decides |
 | `GET /moderation/cases` | by a moderator | The open cases, those with an `illegal` report first, then oldest first, in pages |
 | `GET /moderation/cases/{case_id}` | by a moderator | One case with its reports, and an entry in the staff log |
 | `GET /moderation/cases/{case_id}/comment` | by a moderator | The comment a case names, in any state, or that it is gone, and an entry in the staff log |
-| `POST /moderation/cases/{case_id}/decision` | by a moderator | Decide a case: no action, or the post or the comment is no longer shown. The decision closes the case and writes an entry in the staff log |
-| `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts and comments, newest first, in pages |
+| `GET /moderation/cases/{case_id}/story` | by a moderator | The story a case names, also after its end, or that it is gone, and an entry in the staff log |
+| `POST /moderation/cases/{case_id}/decision` | by a moderator | Decide a case: no action, or the content is no longer shown. The decision closes the case and writes an entry in the staff log |
+| `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts, comments and stories, newest first, in pages |
 | `GET /moderation/reports` | yes | The caller's own reports, each with the decision of its case, newest first, in pages |
 | `POST /moderation/complaints` | yes | Complain about a decision: its author by the case id of a statement, a reporter by their report id, at any time |
 | `GET /moderation/complaints` | by a moderator | The open complaints, oldest first, in pages |

@@ -1,7 +1,7 @@
 //! The events of the moderation module that other modules consume.
 //!
-//! [`PostRemoved`], [`CommentRemoved`], [`ReportDecided`] and
-//! [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
+//! [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`],
+//! [`ReportDecided`] and [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
 //! so that the posts and notifications modules can subscribe to them without
 //! depending on the moderation module.
 
@@ -97,6 +97,46 @@ impl Event for CommentRemoved {
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.writer)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `moderation.story_removed`: a moderator decided in the case `case_id`
+/// that a story is no longer shown.
+///
+/// The moderation module publishes it in the transaction that records the
+/// decision and withholds the story through
+/// [`PublishedStories::withhold`](crate::PublishedStories::withhold), so
+/// the event exists if and only if a decision withheld a story. The media
+/// module handles `delist_media` as for a [`PostRemoved`]. It does not name
+/// the story: its author reads the statement with this case id at
+/// `GET /moderation/statements`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoryRemoved {
+    /// The case id, as 32 lowercase hex digits.
+    pub case_id: String,
+    /// The account of the story, as 32 lowercase hex digits, or `None` when
+    /// it was deleted before the decision.
+    pub account: Option<String>,
+    /// Whether the decision put the story's media on the delist list.
+    pub delist_media: bool,
+}
+
+impl StoryRemoved {
+    /// The case id, or `None` if the payload does not hold one.
+    pub fn case(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.case_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for StoryRemoved {
+    const TOPIC: &'static str = "moderation.story_removed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        self.account
+            .as_deref()
+            .and_then(crate::usage::parse_account)
             .into_iter()
             .collect()
     }

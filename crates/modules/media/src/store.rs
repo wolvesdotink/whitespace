@@ -1576,20 +1576,21 @@ pub(crate) async fn delisted(
         .collect()
 }
 
-/// Puts the content id of every object of the manifest that `post_id`
-/// names, also of those the hub derived for it, on the hub's delist list,
-/// untold, on the caller's transaction, for [`ws_core::MediaDelisting`].
-/// An entry already on the list stays as it is. Inserts in the order of the
-/// content ids, so two transactions that list a shared object wait for each
-/// other in one order. Takes no other lock: the post and the manifest's
-/// objects are read without one. [`tell_provider`] lists what other
-/// manifests hold that the hub derived from the same originals.
-pub(crate) async fn list_post_media(
+/// Puts the content id of every object of the manifest that `content_id`, a
+/// post or a story, names, also of those the hub derived for it, on the
+/// hub's delist list, untold, on the caller's transaction, for
+/// [`ws_core::MediaDelisting`]. An entry already on the list stays as it is.
+/// Inserts in the order of the content ids, so two transactions that list a
+/// shared object wait for each other in one order. Takes no other lock: the
+/// content and the manifest's objects are read without one.
+/// [`tell_provider`] lists what other manifests hold that the hub derived
+/// from the same originals.
+pub(crate) async fn list_media(
     conn: &mut PgConnection,
     users: &dyn ManifestUsers,
-    post_id: &ContentId,
+    content_id: &ContentId,
 ) -> Result<(), Failure> {
-    let Some(manifest) = users.post_manifest(conn, post_id).await? else {
+    let Some(manifest) = users.content_manifest(conn, content_id).await? else {
         return Ok(());
     };
     sqlx::query(
@@ -1604,40 +1605,25 @@ pub(crate) async fn list_post_media(
     Ok(())
 }
 
-/// The delivery of a removal that delists media (section 16): tells the
-/// hosted provider with [`tell_provider`].
-///
-/// A decision of this version listed the post's media in its own
-/// transaction, and the list names no account, so an account deletion
-/// before the delivery changes nothing here. An event of a decision
-/// recorded before decisions listed the media is listed first, from the
-/// manifest the post still names; for any other event that adds nothing.
-///
-/// It converges: a second delivery finds nothing untold, a failure at the
-/// provider fails the delivery and its retry finds the entry untold.
-pub(crate) async fn delist_post_media(
-    pool: &PgPool,
-    users: &dyn ManifestUsers,
-    post_id: &ContentId,
-) -> Result<(), Failure> {
-    let mut tx = begin(pool).await?;
-    list_post_media(&mut tx, users, post_id).await?;
-    tx.commit().await?;
-    tell_provider(pool).await
-}
-
-/// Lists every object the hub ever derived from an original that is on the
-/// delist list, whether or not a manifest names it, and tells the hosted
-/// provider of every content id on the list it was not told of, with [`ws_storage::delist_content`], which stops serving the
+/// The delivery of a removal that delists media (section 16), and a part of
+/// each renewal pass. Lists every object the hub ever derived from an
+/// original that is on the delist list, whether or not a manifest names it,
+/// and tells the hosted provider of every content id on the list it was not
+/// told of, with [`ws_storage::delist_content`], which stops serving the
 /// object and lists its bytes for deletion, whatever its leases, and marks
 /// each told once the provider's step committed. With no provider state in
 /// the database the provider step does nothing and the entry stays untold,
 /// for a provider that starts later.
 ///
-/// The delivery of a removal and each renewal pass run it. An object is
-/// recorded as derived before it is uploaded, and none is once its original
-/// is on the list, so the delivery finds all of them but one whose record
-/// commits in the same instant. That one the next pass finds.
+/// The decision listed the media in its own transaction, and the list names
+/// no account, so an account deletion before the delivery changes nothing
+/// here. An object is recorded as derived before it is uploaded, and none is
+/// once its original is on the list, so the delivery finds all of them but
+/// one whose record commits in the same instant. That one the next pass
+/// finds.
+///
+/// It converges: a second delivery finds nothing untold, a failure at the
+/// provider fails the delivery and its retry finds the entry untold.
 pub(crate) async fn tell_provider(pool: &PgPool) -> Result<(), Failure> {
     sqlx::query(
         "INSERT INTO media.delisted (content_id)

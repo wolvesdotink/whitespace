@@ -646,7 +646,7 @@ impl ws_core::ManifestUsers for TestPosts {
         })
     }
 
-    fn post_manifest<'a>(
+    fn content_manifest<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,

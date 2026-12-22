@@ -66,9 +66,8 @@ pub struct Setup {
     pub clock: Option<Arc<ManualClock>>,
 }
 
-/// Every module of `ws_app::registry`, in its order, with the identity
-/// module on `clock`. The profiles module is left out: these tests do not
-/// use it.
+/// The modules of `ws_app::registry` these tests use, in its order, with
+/// the identity module on `clock`.
 pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
     let mut registry = ModuleRegistry::new();
     registry
@@ -78,7 +77,9 @@ pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
         .and_then(|r| r.register(ws_media::Media::new()))
         .and_then(|r| r.register(ws_directory::Directory::new()))
         .and_then(|r| r.register(ws_costs::Costs::new()))
+        .and_then(|r| r.register(ws_staff::Staff::new()))
         .and_then(|r| r.register(ws_stories::Stories::new()))
+        .and_then(|r| r.register(ws_moderation::Moderation::new()))
         .unwrap_or_else(|err| panic!("{err}"));
     registry
 }
@@ -308,7 +309,17 @@ impl Setup {
             ))
             .with_published_posts(ws_posts::PostsRecords)
             .with_published_comments(ws_comments::CommentRecords)
-            .with_media_delisting(ws_media::Delister(ws_posts::PostsManifests))
+            .with_published_stories(ws_stories::StoryRecords::new(
+                ws_identity::IdentityDirectory::with_clock(clock.clone()),
+                ws_media::MediaRecords,
+            ))
+            .with_story_cases(ws_moderation::Cases)
+            .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
+            .with_staff_log(ws_staff::Log)
+            .with_media_delisting(ws_media::Delister(ws_stories::ChainedManifestUsers::new(
+                ws_posts::PostsManifests,
+                ws_identity::IdentityDirectory::with_clock(clock.clone()),
+            )))
             .with_derivation_signer(media_key.clone())
             .with_record_signer(media_key.clone());
         // These tests move the hub clock and repeat requests of one account,

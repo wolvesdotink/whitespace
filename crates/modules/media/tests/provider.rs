@@ -1350,7 +1350,7 @@ async fn two_decisions_that_list_a_shared_object_at_once_both_end(pool: PgPool) 
 
     let mut first = world.pool.begin().await.unwrap_or_else(|e| panic!("{e}"));
     Delister(TestPosts)
-        .delist_post_media(&mut first, &first_post)
+        .delist_media(&mut first, &first_post)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let second = {
@@ -1358,7 +1358,7 @@ async fn two_decisions_that_list_a_shared_object_at_once_both_end(pool: PgPool) 
         tokio::spawn(async move {
             let mut tx = pool.begin().await?;
             Delister(TestPosts)
-                .delist_post_media(&mut tx, &second_post)
+                .delist_media(&mut tx, &second_post)
                 .await
                 .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
             tx.commit().await
@@ -2104,7 +2104,7 @@ async fn delisting_an_original_reaches_what_was_derived_from_it(pool: PgPool) {
     removal(&world, post, true).await;
     let mut decision = world.pool.begin().await.unwrap_or_else(|e| panic!("{e}"));
     Delister(TestPosts)
-        .delist_post_media(&mut decision, &post)
+        .delist_media(&mut decision, &post)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     decision.commit().await.unwrap_or_else(|e| panic!("{e}"));
