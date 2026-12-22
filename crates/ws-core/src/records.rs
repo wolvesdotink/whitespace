@@ -460,7 +460,8 @@ pub trait ManifestUsers: Any + Send + Sync + 'static {
 pub trait MediaDelisting: Any + Send + Sync + 'static {
     /// Puts the content id of every object of the manifest that `post_id`
     /// names on the hub's delist list, also one the hub withholds for a
-    /// moderation decision. Once the caller commits, the hub issues no
+    /// moderation decision, and of every object the hub derived from one
+    /// of its originals, on any manifest. Once the caller commits, the hub issues no
     /// grant for them and every answer that serves a manifest that lists
     /// one names it delisted; the media module tells its hosted provider
     /// when it handles [`PostRemoved`](crate::PostRemoved), from the list

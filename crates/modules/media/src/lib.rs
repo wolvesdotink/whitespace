@@ -62,6 +62,12 @@
 //! lease and upload hold through its deadline plus clock skew, including a
 //! lease whose acknowledgement the hub failed to record.
 //!
+//! # Derived objects
+//!
+//! [`store_derived`] uploads an object the hub made from an original of a
+//! manifest, and [`attach_derivation`] records that the hub made it, in a
+//! derivation the hub media key signed, and leases it with the manifest.
+//!
 //! # Account deletion
 //!
 //! The module handles `identity.account_deleted`: the handler removes the
@@ -90,7 +96,8 @@
 //! - Display hints and previews from the scan, for posts section 10.4.
 //! - Providers other than the hosted one. An entry that lists another
 //!   provider is refused with `unsupported_location`.
-//! - Derivations and usage metering.
+//! - The job that derives objects from a video, see `docs/decisions/0004-video-and-audio.md`,
+//!   and usage metering.
 //! - Telling a provider the hub does not run that an account was deleted.
 //! - Application-layer confidentiality for unpublished media. An observer
 //!   who can read the application messages can learn content ids from
@@ -122,6 +129,7 @@
 //! run the routes with the real identity module and a real provider.
 
 mod check;
+mod derivation;
 mod env;
 mod erasure;
 mod error;
@@ -150,6 +158,7 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 use crate::env::Env;
 
+pub use derivation::{DerivationError, attach_derivation, store_derived};
 pub use error::{Code, RETRY_AFTER_SECS};
 pub use hosted::{
     Apply, DEFAULT_LEASE_TERM_SECS, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, Fetched,
@@ -233,6 +242,11 @@ impl Module for Media {
                 "whether the provider was told of a delisting",
                 include_str!("../migrations/0006_provider_told.sql"),
             ),
+            Migration::new(
+                7,
+                "derived objects",
+                include_str!("../migrations/0007_derived_objects.sql"),
+            ),
         ]
     }
 
@@ -266,12 +280,13 @@ impl std::error::Error for RenewError {}
 /// [`RENEW_INTERVAL_SECS`], also while hosted storage is off. Several
 /// processes may call it at once. Renewal attempts for a manifest run one at a time, and each attempt records its acknowledgement or failure before another attempt starts.
 /// Renews nothing while hosted storage is off, and still removes expired
-/// grants then.
+/// grants then. First it delists what was derived from an original after
+/// the decision that delisted the original.
 ///
 /// # Errors
 ///
 /// A [`RenewError`] if the app has no key directory or the database fails
-/// while it reads the due leases or removes grants.
+/// while it reads the due leases, removes grants or delists.
 pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
     let failed = |failure: error::Failure| RenewError(format!("{failure:?}"));
     let directory = state
@@ -286,6 +301,7 @@ pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
             ..RenewReport::default()
         });
     };
+    store::tell_provider(state.pool()).await.map_err(failed)?;
     let report = store::renew_due(
         state.pool(),
         directory,

@@ -49,7 +49,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | No em dashes, sentence-case headings | `scripts/rules.mjs`: `em-dash`, `heading-case` |
 | No home paths or personal email addresses in files | `scripts/rules.mjs`: `home-path`, `email` |
 | Every tool CI downloads is pinned by version and checksum or commit | review |
-| Only the hub binary holds the hub media key; only ws-posts, ws-comments and ws-stories ask for its signer, which signs only publication and comment records | test `only_the_modules_that_sign_records_ask_for_the_signer` in `crates/ws-app/tests/module_boundaries.rs`; `HubMediaKey` lives in `bins/ws-api`, which no module can depend on |
+| Only the hub binary holds the hub media key; only ws-posts, ws-comments and ws-stories ask for its signer of publication and comment records, and only ws-media for its signer of derivation records; it signs nothing else | test `only_the_modules_that_sign_records_ask_for_the_signer` in `crates/ws-app/tests/module_boundaries.rs`; `HubMediaKey` lives in `bins/ws-api`, which no module can depend on |
 | Only ws-staff answers who signed a staff request, and only the hub and `ws-ops` binaries install that verifier, so no module can make the caller the staff log takes as its actor | test `only_the_staff_module_verifies_staff_requests_and_only_the_hub_and_ws_ops_install_it` in `crates/ws-app/tests/module_boundaries.rs` |
 | Errors are `ws_core::Problem`; routes use `#[utoipa::path]` | review |
 | Plain words, active voice, no filler | review |
