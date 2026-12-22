@@ -485,6 +485,66 @@ fn a_file_over_a_limit_is_refused() {
     }
 }
 
+/// `n` samples of 1 byte in one chunk, played at `timescale` a second.
+fn many(n: u32, timescale: u32, edit: fn(&mut Node, u32)) -> Virtual {
+    virtual_file(n, |f| {
+        f.at("stbl").remove(b"ctts");
+        set(f, "stts", &[0, 1, n, 1]);
+        set(f, "stsz", &[0, 1, n]);
+        set(f, "stsc", &[0, 1, 1, n, 1]);
+        f.at("mdhd").put(12, timescale);
+        f.at("mdhd").put(16, n);
+        // The movie counts in milliseconds.
+        let movie = (u64::from(n) * 1000 / u64::from(timescale)) as u32;
+        for (path, at) in [("mvhd", 16), ("tkhd", 20), ("elst", 8)] {
+            f.at(path).put(at, movie);
+        }
+        edit(f, n);
+    })
+}
+
+/// Fills a table with `n` rows after its first words.
+fn fill(file: &mut Node, path: &str, first: &[u32], rows: impl Iterator<Item = u32>) {
+    set(
+        file,
+        path,
+        &first.iter().copied().chain(rows).collect::<Vec<_>>(),
+    );
+}
+
+/// Puts each sample in a chunk of its own.
+fn scatter(file: &mut Node, n: u32) {
+    let start = word(&file.at("stco").data, 8);
+    fill(file, "stco", &[0, n], start..start + n);
+    set(file, "stsc", &[0, 1, 1, 1, 1]);
+}
+
+#[rustfmt::skip]
+#[test]
+fn the_largest_tables_are_read_once() {
+    // As many rows as fit in moov beside the other boxes.
+    let most = (MAX_MOOV_BYTES - 2048) as u32;
+    for (label, n, input) in [
+        ("sizes", most / 4, many(most / 4, 15360, |f, n| fill(f, "stsz", &[0, 0, n], (0..n).map(|_| 1)))),
+        ("sync samples", most / 4, many(most / 4, 15360, |f, n| fill(f, "stss", &[0, n], 1..=n))),
+        ("chunks", most / 4, many(most / 4, 15360, scatter)),
+        ("runs", most / 16, many(most / 16, 15360, |f, n| {
+            scatter(f, n);
+            fill(f, "stsc", &[0, n], (1..=n).flat_map(|chunk| [chunk, 1, 1]));
+        })),
+        // No table bounds this count, only the file does.
+        ("samples of one size", 1_000_000_000, many(1_000_000_000, 2_000_000, |f, _| {
+            fill(f, "stss", &[0, 40], (0..40).map(|i| 1 + i * 25_000_000));
+        })),
+    ] {
+        let desc = inspect(&input, POST_MAX_DURATION_SECS);
+        assert!(desc.as_ref().is_ok_and(|d| d.sample_count == n), "{label}: {desc:?}");
+        // The headers of three boxes, and moov.
+        assert_eq!(input.calls.get(), 4, "{label}");
+        assert!(input.bytes.get() <= input.head.len(), "{label}: {} bytes", input.bytes.get());
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
 
