@@ -22,7 +22,8 @@ use std::collections::{BTreeMap, btree_map};
 use time::Date;
 
 use super::{
-    Category, Change, Currency, Entry, EntryId, Month, Note, Refusal, Sourced, format_amount,
+    Category, Change, Currency, Entry, EntryId, Month, Note, Refusal, RefusalKind, Sourced,
+    format_amount,
 };
 
 /// An entry as the ledger holds it.
@@ -74,8 +75,8 @@ pub(crate) struct Plan {
     pub(crate) already: usize,
 }
 
-fn refusal(place: &str, reason: String) -> Refusal {
-    Refusal::new(place, reason)
+fn refusal(kind: RefusalKind, place: &str, reason: String) -> Refusal {
+    Refusal::of(kind, place, reason)
 }
 
 /// What a take-in reads of the ledger for one source: not every entry, only
@@ -135,6 +136,7 @@ pub(crate) fn plan(
         let entry = &sourced.entry;
         if entry.currency() != currency {
             refusals.push(refusal(
+                RefusalKind::WrongCurrency,
                 &sourced.place,
                 format!(
                     "the ledger keeps its amounts in {}, and this entry is in {}. Convert it \
@@ -153,6 +155,7 @@ pub(crate) fn plan(
             btree_map::Entry::Occupied(first) => {
                 if first.get().entry != *entry {
                     refusals.push(refusal(
+                        RefusalKind::DuplicateId,
                         &sourced.place,
                         format!(
                             "the id {} is on {} too, with other values. Give each entry an id \
@@ -180,6 +183,7 @@ pub(crate) fn plan(
             } => {
                 if *month > current {
                     refusals.push(refusal(
+                        RefusalKind::FutureMonth,
                         &sourced.place,
                         format!(
                             "the month {month} has not begun yet. Enter a cost once its month \
@@ -207,6 +211,7 @@ pub(crate) fn plan(
                 match target {
                     None => {
                         refusals.push(refusal(
+                            RefusalKind::UnknownCorrects,
                             &sourced.place,
                             format!(
                                 "it corrects {}, which is no entry of this source, in the \
@@ -218,6 +223,7 @@ pub(crate) fn plan(
                     }
                     Some((_, _, true)) => {
                         refusals.push(refusal(
+                            RefusalKind::CorrectsCorrection,
                             &sourced.place,
                             format!(
                                 "it corrects {}, which is a correction itself. Correct the \
@@ -241,6 +247,7 @@ pub(crate) fn plan(
         match stored_by_id.get(entry.id()) {
             Some(existing) if existing.same_as(&booked) => already += 1,
             Some(_) => refusals.push(refusal(
+                RefusalKind::Conflict,
                 &sourced.place,
                 format!(
                     "the ledger holds an entry {} with other values. An entry cannot change: \
@@ -270,6 +277,7 @@ pub(crate) fn plan(
         let sum = sums.get(target).copied().unwrap_or_default();
         if sum < 0 {
             refusals.push(refusal(
+                RefusalKind::SumBelowZero,
                 &sourced.place,
                 format!(
                     "with its corrections, {} would sum to {} {}. A cost and its corrections \

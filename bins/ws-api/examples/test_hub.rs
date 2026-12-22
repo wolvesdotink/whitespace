@@ -21,7 +21,8 @@
 //! `WS_API_RATE_LIMIT_<CLASS>` settings give, as for `ws-api`: a test that
 //! wants to see a 429 sets one.
 //! `WS_TEST_HUB_COSTS` holds cost entries in the JSON lines of
-//! `ws-api --enter-costs` (costs module README, "Entering costs"); the hub
+//! `ws-api --enter-costs` (costs module README, "Entering costs from a
+//! file"); the hub
 //! takes them into its ledger before it serves, and refuses to start if
 //! the ledger refuses them. Without it the ledger is empty. The hub does
 //! not close cost months, so every month it serves has no number of

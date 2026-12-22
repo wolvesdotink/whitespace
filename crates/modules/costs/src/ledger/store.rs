@@ -94,6 +94,9 @@ impl From<Failure> for TakeInError {
             Failure::Database(err) => Self::Database(err),
             Failure::Internal(what) => Self::Internal(what),
             Failure::Refused { detail, .. } => Self::Internal(detail),
+            Failure::RefusedEntry { .. } | Failure::Problem(_) => {
+                Self::Internal("a take-in was refused")
+            }
         }
     }
 }
@@ -241,6 +244,37 @@ async fn day(tx: &mut Transaction<'static, Postgres>) -> Result<Date, Failure> {
     .await?)
 }
 
+/// Checks and stores entries on a transaction that already holds the
+/// ledger's lock. The caller commits.
+pub(crate) async fn take_in_on(
+    tx: &mut Transaction<'static, Postgres>,
+    source_kind: Source,
+    entries: &[Sourced],
+) -> Result<TakenIn, TakeInError> {
+    let today = day(tx).await?;
+    let ledger_currency = currency(tx).await?;
+    let stored = stored(tx, source_kind, entries).await?;
+    let Plan {
+        currency: planned,
+        new,
+        already,
+    } = plan(&stored, ledger_currency, entries, today).map_err(TakeInError::Refused)?;
+    if ledger_currency.is_none() && !new.is_empty() {
+        sqlx::query("INSERT INTO costs.ledger_currency (currency) VALUES ($1)")
+            .bind(planned.code())
+            .execute(&mut **tx)
+            .await?;
+    }
+    let (costs, corrections): (Vec<&Booked>, Vec<&Booked>) =
+        new.iter().partition(|b| b.corrects.is_none());
+    insert(tx, source_kind, &costs).await?;
+    insert(tx, source_kind, &corrections).await?;
+    Ok(TakenIn {
+        added: new.len(),
+        already,
+    })
+}
+
 /// Takes in the entries of `source`: all of them or none. See the module
 /// docs.
 pub(crate) async fn take_in(
@@ -255,29 +289,9 @@ pub(crate) async fn take_in(
     sqlx::query("LOCK TABLE costs.ledger_entries IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
-    let today = day(&mut tx).await?;
-    let ledger_currency = currency(&mut tx).await?;
-    let stored = stored(&mut tx, source.source(), &entries).await?;
-    let Plan {
-        currency: planned,
-        new,
-        already,
-    } = plan(&stored, ledger_currency, &entries, today).map_err(TakeInError::Refused)?;
-    if ledger_currency.is_none() && !new.is_empty() {
-        sqlx::query("INSERT INTO costs.ledger_currency (currency) VALUES ($1)")
-            .bind(planned.code())
-            .execute(&mut *tx)
-            .await?;
-    }
-    let (costs, corrections): (Vec<&Booked>, Vec<&Booked>) =
-        new.iter().partition(|b| b.corrects.is_none());
-    insert(&mut tx, source.source(), &costs).await?;
-    insert(&mut tx, source.source(), &corrections).await?;
+    let result = take_in_on(&mut tx, source.source(), &entries).await?;
     tx.commit().await?;
-    Ok(TakenIn {
-        added: new.len(),
-        already,
-    })
+    Ok(result)
 }
 
 /// One month of the public read: its entries summed per category, kind and
