@@ -54,7 +54,7 @@ export function EditProfile({ api }: { api: AccountApi }) {
   const cancel = { label: intl.formatMessage({ id: "common.cancel" }), onPress: leave };
 
   if (loaded.kind !== "ready") {
-    // The form needs the current profile: a save replaces all of it. Cancel
+    // The form starts from the current profile and sends all its fields. Cancel
     // stays in the action bar, where the form has it, also after a failed read.
     return (
       <ActionScreen testID="edit-profile" actions={<PillButton {...cancel} />}>

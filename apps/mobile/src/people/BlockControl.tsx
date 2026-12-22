@@ -10,8 +10,8 @@ import { storesFor } from "../state/accountStores";
 import type { BlockStore } from "../state/blocks";
 
 /**
- * Blocks another account or lifts the block. Blocking asks first: a block
- * ends the follows in both directions. Unblocking asks nothing.
+ * Blocks another account or lifts the block. Blocking asks first and says
+ * what a block does. Unblocking asks nothing.
  */
 export function BlockControl({
   store,
@@ -51,7 +51,8 @@ export function BlockControl({
   const blocked = state.on;
 
   return (
-    <View style={{ gap: theme.space.sm }} testID="block-control">
+    // In the page's bar, a row, the question wraps only within a width.
+    <View style={{ gap: theme.space.sm, maxWidth: "100%" }} testID="block-control">
       {state.problem !== null && <ProblemNotice problem={state.problem} />}
       {confirming ? (
         <Confirm

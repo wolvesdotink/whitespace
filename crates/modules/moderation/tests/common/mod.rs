@@ -27,7 +27,8 @@
 
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
-use std::time::{Duration, Instant};
+#[path = "../../../../ws-core/tests/support/site.rs"]
+pub mod site;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -37,13 +38,15 @@ use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
     AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldProfile, HeldStory,
-    LookupFuture, MediaDelisting, ModuleRegistry, Problem, ProfileWords, PublishedComments,
-    PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier, StaffCaller, StaffId,
-    StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Standing,
-    UnverifiedRequest, VerifyFuture,
+    LookupFuture, MediaDelisting, ModuleRegistry, Problem, ProfileField, ProfileWords,
+    PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier,
+    StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier,
+    StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
+
+use site::TestBlockCheck;
 
 pub const MODERATOR: [u8; 16] = [0x99; 16];
 
@@ -413,9 +416,10 @@ impl PublishedProfiles for NoProfiles {
         _: &'a mut PgConnection,
         _: &'a AccountId,
         _: &'a ProfileWords,
+        _: &'a [ProfileField],
         _: [u8; 16],
-    ) -> LookupFuture<'a, bool> {
-        Box::pin(async { Ok(false) })
+    ) -> LookupFuture<'a, Vec<ProfileField>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn lift<'a>(
@@ -598,6 +602,7 @@ impl Site {
             .execute(&pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
+        TestBlockCheck::install(&pool).await;
         let state = AppState::new(pool.clone())
             .with_request_verifier(Accounts)
             .with_staff_verifier(Staff)
@@ -608,6 +613,7 @@ impl Site {
             .with_published_profiles(NoProfiles)
             .with_media_delisting(Delisting)
             .with_account_standing(Standings)
+            .with_block_check(TestBlockCheck)
             .with_account_suspension(NoSuspensions)
             .with_key_directory(KeyDir);
         let (router, _) = registry.router().split_for_parts();
@@ -866,26 +872,6 @@ pub fn delisting() -> Value {
     let mut body = removal();
     body["delist_media"] = json!(true);
     body
-}
-
-/// Waits until `n` backends of this test's database wait for a lock.
-pub async fn lock_waiters(pool: &PgPool, n: i64) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(DISTINCT l.pid) FROM pg_locks l
-             JOIN pg_stat_activity a ON a.pid = l.pid
-             WHERE a.datname = current_database() AND NOT l.granted",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-        if waiting >= n {
-            return;
-        }
-        assert!(Instant::now() < deadline, "only {waiting} of {n} waited");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
 }
 
 /// Every entry `by` reads at `/moderation/{list}`, page by page.

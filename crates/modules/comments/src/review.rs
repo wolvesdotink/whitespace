@@ -19,10 +19,10 @@
 //! # A round
 //!
 //! 1. Claim up to [`ROUND_SIZE`] due comments, fewer for a reviewer that
-//!    takes fewer at once, in one short statement ([`store::claim`]). It reads only the first [`CANDIDATES`] due
-//!    comments in the order they became due, takes each account's first
-//!    among them before any account's second, and skips rows another loop
-//!    is claiming.
+//!    takes fewer at once, in one short statement ([`store::claim`]). It
+//!    reads only the first [`CANDIDATES`] due comments in the order they
+//!    became due, takes each account's first among them before any
+//!    account's second, and skips rows another loop is claiming.
 //! 2. Ask the reviewer about all of them at once, each bounded by the
 //!    timeout ([`REVIEW_TIMEOUT`]). No transaction, row lock or
 //!    connection is held while the reviewer answers. A reviewer that
@@ -297,7 +297,7 @@ fn input_of(envelope: &[u8]) -> Result<ReviewInput, Failure> {
 /// # Errors
 ///
 /// If the database fails, or the app state lacks the key directory, the
-/// published posts or the account standing.
+/// published posts, the account standing or the block check.
 pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
     let Some(reviewer) = state.comment_reviewer() else {
         return Ok(Round::default());
@@ -312,12 +312,15 @@ pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
     let standing = state
         .account_standing()
         .ok_or(Failure::Internal("the app has no account standing"))?;
+    let blocks = state
+        .block_check()
+        .ok_or(Failure::Internal("the app has no block check"))?;
     let now = store::clock(pool, directory).await?;
     let lease = UnixTime::from_secs(now.as_secs().saturating_add(LEASE));
     let mut round = Round::default();
     let mut asked = Vec::new();
     for due in store::claim(pool, now, lease, round_size(reviewer), CANDIDATES).await? {
-        if store::may_publish(pool, posts, standing, &due.account, &due.post_id).await? {
+        if store::may_publish(pool, posts, standing, blocks, &due.account, &due.post_id).await? {
             asked.push(due);
         } else {
             let until = UnixTime::from_secs(now.as_secs().saturating_add(MAX_REVIEW_DELAY));
@@ -336,7 +339,7 @@ pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
             failed.push(due);
             continue;
         };
-        match store::apply(pool, directory, posts, standing, due, verdict).await? {
+        match store::apply(pool, directory, posts, standing, blocks, due, verdict).await? {
             Applied::Decided => round.decided = round.decided.saturating_add(1),
             Applied::Gone | Applied::Deferred => {
                 round.unchanged = round.unchanged.saturating_add(1);

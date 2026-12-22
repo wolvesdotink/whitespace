@@ -46,6 +46,7 @@ type Profile = {
   created_at: number;
   updated_at: number;
   held_handles: never[];
+  removed_fields: never[];
   next_handle_change_at: number | null;
 };
 
@@ -303,6 +304,7 @@ export function fakeHub(
           created_at: before?.created_at ?? now,
           updated_at: now,
           held_handles: [],
+          removed_fields: [],
           next_handle_change_at: null,
         };
         profiles.set(signer.account, profile);

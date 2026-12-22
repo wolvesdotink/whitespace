@@ -14,10 +14,11 @@ use tokio_rustls::TlsConnector;
 
 use crate::request::{
     Answer, CONNECT_TIMEOUT, Connection, FetchError, System, after, build_tls_connector,
-    connect_first, handshake, send_over, within,
+    connect_first, handshake, send_over, service_post, within,
 };
 
-/// A client for the hub that the operator of this process named. It is no
+/// A client for the hub that the operator of this process named, or for a
+/// service whose address the code names, such as Google's. It is no
 /// substitute for [`Fetcher`](crate::Fetcher): it connects to whatever
 /// address the hub's name has, so its base must never come from a request.
 pub struct HubClient {
@@ -88,6 +89,29 @@ impl HubClient {
             .header(header::CACHE_CONTROL, "no-cache")
             .header(header::CONNECTION, "close")
             .body(Full::new(Bytes::new()))
+            .map_err(|_| FetchError::InvalidRequest)?;
+        let stream = self.connect(deadline).await?;
+        send_over(stream, request, max_body, deadline).await
+    }
+
+    /// Sends a `POST` of `body` to `path` under the base, as
+    /// [`get`](Self::get) sends its request.
+    ///
+    /// # Errors
+    ///
+    /// As [`get`](Self::get).
+    pub async fn post(
+        &self,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Bytes,
+        max_body: usize,
+        deadline: Instant,
+    ) -> Result<Answer, FetchError> {
+        let request = service_post(format!("{}{path}", self.path), headers)?
+            .header(header::HOST, &self.authority)
+            .header(header::CONNECTION, "close")
+            .body(Full::new(body))
             .map_err(|_| FetchError::InvalidRequest)?;
         let stream = self.connect(deadline).await?;
         send_over(stream, request, max_body, deadline).await

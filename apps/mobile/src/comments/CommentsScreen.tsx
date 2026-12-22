@@ -16,8 +16,15 @@ import { useLeave } from "../people/useLeave";
 import { PostMenu } from "../profile/PostMenu";
 import { ReportLink } from "../report/ReportLink";
 import type { AccountApi, CommentsPage, Outcome, PostComment } from "../session/controller";
-import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
-import { PagedList } from "../state/pagedList";
+import {
+  type Byline,
+  bylinesOf,
+  storesFor,
+  useLeaveOut,
+  useSnapshot,
+} from "../state/accountStores";
+import type { BlockStore } from "../state/blocks";
+import { PagedList, type PageReader } from "../state/pagedList";
 import { AuthorControls } from "./AuthorControls";
 import { CommentAction } from "./CommentAction";
 import { CommentWriter, useCommentMode } from "./CommentWriter";
@@ -35,14 +42,12 @@ import {
  * comments. The list owns both, so a refresh that replaces the comments
  * replaces the marks too.
  */
-type Entry =
-  | {
-      readonly id: string;
-      readonly kind: "comment";
-      readonly comment: PostComment;
-      readonly byline: Byline;
-    }
-  | { readonly id: string; readonly kind: "failed" };
+type Entry = (CommentRow & { readonly byline: Byline }) | FailedRow;
+type CommentRow = { readonly id: string; readonly kind: "comment"; readonly comment: PostComment };
+type FailedRow = { readonly id: string; readonly kind: "failed" };
+
+const writerOf = (entry: CommentRow | FailedRow) =>
+  entry.kind === "comment" ? entry.comment.writer : null;
 
 export const LABELS = {
   loading: "comments.loading",
@@ -57,17 +62,33 @@ type CommentsMeta = { readonly closed: boolean };
  * A post's comments in pages, as `read` answers them, each with its
  * writer's line. A post the hub does not serve is the problem `post_gone`.
  * The page's `closed` flag is stored in the list's metadata, so only
- * accepted pages can set it.
+ * accepted pages can set it. With `blocks` it leaves out the comments of
+ * blocked accounts.
  */
 export function commentList(
   api: AccountApi,
   read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
+  blocks?: BlockStore,
 ) {
-  const list = new PagedList<Entry, CommentsMeta>(async (cursor) => {
+  const readRows: PageReader<CommentRow | FailedRow, CommentsMeta> = async (cursor) => {
     const answer = await read(cursor);
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
     const { comments, failed, nextCursor, closed } = answer.value;
+    const rows = comments.map((comment) => ({ id: comment.id, kind: "comment", comment }) as const);
+    return {
+      ok: true,
+      value: {
+        items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...rows] : rows,
+        nextCursor,
+        meta: { closed: closed === true },
+      },
+    };
+  };
+  const readShown = blocks?.leaveOut(writerOf, readRows) ?? readRows;
+  const list = new PagedList<Entry, CommentsMeta>(async (cursor) => {
+    const answer = await readShown(cursor);
+    if (!answer.ok) return answer;
     // A next page names a writer the list already shows without a request.
     const known = new Map<string, Byline>();
     if (cursor !== null) {
@@ -77,25 +98,16 @@ export function commentList(
     }
     const bylines = await bylinesOf(
       api,
-      comments.map((comment) => comment.writer),
+      answer.value.items.map(writerOf).filter((writer) => writer !== null),
       known,
     );
-    const items = comments.map(
-      (comment): Entry => ({
-        id: comment.id,
-        kind: "comment",
-        comment,
-        byline: bylines.get(comment.writer) ?? { kind: "unknown" },
-      }),
+    const items = answer.value.items.map(
+      (row): Entry =>
+        row.kind === "failed"
+          ? row
+          : { ...row, byline: bylines.get(row.comment.writer) ?? { kind: "unknown" } },
     );
-    return {
-      ok: true,
-      value: {
-        items: failed ? [{ id: `failed:${cursor ?? ""}`, kind: "failed" }, ...items] : items,
-        nextCursor,
-        meta: { closed: closed === true },
-      },
-    };
+    return { ok: true, value: { ...answer.value, items } };
   });
   return list;
 }
@@ -193,14 +205,15 @@ export function CommentsScreen({
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
-  const { announcer } = storesFor(api);
+  const { announcer, blockStore } = storesFor(api);
   const [stop] = useState(() => new AbortController());
   useEffect(() => () => stop.abort(), [stop]);
   const own = useOwnComments(api, post, stop.signal);
   const start = useRef<FocusTarget>(null);
   const [list] = useState(() =>
-    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal)),
+    commentList(api, (cursor) => api.readComments(post, cursor, stop.signal), blockStore),
   );
+  useLeaveOut(blockStore, list, writerOf);
   const snapshot = useSnapshot(list);
   const closed = snapshot.meta?.closed ?? false;
   useFocusEffect(

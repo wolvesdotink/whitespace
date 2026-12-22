@@ -27,6 +27,7 @@ const PROFILE = {
   bio: null,
   created_at: 1_800_000_000,
   updated_at: 1_800_000_000,
+  removed_fields: [],
   held_handles: [],
   next_handle_change_at: null,
 } as OwnProfile;

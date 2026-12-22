@@ -3,6 +3,7 @@ import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { ReadersPanel } from "../account/Readers";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
@@ -92,7 +93,8 @@ function SignedInDevice({
   // The answer to an earlier question must not stand under this one.
   const reading = useRef(0);
   const profile = answer?.ok === true ? answer.value : null;
-  const handle = (profile?.removed_by_case ?? null) === null ? profile?.handle : undefined;
+  const hidden = profile?.removed_fields.some(({ field }) => field === "handle");
+  const handle = hidden ? undefined : profile?.handle;
   const again: MessageId =
     answer === null
       ? "account.confirmReading"
@@ -201,6 +203,7 @@ function SignedInDevice({
           />
         )}
       </Panel>
+      <ReadersPanel disabled={busy} />
       {!needsOnboarding(state) &&
         MEMBERSHIPS.map(({ title, what, link, path }) => (
           <Panel key={path} gap="lg">

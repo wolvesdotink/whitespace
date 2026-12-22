@@ -8,14 +8,13 @@ use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use serde_json::{Value, json};
 use tokio::time::Instant;
-use tracing::error;
 use ws_core::{PushError, PushKind, PushProvider, Wake, WakeFuture};
 use ws_fetch::{Answer, Http2Client};
 use zeroize::Zeroizing;
 
 use crate::{
-    BODY_KEY, COLLAPSE, InvalidSetting, KEPT_SECS, MAX_ANSWER, PUSH_TIME, TITLE_KEY, failed, now,
-    private_key, token,
+    BODY_KEY, COLLAPSE, InvalidSetting, KEPT_SECS, MAX_ANSWER, PUSH_TIME, TITLE_KEY, failed,
+    key_file, now, private_key, refusal, token,
 };
 
 const KEY: &str = "WS_APPLE_PUSH_KEY";
@@ -34,7 +33,7 @@ const MIN_TOKEN_TIME: Duration = Duration::from_secs(20 * 60);
 
 /// Apple's words for a token it takes no longer, and for too many new ones.
 const EXPIRED: &str = "ExpiredProviderToken";
-const TOO_MANY_TOKENS: &str = "TooManyProviderTokenUpdates";
+pub(crate) const TOO_MANY_TOKENS: &str = "TooManyProviderTokenUpdates";
 
 /// The words of an answer that help an operator. The log gets no other.
 const REASONS: [&str; 9] = [
@@ -80,7 +79,8 @@ impl ApplePush {
             return Ok(None);
         }
         let missing = |var| refused(var, "is not set, and another WS_APPLE_PUSH setting is");
-        let key = private_key(&key.ok_or_else(|| missing(KEY))?)
+        let key = key_file(&key.ok_or_else(|| missing(KEY))?)
+            .and_then(|file| private_key(&file))
             .and_then(|key| {
                 let alg = &ECDSA_P256_SHA256_FIXED_SIGNING;
                 EcdsaKeyPair::from_pkcs8(alg, key.secret_pkcs8_der()).ok()
@@ -171,15 +171,7 @@ fn outcome(answer: &Answer) -> Result<Wake, PushError> {
         410 => return Ok(Wake::Gone),
         _ => {}
     }
-    let reason = word(answer).unwrap_or("no known reason");
-    // A phone that got too many pushes says nothing of the hub.
-    if (400..500).contains(&status) && (status != 429 || reason == TOO_MANY_TOKENS) {
-        error!(
-            status,
-            reason, "Apple refuses the WS_APPLE_PUSH settings, or the token of one phone"
-        );
-    }
-    Err(failed(format!("status {status}, {reason}")))
+    Err(refusal("Apple", status, word(answer)))
 }
 
 /// The word for a refusal, if it is one of [`REASONS`].
