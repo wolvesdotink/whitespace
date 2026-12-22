@@ -1,73 +1,111 @@
 import { SurfaceProvider, Text, textPostLayout, useTheme } from "@whitespace/ui";
 import { useRef } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { type GestureResponderEvent, Pressable, ScrollView, View } from "react-native";
+import type { PostImage } from "../images/read";
+import { PostPhoto, useWanted } from "../page/PostImages";
+import type { StoryContent } from "../session/controller";
+import type { ImageStore } from "../state/images";
 
 /**
- * One story in the 9:16 frame, its text in the layout a text post of its
- * length gets: the viewer shows each story in it, and the story writer its
- * preview. It fills the height its parent gives it. A long text scrolls
- * inside the frame. With `onStep`, a tap on the end half goes on, on the
- * start half back; the viewer's buttons do the same for a keyboard and a
- * screen reader, so the frame is no control of its own.
+ * One story in the 9:16 frame. A text story shows its caption and its
+ * text in the layout a text post of its length gets. An image story shows
+ * its picture filling the frame, drawn as a post's picture is, with the
+ * caption above the frame. With `onStep`, a tap on the end half goes on,
+ * on the start half back; the viewer's buttons do the same for a keyboard
+ * and a screen reader, so the frame is no control of its own.
  */
 export function StoryFrame({
-  text,
+  content,
   caption,
   label,
   onStep,
+  store,
   testID = "story",
 }: {
-  text: string;
+  content: StoryContent;
   caption: string;
   label: string;
   onStep?: (step: 1 | -1) => void;
+  store: ImageStore;
   testID?: string;
 }) {
   const theme = useTheme();
   const width = useRef(0);
-  const layout = textPostLayout(text);
-  return (
-    <View style={{ flex: 1, alignItems: "center", paddingBottom: theme.space.sm }}>
-      <View
-        role="region"
-        aria-label={label}
-        testID={testID}
-        style={{
-          height: "100%",
-          maxWidth: "100%",
-          aspectRatio: 9 / 16,
-          backgroundColor: theme.colors.panel,
-          borderRadius: theme.radius.panel,
-          overflow: "hidden",
-        }}
-        onLayout={(event) => {
-          width.current = event.nativeEvent.layout.width;
-        }}
-      >
-        <SurfaceProvider surface="panel">
-          <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
-            <Pressable
-              accessible={false}
-              focusable={false}
-              onPress={(event) => {
-                const start = event.nativeEvent.locationX < width.current / 2;
-                onStep?.(start === (theme.direction === "rtl") ? 1 : -1);
-              }}
-              style={{
-                flexGrow: 1,
-                justifyContent: "center",
-                gap: theme.space.md,
-                padding: theme.space.xl,
-              }}
-            >
-              <Text variant="caption" tone="muted">
-                {caption}
-              </Text>
-              <Text variant={layout === "display" ? "display" : "body"}>{text}</Text>
-            </Pressable>
-          </ScrollView>
-        </SurfaceProvider>
-      </View>
-    </View>
+  const step = (event: GestureResponderEvent) => {
+    const start = event.nativeEvent.locationX < width.current / 2;
+    onStep?.(start === (theme.direction === "rtl") ? 1 : -1);
+  };
+  const captionText = (
+    <Text variant="caption" tone="muted">
+      {caption}
+    </Text>
   );
+
+  let inside: React.ReactElement;
+  if (content.kind === "image") {
+    inside = (
+      <Pressable
+        accessible={false}
+        focusable={false}
+        tabIndex={-1}
+        onPress={step}
+        style={{ flex: 1 }}
+      >
+        <StoryPhoto image={content.image} store={store} testID={`${testID}-image`} />
+      </Pressable>
+    );
+  } else {
+    inside = (
+      <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+        <Pressable
+          accessible={false}
+          focusable={false}
+          tabIndex={-1}
+          onPress={step}
+          style={{
+            flexGrow: 1,
+            justifyContent: "center",
+            gap: theme.space.md,
+            padding: theme.space.xl,
+          }}
+        >
+          {captionText}
+          <Text variant={textPostLayout(content.text) === "display" ? "display" : "body"}>
+            {content.text}
+          </Text>
+        </Pressable>
+      </ScrollView>
+    );
+  }
+  return (
+    <>
+      {content.kind === "image" && captionText}
+      <View style={{ flex: 1, alignItems: "center", paddingBottom: theme.space.sm }}>
+        <View
+          role="region"
+          aria-label={label}
+          testID={testID}
+          style={{
+            height: "100%",
+            maxWidth: "100%",
+            aspectRatio: 9 / 16,
+            backgroundColor: theme.colors.panel,
+            borderRadius: theme.radius.panel,
+            overflow: "hidden",
+          }}
+          onLayout={(event) => {
+            width.current = event.nativeEvent.layout.width;
+          }}
+        >
+          <SurfaceProvider surface="panel">{inside}</SurfaceProvider>
+        </View>
+      </View>
+    </>
+  );
+}
+
+/** A story's picture, wanted from the store while it is on screen. */
+function StoryPhoto(props: { image: PostImage; store: ImageStore; testID: string }) {
+  useWanted(props.store, props.image, true);
+  return <PostPhoto {...props} />;
 }

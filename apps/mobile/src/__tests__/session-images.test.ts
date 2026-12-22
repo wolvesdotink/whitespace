@@ -68,7 +68,7 @@ const downloadImage: typeof core.downloadImage = async ({ addresses, signal }) =
  * serves the author's image post on the author's list, an empty feed, and
  * an empty list for any other account.
  */
-async function signedIn(own: string) {
+async function signedIn(own: string, replaced: Partial<typeof core> = {}) {
   const device = newDevice();
   const hub = fakeHub(crypto, SIGNED_AT, { accounts: [own] });
   hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
@@ -77,7 +77,10 @@ async function signedIn(own: string) {
   const environment = environmentFor(
     device,
     { fetch: hub.fetch, hubRootKey: HUB_ROOT_KEY },
-    { now: () => SIGNED_AT * 1000, loadCore: async () => ({ ...core, downloadImage }) },
+    {
+      now: () => SIGNED_AT * 1000,
+      loadCore: async () => ({ ...core, downloadImage, ...replaced }),
+    },
   );
   if (environment.kind !== "available") throw new Error("the environment is unavailable");
   const controller = await startedController({ ...environment, decodeImage });
@@ -138,5 +141,30 @@ describe("an image of another account's post", () => {
     expect(await api.readPosts(null)).toMatchObject({ ok: true, value: { posts: [] } });
     const image = firstImage(await api.readPostsOf(AUTHOR, null));
     expect(await shown(api, image)).toMatchObject(SHOWN);
+  });
+});
+
+it("leaves out a delisted story and one of an unknown kind, and counts neither as failed", async () => {
+  const kept = {
+    story: {
+      storyIdText: "s1",
+      accountText: AUTHOR,
+      content: { kind: "text", text: "Morning." },
+      language: "en",
+      publishedAt: SIGNED_AT,
+      expiresAt: SIGNED_AT + 86400,
+    },
+    displayHints: null,
+  };
+  const newer = {
+    ...kept,
+    story: { ...kept.story, storyIdText: "s2", content: { kind: "video" } },
+  };
+  const readAccountStories = async () =>
+    ({ ok: true, stories: [newer, kept], failed: 0, delisted: 1 }) as unknown as core.StoryList;
+  const { api } = await signedIn(OTHER, { readAccountStories });
+  expect(await api.readStories(AUTHOR, new AbortController().signal)).toMatchObject({
+    ok: true,
+    value: { stories: [{ id: "s1" }], failed: false },
   });
 });
