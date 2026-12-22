@@ -3,6 +3,7 @@ import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { ReadersPanel } from "../account/Readers";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
@@ -202,6 +203,7 @@ function SignedInDevice({
           />
         )}
       </Panel>
+      <ReadersPanel disabled={busy} />
       {!needsOnboarding(state) &&
         MEMBERSHIPS.map(({ title, what, link, path }) => (
           <Panel key={path} gap="lg">
