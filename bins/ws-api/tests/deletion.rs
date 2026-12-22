@@ -24,7 +24,7 @@ use common::comments;
 use common::devices::{Device, Setup, hex, now, request};
 use common::hub::{TempDir, root};
 use common::scan::{every_column, places, scan};
-use common::staff::enrolled_owner;
+use common::staff::{enrolled_owner, staff_call};
 use common::storage::{grant, start_hosted, upload_and_register};
 use common::{Reply, database_url, get};
 use serde_json::{Value, json};
@@ -450,30 +450,49 @@ async fn run_outbox(pool: &PgPool) {
         .unwrap_or_else(|err| panic!("{err}"));
 }
 
-/// The operator on the hub's server, a current owner of the hub.
+/// The operator on the hub's server.
 struct Operator {
     url: String,
+    /// The staff id of a current owner.
     staff: String,
+    /// The staff ids of a moderator and of a revoked owner.
+    others: [String; 2],
     dir: TempDir,
 }
 
 impl Operator {
     async fn of(setup: &Setup) -> Self {
         let key =
-            SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|err| panic!("{err}"));
+            || SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+        let owner = key();
+        let staff = enrolled_owner(setup, &owner).await;
+        let by = (&owner, staff.as_str());
+        let mut others = [String::new(), String::new()];
+        for (other, role) in others.iter_mut().zip(["moderator", "owner"]) {
+            let public = URL_SAFE_NO_PAD.encode(key().verifying_key().as_bytes());
+            let body = json!({"key": public, "roles": [role]});
+            let (_, member) = staff_call(setup, by, "POST", "/staff/members", Some(body)).await;
+            *other = member["staff"].as_str().unwrap_or_default().to_owned();
+        }
+        let path = format!("/staff/members/{}", others[1]);
+        let (status, _) = staff_call(setup, by, "DELETE", &path, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
         let dir = TempDir::new();
         dir.write("root.public", root().verifying_key().as_bytes());
         Self {
             url: database_url(setup.state.pool()),
-            staff: enrolled_owner(setup, &key).await,
+            staff,
+            others,
             dir,
         }
     }
 
-    /// Runs `ws-api` with `arguments`, without a terminal.
-    fn run(&self, arguments: &[&str]) -> Output {
+    /// Runs `ws-api` with `command` on the account `named`, without a
+    /// terminal.
+    fn run(&self, [command, named]: [&str; 2], owner: &str, reason: &str, rest: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_ws-api"))
-            .args(arguments)
+            .args([command, named, "--by", owner, "--reason", reason])
+            .args(rest)
             .env_clear()
             .env("DATABASE_URL", &self.url)
             .env("WS_HUB_ROOT_KEY_FILE", self.dir.path().join("root.public"))
@@ -559,38 +578,24 @@ async fn a_deletion_by_the_operator_ends_as_the_persons_own(pool: PgPool) {
     deletion_leaves_only_what_it_keeps(pool, true).await;
 }
 
-/// Refused with a wrong handle, without a terminal to ask at, without an
-/// owner and without a reason, the command changes nothing. Then it deletes.
+/// Refused with a wrong handle, without a terminal to ask at, for staff who
+/// are no current owner and without a reason, the command changes nothing.
+/// Then it deletes.
 async fn delete_as_operator(setup: &Setup, gone: &Device) {
     let operator = Operator::of(setup).await;
     let staff = operator.staff.as_str();
-    let nobody = "00".repeat(16);
     let delete = |owner: &str, reason: &str, confirm: &[&str]| {
-        let order = [
-            "--delete-account",
-            HANDLE,
-            "--by",
-            owner,
-            "--reason",
-            reason,
-        ];
-        operator.run(&[&order[..], confirm].concat())
+        operator.run(["--delete-account", HANDLE], owner, reason, confirm)
     };
+    let [moderator, revoked] = &operator.others;
+    let right = &["--confirm", HANDLE][..];
+    let wrong = &["--confirm", "stays.here"][..];
     for (owner, reason, confirm, why) in [
-        (
-            staff,
-            "File 14",
-            &["--confirm", "stays.here"][..],
-            "that is not gone.account",
-        ),
+        (staff, "File 14", wrong, "that is not gone.account"),
         (staff, "File 14", &[], "no terminal to ask at"),
-        (
-            &nobody,
-            "File 14",
-            &["--confirm", HANDLE],
-            "no current owner",
-        ),
-        (staff, " ", &["--confirm", HANDLE], "--reason takes"),
+        (moderator, "File 14", right, "no current owner"),
+        (revoked, "File 14", right, "no current owner"),
+        (staff, " ", right, "--reason takes"),
     ] {
         let refused = delete(owner, reason, confirm);
         assert_eq!(refused.status.code(), Some(1), "{refused:?}");
@@ -600,7 +605,7 @@ async fn delete_as_operator(setup: &Setup, gone: &Device) {
         assert_status(&mine, StatusCode::OK);
         assert!(operator_entries(setup.state.pool()).await.is_empty());
     }
-    let deleted = delete(staff, "File 14", &["--confirm", HANDLE]);
+    let deleted = delete(staff, "File 14", right);
     assert!(deleted.status.success(), "{deleted:?}");
     let entry = format!(
         "account_delete {staff} {}: File 14",
@@ -920,22 +925,12 @@ async fn the_operators_export_is_the_persons_own(pool: PgPool) {
     let account = hex(filled.gone.account.as_bytes());
     let file = operator.dir.path().join("export.jsonl");
     let export = |named: &str, owner: &str, reason: &str| {
-        let to = file.to_str().unwrap_or_default();
-        operator.run(&[
-            "--export-account",
-            named,
-            "--by",
-            owner,
-            "--reason",
-            reason,
-            "--to",
-            to,
-        ])
+        let to = ["--to", file.to_str().unwrap_or_default()];
+        operator.run(["--export-account", named], owner, reason, &to)
     };
     let staff = operator.staff.as_str();
-    let nobody = "00".repeat(16);
     for (named, owner, reason) in [
-        (HANDLE, nobody.as_str(), "File 14"),
+        (HANDLE, operator.others[0].as_str(), "File 14"),
         (HANDLE, staff, ""),
         ("nobody.here", staff, "File 14"),
     ] {
