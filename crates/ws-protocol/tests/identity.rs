@@ -92,7 +92,7 @@ fn payload(structure: StructureType) -> Vec<u8> {
             .to_payload_bytes()
             .unwrap(),
         StructureType::MlsKeyCertificate => {
-            MlsKeyCertificate::new(account(), mls_key().verifying_key().as_bytes(), now())
+            MlsKeyCertificate::new(account(), mls_key().verifying_key(), now())
                 .unwrap()
                 .to_payload_bytes()
                 .unwrap()
@@ -431,6 +431,13 @@ fn certificate_signer_and_signature() {
 fn certificate_envelope(payload: Vec<u8>) -> Vec<u8> {
     let root = root();
     EnvelopeSpec::new(StructureType::DeviceCertificate, payload, &root).build()
+}
+
+#[test]
+fn a_certificate_takes_no_key_of_another_parameter_set() {
+    let device = identity_key("device");
+    let result = MlsKeyCertificate::new(account(), device.verifying_key(), now());
+    assert_eq!(result.err(), Some(Error::UnsupportedAlgorithm));
 }
 
 #[test]

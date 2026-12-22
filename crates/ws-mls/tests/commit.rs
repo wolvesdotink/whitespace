@@ -4,14 +4,10 @@ mod support;
 
 use openmls::prelude::{tls_codec::Deserialize as _, *};
 use support::{
-    CertifiedClient, ENCRYPTION_KEY_AT, lookup_for, serialize, serialize_key_package,
+    CertifiedClient, ENCRYPTION_KEY_AT, NOW, account, lookup_for, serialize, serialize_key_package,
     with_broken_key,
 };
-use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_mls::{CERTIFICATE_EXTENSION_TYPE, CIPHERSUITE, DeviceSigner, Error, MlsIdentity};
-use ws_protocol::{AccountId, UnixTime};
-
-const NOW: UnixTime = UnixTime::from_secs(1_700_000_000);
+use ws_mls::{CERTIFICATE_EXTENSION_TYPE, CIPHERSUITE, DeviceSigner, Error};
 
 /// Alice, Bob and Eve. Alice and Bob share a group.
 struct Scene {
@@ -22,7 +18,7 @@ struct Scene {
 
 impl Scene {
     fn new() -> Self {
-        let client = |n| CertifiedClient::new(AccountId::from_bytes([n; 16]));
+        let client = |n| CertifiedClient::new(account(n));
         let (mut alice, mut bob, eve) = (client(1), client(2), client(9));
         alice.create_group();
         let (_commit, welcome) = alice.add(&[bob.key_package()]);
@@ -95,25 +91,27 @@ fn store_proposal(client: &mut CertifiedClient, message: &[u8]) {
         .expect("store");
 }
 
-/// A key package of `client` with other capabilities or extensions than a
-/// client gives it.
+/// The capabilities of [`ws_mls::capabilities`] with other suites.
+fn capabilities(suites: &[Ciphersuite]) -> Capabilities {
+    let extensions = [CERTIFICATE_EXTENSION_TYPE];
+    let credentials = [CredentialType::Basic];
+    Capabilities::new(
+        None,
+        Some(suites),
+        Some(&extensions),
+        None,
+        Some(&credentials),
+    )
+}
+
 fn package(
     client: &CertifiedClient,
     suites: &[Ciphersuite],
     extensions: Extensions<LeafNode>,
 ) -> KeyPackage {
-    let capabilities = Capabilities::new(
-        None,
-        Some(suites),
-        Some(&[CERTIFICATE_EXTENSION_TYPE]),
-        None,
-        Some(&[CredentialType::Basic]),
-    );
-    let MlsIdentity {
-        signer, credential, ..
-    } = &client.identity;
+    let (signer, credential) = (&client.identity.signer, &client.identity.credential);
     KeyPackage::builder()
-        .leaf_node_capabilities(capabilities)
+        .leaf_node_capabilities(capabilities(suites))
         .leaf_node_extensions(extensions)
         .build(CIPHERSUITE, &client.provider, signer, credential.clone())
         .expect("key package")
@@ -152,52 +150,57 @@ fn an_added_leaf_is_certified_post_quantum_and_usable() {
     assert_eq!(scene.own_add(broken), Err(Error::BadEncryptionKey(0)));
 }
 
-/// A commit of `client` that puts `signer`'s key and `credential` into its
-/// leaf, with `extensions` if given.
+/// A commit of `client` that puts `signer`'s key, `credential` and the
+/// contents of `leaf` into its leaf. The client does not merge it.
 fn rotate(
     client: &mut CertifiedClient,
     signer: &DeviceSigner,
     credential_with_key: CredentialWithKey,
-    extensions: Option<Extensions<LeafNode>>,
+    leaf: LeafNodeParameters,
 ) -> Vec<u8> {
-    let mut leaf = LeafNodeParameters::builder();
-    if let Some(extensions) = extensions {
-        leaf = leaf.with_extensions(extensions);
-    }
     let new_signer = NewSignerBundle {
         signer,
         credential_with_key,
     };
+    let (provider, old_signer) = (&client.provider, &client.identity.signer);
     let group = client.group.as_mut().expect("in a group");
     let bundle = group
-        .self_update_with_new_signer(
-            &client.provider,
-            &client.identity.signer,
-            new_signer,
-            leaf.build(),
-        )
+        .self_update_with_new_signer(provider, old_signer, new_signer, leaf)
         .expect("self update");
     group
-        .clear_pending_commit(client.provider.storage())
+        .clear_pending_commit(provider.storage())
         .expect("clear");
     serialize(&bundle.into_commit())
 }
 
 #[test]
-fn a_committer_keeps_its_account_and_a_certified_key() {
+fn a_committer_keeps_its_account_and_a_sound_leaf() {
     let mut scene = Scene::new();
     let bob = scene.bob.leaf_index().u32();
-    let device = &scene.bob.device_key;
+    let leaf = LeafNodeParameters::builder;
 
-    let next = ws_mls::new_mls_identity(device, scene.bob.account, NOW).expect("identity");
-    let extensions = Some(next.leaf_extensions);
-    let commit = rotate(&mut scene.bob, &next.signer, next.credential, extensions);
+    let next = ws_mls::new_mls_identity(&scene.bob.device_key, scene.bob.account, NOW);
+    let next = next.expect("identity");
+    let certified = || leaf().with_extensions(next.leaf_extensions.clone());
+    let credential = || next.credential.clone();
+    let commit = rotate(
+        &mut scene.bob,
+        &next.signer,
+        credential(),
+        certified().build(),
+    );
     assert_eq!(scene.received(&commit), Ok(()));
 
-    let rogue = SigningKey::generate(SignatureAlgorithm::MlDsa87).expect("random source");
-    let rogue = DeviceSigner::new(rogue).expect("ML-DSA-87 key");
-    let credential = rogue.credential(scene.bob.account.as_bytes().to_vec());
-    let commit = rotate(&mut scene.bob, &rogue, credential, None);
+    let classical = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+    let weak = certified().with_capabilities(capabilities(&[CIPHERSUITE, classical]));
+    let commit = rotate(&mut scene.bob, &next.signer, credential(), weak.build());
+    assert!(matches!(
+        scene.received(&commit),
+        Err(Error::NotPostQuantum(why)) if why.contains("0x0001")
+    ));
+
+    // The leaf keeps the certificate of Bob's old key.
+    let commit = rotate(&mut scene.bob, &next.signer, credential(), leaf().build());
     assert_eq!(
         scene.received(&commit),
         Err(Error::CertificateKeyMismatch(bob))
@@ -206,8 +209,13 @@ fn a_committer_keeps_its_account_and_a_certified_key() {
     // Eve's own device certified this leaf, so only the change of account
     // is wrong.
     let eve = &scene.eve.identity;
-    let (credential, extensions) = (eve.credential.clone(), eve.leaf_extensions.clone());
-    let commit = rotate(&mut scene.bob, &eve.signer, credential, Some(extensions));
+    let eves = leaf().with_extensions(eve.leaf_extensions.clone());
+    let commit = rotate(
+        &mut scene.bob,
+        &eve.signer,
+        eve.credential.clone(),
+        eves.build(),
+    );
     assert_eq!(scene.received(&commit), Err(Error::AccountChanged(bob)));
 }
 

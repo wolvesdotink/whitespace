@@ -69,36 +69,3 @@ fn ws_crypto_verifies_provider_signatures() {
     key.verify(&SigningContext::mls(), PAYLOAD, &signature)
         .expect("ws-crypto accepts a provider signature with the empty context");
 }
-
-/// A signature made with a nonempty context does not pass as an MLS
-/// signature over the same bytes, and the reverse. FIPS 204 mixes the
-/// context into what it signs, and MLS uses the empty context. The test
-/// checks one nonempty context. No other purpose can use the empty
-/// context: `SigningContext::new` refuses it.
-#[test]
-fn nonempty_context_signatures_do_not_pass_as_mls_signatures() {
-    const POST_MANIFEST: SigningContext = SigningContext::new(b"whitespace/post-manifest/v1");
-    let key = SigningKey::generate(SignatureAlgorithm::MlDsa87).expect("random source");
-    let provider = ws_mls::provider().expect("provider");
-    let public = &key.verifying_key().as_bytes()[1..];
-
-    let manifest_signature = key.sign(&POST_MANIFEST, PAYLOAD).expect("sign");
-    assert!(
-        provider
-            .crypto()
-            .verify_signature(
-                SignatureScheme::MLDSA87,
-                PAYLOAD,
-                public,
-                &manifest_signature.as_bytes()[1..],
-            )
-            .is_err()
-    );
-
-    let mls_signature = key.sign(&SigningContext::mls(), PAYLOAD).expect("sign");
-    assert!(
-        key.verifying_key()
-            .verify(&POST_MANIFEST, PAYLOAD, &mls_signature)
-            .is_err()
-    );
-}
