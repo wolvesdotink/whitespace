@@ -121,7 +121,7 @@ The parser reads through `VideoInput`, a trait with `read_at` and `len`. Impleme
 
 The parser reads the headers of the file's boxes and, once, `moov` into memory (bounded by `MAX_MOOV_BYTES`, 4 MiB). `inspect` then reads the bytes before the samples a second time, to compare them.
 
-In the video samples `inspect` reads from the header of a unit 512 bytes, or what is left of the sample, and only what of an SEI unit or a parameter set lies beyond. It skips the rest of a slice. That is one read for a sample whose last slice starts within its first 512 bytes, as in a picture of one slice with little before it, and never more than one for each sample and one for each 512 bytes of the file. It reads no sound.
+In the video samples `inspect` reads from the header of a unit 512 bytes, or what is left of the sample, and only what of an SEI unit or a parameter set lies beyond. It skips the rest of a slice. That is one read for a sample whose last unit starts within its first 512 bytes, as in a picture of one slice with little before it, and never more than one for each sample and one for each 512 bytes of the file. It reads no sound.
 
 `clean_copy` walks the video samples the same way, keeps only their sizes, and then reads what it copies in pieces of at most 64 KiB. It walks a second time through the samples that change.
 
