@@ -19,6 +19,7 @@
   "dependencies": {
     "@expo-google-fonts/hanken-grotesk": "0.4.3",
     "@formatjs/intl-pluralrules": "7.2.1",
+    "@ubjs/react-native": "0.31.0-8",
     "@whitespace/api-client": "workspace:*",
     "@whitespace/crypto": "workspace:*",
     "@whitespace/i18n": "workspace:*",

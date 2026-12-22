@@ -3,9 +3,9 @@
 mod common;
 
 use axum::http::StatusCode;
+use common::site::lock_waiters;
 use common::{
-    MODERATOR, Site, account, delisting, guideline, hex, illegal, lock_waiters, of_comment, post,
-    removal, unhex,
+    MODERATOR, Site, account, delisting, guideline, hex, illegal, of_comment, post, removal, unhex,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;

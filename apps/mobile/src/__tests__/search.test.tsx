@@ -87,6 +87,14 @@ describe("search results", () => {
     expect(within(results).getAllByRole("link")[0]).toBeDefined();
   });
 
+  it("leaves out blocked accounts", async () => {
+    await renderSearch({ ...world(), blocked: [B] });
+    await search("ada");
+    const results = await screen.findByTestId("search-results");
+    expect(within(results).queryByText("Ada Example")).toBeNull();
+    expect(within(results).getByText("Ada Other")).toBeOnTheScreen();
+  });
+
   it("says when nothing matched", async () => {
     await renderSearch();
     await search("ada");
