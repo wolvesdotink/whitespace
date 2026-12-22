@@ -1,6 +1,8 @@
 //! The records behind [`crate::derivation`]: the grants for derived
 //! objects, and the derivations of a manifest with their objects.
 
+use std::collections::HashSet;
+
 use ws_core::DerivationSigner;
 use ws_protocol::Derivation;
 
@@ -15,9 +17,10 @@ pub(crate) struct Hub<'a> {
 }
 
 impl Hub<'_> {
-    /// Signs a grant for the hub's own upload of the derived object `entry`,
-    /// charged to `account`. The device key it names is the hub grant key: no
-    /// device asked for it.
+    /// Signs a grant for the hub's own upload of `entry`, derived from the
+    /// original `source`, charged to `account`, and records that origin, by
+    /// which a delisting of the original finds the object. The device key the
+    /// grant names is the hub grant key: no device asked for it.
     ///
     /// The grant has no row in `media.grants`, which the erasure of an account
     /// revokes grants from. It needs none: the grant never leaves the process,
@@ -28,12 +31,22 @@ impl Hub<'_> {
     pub(crate) async fn grant_derived(
         &self,
         account: AccountId,
+        source: &ContentId,
         entry: &ObjectEntry,
     ) -> Result<Vec<u8>, Failure> {
+        refuse_delisted(self.pool, &[*source, entry.id()]).await?;
         check_room(self.hosted, account, entry.id(), entry.size()).await?;
         let mut tx = begin(self.pool).await?;
         lock_standing(&mut tx, self.accounts, &account).await?;
         let issued_at = self.directory.hub_clock(&mut tx).await?;
+        sqlx::query(
+            "INSERT INTO media.derived_objects (source, content_id) VALUES ($1, $2)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(&source.to_bytes()[..])
+        .bind(&entry.id().to_bytes()[..])
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         let object = (entry.id(), entry.size(), entry.media_type());
         let grant = sign_grant(
@@ -49,6 +62,10 @@ impl Hub<'_> {
     /// Leases `objects` with the manifest `manifest_id`, signs the derivation
     /// that says the hub made them from its original `source`, and records
     /// both in place of an earlier derivation of that original.
+    ///
+    /// Every object must be one [`Self::grant_derived`] recorded for `source`.
+    /// Then a delisting of the original that commits meanwhile finds them all,
+    /// and one that committed before is refused here.
     ///
     /// The lease runs to a story's expiry time, or for one term but no shorter
     /// than the lease the manifest has, so the retain until the hub recorded
@@ -92,6 +109,8 @@ impl Hub<'_> {
         let retain_until = time(retain_until.ok_or(Failure::Internal(
             "the source of a derivation is no original of the manifest",
         ))?)?;
+        let ids: Vec<ContentId> = objects.iter().map(ObjectEntry::id).collect();
+        self.check_origin(&mut tx, source, &objects, &ids).await?;
         signer.check_signing(now).map_err(|why| {
             error!(why, "media: the hub media key may not sign a derivation");
             Failure::Internal("the hub media key may not sign now")
@@ -100,18 +119,13 @@ impl Hub<'_> {
             .and_then(|derivation| signer.sign_derivation(&derivation))
             .map_err(|_| Failure::Internal("signing a derivation failed"))?;
 
-        let ids: Vec<ContentId> = objects.iter().map(ObjectEntry::id).collect();
         let until = found.expires_at.unwrap_or_else(|| {
             retain_until.max(now.saturating_add(self.hosted.limits.lease_term_secs))
         });
         let lease = sign_lease(self.hosted, &found.account, manifest_id, now, until, &ids)?;
         let refused = match deliver(self.hosted, &lease, now, Apply::IfAllPresent).await {
             Ok(absent) if absent.is_empty() => None,
-            Ok(absent) => Some(Failure::about(
-                Code::ObjectsMissing,
-                "The hosted provider does not hold these derived objects. Store them again.",
-                absent,
-            )),
+            Ok(absent) => Some(not_stored(absent)),
             Err(failure) => Some(failure),
         };
         let _ = self.directory.hub_clock_at_least(&mut tx, now).await?;
@@ -133,7 +147,6 @@ impl Hub<'_> {
         .bind(signed.as_bytes())
         .execute(&mut *tx)
         .await?;
-        let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_bytes().to_vec()).collect();
         let sizes = objects.iter().map(|entry| text::u64_to_db(entry.size()));
         let types = objects.iter().map(|entry| entry.media_type().code().into());
         let roles = objects.iter().map(|entry| entry.role().code().into());
@@ -148,7 +161,7 @@ impl Hub<'_> {
         )
         .bind(id)
         .bind(&source.to_bytes()[..])
-        .bind(ids)
+        .bind(db_ids(&ids))
         .bind(sizes.collect::<Result<Vec<i64>, Failure>>()?)
         .bind(types.collect::<Vec<i32>>())
         .bind(roles.collect::<Vec<i16>>())
@@ -157,6 +170,78 @@ impl Hub<'_> {
         tx.commit().await?;
         Ok(())
     }
+
+    /// Refuses `objects`, whose content ids are `ids`, unless each was stored
+    /// as derived from `source`, names no location, and neither it nor
+    /// `source` is delisted.
+    async fn check_origin(
+        &self,
+        conn: &mut PgConnection,
+        source: &ContentId,
+        objects: &[ObjectEntry],
+        ids: &[ContentId],
+    ) -> Result<(), Failure> {
+        if objects.iter().any(|entry| !entry.locations().is_empty()) {
+            return Err(Failure::Internal("a derived object names a location"));
+        }
+        let mut named = ids.to_vec();
+        named.push(*source);
+        refuse_delisted(&mut *conn, &named).await?;
+        let stored: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT content_id FROM media.derived_objects
+             WHERE source = $1 AND content_id = ANY($2)",
+        )
+        .bind(&source.to_bytes()[..])
+        .bind(db_ids(ids))
+        .fetch_all(conn)
+        .await?;
+        let stored: HashSet<Vec<u8>> = stored.into_iter().collect();
+        let absent: Vec<ContentId> = ids
+            .iter()
+            .filter(|id| !stored.contains(&id.to_bytes()[..]))
+            .copied()
+            .collect();
+        if absent.is_empty() {
+            return Ok(());
+        }
+        Err(not_stored(absent))
+    }
+}
+
+fn not_stored(absent: Vec<ContentId>) -> Failure {
+    Failure::about(
+        Code::ObjectsMissing,
+        "The hosted provider does not hold these derived objects. Store them again.",
+        absent,
+    )
+}
+
+fn db_ids(ids: &[ContentId]) -> Vec<Vec<u8>> {
+    ids.iter().map(|id| id.to_bytes().to_vec()).collect()
+}
+
+/// Refuses if one of `objects` is on the hub's delist list, or was derived
+/// from an original on it.
+pub(super) async fn refuse_delisted(
+    db: impl sqlx::PgExecutor<'_>,
+    objects: &[ContentId],
+) -> Result<(), Failure> {
+    let delisted: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM media.delisted WHERE content_id = ANY($1))
+             OR EXISTS (SELECT 1 FROM media.derived_objects o
+                        JOIN media.delisted d ON d.content_id = o.source
+                        WHERE o.content_id = ANY($1))",
+    )
+    .bind(db_ids(objects))
+    .fetch_one(db)
+    .await?;
+    if delisted {
+        return Err(Failure::refuse(
+            Code::Delisted,
+            "The hub delisted this object and issues no grant for it.",
+        ));
+    }
+    Ok(())
 }
 
 /// A derivation of a served manifest.
@@ -181,39 +266,49 @@ pub(super) async fn served(
     originals: &[ObjectRow],
 ) -> Result<Vec<ServedDerivation>, Failure> {
     let mut derivations = Vec::new();
-    for (source, .., envelope) in originals {
+    let mut delisted_sources = Vec::new();
+    for (source, .., delisted, envelope) in originals {
         let Some(envelope) = envelope else {
             continue;
         };
-        let rows: Vec<(Vec<u8>, bool, bool)> = sqlx::query_as(
-            "SELECT content_id, lost, delisted FROM (
-                 SELECT o.content_id, o.position, o.lost_at IS NOT NULL AS lost,
-                        EXISTS (SELECT 1 FROM media.delisted d
-                                WHERE d.content_id IN (o.content_id, o.source)) AS delisted
-                 FROM media.manifest_objects o WHERE o.manifest_id = $1 AND o.source = $2
-             ) AS derived WHERE lost OR delisted ORDER BY position",
-        )
-        .bind(&manifest_id.to_bytes()[..])
-        .bind(source)
-        .fetch_all(&mut *conn)
-        .await?;
-        let mut derivation = ServedDerivation {
+        if *delisted {
+            delisted_sources.push(source.clone());
+        }
+        derivations.push(ServedDerivation {
             source: text::content_id_from_db(source)?,
             envelope: envelope.clone(),
             provider_id: None,
             lost: Vec::new(),
             delisted: Vec::new(),
+        });
+    }
+    if derivations.is_empty() {
+        return Ok(derivations);
+    }
+    let rows: Vec<(Vec<u8>, Vec<u8>, bool, bool)> = sqlx::query_as(
+        "SELECT source, content_id, lost, delisted FROM (
+             SELECT o.source, o.content_id, o.position, o.lost_at IS NOT NULL AS lost,
+                    d.content_id IS NOT NULL OR o.source = ANY($2) AS delisted
+             FROM media.manifest_objects o LEFT JOIN media.delisted d USING (content_id)
+             WHERE o.manifest_id = $1 AND o.source IS NOT NULL
+         ) AS derived WHERE lost OR delisted ORDER BY position",
+    )
+    .bind(&manifest_id.to_bytes()[..])
+    .bind(delisted_sources)
+    .fetch_all(conn)
+    .await?;
+    for (source, id, lost, delisted) in rows {
+        let source = text::content_id_from_db(&source)?;
+        let id = text::content_id_from_db(&id)?;
+        let Some(derivation) = derivations.iter_mut().find(|d| d.source == source) else {
+            continue;
         };
-        for (id, lost, delisted) in rows {
-            let id = text::content_id_from_db(&id)?;
-            if lost {
-                derivation.lost.push(id);
-            }
-            if delisted {
-                derivation.delisted.push(id);
-            }
+        if lost {
+            derivation.lost.push(id);
         }
-        derivations.push(derivation);
+        if delisted {
+            derivation.delisted.push(id);
+        }
     }
     Ok(derivations)
 }

@@ -36,10 +36,11 @@ pub enum DerivationError {
     ///
     /// - `storage_full` or `rate_limited` for an account at its limits,
     /// - `account_deleted`,
-    /// - `delisted` for an object on the delist list,
+    /// - `delisted` for an object or an original on the delist list,
     /// - `manifest_not_found` for a manifest the hub does not serve,
-    /// - `objects_missing` if the provider does not hold every object: the
-    ///   job stores them again,
+    /// - `objects_missing` if the provider does not hold every object, or one
+    ///   was not stored as derived from this original: the job stores them
+    ///   again,
     /// - `over_limit` for an object larger than its role allows,
     /// - `hosted_storage_off` and `unavailable`.
     Refused(Code),
@@ -69,11 +70,12 @@ impl From<Failure> for DerivationError {
     }
 }
 
-/// Counts and hashes the bytes of an object.
-#[derive(Default)]
+/// Counts and hashes the bytes of an object, and stops the writer past
+/// `most` bytes.
 struct Measure {
     hasher: ContentHasher,
     size: u64,
+    most: u64,
 }
 
 impl Write for Measure {
@@ -82,6 +84,9 @@ impl Write for Measure {
         self.size = self
             .size
             .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        if self.size > self.most {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
         Ok(bytes.len())
     }
 
@@ -110,9 +115,9 @@ impl Write for Pieces {
     }
 }
 
-/// Stores an object that the hub derived for a manifest of `account` at
-/// the hosted provider, and returns the entry that names it in a
-/// derivation.
+/// Stores an object that the hub derived from the original `source`, for a
+/// manifest of `account`, at the hosted provider, and returns the entry that
+/// names it in a derivation.
 ///
 /// `write` writes the bytes of the object, the same each time: it runs
 /// twice, first for the size and content id, which the provider checks the
@@ -130,6 +135,7 @@ impl Write for Pieces {
 pub fn store_derived(
     state: &AppState,
     account: AccountId,
+    source: &ContentId,
     role: ObjectRole,
     media_type: MediaType,
     write: &dyn Fn(&mut dyn Write) -> io::Result<()>,
@@ -139,13 +145,24 @@ pub fn store_derived(
     let runtime = Handle::try_current()
         .map_err(|_| Failure::Internal("a derived object is stored outside a runtime"))?;
 
-    let mut measure = Measure::default();
-    write(&mut measure).map_err(unwritten)?;
+    if role == ObjectRole::Original {
+        return Err(Failure::Internal("an original is not a derived object").into());
+    }
+    let mut measure = Measure {
+        hasher: ContentHasher::default(),
+        size: 0,
+        most: role.max_size(),
+    };
+    let measured = write(&mut measure);
+    if measure.size > measure.most {
+        return Err(DerivationError::Refused(Code::OverLimit));
+    }
+    measured.map_err(unwritten)?;
     let id = ContentId::from_hash(measure.hasher.finalize());
     let entry = ObjectEntry::new(id, measure.size, media_type, role, Vec::new())
         .map_err(Failure::protocol)?;
 
-    let grant = runtime.block_on(hub.grant_derived(account, &entry))?;
+    let grant = runtime.block_on(hub.grant_derived(account, source, &entry))?;
     let (sender, pieces) = mpsc::channel(WAITING_PIECES);
     let hosted = hub.hosted.clone();
     let upload = runtime.spawn(async move { hosted.storage.store_object(grant, pieces).await });

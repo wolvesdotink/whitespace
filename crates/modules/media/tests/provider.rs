@@ -1792,10 +1792,12 @@ async fn a_verdict_holds_for_the_same_bytes_in_another_account(pool: PgPool) {
 // Derived objects.
 
 impl World {
-    /// Stores `bytes` as an object derived for `creator`, as the job does.
+    /// Stores `bytes` as an object derived from `source` for `creator`, as
+    /// the job does.
     async fn derive(
         &self,
         creator: &Creator,
+        source: ContentId,
         bytes: &[u8],
     ) -> Result<ObjectEntry, DerivationError> {
         let (state, account, bytes) = (self.site.state.clone(), creator.account, bytes.to_vec());
@@ -1803,6 +1805,7 @@ impl World {
             store_derived(
                 &state,
                 account,
+                &source,
                 ObjectRole::HlsSegment,
                 MediaType::Mp4,
                 &|out| out.write_all(&bytes),
@@ -1823,7 +1826,7 @@ impl World {
     ) {
         let mut entries = Vec::new();
         for segment in segments {
-            let entry = self.derive(creator, segment).await;
+            let entry = self.derive(creator, source, segment).await;
             entries.push(entry.unwrap_or_else(|err| panic!("{err}")));
         }
         attach_derivation(&self.site.state, &ContentId::of(envelope), &source, entries)
@@ -1893,7 +1896,7 @@ async fn a_manifest_is_served_with_the_derivation_the_hub_signed(pool: PgPool) {
     // Longer than several pieces on the way to the provider.
     let (long, short, unused) = (segment(1, 200_000), segment(2, 700), segment(3, 900));
     world
-        .derive(&quill, &unused)
+        .derive(&quill, source, &unused)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     for _ in 0..2 {
@@ -2011,7 +2014,7 @@ async fn a_deleted_accounts_derived_objects_leave_with_it(pool: PgPool) {
 
     world.site.delete_account(quill.account).await;
     assert_eq!(
-        world.derive(&quill, &segment(3, 900)).await,
+        world.derive(&quill, source, &segment(3, 900)).await,
         Err(DerivationError::Refused(Code::AccountDeleted))
     );
     world.site.run_outbox().await;
@@ -2020,8 +2023,9 @@ async fn a_deleted_accounts_derived_objects_leave_with_it(pool: PgPool) {
     assert_eq!(world.usage(wren.account).await.stored_bytes, 2500 + 700);
 }
 
-/// The hub signs no derivation that names an object the provider does not
-/// hold, and the manifest keeps the one it had. A newer derivation of the
+/// The hub signs no derivation that names an object it did not store as
+/// derived from this original or that the provider no longer holds, and the
+/// manifest keeps the one it had. A newer derivation of the
 /// original takes the place of the older, whose objects then go. An object
 /// over the poster's limit is not stored.
 #[sqlx::test(migrations = false)]
@@ -2035,21 +2039,30 @@ async fn a_derivation_names_only_objects_the_provider_holds(pool: PgPool) {
     world.attach(&quill, &envelope, source, &[&older]).await;
     let before = world.derivation(&envelope).await;
 
-    let refused = attach_derivation(
-        &world.site.state,
-        &ContentId::of(&envelope),
-        &source,
-        vec![Item::segment(b"never stored").entry()],
-    )
-    .await;
-    assert_eq!(refused, Err(DerivationError::Refused(Code::ObjectsMissing)));
+    let refused = async |object: &[u8]| {
+        let (manifest, objects) = (
+            ContentId::of(&envelope),
+            vec![Item::segment(object).entry()],
+        );
+        let attached = attach_derivation(&world.site.state, &manifest, &source, objects).await;
+        assert_eq!(
+            attached,
+            Err(DerivationError::Refused(Code::ObjectsMissing))
+        );
+    };
+    let of_another = segment(4, 600);
+    world
+        .derive(&quill, ContentId::of(b"another original"), &of_another)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    refused(&of_another).await;
     assert_eq!(world.derivation(&envelope).await, before);
 
     world.attach(&quill, &envelope, source, &[&newer]).await;
     assert_ne!(world.derivation(&envelope).await, before);
 
     assert_eq!(
-        world.derive(&quill, &segment(3, 1_000_000)).await,
+        world.derive(&quill, source, &segment(3, 1_000_000)).await,
         Err(DerivationError::Refused(Code::StorageFull))
     );
 
@@ -2057,51 +2070,64 @@ async fn a_derivation_names_only_objects_the_provider_holds(pool: PgPool) {
         world.pass(START + at).await;
     }
     assert!(!world.served(ContentId::of(&older)).await);
+    refused(&older).await;
     assert!(world.served(ContentId::of(&newer)).await);
 }
 
-/// Delisting an original takes what the hub derived from it off every
-/// manifest, also what a derivation names that the hub signs only after
-/// the decision: its reader is told at once, and the next renewal pass
-/// tells the provider.
+/// Delisting an original takes everything the hub derived from it off the
+/// provider: what any manifest names, what a newer derivation replaced, and
+/// what no derivation names yet. Then the hub derives nothing from it.
 #[sqlx::test(migrations = false)]
 async fn delisting_an_original_reaches_what_was_derived_from_it(pool: PgPool) {
+    use ws_core::MediaDelisting as _;
+
     let world = World::new(pool).await;
     let quill = world.site.creator(account(1), 1).await;
     let wren = world.site.creator(account(2), 2).await;
     let original = object(1, 2500);
     let source = ContentId::of(&original);
-    let (mine, theirs, late) = (segment(1, 700), segment(2, 800), segment(3, 900));
+    let (mine, replaced, theirs) = (segment(1, 700), segment(2, 600), segment(3, 800));
+    let waiting = segment(4, 900);
     let posted = world.publish(&quill, &original, 0, None).await;
     let other = world.publish(&wren, &original, 0, None).await;
     world.attach(&quill, &posted, source, &[&mine]).await;
-    world.attach(&wren, &other, source, &[&theirs]).await;
+    for clip in [&replaced, &theirs] {
+        world.attach(&wren, &other, source, &[clip]).await;
+    }
+    let stored = world.derive(&wren, source, &waiting).await;
+    let stored = stored.unwrap_or_else(|err| panic!("{err}"));
     let post = world
         .site
         .post_naming(b"a post", &ContentId::of(&posted))
         .await;
 
     removal(&world, post, true).await;
+    let mut decision = world.pool.begin().await.unwrap_or_else(|e| panic!("{e}"));
+    Delister(TestPosts)
+        .delist_post_media(&mut decision, &post)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    decision.commit().await.unwrap_or_else(|e| panic!("{e}"));
+
+    // Before the provider hears of it.
+    let delisted = Err(DerivationError::Refused(Code::Delisted));
+    let manifest = ContentId::of(&other);
+    let attached = attach_derivation(&world.site.state, &manifest, &source, vec![stored]).await;
+    assert_eq!(attached, delisted);
+    let late = world.derive(&wren, source, &segment(5, 500)).await;
+    assert_eq!(late.map(drop), delisted);
+    world
+        .site
+        .grant(wren.account, ContentId::of(&replaced), 600, 16, 5)
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "delisted");
+
     world.site.run_outbox().await;
-    for clip in [&mine, &theirs] {
+    for clip in [&mine, &replaced, &theirs, &waiting] {
         assert!(!world.served(ContentId::of(clip)).await);
     }
     assert_eq!(
         world.derivation(&other).await["delisted"],
         json!([ContentId::of(&theirs).to_text()])
     );
-
-    world.attach(&wren, &other, source, &[&late]).await;
-    let late_id = ContentId::of(&late);
-    assert_eq!(
-        world.derivation(&other).await["delisted"],
-        json!([late_id.to_text()])
-    );
-    world
-        .site
-        .grant(wren.account, late_id, 900, 16, 5)
-        .await
-        .assert_refused(StatusCode::FORBIDDEN, "delisted");
-    world.site.renew().await;
-    assert!(!world.served(late_id).await);
 }

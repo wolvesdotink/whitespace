@@ -88,7 +88,8 @@
 //!   holding them until it commits. The handler of
 //!   `moderation.post_removed` and each renewal pass take the same rows in
 //!   the same order in a transaction that takes nothing else, then mark
-//!   each told in a statement of its own. A registration, a derivation, a
+//!   each told in a statement of its own. Storing a derived object writes
+//!   its one row of `media.derived_objects` last. A registration, a derivation, a
 //!   deletion, a renewal and the erasure write `media.manifest_objects`,
 //!   which the listing reads without waiting, and never touch
 //!   `media.delisted`; a grant and every manifest read read it without a
@@ -287,7 +288,9 @@
 //! derivation the hub signed. So the manifest's leases, its renewals, its
 //! lost objects and its erasure cover derived objects as they cover its
 //! own. An object counts as delisted when its content id or its source is
-//! on the delist list.
+//! on the delist list. `media.derived_objects` records each such object and
+//! its original before the upload and keeps the pair for good, also when no
+//! manifest names the object any more, so a delisting reaches it then.
 //!
 //! # Account deletion
 //!
@@ -301,8 +304,8 @@
 //!   them.
 //!
 //! `media.scanned_objects`, the verdicts of the scans of content ids, sizes
-//! and media types, names no account and stays: other manifests may
-//! name the same bytes. The events the module published name the account,
+//! and media types, and `media.derived_objects` name no account and stay:
+//! other manifests may name the same bytes. The events the module published name the account,
 //! and the outbox removes them with the erasure.
 //!
 //! Between the two, [`ws_storage::end_account`] ends the account at the
@@ -593,21 +596,7 @@ pub(crate) async fn grant(
     // Section 16: the hub issues no grant for a delisted content id. A
     // grant issued while the content id is being delisted is harmless: the
     // provider refuses an upload of a content id on its delist list.
-    let delisted: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM media.delisted WHERE content_id = $1)
-             OR EXISTS (SELECT 1 FROM media.manifest_objects o
-                        JOIN media.delisted d ON d.content_id = o.source
-                        WHERE o.content_id = $1)",
-    )
-    .bind(&request.object.to_bytes()[..])
-    .fetch_one(pool)
-    .await?;
-    if delisted {
-        return Err(Failure::refuse(
-            Code::Delisted,
-            "The hub delisted this object and issues no grant for it.",
-        ));
-    }
+    derivation::refuse_delisted(pool, &[request.object]).await?;
     let account = caller.account();
     check_room(hosted, account, request.object, request.size).await?;
     let provider = hosted.storage.provider_id();
@@ -1637,22 +1626,23 @@ pub(crate) async fn delist_post_media(
     tell_provider(pool).await
 }
 
-/// Lists every object derived from an original that is on the delist list,
-/// on any manifest, and tells the hosted provider of every content id on the list it was not
-/// told of, with [`ws_storage::delist_content`], which stops serving the
+/// Lists every object the hub ever derived from an original that is on the
+/// delist list, whether or not a manifest names it, and tells the hosted
+/// provider of every content id on the list it was not told of, with [`ws_storage::delist_content`], which stops serving the
 /// object and lists its bytes for deletion, whatever its leases, and marks
 /// each told once the provider's step committed. With no provider state in
 /// the database the provider step does nothing and the entry stays untold,
 /// for a provider that starts later.
 ///
-/// The delivery of a removal and each renewal pass run it. So a derivation
-/// that commits after the delivery is delisted at the next pass; until then
-/// every read and grant finds its objects by their source.
+/// The delivery of a removal and each renewal pass run it. An object is
+/// recorded as derived before it is uploaded, and none is once its original
+/// is on the list, so the delivery finds all of them but one whose record
+/// commits in the same instant. That one the next pass finds.
 pub(crate) async fn tell_provider(pool: &PgPool) -> Result<(), Failure> {
     sqlx::query(
         "INSERT INTO media.delisted (content_id)
          SELECT DISTINCT o.content_id FROM media.delisted d
-         JOIN media.manifest_objects o ON o.source = d.content_id
+         JOIN media.derived_objects o ON o.source = d.content_id
          ORDER BY o.content_id
          ON CONFLICT (content_id) DO NOTHING",
     )

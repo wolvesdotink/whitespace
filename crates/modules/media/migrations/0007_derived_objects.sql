@@ -16,7 +16,15 @@ ALTER TABLE manifest_objects
     ADD CONSTRAINT manifest_objects_position_check
         CHECK (position >= 0 AND (source IS NOT NULL OR position < 64));
 
--- Delisting an original finds every object derived from it, on every
--- manifest.
-CREATE INDEX manifest_objects_by_source ON manifest_objects (source)
-    WHERE source IS NOT NULL;
+-- Which objects the hub stored as derived from which original, written
+-- before the object is uploaded and never deleted, so delisting an original
+-- also finds what no manifest names any more and a provider may still
+-- serve. Names no account and no manifest, like the delist list.
+CREATE TABLE derived_objects (
+    source     bytea NOT NULL CHECK (octet_length(source) = 33),
+    content_id bytea NOT NULL CHECK (octet_length(content_id) = 33),
+    PRIMARY KEY (source, content_id)
+);
+
+-- A grant asks whether its object was derived from a delisted original.
+CREATE INDEX derived_objects_by_content ON derived_objects (content_id);
